@@ -58,15 +58,15 @@ shorter.
 
 ### Confirmation
 
-`the_patterns_are_the_same_on_any_number_of_threads` in `crates/psecheck-core/src/pattern/area.rs`
+`the_patterns_are_the_same_on_any_number_of_threads` in `crates/seizurecheck-core/src/pattern/area.rs`
 and `the_window_is_the_same_on_any_number_of_threads` in
-`crates/psecheck-core/src/pattern/motion.rs` take frames whose tiles cross the edges of the bands or
+`crates/seizurecheck-core/src/pattern/motion.rs` take frames whose tiles cross the edges of the bands or
 are taller than a band. They compare the patterns, and the pattern pixels and returned pixels per
 tile of the newest frame, with values worked out apart from the code, and the results on 1, 2, 3 and
 16 threads with each other. `every_number_of_threads_gives_the_same_analysis_of_patterns` in
-`crates/psecheck-core/tests/pattern/synthetic.rs` and
+`crates/seizurecheck-core/tests/pattern/synthetic.rs` and
 `every_number_of_threads_gives_the_same_analysis` in
-`crates/psecheck-core/tests/flash/generated_digest.rs` compare whole analyses on several numbers of
+`crates/seizurecheck-core/tests/flash/generated_digest.rs` compare whole analyses on several numbers of
 threads.
 
 ## Pros and Cons of the Options

@@ -1,12 +1,12 @@
 # Returned pixels under a pan: three readings that were not adopted
 
-Measured on 2026-11-29 for [issue 52](https://github.com/martinfrancois/psecheck/issues/52). A
+Measured on 2026-11-29 for [issue 52](https://github.com/martinfrancois/seizurecheck/issues/52). A
 steady pan across a photographed picket fence fails as a changing pattern, although every pixel of
 the photograph only moves. This page holds three readings that would let such a pan flow, the
 clips they were measured on, every number, and what a later attempt has to explain. None was
 adopted: [ADR 0293](../adr/0293-returned-pixels-keep-counting-under-a-pan.md).
 
-"Today" on this page is psecheck at `6913e59e`, which has the stage of
+"Today" on this page is seizurecheck at `6913e59e`, which has the stage of
 [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md).
 All thirteen clips of this page give the same findings and areas at `7e181e9b`, before that
 stage, under the four rule sets with a pattern rule.
@@ -32,7 +32,7 @@ No reading on this page was run on that case or on a pattern that turns.
 
 ## How it was run
 
-The readings lived in one throwaway build that is not in the repository: psecheck with the stage
+The readings lived in one throwaway build that is not in the repository: seizurecheck with the stage
 of ADR 0292 and each reading behind an environment variable. The readings were built one after
 the other, and each run used the build as it was then. So no figure on this page can be run again
 from the repository. The tiles of these clips are 8 pixels wide. The clips came from two scripts
@@ -140,7 +140,7 @@ reading is for. The small changes lose 8 of their 10. It was not adopted, for th
   give pixels that differ from the ones they came from at every edge. Neither was measured, and
   the two camera recordings of the issue have too little pattern area to decide anything.
 - It was run on thirteen small clips only. The pattern tests, the encodes of
-  [issue 205](https://github.com/martinfrancois/psecheck/issues/205) and the real footage were
+  [issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) and the real footage were
   not run with it.
 
 ## What a later attempt has to explain

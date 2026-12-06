@@ -5,7 +5,7 @@
 Matrix code 10 currently prevents analysis of BT.2020 constant-luminance video.
 Its nonlinear inverse is defined by H.273 V4 section 8.3. Treating it as the existing
 non-constant matrix would measure different colours. This addresses part of
-[issue 15](https://github.com/martinfrancois/psecheck/issues/15).
+[issue 15](https://github.com/martinfrancois/seizurecheck/issues/15).
 
 ## What Changes
 

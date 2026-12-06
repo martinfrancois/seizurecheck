@@ -2,7 +2,7 @@
 
 ## Context
 
-`Analyzer::track_scene_changes` in `crates/psecheck-core/src/analysis.rs` records each frame's
+`Analyzer::track_scene_changes` in `crates/seizurecheck-core/src/analysis.rs` records each frame's
 scene change, asks whether the count is over the limit, and hands a failure for the frame to the
 rule set's spans. The failure's area was the frame's own scene change, or 0 for a frame without
 one, and a span keeps the largest area of its frames. A time range reads a margin before the range

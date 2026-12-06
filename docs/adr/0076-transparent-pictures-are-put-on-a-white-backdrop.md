@@ -61,7 +61,7 @@ black.
 
 `transparent_pixels_show_the_backdrop`,
 `a_narrow_range_backdrop_is_video_white_or_video_black_without_colour` and
-`frames_with_transparent_pixels_are_counted` in `crates/psecheck-decode/tests/decode/images.rs`,
+`frames_with_transparent_pixels_are_counted` in `crates/seizurecheck-decode/tests/decode/images.rs`,
 and `a_sample_over_a_backdrop_is_mixed_by_its_opacity_and_rounded` with its neighbours in
 `src/picture.rs`.
 

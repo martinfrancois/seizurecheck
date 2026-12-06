@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-psecheck must give identical verdicts on Linux, macOS and Windows, and one condition for
+seizurecheck must give identical verdicts on Linux, macOS and Windows, and one condition for
 publishing it is that all three are green on the whole reference set. GitHub gives an account a
 monthly allowance of hosted minutes for its private repositories and counts macOS and Windows
 minutes at a higher rate than Linux ones. The owner's account regularly uses that allowance up,

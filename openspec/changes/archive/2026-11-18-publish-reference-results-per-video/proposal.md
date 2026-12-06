@@ -5,7 +5,7 @@
 A release's Trace digests show whether results changed for a rule set. Readers need the verdict
 for each video to identify what changed between releases. The real-footage recordings and the
 expectations that the synthetic pattern and documented-case tests enforce are available in the
-repository. [Issue 45](https://github.com/martinfrancois/psecheck/issues/45)
+repository. [Issue 45](https://github.com/martinfrancois/seizurecheck/issues/45)
 
 ## What changes
 

@@ -13,12 +13,12 @@ so is its last.
 - Goal: every frame analysed is the frame the whole stream gives for the same picture.
 - Goal: the report names what was left out.
 - Goal: damage inside a stream still gets no verdict, and decoding is not measurably slower.
-- Non-goal: a cut that psecheck cannot tell from damage without reading macroblocks, and field
+- Non-goal: a cut that seizurecheck cannot tell from damage without reading macroblocks, and field
   pictures. Each has an issue.
 
 ## Decisions
 
-- `HeldPackets` leaves packets out itself, so the decoder psecheck opens never gets them. While
+- `HeldPackets` leaves packets out itself, so the decoder seizurecheck opens never gets them. While
   no packet was accepted, it keeps a copy of `Syntax` from before a packet without a sequence
   header and restores it when the packet is refused for a reason
   `Outside::starts_inside_a_sequence` names. It then skips to the next packet that holds a
@@ -42,13 +42,13 @@ so is its last.
   last picture that is left out, so that zero bytes before it are decided by that picture.
 - `PacketFacts` says with `ForwardReference` whether a B picture has its forward reference, has
   it on the word of `closed_gop`, or lacks it, in place of one flag.
-- The log sink marks a message of a decoder context that psecheck did not open as read-ahead.
+- The log sink marks a message of a decoder context that seizurecheck did not open as read-ahead.
   `check_the_opening` drops the waiting messages when all are read-ahead and the first packet
   starts inside a sequence.
 
 ## Risks / Trade-offs
 
-- A player may show what psecheck leaves out. The interpretations and
+- A player may show what seizurecheck leaves out. The interpretations and
   `docs/what-a-pass-does-not-cover.md` say so.
 - Zeros in place of the last picture of a stream now get a verdict, on the pictures before it.
 - The packets before the first sequence header are left out even when an I picture comes

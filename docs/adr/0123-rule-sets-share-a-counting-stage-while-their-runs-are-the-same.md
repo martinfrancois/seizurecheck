@@ -22,7 +22,7 @@ Two pairs counted apart although their runs are the same for much or all of a vi
   Its relaxed tier asks about ten transitions, so it kept rings of eleven places of its own next
   to the seven of ITU-R.
 
-[Issue 54](https://github.com/martinfrancois/psecheck/issues/54) asks for 2160p within 2 GB, and the counting stages are most of the memory and most of
+[Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) asks for 2160p within 2 GB, and the counting stages are most of the memory and most of
 the time on flashing content. Which counting stages can serve more than one rule set without
 changing a result?
 
@@ -76,7 +76,7 @@ because both parts follow from what a ring holds and change no result, as the di
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/analyzer.rs` has
+`crates/seizurecheck-core/tests/flash/analyzer.rs` has
 `iso_counts_apart_from_the_first_frame_that_comes_within_its_merge_interval` and
 `iso_finds_what_it_finds_alone_also_when_it_starts_to_count_apart_late`, and
 `tests/flash/nhk_jba/hdr.rs` has

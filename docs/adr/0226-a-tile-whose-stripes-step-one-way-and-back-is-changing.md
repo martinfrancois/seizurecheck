@@ -19,7 +19,7 @@ the ends of its stripes and by the way its edges went
 whose light stripes get darker and lighter in place changes no pixel's polarity and moves no
 end, so it is stationary.
 
-[Issue 149](https://github.com/martinfrancois/psecheck/issues/149): still upright stripes with a
+[Issue 149](https://github.com/martinfrancois/seizurecheck/issues/149): still upright stripes with a
 period of 20 or 120 pixels over half of a 1920 x 1080 frame, whose light stripes go from about
 200 to about 109 cd/m2 and back three times a second, are stationary in every tile. Over 30.6% of
 the frame such a pattern passes. The texts put stripes that flash at the limit of 25% (Ofcom
@@ -28,7 +28,7 @@ Annex 1, paragraph 5; ITU-R BT.1702-3, Attachment 1 to Annex 1; ISO 9241-391, 5.
 ADR 0167 built a rule that followed the mean level of a neighbourhood's light and dark stripes,
 and took it out again: it failed still stripes that fade in and out, a cut between two patterns
 in one place, a drift of stripes of two levels and slow drifts of stripes as narrow as their
-soft edges ([issue 180](https://github.com/martinfrancois/psecheck/issues/180)), and it missed
+soft edges ([issue 180](https://github.com/martinfrancois/seizurecheck/issues/180)), and it missed
 coarse stripes and neighbours that pulse in opposite phase.
 
 How should the motion stage see stripes that pulse in place, and pass those that only change
@@ -126,13 +126,13 @@ that fails already starts its second changing span a frame earlier.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/pattern/pulse.rs` holds the scenes of the issue and of ADR 0167's
+`crates/seizurecheck-core/tests/pattern/pulse.rs` holds the scenes of the issue and of ADR 0167's
 table: `stripes_that_pulse_in_place_are_changing`,
 `stripes_that_pulse_in_opposite_phase_or_while_they_drift_and_dark_ones_are_changing` and
 `a_fade_a_cut_a_drift_of_two_levels_and_a_step_pass`, and tests the window of 0.5 s at every
 frame rate and at variable frame times.
 `a_stripe_steps_back_by_the_critical_difference_within_the_window` in
-`crates/psecheck-core/src/pattern/motion.rs` tests the steps, and `level.rs` points here.
+`crates/seizurecheck-core/src/pattern/motion.rs` tests the steps, and `level.rs` points here.
 
 ## Pros and Cons of the Options
 
@@ -156,7 +156,7 @@ and later the other.
 * Good, because it keeps a level per tile and not per pixel.
 * Bad, because it fails the fade, the cut, the drift of two levels and 10 of 12 slow drifts of
   narrow stripes with soft edges, and it misses coarse stripes and opposite phases
-  ([issue 149](https://github.com/martinfrancois/psecheck/issues/149)).
+  ([issue 149](https://github.com/martinfrancois/seizurecheck/issues/149)).
 
 ### Keep stripes that pulse in place stationary
 

@@ -12,7 +12,7 @@ run and the hosted Linux job execute the same commands with the same tools.
 ```sh
 ci/run                                  # every check, as CI runs them
 ci/run cargo xtask fetch-ffmpeg         # once per checkout, before a single command that builds
-ci/run cargo test -p psecheck-cli       # one command with the pinned tools
+ci/run cargo test -p seizurecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
 ```
 
@@ -35,11 +35,11 @@ only if the command failed because an FFmpeg header is missing; the absent file 
 establish the cause. The wrapper preserves the command's output and exit code. It prints no
 advice when `ci/run` alone fails, since that fetches the libraries in its own step.
 
-`PSECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's copies of real
+`SEIZURECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's copies of real
 broadcasts read-only, for the test that checks them; see
 [the reference set](../reference-set/README.md).
 
-`PSECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
+`SEIZURECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds a check, `cargo xtask real-footage --offline harmless`, which runs the harmless clips
 already in that directory through the command and compares the verdicts and report digests with
 the pinned ones. Where the free memory holds the tests, their memory limit but at least
@@ -48,27 +48,27 @@ the smoke test, and a step that fails before its end stops it; elsewhere it runs
 test ([ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)).
 [Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the
 directory once with
-`PSECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
+`SEIZURECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
 [Real footage](../reference-set/real-footage.md).
 
 `ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads, the build output
 and the FFmpeg libraries in named volumes, so the checkout stays clean, a second run is fast, and
-the FFmpeg libraries are downloaded once per checkout. Set `PSECHECK_CONTAINER_ENGINE` to choose
+the FFmpeg libraries are downloaded once per checkout. Set `SEIZURECHECK_CONTAINER_ENGINE` to choose
 between the two engines, and `CARGO_BUILD_JOBS` to limit parallel compiler jobs on a shared
-machine. `PSECHECK_TEST_MEMORY_MB` sets the memory the flash and pattern tests of the core
+machine. `SEIZURECHECK_TEST_MEMORY_MB` sets the memory the flash and pattern tests of the core
 analyse within. Unset, a single test command uses 1.8 GB, and the complete check takes a limit
 from the processors and the free memory of the machine and prints it;
-[Testing](testing.md#tests-give-the-same-result-everywhere) says what the limit does. `PSECHECK_WRITE_SCHEMA`, `PSECHECK_WRITE_EXAMPLE_JSON` and
-`PSECHECK_WRITE_EXAMPLE_HTML` make the report crate's tests write their pinned files again;
+[Testing](testing.md#tests-give-the-same-result-everywhere) says what the limit does. `SEIZURECHECK_WRITE_SCHEMA`, `SEIZURECHECK_WRITE_EXAMPLE_JSON` and
+`SEIZURECHECK_WRITE_EXAMPLE_HTML` make the report crate's tests write their pinned files again;
 [Testing](testing.md#pinned-outputs-of-the-report-crate) says when. `ci/run` passes each of these
 variables into the container, and a test of `xtask` fails when a test program under
-`crates/*/tests` names a `PSECHECK_` variable that `ci/run` does not pass.
+`crates/*/tests` names a `SEIZURECHECK_` variable that `ci/run` does not pass.
 
-The downloads go to `psecheck-ci-cargo`, which all checkouts share. The build output goes to a
-volume per checkout, `psecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
+The downloads go to `seizurecheck-ci-cargo`, which all checkouts share. The build output goes to a
+volume per checkout, `seizurecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
 or worktrees that shared one could reuse each other's compiled code. For sequential tasks, reuse
 a clean checkout to retain its build cache. Use separate worktrees for concurrent edits. After
-you remove a checkout, remove its volume: `podman volume ls --filter name=psecheck-ci-target`
+you remove a checkout, remove its volume: `podman volume ls --filter name=seizurecheck-ci-target`
 lists them.
 
 A command that writes into the checkout, such as `ci/run cargo fmt`, creates files as the
@@ -88,11 +88,11 @@ The checks, in the order `ci/check.sh` runs them:
 | Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh`, the script that generates the decoder fixtures and the Trace vendoring script |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
-| Real footage, only where `PSECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline harmless` |
-| Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `PSECHECK_TEST_MEMORY_MB` is unset |
+| Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline harmless` |
+| Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `SEIZURECHECK_TEST_MEMORY_MB` is unset |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
-| Real footage, only where `PSECHECK_FOOTAGE` is set, where it did not run beside the tests | `cargo xtask real-footage --offline harmless` |
-| The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/psecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
+| Real footage, only where `SEIZURECHECK_FOOTAGE` is set, where it did not run beside the tests | `cargo xtask real-footage --offline harmless` |
+| The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/seizurecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
 to get a pass, unless the owner decides so and a decision record says why.
@@ -120,7 +120,7 @@ set.
 
 ## Hosted CI and the three platforms
 
-psecheck must give identical verdicts on Linux, macOS and Windows, on x86-64 and ARM64. The
+seizurecheck must give identical verdicts on Linux, macOS and Windows, on x86-64 and ARM64. The
 workflow has a job for each platform from the first day. `ubuntu-24.04` and `windows-2025` are
 x86-64, and `macos-15` is ARM64.
 
@@ -134,7 +134,7 @@ allowance of minutes for its private repositories, and the owner's account often
   is the same everywhere and run in the Linux job only.
 - The macOS job prints one linker warning: the file of the QTKit framework is ignored because it
   has no ARM64 part. `ffmpeg-sys-next` names that framework for every static macOS build, and
-  nothing in psecheck uses it. The warning is expected until the crate stops naming it, which
+  nothing in seizurecheck uses it. The warning is expected until the crate stops naming it, which
   [its issue about QTKit](https://github.com/zmwangx/rust-ffmpeg-sys/issues/114) tracks. Any other
   warning in a job log is a finding.
 - Never arm GitHub's auto-merge on a pull request here. Merge after the checks ran and passed.
@@ -192,12 +192,12 @@ At the end of a batch of merged pull requests, inspect their hosted runs and the
 `.github/workflows/release.yml` builds the release archives on all five platforms. It runs when a
 release is cut and as a dry run by hand, never on a pull request, so it costs no minutes
 otherwise. Its Linux jobs call `ci/run` like the CI job. [Releasing](../releasing.md) has the
-steps, and [issue 43](https://github.com/martinfrancois/psecheck/issues/43) lists what its first
+steps, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first
 hosted run must confirm.
 
 ## The decoder on macOS and Windows
 
-`psecheck-decode` links native FFmpeg libraries, so it is the crate that can differ most between
+`seizurecheck-decode` links native FFmpeg libraries, so it is the crate that can differ most between
 platforms. What is verified for it:
 
 - Linux x86-64: `ci/run` passes.
@@ -206,13 +206,13 @@ platforms. What is verified for it:
   passed every test of the crate, with the same pinned digests of the decoded frames as on Linux.
 - Everything that changed after that run is unverified on macOS and Windows: the colour tags read
   as stored numbers, the choice of the video stream when FFmpeg ranks cover art above it, the
-  reading of H.264 frame numbers in `crates/psecheck-decode/src/h264.rs`, packets without data,
+  reading of H.264 frame numbers in `crates/seizurecheck-decode/src/h264.rs`, packets without data,
   the directory handling of `cargo xtask fetch-ffmpeg` with its tests, and 28 fixtures with
   their digests. An Actions budget on the account stops every hosted job before its first
   step, so the run could not be repeated.
 - The workflow, `.cargo/config.toml`, the pin file and the manifests are the ones of that run.
 - macOS x86-64 and Linux ARM64 have a pinned archive and no job.
 
-[Issue 23](https://github.com/martinfrancois/psecheck/issues/23) tracks the run that is missing:
-`gh workflow run ci.yml --ref main -R martinfrancois/psecheck`, as soon as hosted jobs start
+[Issue 23](https://github.com/martinfrancois/seizurecheck/issues/23) tracks the run that is missing:
+`gh workflow run ci.yml --ref main -R martinfrancois/seizurecheck`, as soon as hosted jobs start
 again or the repository is public. Whoever runs it replaces this list with the result.

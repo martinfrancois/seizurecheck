@@ -4,7 +4,7 @@
 
 `docs/architecture/pattern-model.md` is the design of the pattern check: the band, the scan, the
 frame map, the time on screen, motion, the pattern area, failures and warnings, the numbers, and
-the tests psecheck must generate. Its section "Shape of the core" places the check next to the
+the tests seizurecheck must generate. Its section "Shape of the core" places the check next to the
 flash stages. This page says how the code lays it out and what the model left open.
 
 ## Goals / Non-Goals

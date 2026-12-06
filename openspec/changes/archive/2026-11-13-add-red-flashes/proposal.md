@@ -2,7 +2,7 @@
 
 ## Why
 
-`psecheck-core` gives a verdict for luminance flashes only, and every standard it checks also
+`seizurecheck-core` gives a verdict for luminance flashes only, and every standard it checks also
 limits red flashes. Two of Trace's videos for the broadcast standards fail on red alone, and two
 whole sets hold nothing else. This change adds the red flash check, so that a verdict against
 ITU-R BT.1702-3, Ofcom and ISO 9241-391 covers both kinds of flash.
@@ -46,7 +46,7 @@ None.
 
 ## Impact
 
-- `psecheck-core`: `RuleSet` gains the field `red_flash`, `FlashKind` the variant `Red`,
+- `seizurecheck-core`: `RuleSet` gains the field `red_flash`, `FlashKind` the variant `Red`,
   `Comparison` the variant `OrMore`, `ReliedOn` the variant `RedAgainstBlack`, and `Stages` the
   fields `red_detection` and `red_counting`. New public types are `RedFlashRule`,
   `ChromaticityDistance` and `EvidenceNote`. `Photometer` gains `luminance_and_saturated_red`

@@ -19,7 +19,7 @@
       the system gamma table, frames and their refusal
 - [x] 2.2 Pin the digests of the new tables next to the SDR ones, which stay as they were
 - [x] 2.3 Rule set tests: the HDR critical difference of each rule set and its boundary at 1/17
-- [x] 2.4 Flash tests with `psecheck-testgen` at 10 and 12 bit for PQ and HLG under the five rule
+- [x] 2.4 Flash tests with `seizurecheck-testgen` at 10 and 12 bit for PQ and HLG under the five rule
       sets: both sides of 20 cd/m2, of 160 cd/m2 and of 1/17, exactly 1/17 at exactly 160 cd/m2,
       red flashes in BT.2020 against BT.709 primaries, and PQ read as SDR video
 - [x] 2.5 See the tests fail to build before the models exist
@@ -32,7 +32,7 @@
       analysis version
 - [x] 3.4 Detect HDR content with the HDR critical difference and name the photometric model in
       each result
-- [x] 3.5 Add the PQ and HLG encodings to `psecheck-testgen`
+- [x] 3.5 Add the PQ and HLG encodings to `seizurecheck-testgen`
 - [x] 3.6 Make the tests pass, with the pinned SDR digests unchanged
 
 ## 4. Measurement and records

@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-psecheck's rules come from texts with different licences. ITU-R, Ofcom, W3C and JBA publish theirs
+seizurecheck's rules come from texts with different licences. ITU-R, Ofcom, W3C and JBA publish theirs
 free of charge. ISO 9241-391:2016 is sold. The owner supplied a German draft of it (E DIN EN ISO
 9241-391:2014-04) for the work, together with a file that turned out to be ISO 9241-210, a part on
 human-centred design with nothing on seizures. The repository will become public. Text extracts of

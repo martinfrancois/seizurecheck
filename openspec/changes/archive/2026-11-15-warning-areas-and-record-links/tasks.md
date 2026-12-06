@@ -12,8 +12,8 @@
 ## 2. Implementation
 
 - [x] 2.1 `area_against` and the warning's label in `view.rs`
-- [x] 2.2 The record links read `PSECHECK_RECORDS_AT`, with `main` when it is not set
-- [x] 2.3 `dist` sets `PSECHECK_RECORDS_AT` to `v<version>`
+- [x] 2.2 The record links read `SEIZURECHECK_RECORDS_AT`, with `main` when it is not set
+- [x] 2.3 `dist` sets `SEIZURECHECK_RECORDS_AT` to `v<version>`
 
 ## 3. Records and docs
 

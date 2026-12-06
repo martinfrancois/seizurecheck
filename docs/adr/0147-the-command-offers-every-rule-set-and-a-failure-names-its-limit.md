@@ -81,13 +81,13 @@ and one verdict per rule set.
 
 ### Confirmation
 
-The tests of `crates/psecheck-cli/tests/findings.rs` run the command on a pass through the tier,
+The tests of `crates/seizurecheck-cli/tests/findings.rs` run the command on a pass through the tier,
 on a failure of each tier limit and of scene changes, on a stationary pattern and on a short
 pattern.
 `the_command_offers_every_rule_set` and `failures_of_one_kind_that_overlap_split_the_count_line`
-are in `crates/psecheck-cli/src/mapping.rs`, and
+are in `crates/seizurecheck-cli/src/mapping.rs`, and
 `refuses_a_limit_that_does_not_fit_the_kind_of_failure` is in
-`crates/psecheck-report/tests/json.rs`.
+`crates/seizurecheck-report/tests/json.rs`.
 
 ## Pros and Cons of the Options
 

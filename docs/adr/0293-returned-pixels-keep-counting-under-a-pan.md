@@ -17,7 +17,7 @@ in which half of the pattern pixels returned is changing
 ([ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md)). A photographed
 fence that slides one pixel per frame leaves returned pixels behind every board that is not
 regular enough to hold six pairs of stripes. The pan of
-[issue 52](https://github.com/martinfrancois/psecheck/issues/52) fails ITU-R BT.1702-3 with 10
+[issue 52](https://github.com/martinfrancois/seizurecheck/issues/52) fails ITU-R BT.1702-3 with 10
 changing failures, the largest with 8,402 pixels against a limit of 7,168. The issue measured
 that 8,083 of those pixels lie in tiles that are changing by returned pixels alone. Attachment 1
 to Annex 1 exempts a pattern that visibly flows smoothly in one direction.
@@ -28,7 +28,7 @@ failures (issue 52). The stage of
 [ADR 0292](0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md) measures
 how far the edges of a tile's surroundings moved, which no earlier attempt had.
 [The research page](../research/pan-returned-pixels.md) measured three readings on top of it. Does
-psecheck adopt one?
+seizurecheck adopt one?
 
 ## Decision Drivers
 
@@ -76,7 +76,7 @@ with light that changes beside it. Step 4 keeps ADR 0098 and ADR 0100 as they ar
 
 ### Consequences
 
-* Good, because psecheck passes nothing it fails today.
+* Good, because seizurecheck passes nothing it fails today.
 * Good, because a later attempt starts from a measurement that tells the pan from the moving
   shadow. Where 64 tiles around a tile hold edges of each kind, the median step of the edges per
   frame is -1.03 to -1.07 samples in the pan and at most 0.006 in the shadow control, with
@@ -88,9 +88,9 @@ with light that changes beside it. Step 4 keeps ADR 0098 and ADR 0100 as they ar
 
 ### Confirmation
 
-* `cargo test -p psecheck-core --test pattern tile_edges::a_flashing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles`
+* `cargo test -p seizurecheck-core --test pattern tile_edges::a_flashing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles`
   holds that a tile whose pattern pixels return is changing.
-* `cargo test -p psecheck-core --test pattern motion::a_pan_across_a_fence_with_narrow_gaps_is_partly_changing`
+* `cargo test -p seizurecheck-core --test pattern motion::a_pan_across_a_fence_with_narrow_gaps_is_partly_changing`
   holds the drawn pan of ADR 0117, which fails by the side of its flips.
 * The photographic clips are made outside the repository. The issue gives their recipe, and
   [the research page](../research/pan-returned-pixels.md) defines the added clips and each reading
@@ -140,7 +140,7 @@ kept except the two oldest.
 * Bad, because a pan by a fraction of a pixel and compressed footage were not measured, and the
   comparison needs pixels that match.
 * Bad, because the pattern tests, the encodes of
-  [issue 205](https://github.com/martinfrancois/psecheck/issues/205) and the real footage were
+  [issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) and the real footage were
   not run.
 
 ## More Information

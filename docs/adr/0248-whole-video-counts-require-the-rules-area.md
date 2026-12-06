@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-[Issue 33](https://github.com/martinfrancois/psecheck/issues/33) asks for transition counts
+[Issue 33](https://github.com/martinfrancois/seizurecheck/issues/33) asks for transition counts
 throughout passing videos. ADR 0110 mapped failures because the core retained no count
 timeline. A per-pixel maximum would imply a flash count even when too few pixels changed.
 

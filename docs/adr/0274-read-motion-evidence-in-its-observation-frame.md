@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers]
 ## Context and Problem Statement
 
 At revision a8f16492384977c53e368fbe0df6e2c7250dc760, inserting pixel-identical frames
-changes four pattern verdicts from Fail to Pass. [Issue 281](https://github.com/martinfrancois/psecheck/issues/281)
+changes four pattern verdicts from Fail to Pass. [Issue 281](https://github.com/martinfrancois/seizurecheck/issues/281)
 reproduces this with a 960 by 540 image containing period-ten upright stripes between
 x=50 and x=349 on a grey background. The left half shifts one sample at 100 ms and returns
 at 300 ms. The right half shifts at 200 ms and returns at 1600 ms. The sparse timestamps

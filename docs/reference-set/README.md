@@ -1,14 +1,14 @@
 # Reference set
 
-The reference set is the videos with a known expected result that psecheck is tested against and
+The reference set is the videos with a known expected result that seizurecheck is tested against and
 uses to decide interpretations ([ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md)).
 It has three kinds of video, and each lives where its licence allows
 ([ADR 0031](../adr/0031-reference-set-storage.md)).
 
 | Kind | Where it lives | What the repository holds |
 | --- | --- | --- |
-| Synthetic threshold tests | Rendered when the tests run | The generator and the definitions in `crates/psecheck-testgen`, with a digest per video |
-| Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts psecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
+| Synthetic threshold tests | Rendered when the tests run | The generator and the definitions in `crates/seizurecheck-testgen`, with a digest per video |
+| Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts seizurecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
 | Real broadcasts with a documented outcome, most of them failures | The owner's storage | The list [broadcasts.toml](broadcasts.toml) |
 
 Openly licensed footage that flashes stays at its original sources. [real-footage.toml](real-footage.toml)
@@ -30,9 +30,9 @@ applicable rules. An accepted source conflict does not increase those counts.
 
 Every limit has a test just inside it and one just outside it
 ([ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md)). Trace's media are all 30 frames per second and
-8-bit sRGB, so the tests in `crates/psecheck-core/tests/flash` and
-`crates/psecheck-core/tests/pattern` add the other frame rates and kinds of content. Each test
-runs over the shared tables in `psecheck_testgen::frame_rates` and the flash tests' `CONTENTS`,
+8-bit sRGB, so the tests in `crates/seizurecheck-core/tests/flash` and
+`crates/seizurecheck-core/tests/pattern` add the other frame rates and kinds of content. Each test
+runs over the shared tables in `seizurecheck_testgen::frame_rates` and the flash tests' `CONTENTS`,
 so a new rate or kind of content is added in one place.
 
 - Every rate means 24, 24,000/1,001, 25, 30,000/1,001, 30, 50, 60,000/1,001, 60 and 120 frames
@@ -105,8 +105,8 @@ shot in a dated post: the broadcast version of the Demon Slayer: Mugen Train Arc
 
 ### Checking the owner's files
 
-The test `crates/psecheck-decode/tests/broadcasts.rs` reads the list, looks for each broadcast in
-the directory the variable `PSECHECK_BROADCASTS` names, and prints one line per entry: "checked"
+The test `crates/seizurecheck-decode/tests/broadcasts.rs` reads the list, looks for each broadcast in
+the directory the variable `SEIZURECHECK_BROADCASTS` names, and prints one line per entry: "checked"
 or "skipped" with the reason. Without the variable every entry is skipped, which is the normal
 case on every machine but the owner's.
 
@@ -136,14 +136,14 @@ To add a broadcast:
 1. Put the file in the directory, named after its `id` with any extension, for example
    `ofcom-obb-275-clubaholic-trailer-2014.ts`. Cut nothing: the digest identifies the file as it
    was obtained.
-2. Run `PSECHECK_BROADCASTS=/path/to/directory ci/run`. `ci/run` mounts the directory read-only
+2. Run `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`. `ci/run` mounts the directory read-only
    in the container. The test fails for the new file and prints its digest.
 3. Check that the file is the broadcast the finding describes, write down in the directory how
    you checked it, then add the line the test printed to `pins.toml`.
 4. Run the same command again. The file must now get every verdict in `expected`, and for an
    expected fail at least one failure of the kind the finding names. Fix the cause of any
-   difference, or record why the finding and psecheck disagree; never change `expected` to
-   match psecheck.
+   difference, or record why the finding and seizurecheck disagree; never change `expected` to
+   match seizurecheck.
 
 The test does not check the time range: the list gives it in the broadcast's own time, and a file
 may start anywhere in the broadcast. [ADR 0104](../adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md)
@@ -157,20 +157,20 @@ outcome is a pass still needs the whole file. The test reads every file whole un
 
 ## Rebuilds
 
-For the ten A entries and two documented passes, `psecheck_testgen::documented` renders a small
+For the ten A entries and two documented passes, `seizurecheck_testgen::documented` renders a small
 synthetic video from the finding's numbers, and
-`crates/psecheck-core/tests/documented_cases.rs` checks it under the rule set the regulator
+`crates/seizurecheck-core/tests/documented_cases.rs` checks it under the rule set the regulator
 applied. Each value of a rebuild records whether the finding states it or the rebuild assumes it,
 and why.
 
 A rebuild proves less than the broadcast would. It shows that flashing at the rate and for the
 time the regulator described gets the regulator's verdict, with luminance levels, an area and a
-waveform that psecheck chose: for an expected fail the weakest the finding allows, for an
+waveform that seizurecheck chose: for an expected fail the weakest the finding allows, for an
 expected pass the strongest ([ADR 0103](../adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md)).
 It says nothing about the broadcast's motion, its real levels or its real area. The go-public bar
 ([ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md)) asks for real broadcasts; rebuilds do not satisfy that gate.
 
-| Rebuild | Finding | Checked under | Expected | psecheck |
+| Rebuild | Finding | Checked under | Expected | seizurecheck |
 | --- | --- | --- | --- | --- |
 | `pokemon-episode-38` | Study group report, 1998: 12 Hz red and blue, 4 s (the 4 s from a secondary source) | ITU-R, Ofcom, ISO, WCAG, Trace 2024, NHK/JBA | Fail, red flashes only | Fail, red flashes only |
 | `the-x-factor-2009` | Ofcom bulletin 150: about 15 flashes per second, two sequences, just over 3 s | Ofcom | Fail | Fail in both sequences |

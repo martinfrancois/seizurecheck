@@ -10,7 +10,7 @@ that an unreadable file never looks like a pass. None of the analysis exists yet
 
 **Goals:**
 
-- A `psecheck` binary that builds on Linux, macOS and Windows with no system library.
+- A `seizurecheck` binary that builds on Linux, macOS and Windows with no system library.
 - A first behaviour that is true today and stays compatible with the decided exit codes.
 - Tests that run the built binary, the same way a user does.
 
@@ -29,7 +29,7 @@ that an unreadable file never looks like a pass. None of the analysis exists yet
 - **Arguments are read by hand.** The command compares its arguments with `--version`. A parser
   library would add a dependency and several transitive ones for one flag. The change that adds
   the first real option picks the parser and can replace this code in a few lines.
-- **`--version` must be the only argument.** `psecheck --version video.mp4` is not a version
+- **`--version` must be the only argument.** `seizurecheck --version video.mp4` is not a version
   request, because a script that passes a file must never get exit code 0 from this build.
 - **The message goes to standard error and names the consequence**: "analysis is not implemented
   yet, so no video was checked". Standard output stays empty so that nothing downstream mistakes

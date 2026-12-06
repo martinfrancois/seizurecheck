@@ -17,7 +17,7 @@ Non-goals: links to the exact commit of a development build, and a change to the
 - One formatter, `area_against`, takes the words for the limit, so the failure and the warning
   share the percentage formatting and differ only in the words after it. The warning's label
   comes from a match on the warning kind, so a new kind has to choose its label.
-- The link reference is a compile-time value, `option_env!("PSECHECK_RECORDS_AT")`, with `main`
+- The link reference is a compile-time value, `option_env!("SEIZURECHECK_RECORDS_AT")`, with `main`
   when it is not set. Cargo rebuilds the crate when the value changes, and a build without it,
   such as `cargo install` from a checkout, needs no setup. ADR 0161 weighs the tag for every build
   and the commit hash.

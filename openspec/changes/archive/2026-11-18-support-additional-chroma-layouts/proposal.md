@@ -2,7 +2,7 @@
 
 The decoder refuses 4:1:1, 4:1:0 and 4:4:0 video because the core frame has no representation
 for those chroma layouts. This excludes 525-line DV chroma and other archival material.
-[Issue 14](https://github.com/martinfrancois/psecheck/issues/14) requests support.
+[Issue 14](https://github.com/martinfrancois/seizurecheck/issues/14) requests support.
 
 ## What Changes
 

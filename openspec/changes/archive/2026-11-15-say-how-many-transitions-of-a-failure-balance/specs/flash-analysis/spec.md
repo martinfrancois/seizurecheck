@@ -7,7 +7,7 @@
 For each failure for luminance flashes the analysis SHALL add up over its frames the admitted
 transitions of the pixels with more runs within one second than the flash limit allows, on the
 whole frame, and those of them that are balanced. Under a relaxed tier these SHALL be the pixels
-over the flash limit. This is a measurement of psecheck's own, recorded in ADR 0158
+over the flash limit. This is a measurement of seizurecheck's own, recorded in ADR 0158
 (`docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`).
 
 #### Scenario: A flash of the whole frame
@@ -98,7 +98,7 @@ says so and no line between motion and flashing, as ADR 0158 records.
 ### Requirement: The words of the interpretation claim no cause
 
 The words of `motion-counts-as-flashing` SHALL say that motion, lights that are lit in turn and
-noise all make balanced transitions, that psecheck counts all of them as flashing, and that the
+noise all make balanced transitions, that seizurecheck counts all of them as flashing, and that the
 still frames show which it is. They SHALL NOT say that a failure is motion.
 
 #### Scenario: The words

@@ -24,4 +24,4 @@ None.
 
 ## Impact
 
-WCAG red-flash analysis in `psecheck-core` (`flash/red.rs`, `analysis.rs`, `analysis/red_cohorts.rs`), the text of the `red-transition-within-66-ms` interpretation, the WCAG part of the real-footage recordings, and the pages that describe the red reading.
+WCAG red-flash analysis in `seizurecheck-core` (`flash/red.rs`, `analysis.rs`, `analysis/red_cohorts.rs`), the text of the `red-transition-within-66-ms` interpretation, the WCAG part of the real-footage recordings, and the pages that describe the red reading.

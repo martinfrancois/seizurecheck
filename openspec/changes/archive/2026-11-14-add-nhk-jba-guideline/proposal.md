@@ -2,7 +2,7 @@
 
 ## Why
 
-`psecheck-core` gives a verdict under ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the
+`seizurecheck-core` gives a verdict under ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391 and the
 Trace Center 2024 proposal. The NHK/JBA guideline, which Japanese broadcasters check against,
 differs from the broadcast standards among them in three ways: it has no
 level for the darker state on SDR content, it allows more flashes while they stay gentle and
@@ -57,7 +57,7 @@ luminance flashes, red flashes and scene changes on SDR and HDR content.
 
 ### New Capabilities
 
-- `nhk-jba-guideline`: the limits of the NHK/JBA guideline that psecheck checks a video against,
+- `nhk-jba-guideline`: the limits of the NHK/JBA guideline that seizurecheck checks a video against,
   and the display the rule set assumes.
 
 ### Modified Capabilities
@@ -70,7 +70,7 @@ luminance flashes, red flashes and scene changes on SDR and HDR content.
 
 ## Impact
 
-- `psecheck-core`: `RULE_SETS` has six entries, with `NHK_JBA_2020` last. `RuleSet` gains the
+- `seizurecheck-core`: `RULE_SETS` has six entries, with `NHK_JBA_2020` last. `RuleSet` gains the
   fields `relaxed_tier` and `scene_change`, `RuleSetId` the variant `NhkJba`, `ReliedOn` the
   variants `SdrContent`, `RelaxedTier` and `RelaxedDurationFromTheStartOfTheSecond`, `Failure`
   the field `limit`, `RuleSetResult` the field `warnings` and `AnalysisError` the variant
@@ -85,7 +85,7 @@ luminance flashes, red flashes and scene changes on SDR and HDR content.
   and 8 for the strength of its runs. On PQ and HLG content it adds 58, because it shares the
   detection stage of ITU-R BT.1702-3. The measured memory and time are in the decision record
   on the relaxed tier.
-- `psecheck-cli`: the command offers the five other rule sets and not this one, because the
+- `seizurecheck-cli`: the command offers the five other rule sets and not this one, because the
   report can't show every limit of a relaxed tier, two failures of one kind at once or scene
   changes yet. Its mapping refuses a result that holds any of them, so none can reach a report
   in a wrong form. The report does not change.

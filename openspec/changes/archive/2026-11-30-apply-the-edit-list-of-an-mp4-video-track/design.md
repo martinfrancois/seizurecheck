@@ -25,7 +25,7 @@ containers other than the MP4 family.
   it. The source keeps a queue, since one frame from FFmpeg can release two.
 - A frame shown in part, and the first frame of every edit, carry a mark that makes the frame slot
   grid start again.
-- A box psecheck cannot read is refused as not read, except where the stated-length check has
+- A box seizurecheck cannot read is refused as not read, except where the stated-length check has
   already found the file short, which refuses it as damaged once every frame is read.
 
 ## Risks / Trade-offs

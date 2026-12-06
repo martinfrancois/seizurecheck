@@ -17,7 +17,7 @@ The eight listed results follow from the first.
 
 This page gives the evidence against the reading of neighbouring frames. It does not decide
 whether a change that takes longer than 66 ms counts under the broadcast rule sets.
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) holds that question. ADR 0194
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) holds that question. ADR 0194
 measured bounds of 67, 100, 200 and 1,000 ms, and each fails the same luminance videos as the
 applied reading, so the answer does not move these dispositions.
 
@@ -130,7 +130,7 @@ at frames 11, 21, 31 and 40, with gaps of 10, 10 and 9 frames. Those of `f006l03
 frames 12, 21, 32 and 41, with gaps of 9, 11 and 9 frames. Each video has a gap of 9 frames,
 300 ms, and four leading edges within 29 frames. That is below 360 ms, the 50 Hz number, and
 below 334 ms, the 60 Hz number, so the two readings of the allowance as a time give the same
-result here. psecheck keeps the 360 ms of
+result here. seizurecheck keeps the 360 ms of
 [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md).
 
 ## The red sequences
@@ -152,7 +152,7 @@ two frames. The linear red share of each red is 0.802 or 0.803, above the 0.8 of
 The smallest margin is that of `001fl`: 0.2014 against 0.2.
 
 The evidence for red is thinner than for luminance. ITU-R and Ofcom define neither the saturated
-red nor a distance. psecheck takes both from ISO, so without the borrowed definition these two
+red nor a distance. seizurecheck takes both from ISO, so without the borrowed definition these two
 rule sets have no red check, and the listed passes come from the borrowed distance of 0.2 held
 against each step. Clause 5.2.3 of the ISO draft leaves the sampling open, and no source found
 says whether a change of colour through a second red acts like one step. ADR 0287 decides the
@@ -162,7 +162,7 @@ twelve red comparisons on the owner's priority.
 
 Frames are zero-based video frames, as in the timing evidence: CSV row r is frame r + 9. A peak
 is the largest number of run starts in a half-open second. These are calculations from the source
-rows, made apart from psecheck.
+rows, made apart from seizurecheck.
 
 | Set/video | Kind | Listed | Neighbouring frames: peak and run starts | Applied reading: peak and witness | Measured first failing frame |
 | --- | --- | --- | --- | --- | ---: |
@@ -191,15 +191,15 @@ files by the Trace generator, under the three rule sets. All 24 results fail. Pe
 
 | Failure | What the summary, the JSON report and the HTML report say |
 | --- | --- |
-| Every failure | `transition-within-66-ms` is among the interpretations whose lenient reading psecheck does not evaluate, "so the failure can still rest on one of them". Every flash failure of any video carries this |
-| Luminance flashes under Ofcom | "This failure rests on one interpretation alone", `nine-frames-are-360-ms`, and the video would pass Ofcom under the lenient readings psecheck evaluates |
+| Every failure | `transition-within-66-ms` is among the interpretations whose lenient reading seizurecheck does not evaluate, "so the failure can still rest on one of them". Every flash failure of any video carries this |
+| Luminance flashes under Ofcom | "This failure rests on one interpretation alone", `nine-frames-are-360-ms`, and the video would pass Ofcom under the lenient readings seizurecheck evaluates |
 | Red flashes under ITU-R and Ofcom | The failure rests on `red-flash-by-the-iso-definition`. That of `f008_002fl` under Ofcom rests on `nine-frames-are-360-ms` too, each alone |
 | Luminance flashes of the two `fl` videos | As listed, and under Ofcom they rest on `nine-frames-are-360-ms` alone too |
-| Red flashes under ISO, luminance flashes under ITU-R and ISO | The failure remains under every lenient reading psecheck evaluates |
+| Red flashes under ISO, luminance flashes under ITU-R and ISO | The failure remains under every lenient reading seizurecheck evaluates |
 
 The report names the reading and does not claim that the failure would go without it, because
-psecheck does not run the reading of neighbouring frames.
-[Issue 94](https://github.com/martinfrancois/psecheck/issues/94) holds that second run. Under
+seizurecheck does not run the reading of neighbouring frames.
+[Issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) holds that second run. Under
 ADR 0256 a disclosure does not resolve a disagreement. The sections above do that work.
 
 ## What would change the decision
@@ -226,7 +226,7 @@ proposal, or do they hold each step between neighbouring frames against the thre
 ## Regression protection
 
 `the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_measured_failures` in
-`crates/psecheck-core/tests/flash/trace.rs` keeps each listed result, the measured failure with
+`crates/seizurecheck-core/tests/flash/trace.rs` keeps each listed result, the measured failure with
 its kind, first frame and seven transitions under the three rule sets, the interpretations each
 failure rests on, and the reading it names. It finds no failure of another kind in the four
 luminance videos.

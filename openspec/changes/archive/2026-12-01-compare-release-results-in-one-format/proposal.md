@@ -1,10 +1,10 @@
 ## Why
 
 `cargo xtask reference-results --previous` compared with a previous file of format 1 too, which
-holds the rule sets and their Trace digests but no per-video results. psecheck has no release, so
-no release ever published such a file. The owner decided that psecheck keeps no compatibility with
+holds the rule sets and their Trace digests but no per-video results. seizurecheck has no release, so
+no release ever published such a file. The owner decided that seizurecheck keeps no compatibility with
 its own earlier states before the first release
-([ADR 0318](../../../../docs/adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md)).
+([ADR 0318](../../../../docs/adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md)).
 
 ## What Changes
 

@@ -51,7 +51,7 @@ ADR 0028 for the outline alone, and only there; every colour drawn on the page s
 ### Confirmation
 
 The unit test `one_stroke_of_the_outline_stands_out_against_any_pixel` in
-`crates/psecheck-report/src/html/palette.rs` checks a grid of sRGB colours against both strokes.
+`crates/seizurecheck-report/src/html/palette.rs` checks a grid of sRGB colours against both strokes.
 
 ## Pros and Cons of the Options
 
@@ -81,4 +81,4 @@ against them.
 ## More Information
 
 The colours are `OUTLINE_OUTER` and `OUTLINE_INNER` in
-`crates/psecheck-report/src/html/palette.rs`.
+`crates/seizurecheck-report/src/html/palette.rs`.

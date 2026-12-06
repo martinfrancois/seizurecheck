@@ -13,7 +13,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 [ADR 0078](0078-animated-images-are-analysed-as-loops.md) analyses every animated image as a loop
 and does not read how often the file says it plays. An image that states "play once" is
 therefore analysed more strictly than a browser shows it on one page load
-([issue 16](https://github.com/martinfrancois/psecheck/issues/16)).
+([issue 16](https://github.com/martinfrancois/seizurecheck/issues/16)).
 
 Each format states the count in its own way:
 
@@ -80,16 +80,16 @@ still tells the reader what the file states.
 
 ### Confirmation
 
-The unit tests in `crates/psecheck-decode/src/plays.rs` hold the GIF and WebP counts: no
+The unit tests in `crates/seizurecheck-decode/src/plays.rs` hold the GIF and WebP counts: no
 extension, 0, 2 and 65,535, the older application name, an extension after the first image, two
 extensions of which the last counts, an application block of another length, a file that ends
 early, and a WebP without an `ANIM` chunk.
 `an_animated_gif_apng_or_webp_reports_how_often_it_states_that_it_plays` in
-`crates/psecheck-decode/tests/decode/facts.rs` reads the fixtures, among them GIFs that FFmpeg
+`crates/seizurecheck-decode/tests/decode/facts.rs` reads the fixtures, among them GIFs that FFmpeg
 wrote with `-loop -1` (no extension) and `-loop 2`.
-`the_loop_names_how_often_the_file_states_that_it_plays` in `crates/psecheck-cli/src/decoder.rs`
+`the_loop_names_how_often_the_file_states_that_it_plays` in `crates/seizurecheck-cli/src/decoder.rs`
 and `an_animated_image_that_states_it_plays_once_is_still_analysed_as_a_loop` in
-`crates/psecheck-cli/tests/reports.rs` check the sentence.
+`crates/seizurecheck-cli/tests/reports.rs` check the sentence.
 
 ## Pros and Cons of the Options
 

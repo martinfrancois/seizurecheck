@@ -22,7 +22,7 @@
 
 ## 2. Implementation
 
-- [x] 2.1 `Syntax`, `Outside` and `PacketFacts` in `crates/psecheck-decode/src/mpeg_video.rs`
+- [x] 2.1 `Syntax`, `Outside` and `PacketFacts` in `crates/seizurecheck-decode/src/mpeg_video.rs`
 - [x] 2.2 `HeldPackets` and `Groups` in `stuffing.rs` on `PacketFacts`, without the refusals
       the parser took over
 - [x] 2.3 `DecodeError::NotRead`, frames from 1 in `Position`, the path once in `Open`

@@ -4,17 +4,17 @@
 
 - [x] 1.1 Test that a rise exactly one second after the last rise starts a run, that one frame
       less continues it, and that rises less than a second apart stay one run, in
-      `crates/psecheck-core/tests/flash/transitions.rs`, and the same edge for scene changes in
+      `crates/seizurecheck-core/tests/flash/transitions.rs`, and the same edge for scene changes in
       `nhk_jba/scene_changes.rs`; watch them fail, then keep the frame of each pixel's last
       transition in the counter
 - [x] 1.2 Raise the analysis version of every rule set and check the pinned digests with
-      `cargo test -p psecheck-core --test flash --test rule_set --test documented_cases`
+      `cargo test -p seizurecheck-core --test flash --test rule_set --test documented_cases`
 - [x] 1.3 Update the flash tests' memory estimate for the larger counter
 
 ## 2. Time ranges
 
 - [x] 2.1 Test the case of issue 66 as a whole video and as a range, and ranges of that video
-      against the whole video, in `crates/psecheck-core/tests/flash/time_range.rs`; then add a
+      against the whole video, in `crates/seizurecheck-core/tests/flash/time_range.rs`; then add a
       counting window to the margin before and pin the new margins
 - [x] 2.2 Test that the case of issue 66 gives the same analysis on 1, 2, 3 and 16 threads, on a
       frame of three bands of rows

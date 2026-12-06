@@ -1,4 +1,4 @@
-# Rules for the crates psecheck depends on, checked by `cargo deny check` in
+# Rules for the crates seizurecheck depends on, checked by `cargo deny check` in
 # ci/check.sh. docs/agents/dependencies.md says how to add a crate.
 
 [graph]
@@ -14,10 +14,10 @@ unmaintained = "all"
 
 [licenses]
 # Exactly the licences the dependency graph carries today. A new one is a
-# decision about what psecheck ships, so it is added here by hand and never
+# decision about what seizurecheck ships, so it is added here by hand and never
 # arrives with a version bump.
 #
-# What may be added: permissive licences that let psecheck be distributed under
+# What may be added: permissive licences that let seizurecheck be distributed under
 # Apache-2.0 as one program statically linked with an LGPL build of FFmpeg, for
 # example BSD-2-Clause, BSD-3-Clause, ISC and Unicode-3.0. What may not: GPL and
 # AGPL, which would put the whole program under their terms, and any licence

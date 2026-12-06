@@ -1,7 +1,7 @@
 # ofcom-annex-1 Specification
 
 ## Purpose
-The limits of Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017) that psecheck
+The limits of Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017) that seizurecheck
 checks a video against, and the display the rule set assumes. Today these are the limits for
 luminance flashes and red flashes on SDR and HDR content.
 
@@ -73,7 +73,7 @@ frame. An area of exactly one quarter passes.
 ### Requirement: The nine-frame allowance follows from the count
 
 Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), paragraph 3.1.1 accepts
-flashes whose leading edges are 9 frames or more apart. psecheck SHALL read this as 9 frames at
+flashes whose leading edges are 9 frames or more apart. seizurecheck SHALL read this as 9 frames at
 the 25 frames per second of the United Kingdom, 360 ms, and SHALL have no separate test for it:
 such flashes never put seven transitions within one second. This is an interpretation, recorded
 in ADR 0157, and every verdict under the rule set SHALL list it as `nine-frames-are-360-ms`.
@@ -277,37 +277,15 @@ SHALL fail when it has more than five light-dark pairs of stripes and has been o
   Ofcom's table, or 16 and 90, 20.47 cd/m2 apart
 - **THEN** the first passes and the second fails
 
-### Requirement: The rule set states its edition, and its analysis version follows ADR 0032
+### Requirement: The rule set states its edition, and its analysis version starts at 1 and follows ADR 0032
 
 The rule set SHALL name its standard as "Ofcom Guidance Notes, Section 2, Annex 1" and its edition
 as the issue of 18 July 2017, and its verdicts are not provisional. Its analysis version SHALL go up
-with every change that could alter a verdict against this standard, as ADR 0032 records, and
-`crates/psecheck-core/tests/rule_set.rs` pins the current number. The scenarios below say what
-versions 1 to 4 covered.
-
-#### Scenario: The first analysis version
-
-- **WHEN** a result names analysis version 1
-- **THEN** it covers luminance flashes only
-
-#### Scenario: The second analysis version
-
-- **WHEN** a result names analysis version 2
-- **THEN** it covers SDR content only
-
-#### Scenario: The third analysis version
-
-- **WHEN** a result names analysis version 3
-- **THEN** it covers flashes only, and no regular pattern
-
-#### Scenario: The fourth analysis version
-
-- **WHEN** a result names analysis version 4
-- **THEN** a transition in the direction of the pixel's last one continued that run however long
-  ago the last one was
+with every change that could alter a verdict against this standard, as ADR 0032 and ADR 0329 record, and
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number. Version 1 is the first release's, as ADR 0329 records.
 
 #### Scenario: The current analysis version
 
 - **WHEN** a video is analysed against this rule set
 - **THEN** the result names Ofcom Guidance Notes, Section 2, Annex 1, the issue of 18 July 2017,
-  the analysis version that `crates/psecheck-core/tests/rule_set.rs` pins, not provisional
+  the analysis version that `crates/seizurecheck-core/tests/rule_set.rs` pins, not provisional

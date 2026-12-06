@@ -12,12 +12,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 FFmpeg 8.1.3 wrote a 48-frame MP4 without a Movie Extends Header (`mehd`). The whole file failed
 WCAG 2.3.1. Cutting it after one or two fragments, cutting it in the second fragment's audio,
-or changing the second media data box's size made psecheck pass the prefix without a note.
+or changing the second media data box's size made seizurecheck pass the prefix without a note.
 A second reproduction kept a nonzero `mehd` and cut at a fragment boundary. The cut passed
 at 0.24 s without a note, while the intact fixture's video lasts 0.36 s. Both headers give
 440 ms for the whole movie. How much of the missing data can the decoder establish from the
-remaining bytes? [Issue 240](https://github.com/martinfrancois/psecheck/issues/240),
-[issue 247](https://github.com/martinfrancois/psecheck/issues/247)
+remaining bytes? [Issue 240](https://github.com/martinfrancois/seizurecheck/issues/240),
+[issue 247](https://github.com/martinfrancois/seizurecheck/issues/247)
 
 ## Decision Drivers
 
@@ -65,7 +65,7 @@ frame count. The JSON keeps `video.unstated_length` and its existing fields.
 
 ### Confirmation
 
-Run `ci/run cargo test --locked -p psecheck-decode --test decode fragmented_mp4`. The tests
+Run `ci/run cargo test --locked -p seizurecheck-decode --test decode fragmented_mp4`. The tests
 cover boundary cuts, a cut in audio, malformed box sizes, a random access index and an
 EOF-sized media data box. Both the intact `mehd` fixture and the cut retaining its header get
 the note. The CLI test `a_fragment_cut_with_a_movie_duration_still_names_the_unverified_video_length`

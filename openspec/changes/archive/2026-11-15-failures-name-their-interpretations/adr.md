@@ -7,7 +7,7 @@ Yes, one.
 ## Decision records of this change
 
 - Added docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md: which lenient
-  readings psecheck evaluates and how, the class of every interpretation, what the report says
+  readings seizurecheck evaluates and how, the class of every interpretation, what the report says
   per failure and per rule set, and why `motion-counts-as-flashing` is outside the mechanism.
 - Narrowed docs/adr/0110-the-report-says-where-the-cores-result-is-incomplete.md: a failure is
   now marked as resting on an interpretation where an evaluated reading alone removes it.

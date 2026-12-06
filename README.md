@@ -1,19 +1,19 @@
-# psecheck: PSE check for video files
+# seizurecheck: find flashes in videos that can trigger seizures
 
-psecheck takes a video file and reports a pass or fail against each published photosensitive
+seizurecheck takes a video file and reports a pass or fail against each published photosensitive
 epilepsy (PSE) standard, with where, when and why. It is a command-line program
 with a reusable library inside, written in Rust.
 
 It gives one verdict per standard and no overall verdict. It never says a video is "safe". A pass
-means the video meets that standard's limits as psecheck measures them, and nothing more.
+means the video meets that standard's limits as seizurecheck measures them, and nothing more.
 [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists every known case where
-psecheck can pass what a stricter reading of a standard would fail, or judges other pictures than a
+seizurecheck can pass what a stricter reading of a standard would fail, or judges other pictures than a
 player shows.
 
-psecheck counts motion as flashing. When an edge moves, the pixels it crosses turn brighter and
+seizurecheck counts motion as flashing. When an edge moves, the pixels it crosses turn brighter and
 darker as they would in a flash, so harmless camera motion, pans and scrolling credits can fail a
 rule set. Seven attempts to tell motion from flashing were measured, and none was adopted, because
-each could let flashing content pass ([issue 37](https://github.com/martinfrancois/psecheck/issues/37)).
+each could let flashing content pass ([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)).
 A luminance flash failure with at least as many transitions as a box of the frame has pixels, of
 which at least an eighth balance as motion makes them, names the interpretation
 `motion-counts-as-flashing`. The still frames of the HTML report let you judge it: if the
@@ -21,12 +21,12 @@ picture only moves and no area turns bright and dark in place, the failure may c
 alone. [When a failure may come from motion](docs/reading-the-output.md#when-a-failure-may-come-from-motion)
 explains the note.
 
-[What makes psecheck different](docs/what-makes-psecheck-different.md) compares its methods with
+[What makes seizurecheck different](docs/what-makes-seizurecheck-different.md) compares its methods with
 those of the tools before it, with the sources.
 
 ## Status
 
-Pre-release. `psecheck <file>` decodes a video file or an animated image, analyses it, prints a
+Pre-release. `seizurecheck <file>` decodes a video file or an animated image, analyses it, prints a
 pass or a fail per rule set, and writes a JSON and an HTML report on request.
 
 It checks luminance flashes and red flashes on SDR and HDR (PQ and HLG) content against ITU-R
@@ -43,12 +43,12 @@ The analysis also checks regular patterns, such as stripes, rings and fences, ag
 pattern rules of ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline, and reports each
 pattern failure and pattern warning. WCAG and the Trace Center proposal have no pattern rule.
 
-The analysis lives in the `psecheck-core` library. The `psecheck-testgen` crate renders the Trace
+The analysis lives in the `seizurecheck-core` library. The `seizurecheck-testgen` crate renders the Trace
 Center's 346 test videos to frames in memory, with the expected verdict of each. Of the 334
 videos for the five rule sets they list, the analysis gives the listed verdict on 313. The
 tests name the other 21 and why. Nine have demonstrable source conflicts, and six Trace timing
 cases have source-backed dispositions. Six broadcast timing cases fail where their lists pass,
-because their flashes rise or fall over two frames and psecheck counts such a change. Four additional videos agree
+because their flashes rise or fall over two frames and seizurecheck counts such a change. Four additional videos agree
 overall but disagree on the kind of flash, for the same reason. [Reference dispositions](docs/reference-set/trace-disagreements.md)
 keep the original expectations beside the measured results and give the evidence for each case. The owner checks privately held
 recordings of two documented broadcasts whole, and both get the Ofcom fail that
@@ -57,10 +57,10 @@ and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/is
 record. A whole-file result does not verify the regulator's exact failure timing.
 No published test videos exist for the NHK/JBA guideline, so its limits are held by tests the
 project generates.
-The `psecheck-report` crate writes the JSON report, with a published schema in
-`crates/psecheck-report/schema/report.schema.json`, and the HTML report as one file that never
-animates; `crates/psecheck-report/tests/data/example-report.html` shows one.
-The `psecheck-decode` crate reads a video file or an animated image through a decode-only FFmpeg
+The `seizurecheck-report` crate writes the JSON report, with a published schema in
+`crates/seizurecheck-report/schema/report.schema.json`, and the HTML report as one file that never
+animates; `crates/seizurecheck-report/tests/data/example-report.html` shows one.
+The `seizurecheck-decode` crate reads a video file or an animated image through a decode-only FFmpeg
 build and hands out its frames with exact timestamps and the colour description. It refuses a
 damaged file, and a file it cannot read correctly, with the reason and the place. Its tests pass
 on Linux. On macOS and Windows they passed on an earlier state of the crate, and
@@ -68,7 +68,7 @@ on Linux. On macOS and Windows they passed on an earlier state of the crate, and
 
 ## Install
 
-There is no release yet. Until there is one, build psecheck from source, see
+There is no release yet. Until there is one, build seizurecheck from source, see
 [Build and check](#build-and-check).
 
 Each release will have one archive per platform: Linux x86-64 and ARM64 (any distribution),
@@ -83,8 +83,8 @@ install one:
    - macOS: `shasum -a 256 --check --ignore-missing checksums.txt`.
    - Windows: compare `(Get-FileHash <archive>).Hash` with the archive's SHA256 line.
 3. Optionally check where it was built, with the [GitHub CLI](https://cli.github.com):
-   `gh attestation verify <archive> --repo martinfrancois/psecheck`.
-4. Unpack it with `tar -xzf <archive>` (Windows 10 and newer ship `tar`) and run `psecheck`
+   `gh attestation verify <archive> --repo martinfrancois/seizurecheck`.
+4. Unpack it with `tar -xzf <archive>` (Windows 10 and newer ship `tar`) and run `seizurecheck`
    from the directory it creates. Its `README.txt` says what macOS and Windows ask before the
    first run.
 
@@ -93,16 +93,16 @@ install one:
 ## Usage
 
 ```sh
-psecheck video.mp4                                   # every rule set, summary on screen
-psecheck --standard itu-r-bt1702-3,wcag-2-3-1 video.mp4
-psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
-psecheck --json report.json --html report.html video.mp4
-psecheck --json - video.mp4 > report.json            # JSON in place of the summary
-psecheck --from 5:00 --to 5:20 film.mov               # only that time range
-psecheck --threads 4 video.mp4                       # analyse on 4 threads, same verdicts
+seizurecheck video.mp4                                   # every rule set, summary on screen
+seizurecheck --standard itu-r-bt1702-3,wcag-2-3-1 video.mp4
+seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
+seizurecheck --json report.json --html report.html video.mp4
+seizurecheck --json - video.mp4 > report.json            # JSON in place of the summary
+seizurecheck --from 5:00 --to 5:20 film.mov               # only that time range
+seizurecheck --threads 4 video.mp4                       # analyse on 4 threads, same verdicts
 ```
 
-`psecheck --help` lists the options and the identifier of each rule set. The exit code is 0 when
+`seizurecheck --help` lists the options and the identifier of each rule set. The exit code is 0 when
 every checked rule set passes, 1 when at least one fails, and 2 when there is no verdict, for
 example because the file is damaged.
 [docs/reading-the-output.md](docs/reading-the-output.md) explains the exit codes, the reports and
@@ -140,12 +140,12 @@ stored-picture behavior. Explicit presentation requires a source that has not al
 | Trace Center guidelines | 2024 proposal | A proposal, not a standard |
 | NHK/JBA guideline | Revision of 1 April 2020 | |
 
-The input is a video file in a container psecheck reads, or an animated image (GIF, animated
+The input is a video file in a container seizurecheck reads, or an animated image (GIF, animated
 WebP, APNG). The output is a summary, a JSON report and a self-contained HTML report.
 
 ## What it is not, for now
 
-psecheck does not fix videos. It does not check live sources such as screen capture, streams or
+seizurecheck does not fix videos. It does not check live sources such as screen capture, streams or
 cameras, and it does not test games or apps. It has no graphical front end. It ignores audio and
 does not check still images.
 
@@ -158,7 +158,7 @@ machine without them, use `ci/run` below.
 ```sh
 cargo xtask fetch-ffmpeg   # once: downloads and checks the pinned FFmpeg libraries
 cargo build
-cargo run -p psecheck-cli -- --help
+cargo run -p seizurecheck-cli -- --help
 ```
 
 `ci/run` runs every check CI runs, inside a container, and needs only `podman` or `docker`:

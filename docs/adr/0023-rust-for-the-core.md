@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-psecheck's core job is arithmetic on billions of pixels that must give the same verdict on every
+seizurecheck's core job is arithmetic on billions of pixels that must give the same verdict on every
 machine, shipped as one file people can download and run
 ([ADR 0018](0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)). Agents write most of the code. A later
 browser front end should reuse the analysis. A language research run compared six options. The owner

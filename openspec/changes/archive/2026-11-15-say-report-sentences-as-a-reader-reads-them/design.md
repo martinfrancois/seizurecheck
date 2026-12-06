@@ -2,10 +2,10 @@
 
 ## Context
 
-An interpretation of a rule set is a constant in `psecheck-core` with an identifier, a title (the
+An interpretation of a rule set is a constant in `seizurecheck-core` with an identifier, a title (the
 words a report lists) and a record. ADR 0165's table gives each one its applied reading, its
 lenient reading and its class, and a test holds the classes in the code to the table. The
-decoder's interpretations live in `psecheck-cli` and are not in the table. The report crate has
+decoder's interpretations live in `seizurecheck-cli` and are not in the table. The report crate has
 its own model, which the command fills (ADR 0061), and the summary uses the report crate's
 sentences so that both say the same.
 
@@ -13,7 +13,7 @@ sentences so that both say the same.
 
 **Goals:**
 
-- Sentences that say what psecheck found, in the words of the glossary.
+- Sentences that say what seizurecheck found, in the words of the glossary.
 - One list of applied readings: ADR 0165's table, held to the code by a test.
 - No verdict, number, result digest or analysis version changes.
 
@@ -21,8 +21,8 @@ sentences so that both say the same.
 
 - When the motion note appears. ADR 0158's eighth stays.
 - The decoder's error messages. A refusal names the file's path twice and counts frames from 0,
-  and those words belong with the decoder's checks in `psecheck-decode`, not with the reports
-  ([issue 126](https://github.com/martinfrancois/psecheck/issues/126)).
+  and those words belong with the decoder's checks in `seizurecheck-decode`, not with the reports
+  ([issue 126](https://github.com/martinfrancois/seizurecheck/issues/126)).
 
 ## Decisions
 

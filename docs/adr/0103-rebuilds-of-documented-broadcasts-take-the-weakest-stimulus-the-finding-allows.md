@@ -14,7 +14,7 @@ The go-public bar asks for real broadcasts with a documented outcome
 ([ADR 0019](0019-go-public-bar.md)), and those broadcasts are copyrighted
 ([ADR 0031](0031-reference-set-storage.md)). Ten published findings state a flash rate and a
 duration: the 1997 Pokemon episode, the Citroen advertisement ruled on by the ASA in 2012, and
-eight Ofcom Broadcast Bulletin findings. From those numbers psecheck can render a small synthetic
+eight Ofcom Broadcast Bulletin findings. From those numbers seizurecheck can render a small synthetic
 video, a rebuild, at test time. Two more findings describe a pass precisely enough to rebuild:
 the Dolce & Gabbana advertisement (ASA, 2007) and the large word of the Citroen advertisement.
 
@@ -46,7 +46,7 @@ an expected pass", because a fail of the weakest video the description allows im
 every stronger one, so the test claims no more than the finding states, and the rule gives one
 video per finding.
 
-The rule and the values it gives, as `crates/psecheck-testgen/src/documented.rs` applies them:
+The rule and the values it gives, as `crates/seizurecheck-testgen/src/documented.rs` applies them:
 
 * Every value is a `Value` with a `Basis`: `Stated` with the finding's words, `Reported` when
   only a secondary source states it, or `Assumed` with the reason. The Pokemon duration of 4 s is
@@ -96,14 +96,14 @@ flashes per second over at least a second, and every stated pass area is at or u
   those limits; a change to Ofcom's photometric model could flip them without the finding
   changing. That is intended: such a change must be noticed.
 * Bad, because a rebuild says nothing about what the broadcast looked like: its luminance, its
-  area and its motion are psecheck's choices. Only the real file, listed in
-  `docs/reference-set/broadcasts.toml`, can show that psecheck gets the broadcast right.
+  area and its motion are seizurecheck's choices. Only the real file, listed in
+  `docs/reference-set/broadcasts.toml`, can show that seizurecheck gets the broadcast right.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/documented_cases.rs` renders every rebuild and asserts its verdict,
+`crates/seizurecheck-core/tests/documented_cases.rs` renders every rebuild and asserts its verdict,
 the kind of every failure and that the failures overlap the sequences the finding says broke the
-limits. `crates/psecheck-testgen/tests/documented.rs` pins the SHA3-256 digest of each rebuild's
+limits. `crates/seizurecheck-testgen/tests/documented.rs` pins the SHA3-256 digest of each rebuild's
 frames and checks each rebuild against its entry in the list.
 
 ## Pros and Cons of the Options
@@ -140,4 +140,4 @@ Each gap gets a rebuild at its weakest and at its strongest value.
 * The findings, with citations, are in `docs/reference-set/broadcasts.toml`; the page
   `docs/reference-set/README.md` lists each rebuild with its expected and actual verdict.
 * The Pokemon rebuild is checked under the five rule sets with a red flash rule.
-  [Issue #28](https://github.com/martinfrancois/psecheck/issues/28) adds NHK/JBA.
+  [Issue #28](https://github.com/martinfrancois/seizurecheck/issues/28) adds NHK/JBA.

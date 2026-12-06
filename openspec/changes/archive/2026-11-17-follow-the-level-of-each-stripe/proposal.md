@@ -2,7 +2,7 @@
 
 ## Why
 
-[Stripes whose light stripes get darker and lighter in place](https://github.com/martinfrancois/psecheck/issues/149)
+[Stripes whose light stripes get darker and lighter in place](https://github.com/martinfrancois/seizurecheck/issues/149)
 are stationary in every tile: no pixel changes polarity and no end of a stripe moves. Stripes
 over 30.6% of the frame whose light stripes go from about 200 to about 109 cd/m2 and back three
 times a second pass, where the texts put stripes that flash at the limit of 25%.
@@ -33,7 +33,7 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/level.rs`, `motion.rs` and `detector.rs`, the analysis
+`crates/seizurecheck-core/src/pattern/level.rs`, `motion.rs` and `detector.rs`, the analysis
 versions of the four rule sets with a pattern rule and the results pinned with them, ADR 0167
 and ADR 0226, `docs/architecture/pattern-model.md`, `docs/what-a-pass-does-not-cover.md`, the
 smoke report digest, and the real-footage results.

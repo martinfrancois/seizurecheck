@@ -15,7 +15,7 @@ weights from chromaticities through equations 39 to 44; it is not an alias for m
 
 [ITU-R BT.2020-2, October 2015][bt2020], Tables 3 to 5, describes a BT.2020 system, practical
 curve/coefficient approximations and 10/12-bit narrow-range coding. Those system parameters
-do not replace H.273's separately signalled properties or restrict psecheck to those depths.
+do not replace H.273's separately signalled properties or restrict seizurecheck to those depths.
 The implementation chooses the smooth H.273 constants, not rounded constants selected by the
 10-bit or 12-bit transfer-tag names. Transfer codes 1 and 6 use that same H.273 curve.
 
@@ -30,7 +30,7 @@ bit-depth, range, transfer and primaries fields. [FFV1 RFC 9043][ffv1], sections
 reproducible lossless test fixtures; a tag alone does not prove sample preservation. They
 also do not justify an FFV1, Matroska or 4:4:4-only acceptance rule.
 
-Psecheck accepts matrix 10 on every otherwise supported planar carrier and chroma layout,
+Seizurecheck accepts matrix 10 on every otherwise supported planar carrier and chroma layout,
 with equal component depths from 8 through 16 and either range. Existing layout checks,
 chroma repetition and effective-metadata consistency rules still apply. Supported stated
 primaries retain their meaning. Missing primaries use the existing BT.2020 fallback and are
@@ -43,7 +43,7 @@ scope, not a claim that H.273 universally forbids every other combination. The v
 `Matrix::Bt2020Constant` carries this curve contract for core callers; a frame using it
 requires `Transfer::SdrVideo`. Packed RGB retains its existing identity-matrix treatment.
 Other reconstruction curves, chromaticity-derived code 13 and ICtCp remain work under
-[issue 15](https://github.com/martinfrancois/psecheck/issues/15).
+[issue 15](https://github.com/martinfrancois/seizurecheck/issues/15).
 
 ## Continuous reference
 
@@ -123,7 +123,7 @@ component curve to them and y, and computes linear green. Its factory requests t
 scene-referred curve and produces linear RGB. [`rec_709_oetf` and
 `rec_709_inverse_oetf`][zimg-gamma] floor negative input and retain their power branches above
 one; a subsequent forward transfer returns nonlinear RGB. This is pinned implementation
-behavior, not a normative clipping requirement or a claim that psecheck matches zimg's
+behavior, not a normative clipping requirement or a claim that seizurecheck matches zimg's
 floating-point results bit for bit.
 
 ## Deterministic arithmetic and table certificates
@@ -244,7 +244,7 @@ checkout and writes only numerical artifacts there:
 ```sh
 output_dir="$(mktemp -d)"
 python3 docs/research/bt2020-constant-luminance/generate.py --output-dir "$output_dir"
-cmp "$output_dir/vectors.csv" crates/psecheck-core/tests/data/bt2020-constant-vectors.csv
+cmp "$output_dir/vectors.csv" crates/seizurecheck-core/tests/data/bt2020-constant-vectors.csv
 ```
 
 The receipt records both precision runs, rounding margins, exact constant brackets, complete
@@ -262,19 +262,19 @@ smallest measured half-code margin exceeds 0.0065988.
 
 Implementation checks live in:
 
-* `crates/psecheck-core/tests/photometry_tables.rs`,
+* `crates/seizurecheck-core/tests/photometry_tables.rs`,
   `bt2020_constant_curve_tables_match_independent_smooth_functions`, for both complete digests.
-* `crates/psecheck-core/tests/conversion.rs`, for the 450 literal reference vectors, quantized
+* `crates/seizurecheck-core/tests/conversion.rs`, for the 450 literal reference vectors, quantized
   excursions, neutral endpoints, incompatible frame transfers, and existing row layouts.
-* `crates/psecheck-decode/tests/decode/constant_luminance.rs`,
+* `crates/seizurecheck-decode/tests/decode/constant_luminance.rs`,
   `supported_curves_open_and_preserve_constant_luminance_planes`, for four public decoder
   fixtures covering aliases 1/14 at 10-bit narrow range and 6/15 at 12-bit full range. The
   test compares every decoded plane sample and literal RGB row in all three pictures at
   25 Hz. Other cases test refusal
   of absent and incompatible transfer tags.
 
-The converter is `crates/psecheck-core/src/conversion/constant_luminance.rs`; exact decoder
-selection precedes SDR grouping in `crates/psecheck-decode/src/colour.rs`. Fixture coverage
+The converter is `crates/seizurecheck-core/src/conversion/constant_luminance.rs`; exact decoder
+selection precedes SDR grouping in `crates/seizurecheck-decode/src/colour.rs`. Fixture coverage
 is evidence for those files, not a universal carrier-conformance proof. Full integration,
 platform digests and regression checks remain part of the repository's normal CI contract.
 

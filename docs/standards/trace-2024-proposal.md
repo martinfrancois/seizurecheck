@@ -1,7 +1,7 @@
 # Trace Center 2024 proposal
 
 "Proposed Photosensitive Epilepsy Hazard guidance" by J. Bern Jordan and Gregg C. Vanderheiden,
-Trace Center, University of Maryland, 2024. It is a research proposal, not a standard; psecheck
+Trace Center, University of Maryland, 2024. It is a research proposal, not a standard; seizurecheck
 labels its verdict as a verdict against a proposal ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)). The text
 extends the existing guidelines to phones, large screens, HDR and high frame rates, and marks three
 of its values as working values.
@@ -78,12 +78,12 @@ More than 6 transitions is more than three flashes.
 | Count | more than 6 transitions | more than three flashes |
 | WCAG-style window | 416 x 416 CSS px | WCAG: 341 x 256 CSS px |
 
-psecheck applies each rule set's own boundaries ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)). The
+seizurecheck applies each rule set's own boundaries ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)). The
 416 x 416 window applies to the Trace 2024 rule set only.
 
 ## What the text leaves undefined
 
-| Gap | Where psecheck settles it |
+| Gap | Where seizurecheck settles it |
 | --- | --- |
 | Which of the three area cases applies to a file of unknown destination | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md): the 416 x 416 window, which Trace's own lists expect; a stated viewing condition ([ADR 0021](../adr/0021-viewing-condition-default-with-override.md)) selects the known-screen case; the television case is not applied |
 | "after gamma correction" next to "linear values" for saturated red | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): linear values, which Trace's own lists require. The equation's own wording says the same, as ISO Annex C and WCAG do; the Trace paper has the same conflict ([sources](../research/sources.md)) |

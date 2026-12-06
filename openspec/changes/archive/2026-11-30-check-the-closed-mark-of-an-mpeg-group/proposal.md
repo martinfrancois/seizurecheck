@@ -4,10 +4,10 @@
 
 When an MPEG-1 or MPEG-2 stream starts with an I picture and B pictures in a group marked
 `closed_gop`, FFmpeg decodes those B pictures with a grey frame in place of the picture before
-the group. psecheck took the
+the group. seizurecheck took the
 mark at its word (ADR 0186) and listed `closed-gop-flag-taken-at-its-word` in every verdict on
 such a stream. Where the mark is false, the verdict was on pictures that are partly grey
-([issue 136](https://github.com/martinfrancois/psecheck/issues/136)).
+([issue 136](https://github.com/martinfrancois/seizurecheck/issues/136)).
 
 ## What Changes
 
@@ -16,7 +16,7 @@ such a stream. Where the mark is false, the verdict was on pictures that are par
   predicts from it.
 - A stream whose B pictures predict backward only gets its verdict with no interpretation about
   the mark: reports no longer carry the interpretation `closed-gop-flag-taken-at-its-word`.
-- **BREAKING** for callers of the library: `Notes::closed_gop_pictures` of `psecheck-decode` is
+- **BREAKING** for callers of the library: `Notes::closed_gop_pictures` of `seizurecheck-decode` is
   removed.
 - The row "The closed_gop mark of an MPEG stream" leaves the limits page.
 - Seven new fixtures with a true and a false mark, in MPEG-1, MPEG-2 and interlaced MPEG-2 with
@@ -40,9 +40,9 @@ None.
 
 ## Impact
 
-- `psecheck-decode`: the decoder of MPEG video, the notes (`closed_gop_pictures` removed), the
+- `seizurecheck-decode`: the decoder of MPEG video, the notes (`closed_gop_pictures` removed), the
   fixtures and their digests.
-- `psecheck-cli`: the interpretation and its words.
+- `seizurecheck-cli`: the interpretation and its words.
 - Docs: ADR 0299, the narrowing line in ADR 0186, the docs index, the limits page, the research
   page on FFmpeg's MPEG samples, the fixtures README.
 - No analysis version or schema version changes: an interpretation id leaves the reports of the

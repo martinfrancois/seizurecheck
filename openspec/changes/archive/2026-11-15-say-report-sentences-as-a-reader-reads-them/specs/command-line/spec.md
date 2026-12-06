@@ -40,12 +40,12 @@ kind, time span, clause and area. Both SHALL be in the words of the HTML report.
 After the rule sets the summary SHALL give the viewing condition where a verdict depends on it,
 what about the file the verdicts do not cover, such as other video streams, the interpretations
 the verdicts relied on, each with its identifier and record, the evidence notes of the failing
-rule sets under a heading that names those rule sets, and what psecheck does not check yet.
+rule sets under a heading that names those rule sets, and what seizurecheck does not check yet.
 
 #### Scenario: What a pass does not cover
 
 - **WHEN** any video is checked
-- **THEN** the summary says that psecheck does not check flashes on a moving object yet, so a
+- **THEN** the summary says that seizurecheck does not check flashes on a moving object yet, so a
   pass says nothing about them
 
 #### Scenario: An interlaced file
@@ -70,7 +70,7 @@ distance. A rule set relies on the default when it has a window or a pattern rul
 
 #### Scenario: A stated screen
 
-- **WHEN** a user runs `psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4`
+- **WHEN** a user runs `seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4`
 - **THEN** the reports record a stated viewing condition of 509 by 286 mm seen from 711 mm
 - **AND** the summary holds no viewing-condition warning
 
@@ -88,16 +88,16 @@ distance. A rule set relies on the default when it has a window or a pattern rul
 
 #### Scenario: A screen without a distance
 
-- **WHEN** a user runs `psecheck --screen-mm 509x286 video.mp4`
+- **WHEN** a user runs `seizurecheck --screen-mm 509x286 video.mp4`
 - **THEN** the exit code is 2
 
 ### Requirement: The summary says what the lenient readings do
 
 Under each failure the summary SHALL say which evaluated lenient reading removes it alone, or that
 the evaluated readings remove it together, or that it remains under every evaluated reading and
-which readings psecheck does not evaluate for it. It SHALL name each interpretation by the reading
-psecheck applies, with its identifier in parentheses. Under each failing rule set it SHALL say
-whether the video would pass under the lenient readings psecheck evaluates.
+which readings seizurecheck does not evaluate for it. It SHALL name each interpretation by the reading
+seizurecheck applies, with its identifier in parentheses. Under each failing rule set it SHALL say
+whether the video would pass under the lenient readings seizurecheck evaluates.
 
 #### Scenario: Ofcom's nine frames at 30 frames per second
 
@@ -105,4 +105,4 @@ whether the video would pass under the lenient readings psecheck evaluates.
   second
 - **THEN** each failure says it rests on one interpretation alone, "the 9 frames are 360 ms, 9
   frames at 25 frames per second (nine-frames-are-360-ms)", and the rule set says the video would
-  pass under the lenient readings psecheck evaluates
+  pass under the lenient readings seizurecheck evaluates

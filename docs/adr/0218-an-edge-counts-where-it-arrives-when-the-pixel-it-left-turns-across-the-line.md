@@ -15,7 +15,7 @@ of edges: a pixel at an end of its stripe that keeps its polarity and its primar
 counts the edge there when the edge moves away from it. A tile is changing when the edges of its
 neighbourhood, or of the tile alone, agree on one way and later on the other.
 
-[Issue 158](https://github.com/martinfrancois/psecheck/issues/158): upright stripes with a period
+[Issue 158](https://github.com/martinfrancois/seizurecheck/issues/158): upright stripes with a period
 of 120 pixels over 30.6% of a 1920 x 1080 frame, cut into level bands of 24 or 48 rows, every
 other band jumping a pixel forward while the bands between jump a pixel back, and all returning
 half a second later, were not changing, and passed. The issue put it down to edges that cancel
@@ -36,12 +36,12 @@ How should the motion stage count a move whose pixel left behind turns to anothe
 
 * No changing pattern between 25% and 40% of the frame may pass that fails today: the attack
   scenes of ADR 0167 and the scenes of
-  [issue 130](https://github.com/martinfrancois/psecheck/issues/130),
-  [issue 132](https://github.com/martinfrancois/psecheck/issues/132),
-  [issue 137](https://github.com/martinfrancois/psecheck/issues/137),
-  [issue 138](https://github.com/martinfrancois/psecheck/issues/138),
-  [issue 139](https://github.com/martinfrancois/psecheck/issues/139) and
-  [issue 144](https://github.com/martinfrancois/psecheck/issues/144).
+  [issue 130](https://github.com/martinfrancois/seizurecheck/issues/130),
+  [issue 132](https://github.com/martinfrancois/seizurecheck/issues/132),
+  [issue 137](https://github.com/martinfrancois/seizurecheck/issues/137),
+  [issue 138](https://github.com/martinfrancois/seizurecheck/issues/138),
+  [issue 139](https://github.com/martinfrancois/seizurecheck/issues/139) and
+  [issue 144](https://github.com/martinfrancois/seizurecheck/issues/144).
 * Still patterns stay stationary: the 250 encoded still patterns of
   [ADR 0207](0207-an-edge-lies-at-the-middle-between-its-two-stripes.md) and the 72 drawn ones
   under noise.
@@ -90,9 +90,9 @@ change for 0.1 s and fail.
 ### Confirmation
 
 `an_edge_counts_where_it_arrives_when_the_pixel_it_left_is_found_across_the_line` in
-`crates/psecheck-core/src/pattern/motion.rs` and
+`crates/seizurecheck-core/src/pattern/motion.rs` and
 `coarse_stripes_in_bands_that_jump_opposite_ways_over_a_quarter_fail` in
-`crates/psecheck-core/tests/pattern/oscillation.rs`. `turned_across` in `motion.rs` points here.
+`crates/seizurecheck-core/tests/pattern/oscillation.rs`. `turned_across` in `motion.rs` points here.
 
 ## Pros and Cons of the Options
 

@@ -1,18 +1,18 @@
-psecheck: PSE check for video files
+seizurecheck: find flashes in videos that can trigger seizures
 ====================================
 
-psecheck reads a video file or an animated image and gives a pass or a fail
+seizurecheck reads a video file or an animated image and gives a pass or a fail
 against each published photosensitive epilepsy (PSE) standard it checks, with
 where, when and why. A pass means the video stays within that standard's
-limits as psecheck measures them, and nothing more. psecheck never says that a
+limits as seizurecheck measures them, and nothing more. seizurecheck never says that a
 video is safe.
 
 Run it
 ------
 
-  psecheck video.mp4                                  every rule set, summary on screen
-  psecheck --json report.json --html report.html video.mp4
-  psecheck --help                                     every option and rule set
+  seizurecheck video.mp4                                  every rule set, summary on screen
+  seizurecheck --json report.json --html report.html video.mp4
+  seizurecheck --help                                     every option and rule set
 
 Exit code 0: every checked rule set passes. 1: at least one fails. 2: no
 verdict, for example because the file is damaged.
@@ -33,21 +33,21 @@ README says how.
   macOS refuses to open a downloaded copy. Remove the quarantine mark from the
   checked file, then run it:
 
-    xattr -d com.apple.quarantine psecheck
+    xattr -d com.apple.quarantine seizurecheck
 
 - Windows 10 or newer, x86-64: the program is not signed, and it needs no
   Visual C++ runtime. If Windows blocks it, run this once in PowerShell in the
   folder of the checked file:
 
-    Unblock-File psecheck.exe
+    Unblock-File seizurecheck.exe
 
 What this archive holds
 -----------------------
 
-  psecheck (psecheck.exe on Windows)  the program
+  seizurecheck (seizurecheck.exe on Windows)  the program
   README.txt                          this file
-  LICENSE                             psecheck's licence, Apache-2.0
-  NOTICE                              psecheck's notices
+  LICENSE                             seizurecheck's licence, Apache-2.0
+  NOTICE                              seizurecheck's notices
   THIRD-PARTY.txt                     the licences of the Rust crates in the
                                       program
   ffmpeg/BUILD-INFO                   the FFmpeg version, its configure
@@ -62,8 +62,8 @@ FFmpeg
 The program contains a decode-only build of FFmpeg, under the GNU Lesser
 General Public License, version 2.1 or later, with dav1d (BSD 2-Clause
 licence) and zlib (zlib licence) inside it. ffmpeg/BUILD-INFO names the exact
-source and how it was built. To run psecheck with a changed FFmpeg, build
-psecheck from its source against your FFmpeg build. The source, and
+source and how it was built. To run seizurecheck with a changed FFmpeg, build
+seizurecheck from its source against your FFmpeg build. The source, and
 docs/releasing.md with the steps, are at
 
-  https://github.com/martinfrancois/psecheck
+  https://github.com/martinfrancois/seizurecheck

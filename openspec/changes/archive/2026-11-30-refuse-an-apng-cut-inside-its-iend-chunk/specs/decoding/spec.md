@@ -2,7 +2,7 @@
 
 ### Requirement: A GIF or APNG file without the mark that ends it
 
-Where decoding reaches the end of a file whose end psecheck read when it opened it, decoding
+Where decoding reaches the end of a file whose end seizurecheck read when it opened it, decoding
 SHALL end with a damage error if the blocks of a GIF starting with its signature run to that
 end without the trailer (GIF89a, section 27), or the chunks of an animated APNG do not end at a
 complete `IEND` chunk (PNG Third Edition, 11.2.4). Bytes after the mark SHALL NOT count as a

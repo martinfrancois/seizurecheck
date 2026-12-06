@@ -14,7 +14,7 @@ between rule sets with equal parameters. See proposal.md for why two more pairs 
 **Non-Goals:**
 
 - A new layout of the rings, or work on the area stage. Both waited for the motion design of
-  [issue 37](https://github.com/martinfrancois/psecheck/issues/37) when this change was made.
+  [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) when this change was made.
 
 ## Decisions
 

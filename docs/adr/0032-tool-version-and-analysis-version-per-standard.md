@@ -13,6 +13,11 @@ a change that only adds an interpretation that results list, and can alter no ve
 fingerprint and keeps the analysis version. Its pull request shows that every old fingerprint
 still holds with that interpretation left out of the fingerprinted text.
 
+Narrowed by [ADR 0329](0329-the-version-numbers-restart-at-the-first-release.md): each analysis
+version is 1 at the first release and goes up from there. Until that release it stays 1, and a
+change that alters results updates the pinned digests and the recorded results only. A number
+that a record written before the restart names counts no released version.
+
 ## Context and Problem Statement
 
 A broadcaster who passed a film with one release needs to know whether the next release could judge

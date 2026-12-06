@@ -18,7 +18,7 @@ pixel for the three frames it keeps at 30 frames per second.
 [ADR 0302](0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md) lists
 8-bit code values for 8-bit video as one of three ways to hold less per pixel, and says that each
 needs a measurement of time of its own
-([issue 54](https://github.com/martinfrancois/psecheck/issues/54)). Can the analysis keep the code
+([issue 54](https://github.com/martinfrancois/seizurecheck/issues/54)). Can the analysis keep the code
 values of 8-bit video in a byte each without making it slower or changing a result?
 
 ## Decision Drivers
@@ -79,7 +79,7 @@ panicking, which keeps a panic out of the loops over the pixels; a debug build a
 ### Confirmation
 
 `only_an_analysis_of_8_bit_video_keeps_its_code_values_in_a_byte` and
-`a_byte_gives_back_the_code_values_it_keeps` in `crates/psecheck-core/src/analysis/stages.rs`
+`a_byte_gives_back_the_code_values_it_keeps` in `crates/seizurecheck-core/src/analysis/stages.rs`
 check the choice of the type and the way to a byte and back. The pinned digests of
 `generated_digest.rs`, which hold packed R'G'B' at 8 bits and Y'CbCr at 8 and 10 bits,
 `result_digest.rs`, the pattern tests and the real footage stay as they are. The figures come back

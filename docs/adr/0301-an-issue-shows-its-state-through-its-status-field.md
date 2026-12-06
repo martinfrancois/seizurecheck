@@ -60,7 +60,7 @@ asked for it: the status belongs to the issue and needs no board.
 * Bad, because nothing runs the audit by itself while the repository is private, so the state
   is only as true as the last person or agent left it.
   [The issue about a workflow that runs the
-  audit](https://github.com/martinfrancois/psecheck/issues/318) covers that once hosted runs are
+  audit](https://github.com/martinfrancois/seizurecheck/issues/318) covers that once hosted runs are
   free.
 
 ### Confirmation

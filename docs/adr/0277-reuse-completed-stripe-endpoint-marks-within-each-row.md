@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 164](https://github.com/martinfrancois/psecheck/issues/164) identifies repeated tile
+[Issue 164](https://github.com/martinfrancois/seizurecheck/issues/164) identifies repeated tile
 queries for pixels of the same stripe. At `606f2c01742afb2c0bc679a4e2eec6eca3d1d81f`,
 `MotionWindow::read_completed` calls `endpoint_marks` for each admitted pixel. Each call reads
 up to four samples: both stripe endpoints and their outside neighbours. Along a row, pixels
@@ -139,7 +139,7 @@ argument selects the analysis thread count. The probe source SHA-256 is
 The standard benchmark uses the unchanged `analysis_speed` and `pattern_speed` examples:
 
 ```sh
-ci/run cargo build --release --locked -p psecheck-core --example analysis_speed --example pattern_speed
+ci/run cargo build --release --locked -p seizurecheck-core --example analysis_speed --example pattern_speed
 ci/run cargo xtask benchmark /path/to/baseline/examples /path/to/candidate/examples
 ```
 

@@ -5,7 +5,7 @@
 Single-pixel light lines that pulse in place pass under the stationary-pattern limit even when
 covering more than a quarter of the frame. The frame map provides no pulse level for their
 single sample. A separate softened reproduction needs a frame-map trace before attributing it
-to the same cause. [Issue 241](https://github.com/martinfrancois/psecheck/issues/241)
+to the same cause. [Issue 241](https://github.com/martinfrancois/seizurecheck/issues/241)
 
 ## What changes
 

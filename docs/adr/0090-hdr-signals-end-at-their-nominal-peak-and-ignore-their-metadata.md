@@ -74,7 +74,7 @@ after the tables.
 Deciding steps of the [four-step procedure](0015-four-step-procedure-for-interpretations.md): step
 1a for the levels above 1 and for the metadata. BT.1702-3 Annex 2 names the peak of each screen,
 10,000 cd/m2 for PQ and 1,000 for HLG, and a screen with that peak can't show more. No text that
-psecheck checks names a mastering display or a tone mapping.
+seizurecheck checks names a mastering display or a tone mapping.
 
 ### Consequences
 
@@ -98,12 +98,12 @@ psecheck checks names a mastering display or a tone mapping.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/photometry_hdr.rs` holds the luminance of the code values on both sides
+`crates/seizurecheck-core/tests/photometry_hdr.rs` holds the luminance of the code values on both sides
 of 20 and 160 cd/m2 at 10 and 12 bit, narrow and full range, for PQ and HLG, worked out apart from
 the code in 60-digit decimal arithmetic. It also holds the light of code values above nominal
 peak, the primaries of BT.2020 and P3, and the system gamma table.
-`crates/psecheck-core/tests/photometry_tables.rs` pins the digest of every table.
-`crates/psecheck-core/tests/flash/hdr.rs` holds whole videos on both sides of every HDR limit.
+`crates/seizurecheck-core/tests/photometry_tables.rs` pins the digest of every table.
+`crates/seizurecheck-core/tests/flash/hdr.rs` holds whole videos on both sides of every HDR limit.
 
 ## Pros and Cons of the Options
 

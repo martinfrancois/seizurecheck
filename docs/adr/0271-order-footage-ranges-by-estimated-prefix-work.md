@@ -14,7 +14,7 @@ The real-footage task launches a separate CLI analysis for each requested range.
 six rule sets. Their combined margins read from the start because WCAG luminance needs turning
 points of unlimited age. A late, short range therefore reads its prefix too. In revision
 08a6608, `Part::pixels_to_analyse` returns no estimate for every range, so all ranges tie and
-start in list order. [Issue 275](https://github.com/martinfrancois/psecheck/issues/275) tracks reducing iteration time.
+start in list order. [Issue 275](https://github.com/martinfrancois/seizurecheck/issues/275) tracks reducing iteration time.
 
 [ADR 0229](0229-the-real-footage-check-starts-the-longest-runs-first.md) orders known whole files
 by pixels times frames and leaves unknown work first. How should ranges within that previously
@@ -66,7 +66,7 @@ requirement needs this assumption reviewed.
 The three-range measurement below found shorter elapsed times with identical reports. It does
 not predict the full workload's runtime, and ADR 0229's historical measurements do not measure
 this ordering change. Repeated prefix analysis remains; this does not implement batched detection or close
-[issue 275](https://github.com/martinfrancois/psecheck/issues/275).
+[issue 275](https://github.com/martinfrancois/seizurecheck/issues/275).
 
 ### Confirmation
 

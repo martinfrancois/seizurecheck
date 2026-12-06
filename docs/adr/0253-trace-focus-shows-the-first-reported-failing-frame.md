@@ -10,7 +10,7 @@ informed: [martinfrancois]
 
 ## Context and Problem Statement
 
-[Issue 39](https://github.com/martinfrancois/psecheck/issues/39) describes Trace failures
+[Issue 39](https://github.com/martinfrancois/seizurecheck/issues/39) describes Trace failures
 whose pixels lie far apart. The union bounding box already shown in HTML then covers most
 of the frame. [ADR 0046](0046-trace-2024-admits-transitions-through-a-synchrony-gate.md)
 counts admitted transitions per pixel, so a failure can cover very few pixels even though

@@ -2,7 +2,7 @@
 
 Two small patches finish flashing in succession within one second. At the end of the second,
 WCAG reports their summed area even though the first patch held still throughout the second
-burst. [Reproduction and area rule](https://github.com/martinfrancois/psecheck/issues/293)
+burst. [Reproduction and area rule](https://github.com/martinfrancois/seizurecheck/issues/293)
 
 ## What Changes
 

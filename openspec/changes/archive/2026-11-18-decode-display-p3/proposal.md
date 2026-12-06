@@ -4,7 +4,7 @@
 
 The core already describes P3 with the D65 white, but the decoder refuses its `smpte432`
 tag. The original `ffv1-unsupported-primaries.mkv` fixture therefore gets no decoded frame.
-This completes the Display P3 portion of [issue 15](https://github.com/martinfrancois/psecheck/issues/15).
+This completes the Display P3 portion of [issue 15](https://github.com/martinfrancois/seizurecheck/issues/15).
 
 ## What changes
 

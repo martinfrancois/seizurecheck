@@ -3,13 +3,13 @@
 ## Why
 
 An MPEG-1 clip of the real footage, `dog-cart-1947-4x3.mpg`, gets no verdict today. FFmpeg's
-decoder, with the error detection `bitstream` that psecheck sets, reports the zero bits after the
+decoder, with the error detection `bitstream` that seizurecheck sets, reports the zero bits after the
 last slice of three of its pictures as damage. ISO/IEC 11172-2 allows any number of zero bytes
 before a start code, so the bits are stuffing, not damage. A picture overwritten with zeros looks
 the same to FFmpeg's parser, so the stream must show that no picture is missing.
 
 Issue:
-[An MPEG-1 clip that FFmpeg plays gets no verdict](https://github.com/martinfrancois/psecheck/issues/38).
+[An MPEG-1 clip that FFmpeg plays gets no verdict](https://github.com/martinfrancois/seizurecheck/issues/38).
 
 ## What Changes
 
@@ -44,6 +44,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/stuffing.rs`, the packet loop in `crates/psecheck-decode/src/ffi`,
-`crates/psecheck-cli/src/decoder.rs`, twenty-one new fixtures from `generate.sh`, ADR 0172 and
+`crates/seizurecheck-decode/src/stuffing.rs`, the packet loop in `crates/seizurecheck-decode/src/ffi`,
+`crates/seizurecheck-cli/src/decoder.rs`, twenty-one new fixtures from `generate.sh`, ADR 0172 and
 the real-footage documents.

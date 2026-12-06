@@ -7,7 +7,7 @@ Part 391.
 
 - Where to get it: buy it from ISO ([catalogue page](https://www.iso.org/standard/56350.html)) or a
   national standards body. Not freely available.
-- What psecheck is built from: the German draft E DIN EN ISO 9241-391:2014-04 (the same text as
+- What seizurecheck is built from: the German draft E DIN EN ISO 9241-391:2014-04 (the same text as
   ISO/DIS 9241-391:2014, 21 pages; it replaced the draft of 2013-01). The owner holds a copy and may
   not share it. The draft is not in this repository and is never quoted. Everything below restates
   the draft in our own words with its clause numbers, plus what public sources report about the
@@ -53,7 +53,7 @@ table; the draft says 20 or more. WCAG 2.2, which cites ISO for its red note, al
 
 ## What the draft leaves undefined or differs on
 
-| Point | Where psecheck settles it |
+| Point | Where seizurecheck settles it |
 | --- | --- |
 | The published 2016 text may differ from the 2014 draft | Provisional verdict label ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)) |
 | 3.1 defines a flash in relative luminance while 5.2.1 sets limits in cd/m2 | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md): the limits of 5.2.1 are applied in cd/m2 on a 200 cd/m2 screen |

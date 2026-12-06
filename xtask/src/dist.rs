@@ -1,4 +1,4 @@
-//! Builds the release archive of the `psecheck` program for one target.
+//! Builds the release archive of the `seizurecheck` program for one target.
 //!
 //! `cargo xtask dist --target <target>` is the one command that makes a release archive, on a
 //! maintainer's machine and in the release workflow alike. It fetches the FFmpeg build the
@@ -67,8 +67,8 @@ pub const TARGETS: [ReleaseTarget; 5] = [
 ];
 
 /// The package and the program a release ships.
-pub const PACKAGE: &str = "psecheck-cli";
-pub const PROGRAM: &str = "psecheck";
+pub const PACKAGE: &str = "seizurecheck-cli";
+pub const PROGRAM: &str = "seizurecheck";
 
 /// The files of the repository that every archive carries, with their name in the archive.
 const REPOSITORY_FILES: [(&str, &str); 4] = [
@@ -355,10 +355,10 @@ fn cargo_home() -> Option<PathBuf> {
 }
 
 /// The variable that names the Git reference the HTML report links decision records at. The
-/// report crate reads it when it is compiled, in `crates/psecheck-report/src/html/view.rs`; a
+/// report crate reads it when it is compiled, in `crates/seizurecheck-report/src/html/view.rs`; a
 /// test below keeps the two names equal. Why a release links its tag:
 /// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
-const RECORDS_AT: &str = "PSECHECK_RECORDS_AT";
+const RECORDS_AT: &str = "SEIZURECHECK_RECORDS_AT";
 
 /// The release tag of `version`, `v<version>`, as release-please names it
 /// (`docs/adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md`).
@@ -371,7 +371,7 @@ fn release_tag(version: &str) -> String {
 /// built.
 fn rustflags(repository: &Path, target: &ReleaseTarget) -> Vec<String> {
     let mut flags = vec![format!(
-        "--remap-path-prefix={}=/psecheck",
+        "--remap-path-prefix={}=/seizurecheck",
         repository.display()
     )];
     if let Some(home) = cargo_home() {
@@ -502,7 +502,7 @@ mod tests {
                 .and_then(|(_, value)| value)
                 .and_then(|value| value.to_str())
                 .expect("the command sets encoded Rust flags");
-            assert!(encoded.starts_with("-D\x1fwarnings\x1f-Lnative=caller library path\x1f--remap-path-prefix=checkout=/psecheck"));
+            assert!(encoded.starts_with("-D\x1fwarnings\x1f-Lnative=caller library path\x1f--remap-path-prefix=checkout=/seizurecheck"));
             assert_eq!(
                 encoded.contains("link-arg=/Brepro"),
                 target.rust == "x86_64-pc-windows-msvc"
@@ -525,7 +525,7 @@ mod tests {
                 "--locked",
                 "--release",
                 "--package",
-                "psecheck-cli",
+                "seizurecheck-cli",
                 "--target",
                 "x86_64-pc-windows-msvc"
             ]
@@ -537,7 +537,7 @@ mod tests {
             .and_then(|value| value.to_str())
             .expect("the command sets encoded Rust flags");
         let flags: Vec<_> = encoded.split('\x1f').collect();
-        assert!(flags.contains(&"--remap-path-prefix=checkout with spaces=/psecheck"));
+        assert!(flags.contains(&"--remap-path-prefix=checkout with spaces=/seizurecheck"));
         assert!(
             flags
                 .windows(2)
@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(release_tag("1.2.3"), "v1.2.3");
         let view = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../crates/psecheck-report/src/html/view.rs"),
+                .join("../crates/seizurecheck-report/src/html/view.rs"),
         )
         .expect("the report crate's view is readable");
         assert!(
@@ -601,7 +601,8 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
 
     impl Scratch {
         fn new(test: &str) -> Self {
-            let path = env::temp_dir().join(format!("psecheck-dist-{}-{test}", std::process::id()));
+            let path =
+                env::temp_dir().join(format!("seizurecheck-dist-{}-{test}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).expect("the temporary directory can be written");
             Self(path)
@@ -725,7 +726,7 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
             "ffmpeg",
         )
         .expect("a file");
-        let program = scratch.0.join("psecheck.exe");
+        let program = scratch.0.join("seizurecheck.exe");
         fs::write(&program, "program").expect("a file");
         let windows = target("x86_64-pc-windows-msvc").expect("a release target");
         contents(repository(), windows, "1.2.3", &program, &ffmpeg_directory)
@@ -736,7 +737,7 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
     fn an_archive_holds_the_program_the_licences_and_the_build_information() {
         let scratch = Scratch::new("contents");
         let contents = sample_contents(&scratch);
-        assert_eq!(contents.top, "psecheck-1.2.3-x86_64-pc-windows-msvc");
+        assert_eq!(contents.top, "seizurecheck-1.2.3-x86_64-pc-windows-msvc");
         let names: Vec<(&str, bool)> = contents
             .files
             .iter()
@@ -752,7 +753,7 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
                 ("ffmpeg/BUILD-INFO", false),
                 ("ffmpeg/licenses/FFmpeg-LICENSE.md", false),
                 ("ffmpeg/licenses/zlib-LICENSE", false),
-                ("psecheck.exe", true),
+                ("seizurecheck.exe", true),
             ]
         );
     }
@@ -786,7 +787,7 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         let second = scratch.0.join("second.tar.gz");
         write_archive(&contents, 1_700_000_000, &first).expect("an archive");
         // Another modification time on disk must not reach the archive.
-        fs::write(scratch.0.join("psecheck.exe"), "program").expect("a file");
+        fs::write(scratch.0.join("seizurecheck.exe"), "program").expect("a file");
         write_archive(&contents, 1_700_000_000, &second).expect("an archive");
         assert_eq!(fs::read(&first).ok(), fs::read(&second).ok());
 
@@ -795,16 +796,16 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         assert_eq!(
             names[..4],
             [
-                "psecheck-1.2.3-x86_64-pc-windows-msvc/",
-                "psecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/",
-                "psecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/licenses/",
-                "psecheck-1.2.3-x86_64-pc-windows-msvc/LICENSE",
+                "seizurecheck-1.2.3-x86_64-pc-windows-msvc/",
+                "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/",
+                "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/licenses/",
+                "seizurecheck-1.2.3-x86_64-pc-windows-msvc/LICENSE",
             ]
         );
         assert!(found.iter().all(|&(_, _, mtime, _)| mtime == 1_700_000_000));
         let program = found
             .iter()
-            .find(|(name, ..)| name.ends_with("/psecheck.exe"))
+            .find(|(name, ..)| name.ends_with("/seizurecheck.exe"))
             .expect("the program");
         assert_eq!(
             (program.1, program.3.as_slice()),

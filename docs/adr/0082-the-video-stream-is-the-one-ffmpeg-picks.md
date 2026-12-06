@@ -58,7 +58,7 @@ it is the stream FFmpeg-based players show, and the caller can still reach every
 ### Confirmation
 
 `the_default_stream_is_the_one_ffmpeg_picks_and_another_can_be_asked_for` in
-`crates/psecheck-decode/tests/decode/facts.rs` and `a_picture_attached_to_a_file_is_not_a_video`
+`crates/seizurecheck-decode/tests/decode/facts.rs` and `a_picture_attached_to_a_file_is_not_a_video`
 in `tests/decode/refusals.rs`. The unit tests of `unattached` in `src/ffi/mod.rs` cover a pick
 that is an attached picture, for which no fixture could be made: no writer of the FFmpeg that
 makes the fixtures ranks cover art above a video.

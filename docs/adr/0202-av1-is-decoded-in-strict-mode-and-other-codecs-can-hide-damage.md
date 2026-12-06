@@ -14,13 +14,13 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 error, fails a call, or marks a packet or a frame as damaged. For most codecs, damage in the coded
 picture data does none of these: the decoder reads the changed bytes as other data and returns
 other pictures, and the file gets a verdict on pictures it was not encoded with
-([issue 193](https://github.com/martinfrancois/psecheck/issues/193)).
+([issue 193](https://github.com/martinfrancois/seizurecheck/issues/193)).
 
 The trial behind this record encoded one clip, `testsrc2` at 160 by 120, 25 frames per second,
 2 seconds, with FFmpeg 8.1.3 in each codec below, and made 40 damaged copies of each. Copy `i`
 took its place, uniform over the file, from Python's `random.Random` seeded with the file's base
 name and `i`; odd copies had that byte XORed with a value from 1 to 255, even copies had 16 bytes
-of noise written from there. psecheck's decoder (FFmpeg 9.0.2, dav1d 1.5.4, one thread) read
+of noise written from there. seizurecheck's decoder (FFmpeg 9.0.2, dav1d 1.5.4, one thread) read
 each copy, and its frames and times were compared with those of the clean file:
 
 | Codec, encoder | Refused | Same frames | Read, with other pictures | What finds the damage |
@@ -59,11 +59,11 @@ start of a tile and not where its data ends (`decode_tiles` in `libavcodec/vp9.c
 A trial of 20 damaged copies each of 10 more codecs, decoded with FFmpeg 8.1.3, read most of
 them to other pictures too: 20 of 20 in raw video, HuffYUV and UtVideo, 19 in JPEG 2000 and
 QuickTime RLE, 11 in Cinepak, 5 in DV and MS-MPEG4, 3 in MPEG-1 and H.263. FFmpeg has hundreds of
-decoders that psecheck opens in the listed containers
+decoders that seizurecheck opens in the listed containers
 ([ADR 0079](0079-only-listed-containers-are-opened.md)); a codec this record does not name is one
-whose damage psecheck may not see.
+whose damage seizurecheck may not see.
 
-So psecheck can refuse every damaged file and no undamaged one only where a checksum covers the
+So seizurecheck can refuse every damaged file and no undamaged one only where a checksum covers the
 coded data: PNG chunks, Ogg pages and FFV1 slices with checksums. In H.264, MPEG-1, MPEG-2 and
 H.263 the decoder's checks find most of the damage, and in VP8, HEVC, lossy WebP, FFV1 level 1,
 raw video, HuffYUV and UtVideo almost none. In MPEG-4 Part 2 the trial read no copy to other
@@ -76,14 +76,14 @@ symbol, and dav1d checks this when FFmpeg's `strict` option asks for compliance
 (`check_trailing_bits_after_symbol_coder` in dav1d's `src/decode.c`). A damaged symbol shifts
 where the symbols end, so the check finds most damage in the tile.
 
-Can psecheck tell a damaged file from an undamaged one, and for which codecs?
+Can seizurecheck tell a damaged file from an undamaged one, and for which codecs?
 
 ## Decision Drivers
 
 * A damaged file must not get a verdict on pictures it was not encoded with
   ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)).
 * An undamaged file must still get its verdict.
-* The decoders are FFmpeg's and dav1d's as built, without changes of psecheck's own.
+* The decoders are FFmpeg's and dav1d's as built, without changes of seizurecheck's own.
 
 ## Considered Options
 
@@ -99,7 +99,7 @@ refuses the damaged AV1 files this record found and no undamaged one, and becaus
 FFmpeg's finds the damage in the other codecs.
 
 The decoder sets `strict` to `strict` for AV1 alone, in
-`crates/psecheck-decode/src/ffi/mod.rs`. The trial made 520 damaged AV1 copies: the 120 above,
+`crates/seizurecheck-decode/src/ffi/mod.rs`. The trial made 520 damaged AV1 copies: the 120 above,
 and 40 each of 10 more encoder settings (10 bit, 4:4:4, tiles, lossless, film grain, an AVIF
 picture). Without strict mode 440 were refused, 5 decoded to the same frames and 75 were read
 with other pictures. With it 514 are refused, 5 decode to the same frames, and one is read with
@@ -108,14 +108,14 @@ chroma samples: a change in the last bytes before the trailing bits can change t
 without moving their end. Of the 239 copies of the `av1.ivf` fixture with one byte inverted, two
 are read with other pictures, both in the last three bytes of a tile.
 
-Strict mode refused none of the undamaged AV1 files the trial decoded with psecheck's decoder:
+Strict mode refused none of the undamaged AV1 files the trial decoded with seizurecheck's decoder:
 22 AV1 conformance streams of the Alliance for Open Media (8 and 10 bit, film grain, monochrome,
 scalable streams, intra block copy, every quantiser), the AV1 fixtures, the 13 clean encoder
 outputs above, the two AV1 clips of the real footage, 29 more encoder settings of libaom,
 SVT-AV1 and rav1e, and 46 AVIF pictures from other sources.
 
 For every other codec the damage stays as issue 193 describes it, and
-`docs/what-a-pass-does-not-cover.md` names it. Whether psecheck should refuse whole codecs whose
+`docs/what-a-pass-does-not-cover.md` names it. Whether seizurecheck should refuse whole codecs whose
 damage it cannot see is left to the owner, because it would refuse ordinary files.
 
 ### Consequences
@@ -134,7 +134,7 @@ damage it cannot see is left to the owner, because it would refuse ordinary file
 ### Confirmation
 
 `damaged_av1_data_is_found_by_the_bits_after_the_last_symbol_of_a_tile` in
-`crates/psecheck-decode/tests/decode/refusals.rs` reads `damaged-data-av1.ivf`, the `av1.ivf`
+`crates/seizurecheck-decode/tests/decode/refusals.rs` reads `damaged-data-av1.ivf`, the `av1.ivf`
 fixture with one byte of its second frame inverted, and requires that decoding stops after the
 first frame. Without strict mode the file decodes to its end with another second frame.
 `every_fixture_decodes_to_its_pinned_digest` shows that no other fixture changes.
@@ -160,7 +160,7 @@ FFmpeg's `strict` option also changes what other decoders accept.
 
 ### The other codecs refused
 
-Refuse every file in a codec whose damage psecheck cannot see.
+Refuse every file in a codec whose damage seizurecheck cannot see.
 
 * Good, because no damaged file of those codecs would get a verdict.
 * Bad, because it refuses every VP9, HEVC, VP8, ProRes and Motion JPEG file, damaged or not,

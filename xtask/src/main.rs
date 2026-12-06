@@ -1,4 +1,4 @@
-//! Repository maintenance tasks for psecheck, run with `cargo xtask <task>`.
+//! Repository maintenance tasks for seizurecheck, run with `cargo xtask <task>`.
 
 mod adr;
 mod benchmark;
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             );
             eprintln!("{}", release::USAGE);
             eprintln!(
-                "  real-footage  run the clips of {} through psecheck and compare the verdicts and report digests with {}",
+                "  real-footage  run the clips of {} through seizurecheck and compare the verdicts and report digests with {}",
                 footage::LIST_FILE,
                 footage::RESULTS_FILE
             );
@@ -75,8 +75,8 @@ const REAL_FOOTAGE_USAGE: &str = "
 cargo xtask real-footage [--offline] [--record] [--jobs N] [--program PATH]
                          [harmless|flashing|CLIP...]
 
-  The directory named by PSECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
-  checked by digest; with --offline they are skipped. --record writes what psecheck said into
+  The directory named by SEIZURECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
+  checked by digest; with --offline they are skipped. --record writes what seizurecheck said into
   the results file instead of comparing. Without a selection every clip is checked.
   Every clip is checked whole. A time range in the list gets its verdicts from the report of
   its whole file; a range marked own_run is also checked by a run of its own, which must agree
@@ -89,7 +89,7 @@ const BENCHMARK_USAGE: &str = "
 cargo xtask benchmark <base directory> <head directory>
 
   Each directory holds an `analysis_speed` and a `pattern_speed` built with
-  `cargo build --release --locked -p psecheck-core \\
+  `cargo build --release --locked -p seizurecheck-core \\
     --example analysis_speed --example pattern_speed`,
   as in docs/performance.md.";
 
@@ -265,7 +265,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
             "--program" => {
                 let path = arguments.next().unwrap_or_default();
                 if path.is_empty() {
-                    return Err("--program: give the path of a psecheck program".to_owned());
+                    return Err("--program: give the path of a seizurecheck program".to_owned());
                 }
                 run.program = Some(PathBuf::from(path));
             }
@@ -384,7 +384,7 @@ struct Observed {
     problems: Vec<String>,
 }
 
-/// Puts each clip in the cache, then runs psecheck on what the run checks of each, side by side
+/// Puts each clip in the cache, then runs seizurecheck on what the run checks of each, side by side
 /// as `run.jobs` allows, each command on its share of the processors.
 fn observe(
     selected: &[&footage::Clip],
@@ -416,7 +416,7 @@ fn observe(
     }
     let program = match &run.program {
         Some(program) => program.clone(),
-        None => footage::build_psecheck(repository())?,
+        None => footage::build_seizurecheck(repository())?,
     };
     let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     let jobs = run
@@ -445,7 +445,7 @@ fn observe(
             };
             let start = Instant::now();
             (
-                footage::run_psecheck(&program, path, part, threads),
+                footage::run_seizurecheck(&program, path, part, threads),
                 start.elapsed(),
             )
         },
@@ -551,7 +551,7 @@ mod tests {
             })
     }
 
-    /// What a run of psecheck gives when its report lists, under WCAG, failures from and to
+    /// What a run of seizurecheck gives when its report lists, under WCAG, failures from and to
     /// these seconds.
     fn ran_with_wcag_failures(failures: &[(u64, u64)]) -> footage::Ran {
         let failures: Vec<String> = failures
@@ -661,12 +661,13 @@ mod tests {
     #[test]
     fn the_footage_task_checks_a_program_it_is_given_in_place_of_its_own() {
         let words = |text: &str| text.split_whitespace().map(str::to_owned).collect();
-        let run = footage_run(words("--program /tmp/psecheck harmless")).expect("valid options");
-        assert_eq!(run.program, Some(PathBuf::from("/tmp/psecheck")));
+        let run =
+            footage_run(words("--program /tmp/seizurecheck harmless")).expect("valid options");
+        assert_eq!(run.program, Some(PathBuf::from("/tmp/seizurecheck")));
         assert_eq!(run.selection, ["harmless"]);
         assert_eq!(
             footage_run(words("--program")).map(|run| run.program),
-            Err("--program: give the path of a psecheck program".to_owned())
+            Err("--program: give the path of a seizurecheck program".to_owned())
         );
         assert_eq!(footage_run(words("")).map(|run| run.program), Ok(None));
         assert_eq!(
@@ -726,8 +727,8 @@ mod tests {
     #[test]
     fn ci_run_passes_every_variable_a_test_reads_into_the_container() {
         // The tests run through `ci/run`, so a variable it leaves out never reaches them, and
-        // `PSECHECK_WRITE_SCHEMA=1 ci/run cargo test` would check the schema without writing it.
-        let variable = Regex::new(r#""(PSECHECK_[A-Z0-9_]+)""#).expect("a valid expression");
+        // `SEIZURECHECK_WRITE_SCHEMA=1 ci/run cargo test` would check the schema without writing it.
+        let variable = Regex::new(r#""(SEIZURECHECK_[A-Z0-9_]+)""#).expect("a valid expression");
         let run = fs::read_to_string(repository().join("ci/run")).expect("ci/run is readable");
         let mut missing: Vec<String> = fs::read_dir(repository().join("crates"))
             .expect("the crates directory is readable")

@@ -12,7 +12,7 @@ Yes, one.
   opens, and what the report says.
 - Narrowed docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md,
   docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md and
-  docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md, with a
+  docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md, with a
   sentence under each title.
 
 ## Records in force that this change relies on
@@ -21,5 +21,5 @@ Yes, one.
 - docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md
 - docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md
 - docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md
-- docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md
+- docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md
 - docs/adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md

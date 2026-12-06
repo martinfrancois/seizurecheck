@@ -111,14 +111,14 @@ gives the same verdicts, failures and warnings, so the stricter one stands (step
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/nhk_jba/relaxed_tier.rs` holds the tests: a change of exactly
+`crates/seizurecheck-core/tests/flash/nhk_jba/relaxed_tier.rs` holds the tests: a change of exactly
 40 cd/m2 and one unit above, a run in two steps, a strong flash inside and outside the second,
 exactly two seconds and one frame more, a pause, and flashing faster than the rings hold, which
 is dated from the start of its first second. `hdr.rs` in the same directory has the strength
 limit on PQ and HLG content, on both sides of 40 cd/m2 and of a quarter of the darker state.
 `frame_rates.rs` in the same directory has the two seconds at 24, 30,000/1,001 and 60 frames per
 second and a run over two frames at 60 frames per second.
-`cargo run --release -p psecheck-core --example analysis_speed` measures time and memory again.
+`cargo run --release -p seizurecheck-core --example analysis_speed` measures time and memory again.
 
 ## Pros and Cons of the Options
 
@@ -160,7 +160,7 @@ The luminance before a run is the pixel's luminance at the frame before the run'
 
 ## More Information
 
-Measured with `cargo run --release -p psecheck-core --example analysis_speed` on 14 November 2026
+Measured with `cargo run --release -p seizurecheck-core --example analysis_speed` on 14 November 2026
 in the project's container on an x86-64 Linux machine, one thread, 150 frames of 1920 by 1080 at
 30 frames per second. The pictures are the ones of
 [ADR 0067](0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md). The

@@ -2,7 +2,7 @@
 
 ## Context
 
-`motion-counts-as-flashing` is a constant in `psecheck-core` with an identifier, a title and a
+`motion-counts-as-flashing` is a constant in `seizurecheck-core` with an identifier, a title and a
 record. A failure for luminance flashes names it when at least an eighth of its transitions are
 balanced (ADR 0158). The title is the note: the JSON report lists it under the rule set, the HTML
 report prints it under the failure, and the summary prints it with the other interpretations
@@ -33,11 +33,11 @@ full, and a note that leads with motion invites a reader to dismiss it.
 
 The note keeps its order: the sign, what makes it, what follows. Two sentences follow the verdict:
 "Where motion alone made them, the failure may be a false alarm. Where an area lights up and goes
-dark in place, the flashing is real." "May" is kept because neither psecheck nor a reader of a few
+dark in place, the flashing is real." "May" is kept because neither seizurecheck nor a reader of a few
 still frames can be sure that motion alone made them. The second of the two names what the still
-frames show and not "the other sources": noise is one of them, and psecheck cannot know that a
+frames show and not "the other sources": noise is one of them, and seizurecheck cannot know that a
 failure from noise is real flashing. With "in place" it does not fit a bright object that crosses
-the picture. The clause before the two says that psecheck cannot tell the sources apart, so that
+the picture. The clause before the two says that seizurecheck cannot tell the sources apart, so that
 no reader takes either sentence for a finding.
 
 A sentence that appears only above some share of balanced transitions was not taken. The share
@@ -58,8 +58,8 @@ note comes after every rule set. The clause holds both outcomes for the same rea
 
 ### Where the words live
 
-The title stays one constant in `psecheck-core`, and the HTML view keeps replacing "the HTML
-report" with "this report". The summary's clause stays a constant in `psecheck-cli`.
+The title stays one constant in `seizurecheck-core`, and the HTML view keeps replacing "the HTML
+report" with "this report". The summary's clause stays a constant in `seizurecheck-cli`.
 
 ## Risks / Trade-offs
 

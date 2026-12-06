@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 137](https://github.com/martinfrancois/psecheck/issues/137) reproduces four Pass verdicts on a 1008×720 diagonal grating that changes direction. The tile classifier counts at most 458,258 mature changing pixels. Independent measurements of its sampled edges support more than a quarter of the frame.
+[Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137) reproduces four Pass verdicts on a 1008×720 diagonal grating that changes direction. The tile classifier counts at most 458,258 mature changing pixels. Independent measurements of its sampled edges support more than a quarter of the frame.
 
 ## What Changes
 

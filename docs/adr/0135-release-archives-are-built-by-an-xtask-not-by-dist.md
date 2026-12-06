@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-A release ships one archive per platform with the `psecheck` program, which links a pinned
+A release ships one archive per platform with the `seizurecheck` program, which links a pinned
 static FFmpeg build ([ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md),
 [ADR 0072](0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md)). Each archive
 must carry what the LGPL and the project's records require
@@ -22,8 +22,8 @@ command a maintainer runs and checks on their own machine.
 
 `dist` (formerly `cargo-dist`, axodotdev, 2,154 stars, version 0.34.0 released 2026-11-02) is
 the established tool that plans, builds, packs and publishes Rust release archives and
-generates the workflow for it. Can it build psecheck's archives without a fork of its generated
-workflow, or does psecheck need a release command of its own?
+generates the workflow for it. Can it build seizurecheck's archives without a fork of its generated
+workflow, or does seizurecheck need a release command of its own?
 
 ## Decision Drivers
 
@@ -41,20 +41,20 @@ workflow, or does psecheck need a release command of its own?
 ## Considered Options
 
 * `dist` with build-setup steps
-* A `cargo xtask dist` of psecheck's own
+* A `cargo xtask dist` of seizurecheck's own
 * A shell script per platform
 
 ## Decision Outcome
 
-Chosen option: "A `cargo xtask dist` of psecheck's own", because it is the only option that
+Chosen option: "A `cargo xtask dist` of seizurecheck's own", because it is the only option that
 meets all five drivers: dist built and linked the program, but its archives differ from build to
 build, and the FFmpeg files and the licence check would still need a step outside it.
 
 `cargo xtask dist --target <target>` fetches the FFmpeg archive the pin file names for that
 target, refuses it unless `BUILD-INFO` states "LGPL version 2.1 or later" and its FFmpeg
 configure command has none of `--enable-gpl`, `--enable-nonfree` and `--enable-version3`, builds
-`psecheck-cli` with `--locked --release --target <target>`, and writes
-`dist/psecheck-<version>-<target>.tar.gz`. Every entry of the archive gets the commit time
+`seizurecheck-cli` with `--locked --release --target <target>`, and writes
+`dist/seizurecheck-<version>-<target>.tar.gz`. Every entry of the archive gets the commit time
 (`SOURCE_DATE_EPOCH`), owner 0 and mode 0644 or 0755, and the entries are sorted, so the bytes
 depend on the contents only. rustc gets `--remap-path-prefix` for the checkout and for Cargo's
 download directory, so the program does not depend on where it was built. The workflow
@@ -68,7 +68,7 @@ download directory, so the program does not depend on where it was built. The wo
   `xtask/src/dist.rs`.
 * Good, because the two workflows, about 260 lines together, are written for this repository,
   with every action pinned by commit and no `curl | sh`.
-* Bad, because psecheck maintains its own packing code, about 420 lines in `xtask/src/dist.rs`
+* Bad, because seizurecheck maintains its own packing code, about 420 lines in `xtask/src/dist.rs`
   without its tests, where dist would bring
   installers, Homebrew formulae and update checks for free. None of those is wanted now
   (package managers are out of scope until the repository is public).
@@ -90,7 +90,7 @@ dist plans and builds the archives from `dist-workspace.toml`, and a `github-bui
 adds steps that fetch FFmpeg before its build step. Measured on 2026-11-14 in a scratch copy of
 the repository at commit 5250b88, with dist 0.34.0:
 
-* Good, because `dist plan` lists one archive per target for `psecheck-cli`, once
+* Good, because `dist plan` lists one archive per target for `seizurecheck-cli`, once
   `[package.metadata.dist] dist = true` is set: the workspace's `publish = false` hides it
   otherwise.
 * Good, because `dist build --artifacts=local --target x86_64-unknown-linux-musl` in the CI
@@ -110,12 +110,12 @@ the repository at commit 5250b88, with dist 0.34.0:
 * Bad, because the generated workflow must be regenerated with every dist update and checked
   for what changed.
 
-### A `cargo xtask dist` of psecheck's own
+### A `cargo xtask dist` of seizurecheck's own
 
 The decision described above.
 
 * Good, because it meets every driver, and the local run and the workflow run the same code.
-* Bad, because the packing code is psecheck's to maintain.
+* Bad, because the packing code is seizurecheck's to maintain.
 
 ### A shell script per platform
 

@@ -4,7 +4,7 @@ FFmpeg's AVI reader reads the chunks of a file without an index in the order the
 passes over `JUNK` by its length and searches a chunk whose name it does not know byte by byte
 (`avi_sync` in `libavformat/avidec.c`). Its MXF reader goes from item to item by their lengths.
 Neither says when the file ends inside a chunk or an item. A decoder logs a missing feature as a
-warning, which psecheck's log callback did not read.
+warning, which seizurecheck's log callback did not read.
 
 ## Goals / Non-Goals
 
@@ -25,7 +25,7 @@ for; damage that keeps the lengths and names consistent, which stays on the limi
   the packet's position, or the MXF item whose key starts there, is read, and only that the file
   ends inside it replaces the mark.
 - The log callback keeps the last warning of each thread and turns the line of
-  `missing_feature_sample` from a decoder psecheck opened, or one of FFmpeg's own video decoders,
+  `missing_feature_sample` from a decoder seizurecheck opened, or one of FFmpeg's own video decoders,
   into an error that names the feature.
 - `plays::gif_statement` refuses a GIF whose first signature is not at byte 0.
 

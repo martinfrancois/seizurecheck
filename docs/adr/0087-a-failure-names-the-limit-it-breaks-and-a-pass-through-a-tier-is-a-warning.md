@@ -85,7 +85,7 @@ leaves the kinds of flash as they are, and lets a report date each broken limit 
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/nhk_jba/results.rs` holds what each failure and the warning
+`crates/seizurecheck-core/tests/flash/nhk_jba/results.rs` holds what each failure and the warning
 report, and the order of failures that begin at the same frame.
 
 ## Pros and Cons of the Options

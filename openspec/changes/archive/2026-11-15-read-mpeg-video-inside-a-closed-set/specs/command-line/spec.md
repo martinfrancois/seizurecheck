@@ -11,7 +11,7 @@ an interpretation, with the number of pictures.
 - **WHEN** a user checks an MPEG-2 stream that starts with an I picture and one B picture before
   its second I or P picture, in a group of pictures marked closed
 - **THEN** every verdict lists the interpretation that 1 B picture at the start of the MPEG video
-  was decoded without the picture before it, and that psecheck did not check the mark
+  was decoded without the picture before it, and that seizurecheck did not check the mark
 
 ## MODIFIED Requirements
 
@@ -26,7 +26,7 @@ error.
 
 #### Scenario: A missing file
 
-- **WHEN** a user runs `psecheck missing.mp4` and the file does not exist
+- **WHEN** a user runs `seizurecheck missing.mp4` and the file does not exist
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error names the file and says there is no verdict
@@ -37,11 +37,11 @@ error.
 - **THEN** the exit code is 2
 - **AND** standard error names the file once, before "cannot open the file"
 
-#### Scenario: A video whose layout psecheck does not read
+#### Scenario: A video whose layout seizurecheck does not read
 
 - **WHEN** a user checks an MPEG-2 stream with a field picture
 - **THEN** the exit code is 2
-- **AND** standard error says that psecheck does not read the layout of the video, where, and
+- **AND** standard error says that seizurecheck does not read the layout of the video, where, and
   that the stream has a field picture, and does not say that the file is damaged
 
 #### Scenario: A file damaged in its first frame
@@ -64,7 +64,7 @@ error.
 
 #### Scenario: A report that cannot be written
 
-- **WHEN** a user runs `psecheck --json /nonexistent/report.json video.mp4`
+- **WHEN** a user runs `seizurecheck --json /nonexistent/report.json video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 

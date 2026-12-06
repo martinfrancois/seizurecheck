@@ -13,7 +13,7 @@ which resolves the broadcast videos and the Ofcom pacing question this record le
 
 ## Context and Problem Statement
 
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) asks whether transition duration
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) asks whether transition duration
 and endpoint dating are supported outside WCAG luminance. The original Trace CSVs pass six
 Trace-rule videos that the recorded analysis fails. Another six videos disagree under ITU-R,
 Ofcom and provisional ISO. Does primary evidence distinguish the competing readings for the

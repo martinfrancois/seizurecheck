@@ -16,7 +16,7 @@ ITU-R BT.1702-3 and Ofcom forbid a sequence of flashes when "the combined area o
 concurrently" is larger than a quarter of the screen. ISO 9241-391 5.2.1 and NHK/JBA rule 1 (2) set
 the same limit in their own words, and WCAG sets it for a 10 degree field. None says what
 "concurrently" means when several areas flash at different moments, or whether the count belongs to
-the screen, to an area or to a pixel. How does psecheck turn per-pixel transitions into an area?
+the screen, to an area or to a pixel. How does seizurecheck turn per-pixel transitions into an area?
 
 ## Decision Drivers
 

@@ -1,24 +1,24 @@
-# psecheck documentation
+# seizurecheck documentation
 
 What is in `docs/` and where to start. The glossary is [CONTEXT.md](../CONTEXT.md) at the root, and
 the specifications are under [openspec/](../openspec/).
 
 ## Where to start
 
-- To learn why psecheck is built the way it is, read the [design
+- To learn why seizurecheck is built the way it is, read the [design
   interview](design-interview-2026-11-13.md). It traces every question the owner answered on
   2026-11-13, with his answers copyedited for typos, and links each to its decision record.
 - To check a rule against its source, read the digest of that standard under [Standards
   digests](#standards-digests).
 - To know what a pass does not cover, read
   [what a pass does not cover](what-a-pass-does-not-cover.md).
-- To see where psecheck works differently from the tools before it, with the sources, read
-  [what makes psecheck different](what-makes-psecheck-different.md).
-- To learn how psecheck measures a flash and turns the measurement into a verdict, read the
+- To see where seizurecheck works differently from the tools before it, with the sources, read
+  [what makes seizurecheck different](what-makes-seizurecheck-different.md).
+- To learn how seizurecheck measures a flash and turns the measurement into a verdict, read the
   [analysis model](architecture/analysis-model.md).
-- To learn how psecheck finds a regular pattern and judges it, read the
+- To learn how seizurecheck finds a regular pattern and judges it, read the
   [pattern model](architecture/pattern-model.md).
-- To change how psecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
+- To change how seizurecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
   [agents/](agents/) first.
 
 ## Decision records
@@ -45,7 +45,7 @@ Repository setup, written with the first commit:
 - [ADR 0006](adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md): the
   Cargo workspace starts with a core library and a command-line crate
 
-What psecheck claims and checks:
+What seizurecheck claims and checks:
 
 - [ADR 0007](adr/0007-definite-verdict-per-standard-and-version.md): a definite pass or fail per named standard and
   version
@@ -130,8 +130,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
 - [ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md): a flash measured on the luminance of a region, in place of the pixel, as a gate or added to it, passes small lights lit in turn or fails areas lit in turn, and is not adopted
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
-- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the eight lenient readings psecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166
-- [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading psecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289
+- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the eight lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166
+- [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289
 - [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
@@ -252,7 +252,7 @@ The program:
 - [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
   at the first reported frame, without changing the area or verdict
 - [ADR 0060](adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md): the JSON
-  report's generated schema and what counts as a breaking change
+  report's generated schema and what counts as a breaking change, narrowed by ADR 0329
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
   refuses contradictions
 - [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
@@ -282,11 +282,13 @@ The program:
 - [ADR 0114](adr/0114-the-summary-uses-the-words-of-the-html-report.md): the summary uses the
   words of the HTML report
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
-  standard, narrowed by ADR 0158
+  standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
-- [ADR 0029](adr/0029-name-psecheck.md): the name
+- [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md): the first name, superseded by ADR 0328
+- [ADR 0328](adr/0328-the-name-is-seizurecheck.md): the name is seizurecheck, with the tagline "find
+  flashes in videos that can trigger seizures" wherever the name stands alone
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
   command analyses on one thread per processor, the core on one unless asked; narrowed by
   ADR 0200
@@ -302,7 +304,7 @@ Platform, language and decoding:
 - [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
   benchmark fails when the head takes a quarter longer than the base
 - [ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md): release
-  builds compile `psecheck-core` as one codegen unit, so that where code sits in the crate does
+  builds compile `seizurecheck-core` as one codegen unit, so that where code sits in the crate does
   not decide what the compiler inlines into the analysis
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
@@ -339,7 +341,7 @@ Platform, language and decoding:
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
   file; narrowed by ADR 0191, ADR 0198 and ADR 0202
 - [ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md):
-  psecheck analyses files as real tools write them; a file players would refuse or play with
+  seizurecheck analyses files as real tools write them; a file players would refuse or play with
   problems, and structure no tool writes where a simple check finds it, is refused with its
   reason and where in the file it is; no new reading gives a verdict on what is left of a
   damaged file, the existing ones stay, and crafting that only a large effort could detect is a
@@ -379,10 +381,10 @@ Platform, language and decoding:
   every MPEG sequence end code is checked, and the file is refused where the stream goes on after
   one FFmpeg reads past, or where a sequence header changes its values without a code; narrowed by
   ADR 0186
-- [ADR 0186](adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md):
-  MPEG-1 and MPEG-2 video gets a verdict only when psecheck has read every start code, header and
+- [ADR 0186](adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md):
+  MPEG-1 and MPEG-2 video gets a verdict only when seizurecheck has read every start code, header and
   slice start of the stream itself and found each inside a stated set; a refusal says whether the
-  file is damaged or psecheck does not read its layout; narrowed by ADR 0183, ADR 0198,
+  file is damaged or seizurecheck does not read its layout; narrowed by ADR 0183, ADR 0198,
   ADR 0299 and ADR 0307
 - [ADR 0299](adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md):
   the `closed_gop` mark of an MPEG group is checked through the motion vectors FFmpeg exports for
@@ -397,12 +399,12 @@ Platform, language and decoding:
   stuffing where the pictures shown around them are numbered without a gap, so video at a
   constant bit rate gets a verdict; narrowed by ADR 0198
 - [ADR 0309](adr/0309-the-pinned-ffmpeg-build-refuses-forbidden-mpeg-macroblock-syntax.md):
-  the FFmpeg build psecheck links refuses five more kinds of forbidden MPEG macroblock syntax, so
+  the FFmpeg build seizurecheck links refuses five more kinds of forbidden MPEG macroblock syntax, so
   such a file gets no verdict; exported motion vectors and an own macroblock reader were rejected
 - [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
-  release builds compile `psecheck-decode` as one codegen unit, so that a change to one part of
+  release builds compile `seizurecheck-decode` as one codegen unit, so that a change to one part of
   the decoder does not move the time of another, narrowed by ADR 0311
-- [ADR 0191](adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
+- [ADR 0191](adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md):
   an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
   end the decoding, and once the video is picked the decoder leaves out the packets of every
   other stream
@@ -411,7 +413,7 @@ Platform, language and decoding:
   is not read
 - [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
-  than one way is not read, and the other codecs psecheck has files of take each frame's colours
+  than one way is not read, and the other codecs seizurecheck has files of take each frame's colours
   from its own header; narrowed by ADR 0200
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
@@ -442,7 +444,7 @@ Platform, language and decoding:
 - [ADR 0206](adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md): where the frames
   sit on the grid of the frame rate FFmpeg gives the stream, the report names the slots of that
   grid that hold no frame, and the verdicts stay as they are; narrowed by ADR 0208 and ADR 0308
-- [ADR 0308](adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): psecheck
+- [ADR 0308](adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): seizurecheck
   applies the edit list of an MP4 or MOV video track itself, so a frame that the first edit
   enters partway is analysed for the rest of its time, and forms that players show in different
   ways, such as a later edit that starts inside a frame or a dwell, get no verdict
@@ -517,7 +519,7 @@ Platform, language and decoding:
 - [ADR 0251](adr/0251-flv-tags-must-fit-and-agree-with-their-backward-sizes.md): FLV tag bounds and backward sizes must agree with the file
 - [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md):
   an FLV file whose metadata holds a string too long for FFmpeg's reader, as files of
-  GStreamer's `flvmux` do, gets a verdict where psecheck reads the metadata whole and it states
+  GStreamer's `flvmux` do, gets a verdict where seizurecheck reads the metadata whole and it states
   the size of the file; an FLV file of FFmpeg's writer to a pipe with a keyframe index and a NUT
   file without an index stay refused as damaged; narrowed by ADR 0251
 
@@ -574,7 +576,7 @@ Releases, with the steps in [Releasing](releasing.md):
 - [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
   each release publishes the reference-set results from the pinned digests, narrowed by ADR 0238
 - [ADR 0238](adr/0238-release-results-name-each-video.md): release results name each video,
-  narrowed by ADR 0318
+  narrowed by ADR 0318 and ADR 0329
 - [ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md): Windows release
   linking requests reproducible output; Windows binary comparisons remain outstanding.
 
@@ -584,22 +586,24 @@ How the work is run:
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges
 - [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
   one complete check may cover several approved pull requests until the repository is public
-- [ADR 0318](adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md):
-  no compatibility with an earlier psecheck before the first release
+- [ADR 0318](adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md):
+  no compatibility with an earlier seizurecheck before the first release
+- [ADR 0329](adr/0329-the-version-numbers-restart-at-the-first-release.md): `schema_version`, the
+  analysis versions and the release results format restart at 1.0, 1 and 1 at the first release
 - [ADR 0037](adr/0037-build-order.md): the build order
 
 ## Reference set
 
-- [Reference set](reference-set/README.md): the three kinds of video psecheck is tested against,
+- [Reference set](reference-set/README.md): the three kinds of video seizurecheck is tested against,
   the list of real broadcasts with a documented outcome, how the owner checks his copies, and the
   rebuilds made from the findings
 
 ## Architecture
 
-- [Analysis model](architecture/analysis-model.md): how psecheck measures flashes, red flashes and
+- [Analysis model](architecture/analysis-model.md): how seizurecheck measures flashes, red flashes and
   scene changes under each rule set, with the limits, the algorithms, worked numbers and the
   source that decided each interpretation
-- [Pattern model](architecture/pattern-model.md): how psecheck finds regular patterns and judges
+- [Pattern model](architecture/pattern-model.md): how seizurecheck finds regular patterns and judges
   them under ITU-R, Ofcom, ISO and NHK/JBA, with the limits, the algorithm, the measured cost and
   the tests the implementation must generate
 
@@ -652,14 +656,14 @@ UNVERIFIED marks.
   measured, and the scenes each fails
 - [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
   and FFmpeg facts
-- [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how psecheck
+- [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how seizurecheck
   differs from IRIS
 - [Interlaced presentation controls](research/interlaced-presentation/README.md): public repeat-bob controls and a pinned BWDIF counterexample
 - [Trace test media](research/trace-test-media.md): what the Trace Center's test definitions
   contain, where they contradict themselves, and how far a prototype of the analysis model agrees
   with them
 - [MPEG video samples of FFmpeg's test suite](research/mpeg-samples-of-ffmpegs-test-suite.md):
-  what psecheck does with each MPEG-2 sample of FFmpeg's test suite, why each sample without a
+  what seizurecheck does with each MPEG-2 sample of FFmpeg's test suite, why each sample without a
   verdict has none, and how far its pictures agree with a second decoder
 - [Sources](research/sources.md): the bibliography
 

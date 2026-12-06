@@ -5,7 +5,7 @@
 A flicker with one blended frame on each side passes all six rule sets whatever its swing: at 30
 frames per second, the sRGB greys 0, 77, 110, 77 in turn flash 7.5 times a second with a swing of
 31 cd/m2 and pass, while the same swing as a square wave fails
-([issue 165](https://github.com/martinfrancois/psecheck/issues/165)). Frame blending in a
+([issue 165](https://github.com/martinfrancois/seizurecheck/issues/165)). Frame blending in a
 standards conversion, motion blur and a strobe sampled off its phase all have that shape. The
 cause is how the 66 ms of ADR 0043 are measured: from the last frame at the old level, which at 30
 frames per second leaves room for one step only. The source of the 66 ms measures them from the
@@ -45,7 +45,7 @@ None.
 
 ## Impact
 
-- `psecheck-core`: the frames a detection stage reaches (in `analysis.rs`), the
+- `seizurecheck-core`: the frames a detection stage reaches (in `analysis.rs`), the
   interpretations of the six rule sets, the analysis versions.
 - Reports: the reading of `transition-within-66-ms` is worded anew, and
   `consecutive-frames-are-always-compared` is no longer listed.

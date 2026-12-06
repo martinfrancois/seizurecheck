@@ -115,7 +115,7 @@ One mapping serves the whole frame. It is the mapping at the centre of the scree
 ### Confirmation
 
 Tests the implementation generates, from the
-[pattern model](../architecture/pattern-model.md#tests-psecheck-must-generate): stripe periods of
+[pattern model](../architecture/pattern-model.md#tests-seizurecheck-must-generate): stripe periods of
 3 and 4 pixels, a mean period of 23/7 pixels, and periods of 159 and 160 pixels at
 1920 x 1080, 6 and 8 pixels at 3840 x 2160, 2 and 3 pixels at 1280 x 720, and the same picture
 under two stated viewing conditions. A unit test pins
@@ -146,7 +146,7 @@ Only stripe pairs between 1/4 and 1/2 degree wide count.
 The band would end where the curve falls below one half.
 
 * Good, because it leaves out the low-risk ends.
-* Bad, because no source names one half as the limit, so the number would be psecheck's.
+* Bad, because no source names one half as the limit, so the number would be seizurecheck's.
 
 ### No band: any period from 2 pixels to the frame
 

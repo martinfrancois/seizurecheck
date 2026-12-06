@@ -59,11 +59,11 @@ took 16.2 s, at a load of 15 at its start, against 22.0 s on `main`, at a load o
 
 ### Confirmation
 
-`crates/psecheck-core/src/flash/window.rs` has
+`crates/seizurecheck-core/src/flash/window.rs` has
 `every_rectangle_holds_the_members_counted_one_by_one_whatever_the_threads`, which compares every
 rectangle of integral images of several sizes on 1, 2, 3 and 16 threads with a count pixel by
 pixel. `every_number_of_threads_gives_the_same_analysis` in
-`crates/psecheck-core/tests/flash/generated_digest.rs` compares the whole analysis on 1, 2, 3 and
+`crates/seizurecheck-core/tests/flash/generated_digest.rs` compares the whole analysis on 1, 2, 3 and
 16 threads.
 
 ## Pros and Cons of the Options

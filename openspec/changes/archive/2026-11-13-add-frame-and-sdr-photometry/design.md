@@ -9,7 +9,7 @@ compute. This page says how the code is laid out and which points the analysis m
 The analysis model itself changes in three places: the chroma filter is named, the luminance
 weights and the matrix are told apart, and two rows of the worked example lose 0.01 cd/m2.
 
-`psecheck-core` has no code yet. It forbids `unsafe` and must not depend on FFmpeg.
+`seizurecheck-core` has no code yet. It forbids `unsafe` and must not depend on FFmpeg.
 
 ## Goals / Non-Goals
 

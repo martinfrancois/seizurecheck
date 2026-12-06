@@ -1,6 +1,6 @@
 ## Why
 
-[Issue 15](https://github.com/martinfrancois/psecheck/issues/15) includes refusal of cinema-white P3. H.273 defines its primary chromaticities and
+[Issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) includes refusal of cinema-white P3. H.273 defines its primary chromaticities and
 native white separately from transfer, matrix and range. Substituting P3-D65 would change
 photometry. The evidence in [the source audit](../../../docs/research/dci-p3.md) supports a bounded acceptance decision.
 

@@ -14,7 +14,7 @@ WCAG 2.2 exempts from its flash limits "flashing that is a fine, balanced, patte
 noise or an alternating checkerboard pattern with squares smaller than 0.1 degree". It gives no
 measure for "fine" beyond the 0.1 degree, and none for "balanced". No other standard has the
 exemption for flashes, and no test media cover it. Per-pixel analysis sees an alternating
-checkerboard as a full-frame flash. How does psecheck apply the exemption?
+checkerboard as a full-frame flash. How does seizurecheck apply the exemption?
 
 ## Decision Drivers
 
@@ -74,7 +74,7 @@ this test dropped a transition carries the step 4 note of that procedure.
 
 ### Confirmation
 
-Tests psecheck generates: alternating checkerboards with squares of 1, 2 and 3 pixels over the
+Tests seizurecheck generates: alternating checkerboards with squares of 1, 2 and 3 pixels over the
 whole 1920 x 1080 frame pass under WCAG and fail under ITU-R; squares of 4 and 5 pixels fail under
 both; white noise passes under WCAG. Trace's three WCAG area sets keep the results in
 [Trace test media](../research/trace-test-media.md).

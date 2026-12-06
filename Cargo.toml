@@ -1,14 +1,14 @@
-# psecheck-core stays a crate of its own so that the build, not a convention,
+# seizurecheck-core stays a crate of its own so that the build, not a convention,
 # keeps FFmpeg out of the analysis. See
 # docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md
 [workspace]
 resolver = "3"
 members = [
-    "crates/psecheck-core",
-    "crates/psecheck-cli",
-    "crates/psecheck-decode",
-    "crates/psecheck-report",
-    "crates/psecheck-testgen",
+    "crates/seizurecheck-core",
+    "crates/seizurecheck-cli",
+    "crates/seizurecheck-decode",
+    "crates/seizurecheck-report",
+    "crates/seizurecheck-testgen",
     "xtask",
 ]
 
@@ -19,13 +19,13 @@ members = [
 version = "0.0.0" # x-release-please-version
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/martinfrancois/psecheck"
+repository = "https://github.com/martinfrancois/seizurecheck"
 # Nothing is published to a registry before the first release.
 publish = false
 
 [workspace.lints.rust]
 # Denied, not forbidden, so a later crate that must call foreign code can allow
-# it at the one site that needs it. psecheck-core forbids it outright.
+# it at the one site that needs it. seizurecheck-core forbids it outright.
 unsafe_code = "deny"
 missing_docs = "warn"
 
@@ -45,21 +45,21 @@ unimplemented = "warn"
 # suite takes about 7 s. Debug assertions and overflow checks stay on. Removing them makes the
 # test run minutes long. The measurements are in
 # docs/adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md
-[profile.dev.package.psecheck-testgen]
+[profile.dev.package.seizurecheck-testgen]
 opt-level = 3
 
 # The flash tests analyse Trace's 90 broadcast luminance videos at 1920 x 1080 and the threshold
-# videos of their own. Unoptimised, the tests of `cargo test -p psecheck-core --test flash` ran
+# videos of their own. Unoptimised, the tests of `cargo test -p seizurecheck-core --test flash` ran
 # for 392 s; with this override they run for 18 s. Debug assertions and overflow checks stay on.
-[profile.dev.package.psecheck-core]
+[profile.dev.package.seizurecheck-core]
 opt-level = 3
 
 # The command's tests run the built program on video files, and the decoder copies every sample of
 # every frame into the frame the core analyses. Unoptimised, the Trace sample test of
-# `cargo test -p psecheck-cli --test trace` ran for 597 s; with this override it runs for 101 s.
-# Optimising psecheck-cli as well saved under half a second of 11 s on one file of that test, so it
+# `cargo test -p seizurecheck-cli --test trace` ran for 597 s; with this override it runs for 101 s.
+# Optimising seizurecheck-cli as well saved under half a second of 11 s on one file of that test, so it
 # stays as it is. Debug assertions and overflow checks stay on.
-[profile.dev.package.psecheck-decode]
+[profile.dev.package.seizurecheck-decode]
 opt-level = 3
 
 [profile.dev.package.sha3]
@@ -88,10 +88,10 @@ opt-level = 3
 
 # One unit keeps the decoding time the same whatever else the crate holds. Why:
 # docs/adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md
-[profile.release.package.psecheck-decode]
+[profile.release.package.seizurecheck-decode]
 codegen-units = 1
 
 # With one unit, where code sits in the crate does not decide what the compiler inlines. Why:
 # docs/adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md
-[profile.release.package.psecheck-core]
+[profile.release.package.seizurecheck-core]
 codegen-units = 1

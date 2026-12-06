@@ -11,10 +11,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 The flash and pattern tests of the core run their analyses within a memory limit of 1.8 GB unless
-`PSECHECK_TEST_MEMORY_MB` names another
+`SEIZURECHECK_TEST_MEMORY_MB` names another
 ([ADR 0187](0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md)).
 The two programs are 95% of the complete check
-([issue 323 about the wait between a finished change and its verified merge](https://github.com/martinfrancois/psecheck/issues/323)).
+([issue 323 about the wait between a finished change and its verified merge](https://github.com/martinfrancois/seizurecheck/issues/323)).
 Under 1.8 GB two analyses of 1920 by 1080 frames run at once, whatever the machine has. On eight
 processors the flash program then kept 4.4 of them busy and took 744 s, where 7,200 MB kept 7.0
 busy and took 505 s. Whoever ran the complete check had to know that and set the variable by
@@ -49,7 +49,7 @@ because it uses what the machine has and plans with no more than half of what is
   processors, at most 7,200 MB, and never less than the 1.8 GB every test gets today, also
   where that is more than the other bounds allow. It writes the processors and the memory it
   found to standard error, so the log of a check says why it ran under its limit.
-* `ci/check.sh` calls it before the tests when `PSECHECK_TEST_MEMORY_MB` is unset, and exports
+* `ci/check.sh` calls it before the tests when `SEIZURECHECK_TEST_MEMORY_MB` is unset, and exports
   the result. A value the caller set stays as it is, an empty one too, which the tests refuse.
 * The limit reaches every test program of the core that analyses through the limiter of the
   flash tests or of the pattern tests: `flash`, `pattern` and `documented_cases`.
@@ -100,7 +100,7 @@ needs code per operating system: only Linux reads it, from files the kernel writ
 * Bad, because checks that share their processors and start at the same moment each count the
   same free memory. Three such checks on eight shared processors of 24 could each plan with
   7,200 MB where 21,600 MB is free. Whoever starts several checks on the same processors sets
-  `PSECHECK_TEST_MEMORY_MB` for them. A limit of a control group that the process cannot see,
+  `SEIZURECHECK_TEST_MEMORY_MB` for them. A limit of a control group that the process cannot see,
   as one above a container's own, is not counted either, and neither is one in a tree of
   groups whose path or mounted directory is not UTF-8 text.
 * Bad, because on a busy machine the limit is below one analysis for each processor: with
@@ -135,7 +135,7 @@ the processors and the memory it came from, in its log.
 
 ### The test programs work it out themselves
 
-`crates/psecheck-core/tests/memory_limit/mod.rs` reads the processors and the free memory.
+`crates/seizurecheck-core/tests/memory_limit/mod.rs` reads the processors and the free memory.
 
 * Good, because every way of starting the tests gets the larger limit.
 * Bad, because a plain `cargo test` on a developer's machine would take several gigabytes
@@ -175,17 +175,17 @@ program files in every row:
 | 7,200 | 512.20 | 3,585 | 5,770 | 1,345.97 | 9,920 | 5,893 |
 
 The rows at 7,200 MB are from the complete check of
-[pull request 319 about the state of issues](https://github.com/martinfrancois/psecheck/pull/319)
+[pull request 319 about the state of issues](https://github.com/martinfrancois/seizurecheck/pull/319)
 and from the one complete check of
-[pull request 326 about GIF and APNG files without their end mark](https://github.com/martinfrancois/psecheck/pull/326)
+[pull request 326 about GIF and APNG files without their end mark](https://github.com/martinfrancois/seizurecheck/pull/326)
 and
-[pull request 325 about one complete check for several pull requests](https://github.com/martinfrancois/psecheck/pull/325).
+[pull request 325 about one complete check for several pull requests](https://github.com/martinfrancois/seizurecheck/pull/325).
 The flash time at 1,800 MB is from a complete check of
-[pull request 322 about the closed mark of an MPEG group](https://github.com/martinfrancois/psecheck/pull/322),
+[pull request 322 about the closed mark of an MPEG group](https://github.com/martinfrancois/seizurecheck/pull/322),
 which changed the decoder only, and the pattern time at 1,800 MB from a run of that program
 alone.
 
-Four processors (12 to 15), the flash program `cargo test -p psecheck-core --test flash` builds:
+Four processors (12 to 15), the flash program `cargo test -p seizurecheck-core --test flash` builds:
 
 | Limit (MB) | Flash (s) | Flash CPU (s) | Flash peak (MB) |
 | --- | --- | --- | --- |

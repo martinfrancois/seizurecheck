@@ -2,25 +2,25 @@
 
 ## Why
 
-Nine of the 24 harmless clips of the reference media fail at least one rule set because psecheck
+Nine of the 24 harmless clips of the reference media fail at least one rule set because seizurecheck
 counts the transitions that motion makes as flashing
-([issue 37](https://github.com/martinfrancois/psecheck/issues/37)). A fourth attempt to keep
+([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)). A fourth attempt to keep
 motion out of the count, a flash measured on the luminance of a region, was measured and not
 adopted (ADR 0288). So a user will keep meeting a failure on a video in which nothing flashes,
 and the report has to say what that failure can be.
 
 Today it does not. On the credits crawl of Tears of Steel the summary's line for the ITU-R
-failure ends "96.9% of the transitions of this failure are balanced, and psecheck counts them as
+failure ends "96.9% of the transitions of this failure are balanced, and seizurecheck counts them as
 flashing whatever makes them". The line does not name motion. The words of
 `motion-counts-as-flashing` say that motion makes such transitions and that "the verdict is a
 fail either way", and stop there. Neither says that the failure may be a false alarm.
 
 The words were written for the opposite reader, who sees "motion" on a real flash and dismisses
-it ([issue 123](https://github.com/martinfrancois/psecheck/issues/123)). They have to serve both.
+it ([issue 123](https://github.com/martinfrancois/seizurecheck/issues/123)). They have to serve both.
 
 ## What Changes
 
-- The words of `motion-counts-as-flashing` give examples of motion, say that psecheck cannot tell
+- The words of `motion-counts-as-flashing` give examples of motion, say that seizurecheck cannot tell
   the sources of balanced transitions apart, that a failure from motion alone may be a false
   alarm, and that the flashing is real where an area lights up and goes dark in place.
 - The summary's line for a failure with the note says that the failure may be a false alarm if
@@ -45,9 +45,9 @@ None.
 
 ## Impact
 
-- `psecheck-core`: the words of `motion-counts-as-flashing`.
-- `psecheck-cli`: the summary's line for a failure with balanced transitions.
-- `psecheck-report`: the checked-in example reports. The model and the schema stay.
+- `seizurecheck-core`: the words of `motion-counts-as-flashing`.
+- `seizurecheck-cli`: the summary's line for a failure with balanced transitions.
+- `seizurecheck-report`: the checked-in example reports. The model and the schema stay.
 - `xtask`: nothing. The report of the smoke test names no failure with the note, so its pinned
   digest stays.
 - Docs: `docs/reading-the-output.md`, `docs/what-a-pass-does-not-cover.md`,

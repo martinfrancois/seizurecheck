@@ -13,10 +13,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Cargo's release profile splits a crate into 16 codegen units. The compiler inlines and lays out
 code within a unit, and which unit a function lands in depends on everything else in the crate.
 [ADR 0184](0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md) met this in
-`psecheck-decode` and set one unit for that crate. The other crates kept 16.
+`seizurecheck-decode` and set one unit for that crate. The other crates kept 16.
 
-`psecheck-core` now shows the same effect. Splitting `analysis.rs` into modules
-([issue 324](https://github.com/martinfrancois/psecheck/issues/324)) moves every item whole and
+`seizurecheck-core` now shows the same effect. Splitting `analysis.rs` into modules
+([issue 324](https://github.com/martinfrancois/seizurecheck/issues/324)) moves every item whole and
 rewrites none. Yet the command built from that change took 2.37% more instructions to analyse
 generated red flashes, and 0.75% fewer on a 3840 by 2160 clip. The `analysis_speed` example took
 1.25% more on PQ flashing red frames, and profiles of that run in the two builds show why. Before
@@ -38,17 +38,17 @@ What keeps the layout of the crate from deciding what the compiler inlines in th
 
 ## Considered Options
 
-* Build `psecheck-core` as one codegen unit in release builds
+* Build `seizurecheck-core` as one codegen unit in release builds
 * Mark `Photometer::chromaticity` for inlining
 * Keep the default of 16 units
 
 ## Decision Outcome
 
-Chosen option: "Build `psecheck-core` as one codegen unit in release builds", because with one
+Chosen option: "Build `seizurecheck-core` as one codegen unit in release builds", because with one
 unit the module split changes no count by more than two runs of one build differ, and because
 the project already decided the same way for the decode crate.
 
-`Cargo.toml` sets `codegen-units = 1` under `[profile.release.package.psecheck-core]`. The dev
+`Cargo.toml` sets `codegen-units = 1` under `[profile.release.package.seizurecheck-core]`. The dev
 profile, which the tests build with, is unchanged, and so are the other crates.
 
 Instructions in user mode of four release builds, on nine inputs. "Modules split" is the same
@@ -81,7 +81,7 @@ differ by, which is up to 62,226 instructions on one thread and up to 0.017% on 
 * Bad, because three inputs take more: red flashes through the command 0.62%, sRGB noise 0.36%
   and PQ flashing red 0.09%.
 * Bad, because the compiler generates the crate's code in one piece, without the parallel work
-  that 16 units allow. `cargo build --release -p psecheck-cli` from an empty release directory
+  that 16 units allow. `cargo build --release -p seizurecheck-cli` from an empty release directory
   took 36.9 s and 36.2 s with one unit against 32.7 s and 32.2 s with 16. After a change to the
   core, which compiles the core, the decode crate and the command again, it took 22.5 s and
   22.0 s against 14.4 s and 15.0 s.
@@ -102,7 +102,7 @@ runs of one build do.
 
 ## Pros and Cons of the Options
 
-### Build `psecheck-core` as one codegen unit in release builds
+### Build `seizurecheck-core` as one codegen unit in release builds
 
 The crate's release profile gets `codegen-units = 1`, so the compiler sees the whole crate when it
 inlines and lays out the analysis.
@@ -139,7 +139,7 @@ Nothing changes, and a count that moves is explained each time.
 
 Measured on 2026-11-30 with `perf stat -e cpu_atom/instructions/u` on programs built in the CI
 container image with Rust 1.99.1, each run pinned to four processors of an Intel Core Ultra 9 285
-that other work shared. The source is commit 23316e98, whose library source of `psecheck-core` is
+that other work shared. The source is commit 23316e98, whose library source of `seizurecheck-core` is
 that of 155acd37 on `main`, and "modules split" adds the module split of issue 324 to it. The
 first column is the lower of two runs, and the other three are one run each. The command analysed
 under all six rule sets, and `analysis_speed` ran 60 frames under all six, `pattern_speed` 30

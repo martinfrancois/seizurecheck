@@ -10,12 +10,12 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-FFmpeg decodes almost every video format, and psecheck needs it for "any kind of content". The
+FFmpeg decodes almost every video format, and seizurecheck needs it for "any kind of content". The
 question is how the program attaches to it. A built-in FFmpeg means compiling it for three platforms
 and depending on a Rust binding, `ffmpeg-next`, whose single maintainer calls it "maintenance mode";
 it released 9.1.0 on 2026-11-11, and a fork, `ffmpeg-the-third`, exists as a fallback. A separate
 `ffmpeg` program means reading raw frames through a pipe: at 4K, 10-bit and 60 frames per second
-about 1.5 GB per second, untested on Windows. How does psecheck get its frames?
+about 1.5 GB per second, untested on Windows. How does seizurecheck get its frames?
 
 ## Decision Drivers
 
@@ -65,7 +65,7 @@ This was the agent's recommendation, including the three controls.
 
 ### Confirmation
 
-`cargo tree -p psecheck-core` shows no FFmpeg binding. The decoding crate exposes frames through a
+`cargo tree -p seizurecheck-core` shows no FFmpeg binding. The decoding crate exposes frames through a
 trait that the analysis consumes, and tests feed the analysis from generated frames without FFmpeg.
 The FFmpeg version is pinned in one place that Renovate updates.
 
@@ -73,7 +73,7 @@ The FFmpeg version is pinned in one place that Renovate updates.
 
 ### FFmpeg built into the program
 
-A decode-only FFmpeg compiled into the `psecheck` binary, pinned to an exact version and reached
+A decode-only FFmpeg compiled into the `seizurecheck` binary, pinned to an exact version and reached
 through the `ffmpeg-next` binding.
 
 * Good, because of one download, the same decoder in every release, and exact metadata.
@@ -81,7 +81,7 @@ through the `ffmpeg-next` binding.
 
 ### FFmpeg as a separate program
 
-psecheck starts the `ffmpeg` executable and reads raw frames from a pipe.
+seizurecheck starts the `ffmpeg` executable and reads raw frames from a pipe.
 
 * Good, because the build is the simplest, it needs no linking at all, and it works with whatever
   FFmpeg the user has.

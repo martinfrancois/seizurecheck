@@ -13,9 +13,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The release of the decode-only FFmpeg build that psecheck-decode links. The repository of the build is read from the address in the same file, so its name is written once.",
+      "description": "The release of the decode-only FFmpeg build that seizurecheck-decode links. The repository of the build is read from the address in the same file, so its name is written once.",
       "managerFilePatterns": [
-        "/^crates/psecheck-decode/ffmpeg-pin\\.toml$/"
+        "/^crates/seizurecheck-decode/ffmpeg-pin\\.toml$/"
       ],
       "matchStrings": [
         "release = \"(?<currentValue>[^\"]+)\"\\nurl = \"https://github\\.com/(?<depName>[^/\"]+/[^/\"]+)/releases/download/"
@@ -84,7 +84,7 @@
     },
     {
       "description": [
-        "A new compiler can change generated code, and psecheck promises the same verdict on every platform. The checks compare results on one platform per run, so a person reads the release notes and, once the reference set exists, compares its results before and after.",
+        "A new compiler can change generated code, and seizurecheck promises the same verdict on every platform. The checks compare results on one platform per run, so a person reads the release notes and, once the reference set exists, compares its results before and after.",
         "From Rust 1.100 on, Cargo can refuse registry versions younger than a set age. The note below asks whoever handles that update to turn it on."
       ],
       "matchDepNames": [
@@ -105,7 +105,7 @@
       ],
       "automerge": false,
       "prBodyNotes": [
-        "After the version change, rebuild the CI image, run `ci/run openspec update` and commit the regenerated skills. Then compare the built-in schema with ours: `ci/run openspec schema fork spec-driven upstream-check`, diff `openspec/schemas/upstream-check` against `openspec/schemas/psecheck`, carry over what changed upstream, and delete `openspec/schemas/upstream-check`."
+        "After the version change, rebuild the CI image, run `ci/run openspec update` and commit the regenerated skills. Then compare the built-in schema with ours: `ci/run openspec schema fork spec-driven upstream-check`, diff `openspec/schemas/upstream-check` against `openspec/schemas/seizurecheck`, carry over what changed upstream, and delete `openspec/schemas/upstream-check`."
       ]
     },
     {
@@ -119,9 +119,9 @@
       ]
     },
     {
-      "description": "crates/psecheck-decode/ffmpeg-pin.toml holds one digest per platform, which Renovate cannot compute, so the download is refused until a person replaces them. A newer FFmpeg may also decode a video to other sample values, and psecheck promises the same verdict on every platform, so a person reads what changed.",
+      "description": "crates/seizurecheck-decode/ffmpeg-pin.toml holds one digest per platform, which Renovate cannot compute, so the download is refused until a person replaces them. A newer FFmpeg may also decode a video to other sample values, and seizurecheck promises the same verdict on every platform, so a person reads what changed.",
       "matchFileNames": [
-        "crates/psecheck-decode/ffmpeg-pin.toml"
+        "crates/seizurecheck-decode/ffmpeg-pin.toml"
       ],
       "automerge": false,
       "semanticCommitType": "chore",

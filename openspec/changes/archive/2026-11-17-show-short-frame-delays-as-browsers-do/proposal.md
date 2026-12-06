@@ -2,13 +2,13 @@
 
 ## Why
 
-The fuzzer found an AVIF sequence of three frames that last 92 µs together. psecheck repeated it
+The fuzzer found an AVIF sequence of three frames that last 92 µs together. seizurecheck repeated it
 about 54,000 times to fill the 5 s loop tail, where Chromium, Firefox and Safari show each of its
 frames for 100 ms. A GIF of 10 ms frames was analysed at 100 frames per second, which no browser
 shows.
 
 Issue: [A looping animated image with frames microseconds long takes minutes to
-decode](https://github.com/martinfrancois/psecheck/issues/225).
+decode](https://github.com/martinfrancois/seizurecheck/issues/225).
 
 ## What Changes
 
@@ -32,10 +32,10 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/shown_delays.rs`, `video_file.rs`, `apng.rs`, `plays.rs`,
+- `crates/seizurecheck-decode/src/shown_delays.rs`, `video_file.rs`, `apng.rs`, `plays.rs`,
   `ffi/mod.rs`, `error.rs`, `info.rs`, `timing.rs`
-- `crates/psecheck-cli/src/decoder.rs`
-- The analysis versions in `crates/psecheck-core/src/rule_set/`
+- `crates/seizurecheck-cli/src/decoder.rs`
+- The analysis versions in `crates/seizurecheck-core/src/rule_set/`
 - Fixtures `*-delays-of-*`
 - ADR 0224, ADR 0078, ADR 0170, `docs/README.md`, `CONTEXT.md`,
   `docs/what-a-pass-does-not-cover.md`

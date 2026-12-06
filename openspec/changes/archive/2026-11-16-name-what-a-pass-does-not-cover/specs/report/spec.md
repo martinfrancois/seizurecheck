@@ -4,7 +4,7 @@
 
 ### Requirement: The HTML report links what a pass does not cover
 
-After what psecheck does not check, the HTML report SHALL say that these are not the only cases a
+After what seizurecheck does not check, the HTML report SHALL say that these are not the only cases a
 pass does not cover, and link the page `docs/what-a-pass-does-not-cover.md` at the same Git
 reference as the decision records, whatever the verdicts. Refer to ADR 0193
 (`docs/adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md`).
@@ -12,10 +12,10 @@ reference as the decision records, whatever the verdicts. Refer to ADR 0193
 #### Scenario: A report with something not checked
 
 - **WHEN** an HTML report of a development build is given regular patterns as not checked
-- **THEN** it says "psecheck does not check regular patterns yet, so a pass says nothing about
+- **THEN** it says "seizurecheck does not check regular patterns yet, so a pass says nothing about
   them. These are not the only cases a pass does not cover. The page what a pass does not cover
   lists every known one.", with the page's name linked to
-  `https://github.com/martinfrancois/psecheck/blob/main/docs/what-a-pass-does-not-cover.md`
+  `https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md`
 
 #### Scenario: A pass and a fail
 
@@ -57,7 +57,7 @@ not. Refer to ADR 0193
 
 - **WHEN** a change classes an interpretation's applied reading as the lenient one and adds no row
   for it to the page
-- **THEN** a test in `crates/psecheck-core/tests/rule_set.rs` fails and names the interpretation
+- **THEN** a test in `crates/seizurecheck-core/tests/rule_set.rs` fails and names the interpretation
 
 #### Scenario: Other rule sets
 
@@ -66,7 +66,7 @@ not. Refer to ADR 0193
 
 ### Requirement: The page has a row for everything a report names as not checked
 
-The page of what a pass does not cover SHALL have a row, in its group of what psecheck does not
+The page of what a pass does not cover SHALL have a row, in its group of what seizurecheck does not
 look for, for each entry a report can name as not checked, and its rows SHALL name only
 interpretations the code has. A test SHALL fail when either does not hold.
 

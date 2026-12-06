@@ -28,7 +28,7 @@ per-pixel state of the counting stage stored and compared?
 * Memory per pixel.
 * The flash area is measured at every frame, so that pass must be cheap.
 * Code that decides a verdict must be easy to check by reading.
-* `psecheck-core` forbids `unsafe`.
+* `seizurecheck-core` forbids `unsafe`.
 
 ## Considered Options
 
@@ -70,9 +70,9 @@ area pass read one plane only.
 
 ### Confirmation
 
-`cargo run --release -p psecheck-core --example analysis_speed` prints the time per frame and the
+`cargo run --release -p seizurecheck-core --example analysis_speed` prints the time per frame and the
 peak memory for 1920 by 1080 frames. The threshold tests in
-`crates/psecheck-core/tests/flash/frame_rates.rs` put the seventh transition on both sides of the
+`crates/seizurecheck-core/tests/flash/frame_rates.rs` put the seventh transition on both sides of the
 window edge at 24, 25, 30,000/1,001, 30, 50 and 60 frames per second, and
 `analyzer.rs` has `timestamps_at_both_ends_of_their_range_are_analysed`.
 

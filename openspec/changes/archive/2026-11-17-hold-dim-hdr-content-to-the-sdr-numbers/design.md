@@ -3,7 +3,7 @@
 ## Context
 
 `FlashRule::critical_difference_for`, `RelaxedTier::strength_for` and
-`SceneChangeRule::strength_for` in `crates/psecheck-core/src/rule_set.rs` picked the numbers for
+`SceneChangeRule::strength_for` in `crates/seizurecheck-core/src/rule_set.rs` picked the numbers for
 HDR content from the transfer function alone. The analysis learns the brightest pixel of a video
 only at its end, takes one frame at a time and keeps no frames (ADR 0054). See proposal.md for the
 band where the two sets of numbers differ.

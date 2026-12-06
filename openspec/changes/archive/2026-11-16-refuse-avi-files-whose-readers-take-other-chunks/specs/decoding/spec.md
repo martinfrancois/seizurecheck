@@ -23,28 +23,28 @@ and `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-
 
 - **WHEN** an AVI file of MPEG-1 video is decoded whose index lists its fifth chunk as one of a
   stream the file does not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Raw video in AVI whose index leaves a chunk out
 
 - **WHEN** an AVI file of 9 frames of raw video is decoded whose only index, `idx1`, lists its
   fifth chunk as one of a stream the file does not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: MPEG-1 video in AVI whose index lists a chunk twice
 
 - **WHEN** an AVI file of MPEG-1 video is decoded whose last index entry gives the seventh chunk,
   with the length of the last one
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: MPEG-1 video in AVI whose index lists a chunk it does not store
 
 - **WHEN** an AVI file of MPEG-1 video is decoded whose last stored chunk is tagged as junk while
   its index lists it
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: MPEG-1 video in AVI without an index
@@ -75,21 +75,21 @@ before a video chunk. Settled in
 - **WHEN** an AVI file of raw video is decoded whose OpenDML index lists every chunk and whose
   `idx1` gives its fifth entry the seventh chunk, or marks it as one of a stream the file does
   not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: An index that gives a chunk another length than it stores
 
 - **WHEN** an AVI file of raw video is decoded whose `idx1` gives its fifth chunk the length of
   two chunks and a header
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: An index that lists a chunk twice in a row
 
 - **WHEN** an AVI file of raw video is decoded whose `idx1` gives its fifth entry the start of
   the fourth chunk, which VLC then reads twice and FFmpeg once
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A chunk stored after the last one the index lists
@@ -97,35 +97,35 @@ before a video chunk. Settled in
 - **WHEN** an AVI file of raw video that sets `AVIF_MUSTUSEINDEX` is decoded whose `idx1` lists
   every chunk and which stores a copy of its first chunk after `idx1`, which FFmpeg does not read
   and VLC shows
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Two chunks stored in another order than the index lists them
 
 - **WHEN** an AVI file of raw video that FFmpeg reads by its index is decoded whose `idx1` lists
   the fifth chunk before the fourth
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A stored chunk of a name no reader knows
 
 - **WHEN** an AVI file of raw video is decoded whose last stored chunk has the name `ABCD`, or
   `99dc` in a file of one stream
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A stream before the video that VLC leaves out
 
 - **WHEN** an AVI file of raw video after PCM audio is decoded whose audio has a scale greater
   than its rate, so that VLC leaves the audio out and takes the video for its first stream
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: An index that lists the audio alone
 
 - **WHEN** an AVI file of raw video after PCM audio is decoded whose `idx1` marks every chunk of
   the video as one of a stream the file does not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Video after audio
@@ -137,7 +137,7 @@ before a video chunk. Settled in
 
 - **WHEN** an AVI file of raw video that sets `AVIF_MUSTUSEINDEX` is decoded whose `idx1` lists
   the chunks from the second on, with offsets from the tag `movi`
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Offsets of idx1 that FFmpeg and VLC count from the start of the file

@@ -10,16 +10,16 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0294](0294-the-macos-and-windows-programs-ship-unsigned.md): the owner decided
 that the macOS and Windows programs stay unsigned, which settles the signing question this record
-leaves to [issue 44 about signing the macOS programs](https://github.com/martinfrancois/psecheck/issues/44).
+leaves to [issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44).
 
 ## Context and Problem Statement
 
 The FFmpeg helper's release `v9.0.2-1` has eight archives: Linux with glibc and with musl, each
 for x86-64 and ARM64; macOS for ARM64 and x86-64; Windows for x86-64 with the C runtime DLL
-(`/MD`) and with the static C runtime (`/MT`). It has none for ARM64 Windows. psecheck promises
+(`/MD`) and with the static C runtime (`/MT`). It has none for ARM64 Windows. seizurecheck promises
 one download that works ([ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md)) and must
 meet the LGPL with each release
-([ADR 0025](0025-lgpl-obligations-for-the-built-in-ffmpeg.md)). Which archives does a psecheck
+([ADR 0025](0025-lgpl-obligations-for-the-built-in-ffmpeg.md)). Which archives does a seizurecheck
 release have, in which format, and what is in each?
 
 ## Decision Drivers
@@ -46,13 +46,13 @@ measurement found no reason against musl.
 The targets are `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
 `aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc` built with
 `-C target-feature=+crt-static` against the helper's `crt-static` archive. `TARGETS` in
-`xtask/src/dist.rs` is the list. Each archive `psecheck-<version>-<target>.tar.gz` holds one
+`xtask/src/dist.rs` is the list. Each archive `seizurecheck-<version>-<target>.tar.gz` holds one
 directory of the same name with:
 
-* `psecheck`, or `psecheck.exe` on Windows;
+* `seizurecheck`, or `seizurecheck.exe` on Windows;
 * `README.txt` from `release/README.txt`: how to run it, what macOS and Windows ask before the
   first run of a program that is not signed, and what the archive holds;
-* `LICENSE` and `NOTICE` of psecheck;
+* `LICENSE` and `NOTICE` of seizurecheck;
 * `THIRD-PARTY.txt`, the licence of every crate in the program, written by `cargo-about` 0.9.3
   from `release/about.toml` and `release/about.hbs` and committed as `release/THIRD-PARTY.txt`.
   `ci/check.sh` writes it again and fails when it differs;
@@ -67,7 +67,7 @@ and GNU coreutils before 9.8 cannot check SHA3.
 
 macOS archives are not signed or notarised, which needs the owner's Apple developer account.
 `release/README.txt` says how to remove the quarantine mark, and
-[issue 44](https://github.com/martinfrancois/psecheck/issues/44) asks the owner to decide on
+[issue 44](https://github.com/martinfrancois/seizurecheck/issues/44) asks the owner to decide on
 signing.
 
 ### Consequences
@@ -99,7 +99,7 @@ One archive per platform, as described above.
 
 ### Eight archives, one per FFmpeg archive
 
-psecheck would mirror the helper and publish glibc and musl Linux and both Windows runtimes.
+seizurecheck would mirror the helper and publish glibc and musl Linux and both Windows runtimes.
 
 * Good, because users with glibc would get the faster program.
 * Bad, because a user must choose between two files that do the same, and the `/MD` program

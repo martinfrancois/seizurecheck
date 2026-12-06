@@ -14,7 +14,7 @@ ITU-R, Ofcom, ISO and NHK/JBA measure flash area as a share of the screen, so an
 WCAG limits flashing to 0.006 steradians, 25% of any 10° field of the viewer's vision, which depends
 on screen size and viewing distance. A video file knows neither. WCAG gives a rule of thumb, a 341 x
 256 CSS pixel rectangle, and says to judge video at the largest size a user may view it. How does
-psecheck turn that into something it can measure on a file of any resolution?
+seizurecheck turn that into something it can measure on a file of any resolution?
 
 What other tools do (18:44:37 UTC):
 
@@ -53,7 +53,7 @@ How it works:
   rectangle scaled to the file's resolution (682 x 512 on a 3840 x 2160 file). A flash fails when it
   covers more than 25% of any such rectangle: 21,824 pixels at 1920 x 1080, which is 1.05% of the
   frame.
-- **Stated viewing condition:** the user can give screen size and viewing distance. psecheck then
+- **Stated viewing condition:** the user can give screen size and viewing distance. seizurecheck then
   computes the real 10° field for that setup and no longer uses the rule of thumb.
 - **Warning:** without those values, the command-line output and the report say which assumption the
   WCAG verdict used and how to supply real values. The JSON result records the viewing condition

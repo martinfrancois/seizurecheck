@@ -14,7 +14,7 @@ The tool version follows Conventional Commits and release-please
 ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)), the owner's standing setup.
 The workspace has six crates that share one version in `[workspace.package]` of the root
 `Cargo.toml`, and the crates require each other with exact requirements such as
-`psecheck-core = { version = "=0.0.0", path = "../psecheck-core" }`. Two other numbers must
+`seizurecheck-core = { version = "=0.0.0", path = "../seizurecheck-core" }`. Two other numbers must
 never move with a release: the JSON report's `schema_version` and each rule set's analysis
 version. A release should be cut by merging one pull request. How is release-please set up, and
 how does its release start the build of the archives?

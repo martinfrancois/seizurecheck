@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 54](https://github.com/martinfrancois/psecheck/issues/54) asks for 3840 by 2160 frames within 2 GB, and the run rings of the counting stages are
+[Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) asks for 3840 by 2160 frames within 2 GB, and the run rings of the counting stages are
 most of the memory and, on flashing content, most of the time. Two pairs of rule sets kept rings
 of their own although their runs are the same: ISO 9241-391 next to ITU-R BT.1702-3 and Ofcom
 below 65 frames per second, and the NHK/JBA guideline next to ITU-R BT.1702-3 on PQ and HLG
@@ -34,6 +34,6 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core/src/analysis.rs`: the stand-in and the shared ring.
-- Tests in `crates/psecheck-core/tests/flash/analyzer.rs` and `nhk_jba/`.
+- `crates/seizurecheck-core/src/analysis.rs`: the stand-in and the shared ring.
+- Tests in `crates/seizurecheck-core/tests/flash/analyzer.rs` and `nhk_jba/`.
 - `docs/architecture/analysis-model.md` and ADR 0123.

@@ -7,7 +7,7 @@ number of frames. Cut at a frame boundary, it decodes without an error as a shor
 video, and the report did not say that a pass covers only the frames the file has.
 
 Issue: [Notice a stream without an index that ends
-early](https://github.com/martinfrancois/psecheck/issues/13).
+early](https://github.com/martinfrancois/seizurecheck/issues/13).
 
 ## What Changes
 
@@ -31,8 +31,8 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/display_order.rs`, `h264.rs`, `hevc.rs`, `stuffing.rs`, `info.rs`,
+- `crates/seizurecheck-decode/src/display_order.rs`, `h264.rs`, `hevc.rs`, `stuffing.rs`, `info.rs`,
   `video_file.rs`, `ffi/mod.rs`
-- `crates/psecheck-report/src/model.rs`, `html/`, the schema and the example reports
-- `crates/psecheck-cli/src/mapping.rs`, `run.rs`, and the smoke test's digest
+- `crates/seizurecheck-report/src/model.rs`, `html/`, the schema and the example reports
+- `crates/seizurecheck-cli/src/mapping.rs`, `run.rs`, and the smoke test's digest
 - ADR 0217, `CONTEXT.md`, `docs/reading-the-output.md`, `docs/what-a-pass-does-not-cover.md`

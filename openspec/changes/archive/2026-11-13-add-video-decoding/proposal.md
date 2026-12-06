@@ -13,7 +13,7 @@ the crate can be built on all three platforms.
 
 ## What Changes
 
-- Add the crate `psecheck-decode`. It opens a video file or an animated image, reports what the
+- Add the crate `seizurecheck-decode`. It opens a video file or an animated image, reports what the
   file says about itself, and yields the frames in presentation order as the core's frames, with
   the stored code values unchanged and exact integer timestamps.
 - Read every pixel format a frame of the core can hold, and refuse any other with its name.
@@ -32,7 +32,7 @@ the crate can be built on all three platforms.
 
 ### New Capabilities
 
-- `decoding`: what psecheck reads from a video file or an animated image, which frames and
+- `decoding`: what seizurecheck reads from a video file or an animated image, which frames and
   timestamps it hands to the analysis, and when it refuses a file.
 
 ### Modified Capabilities
@@ -41,12 +41,12 @@ None.
 
 ## Impact
 
-- New crate `crates/psecheck-decode` with fixtures under `tests/fixtures/`, about 240 KB.
+- New crate `crates/seizurecheck-decode` with fixtures under `tests/fixtures/`, about 240 KB.
 - New dependencies `ffmpeg-next` and `ffmpeg-sys-next`, and with them the binding generator at
   build time. `xtask` gains `toml`, `serde` and `sha3`.
 - `deny.toml` accepts the WTFPL for the two binding crates and adds ISC.
 - `ci/check.sh`, `ci/Containerfile`, `.cargo/config.toml` and `renovate.json` learn about the
   FFmpeg build. The macOS and Windows jobs build and test the crate when the workflow is started
   by hand.
-- `psecheck-core` is unchanged and still has no dependency on FFmpeg.
+- `seizurecheck-core` is unchanged and still has no dependency on FFmpeg.
 - No verdict changes, so no analysis version is raised.

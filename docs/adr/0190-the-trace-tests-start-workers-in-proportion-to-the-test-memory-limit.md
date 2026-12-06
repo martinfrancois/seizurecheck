@@ -97,7 +97,7 @@ The count is four times the limit over 1.8 GB, rounded down, at least one.
 ### As many threads as the limit holds broadcast analyses
 
 The count is the limit over 896 MB, as
-[issue 153](https://github.com/martinfrancois/psecheck/issues/153) proposed.
+[issue 153](https://github.com/martinfrancois/seizurecheck/issues/153) proposed.
 
 * Good, because under 5,400 MB it starts six, as many broadcast analyses as fit.
 * Bad, because under 1.8 GB it starts two, so the 196 small analyses run two at once where four ran
@@ -122,7 +122,7 @@ Four threads share the videos at any limit.
 
 Measured on 16 November 2026 in the CI container on an x86-64 Linux machine with 24 processors and
 30 GB, shared with other work, with the script and method of ADR 0187: `cargo test -q --locked -p
-psecheck-core --test flash` after a build, wall time of the run, CPU time as user plus system time
+seizurecheck-core --test flash` after a build, wall time of the run, CPU time as user plus system time
 of cargo and the test program, peak memory as the highest `VmHWM` of the test program sampled every
 half second, and the one-minute load average at the start and the end. `main` is 237da41. Each pair
 ran `main` and then this change, one after the other. Every run passed all its tests; this change

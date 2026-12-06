@@ -129,7 +129,7 @@ error.
 
 #### Scenario: A missing file
 
-- **WHEN** a user runs `psecheck missing.mp4` and the file does not exist
+- **WHEN** a user runs `seizurecheck missing.mp4` and the file does not exist
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error names the file and says there is no verdict
@@ -153,6 +153,6 @@ error.
 
 #### Scenario: A report that cannot be written
 
-- **WHEN** a user runs `psecheck --json /nonexistent/report.json video.mp4`
+- **WHEN** a user runs `seizurecheck --json /nonexistent/report.json video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty

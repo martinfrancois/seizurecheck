@@ -22,7 +22,7 @@ that adds colour conversion, which is this one.
 ## Records in force that this change relies on
 
 - docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md: the analysis
-  lives in `psecheck-core`, which never depends on FFmpeg.
+  lives in `seizurecheck-core`, which never depends on FFmpeg.
 - docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md: a saturated red has a red
   share of at least 0.8 on linear values, under every rule set.
 - docs/adr/0023-rust-for-the-core.md: decoded values stay integers, transfer functions are lookup

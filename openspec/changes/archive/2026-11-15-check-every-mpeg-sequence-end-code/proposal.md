@@ -2,7 +2,7 @@
 
 ## Why
 
-psecheck checks a sequence end code `00 00 01 B7` only where it ends a packet right after the last
+seizurecheck checks a sequence end code `00 00 01 B7` only where it ends a packet right after the last
 slice of a picture. FFmpeg reads past a code anywhere else: after user data or a
 `sequence_error_code`, at the start of a packet or alone in one, as a Matroska file can store it.
 It then reads the next sequence header as a repeat of the sequence before and keeps settings the
@@ -11,8 +11,8 @@ any code. An MPEG-1 sequence of flashing frames after an MPEG-2 sequence that us
 coefficients decodes white, and the file got exit 0.
 
 Issue:
-[MPEG video gets a verdict when FFmpeg reads past a sequence end code psecheck never
-checks](https://github.com/martinfrancois/psecheck/issues/112).
+[MPEG video gets a verdict when FFmpeg reads past a sequence end code seizurecheck never
+checks](https://github.com/martinfrancois/seizurecheck/issues/112).
 
 ## What Changes
 
@@ -51,5 +51,5 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/stuffing.rs`, the decoder's fixtures and their tests, ADR 0185, and a
+`crates/seizurecheck-decode/src/stuffing.rs`, the decoder's fixtures and their tests, ADR 0185, and a
 sentence in ADR 0174.

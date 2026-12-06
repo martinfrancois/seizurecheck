@@ -1,7 +1,7 @@
 # trace-2024-proposal Specification
 
 ## Purpose
-The limits of the Trace Center 2024 proposal that psecheck checks a video against. It is a proposal
+The limits of the Trace Center 2024 proposal that seizurecheck checks a video against. It is a proposal
 by the Trace Center, read in its text of 17 December 2024, and not a standard. Today these are the
 limits for luminance flashes and red flashes on SDR and HDR content.
 
@@ -11,15 +11,14 @@ limits for luminance flashes and red flashes on SDR and HDR content.
 
 The rule set SHALL name itself "Trace Center 2024 proposal" and SHALL say in its edition that it is
 the proposal of 17 December 2024 and not a standard. Its analysis version SHALL go up with every
-change that could alter a verdict against the proposal, as ADR 0032 records, and
-`crates/psecheck-core/tests/rule_set.rs` pins the current number. Version 1 checked SDR content
-only. Version 2 kept a pixel's last direction of change without a time limit.
+change that could alter a verdict against the proposal, as ADR 0032 and ADR 0329 record, and
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number.
 
 #### Scenario: The label of the rule set
 
 - **WHEN** a video is analysed against the Trace Center 2024 proposal
 - **THEN** the result names the proposal, the analysis version that
-  `crates/psecheck-core/tests/rule_set.rs` pins, and says that it is not a standard
+  `crates/seizurecheck-core/tests/rule_set.rs` pins, and says that it is not a standard
 
 ### Requirement: A luminance transition is a change of 10% of the reference luminance, or a contrast of 1/17 for bright states
 

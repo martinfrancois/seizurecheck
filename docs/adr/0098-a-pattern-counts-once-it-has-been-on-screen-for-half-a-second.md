@@ -83,7 +83,7 @@ needed, because its text has the limit.
 ### Confirmation
 
 Tests the implementation generates, from the
-[pattern model](../architecture/pattern-model.md#tests-psecheck-must-generate): a pattern over
+[pattern model](../architecture/pattern-model.md#tests-seizurecheck-must-generate): a pattern over
 50% of the frame shown for 14 frames at 30 frames per second passes and for 15 frames fails,
 under each of the four rule sets, and the same at 25 and 60 frames per second with 12 and 13,
 and 29 and 30 frames.

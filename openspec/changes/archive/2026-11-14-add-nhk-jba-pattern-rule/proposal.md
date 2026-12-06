@@ -34,6 +34,6 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core`: the rule set and its interpretations, the pattern tests and the
+- `crates/seizurecheck-core`: the rule set and its interpretations, the pattern tests and the
   digests.
 - The command does not offer the NHK/JBA rule set yet, so its reports do not change.

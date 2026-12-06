@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-[Issue 241](https://github.com/martinfrancois/psecheck/issues/241) gives one-pixel light lines
+[Issue 241](https://github.com/martinfrancois/seizurecheck/issues/241) gives one-pixel light lines
 that pulse from code value 255 to 195 and back while covering 30.6% of the frame. Their spacings
 are 4, 6, 8, 12 and 20 pixels. All four pattern rule sets pass them at `71fcb9ed`.
 A separate reproduction repeats `[127,255,127,0]` to `[97,195,97,0]` over 31.25% of a smaller
@@ -61,7 +61,7 @@ This is an interpretation of pattern motion, not a new standard threshold.
 
 ### Confirmation
 
-The `issue_241_` tests in `crates/psecheck-core/tests/pattern/pulse.rs` cover the five hard-line
+The `issue_241_` tests in `crates/seizurecheck-core/tests/pattern/pulse.rs` cover the five hard-line
 spacings, their still and one-step controls, and the softened stationary reproduction separately.
 Run the entire `pulse::` module for the prior pulse, fade, cut and drift controls. Compare the
 72 drawn and 250 encoded stills of ADR 0167 with the unchanged baseline.

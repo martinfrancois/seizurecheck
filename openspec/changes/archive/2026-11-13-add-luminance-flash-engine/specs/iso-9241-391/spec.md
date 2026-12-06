@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The limits of ISO 9241-391 that psecheck checks a video against. Its verdicts are provisional:
+The limits of ISO 9241-391 that seizurecheck checks a video against. Its verdicts are provisional:
 the limits come from the 2014 draft and secondary sources, because the published text of 2016 has
 not been read. Today these are the limits for luminance flashes on SDR content.
 
@@ -67,7 +67,7 @@ when it has more than three flashes, counted as more than six transitions, withi
 ### Requirement: Flashes at 65 per second or faster merge
 
 ISO 9241-391, clause 5.2.1 iii of the 2014 draft, limits the rule to fewer than 65 flashes in the
-second. psecheck SHALL read this as a merge: a run that starts 1/65 s or less after the newest run
+second. seizurecheck SHALL read this as a merge: a run that starts 1/65 s or less after the newest run
 of the same direction adds no run and moves that run to its own time. A verdict SHALL list this
 interpretation only when a run merged. This is an interpretation, recorded in ADR 0047.
 

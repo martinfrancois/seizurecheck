@@ -23,9 +23,9 @@ stream. For MPEG-1 video it learns that I and P pictures are shown one picture l
 parser meets the first B picture or its decoder has run, so the packets it timed before that hold
 the first frame for two frame periods or more
 ([issue 195, MPEG-1 video in an AVI file gets one frame period too many at its
-start](https://github.com/martinfrancois/psecheck/issues/195)):
+start](https://github.com/martinfrancois/seizurecheck/issues/195)):
 
-| File, at 25 frames per second | Times psecheck gave the first frames, in frame periods |
+| File, at 25 frames per second | Times seizurecheck gave the first frames, in frame periods |
 | --- | --- |
 | MPEG-1 in AVI with B pictures | 0, 2, 3, 4 |
 | MPEG-1 in AVI without B pictures | 0, 2, 3, 4 |
@@ -62,9 +62,9 @@ Which times does the decoder give the frames of MPEG-1 video in an AVI file?
 
 * The analysis must never see less flashing than a player shows
   ([ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md)).
-* psecheck refuses a file whose times it cannot be sure of rather than guess
+* seizurecheck refuses a file whose times it cannot be sure of rather than guess
   ([ADR 0015](0015-four-step-procedure-for-interpretations.md)).
-* A frame whose time psecheck works out itself is counted, and the report says how many
+* A frame whose time seizurecheck works out itself is counted, and the report says how many
   ([ADR 0111](0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md)).
 * Every pinned fixture and the real footage keep their frames.
 
@@ -79,17 +79,17 @@ Which times does the decoder give the frames of MPEG-1 video in an AVI file?
 
 Chosen option: "Each frame one period on, and no verdict where a decoding step differs", because
 where the AVI file's steps and the sequence header agree, every player and decoder shows the
-frames one period apart, and where they disagree no rule psecheck has says which of the two a
+frames one period apart, and where they disagree no rule seizurecheck has says which of the two a
 viewer sees.
 
 * The frames of MPEG-1 video in an AVI file get no stored time. The clock places the first at 0
-  and each next one a period of the rate of the first sequence header psecheck reads after the
+  and each next one a period of the rate of the first sequence header seizurecheck reads after the
   one before, in ticks of the stream, as ADR 0203 does for an elementary stream.
   `Notes::estimated_timestamps` counts every frame, and each verdict lists the interpretation
   `frames-without-a-stored-time`.
 * Each packet's decoding time must be one period after the one before. A packet without a
   decoding time, a period that is not a whole number of ticks, or a decoding time a step of
-  another length on ends the decoding: psecheck does not read the layout of the video there, and
+  another length on ends the decoding: seizurecheck does not read the layout of the video there, and
   there is no verdict. That covers a file that leaves a frame out, a file at another rate than
   its sequence header, and a copy whose time base rounds the period.
 * Where the file has an index, each packet must also be the next entry of the index as FFmpeg
@@ -111,14 +111,14 @@ another verdict ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
 * Good, because no pinned fixture other than the twelve new ones changes. No file of the real
   footage is an AVI file.
 * Bad, because ffplay and mpv show FFmpeg's times, which hold the first frame longer. A pattern
-  or a run of flashing can last one period longer there than psecheck measured and cross a limit
+  or a run of flashing can last one period longer there than seizurecheck measured and cross a limit
   of time. [What a pass does not cover](../what-a-pass-does-not-cover.md) lists this in the row
   of ADR 0203.
 * Bad, because the check holds the packets against the index as FFmpeg reads it. Where the old
   index `idx1` and the OpenDML index disagree, or where FFmpeg takes the offsets of `idx1` from
   another start than other readers, those readers can show other pictures, and the file still
   gets a verdict
-  ([issue 213](https://github.com/martinfrancois/psecheck/issues/213)).
+  ([issue 213](https://github.com/martinfrancois/seizurecheck/issues/213)).
 * Bad, because MPEG-1 video at 24,000/1,001 or 30,000/1,001 frames per second that the ffmpeg
   program copied into AVI from a program or elementary stream gets no verdict, nor does a file
   that leaves a frame out, from its chunks or from its index.
@@ -126,7 +126,7 @@ another verdict ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
 ### Confirmation
 
 `mpeg_1_video_in_avi_shows_each_frame_one_frame_period_after_the_one_before` in
-`crates/psecheck-decode/tests/decode/times.rs` checks the time base, every time, the end and the
+`crates/seizurecheck-decode/tests/decode/times.rs` checks the time base, every time, the end and the
 count of `mpeg1-in-avi.avi`, `mpeg1-in-avi-without-b-pictures.avi`,
 `mpeg1-in-avi-starting-with-an-open-group.avi`,
 `mpeg1-in-avi-copied-from-a-program-stream.avi`, the two in ticks of 1/600 s, and
@@ -186,7 +186,7 @@ The decoder would keep the presentation times FFmpeg makes up from the decoding 
 
 ## More Information
 
-The FFmpeg source read is tag `n9.0.2`, the version psecheck links. The fixtures come from
+The FFmpeg source read is tag `n9.0.2`, the version seizurecheck links. The fixtures come from
 FFmpeg 8.1.3 in the image `tests/fixtures/generate.sh` names; the table's times are those of
 issue 195, measured on `main` at 4d2e17f, and `mpeg1-in-avi.avi` gave 0, 2, 3, 4, 5, 6, 7, 8, 9
 periods on `main` at c2affbf.

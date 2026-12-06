@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 [ADR 0153](0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md) lets the core analyse
-a time range of a file. [Issue 40](https://github.com/martinfrancois/psecheck/issues/40) asks for
+a time range of a file. [Issue 40](https://github.com/martinfrancois/seizurecheck/issues/40) asks for
 it in the command, so that the real-footage check and a user with a long file can check the part
 that matters. A verdict for a range says nothing about the rest of the file
 ([ADR 0007](0007-definite-verdict-per-standard-and-version.md) gives one definite verdict per rule
@@ -24,7 +24,7 @@ checked?
 
 * The options follow [ADR 0106](0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
   long options parsed by clap, refused values end the run with code 2.
-* Times are the ones a user reads off a player or off psecheck's own reports, and are kept exact.
+* Times are the ones a user reads off a player or off seizurecheck's own reports, and are kept exact.
 * No output may let a verdict for a range pass for a verdict for the file.
 * A range the file does not have gives no verdict.
 
@@ -48,7 +48,7 @@ a report.
   minutes and seconds, such as `1:01:30`. Minutes and seconds after a colon take two digits below
   60, and a fraction takes at most nine digits. The text is read into an exact fraction, so
   `--to 1.1` holds a frame shown at 1.1 s. Signs, units, spaces and commas are refused. The parser
-  is the function `time` in `crates/psecheck-cli/src/time_range.rs`: the duration crates looked at,
+  is the function `time` in `crates/seizurecheck-cli/src/time_range.rs`: the duration crates looked at,
   `humantime` and `duration-str`, read units such as `1m30s` and give no `m:ss` form.
 * Each of these ends the run with code 2 and no report, as ADR 0107 says for every run without a
   verdict: a TIME that can't be read, a range that ends where it starts or before, a range that
@@ -86,12 +86,12 @@ a report.
 
 ### Confirmation
 
-`crates/psecheck-cli/tests/time_range.rs` runs the built command: a range around a failure reports
+`crates/seizurecheck-cli/tests/time_range.rs` runs the built command: a range around a failure reports
 the failures of the whole file, a failure that starts before the range is reported from `--from`,
 the summary's first line, the HTML sentence, code 2 with no report for each refused range, and a
 verdict for a range that ends 4 s before a damaged last frame.
-The unit tests in `crates/psecheck-cli/src/time_range.rs` cover the spelling of TIME.
-`crates/psecheck-report/tests/json.rs` and `html.rs` cover the report fields and wording.
+The unit tests in `crates/seizurecheck-cli/src/time_range.rs` cover the spelling of TIME.
+`crates/seizurecheck-report/tests/json.rs` and `html.rs` cover the report fields and wording.
 
 ## Pros and Cons of the Options
 

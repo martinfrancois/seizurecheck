@@ -10,9 +10,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-`psecheck-decode` links a decode-only static build of FFmpeg
+`seizurecheck-decode` links a decode-only static build of FFmpeg
 ([ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md)). A public helper repository builds
-it for each platform and publishes the libraries as release archives, and psecheck downloads them
+it for each platform and publishes the libraries as release archives, and seizurecheck downloads them
 pinned by version and checksum
 ([ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)). Its first release is
 `v9.0.2-1`: FFmpeg 9.0.2 with dav1d 1.5.4 and zlib 1.4, one `tar.xz` archive per Rust target and
@@ -32,7 +32,7 @@ written, and what downloads and checks the archive?
 ## Considered Options
 
 * A `cargo xtask` task that reads one pin file
-* Download in the build script of `psecheck-decode`
+* Download in the build script of `seizurecheck-decode`
 * A shell script
 * Commit the archives to the repository
 * The FFmpeg of the machine, found with pkg-config
@@ -42,9 +42,9 @@ written, and what downloads and checks the archive?
 Chosen option: "A `cargo xtask` task that reads one pin file", because it is one command on every
 platform, runs only when asked, and keeps the release and the digests in a single file.
 
-* `crates/psecheck-decode/ffmpeg-pin.toml` holds the release tag, the address of an archive with
+* `crates/seizurecheck-decode/ffmpeg-pin.toml` holds the release tag, the address of an archive with
   placeholders for the tag and the target, and one SHA3-256 digest per target. It pins the five
-  targets psecheck is checked on: x86-64 and ARM64 Linux with glibc, x86-64 and ARM64 macOS, and
+  targets seizurecheck is checked on: x86-64 and ARM64 Linux with glibc, x86-64 and ARM64 macOS, and
   x86-64 Windows with the C runtime DLL.
 * `cargo xtask fetch-ffmpeg` downloads the archive of the machine it runs on with `curl`, which
   may only use HTTPS, computes the SHA3-256 digest with the `sha3` crate, and unpacks with `tar`
@@ -69,7 +69,7 @@ platform, runs only when asked, and keeps the release and the digests in a singl
 
 * Good, because moving to another build changes one file.
 * Good, because a wrong or replaced archive is refused before `tar` reads it.
-* Good, because `psecheck-core` and every crate that does not link FFmpeg build without the
+* Good, because `seizurecheck-core` and every crate that does not link FFmpeg build without the
   archive.
 * Bad, because a maintainer who builds outside `ci/check.sh` must run the task once, and again
   after `cargo clean`, which removes the libraries with the rest of the build output.
@@ -84,7 +84,7 @@ platform, runs only when asked, and keeps the release and the digests in a singl
 "already there" on the second. The unit tests in `xtask/src/ffmpeg.rs` cover the pin file, the
 stamp and the refusal to remove a directory the task did not write. The test
 `the_linked_ffmpeg_is_the_one_of_the_pinned_build` in
-`crates/psecheck-decode/tests/decode/facts.rs` compares the version of the linked libraries with
+`crates/seizurecheck-decode/tests/decode/facts.rs` compares the version of the linked libraries with
 the tag in the pin file.
 
 ## Pros and Cons of the Options
@@ -100,14 +100,14 @@ a TOML file pins.
 * Bad, because it calls `curl` and `tar` as programs. A download and an xz reader as crates
   would add a TLS stack and a C library to the build of the maintenance crate.
 
-### Download in the build script of `psecheck-decode`
+### Download in the build script of `seizurecheck-decode`
 
 `build.rs` would fetch the archive whenever the crate is built and the libraries are missing.
 
 * Good, because no extra command exists.
 * Bad, because a build would use the network, which the build of a dependency must not do and
   which fails in an offline or sandboxed build.
-* Bad, because the build script of `ffmpeg-sys-next` runs before the one of `psecheck-decode`
+* Bad, because the build script of `ffmpeg-sys-next` runs before the one of `seizurecheck-decode`
   and already needs the libraries.
 
 ### A shell script
@@ -131,7 +131,7 @@ The build would link whatever FFmpeg the machine has installed.
 
 * Good, because nothing is downloaded.
 * Bad, because the decoders, their versions and their build options would differ between
-  machines, and psecheck promises the same verdict everywhere.
+  machines, and seizurecheck promises the same verdict everywhere.
 * Bad, because a distribution's FFmpeg can contain GPL parts, which
   [ADR 0025](0025-lgpl-obligations-for-the-built-in-ffmpeg.md) rules out.
 

@@ -2,26 +2,26 @@
 
 ## Why
 
-Five sentences in real reports say something other than what psecheck found:
+Five sentences in real reports say something other than what seizurecheck found:
 
 - Under a fail of the NHK/JBA guideline, the relaxed-tier warning says "the video passes only
   under the tier of this rule set that allows more flashes for a short time". The video fails.
   The warning means that the flashing of its time span stays within the limits only under the
   relaxed tier.
-  ([issue 119](https://github.com/martinfrancois/psecheck/issues/119))
+  ([issue 119](https://github.com/martinfrancois/seizurecheck/issues/119))
 - The motion note in the HTML report ends "The still frames of the HTML report show which it
   is.", as if the HTML report were another document.
-  ([issue 120](https://github.com/martinfrancois/psecheck/issues/120))
+  ([issue 120](https://github.com/martinfrancois/seizurecheck/issues/120))
 - The line of a scene-change failure reads "Scene changes: Limit: scene changes; at least 4 scene
   changes ...": a label where the other lines give the limit and the finding.
-  ([issue 121](https://github.com/martinfrancois/psecheck/issues/121))
+  ([issue 121](https://github.com/martinfrancois/seizurecheck/issues/121))
 - The sentences under a failure name interpretations by their identifiers, such as
   `srgb-content-on-a-200-cd-m2-screen`, in the middle of prose.
-  ([issue 122](https://github.com/martinfrancois/psecheck/issues/122))
+  ([issue 122](https://github.com/martinfrancois/seizurecheck/issues/122))
 - Words that turn from black to white while their background turns from white to black flash, and
   all of their transitions are balanced. The motion note then tells the reader that motion makes
   such transitions, and a reader may dismiss a real flash.
-  ([issue 123](https://github.com/martinfrancois/psecheck/issues/123))
+  ([issue 123](https://github.com/martinfrancois/seizurecheck/issues/123))
 
 A reading of a full pass, a fail on several rule sets with warnings and a refusal found more:
 "a 11 x 8 pixel window", a heading "Evidence behind the limits that failed" over notes about limits
@@ -68,11 +68,11 @@ None.
 
 ## Impact
 
-- `psecheck-core`: `Interpretation::applied_reading`, `RuleSet::applied_reading_of`, the words of
+- `seizurecheck-core`: `Interpretation::applied_reading`, `RuleSet::applied_reading_of`, the words of
   `motion-counts-as-flashing`.
-- `psecheck-report`: the model, the generated schema, the HTML view and the checked-in example
+- `seizurecheck-report`: the model, the generated schema, the HTML view and the checked-in example
   reports.
-- `psecheck-cli`: the mapping, the decoder's interpretations and the summary.
+- `seizurecheck-cli`: the mapping, the decoder's interpretations and the summary.
 - `xtask`: the pinned digest of the smoke test, which covers the whole JSON report.
 - Docs: `docs/reading-the-output.md`, `CONTEXT.md`, ADR 0166, and the lines that narrow ADR 0158
   and ADR 0165.

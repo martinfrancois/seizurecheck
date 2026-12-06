@@ -2,9 +2,9 @@
 
 ## Context
 
-`Chromaticity::of_tristimulus` in `crates/psecheck-core/src/photometry.rs` divided `4X` and `9Y` by
+`Chromaticity::of_tristimulus` in `crates/seizurecheck-core/src/photometry.rs` divided `4X` and `9Y` by
 `X + 15Y + 3Z` and rounded each to 1/65,536. `ChromaticityDistance::is_reached` in
-`crates/psecheck-core/src/rule_set.rs` compared the squared distance of the rounded points with
+`crates/seizurecheck-core/src/rule_set.rs` compared the squared distance of the rounded points with
 the limit. Red detection (`flash/red.rs`) asks for the chromaticity of a pixel only where its
 saturated-red flag differs from an earlier frame, so the comparison runs rarely. See proposal.md
 for the pairs the rounding passed.

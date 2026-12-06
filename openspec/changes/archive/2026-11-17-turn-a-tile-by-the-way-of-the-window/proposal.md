@@ -2,7 +2,7 @@
 
 ## Why
 
-[Slanted stripes that move by half a pixel, and slow moves](https://github.com/martinfrancois/psecheck/issues/137)
+[Slanted stripes that move by half a pixel, and slow moves](https://github.com/martinfrancois/seizurecheck/issues/137)
 pass over more than a quarter of the frame: the motion stage reads a turn from the edges that
 moved in one frame, and half a pixel across slanted stripes, or a few pixels every few seconds,
 moves too few in any frame to agree on a way. Stripes of 20 pixels at 30 degrees that move half
@@ -32,7 +32,7 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/motion.rs`, the analysis versions of the four rule sets with a
+`crates/seizurecheck-core/src/pattern/motion.rs`, the analysis versions of the four rule sets with a
 pattern rule and the results pinned with them, ADR 0167 and ADR 0220,
 `docs/architecture/pattern-model.md`, `docs/what-a-pass-does-not-cover.md`, the smoke report
 digest, and the real-footage results.

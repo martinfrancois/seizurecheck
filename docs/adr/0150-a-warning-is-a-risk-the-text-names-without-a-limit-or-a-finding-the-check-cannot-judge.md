@@ -17,7 +17,7 @@ through the NHK/JBA relaxed tier
 ([ADR 0087](0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)),
 and four from the pattern check: patterns that add up, an uncounted pattern, a flowing pattern
 and a short pattern (the [pattern model](../architecture/pattern-model.md#failures-and-warnings)).
-[Issue 35](https://github.com/martinfrancois/psecheck/issues/35) named more candidates: a count
+[Issue 35](https://github.com/martinfrancois/seizurecheck/issues/35) named more candidates: a count
 within one transition of the limit, an area within a percentage point of its limit, and a frame
 rate so low that a flash can't be counted. Which conditions give a warning?
 
@@ -54,8 +54,8 @@ frame rate give none:
 
 * A count or area close to its limit is in the failure's measurements and, for a passing video,
   belongs in the transition count over the whole video
-  ([issue 33](https://github.com/martinfrancois/psecheck/issues/33)). A margin of one transition or
-  one percentage point is a number of psecheck's own, and the extended-flashing warning already
+  ([issue 33](https://github.com/martinfrancois/seizurecheck/issues/33)). A margin of one transition or
+  one percentage point is a number of seizurecheck's own, and the extended-flashing warning already
   covers flashing near the limit that lasts.
 * Frames further apart than 66 ms are compared all the same. That is part of the interpretation
   `transition-within-66-ms`, which every verdict names
@@ -67,13 +67,13 @@ frame rate give none:
 * Good, because each warning points to a clause or to a limit of the check.
 * Good, because a reader is not told of near misses by a threshold no text has.
 * Bad, because a passing video that came within one transition of the limit draws no warning;
-  the count chart of [issue 33](https://github.com/martinfrancois/psecheck/issues/33) is where that
+  the count chart of [issue 33](https://github.com/martinfrancois/seizurecheck/issues/33) is where that
   shows.
 
 ### Confirmation
 
-`WarningKind` and `PatternWarningKind` in `crates/psecheck-core` hold the six kinds, and the
-mapping test in `crates/psecheck-cli/src/mapping.rs` names each, so a new kind stops the build
+`WarningKind` and `PatternWarningKind` in `crates/seizurecheck-core` hold the six kinds, and the
+mapping test in `crates/seizurecheck-cli/src/mapping.rs` names each, so a new kind stops the build
 until it is mapped and recorded.
 
 ## Pros and Cons of the Options

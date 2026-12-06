@@ -30,7 +30,7 @@ third_party_is_current() {
   local written status=0
   cargo fetch --locked
   written="$(mktemp)"
-  cargo about generate --frozen --manifest-path crates/psecheck-cli/Cargo.toml \
+  cargo about generate --frozen --manifest-path crates/seizurecheck-cli/Cargo.toml \
     -c release/about.toml release/about.hbs -o "$written" || status=$?
   if [ "$status" -eq 0 ] && ! diff -u release/THIRD-PARTY.txt "$written"; then
     echo "release/THIRD-PARTY.txt is out of date: run the command in docs/releasing.md" >&2
@@ -41,17 +41,17 @@ third_party_is_current() {
 }
 
 # The flash and pattern tests of the core run their analyses within a memory limit, 1.8 GB unless
-# PSECHECK_TEST_MEMORY_MB names another. Under a larger one more analyses run side by side, and
+# SEIZURECHECK_TEST_MEMORY_MB names another. Under a larger one more analyses run side by side, and
 # the two test programs, which take most of this script's time, finish sooner. When the caller
 # named no limit, the task works one out from the processors and the free memory of this
 # machine. Without these lines every machine checks under 1.8 GB again. See
 # docs/adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md
 test_memory_limit() {
   # An empty value is a value: the tests refuse it, as they refuse any other that is no number.
-  if [ -z "${PSECHECK_TEST_MEMORY_MB+set}" ]; then
+  if [ -z "${SEIZURECHECK_TEST_MEMORY_MB+set}" ]; then
     printf '\n==> cargo xtask test-memory\n'
-    PSECHECK_TEST_MEMORY_MB="$(cargo xtask test-memory)"
-    export PSECHECK_TEST_MEMORY_MB
+    SEIZURECHECK_TEST_MEMORY_MB="$(cargo xtask test-memory)"
+    export SEIZURECHECK_TEST_MEMORY_MB
   fi
 }
 
@@ -63,8 +63,8 @@ portable_checks() {
   step third_party_is_current
   step actionlint
   step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh \
-    crates/psecheck-decode/tests/fixtures/generate.sh \
-    crates/psecheck-testgen/vendor/update-pse-test-media.sh
+    crates/seizurecheck-decode/tests/fixtures/generate.sh \
+    crates/seizurecheck-testgen/vendor/update-pse-test-media.sh
 }
 
 # The real footage runs only where its directory is named, and only from what that directory
@@ -113,13 +113,13 @@ finish_real_footage() {
 }
 
 platform_checks() {
-  # psecheck-decode links the FFmpeg libraries this puts in place. It downloads
+  # seizurecheck-decode links the FFmpeg libraries this puts in place. It downloads
   # them once and does nothing on a later run.
   step cargo xtask fetch-ffmpeg
   step cargo clippy --locked --workspace --all-targets
   test_memory_limit
   local footage_when=
-  if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
+  if [ -n "${SEIZURECHECK_FOOTAGE:-}" ]; then
     footage_when="$(cargo xtask footage-beside)"
   fi
   if [ "$footage_when" = beside ]; then
@@ -131,7 +131,7 @@ platform_checks() {
   step cargo xtask smoke-test
   if [ -n "$footage_group" ]; then
     finish_real_footage
-  elif [ -n "${PSECHECK_FOOTAGE:-}" ]; then
+  elif [ -n "${SEIZURECHECK_FOOTAGE:-}" ]; then
     step "${real_footage[@]}"
   fi
 }
@@ -140,10 +140,10 @@ platform_checks() {
 # It builds only where cargo-fuzz runs, as in the container of ci/run; running it is a separate
 # step, see docs/agents/testing.md.
 fuzz_target_checks() {
-  step cargo fmt --check --manifest-path crates/psecheck-decode/fuzz/Cargo.toml
+  step cargo fmt --check --manifest-path crates/seizurecheck-decode/fuzz/Cargo.toml
   # cargo-fuzz has no --locked and writes the lockfile again, so this checks it first.
-  step cargo fetch --locked --manifest-path crates/psecheck-decode/fuzz/Cargo.toml
-  step cargo fuzz build -s none --fuzz-dir crates/psecheck-decode/fuzz decode
+  step cargo fetch --locked --manifest-path crates/seizurecheck-decode/fuzz/Cargo.toml
+  step cargo fuzz build -s none --fuzz-dir crates/seizurecheck-decode/fuzz decode
 }
 
 case "${1:-all}" in

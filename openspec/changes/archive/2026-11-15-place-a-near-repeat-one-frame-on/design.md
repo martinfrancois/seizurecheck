@@ -2,7 +2,7 @@
 
 ## Context
 
-`Clock::stamp` in `crates/psecheck-decode/src/timing.rs` holds the rule of ADR 0169: a frame whose
+`Clock::stamp` in `crates/seizurecheck-decode/src/timing.rs` holds the rule of ADR 0169: a frame whose
 stored time does not rise takes its best-effort timestamp, moved onto the frame grid, when that is
 exactly one frame duration after the frame before, and the frame after a placed frame must carry
 the next frame time itself. See proposal.md for why the near repeat joins it.

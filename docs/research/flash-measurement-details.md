@@ -122,7 +122,7 @@ Short names used in the tables:
 
 - Best-supported reading: near-limit activity in at least 80% of a 5 s window.
 - No published value for: Harding's warning band in physical units.
-- How psecheck treats it: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md).
+- How seizurecheck treats it: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md).
 
 ## 7. Luminance mapping
 
@@ -157,7 +157,7 @@ Short names used in the tables:
 | IRIS, Luma, PEAT | Analyse the whole frame | VERIFIED |
 
 - No published value for: any tool trimming an overscan border.
-- How psecheck treats it: [ADR 0036](../adr/0036-analyse-the-whole-frame.md).
+- How seizurecheck treats it: [ADR 0036](../adr/0036-analyse-the-whole-frame.md).
 
 ## 10. Disagreements between tools
 

@@ -1,0 +1,3082 @@
+#!/usr/bin/env bash
+# Regenerates the decoder fixtures in media/ next to this script.
+#
+#   crates/seizurecheck-decode/tests/fixtures/generate.sh
+#
+# It needs podman or docker and nothing else. Step 1 runs examples/fixture_sources.rs in the CI
+# container, which renders the test definition to raw files. Step 2 encodes them with a full
+# FFmpeg in a second container, because the FFmpeg seizurecheck links has no encoder, and with
+# GStreamer for a file of its ASF writer. Step 3 damages copies of some fixtures for the tests of
+# unreadable files.
+#
+# The committed files came from exactly this script. Another FFmpeg or GStreamer version gives
+# other bytes, so the image and the package versions below are fixed on purpose and no update
+# tool tracks them. After a regeneration, follow README.md in this directory: the pinned digests
+# change.
+set -euo pipefail
+
+fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd "$fixtures/../../../.." && pwd -P)"
+media="$fixtures/media"
+
+alpine_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+alpine_ffmpeg_version=8.1.3
+alpine_gstreamer_version=1.28.3
+alpine_libfaketime_version=0.9.14
+
+if [ "${1:-}" != "--inside" ]; then
+  engine="${SEIZURECHECK_CONTAINER_ENGINE:-}"
+  if [ -z "$engine" ]; then
+    if command -v podman >/dev/null 2>&1; then
+      engine=podman
+    elif command -v docker >/dev/null 2>&1; then
+      engine=docker
+    else
+      echo "generate.sh needs podman or docker on PATH" >&2
+      exit 1
+    fi
+  fi
+  sources="$repo_root/target/fixture-sources"
+  mkdir -p "$sources" "$media"
+  SEIZURECHECK_CONTAINER_ENGINE="$engine" "$repo_root/ci/run" \
+    cargo run --locked --package seizurecheck-decode --example fixture_sources -- /work/target/fixture-sources
+  # shellcheck disable=SC2016 # $1 and $2 are for the shell inside the container
+  exec "$engine" run --rm \
+    --volume "$fixtures:/fixtures:z" \
+    --volume "$sources:/sources:ro,z" \
+    "$alpine_image" \
+    sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" "gstreamer~$2" "gstreamer-tools~$2" \
+      "gst-plugins-base~$2" "gst-plugins-good~$2" "gst-plugins-bad~$2" "gst-libav~$2" \
+      "libfaketime~$3" >&2
+      exec bash /fixtures/generate.sh --inside' \
+    sh "$alpine_ffmpeg_version" "$alpine_gstreamer_version" "$alpine_libfaketime_version"
+fi
+
+# From here on the script runs inside the Alpine container.
+sources=/sources
+media=/fixtures/media
+scratch="$(mktemp -d)"
+find "$media" -type f -delete
+
+log() {
+  printf '%s\n' "$*" >&2
+}
+
+# Runs FFmpeg so that the same input gives the same bytes: one thread, no encoder name or
+# creation time in the file.
+ff() {
+  ffmpeg -hide_banner -loglevel error -nostdin -y "$@"
+}
+
+# The input options for one raw source. Arguments: pixel format, size, frames per second.
+raw() {
+  printf '%s\n' -f rawvideo -pixel_format "$1" -video_size "$2" -framerate "${3:-25}" \
+    -i "$sources/$1-$2.raw"
+}
+
+# Encodes a raw source. Arguments: output file, pixel format, size, frame count, then the
+# options that go after the input.
+encode() {
+  local file=$1 format=$2 size=$3 frames=$4
+  shift 4
+  log "${file##*/}"
+  # A name alone goes to the fixtures, a path to where it says.
+  local output="$media/$file"
+  if [ "${file#/}" != "$file" ]; then
+    output=$file
+  fi
+  local input
+  mapfile -t input < <(raw "$format" "$size" "${RATE:-25}")
+  ff "${input[@]}" -frames:v "$frames" -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact "$@" "$output"
+}
+
+# Colour tags are set on the frames with the setparams filter, which the ffmpeg program reads
+# them from. It changes no sample.
+tags() {
+  printf 'setparams=range=%s:color_primaries=%s:color_trc=%s:colorspace=%s' "$1" "$2" "$3" "$4"
+}
+bt709="$(tags tv bt709 bt709 bt709)"
+
+# --- Every pixel format, uncompressed -------------------------------------------------------
+# NUT holds raw video in any of these formats, so one fixture per format checks that the
+# decoder reads its planes, byte order, padding bits and chroma size.
+for format in \
+  yuv420p yuv422p yuv444p yuv420p10le yuv422p10le yuv444p10le yuv420p12le yuv422p12le \
+  yuv444p12le yuv420p16le yuv422p16le yuv444p16le yuv420p10be yuva420p yuva444p10le \
+  nv12 nv21 yuyv422 uyvy422 vuya gray gray10le gray12le gray16le ya8 \
+  rgb24 bgr24 rgb48le rgb48be bgr48le rgba bgra argb abgr rgb0 0bgr rgba64le \
+  gbrp gbrp10le gbrp12le gbrp16le gbrap pal8; do
+  encode "raw-$format.nut" "$format" 16x8 3 -c:v rawvideo -f nut
+done
+# Odd sizes: the chroma planes round up.
+for format in yuv420p nv12 yuv422p10le yuva420p; do
+  encode "raw-$format-odd.nut" "$format" 15x7 3 -c:v rawvideo -f nut
+done
+
+# --- Lossless video codecs --------------------------------------------------------------------
+x264=(-c:v libx264 -preset medium -qp 0)
+# B-frames make the decode order differ from the display order. faststart puts the index
+# before the frames, which the truncated copies below rely on.
+encode h264-420-8-bt709.mp4 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -movflags +faststart
+encode h264-420-8-full-range.mp4 yuv420p 16x8 3 -vf "$(tags pc bt709 bt709 bt709)" "${x264[@]}"
+encode h264-444-8.mkv yuv444p 16x8 3 -vf "$bt709" "${x264[@]}"
+encode h264-420-10.mkv yuv420p10le 16x8 3 -vf "$bt709" "${x264[@]}"
+encode hevc-420-10-bt2020-pq.mkv yuv420p10le 64x32 3 \
+  -vf "$(tags tv bt2020 smpte2084 bt2020nc)" \
+  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0
+encode vp9-420-8.webm yuv420p 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
+encode vp9-444-10.webm yuv444p10le 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
+av1=(-c:v libaom-av1 -cpu-used 8 -aom-params lossless=1)
+# A bare AV1 stream states its frame rate only in the timing information of its sequence header,
+# which libaom leaves out. The av1_metadata filter writes one of the rate RATE gives the input.
+av1_timing() {
+  printf '%s\n' -bsf:v "av1_metadata=tick_rate=${RATE:-25}:num_ticks_per_picture=1"
+}
+mapfile -t av1_at_25 < <(av1_timing)
+encode av1-420-8.mp4 yuv420p 64x32 3 -vf "$bt709" "${av1[@]}"
+encode av1-420-10.mp4 yuv420p10le 64x32 3 -vf "$bt709" "${av1[@]}"
+
+# FFV1 keeps every sample, and Matroska carries the colour tags, so these check how each tag is
+# read. The first group holds tags the analysis core has a colour description for.
+ffv1=(-c:v ffv1 -level 3)
+# Genuine CL planes come from the independent forward vectors in fixture_sources.rs.
+# Tag changes below select a reconstruction curve without transforming the stored planes.
+for tuple in '10 tv 1' '10 tv 14' '12 pc 6' '12 pc 15' \
+  '10 tv 2' '10 tv 4' '10 tv 5' '10 tv 7' '10 tv 16' '10 tv 18' '10 tv 13'; do
+  read -r bits range transfer <<< "$tuple"
+  ff -f rawvideo -pixel_format "yuv444p${bits}le" -video_size 16x8 -framerate 25 \
+    -i "$sources/bt2020-cl-$bits-16x8.raw" -frames:v 3 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "$(tags "$range" 9 "$transfer" 10)" -color_range "$range" \
+    -c:v ffv1 -level 3 "$media/ffv1-bt2020-cl-${bits}-${range}-trc${transfer}.mkv"
+done
+
+# FCC changes only the matrix; primaries, transfer and range stay independent.
+encode ffv1-fcc-narrow.mkv yuv420p 16x8 1 -vf "$(tags tv bt470bg bt470bg fcc)" "${ffv1[@]}"
+# FFV1 needs the encoder range too, otherwise FFmpeg rescales full-range input to narrow.
+encode ffv1-fcc-full.mkv yuv444p 16x8 1 -vf "$(tags pc smpte432 iec61966-2-1 fcc)" \
+  -color_range pc "${ffv1[@]}"
+encode ffv1-fcc-no-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv unknown bt709 fcc)" "${ffv1[@]}"
+# YCgCo uses equal-depth components; matrix tags do not change the source samples.
+encode ffv1-ycgco-video.mkv yuv420p 16x8 3 -vf "$(tags tv bt709 bt709 ycgco)" "${ffv1[@]}"
+encode ffv1-ycgco-full.mkv yuv444p 16x8 1 -vf "$(tags pc smpte432 iec61966-2-1 ycgco)" \
+  -color_range pc "${ffv1[@]}"
+encode ffv1-ycgco-no-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv unknown bt709 ycgco)" "${ffv1[@]}"
+encode ffv1-unsupported-ictcp.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 bt709 ictcp)" "${ffv1[@]}"
+# A static woven comb becomes a 40%-area field flash under spatial-bob-repeat.
+# AVI states an exact 25 Hz chunk clock; FFV1 v3 retains each picture's field flags.
+for order in tff bff; do
+  log "ffv1-field-patch-$order.avi"
+  ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+    -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "format=bgr0,setfield=$order" "${ffv1[@]}" \
+    "$media/ffv1-field-patch-$order.avi"
+done
+# Equal fields preserve a stationary vertical pattern, independently of field flashes.
+log ffv1-field-stripes-tff.avi
+ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+  -i "$sources/field-stripes-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "format=bgr0,setfield=tff" "${ffv1[@]}" "$media/ffv1-field-stripes-tff.avi"
+# The same field discriminator in common frame-coded MPEG-2 transport streams.
+for order in tff bff; do
+  log "mpeg2-field-patch-$order.ts"
+  ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+    -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "format=yuv420p,setfield=$order,$bt709" -c:v mpeg2video \
+    -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 0 \
+    "$media/mpeg2-field-patch-$order.ts"
+done
+log mpeg2-field-patch-b-pictures.ts
+ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+  -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "format=yuv420p,setfield=tff,$bt709" -c:v mpeg2video \
+  -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 2 \
+  "$media/mpeg2-field-patch-b-pictures.ts"
+
+# PES timestamps are optional on an individual picture. Leave the second video PES without
+# PTS/DTS, using its existing optional-header space as stuffing. No picture bytes move.
+log mpeg2-field-patch-missing-pts.ts
+missing_pts="$media/mpeg2-field-patch-missing-pts.ts"
+cp "$media/mpeg2-field-patch-tff.ts" "$missing_pts"
+pes_count=0
+for ((offset = 0; offset < $(stat -c %s "$missing_pts"); offset += 188)); do
+  read -r -a transport < <(od -An -v -tu1 -j "$offset" -N 188 "$missing_pts" | xargs)
+  [ "${transport[0]}" = 71 ] || exit 1
+  if (( (transport[1] & 64) == 0 )); then continue; fi
+  adaptation=$(((transport[3] >> 4) & 3))
+  if (( adaptation == 1 )); then payload=4
+  elif (( adaptation == 3 )); then payload=$((5 + transport[4]))
+  else continue
+  fi
+  if (( payload + 19 > 188 )); then continue; fi
+  if (( transport[payload] != 0 || transport[payload+1] != 0 || \
+        transport[payload+2] != 1 || transport[payload+3] != 224 )); then continue; fi
+  pes_count=$((pes_count + 1))
+  if (( pes_count != 2 )); then continue; fi
+  timestamp_flags=$((transport[payload+7] & 192))
+  if (( timestamp_flags == 192 )); then timestamp_bytes=10
+  elif (( timestamp_flags == 128 )); then timestamp_bytes=5
+  else exit 1
+  fi
+  flags=$((transport[payload+7] & 63))
+  printf '%b' "\\$(printf '%03o' "$flags")" | \
+    dd of="$missing_pts" bs=1 seek=$((offset + payload + 7)) conv=notrunc status=none
+  for ((i = 0; i < timestamp_bytes; i++)); do
+    printf '\377'
+  done | dd of="$missing_pts" bs=1 seek=$((offset + payload + 9)) conv=notrunc status=none
+  break
+done
+[ "$pes_count" = 2 ] || exit 1
+
+encode ffv1-420-8-bt601-625.mkv yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" "${ffv1[@]}"
+encode ffv1-420-8-bt601-525.mkv yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" "${ffv1[@]}"
+encode ffv1-422-10-bt2020-sdr.mkv yuv422p10le 16x8 3 -vf "$(tags tv bt2020 bt2020-10 bt2020nc)" "${ffv1[@]}"
+encode ffv1-444-12-bt2020-hlg.mkv yuv444p12le 16x8 3 -vf "$(tags tv bt2020 arib-std-b67 bt2020nc)" "${ffv1[@]}"
+encode ffv1-420-8-srgb-transfer.mkv yuv420p 16x8 3 -vf "$(tags tv bt709 iec61966-2-1 bt709)" "${ffv1[@]}"
+encode ffv1-420-16.mkv yuv420p16le 16x8 3 -vf "$bt709" "${ffv1[@]}"
+encode ffv1-gbrp-10.mkv gbrp10le 16x8 3 "${ffv1[@]}"
+encode ffv1-gray-8.mkv gray 16x8 3 "${ffv1[@]}"
+# No tag at all, on both sides of the 576 lines that decide the assumed matrix.
+encode ffv1-untagged-576-lines.mkv yuv420p 16x576 3 "${ffv1[@]}"
+encode ffv1-untagged-577-lines.mkv yuv420p 16x577 3 "${ffv1[@]}"
+# Colour-tag fixtures retain their historical names as support expands.
+# Cinema-white P3 remains independent of the stated transfer, matrix and range.
+encode ffv1-dci-p3-sdr.mkv yuv420p 16x8 3 -vf "$(tags tv smpte431 bt709 bt709)" "${ffv1[@]}"
+encode ffv1-dci-p3-pq.mkv yuv444p 16x8 3 -vf "$(tags pc smpte431 smpte2084 bt709)" -color_range pc "${ffv1[@]}"
+encode ffv1-dci-p3-hlg.mkv yuv420p 16x8 3 -vf "$(tags tv smpte431 arib-std-b67 bt709)" "${ffv1[@]}"
+encode ffv1-unsupported-primaries.mkv yuv420p 16x8 1 -vf "$(tags tv smpte432 bt709 bt709)" "${ffv1[@]}"
+encode ffv1-unsupported-transfer.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 linear bt709)" "${ffv1[@]}"
+encode ffv1-unsupported-matrix.mkv yuv420p 16x8 1 -vf "$(tags tv bt709 bt709 ycgco)" "${ffv1[@]}"
+
+# --- Lossy video codecs: pinned by digest only ------------------------------------------------
+encode prores-422-10.mov yuv422p10le 64x32 3 -vf "$bt709" -c:v prores_ks -profile:v proxy
+encode prores-4444-alpha.mov yuva444p10le 16x8 3 -vf "$bt709" \
+  -c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le
+# Nine frames each: FFmpeg does not recognise a shorter transport stream.
+encode mpeg2-interlaced-tff.ts yuv420p 64x32 9 -vf "setfield=tff,$bt709" \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2
+encode mpeg2-interlaced-bff.ts yuv420p 64x32 9 -vf "setfield=bff,$bt709" \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2
+# Motion JPEG is full-range Y'CbCr. Neither AVI file carries a colour tag.
+encode mjpeg-420-full-range.avi yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -q:v 4
+# B-frames in AVI: the container gives no presentation time for some frames.
+encode mpeg4-bframes.avi yuv420p 64x32 9 -c:v mpeg4 -q:v 4 -bf 2
+encode vp8.webm yuv420p 64x32 3 -c:v libvpx -crf 10 -b:v 400k
+
+# --- The other containers the decoder opens ---------------------------------------------------
+# Every container on the list of docs/adr/0079-only-listed-containers-are-opened.md has a
+# fixture, here or above. The comment at the end of a line is FFmpeg's name for the reader of
+# that file.
+encode mpeg2-program-stream.mpg yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -f vob  # mpeg
+encode mpeg4-bare.m4v yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v                 # m4v
+encode hevc-bare.hevc yuv420p 64x32 3 \
+  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc  # hevc
+encode av1-bare.obu yuv420p 64x32 3 "${av1[@]}" "${av1_at_25[@]}" -f obu       # obu
+encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              # ivf
+encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv
+encode wmv2.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -f asf                        # asf
+encode mpeg2.mxf yuv420p 64x32 3 -c:v mpeg2video -q:v 2 -f mxf                 # mxf
+encode theora.ogv yuv420p 64x32 3 -c:v libtheora -q:v 6 -f ogg                 # ogg
+# The first picture three times. The Theora encoder writes the second and third as packets
+# without data: each repeats the frame before.
+encode theora-repeated-frames.ogv yuv420p 64x32 3 -vf loop=loop=2:size=1:start=0 \
+  -c:v libtheora -q:v 6 -f ogg
+# Two Theora streams chained in one Ogg file: FFmpeg hands the headers of the second to the
+# decoder as packets.
+encode "$scratch/theora-bt601-625.ogv" yuv420p 64x32 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" \
+  -c:v libtheora -q:v 6 -f ogg
+chained="$media/unproven-theora-header-in-the-packets.ogv"
+log "${chained##*/}"
+cat "$media/theora.ogv" "$scratch/theora-bt601-625.ogv" >"$chained"
+# Single pictures. seizurecheck analyses no still images, and the decoder hands each out as one
+# frame, so that its caller can tell.
+encode still.png rgb24 16x8 1 -c:v png -f image2 -update 1                     # png_pipe
+encode still.jpg yuv420p 64x32 1 -vf format=yuvj420p -c:v mjpeg -q:v 4 \
+  -f image2 -update 1                                                          # jpeg_pipe
+encode still.webp rgba 16x8 1 -c:v libwebp -lossless 1 -f image2 -update 1     # webp_pipe
+
+# --- Timing -----------------------------------------------------------------------------------
+# 30,000/1,001 frames per second in Matroska's millisecond time base: the stored times are
+# rounded, and the decoder must give the exact ones.
+RATE=30000/1001 encode h264-ntsc-1ms.mkv yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2
+# The same rate in MP4, whose time base holds it exactly.
+RATE=30000/1001 encode h264-ntsc.mp4 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2
+# Variable frame rate: frames at 0, 40, 120, 160 and 400 milliseconds.
+encode h264-vfr.mkv yuv420p 16x8 5 \
+  -vf "settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),40,if(eq(N,2),120,if(eq(N,3),160,400))))',$bt709" \
+  -fps_mode vfr "${x264[@]}" -bf 0
+# A constant 25 frames per second with frame 5 missing: frames 0 to 8 of the source at 0, 40 ...
+# 320 ms, and no frame at 200 ms. The stream states 25 frames per second, and the decoder reports
+# nothing.
+encode h264-missing-frame.mkv yuv420p 16x8 9 -vf "select='not(eq(n\,5))',$bt709" \
+  -fps_mode passthrough "${x264[@]}" -bf 0
+# Variable frame rate at the flash count: the whole picture turns black or white by frame
+# number. Frames 2 to 7 at 100, 133, 183, 200, 250 and 300 ms, and frame 9 as many ms after
+# frame 2 as the file name says, are seven transitions, each a change from the frame before at
+# most 50 ms earlier. Frames 1 and 8 keep the black 33 ms before frames 2 and 9, and frame 10
+# keeps the white until 2,100 ms. The source runs twice for the eleven frames. The encoder counts time in
+# milliseconds, as the filter does; by default it counts frames of the source's 25 a second.
+mapfile -t looped < <(printf '%s\n' -stream_loop 1; raw yuv420p 16x8)
+first=100
+for apart in 1000 999; do
+  last=$((first + apart))
+  file="vfr-seventh-transition-$apart-ms-after-the-first.mkv"
+  log "$file"
+  ff "${looped[@]}" -frames:v 11 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact \
+    -vf "geq=lum='if(eq(N\\,0)+eq(N\\,1)+eq(N\\,3)+eq(N\\,5)+eq(N\\,7)+eq(N\\,8)\\,16\\,235)':cb=128:cr=128,settb=1/1000,setpts='if(eq(N,0),0,if(eq(N,1),$((first - 33)),if(eq(N,2),$first,if(eq(N,3),133,if(eq(N,4),183,if(eq(N,5),200,if(eq(N,6),250,if(eq(N,7),300,if(eq(N,8),$((last - 33)),if(eq(N,9),$last,2100))))))))))',$bt709" \
+    -fps_mode passthrough -enc_time_base:v 1/1000 "${x264[@]}" -bf 0 "$media/$file"
+done
+# Two frames with the same time, which Matroska can store: 0, 33 and 33 milliseconds. The
+# ffmpeg program counts the times of this stream in frames of 1001/30000 s, so the 34 ms the
+# filter sets become frame 1 both times, which is 33 ms in the file.
+RATE=30000/1001 encode time-repeats.mkv yuv420p 16x8 3 \
+  -vf "settb=1/1000,setpts='if(eq(N,0),0,34)',$bt709" -fps_mode passthrough "${ffv1[@]}"
+# A bare H.264 stream has no timestamp at all.
+encode h264-no-timestamps.h264 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -f h264
+# An elementary stream states its frame rate in its headers or not at all, and FFmpeg's readers
+# of elementary streams state 25 frames per second for every stream. These state other rates,
+# or none.
+RATE=30 encode h264-at-30.h264 yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+elementary_x265=(-c:v libx265 -preset medium -f hevc)
+RATE=50 encode hevc-at-50.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
+  -x265-params lossless=1:log-level=error:info=0
+RATE=50 encode hevc-without-a-frame-rate.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
+  -x265-params lossless=1:log-level=error:info=0:vui-timing-info=0
+# The parameter sets of one part state no rate, and those of the other part do.
+for parts in \
+  "hevc-without-a-frame-rate hevc-at-50 unproven-frame-rate-after-none" \
+  "hevc-at-50 hevc-without-a-frame-rate unproven-no-frame-rate-after-one"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.hevc"
+  cat "$media/$first_part.hevc" "$media/$last_part.hevc" >"$media/$name.hevc"
+done
+mapfile -t av1_at_30 < <(RATE=30 av1_timing)
+RATE=30 encode av1-at-30.obu yuv420p 64x32 3 "${av1[@]}" "${av1_at_30[@]}" -f obu
+encode av1-without-a-frame-rate.obu yuv420p 64x32 3 "${av1[@]}" -f obu
+# Xvid writes a fixed rate into the video object layer, FFmpeg's encoder a time resolution only.
+RATE=30000/1001 encode mpeg4-at-30000-over-1001.m4v yuv420p 64x32 3 -c:v libxvid -f m4v
+
+
+# --- Animated images --------------------------------------------------------------------------
+# The palette source has transparent pixels, which GIF keeps.
+RATE=10 encode gif-transparent.gif pal8 16x8 3 -c:v gif -loop 0
+# One picture: nothing changes when it loops.
+RATE=10 encode gif-one-frame.gif pal8 16x8 1 -c:v gif -loop 0
+# Without a NETSCAPE2.0 extension a GIF plays once; one that stores 2 plays three times.
+RATE=10 encode gif-plays-once.gif pal8 16x8 3 -c:v gif -loop -1
+RATE=10 encode gif-plays-three-times.gif pal8 16x8 3 -c:v gif -loop 2
+RATE=10 encode apng-rgb-8.apng rgb24 16x8 3 -f apng -plays 0
+RATE=10 encode apng-rgb-16.apng rgb48be 16x8 3 -f apng -plays 0
+RATE=10 encode apng-rgba-8.apng rgba 16x8 3 -f apng -plays 0
+RATE=10 encode apng-gray-8.apng gray 16x8 3 -f apng -plays 0
+# No container holds 16-bit grey with opacity as raw video. PNG stores it high byte first.
+RATE=10 encode apng-graya-16.apng ya16be 16x8 3 -f apng -plays 0
+# 31 frames with a delay of 1/30 s each, which FFmpeg reads as 3,333 ticks of 1/100,000 s:
+# frame 30 starts at exactly 1 s, where FFmpeg puts it at 0.9999 s.
+mapfile -t four_times < <(printf '%s\n' -stream_loop 3; raw rgb24 16x8 30)
+log apng-delays-of-a-thirtieth.apng
+ff "${four_times[@]}" -frames:v 31 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -f apng -plays 0 "$media/apng-delays-of-a-thirtieth.apng"
+RATE=10 encode webp-rgba.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
+# An AVIF image sequence. The file also holds its first picture as a still image, in a
+# stream of its own.
+RATE=10 encode avif-444-8.avif yuv444p 64x32 3 -vf "$bt709" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+# Delays of 10 ms, which browsers show for 100 ms, and of 20 ms, which they keep. Why:
+# docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md.
+for rate in 100 50; do
+  delay=$((1000 / rate))
+  RATE=$rate encode "gif-delays-of-$delay-ms.gif" pal8 16x8 3 -c:v gif -loop 0
+  RATE=$rate encode "apng-delays-of-$delay-ms.apng" rgb24 16x8 3 -f apng -plays 0
+  RATE=$rate encode "webp-delays-of-$delay-ms.webp" rgba 16x8 3 -c:v libwebp_anim -lossless 1 \
+    -loop 0
+  RATE=$rate encode "avif-delays-of-$delay-ms.avif" yuv444p 64x32 3 -vf "$bt709" \
+    -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+done
+# An AVIF sequence whose frames last 1/10,000 s each, as the fuzzer found one: repeated as they
+# are, the 5 s after the first pass would take 16,666 passes.
+RATE=10000 encode avif-delays-of-a-ten-thousandth.avif yuv444p 64x32 3 -vf "$bt709" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+# Delays on the limits: browsers show 10.5 ms in an APNG and 10 ms in an AVIF sequence for
+# 100 ms, and keep 11 ms in an APNG or a WebP and 10.01 ms in an AVIF sequence.
+RATE=2000/21 encode apng-delays-of-10.5-ms.apng rgb24 16x8 3 -f apng -plays 0
+RATE=1000/11 encode apng-delays-of-11-ms.apng rgb24 16x8 3 -f apng -plays 0
+RATE=1000/11 encode webp-delays-of-11-ms.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
+RATE=100000/1001 encode avif-delays-of-10.01-ms.avif yuv444p 64x32 3 -vf "$bt709" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+
+# --- What a file says about its geometry and its streams --------------------------------------
+# Pixels one and a third as wide as high, and a display matrix that turns the picture.
+encode "$scratch/sar.mp4" yuv420p 16x8 3 -vf "setsar=4/3,$bt709" "${x264[@]}"
+log h264-rotated-90-sar-4-3.mp4
+ff -display_rotation 90 -i "$scratch/sar.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-rotated-90-sar-4-3.mp4"
+# Two video streams: the first is 16 by 8, the second 64 by 32 and marked as the default.
+log two-video-streams.mkv
+mapfile -t first < <(raw yuv420p 16x8)
+mapfile -t second < <(raw yuv420p 64x32)
+ff "${first[@]}" "${second[@]}" -map 0:v -map 1:v -frames:v 3 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact "${ffv1[@]}" \
+  -disposition:v:0 0 -disposition:v:1 default "$media/two-video-streams.mkv"
+# A picture attached to an audio file, as cover art is, and no video.
+log attached-picture-only.m4a
+mapfile -t picture < <(raw rgb24 16x8)
+ff -f lavfi -i anullsrc=sample_rate=8000:channel_layout=mono:duration=0.2 "${picture[@]}" \
+  -map 0:a -map 1:v -frames:v 1 -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:a +bitexact -flags:v +bitexact -c:a aac -b:a 8k -c:v png \
+  -disposition:v attached_pic "$media/attached-picture-only.m4a"
+# The picture size changes after three frames: two bare MPEG-2 streams, one after the other.
+encode "$scratch/large.m2v" yuv420p 64x32 3 -c:v mpeg2video -b:v 600k -f mpeg2video
+encode "$scratch/small.m2v" yuv420p 16x8 3 -c:v mpeg2video -b:v 600k -f mpeg2video
+log size-changes.m2v
+cat "$scratch/large.m2v" "$scratch/small.m2v" >"$media/size-changes.m2v"
+# The same with the pixel format, with the colour tags and with the field order. The joins that
+# change the size, the pixel format or the colour tags repeat the sequence header with other
+# values, which the decoder refuses before FFmpeg reads them, and frames in another field order
+# are counted.
+encode "$scratch/422.m2v" yuv422p 16x8 3 -c:v mpeg2video -b:v 600k -f mpeg2video
+log pixel-format-changes.m2v
+cat "$scratch/small.m2v" "$scratch/422.m2v" >"$media/pixel-format-changes.m2v"
+# Rewrites the colour tags of a bare MPEG-2 stream. Arguments: source, output, then the
+# numbers of the primaries, the transfer function and the matrix.
+retagged() {
+  ff -i "$1" -c copy -fflags +bitexact -f mpeg2video \
+    -bsf:v "mpeg2_metadata=colour_primaries=$3:transfer_characteristics=$4:matrix_coefficients=$5" \
+    "$2"
+}
+retagged "$scratch/small.m2v" "$scratch/bt709.m2v" 1 1 1
+log colour-changes.m2v
+cat "$scratch/small.m2v" "$scratch/bt709.m2v" >"$media/colour-changes.m2v"
+encode "$scratch/tff.m2v" yuv420p 64x32 3 -vf setfield=tff \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2 -f mpeg2video
+encode "$scratch/bff.m2v" yuv420p 64x32 3 -vf setfield=bff \
+  -c:v mpeg2video -flags:v +ilme+ildct+bitexact -q:v 2 -f mpeg2video
+log field-order-changes.m2v
+cat "$scratch/tff.m2v" "$scratch/bff.m2v" >"$media/field-order-changes.m2v"
+# The size and the pixel format change the same way in H.264, which FFmpeg decodes to frames
+# that show the change, for the check of each frame against the first. The colour tags go from
+# one stated set to another, and the decoder refuses the second sequence parameter set, see the
+# section on sets that describe the colours in different ways.
+encode "$scratch/large.h264" yuv420p 64x32 3 "${x264[@]}" -f h264
+encode "$scratch/small.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
+encode "$scratch/422.h264" yuv422p 16x8 3 "${x264[@]}" -f h264
+encode "$scratch/bt709.h264" yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+encode "$scratch/bt601.h264" yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" \
+  "${x264[@]}" -f h264
+for parts in "large small size-changes" "small 422 pixel-format-changes" \
+  "bt709 bt601 colour-changes"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.h264"
+  cat "$scratch/$first_part.h264" "$scratch/$last_part.h264" >"$media/$name.h264"
+done
+# MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
+# meaning. The decoder must refuse it by that number.
+log mpeg2-primaries-number-200.m2v
+retagged "$scratch/small.m2v" "$media/mpeg2-primaries-number-200.m2v" 200 1 1
+
+# --- Formats used by the original pixel-format refusal tests -----------------------------------------
+# The three chroma layouts are now readable. Keep their historical names and bytes.
+for format in yuv411p yuv410p yuv440p rgb565le gbrpf32le monob; do
+  log "unsupported-$format.nut"
+  ff -f lavfi -i testsrc=size=16x8:rate=25 -frames:v 1 -pix_fmt "$format" -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v rawvideo -f nut \
+    "$media/unsupported-$format.nut"
+done
+
+# --- Additional chroma layouts at odd dimensions ----------------------------------------------
+# Literal 5-by-5 planes put a red/grey boundary inside the last partial chroma block.
+# These bytes are independent of the core's chroma-size and sample-position functions.
+for chroma_format in yuv411p yuv410p yuv440p; do
+  chroma_source="$scratch/$chroma_format-odd.raw"
+  printf '\077%.0s' {1..25} >"$chroma_source"
+  case "$chroma_format" in
+    yuv411p)
+      printf '\146\200\200\146\146\200\200\146\146\200' >>"$chroma_source"
+      printf '\360\200\200\360\360\200\200\360\360\200' >>"$chroma_source" ;;
+    yuv410p)
+      printf '\146\200\200\146' >>"$chroma_source"
+      printf '\360\200\200\360' >>"$chroma_source" ;;
+    yuv440p)
+      printf '\146\200\146\200\146\200\146\200\146\200\146\200\146\200\146' >>"$chroma_source"
+      printf '\360\200\360\200\360\200\360\200\360\200\360\200\360\200\360' >>"$chroma_source" ;;
+  esac
+  log "chroma-$chroma_format-odd.nut"
+  ff -f rawvideo -pixel_format "$chroma_format" -video_size 5x5 -framerate 25 \
+    -i "$chroma_source" -frames:v 1 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -vf "$bt709" -c:v rawvideo -f nut "$media/chroma-$chroma_format-odd.nut"
+done
+
+# UYYVYY411 alternates luma byte steps inside each six-byte group. Keep its refusal until
+# a reader can follow those positions instead of FFmpeg's constant-step descriptor.
+printf '\146\077\100\360\101\102\200\120\121\200\122\123' >"$scratch/packed411.raw"
+ff -f rawvideo -pixel_format uyyvyy411 -video_size 4x2 -framerate 25 \
+  -i "$scratch/packed411.raw" -c copy -map_metadata -1 -fflags +bitexact -f nut \
+  "$media/unsupported-packed-uyyvyy411.nut"
+
+# --- Damaged files ------------------------------------------------------------------------------
+# Sets `offset` and `size` to where a packet of a file's video starts and how long it is.
+# Arguments: file, packet number from 0.
+packet() {
+  read -r offset size < <(
+    ffprobe -v error -select_streams v:0 -show_entries packet=pos,size -of compact=p=0:nk=0 "$1" |
+      sed -n "$(($2 + 1))s/size=\\([0-9]*\\)|pos=\\([0-9]*\\)/\\2 \\1/p"
+  )
+}
+
+# Prints bytes of a file. Arguments: the file, the offset of the first byte and how many bytes.
+# `head` ends by itself and `tail` reads all it writes. In `tail -c +N | head -c M`, `head`
+# leaves first, and under load BusyBox's `tail` is then killed in about 1 of 200 runs for
+# writing to a closed pipe, which stops the script.
+bytes_of() {
+  if [ "$3" -gt 0 ]; then
+    head -c "$(($2 + $3))" "$1" | tail -c "$3"
+  fi
+}
+
+# Copies a file up to a byte offset. Arguments: source, offset, name of the copy.
+truncated() {
+  log "$3"
+  head -c "$2" "$1" >"$media/$3"
+}
+
+# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
+# for printf's %b.
+written_over() {
+  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+}
+
+# Copies a file with every bit of the byte at an offset turned over. Arguments: the file, the
+# offset and the name of the copy in the media directory.
+flipped() {
+  log "$3"
+  cp "$1" "$media/$3"
+  local byte
+  byte=$(od -An -tu1 -j"$2" -N1 "$1")
+  # shellcheck disable=SC2059 # the format string is the octal escape of the new byte
+  printf "\\$(printf '%o' $((byte ^ 255)))" |
+    dd of="$media/$3" bs=1 seek="$2" conv=notrunc status=none
+}
+
+# Prints the offset of every place where a file holds the given bytes, written as hexadecimal
+# pairs with spaces between them, and fails when there is none. Arguments: file, bytes. Assign
+# the output to a variable, so that the failure stops the script.
+offsets_of() {
+  od -An -tx1 -v "$1" | tr -s ' ' '\n' | grep -v '^$' | awk -v bytes="$2" -v file="$1" '
+    { held[NR - 1] = $1 }
+    END {
+      count = split(bytes, wanted, " ")
+      for (start = 0; start + count <= NR; start++) {
+        found = 1
+        for (i = 1; i <= count; i++) if (held[start + i - 1] != wanted[i]) found = 0
+        if (found) { print start; any = 1 }
+      }
+      if (!any) {
+        print file " does not hold the bytes " bytes > "/dev/stderr"
+        exit 1
+      }
+    }'
+}
+
+mp4="$media/h264-420-8-bt709.mp4"
+mkv="$media/h264-ntsc-1ms.mkv"
+# The index of the MP4 file promises nine frames. The first copy ends inside the ninth, the
+# second right before it, and the third inside the first.
+packet "$mp4" 8
+truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-last-frame.mp4
+truncated "$mp4" "$offset" damaged-truncated-before-last-frame.mp4
+packet "$mp4" 0
+truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-first-frame.mp4
+truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
+# A GIF ends with its trailer and an animated PNG with its IEND chunk, and FFmpeg reads every
+# frame without them. Why the files are refused:
+# docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md.
+apng="$media/apng-delays-of-a-thirtieth.apng"
+truncated "$apng" $(($(stat -c %s "$apng") - 12)) damaged-apng-without-its-end.apng
+gif="$media/gif-transparent.gif"
+truncated "$gif" $(($(stat -c %s "$gif") - 1)) damaged-gif-without-its-trailer.gif
+# The last image starts at the graphic control extension before it.
+last_image=$(offsets_of "$gif" "21 f9 04" | tail -n 1)
+truncated "$gif" "$last_image" damaged-gif-cut-before-its-last-frame.gif
+truncated "$gif" $(((last_image + $(stat -c %s "$gif")) / 2)) damaged-gif-cut-inside-its-last-frame.gif
+# The whole GIF behind an empty ID3v2.4 tag of 10 bytes. FFmpeg's GIF reader starts at the first
+# GIF signature in the file and reads the same frames, and Chromium does not show the file.
+log damaged-gif-behind-an-id3-tag.gif
+{ printf 'ID3\004\000\000\000\000\000\000' && cat "$gif"; } >"$media/damaged-gif-behind-an-id3-tag.gif"
+# Frames of 256 by 128 from testsrc2 take two data chunks each, as FFmpeg's encoder writes at
+# most 4096 bytes into one. Each length counts back the 4 bytes of a chunk's length.
+apng="$media/apng-frames-of-two-chunks.apng"
+log "${apng##*/}"
+ff -f lavfi -i testsrc2=size=256x128:rate=10 -frames:v 3 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -f apng -plays 0 "$apng"
+last_frame=$(($(offsets_of "$apng" "66 63 54 4c" | tail -n 1) - 4))
+last_chunk=$(($(offsets_of "$apng" "66 64 41 54" | tail -n 1) - 4))
+truncated "$apng" "$last_frame" damaged-apng-cut-before-its-last-frame.apng
+truncated "$apng" "$last_chunk" damaged-apng-cut-between-the-chunks-of-its-last-frame.apng
+truncated "$apng" $((last_chunk + 100)) damaged-apng-cut-inside-its-last-frame.apng
+truncated "$apng" $(($(stat -c %s "$apng") - 1)) damaged-apng-cut-inside-its-iend-chunk.apng
+# The type of the last data chunk damaged into IEND: FFmpeg stops before that chunk's data.
+named_iend=damaged-apng-with-a-data-chunk-named-iend.apng
+log "$named_iend"
+cp "$apng" "$media/$named_iend"
+written_over "$named_iend" $((last_chunk + 4)) 'IEND'
+# An empty chunk named IEND, with a CRC of zeros, before the last frame: FFmpeg stops there.
+log damaged-apng-with-an-empty-chunk-named-iend-before-its-last-frame.apng
+{
+  head -c "$last_frame" "$apng"
+  printf '\000\000\000\000IEND\000\000\000\000'
+  tail -c "+$((last_frame + 1))" "$apng"
+} >"$media/damaged-apng-with-an-empty-chunk-named-iend-before-its-last-frame.apng"
+# Three fragments of three frames, with each fragment's audio after its video. The movie has
+# no `mehd`; a complete fragment can be the last one with or without a random access index.
+fragmented="$media/fragmented.mp4"
+mapfile -t fragment_input < <(raw yuv420p 64x32)
+ff "${fragment_input[@]}" -f lavfi -i sine=r=48000 -frames:v 9 -shortest -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
+  -c:v libx264 -g 3 -sc_threshold 0 -bf 2 -c:a aac \
+  -movflags +frag_keyframe+empty_moov+default_base_moof "$fragmented"
+truncated "$fragmented" 3085 fragmented-stops-after-first-fragment.mp4
+truncated "$fragmented" 4771 fragmented-stops-after-second-fragment.mp4
+# The second fragment's audio starts at byte 3601.
+truncated "$fragmented" 4700 damaged-fragmented-cut-in-audio.mp4
+# The second `mdat` begins at byte 3313. Give it a size past EOF or only the size of its header.
+for variant in large small; do
+  name="damaged-fragmented-$variant-mdat.mp4"
+  size='\020\000\000\000'
+  if [ "$variant" = small ]; then size='\000\000\000\010'; fi
+  cp "$fragmented" "$media/$name"
+  printf '%b' "$size" | dd of="$media/$name" bs=1 seek=3313 conv=notrunc status=none
+done
+# The movie box starts at byte 28 and ends at byte 1203. The movie extends box starts at
+# byte 1070 inside it. Make the first box exceed the file and the second exceed its parent.
+cp "$fragmented" "$media/damaged-fragmented-large-moov.mp4"
+printf '\000\000\033\202' |
+  dd of="$media/damaged-fragmented-large-moov.mp4" bs=1 seek=28 conv=notrunc status=none
+cp "$fragmented" "$media/damaged-fragmented-large-mvex.mp4"
+printf '\000\000\033\036' |
+  dd of="$media/damaged-fragmented-large-mvex.mp4" bs=1 seek=1070 conv=notrunc status=none
+# Leave off the random access index and let the last media data box extend to EOF.
+truncated "$fragmented" 6756 fragmented-mdat-to-eof.mp4
+printf '\000\000\000\000' |
+  dd of="$media/fragmented-mdat-to-eof.mp4" bs=1 seek=5007 conv=notrunc status=none
+
+# Insert a version 1 `mehd` for 440 ms, in the movie's timescale of 1000. The fragment offsets
+# are relative to each `moof`, so only the sizes of `moov` and `mvex` grow by 20. Leave out the
+# random access index, which stores absolute offsets, and append an extended-size box.
+{
+  bytes_of "$fragmented" 0 28
+  printf '\000\000\004\253'
+  bytes_of "$fragmented" 32 1038
+  printf '\000\000\000\134'
+  bytes_of "$fragmented" 1074 68
+  printf '\000\000\000\024mehd\001\000\000\000\000\000\000\000\000\000\001\270'
+  bytes_of "$fragmented" 1142 5614
+  printf '\000\000\000\001free\000\000\000\000\000\000\000\020'
+} >"$media/fragmented-with-total-duration.mp4"
+# Cut before the third fragment, leaving the same 440 ms in `mehd`.
+truncated "$media/fragmented-with-total-duration.mp4" 4791 \
+  fragmented-with-total-duration-stops-after-second-fragment.mp4
+
+# In MP4 a frame starts with the length of its first unit, and the changed byte makes that
+# length larger than the frame.
+packet "$mp4" 4
+flipped "$mp4" "$offset" damaged-frame-length.mp4
+# In Matroska the same place holds the header of the block the frame is in, so the frame and
+# all after it are lost to the reader.
+packet "$mkv" 2
+flipped "$mkv" "$offset" damaged-block-header.mkv
+# FFV1 keeps a checksum per slice and PNG one per chunk. GIF and WebP have none, and their
+# decoders notice that the compressed data stops making sense.
+for name in ffv1-420-8-bt601-625.mkv apng-rgb-8.apng gif-transparent.gif; do
+  packet "$media/$name" 2
+  flipped "$media/$name" $((offset + size / 2)) "damaged-data-${name%%-*}.${name##*.}"
+done
+# An animated PNG whose chunks before its first frame do not fit the 2,048 bytes FFmpeg's probe
+# reads first: `apng-rgba-8.apng` with a text chunk of 4,096 bytes after `IHDR`, and that file
+# written twice. Why seizurecheck reads them as animations:
+# docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md.
+long_text="apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng"
+log "$long_text"
+{
+  printf 'tEXtComment\000'
+  head -c 4088 /dev/zero | tr '\000' x
+} >"$scratch/text-chunk"
+# gzip ends with the CRC-32 of what it read, low byte first; PNG stores it high byte first.
+read -r crc0 crc1 crc2 crc3 < <(gzip -c "$scratch/text-chunk" | tail -c 8 | head -c 4 | od -An -tx1)
+{
+  # The signature and `IHDR`.
+  head -c 33 "$media/apng-rgba-8.apng"
+  printf '\000\000\020\000'
+  cat "$scratch/text-chunk"
+  printf '%b' "\\x$crc3\\x$crc2\\x$crc1\\x$crc0"
+  tail -c +34 "$media/apng-rgba-8.apng"
+} >"$media/$long_text"
+log "${long_text%.apng}-written-twice.apng"
+cat "$media/$long_text" "$media/$long_text" >"$media/${long_text%.apng}-written-twice.apng"
+# Fifty FFV1 frames, the nine of the source over and over, with the 21st damaged, 0.8 s in: a
+# range that ends before it reads none of it.
+encode "$scratch/ffv1-50-frames.mkv" yuv420p 16x8 50 -vf loop=loop=-1:size=9 "${ffv1[@]}"
+packet "$scratch/ffv1-50-frames.mkv" 20
+flipped "$scratch/ffv1-50-frames.mkv" $((offset + size / 2)) damaged-data-ffv1-at-frame-21.mkv
+# The ffprobe of this FFmpeg version cannot list the packets of an animated WebP file. The
+# offset is inside the second of its three frames.
+flipped "$media/webp-rgba.webp" 200 damaged-data-webp.webp
+# AV1 has no checksum either. With this byte of its second frame changed, dav1d reads the tile to
+# its end and returns another picture, and only the bits after the tile's last symbol show the
+# damage.
+packet "$media/av1.ivf" 1
+flipped "$media/av1.ivf" $((offset + size * 3 / 4)) damaged-data-av1.ivf
+# Copies cut before the third frame, at a packet boundary. AVI, IVF, FLV and ASF state the
+# length of the whole file, and the last page of an Ogg stream ends it, so each copy shows the
+# cut. NUT keeps an index at its end. Why:
+# docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md.
+# ASF fills a packet of 3,200 bytes with all three frames of wmv2.asf. In packets of 200 bytes
+# the file has three, and the third frame starts in the last.
+encode wmv2-small-packets.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -packet_size 200 -f asf
+for name in mjpeg-420-full-range.avi av1.ivf h264.flv wmv2-small-packets.asf theora.ogv \
+  raw-yuv420p.nut; do
+  packet "$media/$name" 2
+  truncated "$media/$name" "$offset" "damaged-cut-at-a-frame-boundary.${name##*.}"
+done
+# A longer MXF puts its footer beyond FFmpeg's buffered input. A cut in fill after the ninth
+# item then reaches EOF without an error, unlike a cut of the three-frame fixture.
+mapfile -t mxf_input < <(raw yuv420p 64x32)
+ff -stream_loop 5 "${mxf_input[@]}" -frames:v 48 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -c:v mpeg2video -g 12 -bf 2 -q:v 4 -f mxf "$media/mpeg2-long.mxf"
+# The ninth item ends at 14572 and its fill ends at 14848. The footer starts at 54784.
+truncated "$media/mpeg2-long.mxf" 14602 damaged-mxf-cut-in-fill.mxf
+cp "$media/mpeg2.mxf" "$media/mxf-unstated-footer.mxf"
+head -c 8 /dev/zero | dd of="$media/mxf-unstated-footer.mxf" bs=1 seek=44 conv=notrunc 2>/dev/null
+# A NUT writer may leave the index out, and the file is then the same as one cut at a packet
+# boundary. Why:
+# docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md.
+encode written-without-an-index.nut yuv420p 16x8 3 -c:v rawvideo -write_index 0 -f nut
+# Written to a pipe, the writer cannot go back to fill in the length, and the file states none.
+# Arguments: name of the file, pixel format, size, then the options after the input.
+piped() {
+  local file=$1
+  shift
+  piped_to "$media/$file" "$@"
+}
+# As piped, to a path. Arguments: the path, then as piped.
+piped_to() {
+  local path=$1 format=$2 size=$3
+  shift 3
+  log "${path##*/}"
+  local input
+  mapfile -t input < <(raw "$format" "$size")
+  ff "${input[@]}" -frames:v 3 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact "$@" pipe:1 | cat >"$path"
+}
+piped unstated-length-written-to-a-pipe.avi yuv420p 64x32 -vf format=yuvj420p -c:v mjpeg \
+  -q:v 4 -f avi
+piped unstated-length-written-to-a-pipe.ivf yuv420p 64x32 "${av1[@]}" -f ivf
+piped unstated-length-written-to-a-pipe.flv yuv420p 16x8 "${x264[@]}" -f flv
+piped unstated-length-written-to-a-pipe.asf yuv420p 64x32 -c:v wmv2 -q:v 4 -f asf
+# The same in packets of 200 bytes, cut before its last packet, in the second of its three
+# frames. FFmpeg hands on no frame whose end it has not read, and the count of the frames that end
+# in a whole packet leaves that frame out too. Why:
+# docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md.
+asf_packet_size=200
+# The bytes of the Data Object before its first packet.
+asf_data_header=50
+piped_to "$scratch/piped.asf" yuv420p 64x32 -c:v wmv2 -q:v 4 -packet_size "$asf_packet_size" \
+  -f asf
+piped_header=$(od -An -tu8 -j 16 -N 8 "$scratch/piped.asf" | xargs)
+piped_first=$((piped_header + asf_data_header))
+piped_packets=$((($(stat -c %s "$scratch/piped.asf") - piped_first) / asf_packet_size))
+truncated "$scratch/piped.asf" $((piped_first + (piped_packets - 1) * asf_packet_size)) \
+  written-to-a-pipe-and-cut-in-the-second-frame.asf
+# A transport stream with one of its 188-byte packets lost from the middle: the decoder gets
+# a picture with a hole and fills it from its neighbours.
+encode "$scratch/long.ts" yuv420p 64x32 9 -c:v mpeg2video -flags:v +bitexact -q:v 2 -g 9
+log damaged-lost-packet.ts
+ts_packets=$(($(stat -c %s "$scratch/long.ts") / 188))
+packets_before=$((ts_packets / 2))
+{
+  head -c $((packets_before * 188)) "$scratch/long.ts"
+  tail -c $(((ts_packets - packets_before - 1) * 188)) "$scratch/long.ts"
+} >"$media/damaged-lost-packet.ts"
+# A list of other files to play, which FFmpeg would read as one video. seizurecheck opens only
+# containers that hold their video themselves.
+log playlist.ffconcat
+printf 'ffconcat version 1.0\nfile h264-420-8-bt709.mp4\n' >"$media/playlist.ffconcat"
+log damaged-empty.mp4
+: >"$media/damaged-empty.mp4"
+log damaged-not-a-video.mp4
+printf 'This file holds text, not video.\n' >"$media/damaged-not-a-video.mp4"
+
+# --- A frame that is missing from a well-formed H.264 stream ----------------------------------
+# docs/adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md has the
+# rule these files test: the decoder follows the frame numbers of the stream. FFmpeg's H.264
+# decoder predicts the frames after a missing one from a copy of an earlier frame and reports
+# no error.
+#
+# Nine frames that each depend on the one before, written without the fifth: once in MP4, where
+# a length stands before each unit of a frame, and once as a bare stream with start codes.
+# Without scenecut=0 the encoder would start anew at every frame of this source, and no frame
+# would depend on another.
+without_fifth_packet=(-bsf:v 'noise=drop=eq(n\,4)')
+only_p_frames=("${x264[@]}" -bf 0 -g 9 -refs 1 -x264-params scenecut=0)
+encode damaged-missing-frame.mp4 yuv420p 64x32 9 "${only_p_frames[@]}" \
+  "${without_fifth_packet[@]}"
+encode damaged-missing-frame.h264 yuv420p 64x32 9 "${only_p_frames[@]}" \
+  "${without_fifth_packet[@]}" -f h264
+
+# PPS 1 names SPS 0 but no slice uses it. Its bytes are the complete PPS 0 from
+# damaged-missing-frame.h264 (68 ef 01 af 2c), with the first ue(v) changed from 0 to 1
+# and trailing alignment adjusted: 68 5b c0 6b cb. No original byte is removed.
+# Inserting it before packet 4 must not erase the missing 3-to-5 frame-number step.
+for entry in \
+  "damaged-missing-frame.h264 damaged-missing-frame-after-unused-pps.h264" \
+  "h264-no-timestamps.h264 h264-unused-pps.h264"; do
+  read -r original with_unused <<<"$entry"
+  packet "$media/$original" 4
+  log "$with_unused"
+  {
+    head -c "$offset" "$media/$original"
+    printf '\000\000\000\001\150\133\300\153\313'
+    tail -c "+$((offset + 1))" "$media/$original"
+  } >"$media/$with_unused"
+done
+
+# Frames that nothing depends on stand between the others here: I P b b P b b P b in the order
+# of the stream. The encoder writes such frames for this source only when it may lose detail,
+# hence no "${x264[@]}".
+with_b_frames=(-c:v libx264 -preset medium -crf 20 -bf 2 -b_strategy 0 -refs 1 -g 9
+  -x264-params scenecut=0:b-pyramid=none -f h264)
+# Without the second P frame. Every picture that is left carries the number of the picture
+# before it or the next number, and still a frame that others depend on is missing.
+encode damaged-missing-frame-after-b-frames.h264 yuv420p 64x32 9 "${with_b_frames[@]}" \
+  "${without_fifth_packet[@]}"
+# Without the first b frame. No number shows that, and the decoder cannot notice it.
+encode unnoticed-missing-frame-nothing-depends-on.h264 yuv420p 64x32 9 "${with_b_frames[@]}" \
+  -bsf:v 'noise=drop=eq(n\,2)'
+
+# A stream that starts with a picture other than an IDR picture, as a recording that begins in
+# the middle of a broadcast does: the last five frames of a stream whose second and third key
+# frame are no IDR pictures. The encoder writes such key frames only when it may lose detail.
+encode "$scratch/open-gop.h264" yuv420p 64x32 9 -c:v libx264 -preset medium -crf 20 -bf 2 -g 4 \
+  -x264-params open-gop=1:keyint=4:min-keyint=4:scenecut=0 -f h264
+packet "$scratch/open-gop.h264" 4
+log h264-starts-without-idr.h264
+tail -c "+$((offset + 1))" "$scratch/open-gop.h264" >"$media/h264-starts-without-idr.h264"
+# The same five frames without the third.
+packet "$media/h264-starts-without-idr.h264" 2
+log damaged-missing-frame-without-idr.h264
+{
+  head -c "$offset" "$media/h264-starts-without-idr.h264"
+  tail -c "+$((offset + size + 1))" "$media/h264-starts-without-idr.h264"
+} >"$media/damaged-missing-frame-without-idr.h264"
+
+# Parameter sets that change in the middle of a stream. FLV keeps them apart from the frames,
+# in a configuration record, and stores a second record where they change. The two halves of
+# this stream differ in the width of their frame numbers: the encoder writes five bits when a
+# frame may depend on sixteen others and four bits when it may depend on one. The frames hold
+# no parameter set, so the second record is the only place that states the new width.
+encode "$scratch/five-bit-numbers.h264" yuv420p 64x32 5 "${x264[@]}" -bf 0 -g 9 -refs 16 \
+  -x264-params scenecut=0 -f h264
+encode "$scratch/four-bit-numbers.h264" yuv420p 64x32 5 "${only_p_frames[@]}" -f h264
+cat "$scratch/five-bit-numbers.h264" "$scratch/four-bit-numbers.h264" >"$scratch/sets-change.h264"
+sets_apart='extract_extradata=remove=1'
+log h264-new-parameter-sets.flv
+ff -i "$scratch/sets-change.h264" -c copy -bsf:v "$sets_apart" -map_metadata -1 \
+  -fflags +bitexact "$media/h264-new-parameter-sets.flv"
+# The same file without the third frame of its second half.
+log damaged-missing-frame-after-new-parameter-sets.flv
+ff -i "$scratch/sets-change.h264" -c copy -bsf:v "$sets_apart,noise=drop=eq(n\,7)" \
+  -map_metadata -1 -fflags +bitexact "$media/damaged-missing-frame-after-new-parameter-sets.flv"
+
+# --- Frame times that repeat, step back or jump --------------------------------------------
+# The cases of
+# docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md. The
+# source runs twice, 18 frames at 25 frames per second, with B-frames and a key frame every 9
+# frames, in an MP4 time base of 1/90,000 s as the MP4 files made from HLS segments have. The
+# last -f of a command is the one FFmpeg takes.
+mapfile -t twice < <(printf '%s\n' -stream_loop 1; raw yuv420p 64x32)
+times_source="$scratch/times-source.mp4"
+log "${times_source##*/}"
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$times_source"
+# Rewrites the timestamps of a copy of the source with the setts filter. Arguments: output, then
+# the filter's options.
+retimed() {
+  log "$1"
+  ff -i "$times_source" -c copy -bsf:v "setts=$2" -map_metadata -1 -fflags +bitexact \
+    "$media/$1"
+}
+# The shape of an MP4 file made from HLS segments: the frame after each key frame in the decoding
+# order carries its decoding time as its presentation time, which is the key frame's time or
+# earlier. The decoder shows it three frames later.
+retimed times-step-back-after-key-frames.mp4 "pts='if(eq(N\\,1)+eq(N\\,10)\\,DTS\\,PTS)'"
+# The second key frame carries the time of the frame before it, and its decoding time is one
+# tick after the decoding time of the packet before.
+retimed times-repeat-at-a-key-frame.mp4 \
+  "pts='if(eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,PREV_OUTDTS+1\\,DTS)'"
+# A frame repeats the time of the frame before, and the decoding time FFmpeg gives it is one tick
+# later, because the key frame after it repeats the decoding time before it and the ffmpeg
+# program moves that on by one tick. The step back at the second packet makes FFmpeg's
+# best-effort timestamp follow the decoding times from there on.
+retimed times-near-repeat-before-a-key-frame.mp4 \
+  "pts='if(eq(N\\,1)\\,DTS\\,if(eq(N\\,7)\\,PTS-3600\\,PTS))':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'"
+# The same near repeat without the step back before it, and the key frame after it carries a time
+# one frame early, which is the time the repeated frame is placed at. Its best-effort timestamp is
+# one frame after that.
+early_after_near_repeat="pts='if(eq(N\\,7)+eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'"
+retimed times-early-frame-after-a-near-repeat.mp4 "$early_after_near_repeat"
+# The same file cut after that key frame, which is then the last frame. The last packet keeps the
+# duration it has in the whole file, so that the file still states 25 frames per second.
+log times-early-frame-after-a-near-repeat-at-the-end.mp4
+ff -i "$times_source" -c copy -frames:v 10 \
+  -bsf:v "setts=$early_after_near_repeat:duration='if(eq(N\\,9)\\,7199\\,DURATION)'" \
+  -map_metadata -1 -fflags +bitexact "$media/times-early-frame-after-a-near-repeat-at-the-end.mp4"
+# Three key frames in a row at frames 0 and 9. The second repeats the time of the first, with a
+# decoding time one tick later, and the third carries a time one frame early. Without an edit
+# list: with one, FFmpeg's MP4 reader leaves out the first frame, whose time the second repeats.
+log times-early-frames-after-near-repeats-at-the-start-and-later.mp4
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -force_key_frames 'expr:lt(mod(n,9),3)' "${with_b_frames[@]}" -f mp4 \
+  -video_track_timescale 90000 "$scratch/key-frames-in-a-row.mp4"
+ff -i "$scratch/key-frames-in-a-row.mp4" -c copy \
+  -bsf:v "setts=pts='if(eq(N\\,1)+eq(N\\,2)+eq(N\\,10)+eq(N\\,11)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,2)+eq(N\\,11)\\,DTS-3600\\,DTS)'" \
+  -use_editlist 0 -map_metadata -1 -fflags +bitexact \
+  "$media/times-early-frames-after-near-repeats-at-the-start-and-later.mp4"
+# The same repeated key frame as times-repeat-at-a-key-frame.mp4 in a picture of black and white
+# that frame number gives: the frame before the repeated one is the only black frame between two
+# white ones, and its two transitions make 7 in one second.
+log times-flash-before-a-repeat.mp4
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact \
+  -vf "geq=lum='if(eq(N\\,0)+eq(N\\,2)+eq(N\\,4)+eq(N\\,8)\\,16\\,235)':cb=128:cr=128" \
+  "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$scratch/flash-source.mp4"
+ff -i "$scratch/flash-source.mp4" -c copy \
+  -bsf:v "setts=pts='if(eq(N\\,9)\\,PTS-3600\\,PTS)':dts='if(eq(N\\,9)\\,PREV_OUTDTS+1\\,DTS)'" \
+  -map_metadata -1 -fflags +bitexact "$media/times-flash-before-a-repeat.mp4"
+# The near repeat of times-near-repeat-before-a-key-frame.mp4 in the same kind of picture: frame
+# 7, which players show for one tick, is black between two white frames, and its two transitions
+# make 7 in one second.
+log times-flash-before-a-near-repeat.mp4
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact \
+  -vf "geq=lum='if(eq(N\\,0)+eq(N\\,2)+eq(N\\,4)+eq(N\\,7)\\,16\\,235)':cb=128:cr=128" \
+  "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$scratch/near-flash-source.mp4"
+ff -i "$scratch/near-flash-source.mp4" -c copy \
+  -bsf:v "setts=pts='if(eq(N\\,1)\\,DTS\\,if(eq(N\\,7)\\,PTS-3600\\,PTS))':dts='if(eq(N\\,9)\\,DTS-3600\\,DTS)'" \
+  -map_metadata -1 -fflags +bitexact "$media/times-flash-before-a-near-repeat.mp4"
+# --- Edit lists that start or end inside a frame ---------------------------------------------
+# The cases of docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md. The
+# source runs 18 frames at 25 frames per second with B-frames, in an MP4 time base of
+# 1/90,000 s. FFmpeg's geq filter makes the even frames before frame 8 white and every other
+# frame black. Frame n is shown from 3,600 * (n + 1) ticks, and the edit list FFmpeg writes
+# starts there.
+edit_source="$scratch/edit-list-source.mp4"
+log "${edit_source##*/}"
+ff "${twice[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -vf "geq=lum='if(lt(N\\,8)*not(mod(N\\,2))\\,235\\,16)':cb=128:cr=128" \
+  "${with_b_frames[@]}" -f mp4 -video_track_timescale 90000 "$edit_source"
+# Prints a number as the four bytes of a big-endian 32-bit integer, written as hexadecimal pairs
+# with spaces between them.
+bytes_of_number() {
+  printf '%08x' "$1" | sed 's/../& /g'
+}
+# Prints the big-endian 32-bit integer at an offset of a file. Arguments: file, offset.
+big_endian_number_at() {
+  local high_byte second third low_byte
+  read -r high_byte second third low_byte < <(od -An -tu1 -j"$2" -N4 "$1")
+  echo $(((high_byte << 24) | (second << 16) | (third << 8) | low_byte))
+}
+# Prints bytes given as hexadecimal pairs with spaces between them.
+bytes_of_hex_pairs() {
+  local escaped
+  # shellcheck disable=SC2086 # one argument per byte
+  escaped=$(printf '\\x%s' $1)
+  printf '%b' "$escaped"
+}
+# Copies an MP4 file with one edit list and writes its entries, which keep their number and
+# version 0: per entry the duration in ticks of the movie (1/1,000 s), the media time in ticks
+# of the media and the rate, as hexadecimal pairs. Arguments: source, name of the copy, bytes.
+edited() {
+  log "$2"
+  cp "$1" "$media/$2"
+  local list
+  list=$(offsets_of "$1" "65 6c 73 74")
+  # The entries follow the box type, the version, the flags and the number of entries.
+  bytes_of_hex_pairs "$3" | dd of="$media/$2" bs=1 seek=$((list + 12)) conv=notrunc status=none
+}
+# One edit from 5,400 ticks, halfway through frame 0, for 690 ms, which ends three quarters into
+# the last frame. Players show frame 0, a white one, for 20 ms; FFmpeg's reader leaves it out.
+edited "$edit_source" edit-list-starting-and-ending-inside-a-frame.mp4 \
+  "00 00 02 b2 00 00 15 18 00 01 00 00"
+# The whole media at the rate 0, a dwell, which players play at the rate 1.
+edited "$edit_source" edit-list-holding-a-frame-still.mp4 "00 00 02 d0 00 00 0e 10 00 00 00 00"
+# Two edits: frames 0 and 1 for 80 ms, then 200 ms from 23,400 ticks, halfway through frame 5.
+# A start delay makes FFmpeg write two entries, an empty edit and one for the media.
+ff -i "$edit_source" -c copy -output_ts_offset 0.08 -map_metadata -1 -fflags +bitexact \
+  "$scratch/edit-list-two-entries.mp4"
+edited "$scratch/edit-list-two-entries.mp4" \
+  edit-list-with-a-second-edit-starting-inside-a-frame.mp4 \
+  "00 00 00 50 00 00 0e 10 00 01 00 00 00 00 00 c8 00 00 5b 68 00 01 00 00"
+# Copies a fragmented MP4 file, for which FFmpeg writes no edit list, and puts an edit list box
+# after the track header: one edit of no length, which runs to the end of the media, from 1,800
+# ticks after the start of frame 0. The fragments address their data from their own moof box, so
+# only the sizes of moov and trak grow, by the 36 bytes of edts. The random access index at the
+# end stores the offsets of the fragments in the file and is left out. Arguments: the fragmented
+# file, name of the copy.
+with_an_edit_list() {
+  log "$2"
+  local movie track track_header after_header index first_shown movie_size track_size edit_start
+  movie=$(($(offsets_of "$1" "6d 6f 6f 76" | sed -n 1p) - 4))
+  track=$(($(offsets_of "$1" "74 72 61 6b" | sed -n 1p) - 4))
+  track_header=$(($(offsets_of "$1" "74 6b 68 64" | sed -n 1p) - 4))
+  after_header=$((track_header + $(big_endian_number_at "$1" "$track_header")))
+  index=$(($(offsets_of "$1" "6d 66 72 61" | tail -n 1) - 4))
+  read -r first_shown < <(
+    ffprobe -v error -ignore_editlist 1 -select_streams v:0 -show_entries packet=pts \
+      -of csv=p=0 "$1" | sort -n | sed -n 1p
+  )
+  movie_size=$(($(big_endian_number_at "$1" "$movie") + 36))
+  track_size=$(($(big_endian_number_at "$1" "$track") + 36))
+  edit_start=$((first_shown + 1800))
+  {
+    bytes_of "$1" 0 "$movie"
+    bytes_of_hex_pairs "$(bytes_of_number "$movie_size")"
+    bytes_of "$1" $((movie + 4)) $((track - movie - 4))
+    bytes_of_hex_pairs "$(bytes_of_number "$track_size")"
+    bytes_of "$1" $((track + 4)) $((after_header - track - 4))
+    bytes_of_hex_pairs "00 00 00 24 65 64 74 73 00 00 00 1c 65 6c 73 74 00 00 00 00 00 00 00 01"
+    bytes_of_hex_pairs "00 00 00 00 $(bytes_of_number "$edit_start") 00 01 00 00"
+    bytes_of "$1" "$after_header" $((index - after_header))
+  } >"$media/$2"
+}
+fragments="$scratch/edit-list-fragments.mp4"
+ff -i "$edit_source" -c copy -movflags +frag_keyframe+empty_moov+default_base_moof \
+  -map_metadata -1 -fflags +bitexact "$fragments"
+with_an_edit_list "$fragments" edit-list-in-a-fragmented-file.mp4
+# The same with negative composition offsets, by which FFmpeg's reader moves the frame times of
+# the fragments.
+negative_fragments="$scratch/edit-list-fragments-with-negative-offsets.mp4"
+ff -i "$edit_source" -c copy \
+  -movflags +frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets \
+  -map_metadata -1 -fflags +bitexact "$negative_fragments"
+with_an_edit_list "$negative_fragments" \
+  edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4
+# Two frames that nothing depends on swap their times, so the decoder shows them out of the
+# order their times give.
+retimed times-out-of-order.mp4 \
+  "pts='if(eq(N\\,2)\\,PTS+3600\\,if(eq(N\\,3)\\,PTS-3600\\,PTS))'"
+# Two segments made on their own that overlap by one frame, joined byte for byte: the first
+# frame of the second has the time of the last frame of the first. The ffmpeg program moves that
+# time on by one tick when it writes the joined stream to an MP4 file.
+encode "$scratch/segment-0.ts" yuv420p 64x32 9 "${only_p_frames[@]}" -f mpegts
+encode "$scratch/segment-1.ts" yuv420p 64x32 9 "${only_p_frames[@]}" -f mpegts \
+  -output_ts_offset 0.32
+cat "$scratch/segment-0.ts" "$scratch/segment-1.ts" >"$scratch/overlap.ts"
+log times-one-tick-apart-at-a-join.mp4
+ff -i "$scratch/overlap.ts" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/times-one-tick-apart-at-a-join.mp4"
+# The same overlap where nothing moves it: from frame 9 on every time is one frame early, so
+# frame 9 has the time of frame 8. Matroska stores no decoding times.
+mapfile -t twice_p < <(printf '%s\n' -stream_loop 1; raw yuv420p 64x32)
+log times-step-back-at-a-join.mkv
+ff "${twice_p[@]}" -frames:v 18 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${only_p_frames[@]}" -bsf:v "setts=ts='if(gte(N\\,9)\\,TS-1\\,TS)'" \
+  "$media/times-step-back-at-a-join.mkv"
+# The HLS segments of one stream joined without the middle one: the time jumps on at the join.
+mapfile -t thrice < <(printf '%s\n' -stream_loop 2; raw yuv420p 64x32)
+mkdir "$scratch/segments"
+log times-gap-at-a-join.mp4
+ff "${thrice[@]}" -frames:v 27 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${only_p_frames[@]}" -f hls -hls_time 0.36 -hls_playlist_type vod \
+  -hls_segment_filename "$scratch/segments/%d.ts" "$scratch/segments/index.m3u8"
+cat "$scratch/segments/0.ts" "$scratch/segments/2.ts" >"$scratch/gap.ts"
+ff -i "$scratch/gap.ts" -c copy -map_metadata -1 -fflags +bitexact "$media/times-gap-at-a-join.mp4"
+
+# --- A packet without data --------------------------------------------------------------------
+# Only Theora gives a packet without data a meaning. NUT writes the size of a small frame in
+# the two bytes before it: 129 and 0 for the 128 bytes of a grey frame. The copy states 128
+# and 0 there, which is the size 0, and leaves the bytes of its third frame out.
+nut="$media/raw-gray.nut"
+packet "$nut" 2
+log damaged-empty-packet.nut
+if [ "$(od -An -tu1 -j"$((offset - 2))" -N2 "$nut" | tr -s ' ')" != " 129 0" ]; then
+  log "raw-gray.nut does not store the size of its third frame where this script expects it"
+  exit 1
+fi
+{
+  head -c "$((offset - 2))" "$nut"
+  printf '\200\000'
+  tail -c "+$((offset + size + 1))" "$nut"
+} >"$media/damaged-empty-packet.nut"
+
+# --- Zero stuffing after the last slice of an MPEG-1 picture -----------------------------------
+# MPEG-1 video allows zero bytes before a start code. mpeg1.m1v has groups of pictures of three,
+# four and two frames with B pictures, and two slices to a picture; its packets 0 to 8 hold one
+# picture each, with the headers before it. Its group time codes count its pictures, so the
+# decoder can tell stuffing from a picture overwritten with zeros. The high scene change
+# threshold keeps the encoder from starting a group where the picture changes.
+encode mpeg1.m1v yuv420p 64x32 9 -c:v mpeg1video -q:v 2 -g 4 -bf 1 -sc_threshold 1000000000 \
+  -slices 2 -f mpeg1video
+mpeg1="$media/mpeg1.m1v"
+packet "$mpeg1" 3
+# The encoder starts every group with a sequence header, as the clip has one after its stuffing.
+if [ "$(od -An -tx1 -j"$offset" -N4 "$mpeg1" | tr -d ' ')" != "000001b3" ]; then
+  log "the second group of mpeg1.m1v does not start with a sequence header"
+  exit 1
+fi
+stuffing_bytes=324
+# Octal escapes for printf of a run of bytes. Arguments: how many, and the byte as three octal
+# digits.
+run_of() {
+  local left
+  for ((left = $1; left > 0; left--)); do
+    printf '\\%s' "$2"
+  done
+}
+# Copies a file with bytes put in at a byte offset. Arguments: the file, the offset, the bytes
+# as octal escapes for printf, and the name of the copy.
+inserted_at() {
+  log "$4"
+  {
+    head -c "$2" "$1"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$3"
+    tail -c "+$(($2 + 1))" "$1"
+  } >"$media/$4"
+}
+# The same before one of the file's packets, or at its end. Arguments: the file, the packet or
+# "end", the bytes and the name of the copy.
+inserted() {
+  local at
+  at=$(stat -c %s "$1")
+  if [ "$2" != end ]; then
+    packet "$1" "$2"
+    at=$offset
+  fi
+  inserted_at "$1" "$at" "$3" "$4"
+}
+# Zero bytes as an old encoder wrote them in a clip of the media repository.
+stuffing=$(run_of "$stuffing_bytes" 000)
+# After the last picture of the first group and after a picture in the middle of the second
+# group: the pictures shown after the zeros are numbered on.
+inserted "$mpeg1" 3 "$stuffing" mpeg1-zero-stuffing-after-the-last-slice.m1v
+inserted "$mpeg1" 6 "$stuffing" mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v
+# In the last group, before its last packet and after it. The stream shows every picture the
+# temporal references number.
+inserted "$mpeg1" 8 "$stuffing" mpeg1-zero-stuffing-in-the-last-group.m1v
+inserted "$mpeg1" end "$stuffing" mpeg1-zero-stuffing-after-the-last-picture.m1v
+# Every bit set, and only the first bit set.
+inserted "$mpeg1" 3 "$(run_of "$stuffing_bytes" 377)" damaged-bits-after-the-last-slice.m1v
+inserted "$mpeg1" 3 "\\200$(run_of "$((stuffing_bytes - 1))" 000)" \
+  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
+# One bit set after the first 100 of the zero bytes. FFmpeg looks at 23 bits after the last
+# macroblock of a picture and decodes this file without an error.
+inserted "$mpeg1" 3 "$(run_of 100 000)\\200$(run_of "$((stuffing_bytes - 101))" 000)" \
+  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
+
+# Copies a file with zeros in place of byte ranges. Arguments: the file, the name of the copy,
+# then offset and size of each range.
+zeroed() {
+  log "$2"
+  local copy="$media/$2"
+  cp "$1" "$copy"
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    head -c "$2" /dev/zero | dd of="$copy" bs=1 seek="$1" conv=notrunc 2>/dev/null
+    shift 2
+  done
+}
+# The byte ranges of packets of a file. Arguments: the file, then the packets.
+packets() {
+  local file=$1 number
+  shift
+  for number in "$@"; do
+    packet "$file" "$number"
+    printf '%s %s ' "$offset" "$size"
+  done
+}
+# Animated images whose frames state a delay of 0, which FFmpeg and browsers show for 100 ms.
+# A GIF's delay is the 16 bits after the flags of a graphic control extension, `21 f9 04`, and a
+# WebP's the 24 bits 12 bytes into the data of an `ANMF` chunk, after its 8 bytes of header.
+delay_ranges=()
+controls=$(offsets_of "$media/gif-delays-of-20-ms.gif" "21 f9 04")
+for control in $controls; do
+  delay_ranges+=($((control + 4)) 2)
+done
+zeroed "$media/gif-delays-of-20-ms.gif" gif-delays-of-0-ms.gif "${delay_ranges[@]}"
+delay_ranges=()
+frames=$(offsets_of "$media/webp-delays-of-20-ms.webp" "41 4e 4d 46")
+for frame in $frames; do
+  delay_ranges+=($((frame + 20)) 3)
+done
+zeroed "$media/webp-delays-of-20-ms.webp" webp-delays-of-0-ms.webp "${delay_ranges[@]}"
+# shellcheck disable=SC2046 # the ranges are words on purpose
+{
+  zeroed "$mpeg1" damaged-zeros-for-a-picture-in-the-middle-of-a-group.m1v $(packets "$mpeg1" 5)
+  zeroed "$mpeg1" damaged-zeros-for-the-first-picture-of-a-group.m1v $(packets "$mpeg1" 3)
+  zeroed "$mpeg1" damaged-zeros-for-the-last-picture-of-a-group.m1v $(packets "$mpeg1" 6)
+  zeroed "$mpeg1" damaged-zeros-for-a-whole-group.m1v $(packets "$mpeg1" 3 4 5 6)
+  zeroed "$mpeg1" damaged-zeros-for-two-pictures.m1v $(packets "$mpeg1" 5 6)
+  # Zeros in place of the last picture of the stream leave a stream that stops one picture
+  # earlier, which gets a verdict without the zeros too.
+  zeroed "$mpeg1" accepted-zeros-for-the-last-picture.m1v $(packets "$mpeg1" 8)
+}
+# Where a start code first begins in a packet of an MPEG video file, counted in bytes from the
+# start of the packet. Arguments: the file, the packet, then the start code as hex digits, prefix
+# included.
+bytes_before() {
+  local hex before
+  packet "$1" "$2"
+  hex=$(od -An -v -tx1 -j "$offset" -N "$size" "$1" | tr -d ' \n')
+  before=${hex%%"$3"*}
+  if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+    log "packet $2 of $(basename "$1") holds no start code $3"
+    exit 1
+  fi
+  printf '%s' $((${#before} / 2))
+}
+# The two slices of packet 5: the first from its start code to the second's, the second from
+# its start code to the end of the packet.
+first_slice=$(bytes_before "$mpeg1" 5 00000101)
+last_slice=$(bytes_before "$mpeg1" 5 00000102)
+packet "$mpeg1" 5
+zeroed "$mpeg1" damaged-zeros-for-the-first-slice-of-a-picture.m1v "$((offset + first_slice))" \
+  "$((last_slice - first_slice))"
+zeroed "$mpeg1" damaged-zeros-for-the-last-slice-of-a-picture.m1v "$((offset + last_slice))" \
+  "$((size - last_slice))"
+# The sequence header that starts packet 3, up to the group header after it. The zeros follow
+# the last picture of the first group as stuffing would, and every picture is still there.
+group_header=$(bytes_before "$mpeg1" 3 000001b8)
+packet "$mpeg1" 3
+zeroed "$mpeg1" damaged-zeros-for-a-sequence-header.m1v "$offset" "$group_header"
+# Sets the pictures of the time code in the group header of a packet, the 6 bits that end 7 bits
+# before the end of the 4 bytes after the start code, and then zeros in place of another packet.
+# Packets are counted before the zeros, which the parser joins to the packet before them.
+# Arguments: the source, the name of the copy, the packet with the group header, the count and
+# the packet to overwrite.
+recounted() {
+  local copy="$media/$2"
+  log "$2"
+  cp "$1" "$copy"
+  recount "$copy" "$3" "$4"
+  packet "$copy" "$5"
+  head -c "$size" /dev/zero | dd of="$copy" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+}
+# Sets the pictures of the time code in the group header of a packet. Arguments: the file, the
+# packet, the count.
+recount() {
+  local at hex bits
+  at=$(bytes_before "$1" "$2" 000001b8)
+  packet "$1" "$2"
+  at=$((offset + at + 4))
+  hex=$(od -An -tx1 -j "$at" -N4 "$1" | tr -d ' ')
+  bits=$(((16#$hex & ~(63 << 7)) | ($3 << 7)))
+  # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+  printf "$(printf '\\%03o' $((bits >> 24 & 255)) $((bits >> 16 & 255)) $((bits >> 8 & 255)) \
+    $((bits & 255)))" | dd of="$1" bs=1 seek="$at" conv=notrunc 2>/dev/null
+}
+# Zeros in place of the P picture of the first group, coded I0 P2 B1, and the second group's time
+# code set to 2 to match: the temporal references of what is left are 0 and 1, but the B picture
+# would be shown before the I picture.
+recounted "$mpeg1" damaged-zeros-and-a-matching-time-code-before-a-b-picture.m1v 3 2 1
+
+# Three encodings joined: six pictures in groups at time codes 00:00:00:00 and 00:00:00:03, three
+# whose time code starts again at 00:00:00:00, as an inserted clip may, and three at 00:00:00:06.
+# With zeros in place of the middle one, or of a sequence end code between the first and the
+# last, and the zeros left out, the file is the join of the first and the last byte for byte: a
+# stream that the standard allows as it is, which every player shows the same.
+joined=(-c:v mpeg1video -q:v 2 -g 3 -bf 0 -sc_threshold 1000000000 -f mpeg1video)
+encode "$scratch/joined-first.m1v" yuv420p 64x32 6 "${joined[@]}"
+encode "$scratch/joined-middle.m1v" yuv420p 64x32 3 "${joined[@]}" -timecode 00:00:00:00
+encode "$scratch/joined-last.m1v" yuv420p 64x32 3 "${joined[@]}" -timecode 00:00:00:06
+log mpeg1-joined.m1v
+cat "$scratch/joined-first.m1v" "$scratch/joined-last.m1v" >"$media/mpeg1-joined.m1v"
+log accepted-zeros-for-a-joined-clip.m1v
+{
+  cat "$scratch/joined-first.m1v"
+  head -c "$(stat -c %s "$scratch/joined-middle.m1v")" /dev/zero
+  cat "$scratch/joined-last.m1v"
+} >"$media/accepted-zeros-for-a-joined-clip.m1v"
+log accepted-zeros-for-a-sequence-end-code.m1v
+{
+  cat "$scratch/joined-first.m1v"
+  head -c 4 /dev/zero
+  cat "$scratch/joined-last.m1v"
+} >"$media/accepted-zeros-for-a-sequence-end-code.m1v"
+# Zeros in place of the last picture of the first group, coded I0 P1 P2, and the second group's
+# time code set to 2 to match: with the zeros left out, the time codes count the pictures there
+# are, and every player shows the same five.
+recounted "$scratch/joined-first.m1v" accepted-zeros-and-a-matching-time-code-for-the-last-picture.m1v \
+  3 2 2
+
+# --- Zero stuffing after the last slice of an MPEG-2 picture -----------------------------------
+# mpeg2.m2v has the groups, pictures and slices of mpeg1.m1v. The same copies of it: 324 zero
+# bytes after the last picture of the first group and after a picture in the middle of the
+# second, and zeros in place of a picture in the middle of a group.
+encode mpeg2.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -g 4 -bf 1 -sc_threshold 1000000000 \
+  -slices 2 -f mpeg2video
+mpeg2="$media/mpeg2.m2v"
+inserted "$mpeg2" 3 "$stuffing" mpeg2-zero-stuffing-after-the-last-slice.m2v
+inserted "$mpeg2" 6 "$stuffing" mpeg2-zero-stuffing-in-the-middle-of-a-group.m2v
+# shellcheck disable=SC2046 # the ranges are words on purpose
+zeroed "$mpeg2" damaged-zeros-for-a-picture-in-the-middle-of-a-group.m2v $(packets "$mpeg2" 5)
+# 16 zero bytes between the two slices of a picture: one fewer than the headers of an MPEG-2
+# picture take, so no other picture can have started in their place.
+second_slice=$(bytes_before "$mpeg2" 5 00000102)
+packet "$mpeg2" 5
+inserted_at "$mpeg2" "$((offset + second_slice))" "$(run_of 16 000)" \
+  mpeg2-zero-stuffing-between-two-slices.m2v
+# What FFmpeg's encoder writes at a constant bit rate: it fills each picture up to the rate with
+# zero bytes. At 200 kbit/s the pictures of this size need less, and most get some hundred zero
+# bytes after their last slice.
+encode mpeg2-constant-bit-rate.m2v yuv420p 64x32 9 -c:v mpeg2video -b:v 200k -minrate 200k \
+  -maxrate 200k -bufsize 40k -g 4 -bf 1 -sc_threshold 1000000000 -f mpeg2video
+# That file cut in the first slice of its last picture, as a recording that stops in the middle
+# of a picture is. The zero bytes after the picture before then end the stream that is left.
+constant_rate="$media/mpeg2-constant-bit-rate.m2v"
+first_slice=$(bytes_before "$constant_rate" 8 00000101)
+last_slice=$(bytes_before "$constant_rate" 8 00000102)
+packet "$constant_rate" 8
+truncated "$constant_rate" "$((offset + (first_slice + last_slice) / 2))" \
+  cut-in-the-last-picture-at-a-constant-bit-rate.m2v
+
+# --- A sequence end code after the last slice of a picture -------------------------------------
+# MPEG-1 and MPEG-2 video end a sequence with the code 00 00 01 B7, which FFmpeg's encoder does
+# not write.
+joined_mpeg2=("${joined[@]/mpeg1video/mpeg2video}")
+encode "$scratch/joined-first.m2v" yuv420p 64x32 6 "${joined_mpeg2[@]}"
+encode "$scratch/joined-last.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -timecode 00:00:00:06
+log mpeg2-joined.m2v
+cat "$scratch/joined-first.m2v" "$scratch/joined-last.m2v" >"$media/mpeg2-joined.m2v"
+# Zeros from the second slice of the second picture of the first file to the second slice of
+# its third picture, both P pictures. The parser makes one packet of what is left, and FFmpeg
+# decodes one picture out of the upper half of the one and the lower half of the other, with no
+# error.
+first_joined="$scratch/joined-first.m2v"
+upper_half=$(bytes_before "$first_joined" 1 00000102)
+packet "$first_joined" 1
+from=$((offset + upper_half))
+lower_half=$(bytes_before "$first_joined" 2 00000102)
+packet "$first_joined" 2
+zeroed "$first_joined" damaged-zeros-from-the-middle-of-a-picture-to-the-middle-of-the-next.m2v \
+  "$from" "$((offset + lower_half - from))"
+end_code='\000\000\001\267'
+# Writes the end code fixtures of one video format. Arguments: the plain file, the first and the
+# last part of the joined file, and the extension.
+end_codes() {
+  local plain=$1 first_part=$2 last_part=$3 extension=$4 format
+  format=${extension#m}
+  format="mpeg${format%v}"
+  # At the end of the stream, and between two joined sequences: the same pictures as without.
+  inserted "$plain" end "$end_code" "$format-ending-with-a-sequence-end-code.$extension"
+  log "$format-joined-with-a-sequence-end-code.$extension"
+  {
+    cat "$first_part"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$end_code"
+    cat "$last_part"
+  } >"$media/$format-joined-with-a-sequence-end-code.$extension"
+  # Before the second group of pictures, which is open: its B picture after the I picture
+  # predicts from the picture before the code.
+  inserted "$plain" 3 "$end_code" "unproven-sequence-end-code-before-an-open-group.$extension"
+  # A set bit between the last slice and the code.
+  inserted "$plain" end "\\200$end_code" "damaged-bit-before-a-sequence-end-code.$extension"
+  # The last slice of the last picture cut in the middle, then the code.
+  log "damaged-cut-in-the-last-slice-before-a-sequence-end-code.$extension"
+  local slice
+  slice=$(bytes_before "$plain" 8 00000102)
+  packet "$plain" 8
+  {
+    head -c "$((offset + (slice + size) / 2))" "$plain"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$end_code"
+  } >"$media/damaged-cut-in-the-last-slice-before-a-sequence-end-code.$extension"
+  # The code written over 4 bytes in the middle of the last slice of the sixth picture.
+  local copy="$media/damaged-sequence-end-code-in-a-slice.$extension"
+  log "${copy##*/}"
+  cp "$plain" "$copy"
+  slice=$(bytes_before "$plain" 5 00000102)
+  packet "$plain" 5
+  # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+  printf "$end_code" | dd of="$copy" bs=1 seek="$((offset + (slice + size) / 2))" conv=notrunc \
+    2>/dev/null
+}
+end_codes "$mpeg1" "$scratch/joined-first.m1v" "$scratch/joined-last.m1v" m1v
+end_codes "$mpeg2" "$scratch/joined-first.m2v" "$scratch/joined-last.m2v" m2v
+# Sequences after the code with other parameters than the one before, which FFmpeg reads as a
+# repeat of that one and keeps fields of: a sequence that sets low_delay, after mpeg2.m2v and
+# before it, a sequence of interlaced frames 8 lines high after progressive ones, at a height
+# where FFmpeg sets itself up anew and drops the picture it holds back, and an MPEG-1 sequence
+# after an MPEG-2 one.
+encode "$scratch/low-delay.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -flags +low_delay \
+  -timecode 00:00:00:09
+encode "$scratch/8-lines.m2v" yuv420p 16x8 6 "${joined_mpeg2[@]}"
+encode "$scratch/8-lines-interlaced.m2v" yuv420p 16x8 3 "${joined_mpeg2[@]}" \
+  -flags +ilme+ildct -timecode 00:00:00:06
+for parts in "$mpeg2 $scratch/low-delay.m2v before-a-low-delay-sequence" \
+  "$scratch/low-delay.m2v $mpeg2 after-a-low-delay-sequence" \
+  "$scratch/8-lines.m2v $scratch/8-lines-interlaced.m2v before-interlaced-frames" \
+  "$mpeg2 $scratch/joined-last.m1v before-an-mpeg-1-sequence"; do
+  read -r first_part last_part name <<<"$parts"
+  name="unproven-sequence-end-code-$name.m2v"
+  log "$name"
+  {
+    cat "$first_part"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$end_code"
+    cat "$last_part"
+  } >"$media/$name"
+done
+# A picture of three rows of macroblocks without the slice of its last row, then the code, zero
+# bytes and a new sequence. The code stays, as zeros follow it, and lets the slice before end
+# cleanly; FFmpeg's error concealment then lets the last row of an MPEG-2 picture go missing
+# without an error when the picture has an odd number of rows.
+three_rows=("${joined_mpeg2[@]}" -vf crop=16:48:0:0)
+encode "$scratch/three-rows.m2v" yuv420p 16x576 6 "${three_rows[@]}"
+encode "$scratch/three-rows-last.m2v" yuv420p 16x576 3 "${three_rows[@]}" -timecode 00:00:00:06
+log damaged-last-row-missing-before-a-sequence-end-code.m2v
+last_row=$(bytes_before "$scratch/three-rows.m2v" 5 00000103)
+packet "$scratch/three-rows.m2v" 5
+{
+  head -c "$((offset + last_row))" "$scratch/three-rows.m2v"
+  # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+  printf "$end_code"
+  head -c 8 /dev/zero
+  cat "$scratch/three-rows-last.m2v"
+} >"$media/damaged-last-row-missing-before-a-sequence-end-code.m2v"
+
+# --- A sequence end code FFmpeg reads past, and a sequence header that changes ----------------
+# FFmpeg reads past a code that does not end a packet right after a slice, and reads a sequence
+# header after it, or one without a code before it, as a repeat of the sequence before: it keeps
+# low_delay, and decodes an MPEG-1 sequence with the coding of coefficients of an MPEG-2 one.
+# The first part uses that coding: a DC precision of 10 bits, the non-linear quantiser scale,
+# the alternate scan and the other table of intra coefficients.
+encode "$scratch/mpeg2-tools.m2v" yuv420p 64x32 6 "${joined_mpeg2[@]}" -qmax 28 -dc 10 \
+  -non_linear_quant 1 -alternate_scan 1 -intra_vlc 1
+tools="$scratch/mpeg2-tools.m2v"
+mpeg1_last="$scratch/joined-last.m1v"
+user_data='\000\000\001\262\125'
+sequence_error_code='\000\000\001\264'
+# Copies the first file, the bytes and the second file one after the other. Arguments: the first
+# file, the bytes as octal escapes for printf, the second file and the name of the copy.
+joined_with() {
+  log "$4"
+  {
+    cat "$1"
+    # shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+    printf "$2"
+    cat "$3"
+  } >"$media/$4"
+}
+joined_with "$tools" "$user_data$end_code" "$mpeg1_last" \
+  unproven-sequence-end-code-after-user-data.m2v
+joined_with "$tools" "$sequence_error_code$end_code" "$mpeg1_last" \
+  unproven-sequence-end-code-after-a-sequence-error-code.m2v
+joined_with "$tools" "" "$mpeg1_last" unproven-mpeg-1-sequence-after-mpeg-2-without-an-end-code.m2v
+joined_with "$mpeg2" "" "$scratch/low-delay.m2v" unproven-low-delay-sequence-without-an-end-code.m2v
+# At the end of the stream nothing follows the code, but the syntax has no user data after the
+# last slice of a picture.
+joined_with "$mpeg2" "$user_data$end_code" /dev/null \
+  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
+# A repeated sequence header may load other quantiser matrices, and FFmpeg loads them anew.
+encode "$scratch/flat-matrix.m2v" yuv420p 64x32 3 "${joined_mpeg2[@]}" -timecode 00:00:00:06 \
+  -intra_matrix "$(printf '16,%.0s' {1..63})16"
+joined_with "$scratch/joined-first.m2v" "" "$scratch/flat-matrix.m2v" \
+  mpeg2-joined-with-other-quantiser-matrices.m2v
+
+# Matroska stores packets as they are given, but FFmpeg's parser ends a packet after each code
+# and the ffmpeg program drops a packet that comes before the first key frame, so these files
+# are written here: an EBML header, a segment and a cluster of unknown size, one track, and a
+# simple block per packet, 40 ms apart. Arguments: the name, the codec ID, the width, the
+# height, a file with the decoder configuration the track stores or an empty string for none,
+# then the packets as files.
+ebml() {
+  # An element ID in hex, then its content from standard input, with the size in 8 bytes.
+  local content
+  content=$(od -An -v -tx1 | tr -d ' \n')
+  printf '%s01%014x%s' "$1" $((${#content} / 2)) "$content"
+}
+unsigned() {
+  # An element ID in hex and a number of up to 4 bytes.
+  printf '%s84%08x' "$1" "$2"
+}
+hex_bytes() {
+  # Hex digits from standard input as the bytes they stand for.
+  xxd -r -p
+}
+text() {
+  # An element ID in hex and a string of up to 127 bytes.
+  printf '%s%02x' "$1" $((0x80 | ${#2}))
+  printf '%s' "$2" | od -An -v -tx1 | tr -d ' \n'
+}
+matroska() {
+  local name=$1 codec=$2 width=$3 height=$4 private=$5 timestamp=0 header tracks
+  shift 5
+  log "$name"
+  header=$({
+    unsigned 4286 1
+    unsigned 42f7 1
+    unsigned 42f2 4
+    unsigned 42f3 8
+    text 4282 matroska
+    unsigned 4287 4
+    unsigned 4285 2
+  } | hex_bytes | ebml 1a45dfa3)
+  tracks=$({
+    unsigned d7 1
+    unsigned 73c5 1
+    unsigned 83 1
+    text 86 "$codec"
+    if [ -n "$private" ]; then
+      ebml 63a2 <"$private"
+    fi
+    {
+      unsigned b0 "$width"
+      unsigned ba "$height"
+      # PixelCropLeft, PixelCropTop, PixelCropRight and PixelCropBottom, when CROP names them.
+      if [ -n "${CROP:-}" ]; then
+        read -r left top right bottom <<<"$CROP"
+        unsigned 54cc "$left"
+        unsigned 54bb "$top"
+        unsigned 54dd "$right"
+        unsigned 54aa "$bottom"
+      fi
+    } | hex_bytes | ebml e0
+  } | hex_bytes | ebml ae | hex_bytes | ebml 1654ae6b)
+  {
+    printf '%s' "$header"
+    printf '1853806701ffffffffffffff'
+    { unsigned 2ad7b1 1000000; } | hex_bytes | ebml 1549a966
+    printf '%s' "$tracks"
+    printf '1f43b67501ffffffffffffff'
+    unsigned e7 0
+    for block in "$@"; do
+      { printf '81%04x80' "$timestamp"; od -An -v -tx1 "$block" | tr -d ' \n'; } |
+        hex_bytes | ebml a3
+      timestamp=$((timestamp + 40))
+    done
+  } | hex_bytes >"$media/$name"
+}
+# Splits an elementary stream into one file per packet, as FFmpeg's parser cuts it. Arguments:
+# the stream and the directory for the packets, which it names 000, 001 and so on.
+split_packets() {
+  mkdir -p "$2"
+  local number=0 pos size
+  while IFS='|' read -r size pos; do
+    bytes_of "$1" "${pos#pos=}" "${size#size=}" \
+      >"$2/$(printf '%03d' "$number")"
+    number=$((number + 1))
+  done < <(ffprobe -v error -f mpegvideo -show_entries packet=size,pos -of compact=p=0 "$1")
+}
+split_packets "$tools" "$scratch/tools-packets"
+split_packets "$mpeg1_last" "$scratch/mpeg1-packets"
+# shellcheck disable=SC2059 # the format string is octal escapes of the bytes
+printf "$end_code" >"$scratch/end-code"
+cat "$scratch/end-code" "$scratch/mpeg1-packets/000" >"$scratch/end-code-first"
+matroska unproven-sequence-end-code-at-the-start-of-a-packet.mkv V_MPEG2 64 32 "" \
+  "$scratch"/tools-packets/* "$scratch/end-code-first" "$scratch"/mpeg1-packets/00[1-9]
+matroska unproven-sequence-end-code-alone-in-a-packet.mkv V_MPEG2 64 32 "" \
+  "$scratch"/tools-packets/* "$scratch/end-code" "$scratch"/mpeg1-packets/*
+# FFmpeg reads each Matroska packet on its own. It misses a start code cut between two, and drops
+# without an error the slices of a packet whose picture header is in the packet before: here the
+# sequence header of the last part of the MPEG-1 join cut after its prefix, and the second
+# picture of the MPEG-2 join cut before its first slice.
+mpeg1_joined_packets="$scratch/joined-packets"
+split_packets "$media/mpeg1-joined.m1v" "$mpeg1_joined_packets"
+cat "$mpeg1_joined_packets/005" <(head -c 3 "$mpeg1_joined_packets/006") \
+  >"$scratch/ending-in-a-prefix"
+tail -c +4 "$mpeg1_joined_packets/006" >"$scratch/after-the-prefix"
+matroska unproven-start-code-cut-between-two-packets.mkv V_MPEG1 64 32 "" \
+  "$mpeg1_joined_packets"/00[0-4] "$scratch/ending-in-a-prefix" "$scratch/after-the-prefix" \
+  "$mpeg1_joined_packets"/00[7-8]
+mpeg2_joined_packets="$scratch/mpeg2-joined-packets"
+split_packets "$media/mpeg2-joined.m2v" "$mpeg2_joined_packets"
+slice_start=$(bytes_before "$media/mpeg2-joined.m2v" 1 00000101)
+head -c "$slice_start" "$mpeg2_joined_packets/001" >"$scratch/picture-header"
+tail -c "+$((slice_start + 1))" "$mpeg2_joined_packets/001" >"$scratch/picture-slices"
+matroska unproven-picture-cut-before-its-first-slice.mkv V_MPEG2 64 32 "" \
+  "$mpeg2_joined_packets/000" "$scratch/picture-header" "$scratch/picture-slices" \
+  "$mpeg2_joined_packets"/00[2-8]
+# The decoder configuration of a Matroska track is the first sequence FFmpeg reads: an MPEG-2
+# sequence header and sequence extension before the last part of the MPEG-1 join, whose own
+# header has the same values but no extension.
+head -c "$(bytes_before "$media/mpeg2-joined.m2v" 0 000001b8)" "$media/mpeg2-joined.m2v" \
+  >"$scratch/mpeg-2-configuration"
+matroska unproven-mpeg-2-configuration-for-an-mpeg-1-stream.mkv V_MPEG1 64 32 \
+  "$scratch/mpeg-2-configuration" "$mpeg1_joined_packets"/00[6-8]
+# FFmpeg decodes the first picture of a Matroska packet and may drop a second with no more than
+# a warning: here the last two pictures of the MPEG-1 join share one packet.
+cat "$mpeg1_joined_packets"/00[7-8] >"$scratch/two-pictures"
+matroska unproven-two-frames-in-one-packet.mkv V_MPEG1 64 32 "" \
+  "$mpeg1_joined_packets"/00[0-6] "$scratch/two-pictures"
+# FFmpeg decodes every picture after user data that holds the mark of the TMPGEnc encoder with a
+# workaround for that encoder's streams: here such user data follows the first sequence header
+# of mpeg1.m1v.
+log unproven-encoder-mark-in-user-data.m1v
+first_group=$(bytes_before "$mpeg1" 0 000001b8)
+{
+  head -c "$first_group" "$mpeg1"
+  printf '\0\0\1\262\0\0\0\0\0TMPGEXS\0'
+  head -c 20 /dev/zero
+  tail -c "+$((first_group + 1))" "$mpeg1"
+} >"$media/unproven-encoder-mark-in-user-data.m1v"
+
+# --- MPEG-1 and MPEG-2 video outside the set seizurecheck reads -----------------------------------
+# docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md has the set.
+# FFmpeg decodes each of the unproven- files here without an error, but for the field picture.
+three_rows_stream="$scratch/three-rows.m2v"
+# Copies a file without some of its bytes. Arguments: the source, the offset and the size of the
+# bytes to leave out, and the name of the copy.
+without() {
+  log "$4"
+  {
+    head -c "$2" "$1"
+    tail -c "+$(($2 + $3 + 1))" "$1"
+  } >"$media/$4"
+}
+# Copies a file with bytes of a file put in at an offset. Arguments: the source, the
+# offset, the file the bytes come from, their offset and size there, and the name of the copy.
+spliced() {
+  log "$6"
+  {
+    head -c "$2" "$1"
+    bytes_of "$3" "$4" "$5"
+    tail -c "+$(($2 + 1))" "$1"
+  } >"$media/$6"
+}
+# Copies a file with bits of one byte cleared and set. Arguments: the source, the offset of the
+# byte, the bits to keep and the bits to set as numbers, and the name of the copy.
+rewritten() {
+  log "$5"
+  cp "$1" "$media/$5"
+  local byte
+  byte=$(od -An -tu1 -j"$2" -N1 "$1")
+  # shellcheck disable=SC2059 # the format string is the octal escape of the new byte
+  printf "\\$(printf '%o' $(((byte & $3) | $4)))" |
+    dd of="$media/$5" bs=1 seek="$2" conv=notrunc status=none
+}
+# Copies a file up to an offset, then bytes of a file and two zero bytes. Without the zero
+# bytes FFmpeg reads beyond the end of the last slice and reports that; two are fewer than the
+# four that must be shown to be stuffing. Arguments: the source, the offset, the file the bytes
+# after it come from, their offset and size there, and the name of the copy.
+ending_with() {
+  log "$6"
+  {
+    head -c "$2" "$1"
+    bytes_of "$3" "$4" "$5"
+    head -c 2 /dev/zero
+  } >"$media/$6"
+}
+# The last picture of a stream of three macroblock rows without the slice of its last row, as
+# a recording that stops between two slices is. FFmpeg's error concealment lets the last row of
+# an MPEG-2 picture with an odd number of rows go missing without an error, so seizurecheck leaves
+# the picture out itself. damaged-last-row-missing-before-a-sequence-end-code.m2v has the same
+# picture where the stream goes on.
+last_row=$(bytes_before "$three_rows_stream" 5 00000103)
+second_row=$(bytes_before "$three_rows_stream" 5 00000102)
+packet "$three_rows_stream" 5
+ending_with "$three_rows_stream" "$((offset + last_row))" /dev/null 0 0 \
+  cut-before-the-last-row.m2v
+# The same picture with the slice of its second row written twice in place of the third: FFmpeg
+# counts the macroblocks its slices decode, and the second copy makes up for the missing row.
+ending_with "$three_rows_stream" "$((offset + last_row))" "$three_rows_stream" \
+  "$((offset + second_row))" "$((last_row - second_row))" unproven-slice-written-twice.m2v
+# mpeg2.m2v cut in the first slice of its last picture, as a recording that stops in the middle
+# of a picture is, and mpeg1.m1v without the last slice of its last picture. An MPEG-1 slice may
+# go on into the next row, so seizurecheck leaves that one for FFmpeg to find.
+first_slice=$(bytes_before "$mpeg2" 8 00000101)
+last_slice=$(bytes_before "$mpeg2" 8 00000102)
+packet "$mpeg2" 8
+cut_in_the_last_picture=$((offset + (first_slice + last_slice) / 2))
+truncated "$mpeg2" "$cut_in_the_last_picture" cut-in-the-last-picture.m2v
+last_slice=$(bytes_before "$mpeg1" 8 00000102)
+packet "$mpeg1" 8
+ending_with "$mpeg1" "$((offset + last_slice))" /dev/null 0 0 damaged-last-slice-missing.m1v
+# mpeg2.m2v from its second picture on, a P picture, as a recording that starts in the middle
+# of a sequence is: its first sequence header comes two pictures later. The B picture after the
+# I picture there predicts from the P picture, which the decoder has left out by then.
+packet "$mpeg2" 1
+without "$mpeg2" 0 "$offset" cut-at-the-start.m2v
+# The second group of mpeg2-joined.m2v without its I picture: the group header is followed by a
+# P picture, which FFmpeg predicts from the last picture of the group before.
+joined_stream="$media/mpeg2-joined.m2v"
+before_picture=$(bytes_before "$joined_stream" 3 00000100)
+packet "$joined_stream" 3
+without "$joined_stream" "$((offset + before_picture))" "$((size - before_picture))" \
+  unproven-group-that-starts-with-a-p-picture.m2v
+# The sequence extension of mpeg2.m2v a second time after the second group header, where FFmpeg
+# applies it and the syntax has none: 4 bytes of start code and 6 of fields.
+extension=$(bytes_before "$mpeg2" 3 000001b5)
+before_picture=$(bytes_before "$mpeg2" 3 00000100)
+packet "$mpeg2" 3
+spliced "$mpeg2" "$((offset + before_picture))" "$mpeg2" "$((offset + extension))" 10 \
+  unproven-sequence-extension-after-a-group-header.m2v
+# The picture coding extension of the second picture of mpeg2.m2v, 4 bytes of start code and 5
+# of fields, after the header of the second picture of mpeg1.m1v: MPEG-1 reserves the extension
+# start code, and FFmpeg applies the extension.
+coding=$(bytes_before "$mpeg2" 1 000001b5)
+packet "$mpeg2" 1
+coding=$((offset + coding))
+first_slice=$(bytes_before "$mpeg1" 1 00000101)
+packet "$mpeg1" 1
+spliced "$mpeg1" "$((offset + first_slice))" "$mpeg2" "$coding" 9 \
+  unproven-extension-start-code-in-mpeg-1.m1v
+# The second picture of mpeg2.m2v marked as a top field: picture_structure is the last 2 bits of
+# the third byte after the start code of the picture coding extension, 3 for a frame and 1 for a
+# top field. The sequence is progressive, where the standard has no field pictures.
+rewritten "$mpeg2" "$((coding + 6))" 252 1 unproven-field-picture.m2v
+# A reserved start code with one byte before the fifth picture of mpeg2.m2v. FFmpeg skips it.
+inserted "$mpeg2" 4 '\000\000\001\260\125' unproven-reserved-start-code.m2v
+# Zero bytes before the first start code of a stream are stuffing: the pictures of mpeg2.m2v.
+log mpeg2-zero-bytes-before-the-first-start-code.m2v
+{
+  head -c 3 /dev/zero
+  cat "$mpeg2"
+} >"$media/mpeg2-zero-bytes-before-the-first-start-code.m2v"
+# Two zero bytes before the first group header of mpeg2.m2v, which is stuffing too. FFmpeg's
+# demuxer hands on the sequence header, the sequence extension and these zeros as the decoder
+# configuration. The extension ends in two zero bytes of its own, so the configuration ends in
+# four, and the decoder logs them as a start code with the number 0. The pictures of mpeg2.m2v.
+log mpeg2-zero-bytes-before-the-first-group-header.m2v
+group_header=$(bytes_before "$mpeg2" 0 000001b8)
+{
+  head -c "$group_header" "$mpeg2"
+  head -c 2 /dev/zero
+  tail -c "+$((group_header + 1))" "$mpeg2"
+} >"$media/mpeg2-zero-bytes-before-the-first-group-header.m2v"
+# Copies a stream or a file with closed_gop set in the group header of its first packet.
+# Arguments: the stream or file, the name of the copy.
+marked_closed() {
+  local group_header
+  group_header=$(bytes_before "$1" 0 000001b8)
+  packet "$1" 0
+  rewritten "$1" "$((offset + group_header + 7))" 255 64 "$2"
+}
+# mpeg2.m2v from its second group on, which is open and stores the pictures I1 B0 P3 B2: FFmpeg
+# leaves out the B picture before the second reference picture of a stream. The second copy sets
+# closed_gop in the group header, the second bit of the fourth byte after its start code, and
+# FFmpeg decodes that B picture with a grey frame in place of the picture it predicts from. The
+# encoder coded it in an open group, and 5 of its 8 macroblocks predict from that picture, so
+# the mark is false.
+packet "$mpeg2" 3
+without "$mpeg2" 0 "$offset" mpeg2-starting-with-an-open-group.m2v
+marked_closed "$media/mpeg2-starting-with-an-open-group.m2v" \
+  damaged-b-picture-first-in-a-group-marked-closed.m2v
+# 12 pictures of the source filters, at most 2 B pictures in a row. Arguments: the source
+# filters, the codec, the group length, the path to write, and more options.
+encode_with_b_pictures() {
+  local source=$1 codec=$2 group=$3 path=$4
+  shift 4
+  ff -f lavfi -i "$source" \
+    -frames:v 12 -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact "$@" \
+    -c:v "$codec" -q:v 4 -g "$group" -bf 2 -sc_threshold 1000000000 -slices 2 "$path"
+}
+# The same layout from an encoder, with a true mark and with a false one. Groups of 6 pictures, I B
+# B P B B in decoding order I P B B ..., store I6 B4 B5 at the start of the second group. Each
+# stream is cut at that group, which the copy marks closed, as above. Where the scene changes
+# between the pictures 3 and 4, B4 and B5 are the picture 6 and the encoder predicts every
+# macroblock from it alone: the mark is true. Where the scene changes between the pictures 5 and 6,
+# B4 and B5 are the picture 3 and every macroblock predicts from it: the mark is false. In both, the
+# middle two macroblocks of the second row of B4 and B5 are skipped and take the prediction of the
+# macroblock before. The interlaced copies are frame pictures of two fields from different times, so
+# B4 and B5 have macroblocks with field prediction, from I6 alone with the true mark and from the
+# picture 3 with the false one. In the last MPEG-2 copy the scene changes at the pictures 4, 5 and
+# 6, so B4 is the picture 6 and predicts from I6, and B5 is the picture 3 and predicts from it: the
+# mark is false, and B5 alone breaks it. Arguments: the codec, the source filters, the name of the
+# copy, and more encoder options.
+closed_group() {
+  local codec=$1 source=$2 stream="$scratch/whole-$3" cut="$scratch/$3" name=$3
+  shift 3
+  encode_with_b_pictures "$source" "$codec" 6 "$stream" "$@" -f "$codec"
+  packet "$stream" 4
+  tail -c "+$((offset + 1))" "$stream" >"$cut"
+  marked_closed "$cut" "$name"
+}
+held_from='testsrc2=size=64x32:rate=25,loop=loop=-1:size=1:start='
+fields='testsrc2=size=64x16:rate=50,tinterlace=mode=merge'
+# The last -flags:v counts, so it repeats +bitexact.
+interlaced=(-flags:v +bitexact+ilme+ildct -top 1)
+closed_group mpeg1video "${held_from}4,negate=enable='lt(n,4)'" \
+  mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v
+closed_group mpeg2video "${held_from}4,negate=enable='lt(n,4)'" \
+  mpeg2-b-pictures-predicting-backward-in-a-closed-group.m2v
+closed_group mpeg1video "${held_from}0,negate=enable='gte(n,6)'" \
+  damaged-b-pictures-predicting-forward-in-a-closed-group.m1v
+closed_group mpeg2video "${held_from}0,negate=enable='gte(n,6)'" \
+  damaged-b-pictures-predicting-forward-in-a-closed-group.m2v
+closed_group mpeg2video "${held_from}0,negate=enable='eq(n,4)+gte(n,6)'" \
+  damaged-b-picture-predicting-forward-after-one-predicting-backward-in-a-closed-group.m2v
+closed_group mpeg2video "$fields,negate=enable='lt(n,4)'" \
+  mpeg2-field-predicted-b-pictures-predicting-backward-in-a-closed-group.m2v "${interlaced[@]}"
+closed_group mpeg2video "$fields,negate=enable='gte(n,6)'" \
+  damaged-field-predicted-b-pictures-predicting-forward-in-a-closed-group.m2v "${interlaced[@]}"
+# mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v with the two slices of B4 written by
+# hand, each a row of 4 intra macroblocks, so that B4 has no motion vectors at all. In bits: the
+# quantiser scale 01000 and extra_bit_slice 0; then for each macroblock the address increment 1, the
+# macroblock type 00011 (intra in a B picture, Table B.2c of ISO/IEC 11172-2:1993), and for each of
+# the 4 luma blocks the DC size 100 (0) and the end of block 10, for each of the 2 chroma blocks the
+# DC size 00 (0) and the end of block 10; zeros to the byte. FFmpeg's encoder codes no intra
+# macroblock in a B picture.
+log unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v
+intra_source="$media/mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v"
+first_slice=$(bytes_before "$intra_source" 1 00000101)
+packet "$intra_source" 1
+{
+  head -c "$((offset + first_slice))" "$intra_source"
+  printf '\000\000\001\001\102\071\112\122\042\216\122\224\210\243\224\245\042\050\345\051\110\210'
+  printf '\000\000\001\002\102\071\112\122\042\216\122\224\210\243\224\245\042\050\345\051\110\210'
+  tail -c "+$((offset + size + 1))" "$intra_source"
+} >"$media/unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v"
+
+# MPEG-2 in MP4 files whose edit list starts after the first picture in the order they are shown, as
+# a copy cut with -ss writes it. FFmpeg starts at the key frame at or before the edit and does not
+# return the pictures before the edit.
+# The first stores I0 P3 B1 B2 and starts at B1, which predicts from I0: the file holds every
+# picture. The other two store the second group of the streams above, I6 B4 B5, in a group
+# marked closed, and start at I6: FFmpeg decodes B4 and B5 and does not return them, with a true
+# and with a false mark. Arguments: the source filters, the group length, the start in seconds,
+# and the name.
+edited_mp4() {
+  local stream="$scratch/whole-$4"
+  encode_with_b_pictures "$1" mpeg2video "$2" "$stream"
+  ff -ss "$3" -i "$stream" -c copy -map_metadata -1 -fflags +bitexact "$scratch/$4"
+}
+edited_mp4 "${held_from}0,negate=enable='between(n,2,3)'" 12 0.04 \
+  mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4
+cp "$scratch/mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4" "$media/"
+edited_mp4 "${held_from}4,negate=enable='lt(n,4)'" 6 0.24 \
+  mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4
+marked_closed "$scratch/mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4" \
+  mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4
+edited_mp4 "${held_from}0,negate=enable='gte(n,6)'" 6 0.24 \
+  damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4
+marked_closed "$scratch/damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4" \
+  damaged-edit-list-hiding-b-pictures-predicting-forward-in-a-closed-group.mp4
+# mpeg2.m2v in an AVI file under the code VCR2, for which FFmpeg swaps the two chroma planes of
+# every picture.
+log unproven-codec-tag-vcr2.avi
+ff -i "$mpeg2" -c copy -tag:v VCR2 -map_metadata -1 -fflags +bitexact \
+  "$media/unproven-codec-tag-vcr2.avi"
+# Two pictures of two macroblocks. The slice of the first, an I picture, is written by hand. The
+# first block of its first macroblock holds a coefficient escape with the run 0 and the level 0,
+# which M2 7.2.2.3 forbids, and then a second escape. The zero bits of the first and the 1 that
+# starts the second are the bytes 00 00 01, and the byte 01 after them makes a slice start code.
+# Read as a slice header, the bits that follow give the quantiser scale 2 and the second
+# macroblock of the row. Unpatched FFmpeg reads all of it as coefficients of the first slice
+# and decodes both macroblocks. Strict coefficient checks instead reject the zero escape.
+# In bits: the quantiser scale code 00010 and extra_bit_slice 0; the address increment 1, the
+# macroblock type 1 (intra), the DC size 110 and difference 1000, the DC size 110 of the block
+# after; the escape 000001 with run 000000 and level 000000000000; the escape 000001 with run
+# 000000 and level 010001000110; the end of block 10; the other five blocks and the second
+# macroblock.
+# The second picture follows as the encoder wrote it, so that the file shows which packet a
+# refusal names.
+encode "$scratch/two-macroblocks.m2v" yuv420p 64x32 2 -c:v mpeg2video -q:v 2 -vf crop=32:16:0:0 \
+  -f mpeg2video
+log unproven-start-code-in-the-data-of-a-slice.m2v
+packet "$scratch/two-macroblocks.m2v" 1
+{
+  head -c "$(bytes_before "$scratch/two-macroblocks.m2v" 0 00000101)" "$scratch/two-macroblocks.m2v"
+  printf '\000\000\001\001\023\321\201\000\000\001\001\021\251\112\104\134\245\051\021\000'
+  tail -c "+$((offset + 1))" "$scratch/two-macroblocks.m2v"
+} >"$media/unproven-start-code-in-the-data-of-a-slice.m2v"
+
+# --- An animated image without a stated delay -------------------------------------------------
+# A GIF whose frames last half a second, without the graphic control extension of 8 bytes before
+# its second image. FFmpeg gives that image the half second of the first, where browsers show it
+# for 100 ms. Why:
+# docs/adr/0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md.
+RATE=2 encode "$scratch/gif-delays-of-500-ms.gif" pal8 16x8 3 -c:v gif -loop 0
+controls=$(offsets_of "$scratch/gif-delays-of-500-ms.gif" "21 f9 04")
+mapfile -t controls <<<"$controls"
+without "$scratch/gif-delays-of-500-ms.gif" "${controls[1]}" 8 \
+  gif-without-a-graphic-control-extension-before-the-second-image.gif
+
+# --- MPEG recordings cut out of a longer stream ------------------------------------------------
+# docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md has
+# the rule. A capture of a broadcast starts and stops where the recorder did, not where a
+# sequence or a picture does. cut-at-the-start.m2v, cut-in-the-last-picture.m2v,
+# cut-before-the-last-row.m2v and cut-in-the-last-picture-at-a-constant-bit-rate.m2v are made
+# above, next to the files they are cut from.
+# mpeg2.m2v from the middle of its second picture to the first slice of its last, where
+# cut-in-the-last-picture.m2v stops.
+log cut-at-both-ends.m2v
+packet "$mpeg2" 1
+cut_in_the_second_picture=$((offset + size / 2))
+bytes_of "$mpeg2" "$cut_in_the_second_picture" \
+  "$((cut_in_the_last_picture - cut_in_the_second_picture))" >"$media/cut-at-both-ends.m2v"
+# A transport stream without transport packets at its two ends. Its pictures have 36 macroblock
+# rows, so each takes more than one transport packet. The copy starts with the transport packet
+# after the one that starts the second picture, and lacks the last two transport packets, which
+# hold the last two rows of the last picture.
+encode "$scratch/recording.ts" yuv420p 16x576 9 -c:v mpeg2video -q:v 2 -g 4 -bf 1 \
+  -sc_threshold 1000000000 -f mpegts
+log cut-at-both-ends.ts
+recording_hex=$(od -An -v -tx1 "$scratch/recording.ts" | tr -d ' \n')
+# The second packet of the video's elementary stream starts with the second 00 00 01 E0.
+after_first=${recording_hex#*000001e0}
+before_second=${after_first%%000001e0*}
+second_picture=$(((${#recording_hex} - ${#after_first} + ${#before_second}) / 2))
+# A transport packet has 188 bytes, ISO/IEC 13818-1 2.4.3.2.
+transport_packet=188
+recording_start=$(((second_picture / transport_packet + 1) * transport_packet))
+recording_size=$((${#recording_hex} / 2))
+recording_end=$((recording_size - 2 * transport_packet))
+# Both transport packets left out must be of the video and start no picture: each starts with
+# the sync byte 0x47 and the stream's number 0x100, with no start of a packet of the elementary
+# stream. The slice of the last row, 00 00 01 24, must start in them: a cut inside that slice is
+# one that seizurecheck cannot see.
+continues_the_video=470100
+left_out=${recording_hex:$((recording_end * 2))}
+if [ "${left_out:0:6}" != "$continues_the_video" ] ||
+  [ "${left_out:$((transport_packet * 2)):6}" != "$continues_the_video" ] ||
+  [ "${left_out#*00000124}" = "$left_out" ]; then
+  log "the last two transport packets of recording.ts are not the ones expected"
+  exit 1
+fi
+bytes_of "$scratch/recording.ts" "$recording_start" "$((recording_end - recording_start))" \
+  >"$media/cut-at-both-ends.ts"
+# A recording that never has an I picture after a sequence header: the second picture of
+# mpeg2.m2v, a P picture, then the sequence header and the sequence extension of its first
+# packet, and the P picture again.
+log unproven-cut-recording-without-an-i-picture.m2v
+packet "$mpeg2" 1
+{
+  bytes_of "$mpeg2" "$offset" "$size"
+  head -c "$(bytes_before "$mpeg2" 0 000001b8)" "$mpeg2"
+  bytes_of "$mpeg2" "$offset" "$size"
+} >"$media/unproven-cut-recording-without-an-i-picture.m2v"
+# The same two packets before the whole of mpeg2.m2v: the first sequence header comes before a
+# P picture, and the second before an I picture. FFmpeg takes the decoder configuration, the
+# frame rate and the colours from the first sequence header it finds while it opens the file,
+# so the stream is read from that header or not at all.
+log unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v
+cat "$media/unproven-cut-recording-without-an-i-picture.m2v" "$mpeg2" \
+  >"$media/unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v"
+# A sequence display extension and the same P picture before the whole of mpeg2.m2v, which
+# states no colours. FFmpeg takes the colours of the stream from that extension while it opens
+# the file, with no sequence header before it, and its decoder keeps them for a sequence that
+# states none. The bytes are the extension start code, the identifier 2 with video_format 5 and
+# colour_description set, the BT.2020 primaries, the PQ transfer function and the BT.2020
+# matrix, and a display size of 64 by 32, M2 6.2.2.4.
+log unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v
+packet "$mpeg2" 1
+{
+  printf '\000\000\001\265\053\011\020\011\001\002\001\000'
+  bytes_of "$mpeg2" "$offset" "$size"
+  cat "$mpeg2"
+} >"$media/unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v"
+# mpeg2-constant-bit-rate.m2v with zeros in place of its seventh picture, a B picture, and cut
+# in the first slice of the picture after it, the I picture of the next group. The P picture
+# stored before the zeros is shown after that B picture, so the picture that is missing is one
+# among the pictures that are left, not one at the end.
+log unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v
+first_slice=$(bytes_before "$constant_rate" 7 00000101)
+last_slice=$(bytes_before "$constant_rate" 7 00000102)
+packet "$constant_rate" 7
+cut_in_the_i_picture=$((offset + (first_slice + last_slice) / 2))
+packet "$constant_rate" 6
+{
+  head -c "$offset" "$constant_rate"
+  head -c "$size" /dev/zero
+  bytes_of "$constant_rate" "$((offset + size))" "$((cut_in_the_i_picture - offset - size))"
+} >"$media/unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v"
+# A recording that starts at a group header. The sequence header before it, which loads a flat
+# intra matrix, is gone, and the next sequence header has the default matrices. FFmpeg takes
+# the decoder configuration of a stream whose container stores none from that next header, and
+# would decode the first group with the wrong matrices. As an elementary stream and in a
+# Matroska track without a configuration.
+cat "$scratch/flat-matrix.m2v" "$scratch/joined-last.m2v" >"$scratch/matrices.m2v"
+split_packets "$scratch/matrices.m2v" "$scratch/matrices-packets"
+matrices_headers=$(bytes_before "$scratch/matrices.m2v" 0 000001b8)
+head -c "$matrices_headers" "$scratch/matrices-packets/000" >"$scratch/matrices-headers"
+tail -c "+$((matrices_headers + 1))" "$scratch/matrices-packets/000" \
+  >"$scratch/from-the-group-header"
+log cut-before-a-group-header.m2v
+cat "$scratch/from-the-group-header" "$scratch"/matrices-packets/00[1-5] \
+  >"$media/cut-before-a-group-header.m2v"
+matroska cut-before-a-group-header.mkv V_MPEG2 64 32 "" \
+  "$scratch/from-the-group-header" "$scratch"/matrices-packets/00[1-5]
+# The same packets in a track that stores the sequence header: the file holds every table.
+matroska mpeg2-first-sequence-header-only-in-the-container.mkv V_MPEG2 64 32 \
+  "$scratch/matrices-headers" "$scratch/from-the-group-header" \
+  "$scratch"/matrices-packets/00[1-5]
+# The first group of that track, whose stored sequence header states no colours, before a
+# sequence that states BT.709 in a sequence display extension. FFmpeg tags the first two frames
+# as untagged and the others as BT.709, the last frame of the first group among them.
+encode "$scratch/bt709.m2v" yuv420p 64x32 3 -vf "$bt709" "${joined_mpeg2[@]}" \
+  -timecode 00:00:00:06
+split_packets "$scratch/bt709.m2v" "$scratch/bt709-packets"
+matroska unproven-colours-only-in-a-later-sequence-header.mkv V_MPEG2 64 32 \
+  "$scratch/matrices-headers" "$scratch/from-the-group-header" \
+  "$scratch"/matrices-packets/00[1-2] "$scratch"/bt709-packets/00[0-2]
+
+# --- Damage that leaves no sign ---------------------------------------------------------------
+# A bare stream has no index and states no length. Cut right before its last packet, it is a
+# shorter stream that is well formed, and the decoder cannot notice the cut.
+bare="$media/h264-no-timestamps.h264"
+packet "$bare" 8
+truncated "$bare" "$offset" unnoticed-cut-at-a-frame-boundary.h264
+
+# Streams with B pictures, which are coded ahead of pictures shown before them. Cut after such a
+# picture and before the pictures it skips, a stream leaves a hole in the order its pictures are
+# shown in, and the report names it. Each cut keeps the packets before the one named. FFmpeg's
+# testsrc2 moves enough for the encoders to code B pictures. Arguments: the path to write, the
+# number of frames, and the options of the encoder.
+moving() {
+  local file=$1 frames=$2
+  shift 2
+  log "${file##*/}"
+  ff -f lavfi -i testsrc2=size=64x32:rate=25 -frames:v "$frames" -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact "$@" "$file"
+}
+moving "$media/h264-b-pictures.h264" 24 -c:v libx264 -preset medium -bf 3 -f h264
+moving "$media/hevc-b-pictures.hevc" 24 "${elementary_x265[@]}" -x265-params log-level=error:info=0
+moving "$media/mpeg2-b-pictures.m2v" 24 -c:v mpeg2video -g 12 -bf 2 -f mpeg2video
+# Open groups of 30 frames whose picture order count wraps every 32 frames, past two wraps.
+moving "$media/h264-open-groups.h264" 72 -c:v libx264 -preset medium -bf 3 \
+  -x264-params keyint=30:open-gop=1 -f h264
+# Each cut leaves a hole of two pictures.
+for cut in h264-b-pictures.h264:17:.h264 hevc-b-pictures.hevc:20:.hevc \
+  mpeg2-b-pictures.m2v:20:.m2v h264-open-groups.h264:70:-past-a-wrap.h264; do
+  IFS=: read -r stream before ending <<<"$cut"
+  packet "$media/$stream" "$before"
+  truncated "$media/$stream" "$offset" "cut-after-a-picture-shown-later$ending"
+done
+# The second group of a stream with groups of 28, 30 and 2 pictures alone, packets 28 to 57: an
+# open group whose two B pictures shown first FFmpeg leaves out, as they rest on a picture before
+# the stream. The group holds more pictures than a hole near the end can be from, so the places
+# it lacks at its start must not count.
+moving "$scratch/three-groups.m2v" 60 -c:v mpeg2video -g 30 -bf 2 -f mpeg2video
+log starts-with-an-open-group.m2v
+packet "$scratch/three-groups.m2v" 28
+group_start=$offset
+packet "$scratch/three-groups.m2v" 58
+bytes_of "$scratch/three-groups.m2v" "$group_start" "$((offset - group_start))" \
+  >"$media/starts-with-an-open-group.m2v"
+
+# --- Streams the decoder does not analyse -----------------------------------------------------
+# docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md
+# has the rule these files test. MPEG-2 video and MPEG audio in a transport stream and in a
+# program stream, as a broadcast recording holds them. The tone is FFmpeg's own sine source.
+# Arguments: the output, then the options after the inputs.
+with_audio() {
+  local output=$1 input
+  shift
+  log "${output##*/}"
+  mapfile -t input < <(raw yuv420p 64x32)
+  ff "${input[@]}" -f lavfi -i sine=frequency=440:sample_rate=48000:duration=0.36 \
+    -map 0:v -map 1:a -frames:v 9 -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -flags:a +bitexact -c:v mpeg2video -q:v 2 -c:a mp2 -b:a 64k "$@" "$output"
+}
+with_audio "$scratch/audio.ts" -f mpegts
+with_audio "$scratch/audio.mpg" -f vob
+# The bytes of a file as hex digits, two per byte.
+hex_of() {
+  od -An -v -tx1 "$1" | tr -d ' \n'
+}
+# Writes 0x55 bytes into a file. Arguments: the file, the first byte and the byte after the last.
+fill() {
+  head -c "$(($3 - $2))" /dev/zero | tr '\0' '\125' |
+    dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+# Copies a file and overwrites the data of the first packet of an elementary stream after its
+# header. In a transport stream the overwrite ends with the 188-byte transport packet. In a
+# program stream it ends with the packet of the elementary stream. Arguments: the source, the
+# stream's start code as hex digits, prefix included, and the name of the copy.
+overwritten() {
+  local hex before at header end
+  log "$3"
+  cp "$1" "$media/$3"
+  hex=$(hex_of "$1")
+  before=${hex%%"$2"*}
+  if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+    log "$(basename "$1") holds no start code $2"
+    exit 1
+  fi
+  at=$((${#before} / 2))
+  # The header of a packet of an elementary stream: the start code, the packet length in 2
+  # bytes, 2 bytes of flags and the length of the rest of the header in 1 byte.
+  header=$((at + 9 + 16#${hex:$(((at + 8) * 2)):2}))
+  if [ "${1##*.}" = ts ]; then
+    end=$((at / 188 * 188 + 188))
+  else
+    end=$((at + 6 + 16#${hex:$(((at + 4) * 2)):4}))
+  fi
+  fill "$media/$3" "$header" "$end"
+}
+audio=000001c0
+video=000001e0
+# The audio starts in the middle of a frame, as in a recording cut out of a longer stream.
+overwritten "$scratch/audio.ts" "$audio" audio-starts-inside-a-frame.ts
+overwritten "$scratch/audio.mpg" "$audio" audio-starts-inside-a-frame.mpg
+# The same, and the data of the transport packet after the first one of the video overwritten
+# too: damage to both streams. That packet carries the rest of the first picture. It has the
+# video stream's number 0x100, no start of a packet of the elementary stream, and an adaptation
+# field of stuffing before the data.
+overwritten "$scratch/audio.ts" "$audio" damaged-audio-and-video.ts
+video_hex=$(hex_of "$scratch/audio.ts")
+video_start=${video_hex%%"$video"*}
+next_packet=$(((${#video_start} / 2 / 188 + 1) * 188))
+if [ "${video_hex:$((next_packet * 2)):7}" != 4701003 ]; then
+  log "the transport packet after the first video packet of audio.ts is not the one expected"
+  exit 1
+fi
+data=$((next_packet + 5 + 16#${video_hex:$(((next_packet + 4) * 2)):2}))
+fill "$media/damaged-audio-and-video.ts" "$data" "$((next_packet + 188))"
+
+# --- Sequence parameter sets that describe the colours in different ways ----------------------
+# docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md
+# has the rule these files test. Each joins two streams of three frames byte for byte. FFmpeg
+# keeps the colour tags of a set that describes the colours for frames whose own set describes
+# none, also for frames before it.
+encode "$scratch/no-description.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
+encode "$scratch/description.h264" yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+encode "$scratch/full-range.h264" yuv420p 16x8 3 -vf setparams=range=pc "${x264[@]}" -f h264
+x265=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc)
+encode "$scratch/no-description.hevc" yuv420p 64x32 3 "${x265[@]}"
+encode "$scratch/description.hevc" yuv420p 64x32 3 -vf "$bt709" "${x265[@]}"
+for parts in \
+  "no-description description h264 unproven-colour-description-after-none" \
+  "description no-description h264 unproven-no-colour-description-after-one" \
+  "no-description full-range h264 unproven-full-range-after-no-colour-description" \
+  "description description h264 colour-description-twice" \
+  "no-description description hevc unproven-colour-description-after-none" \
+  "description no-description hevc unproven-no-colour-description-after-one" \
+  "description description hevc colour-description-twice"; do
+  read -r first_part last_part codec name <<<"$parts"
+  log "$name.$codec"
+  cat "$scratch/$first_part.$codec" "$scratch/$last_part.$codec" >"$media/$name.$codec"
+done
+
+# --- Headers of other codecs that describe the colours in different ways ---------------------
+# docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md
+# has the rule these files test. FFmpeg's decoders for AV1, MPEG-4 Part 2 and PNG keep the
+# colours of a header that states them for frames whose own header states none.
+# Joins two streams in a container with FFmpeg's concat demuxer. Arguments: the first part, the
+# last part and the name of the join.
+joined() {
+  log "${3##*/}"
+  printf 'ffconcat version 1.0\nfile %s\nfile %s\n' "$1" "$2" >"$scratch/parts.ffconcat"
+  ff -safe 0 -f concat -i "$scratch/parts.ffconcat" -c copy -map_metadata -1 -fflags +bitexact \
+    "$3"
+}
+# AV1 joins its streams byte for byte, as H.264 and HEVC do.
+encode "$scratch/no-description.obu" yuv420p 64x32 3 "${av1[@]}" "${av1_at_25[@]}" -f obu
+encode "$scratch/description.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" "${av1_at_25[@]}" \
+  -f obu
+for parts in \
+  "no-description description unproven-colour-description-after-none" \
+  "description no-description unproven-no-colour-description-after-one" \
+  "description description colour-description-twice"; do
+  read -r first_part last_part name <<<"$parts"
+  log "$name.obu"
+  cat "$scratch/$first_part.obu" "$scratch/$last_part.obu" >"$media/$name.obu"
+done
+# FFmpeg's MPEG-4 encoder writes a visual object header without a video signal type before
+# every frame. The copy with one has each rewritten: video format 5, the narrow range, and
+# primaries, transfer function and matrix 1, then the stuffing to the next byte (ISO/IEC
+# 14496-2, 6.2.2).
+encode "$scratch/no-description.m4v" yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v
+hex=$(hex_of "$scratch/no-description.m4v")
+without=${hex//000001b58913/}
+if [ "${hex:0:22}" != "000001b001000001b58913" ] || [ "${without//000001b5/}" != "$without" ]; then
+  echo "the MPEG-4 encoder wrote another visual object header than the one rewritten" >&2
+  exit 1
+fi
+hex=${hex//000001b58913/000001b5891d4040405f}
+# shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
+printf "$(printf '%s' "$hex" | sed 's/../\\x&/g')" >"$scratch/description.m4v"
+joined description.m4v no-description.m4v "$media/unproven-no-colour-description-after-one.avi"
+joined no-description.m4v description.m4v "$media/unproven-colour-description-after-none.avi"
+joined description.m4v description.m4v "$media/colour-description-twice.avi"
+# Frames before the first visual object header take the tags a later one states.
+hex=$(hex_of "$scratch/no-description.m4v")
+# shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
+printf "$(printf '%s' "${hex//000001b58913/}" | sed 's/../\\x&/g')" >"$scratch/no-header.m4v"
+joined no-header.m4v description.m4v "$media/unproven-colour-description-after-no-header.avi"
+# PNG: FFmpeg's encoder writes a gAMA chunk, with a cICP chunk, for the gamma 2.2 of BT.470 M.
+encode "$scratch/no-chunks.mkv" rgb24 64x32 3 -c:v png
+encode "$scratch/chunks.mkv" rgb24 64x32 3 -vf setparams=color_trc=bt470m -c:v png
+joined no-chunks.mkv chunks.mkv "$media/unproven-colour-chunks-after-none.mkv"
+joined chunks.mkv no-chunks.mkv "$media/unproven-no-colour-chunks-after-some.mkv"
+joined chunks.mkv chunks.mkv "$media/colour-chunks-twice.mkv"
+# Motion JPEG: FFmpeg's encoder writes the comment CS=ITU601 in each narrow-range picture, and
+# its decoder keeps the narrow range for every picture after one with the comment.
+encode "$scratch/narrow.avi" yuv420p 64x32 3 -vf setparams=range=tv -color_range tv -c:v mjpeg \
+  -q:v 4 -strict -1
+encode "$scratch/full.avi" yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -q:v 4
+joined narrow.avi full.avi "$media/unproven-no-range-comment-after-one.avi"
+joined full.avi narrow.avi "$media/unproven-range-comment-after-none.avi"
+joined narrow.avi narrow.avi "$media/range-comment-twice.avi"
+# ProRes states the colours in each frame header, and FFmpeg's frames show a change of them,
+# for the check of each frame's tags against the first.
+encode "$scratch/bt709.mov" yuv422p10le 64x32 3 -vf "$bt709" -c:v prores_ks -profile:v proxy
+encode "$scratch/bt601.mov" yuv422p10le 64x32 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" \
+  -c:v prores_ks -profile:v proxy
+joined bt709.mov bt601.mov "$media/colour-changes.mov"
+
+# --- Alternative transfer characteristics messages --------------------------------------------
+# docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md
+# and docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md
+# have the rule these files test. An HLG broadcast states BT.2020 in its sets and HLG in this SEI
+# message. x265 writes the message before every picture that can start a sequence, x264 before
+# every key frame, an IDR picture. A key frame every third frame makes three sequences of nine
+# frames.
+hlg_sets="$(tags tv bt2020 bt2020-10 bt2020nc)"
+x265_options=lossless=1:log-level=error:info=0:keyint=3:min-keyint=3:scenecut=0
+x264_options=keyint=3:min-keyint=3:scenecut=0
+encode hevc-hlg-message-every-sequence.mp4 yuv420p10le 64x32 9 -vf "$hlg_sets" -c:v libx265 \
+  -preset medium -x265-params "$x265_options:atc-sei=18"
+encode h264-hlg-message-every-packet.mkv yuv420p10le 16x8 3 -vf "$hlg_sets" "${x264[@]}" \
+  -x264-params keyint=1:alternative-transfer=arib-std-b67
+encode h264-hlg-message-in-key-frames.mkv yuv420p10le 16x8 9 -vf "$hlg_sets" \
+  "${x264[@]}" -x264-params "$x264_options:alternative-transfer=arib-std-b67"
+# Two slices to a picture, so that a picture is held against the message once, not per slice.
+encode h264-hlg-message-in-key-frames-of-two-slices.mkv yuv420p10le 64x32 9 -vf "$hlg_sets" \
+  "${x264[@]}" -x264-params "$x264_options:slices=2:alternative-transfer=arib-std-b67"
+for parts in "hlg 18 arib-std-b67" "pq 16 smpte2084" "no-message"; do
+  read -r name value x264_value <<<"$parts"
+  encode "$scratch/$name.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx265 -preset medium \
+    -x265-params "$x265_options${value:+:atc-sei=$value}" -f hevc
+  encode "$scratch/$name.h264" yuv420p10le 16x8 3 -vf "$hlg_sets" "${x264[@]}" \
+    -x264-params "$x264_options${x264_value:+:alternative-transfer=$x264_value}" -f h264
+done
+for parts in \
+  "hlg no-message unproven-no-transfer-message-after-one unproven-h264-no-transfer-message-after-one" \
+  "no-message hlg unproven-transfer-message-after-none unproven-h264-transfer-message-after-none" \
+  "hlg pq unproven-other-transfer-message unproven-h264-other-transfer-message" \
+  "hlg hlg transfer-message-twice h264-transfer-message-twice"; do
+  read -r first_part last_part hevc_name h264_name <<<"$parts"
+  log "$hevc_name.hevc"
+  cat "$scratch/$first_part.hevc" "$scratch/$last_part.hevc" >"$media/$hevc_name.hevc"
+  log "$h264_name.h264"
+  cat "$scratch/$first_part.h264" "$scratch/$last_part.h264" >"$media/$h264_name.h264"
+done
+# x264 writes no message that leaves the transfer function unspecified. A copy of the HLG stream
+# whose message (type 147, size 1, HLG, then the stop bit) says 2, unspecified, follows the HLG
+# stream: FFmpeg gives the frames of an H.264 stream after it the transfer function of the sets.
+hex=$(hex_of "$scratch/hlg.h264")
+before=${hex%%93011280*}
+if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+  log "hlg.h264 holds no HLG message"
+  exit 1
+fi
+cp "$scratch/hlg.h264" "$scratch/unspecified.h264"
+printf '\002' | dd of="$scratch/unspecified.h264" bs=1 seek=$((${#before} / 2 + 2)) conv=notrunc \
+  status=none
+log unproven-h264-unspecified-transfer-message-after-hlg.h264
+cat "$scratch/hlg.h264" "$scratch/unspecified.h264" \
+  >"$media/unproven-h264-unspecified-transfer-message-after-hlg.h264"
+# x265 writes the message with the value it is given, 2 too. The two streams have the same sets,
+# so FFmpeg gives the frames of the second the HLG of the first stream's message, not what their
+# own message says.
+encode "$scratch/unspecified.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx265 -preset medium \
+  -x265-params "$x265_options:atc-sei=2" -f hevc
+log unproven-unspecified-transfer-message-after-hlg.hevc
+cat "$scratch/hlg.hevc" "$scratch/unspecified.hevc" \
+  >"$media/unproven-unspecified-transfer-message-after-hlg.hevc"
+
+# --- Container crops ----------------------------------------------------------------------------
+# Matroska's PixelCrop elements and MP4's clean aperture ask a player to show part of the stored
+# picture. Grey MPEG-2 pictures, 25 a second, 64 by 32: in one the left and right 16 columns turn
+# black and white each frame, and the crop takes them off; in the other 14 columns in the middle
+# do, 22% of the stored picture and 44% of the 32 columns the same crop leaves.
+crop_source() {
+  # The file and the luma of a sample from X and N.
+  ff -f lavfi -i color=gray:size=64x32:rate=25 -frames:v 25 -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact -vf "format=yuv420p,geq=lum='$2':cb=128:cr=128" \
+    -c:v mpeg2video -q:v 2 -g 25 -bf 0 -f mpeg2video "$1"
+}
+crop_source "$scratch/flashing-border.m2v" \
+  'if(lt(X\,16)+gte(X\,48)\,if(mod(N\,2)\,235\,16)\,128)'
+crop_source "$scratch/flash-in-the-middle.m2v" \
+  'if(gte(X\,25)*lt(X\,39)\,if(mod(N\,2)\,235\,16)\,128)'
+split_packets "$scratch/flashing-border.m2v" "$scratch/flashing-border-packets"
+split_packets "$scratch/flash-in-the-middle.m2v" "$scratch/flash-in-the-middle-packets"
+matroska flashing-border.mkv V_MPEG2 64 32 "" "$scratch"/flashing-border-packets/*
+CROP="16 0 16 0" matroska container-crop-over-a-flashing-border.mkv V_MPEG2 64 32 "" \
+  "$scratch"/flashing-border-packets/*
+CROP="16 0 16 0" matroska container-crop-around-a-flash.mkv V_MPEG2 64 32 "" \
+  "$scratch"/flash-in-the-middle-packets/*
+# The ffmpeg program writes the crop of a Matroska file it copies as a clean aperture.
+log container-crop-around-a-flash.mp4
+ff -i "$media/container-crop-around-a-flash.mkv" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/container-crop-around-a-flash.mp4"
+
+# --- MPEG-1 video in elementary streams --------------------------------------------------------
+# An elementary stream stores no frame times. The times FFmpeg makes up for MPEG-1 video hold one
+# frame for two frame periods near the start; seizurecheck shows each frame one frame period after
+# the one before.
+# mpeg1.m1v has B pictures, and this copy of its pictures has none.
+mpeg1_untimed=(-c:v mpeg1video -q:v 2 -g 4 -sc_threshold 1000000000 -slices 2)
+encode mpeg1-without-b-pictures.m1v yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 -f mpeg1video
+# mpeg1.m1v from its second group on, which is open: FFmpeg leaves out the B picture shown before
+# that group's I picture.
+packet "$mpeg1" 3
+without "$mpeg1" 0 "$offset" mpeg1-starting-with-an-open-group.m1v
+# At 24,000/1,001 frames per second. FFmpeg's reader of elementary streams states 25 frames per
+# second for every stream, and the sequence header states the stream's own rate.
+RATE=24000/1001 encode mpeg1-at-24000-over-1001.m1v yuv420p 64x32 9 "${mpeg1_untimed[@]}" \
+  -bf 1 -f mpeg1video
+RATE=24000/1001 encode mpeg2-at-24000-over-1001.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 \
+  -g 4 -bf 1 -sc_threshold 1000000000 -f mpeg2video
+# The pictures of mpeg1.m1v in a program stream, which stores their times.
+encode mpeg1-program-stream.mpg yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 1 -f mpeg
+# MPEG-2 without B pictures, which FFmpeg times right.
+encode mpeg2-without-b-pictures.m2v yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -g 4 -bf 0 \
+  -sc_threshold 1000000000 -f mpeg2video
+# 180 black pictures at 30 frames per second, a group of 150 each, without the first packet: a
+# recording cut out of a longer stream. FFmpeg reads no sequence header when it opens the stream,
+# so it states 25 frames per second, and seizurecheck reads the rate when the first header comes.
+log "$scratch/long-groups.m1v"
+ff -f lavfi -i color=black:size=64x32:rate=30 -frames:v 180 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact -c:v mpeg1video -q:v 2 -g 150 -bf 2 \
+  -sc_threshold 1000000000 -f mpeg1video "$scratch/long-groups.m1v"
+packet "$scratch/long-groups.m1v" 1
+without "$scratch/long-groups.m1v" 0 "$offset" mpeg1-at-30-cut-before-a-long-group.m1v
+
+# --- Stream crops -------------------------------------------------------------------------------
+# An H.264 stream states its crop in the sequence parameter set. Lossless pictures, 64 by 32: the
+# left 2 columns turn black and white each frame, and all other luma samples are 16 plus 3 times
+# their column. The crop takes 2 columns off the left, 2 rows off the top, 4 columns off the right
+# and 4 rows off the bottom, which leaves 58 by 26 pixels from column 2 on.
+log stream-crop-over-a-flashing-left-edge.mkv
+ff -f lavfi -i color=gray:size=64x32:rate=25 -frames:v 4 -an -threads 1 -map_metadata -1 \
+  -fflags +bitexact -flags:v +bitexact \
+  -vf "format=yuv420p,geq=lum='if(lt(X\,2)\,if(mod(N\,2)\,235\,16)\,16+3*X)':cb=128:cr=128" \
+  "${x264[@]}" -bsf:v h264_metadata=crop_left=2:crop_top=2:crop_right=4:crop_bottom=4 \
+  "$media/stream-crop-over-a-flashing-left-edge.mkv"
+
+# --- MPEG-1 video in AVI -----------------------------------------------------------------------
+# An AVI file stores the order of the pictures and no presentation times. seizurecheck shows each
+# frame one period of the sequence header's rate after the one before, where the file's decoding
+# times step by that period.
+encode mpeg1-in-avi.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 2 -f avi
+encode mpeg1-in-avi-without-b-pictures.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 -f avi
+copy_to_avi() {
+  log "$2"
+  ff -i "$media/$1" -c copy -map_metadata -1 -fflags +bitexact -f avi "$media/$2"
+}
+copy_to_avi mpeg1-starting-with-an-open-group.m1v mpeg1-in-avi-starting-with-an-open-group.avi
+# The program stream's times are in 1/90,000 s, so the AVI file gets a time base of its own
+# rather than one frame.
+copy_to_avi mpeg1-program-stream.mpg mpeg1-in-avi-copied-from-a-program-stream.avi
+# A period of 1,001/24,000 s is 25.025 ticks of 1/600 s, and the AVI file steps by 25.
+copy_to_avi mpeg1-at-24000-over-1001.m1v mpeg1-in-avi-at-24000-over-1001-in-ticks-of-1-600.avi
+log mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi
+ff -i "$media/mpeg1-without-b-pictures.m1v" -c copy -bsf:v setts=ts=N:time_base=1/30 -r 30 \
+  -map_metadata -1 -fflags +bitexact -f avi \
+  "$media/mpeg1-in-avi-at-another-rate-than-its-sequence-header.avi"
+# Prints where an AVI tag of a fixture starts, in bytes: the first one in the file, or with
+# "last" the last one before the index. Arguments: the fixture, the tag in hex digits, "first"
+# or "last".
+avi_tag_at() {
+  local hex stored before
+  hex=$(hex_of "$media/$1")
+  if [ "$3" = last ]; then
+    stored=${hex%%69647831*}
+    if [ "$stored" = "$hex" ]; then
+      log "$1 holds no index"
+      exit 1
+    fi
+    before=${stored%"$2"*}
+  else
+    stored=$hex
+    before=${hex%%"$2"*}
+  fi
+  if [ "$before" = "$stored" ] || [ $((${#before} % 2)) -ne 0 ]; then
+    log "$1 holds no tag $2"
+    exit 1
+  fi
+  printf '%s' $((${#before} / 2))
+}
+# Prints a number as escapes of its bytes for printf's %b, the least significant byte first.
+# Arguments: the number and how many bytes it takes.
+little_endian() {
+  local escapes='' byte
+  for ((byte = 0; byte < $2; byte++)); do
+    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
+  done
+  printf '%s' "$escapes"
+}
+# Prints the number a fixture stores at an offset, the least significant byte first.
+# Arguments: the fixture, the offset and how many bytes the number takes.
+number_at() {
+  local bytes number=0 byte
+  read -ra bytes < <(od -An -v -tu1 -j "$2" -N "$3" "$media/$1")
+  if [ "${#bytes[@]}" -ne "$3" ]; then
+    log "$1 ends before byte $(($2 + $3))"
+    exit 1
+  fi
+  for ((byte = $3 - 1; byte >= 0; byte--)); do
+    number=$((number << 8 | bytes[byte]))
+  done
+  printf '%s' "$number"
+}
+# Copies a fixture. Arguments: the fixture and the name of the copy.
+avi_copied() {
+  log "$2"
+  cp "$media/$1" "$media/$2"
+}
+# Copies a fixture and writes bytes over the copy. Arguments: the fixture, the name of the copy,
+# the offset and the bytes, with escapes for printf's %b.
+avi_overwritten() {
+  avi_copied "$1" "$2"
+  written_over "$2" "$3" "$4"
+}
+index=$(avi_tag_at mpeg1-in-avi.avi 69647831 first)
+# The tag "idx1" is overwritten with "JUNK", so the file has no index.
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-without-an-index.avi "$index" JUNK
+# Entries of 16 bytes follow the tag "idx1" and the length of the chunk: a tag, flags, where the
+# chunk starts and its length. The fifth and the last are marked as entries of stream 99, which
+# the file does not have, so FFmpeg's index leaves those chunks out, while its reader reads them
+# from the stored chunks.
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-leaving-a-chunk-out-of-its-index.avi \
+  $((index + 8 + 4 * 16)) 99dc
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-leaving-its-last-chunk-out-of-its-index.avi \
+  $((index + 8 + 8 * 16)) 99dc
+# The last entry is given the start of the seventh chunk, so the index lists that chunk twice and
+# leaves the last one out. Given the start of the chunk of the entry just before it, FFmpeg would
+# take the file for one whose chunks are not stored in order, and read it by its index.
+log mpeg1-in-avi-indexing-a-chunk-twice.avi
+cp "$media/mpeg1-in-avi.avi" "$media/mpeg1-in-avi-indexing-a-chunk-twice.avi"
+dd if="$media/mpeg1-in-avi.avi" of="$media/mpeg1-in-avi-indexing-a-chunk-twice.avi" bs=1 \
+  skip=$((index + 8 + 6 * 16 + 8)) seek=$((index + 8 + 8 * 16 + 8)) count=4 conv=notrunc \
+  status=none
+# The tag of the last stored chunk, "00dc", is overwritten with "JUNK", so FFmpeg's reader skips
+# the chunk the index lists.
+last_chunk=$(avi_tag_at mpeg1-in-avi.avi 30306463 last)
+avi_overwritten mpeg1-in-avi.avi mpeg1-in-avi-indexing-a-chunk-it-does-not-store.avi \
+  "$last_chunk" JUNK
+# The seventh chunk is empty: the file leaves a frame out, and FFmpeg's reader skips it.
+encode mpeg1-in-avi-leaving-out-a-frame.avi yuv420p 64x32 9 "${mpeg1_untimed[@]}" -bf 0 \
+  -vf 'setpts=N+gte(N\,5)' -fps_mode passthrough -f avi
+
+# --- The two indexes of an AVI file -----------------------------------------------------------
+# An AVI file can have two indexes: idx1, whose offsets count from the tag "movi" or, in some
+# files, from the start of the file, and the OpenDML index, whose part "indx" in the header of a
+# stream points at parts "ix00" that list its chunks. Readers go by one or the other, and guess
+# where the offsets of idx1 count from. Every chunk of raw video has the same length, so an entry
+# that lists another chunk still lists a whole frame.
+encode raw-in-avi.avi yuv420p 64x32 9 -c:v rawvideo -f avi
+raw_avi=raw-in-avi.avi
+raw_avi_length=$(stat -c %s "$media/$raw_avi")
+movi=$(avi_tag_at "$raw_avi" 6d6f7669 first)
+movi_length=$(number_at "$raw_avi" $((movi - 4)) 4)
+# idx1 follows the list that starts with the tag "movi", and the file ends with it.
+idx1=$((movi + movi_length))
+idx1_tag=$(dd if="$media/$raw_avi" bs=1 skip="$idx1" count=4 status=none)
+idx1_length=$(number_at "$raw_avi" $((idx1 + 4)) 4)
+if [ "$idx1_tag" != idx1 ] || [ $((idx1 + 8 + idx1_length)) -ne "$raw_avi_length" ]; then
+  log "$raw_avi does not end with idx1 after its chunks"
+  exit 1
+fi
+# An entry of idx1 has 16 bytes: a tag, flags, where the chunk starts and its length.
+entries=$((idx1_length / 16))
+first_entry=$((idx1 + 8))
+fifth_entry=$((first_entry + 16 * 4))
+# The fifth entry of idx1 is marked as one of stream 99, which the file does not have, so a reader
+# that goes by the index leaves the fifth chunk out, while FFmpeg reads it from the stored chunks.
+avi_overwritten "$raw_avi" raw-in-avi-leaving-a-chunk-out-of-its-index.avi "$fifth_entry" 99dc
+# The fifth entry of idx1 gives its chunk the length of two chunks and a header, so a reader that
+# goes by the index reads the sixth chunk with it.
+fifth_length=$(number_at "$raw_avi" $((fifth_entry + 12)) 4)
+avi_overwritten "$raw_avi" raw-in-avi-whose-index-gives-a-chunk-another-length.avi \
+  $((fifth_entry + 12)) "$(little_endian $((2 * fifth_length + 8)) 4)"
+# The fifth entry of idx1 is given the start of the fourth chunk, so a reader that goes by the
+# index shows the fourth chunk twice, while FFmpeg leaves the entry out.
+fourth_chunk=$(number_at "$raw_avi" $((first_entry + 16 * 3 + 8)) 4)
+avi_overwritten "$raw_avi" raw-in-avi-whose-index-lists-a-chunk-twice-in-a-row.avi \
+  $((fifth_entry + 8)) "$(little_endian "$fourth_chunk" 4)"
+# The file gets an OpenDML index that lists the chunks idx1 lists: a part "ix00" appended to the
+# file, whose offsets count from the tag "movi" and point at the data after a chunk's tag and
+# length, and a part "indx" written over the space FFmpeg keeps for it in the stream's header.
+two_indexes=raw-in-avi-with-two-indexes.avi
+ix00_length=$((24 + 8 * entries))
+ix00_entries=''
+for ((entry = 0; entry < entries; entry++)); do
+  chunk=$(number_at "$raw_avi" $((first_entry + 16 * entry + 8)) 4)
+  chunk_length=$(number_at "$raw_avi" $((first_entry + 16 * entry + 12)) 4)
+  ix00_entries+="$(little_endian $((chunk + 8)) 4)$(little_endian "$chunk_length" 4)"
+done
+avi_overwritten "$raw_avi" "$two_indexes" "$raw_avi_length" "ix00$(little_endian "$ix00_length" 4)\
+$(little_endian 2 2)$(little_endian 0 1)$(little_endian 1 1)$(little_endian "$entries" 4)00dc\
+$(little_endian "$movi" 8)$(little_endian 0 4)$ix00_entries"
+written_over "$two_indexes" 4 "$(little_endian $((raw_avi_length + ix00_length)) 4)"
+strl=$(avi_tag_at "$raw_avi" 7374726c first)
+kept=$(avi_tag_at "$raw_avi" 4a554e4b first)
+kept_length=$(number_at "$raw_avi" $((kept + 4)) 4)
+if [ "$kept" -lt "$strl" ] || [ "$kept" -gt "$movi" ] || [ "$kept_length" -lt 40 ]; then
+  log "$raw_avi keeps no space for indx in the header of its stream"
+  exit 1
+fi
+written_over "$two_indexes" "$kept" indx
+written_over "$two_indexes" $((kept + 8)) "$(little_endian 4 2)$(little_endian 0 1)\
+$(little_endian 0 1)$(little_endian 1 4)00dc$(little_endian 0 12)\
+$(little_endian "$raw_avi_length" 8)$(little_endian $((ix00_length + 8)) 4)\
+$(little_endian "$entries" 4)"
+# The fifth entry of idx1 is given the start of the seventh chunk.
+seventh_chunk=$(number_at "$raw_avi" $((first_entry + 16 * 6 + 8)) 4)
+avi_overwritten "$two_indexes" \
+  raw-in-avi-whose-idx1-lists-another-chunk-than-its-opendml-index.avi $((fifth_entry + 8)) \
+  "$(little_endian "$seventh_chunk" 4)"
+# The fifth entry of idx1 is marked as one of stream 99, which the file does not have.
+avi_overwritten "$two_indexes" \
+  raw-in-avi-whose-idx1-leaves-out-a-chunk-its-opendml-index-lists.avi "$fifth_entry" 99dc
+# The flag AVIF_MUSTUSEINDEX, 0x20 among the flags of the main header "avih", makes FFmpeg read
+# the chunks in the order of the index.
+read_by_its_index=raw-in-avi-read-by-its-index.avi
+avih=$(avi_tag_at "$raw_avi" 61766968 first)
+avih_flags=$(number_at "$raw_avi" $((avih + 20)) 4)
+avi_overwritten "$raw_avi" "$read_by_its_index" $((avih + 20)) \
+  "$(little_endian $((avih_flags | 0x20)) 4)"
+# A copy of the first chunk is stored after idx1, where no index lists it, so FFmpeg, which reads
+# the file by its index, stops before it, and a reader that reads on past the index shows it.
+stored_after_the_index=raw-in-avi-read-by-its-index-storing-a-chunk-after-it.avi
+first_chunk=$((movi + $(number_at "$raw_avi" $((first_entry + 8)) 4)))
+first_chunk_length=$((8 + $(number_at "$raw_avi" $((first_entry + 12)) 4)))
+avi_copied "$read_by_its_index" "$stored_after_the_index"
+dd if="$media/$raw_avi" bs=1 skip="$first_chunk" count="$first_chunk_length" status=none \
+  >>"$media/$stored_after_the_index"
+written_over "$stored_after_the_index" 4 \
+  "$(little_endian $((raw_avi_length - 8 + first_chunk_length)) 4)"
+# The fourth and the fifth entry of idx1 swap their chunks, so FFmpeg, which reads the file by
+# its index, shows the fifth chunk before the fourth, and a reader that reads the chunks in the
+# order they are stored, as from a pipe, shows them in that order.
+fifth_chunk=$(number_at "$raw_avi" $((fifth_entry + 8)) 4)
+in_another_order=raw-in-avi-read-by-its-index-listing-two-chunks-in-another-order.avi
+avi_overwritten "$read_by_its_index" "$in_another_order" $((first_entry + 16 * 3 + 8)) \
+  "$(little_endian "$fifth_chunk" 4)"
+written_over "$in_another_order" $((fifth_entry + 8)) "$(little_endian "$fourth_chunk" 4)"
+# The tag of the last stored chunk is overwritten with "ABCD", a name no reader knows, which a
+# reader that reads the chunks in the order they are stored searches byte by byte.
+last_raw_chunk=$(avi_tag_at "$raw_avi" 30306463 last)
+avi_overwritten "$read_by_its_index" \
+  raw-in-avi-read-by-its-index-storing-a-chunk-of-an-unknown-name.avi "$last_raw_chunk" ABCD
+# The same chunk is named as one of stream 99, which the file does not have, and FFmpeg searches
+# such a chunk byte by byte too.
+avi_overwritten "$read_by_its_index" \
+  raw-in-avi-read-by-its-index-storing-a-chunk-of-a-stream-it-does-not-have.avi \
+  "$last_raw_chunk" 99dc
+# idx1 leaves out its first entry, and lists the chunks from the second on.
+from_the_second=raw-in-avi-whose-idx1-starts-at-its-second-chunk.avi
+without "$media/$read_by_its_index" "$first_entry" 16 "$from_the_second"
+written_over "$from_the_second" $((idx1 + 4)) "$(little_endian $((idx1_length - 16)) 4)"
+written_over "$from_the_second" 4 "$(little_endian $((raw_avi_length - 8 - 16)) 4)"
+# Every offset of idx1 counts from the start of the file.
+from_the_start=raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi
+avi_copied "$raw_avi" "$from_the_start"
+for ((entry = 0; entry < entries; entry++)); do
+  chunk=$(number_at "$raw_avi" $((first_entry + 16 * entry + 8)) 4)
+  written_over "$from_the_start" $((first_entry + 16 * entry + 8)) \
+    "$(little_endian $((chunk + movi)) 4)"
+done
+# The tag "idx1" is overwritten with "JUNK", so these files have no index, and the size the header
+# "RIFF" gives the file is overwritten. From a pipe, FFmpeg cannot learn the file's length, takes a
+# chunk only if it is no longer than that size and the 8 bytes of the header, and searches a longer
+# one byte by byte for other chunks. A chunk of the video is as long as that in the first file and
+# a byte longer in the second.
+riff_size_fits=raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi
+avi_overwritten "$raw_avi" "$riff_size_fits" "$idx1" JUNK
+written_over "$riff_size_fits" 4 "$(little_endian $((fifth_length - 8)) 4)"
+riff_size_short=raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-9-bytes.avi
+avi_overwritten "$raw_avi" "$riff_size_short" "$idx1" JUNK
+written_over "$riff_size_short" 4 "$(little_endian $((fifth_length - 9)) 4)"
+# The first of these with the fifth chunk given the length of two chunks and a header, so that it
+# holds the sixth: FFmpeg reads the two as one packet from the file, and from a pipe searches the
+# fifth chunk and finds the sixth inside it.
+riff_size_holding=raw-in-avi-without-an-index-whose-fifth-chunk-holds-the-sixth.avi
+avi_copied "$riff_size_fits" "$riff_size_holding"
+written_over "$riff_size_holding" $((movi + 4 + 4 * (8 + fifth_length) + 4)) \
+  "$(little_endian $((2 * fifth_length + 8)) 4)"
+# The same with a size of 0, which FFmpeg takes for no size at all.
+riff_size_0=raw-in-avi-without-an-index-whose-riff-size-is-0.avi
+avi_overwritten "$raw_avi" "$riff_size_0" "$idx1" JUNK
+written_over "$riff_size_0" 4 "$(little_endian 0 4)"
+# The same frames after a stream of PCM audio, so that the video is the second stream, its chunks
+# are named 01dc, and idx1 lists the chunks of both streams. Audio of 8,000 samples a second has
+# a scale of 1 and a rate of 8,000 in its header.
+after_audio=raw-in-avi-after-audio.avi
+log "$after_audio"
+mapfile -t raw_input < <(raw yuv420p 64x32)
+ff "${raw_input[@]}" -f lavfi -i anullsrc=sample_rate=8000:channel_layout=mono:duration=0.36 \
+  -map 1:a -map 0:v -frames:v 9 -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -flags:a +bitexact -c:v rawvideo -c:a pcm_u8 -f avi "$media/$after_audio"
+# The scale of the audio is written over with 9,000, more than its rate, and VLC leaves out a
+# stream whose scale is greater than its rate, so it numbers the video as its first stream.
+audio_strh=$(avi_tag_at "$after_audio" 73747268 first)
+avi_overwritten "$after_audio" raw-in-avi-after-audio-that-vlc-leaves-out.avi \
+  $((audio_strh + 8 + 20)) "$(little_endian 9000 4)"
+# Every entry of idx1 for the video is marked as one of stream 99, which the file does not have,
+# so idx1 lists the audio alone.
+listing_audio_alone=raw-in-avi-after-audio-whose-idx1-lists-the-audio-alone.avi
+avi_copied "$after_audio" "$listing_audio_alone"
+audio_movi=$(avi_tag_at "$after_audio" 6d6f7669 first)
+audio_idx1=$((audio_movi + $(number_at "$after_audio" $((audio_movi - 4)) 4)))
+audio_entries=$(($(number_at "$after_audio" $((audio_idx1 + 4)) 4) / 16))
+for ((entry = 0; entry < audio_entries; entry++)); do
+  at=$((audio_idx1 + 8 + 16 * entry))
+  if [ "$(dd if="$media/$after_audio" bs=1 skip="$at" count=4 status=none)" = 01dc ]; then
+    written_over "$listing_audio_alone" "$at" 99dc
+  fi
+done
+
+# --- An ASF file of GStreamer's writer ------------------------------------------------------
+# An ASF file of GStreamer's asfmux, which writes a short data packet's length without the
+# padding after it. FFmpeg's reader takes the padding as part of that length and reads 2 of the
+# 3 frames. The random file ID, 24 bytes after the GUID of the File Properties Object and again
+# in the Data Object and the index, and the creation date, 48 bytes after that GUID, are zeroed
+# so that the file is the same on every run. Why:
+# docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md.
+frame_bytes=$((64 * 32 * 3 / 2))
+head -c $((frame_bytes * 3)) "$sources/yuv420p-64x32.raw" >"$scratch/three-frames.yuv"
+gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame_bytes" \
+  ! rawvideoparse width=64 height=32 format=i420 framerate=25/1 ! avenc_wmv2 \
+  ! asfmux packet-size=1000 ! filesink location="$scratch/asfmux.asf" >&2
+properties=$(offsets_of "$scratch/asfmux.asf" "a1 dc ab 8c 47 a9 cf 11 8e e4 00 c0 0c 20 53 65")
+file_id=$(od -An -tx1 -v -j "$((properties + 24))" -N 16 "$scratch/asfmux.asf" | xargs)
+id_ranges=()
+file_ids=$(offsets_of "$scratch/asfmux.asf" "$file_id")
+for at in $file_ids; do
+  id_ranges+=("$at" 16)
+done
+zeroed "$scratch/asfmux.asf" asfmux-packet-length-without-its-padding.asf \
+  "$((properties + 48))" 8 "${id_ranges[@]}"
+
+# --- Coded pictures in ASF media objects ------------------------------------------------------
+# Each control has 50 black frames. Read the header size and data-packet count from the file,
+# rather than relying on offsets from another FFmpeg build. The last packet uses a word of
+# padding; adding 1,200 makes the pinned decoder skip complete payloads without an error.
+for asf_codec in h264 hevc mpeg4 mpeg2; do
+  case "$asf_codec" in
+    h264) asf_options=(-c:v libx264); header_bytes='\0\0\1\11\360' ;;
+    hevc) asf_options=(-c:v libx265 -tag:v HEVC -x265-params pools=1:frame-threads=1:log-level=error:info=0)
+      header_bytes='\0\0\1\106\1\120' ;;
+    mpeg4) asf_options=(-c:v mpeg4); header_bytes='\0\0\1\262test' ;;
+    mpeg2) asf_options=(-c:v mpeg2video); header_bytes='\0\0\0\0' ;;
+  esac
+  asf_name="asf-$asf_codec.asf"
+  for asf_size in 3200 200; do
+    asf_output="$asf_name"
+    if [ "$asf_size" = 200 ]; then asf_output="asf-$asf_codec-split-objects.asf"; fi
+    log "$asf_output"
+    ff -f lavfi -i color=black:size=64x32:rate=25 -frames:v 50 -an -threads 1 \
+      -map_metadata -1 -fflags +bitexact -flags:v +bitexact "${asf_options[@]}" -bf 0 \
+      -packet_size "$asf_size" -f asf "$media/$asf_output"
+  done
+  asf_header=$(number_at "$asf_name" 16 8)
+  asf_packets=$(number_at "$asf_name" $((asf_header + 40)) 8)
+  asf_last=$((asf_header + 50 + (asf_packets - 1) * 3200))
+  test "$(number_at "$asf_name" "$asf_last" 4)" = 285212802
+  asf_padding=$(number_at "$asf_name" $((asf_last + 5)) 2)
+  cp "$media/$asf_name" "$media/asf-$asf_codec-overstated-padding.asf"
+  written_over "asf-$asf_codec-overstated-padding.asf" $((asf_last + 5)) \
+    "$(little_endian $((asf_padding + 1200)) 2)"
+
+  # Insert object 0 before object 1 in the first packet. It holds an access-unit delimiter,
+  # user data, or MPEG-2 zero stuffing, never a picture. Keep the packet's fixed size.
+  asf_first=$((asf_header + 50))
+  asf_padding=$(number_at "$asf_name" $((asf_first + 5)) 2)
+  asf_payloads=$(number_at "$asf_name" $((asf_first + 13)) 1)
+  printf '%b' "$header_bytes" >"$scratch/asf-header"
+  asf_header_length=$(stat -c %s "$scratch/asf-header")
+  asf_added=$((17 + asf_header_length))
+  test "$asf_padding" -ge "$asf_added"
+  asf_header_only="asf-$asf_codec-header-object.asf"
+  {
+    bytes_of "$media/$asf_name" 0 $((asf_first + 14))
+    printf '%b' "\201\0$(little_endian 0 4)\10$(little_endian "$asf_header_length" 4)\
+$(little_endian 3100 4)$(little_endian "$asf_header_length" 2)"
+    cat "$scratch/asf-header"
+    bytes_of "$media/$asf_name" $((asf_first + 14)) $((3200 - 14 - asf_added))
+    tail -c +$((asf_first + 3201)) "$media/$asf_name"
+  } >"$media/$asf_header_only"
+  written_over "$asf_header_only" $((asf_first + 13)) "$(little_endian $((asf_payloads + 1)) 1)"
+  written_over "$asf_header_only" $((asf_first + 5)) "$(little_endian $((asf_padding - asf_added)) 2)"
+done
+
+# Several slices still describe one picture. Audio first makes the selected video stream 2.
+ff -f lavfi -i color=black:size=128x128:rate=25 -frames:v 3 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v libx264 -bf 0 \
+  -x264-params slices=2 -f asf "$media/asf-h264-multiple-slices.asf"
+ff -f lavfi -i color=black:size=128x128:rate=25 -frames:v 3 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -c:v libx265 -tag:v HEVC -bf 0 \
+  -x265-params pools=1:frame-threads=1:ctu=32:slices=2:log-level=error:info=0 \
+  -f asf "$media/asf-hevc-multiple-slices.asf"
+ff -f lavfi -i color=black:size=64x32:rate=25 -f lavfi -i sine=sample_rate=8000 \
+  -map 1:a -map 0:v -frames:v 50 -shortest -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -flags:a +bitexact -c:v libx264 -bf 0 -c:a wmav2 -b:a 24k \
+  -f asf "$media/asf-h264-after-audio.asf"
+# --- An FLV file of GStreamer's writer ------------------------------------------------------
+# An FLV file of GStreamer's flvmux, written to a file it can seek in. Its onMetaData tag holds a
+# string of more than 2,000 spaces, which is longer than FFmpeg's reader takes, and states the
+# size of the file. The cut copy ends where the tag of the third frame starts. The creation date
+# is zeroed so that the file is the same on every run. Why:
+# docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md.
+# flvmux writes the date as text whose length depends on the day of the month: "Tue Dec 1
+# 12:00:00 2026" has 23 bytes, and a day of two digits gives 24 and a file one byte longer. So
+# flvmux runs with the clock set to a fixed day of two digits, and the script checks the date.
+flvmux_date='Wed Nov 18 12:00:00 2026'
+FAKETIME='2026-11-18 12:00:00' FAKETIME_DONT_FAKE_MONOTONIC=1 \
+  LD_PRELOAD=/usr/lib/faketime/libfaketime.so.1 \
+  gst-launch-1.0 -q filesrc location="$scratch/three-frames.yuv" blocksize="$frame_bytes" \
+  ! rawvideoparse width=64 height=32 format=i420 framerate=25/1 ! avenc_flv \
+  ! flvmux ! filesink location="$scratch/flvmux.flv" >&2
+# The length of the name, 12 bytes, the name creationdate and the type of a string, then the
+# length of the string in 2 bytes.
+created=$(offsets_of "$scratch/flvmux.flv" "00 0c 63 72 65 61 74 69 6f 6e 64 61 74 65 02")
+if [ "$(wc -l <<<"$created")" != 1 ]; then
+  log "flvmux.flv holds more than one creation date"
+  exit 1
+fi
+read -r high low < <(od -An -tu1 -j"$((created + 15))" -N2 "$scratch/flvmux.flv")
+date_bytes=$((high * 256 + low))
+# The length is checked first: the comparison of the text alone would pass a length that takes
+# in the zero byte after the date, because the shell drops zero bytes.
+if [ "$date_bytes" != "${#flvmux_date}" ] ||
+  [ "$(bytes_of "$scratch/flvmux.flv" "$((created + 17))" "$date_bytes")" != "$flvmux_date" ]; then
+  log "flvmux.flv does not hold the creation date $flvmux_date"
+  exit 1
+fi
+zeroed "$scratch/flvmux.flv" flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv \
+  "$((created + 17))" "$date_bytes"
+packet "$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv" 2
+truncated "$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv" "$offset" \
+  damaged-flvmux-cut-at-a-frame-boundary.flv
+
+# Same-length final-tag damage from issue 250. Literal synthetic bytes preserve the exact
+# GStreamer counterexample; repeat them for the longer FFmpeg tail. Packet positions come
+# from each newly encoded file, so the copies do not depend on old byte offsets.
+printf '%b' '\104\040\202\074\375\346\361\302\153\060\371\016\307\335\001\344\210\165\064\242\017\013\015\004\303\156\330\016\161\340\375\167\260\166\160\353\224\013\325\063\137\227\075\252\330\141\233\221\377\311\021\365\174\316\324\130\273\277\054\340\067\123\311\275\372\017\360\026\235\311\127\126\164\006\146\166\317\260\264\353\211\002\304\102\151\332\034\366\272\146\323\370\266\324\261\000\251\352\016\165\132\134\056\202\020\044\052\010\347\007\217\177\211\070\136\260\224\043\125\121\202\126\213\226\350\244\376\362\072\014\237\305\257\327\140\204\067\201\153\335\012\163\011\313\112\022\122\344\332\160\346\162\017\312\244\332\036\230\100\154\030\234\044\047\236\230\121\325\201\102\004\023\157\353\127\023\301\146\261\062\151\335\143\374\065\307\227\377\010\246\315\220\011\120\146\247\105\255\333\155\210\061\302\260\370\170\041\024\053\104\126\125\155\211\252\202\274\255\256\072\225\170\372\105\065\244\024\320\045\302\113\100\256\072\301\047' >"$scratch/flv-tail"
+for flv_writer in flvmux ffmpeg; do
+  if [ "$flv_writer" = flvmux ]; then
+    flv_source="$media/flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv"
+  else
+    flv_source="$media/h264.flv"
+  fi
+  packet "$flv_source" 2
+  flv_output="$media/damaged-$flv_writer-same-length-final-tag.flv"
+  cp "$flv_source" "$flv_output"
+  flv_end=$(wc -c <"$flv_source")
+  while [ "$offset" -lt "$flv_end" ]; do
+    flv_count=$((flv_end - offset))
+    if [ "$flv_count" -gt 236 ]; then flv_count=236; fi
+    dd if="$scratch/flv-tail" of="$flv_output" bs=1 seek="$offset" count="$flv_count" \
+      conv=notrunc 2>/dev/null
+    offset=$((offset + flv_count))
+  done
+done
+
+# --- Invalid MPEG motion codes ---------------------------------------------------------------
+# Zero the last byte of the first slice of the first B picture. The third start of slice 2
+# follows it in both canonical nine-picture streams. This changes motion data, not stuffing:
+# FFmpeg 9.0.2 without the motion-code patch accepts it without reporting an error.
+for source in "$mpeg1" "$mpeg2"; do
+  slice=$(offsets_of "$source" '00 00 01 02' | sed -n '3p')
+  extension=${source##*.}
+  byte=$(od -An -tu1 -j"$((slice - 1))" -N1 "$source" | tr -d ' ')
+  case "$extension:$byte" in
+    m1v:248|m2v:128) ;;
+    *) log "unexpected MPEG motion-code source byte: $extension:$byte"; exit 1 ;;
+  esac
+  zeroed "$source" "damaged-invalid-motion-code.$extension" "$((slice - 1))" 1
+done
+
+# --- Typed MPEG coefficient refusals --------------------------------------------------------
+# Replace only the first slice of the canonical 64x32 MPEG-2 stream. Each replacement
+# holds four intra macroblocks. The first luma block has DC difference +8, then the
+# escape run/level pairs below; every other block has zero DC difference and EOB.
+# The slice uses linear quantization and the default intra matrix already in the stream.
+# scale code 2, run 5/level 2047: inverse quantization needs saturation (11258).
+# scale code 2, run 0/level 511 and run 3/level 430: coefficients fit, simple IDCT does not.
+# scale code 2, run 0/level 0: a forbidden escape, not a supported zero run.
+# scale code 1, run 4/level 862: reconstructs the supported upper endpoint 2047.
+first_slice=$(offsets_of "$mpeg2" '00 00 01 01' | sed -n 1p)
+second_slice=$(offsets_of "$mpeg2" '00 00 01 02' | sed -n 1p)
+for variant in not-read-coefficient-saturation not-read-idct-arithmetic \
+  damaged-coefficient-escape mpeg2-coefficient-boundary; do
+  case "$variant" in
+    not-read-coefficient-saturation) slice='\000\000\001\001\023\320\010\257\377\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+    not-read-idct-arithmetic) slice='\000\000\001\001\023\320\010\003\376\010\143\135\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+    damaged-coefficient-escape) slice='\000\000\001\001\023\320\010\000\001\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+    mpeg2-coefficient-boundary) slice='\000\000\001\001\013\320\010\206\275\112\122\042\345\051\110\213\224\245\042\056\122\224\210\200' ;;
+  esac
+  log "$variant.m2v"
+  {
+    head -c "$first_slice" "$mpeg2"
+    printf '%b' "$slice"
+    tail -c "+$((second_slice + 1))" "$mpeg2"
+  } >"$media/$variant.m2v"
+done
+
+# --- MPEG macroblock quantiser updates -----------------------------------------------------
+# Literal 32x16, 25 fps MPEG-2 streams: three pictures, one slice per picture.
+# Slice scale code stays 2. The first macroblock updates it to 2 in each control.
+# Intra MB type 01, implicit-zero-motion P type 00001, explicit-motion P type 00010.
+# The P pictures use CBP 32 and vectors (0,0). The first coded block has escape
+# run 0/level 16; intra DC difference +8. See README.md for the bit positions.
+# The damaged twins change only each five-bit macroblock update from 00010 to 00000.
+printf '%b' '\000\000\001\263\002\000\020\023\377\377\340\030\000\000\001\265\024\212\000\001\000\000\000\000\001\000\000\017\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\022\213\100\040\000\205\051\110\213\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\022\213\100\040\000\205\051\110\213\224\245\042\040\000\000\001\000\000\217\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\022\213\100\040\000\205\051\110\213\224\245\042\040\000\000\001\267' >"$media/mpeg2-quantiser-intra.m2v"
+cp "$media/mpeg2-quantiser-intra.m2v" "$media/damaged-zero-quantiser-intra.m2v"
+for offset in 44 78 112; do
+  printf '\203' | dd of="$media/damaged-zero-quantiser-intra.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+done
+printf '%b' '\000\000\001\263\002\000\020\023\377\377\340\030\000\000\001\265\024\212\000\001\000\000\000\000\001\000\000\017\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\023\320\010\000\041\112\122\042\345\051\110\210\000\000\001\000\000\127\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\021\120\040\000\205\070\000\000\001\000\000\227\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\021\120\040\000\205\070\000\000\001\267' >"$media/mpeg2-quantiser-zero-mv.m2v"
+cp "$media/mpeg2-quantiser-zero-mv.m2v" "$media/damaged-zero-quantiser-zero-mv.m2v"
+for offset in 78 107; do
+  printf '\020' | dd of="$media/damaged-zero-quantiser-zero-mv.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+done
+printf '%b' '\000\000\001\263\002\000\020\023\377\377\340\030\000\000\001\265\024\212\000\001\000\000\000\000\001\000\000\017\377\370\000\000\001\265\201\021\023\101\200\000\000\001\001\023\320\010\000\041\112\122\042\345\051\110\210\000\000\001\000\000\127\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\041\164\010\000\041\116\000\000\001\000\000\227\377\373\200\000\000\001\265\201\021\023\101\200\000\000\001\001\022\041\164\010\000\041\116\000\000\001\267' >"$media/mpeg2-quantiser-motion.m2v"
+cp "$media/mpeg2-quantiser-motion.m2v" "$media/damaged-zero-quantiser-motion.m2v"
+for offset in 78 107; do
+  printf '\040' | dd of="$media/damaged-zero-quantiser-motion.m2v" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+done
+
+# --- Lengths and names that contradict the file ---------------------------------------------------
+# FFmpeg reads past each of these without an error and shows fewer pictures than the file holds,
+# or ends the reading without saying that the file ends early. Why:
+# docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md.
+# Prints a number as escapes of its bytes for printf's %b, the most significant byte first.
+# Arguments: the number and how many bytes it takes.
+big_endian() {
+  local escapes='' byte
+  for ((byte = $2 - 1; byte >= 0; byte--)); do
+    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
+  done
+  printf '%s' "$escapes"
+}
+# The AVI file written to a pipe holds three Motion JPEG pictures, each in a chunk `00dc`.
+# FFmpeg gives the offset of a chunk's data, after its 8 bytes of name and length.
+piped_avi=unstated-length-written-to-a-pipe.avi
+# Writes a copy of that file with bytes put in before the chunk whose data `packet` found.
+# Arguments: the name of the copy and the bytes, as `printf %b` reads them.
+avi_with_before_the_chunk() {
+  log "$1"
+  {
+    head -c $((offset - 8)) "$media/$piped_avi"
+    printf '%b' "$2"
+    tail -c "+$((offset - 7))" "$media/$piped_avi"
+  } >"$media/$1"
+}
+packet "$media/$piped_avi" 1
+# The second chunk renamed `0Xdc`, a name of no stream. FFmpeg, which reads the chunks of a file
+# without an index in the order they are stored, looks for the next chunk byte by byte.
+avi_overwritten "$piped_avi" damaged-chunk-named-for-no-stream.avi $((offset - 8)) 0Xdc
+# The second chunk inside a chunk `JUNK`, which FFmpeg passes over by its length.
+avi_with_before_the_chunk damaged-junk-chunk-holding-a-picture.avi \
+  "JUNK$(little_endian $((8 + size + size % 2)) 4)"
+# The second chunk renamed `JUNK`, with a length that reaches past the end of the file.
+avi_overwritten "$piped_avi" damaged-junk-chunk-reaching-past-the-end.avi $((offset - 8)) \
+  "JUNK$(little_endian 1000000 4)"
+# Cut in the middle of the data of the third chunk, and 3 bytes into its name.
+packet "$media/$piped_avi" 2
+truncated "$media/$piped_avi" $((offset + size / 2)) damaged-cut-inside-a-packet.avi
+truncated "$media/$piped_avi" $((offset - 5)) damaged-cut-inside-a-chunk-header.avi
+# The chunk named for no stream, and the cut in the third chunk: the packet FFmpeg marks as
+# corrupt is the first damage the reading meets, and the cut is its reason.
+truncated "$media/damaged-chunk-named-for-no-stream.avi" $((offset + size / 2)) \
+  damaged-chunk-named-for-no-stream-and-cut-inside-a-packet.avi
+# The list `movi`, whose length the writer to a pipe leaves as 0xFFFFFFFF, given 2,000 bytes,
+# past the end of the file, and given a length that ends it 100 bytes into the third chunk. The
+# length counts from the type `movi`.
+movi=$(offsets_of "$media/$piped_avi" '6d 6f 76 69')
+if [ "$(wc -l <<<"$movi")" != 1 ]; then
+  log "$piped_avi does not hold the type movi once"
+  exit 1
+fi
+avi_overwritten "$piped_avi" damaged-list-movi-reaching-past-the-end.avi $((movi - 4)) \
+  "$(little_endian 2000 4)"
+avi_overwritten "$piped_avi" damaged-chunk-reaching-past-the-list-movi.avi $((movi - 4)) \
+  "$(little_endian $((offset - 8 + 100 - movi)) 4)"
+# The second chunk inside a chunk `JUNK`, renamed `00wb`, the letters of audio, which FFmpeg
+# would read as a chunk of stream 0, the video, or `00pc`, a change of the palette of stream 0.
+packet "$media/$piped_avi" 1
+for renamed in wb:chunk-named-as-audio pc:palette-change; do
+  name=damaged-junk-chunk-holding-a-${renamed#*:}.avi
+  log "$name"
+  {
+    head -c $((offset - 8)) "$media/$piped_avi"
+    printf 'JUNK%b00%s' "$(little_endian $((8 + size + size % 2)) 4)" "${renamed%%:*}"
+    tail -c "+$((offset - 3))" "$media/$piped_avi"
+  } >"$media/$name"
+done
+# The second chunk inside a list `rec ` that states 100 bytes fewer than it holds. Before the
+# third chunk, a list of 2 bytes with the type `rec `, a part `AVIX` of 3 bytes, and the chunk
+# inside 17 lists `rec ` inside one another. FFmpeg passes over the 12 bytes of the header and
+# type of a list or a part `AVIX` inside `movi` and reads the chunks after them.
+avi_with_before_the_chunk damaged-chunk-reaching-past-its-list-rec.avi \
+  "LIST$(little_endian $((4 + 8 + size - 100)) 4)rec "
+packet "$media/$piped_avi" 2
+avi_with_before_the_chunk damaged-list-shorter-than-its-type.avi "LIST$(little_endian 2 4)rec "
+avi_with_before_the_chunk damaged-avix-part-shorter-than-its-type.avi \
+  "RIFF$(little_endian 3 4)AVIX"
+# The list `depth` lists out from the chunk holds its type, the 12 bytes of each list inside it
+# and the chunk: 4 + 12 * (depth - 1) + 8 + size + size % 2 bytes.
+lists=''
+for ((depth = 17; depth >= 1; depth--)); do
+  lists+="LIST$(little_endian $((12 * depth + size + size % 2)) 4)rec "
+done
+avi_with_before_the_chunk damaged-list-inside-16-others.avi "$lists"
+# An MXF file written to a pipe holds three MPEG-2 pictures, and its header does not give where
+# its footer is, at byte 8704, because the writer cannot seek back. FFmpeg gives the
+# offset of an item's key, and its writer gives each length in 4 bytes: 0x83 and the number in
+# 3 bytes. Cut in the middle of the data of the third item, and 7 bytes into its key.
+piped mpeg2-written-to-a-pipe.mxf yuv420p 64x32 -c:v mpeg2video -q:v 2 -f mxf
+piped_mxf="$media/mpeg2-written-to-a-pipe.mxf"
+packet "$piped_mxf" 2
+truncated "$piped_mxf" $((offset + 20 + size / 2)) damaged-cut-inside-a-packet.mxf
+truncated "$piped_mxf" $((offset + 7)) damaged-cut-inside-a-key.mxf
+# The fill item after the third picture, with 0x80 in place of its length, which FFmpeg reads as
+# 0, and with 0x89, a length in 9 bytes, which FFmpeg does not read.
+piped_fill=$((offset + 20 + size))
+if [ "$(bytes_of "$piped_mxf" "$piped_fill" 17 | od -An -tx1 | tr -d ' \n')" != \
+  060e2b34010101020301021001000000"83" ]; then
+  log "the item after the third picture of $piped_mxf is not a fill item with a length in 4 bytes"
+  exit 1
+fi
+for length in 80 89; do
+  log "damaged-fill-item-with-the-length-byte-$length.mxf"
+  cp "$piped_mxf" "$media/damaged-fill-item-with-the-length-byte-$length.mxf"
+  written_over "damaged-fill-item-with-the-length-byte-$length.mxf" $((piped_fill + 16)) \
+    "$(big_endian $((16#$length)) 1)"
+done
+# The 48 pictures with a stated footer, and the first fill item after the third picture given a
+# length of 1,048,576, past the end of the file. FFmpeg passes over it and reads no more
+# pictures, and the footer is still where the header says.
+packet "$media/mpeg2-long.mxf" 2
+fill_item=$(offsets_of "$media/mpeg2-long.mxf" '06 0e 2b 34 01 01 01 02 03 01 02 10 01 00 00 00' |
+  awk -v after="$offset" '$1 > after && !found { print; found = 1 }')
+if [ "$(bytes_of "$media/mpeg2-long.mxf" $((fill_item + 16)) 1 | od -An -tx1 | tr -d ' ')" != 83 ]; then
+  log "the fill item after the third picture of mpeg2-long.mxf does not give its length in 4 bytes"
+  exit 1
+fi
+log damaged-fill-item-reaching-past-the-end.mxf
+cp "$media/mpeg2-long.mxf" "$media/damaged-fill-item-reaching-past-the-end.mxf"
+written_over damaged-fill-item-reaching-past-the-end.mxf $((fill_item + 17)) "$(big_endian 1048576 3)"
+# damaged-missing-frame.mp4 with a data partition A numbered 4 in front of frame 5, in the same
+# sample: `42 E9` is nal_ref_idc 2, type 2, first macroblock 0, slice type 0, PPS 0 and the
+# 4-bit frame number 4. FFmpeg does not decode data partitions and skips the unit with a
+# warning, so frame 5 follows frame 3. A bare stream cannot hold it so: FFmpeg's parser makes
+# the partition a packet of its own and logs an error for it. The sample and the box of the
+# frame data grow by the six bytes of the unit and its length.
+# Prints the number in bytes of a file, the most significant byte first. Arguments: file,
+# offset, count.
+big_endian_at() {
+  od -An -tu1 -v -j"$2" -N"$3" "$1" | awk '{ for (i = 1; i <= NF; i++) n = n * 256 + $i } END { print n }'
+}
+# Writes a number over bytes of a file, the most significant byte first. Arguments: file,
+# offset, count, number.
+big_endian_written() {
+  printf '%b' "$(big_endian "$4" "$3")" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+# Prints where the type of the last box of a type stands in an MP4 file, at or before an offset.
+# Arguments: file, the type as hexadecimal pairs, offset.
+box_at() {
+  offsets_of "$1" "$2" | awk -v before="$3" '$1 <= before' | tail -n 1
+}
+original="$media/damaged-missing-frame.mp4"
+end=$(stat -c %s "$original")
+if [ "$(box_at "$original" "6d 64 61 74" "$end")" -gt "$(box_at "$original" "6d 6f 6f 76" "$end")" ] ||
+  [ "$(big_endian_at "$original" $(($(box_at "$original" "73 74 63 6f" "$end") + 8)) 4)" != 1 ]; then
+  log "damaged-missing-frame.mp4 does not hold its frames in one chunk before its index"
+  exit 1
+fi
+with_partition="$media/damaged-missing-frame-after-a-data-partition.mp4"
+log "${with_partition##*/}"
+packet "$original" 4
+{
+  head -c "$offset" "$original"
+  printf '\000\000\000\002\102\351'
+  tail -c "+$((offset + 1))" "$original"
+} >"$with_partition"
+frame_data=$(box_at "$original" "6d 64 61 74" "$end")
+big_endian_written "$with_partition" $((frame_data - 4)) 4 \
+  $(($(big_endian_at "$original" $((frame_data - 4)) 4) + 6))
+# The sizes follow the version, flags, a size for all and the count.
+size_at=$(($(box_at "$with_partition" "73 74 73 7a" "$(stat -c %s "$with_partition")") + 16 + 4 * 4))
+big_endian_written "$with_partition" "$size_at" 4 $(($(big_endian_at "$with_partition" "$size_at" 4) + 6))
+
+# --- Macroblock syntax the standards forbid ------------------------------------------------
+# Literal streams of 64 by 48 pixels at 25 fps, or 64 by 64 for the interlaced ones with dual
+# prime: 4 macroblocks a row, one slice for each row, coded order I, P, B. Each damaged file
+# holds one kind of forbidden macroblock syntax, and each mpeg1- or mpeg2- file is its control.
+# README.md says what each file holds and which clause forbids it.
+# Dual prime.
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\077\327\051\176\137\244\105\037\364\075\057\215\322\042\217\364\272\136\136\221\024\175\364\272\224\210\200\000\000\001\002\022\077\264\245\361\272\104\121\376\227\113\313\322\042\217\276\227\122\221\024\177\045\113\352\024\210\200\000\000\001\003\022\076\312\136\136\221\024\175\364\272\224\210\243\371\052\137\120\244\105\037\342\324\277\106\122\042\000\000\001\004\022\077\016\227\122\221\024\177\045\113\352\024\210\243\374\132\227\350\312\104\121\377\055\122\375\221\110\210\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\023\137\257\327\353\300\000\000\001\002\023\137\272\255\176\274\000\000\001\003\023\137\257\327\353\300\000\000\001\004\023\137\257\327\353\300\000\000\001\267' >"$media/damaged-dual-prime-in-a-b-picture-both.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\077\327\051\176\137\244\105\037\364\075\057\215\322\042\217\364\272\136\136\221\024\175\364\272\224\210\200\000\000\001\002\022\077\264\245\361\272\104\121\376\227\113\313\322\042\217\276\227\122\221\024\177\045\113\352\024\210\200\000\000\001\003\022\076\312\136\136\221\024\175\364\272\224\210\243\371\052\137\120\244\105\037\342\324\277\106\122\042\000\000\001\004\022\077\016\227\122\221\024\177\045\113\352\024\210\243\374\132\227\350\312\104\121\377\055\122\375\221\110\210\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\022\127\053\225\312\300\000\000\001\002\022\127\056\245\162\260\000\000\001\003\022\127\053\225\312\300\000\000\001\004\022\127\053\225\312\300\000\000\001\267' >"$media/damaged-dual-prime-in-a-b-picture-forward.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\077\327\051\176\137\244\105\037\364\075\057\215\322\042\217\364\272\136\136\221\024\175\364\272\224\210\200\000\000\001\002\022\077\264\245\361\272\104\121\376\227\113\313\322\042\217\276\227\122\221\024\177\045\113\352\024\210\200\000\000\001\003\022\076\312\136\136\221\024\175\364\272\224\210\243\371\052\137\120\244\105\037\342\324\277\106\122\042\000\000\001\004\022\077\016\227\122\221\024\177\045\113\352\024\210\243\374\132\227\350\312\104\121\377\055\122\375\221\110\210\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\022\256\256\256\254\000\000\001\002\022\256\272\253\253\000\000\001\003\022\256\256\256\254\000\000\001\004\022\256\256\256\254\000\000\001\267' >"$media/damaged-dual-prime-in-a-b-picture-backward.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\077\327\051\176\137\244\105\037\364\075\057\215\322\042\217\364\272\136\136\221\024\175\364\272\224\210\200\000\000\001\002\022\077\264\245\361\272\104\121\376\227\113\313\322\042\217\276\227\122\221\024\177\045\113\352\024\210\200\000\000\001\003\022\076\312\136\136\221\024\175\364\272\224\210\243\371\052\137\120\244\105\037\342\324\277\106\122\042\000\000\001\004\022\077\016\227\122\221\024\177\045\113\352\024\210\243\374\132\227\350\312\104\121\377\055\122\375\221\110\210\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\023\137\257\327\353\300\000\000\001\002\023\137\257\327\353\300\000\000\001\003\023\137\257\327\353\300\000\000\001\004\023\137\257\327\353\300\000\000\001\267' >"$media/mpeg2-frame-prediction-in-a-b-picture-both.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\077\327\051\176\137\244\105\037\364\075\057\215\322\042\217\364\272\136\136\221\024\175\364\272\224\210\200\000\000\001\002\022\077\264\245\361\272\104\121\376\227\113\313\322\042\217\276\227\122\221\024\177\045\113\352\024\210\200\000\000\001\003\022\076\312\136\136\221\024\175\364\272\224\210\243\371\052\137\120\244\105\037\342\324\277\106\122\042\000\000\001\004\022\077\016\227\122\221\024\177\045\113\352\024\210\243\374\132\227\350\312\104\121\377\055\122\375\221\110\210\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\022\127\053\225\312\300\000\000\001\002\022\127\053\225\312\300\000\000\001\003\022\127\053\225\312\300\000\000\001\004\022\127\053\225\312\300\000\000\001\267' >"$media/mpeg2-frame-prediction-in-a-b-picture-forward.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\077\327\051\176\137\244\105\037\364\075\057\215\322\042\217\364\272\136\136\221\024\175\364\272\224\210\200\000\000\001\002\022\077\264\245\361\272\104\121\376\227\113\313\322\042\217\276\227\122\221\024\177\045\113\352\024\210\200\000\000\001\003\022\076\312\136\136\221\024\175\364\272\224\210\243\371\052\137\120\244\105\037\342\324\277\106\122\042\000\000\001\004\022\077\016\227\122\221\024\177\045\113\352\024\210\243\374\132\227\350\312\104\121\377\055\122\375\221\110\210\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\022\256\256\256\254\000\000\001\002\022\256\256\256\254\000\000\001\003\022\256\256\256\254\000\000\001\004\022\256\256\256\254\000\000\001\267' >"$media/mpeg2-frame-prediction-in-a-b-picture-backward.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\156\156\156\154\000\000\001\002\022\156\172\233\233\000\000\001\003\022\156\156\156\154\000\000\001\004\022\156\156\156\154\000\000\001\267' >"$media/mpeg2-dual-prime-in-a-p-picture.m2v"
+printf '%b' '\000\000\001\263\004\000\100\023\011\304\040\240\000\000\001\265\024\202\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\200\000\000\000\001\001\023\374\236\227\262\244\105\370\064\275\105\042\057\313\245\336\244\105\362\322\352\122\042\000\000\001\002\023\371\232\135\352\104\137\055\056\245\042\057\051\152\244\105\365\122\224\210\200\000\000\001\003\023\354\245\252\221\027\325\112\122\042\375\112\131\151\021\176\365\056\135\042\040\000\000\001\004\023\373\352\131\151\021\176\365\056\135\042\057\352\051\160\151\021\177\145\113\313\322\042\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\200\000\000\000\001\001\022\156\156\156\154\000\000\001\002\022\156\172\233\233\000\000\001\003\022\156\156\156\154\000\000\001\004\022\156\156\156\154\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\200\000\000\000\001\001\023\137\257\327\353\300\000\000\001\002\023\137\257\327\353\300\000\000\001\003\023\137\257\327\353\300\000\000\001\004\023\137\257\327\353\300\000\000\001\267' >"$media/mpeg2-dual-prime-in-a-p-picture-before-a-b-picture.m2v"
+# Skipped macroblocks.
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\163\000\000\001\267' >"$media/damaged-picture-ends-in-skipped-macroblocks-p.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\101\200\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\171\200\000\000\001\267' >"$media/damaged-picture-ends-in-skipped-macroblocks-b.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\370\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\163\000\000\001\267' >"$media/damaged-picture-ends-in-skipped-macroblocks-p.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\370\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\370\210\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\171\200\000\000\001\267' >"$media/damaged-picture-ends-in-skipped-macroblocks-b.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\160\300\000\000\001\267' >"$media/damaged-skip-past-the-picture-end.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\370\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\160\300\000\000\001\267' >"$media/damaged-skip-past-the-picture-end.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\164\000\000\001\267' >"$media/damaged-skip-short-of-the-picture-end.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\163\070\000\000\001\002\022\171\347\234\000\000\001\003\022\171\347\234\000\000\001\267' >"$media/damaged-skip-over-a-row-end.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\236\160\000\000\001\002\022\171\347\234\000\000\001\003\022\171\347\234\000\000\001\267' >"$media/damaged-slice-over-a-row-end.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\101\200\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\022\071\112\122\042\127\200\000\000\001\267' >"$media/damaged-skip-after-an-intra-macroblock-in-a-b-picture.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\164\160\000\000\001\267' >"$media/mpeg2-skip-inside-a-row-p.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\101\200\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\172\274\000\000\001\267' >"$media/mpeg2-skip-inside-a-row-b.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\370\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\164\160\000\000\001\267' >"$media/mpeg1-skip-inside-a-row-p.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\370\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\370\210\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\172\274\000\000\001\267' >"$media/mpeg1-skip-inside-a-row-b.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\370\200\000\000\001\001\022\171\347\107\236\171\347\236\160\000\000\001\267' >"$media/mpeg1-skip-over-a-row-end.m1v"
+# Macroblock stuffing.
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\160\037\074\363\200\000\000\001\267' >"$media/damaged-macroblock-stuffing-p.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\101\200\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\170\017\337\277\170\000\000\001\267' >"$media/damaged-macroblock-stuffing-b.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\171\347\234\000\000\001\267' >"$media/mpeg2-without-macroblock-stuffing-p.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\373\200\000\000\001\265\201\037\363\101\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\373\270\000\000\001\265\201\021\023\101\200\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\176\375\373\300\000\000\001\267' >"$media/mpeg2-without-macroblock-stuffing-b.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\127\377\370\200\000\000\001\001\022\171\347\234\000\000\001\002\022\171\347\234\000\000\001\003\022\160\037\074\363\200\000\000\001\267' >"$media/mpeg1-macroblock-stuffing-p.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\371\075\051\110\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\227\377\370\200\000\000\001\001\022\077\256\122\224\210\243\343\122\224\210\243\343\122\224\210\243\343\122\224\210\200\000\000\001\002\022\077\151\112\122\042\217\215\112\122\042\217\215\112\122\042\217\215\112\122\042\000\000\001\003\022\075\224\245\042\050\370\324\245\042\050\370\324\245\042\050\370\324\245\042\040\000\000\001\000\000\137\377\370\210\000\000\001\001\023\176\375\373\300\000\000\001\002\023\176\375\373\300\000\000\001\003\023\170\017\337\277\170\000\000\001\267' >"$media/mpeg1-macroblock-stuffing-b.m1v"
+# Intra DC.
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\374\375\176\201\245\362\170\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/damaged-dc-below-zero.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\373\101\200\000\000\001\001\023\377\077\327\372\001\245\374\237\210\277\250\122\224\210\277\250\122\224\210\277\250\122\224\210\200\000\000\001\002\023\374\317\112\122\042\376\241\112\122\042\376\241\112\122\042\376\241\112\122\042\000\000\001\003\023\366\024\245\042\057\352\024\245\042\057\352\024\245\042\057\352\024\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\217\377\373\101\200\000\000\001\001\023\376\270\122\224\210\277\215\322\224\210\277\215\322\224\210\277\215\322\224\210\200\000\000\001\002\023\375\241\112\122\042\376\067\112\122\042\376\067\112\122\042\376\067\112\122\042\000\000\001\003\023\366\024\245\042\057\343\164\245\042\057\343\164\245\042\057\343\164\245\042\040\000\000\001\267' >"$media/damaged-dc-below-zero-at-10-bits.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\373\375\374\377\277\100\337\047\210\276\245\051\110\213\352\122\224\210\276\245\051\110\210\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/damaged-dc-size-9.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\373\375\374\377\277\100\337\047\210\276\245\051\110\213\352\122\224\210\276\245\051\110\210\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/damaged-dc-size-9.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\374\377\176\377\276\001\174\236\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\217\377\363\101\200\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/mpeg2-dc-edges.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\011\304\040\240\000\000\001\265\024\212\000\001\000\000\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\265\217\377\373\101\200\000\000\001\001\023\377\077\367\373\377\277\200\027\362\176\042\376\241\112\122\042\376\241\112\122\042\376\241\112\122\042\000\000\001\002\023\374\317\112\122\042\376\241\112\122\042\376\241\112\122\042\376\241\112\122\042\000\000\001\003\023\366\024\245\042\057\352\024\245\042\057\352\024\245\042\057\352\024\245\042\040\000\000\001\000\000\117\377\370\000\000\001\265\217\377\373\101\200\000\000\001\001\023\376\270\122\224\210\277\215\322\224\210\277\215\322\224\210\277\215\322\224\210\200\000\000\001\002\023\375\241\112\122\042\376\067\112\122\042\376\067\112\122\042\376\067\112\122\042\000\000\001\003\023\366\024\245\042\057\343\164\245\042\057\343\164\245\042\057\343\164\245\042\040\000\000\001\267' >"$media/mpeg2-dc-edges-at-10-bits.m2v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\374\377\176\377\276\001\174\236\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/mpeg1-dc-edges.m1v"
+printf '%b' '\000\000\001\263\004\000\060\023\377\377\340\240\000\000\001\270\000\010\000\100\000\000\001\000\000\017\377\370\000\000\001\001\023\374\375\176\201\245\362\170\213\352\122\224\210\276\245\051\110\213\352\122\224\210\200\000\000\001\002\023\363\064\245\042\057\251\112\122\042\372\224\245\042\057\251\112\122\042\000\000\001\003\023\331\112\122\042\372\224\245\042\057\251\112\122\042\372\224\245\042\040\000\000\001\000\000\117\377\370\000\000\001\001\023\372\345\051\110\213\343\122\224\210\276\065\051\110\213\343\122\224\210\200\000\000\001\002\023\366\224\245\042\057\215\112\122\042\370\324\245\042\057\215\112\122\042\000\000\001\003\023\331\112\122\042\370\324\245\042\057\215\112\122\042\370\324\245\042\040\000\000\001\267' >"$media/mpeg1-dc-below-zero.m1v"
+
+# --- MPEG-2 frames coded as two field pictures -------------------------------------------------
+# FFmpeg's MPEG-2 encoder writes frame pictures only, so examples/fixture_sources.rs writes
+# these streams bit by bit. tests/support/field_pictures.rs lists them, says what is wrong with
+# each one that must be refused, and knows every sample of the sound ones. names.txt lists the
+# streams of this run: the directory may hold files of an earlier one.
+while read -r name; do
+  log "$name.m2v"
+  cp "$sources/field-pictures/$name.m2v" "$media/"
+done <"$sources/field-pictures/names.txt"
+# Two sequences joined with the sequence end code of the first between them. The first frame
+# of the second is two I field pictures in the one file and an I field picture with a P field
+# picture in the other.
+log mpeg2-field-pictures-of-two-sequences.m2v
+cat "$media/mpeg2-field-pictures-with-i-fields.m2v" \
+  "$media/mpeg2-field-pictures-with-i-fields.m2v" \
+  >"$media/mpeg2-field-pictures-of-two-sequences.m2v"
+log unproven-p-field-picture-after-a-sequence-end-code.m2v
+cat "$media/mpeg2-field-pictures-top-first.m2v" "$media/mpeg2-field-pictures-top-first.m2v" \
+  >"$media/unproven-p-field-picture-after-a-sequence-end-code.m2v"
+# The same packets in a program stream and in a transport stream. An elementary stream states
+# no time for its I and P pictures, and FFmpeg works them out for the two containers.
+field_pictures=(-map_metadata -1 -fflags +bitexact)
+log mpeg2-field-pictures-top-first.mpg
+ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy "${field_pictures[@]}" \
+  -f vob "$media/mpeg2-field-pictures-top-first.mpg"
+log mpeg2-field-pictures-bottom-first.ts
+ff -fflags +genpts -i "$media/mpeg2-field-pictures-bottom-first.m2v" -c copy \
+  "${field_pictures[@]}" -f mpegts "$media/mpeg2-field-pictures-bottom-first.ts"
+
+rm -r "$scratch"
+ls -l "$media" >&2

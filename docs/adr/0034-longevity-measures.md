@@ -6,7 +6,7 @@ consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
 
-# Measures that keep psecheck from decaying with age
+# Measures that keep seizurecheck from decaying with age
 
 ## Context and Problem Statement
 
@@ -19,13 +19,13 @@ owner quoted that phrase ([copyedited](../design-interview-2026-11-13.md#how-thi
 > "but it's breaking in slow motion". I don't want it to break in slow motion.
 
 The agent read the phrase as being about PEAT's age, not about slow-motion video (18:04:20 UTC), and
-took from it the requirement that psecheck must not decay the same way. Slow-motion footage is
+took from it the requirement that seizurecheck must not decay the same way. Slow-motion footage is
 covered separately, because the analysis measures real time from frame timestamps. What keeps
-psecheck working as formats, platforms and dependencies change?
+seizurecheck working as formats, platforms and dependencies change?
 
 ## Decision Drivers
 
-* New video formats should work without changes to psecheck.
+* New video formats should work without changes to seizurecheck.
 * Nothing should depend on a proprietary or unmaintained engine.
 * A platform breaking should be found by CI, not by users.
 * Dependencies should stay current without anyone remembering to update them.

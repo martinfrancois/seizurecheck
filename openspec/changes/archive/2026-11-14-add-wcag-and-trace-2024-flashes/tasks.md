@@ -2,7 +2,7 @@
 
 ## 1. Rule sets and the viewing condition
 
-- [x] 1.1 Extend `crates/psecheck-core/tests/rule_set.rs`: the labels, clauses and limits of
+- [x] 1.1 Extend `crates/seizurecheck-core/tests/rule_set.rs`: the labels, clauses and limits of
       WCAG 2.3.1 and the Trace Center 2024 proposal, each limit at its boundary
 - [x] 1.2 Add the two rule sets, the new limit types and the `viewing_condition` module
 
@@ -11,7 +11,7 @@
 - [x] 2.1 Work out, outside the code base, the code values around a Michelson contrast of 1/17,
       the window sizes under stated viewing conditions in 60-digit decimal arithmetic, and a
       model of the fine pattern test for checkerboards, bars and noise
-- [x] 2.2 Write the tests under `crates/psecheck-core/tests/flash/`: windows at 1920 by 1080,
+- [x] 2.2 Write the tests under `crates/seizurecheck-core/tests/flash/`: windows at 1920 by 1080,
       1280 by 720, 3840 by 2160, 4:3 and portrait with exactly 25% for both comparisons, a
       stated viewing condition, fine patterns, the synchrony gate at 30, 49, 50 and 60 frames
       per second, a small area between two large ones, fast flashes at 144 and 240 frames per
@@ -28,7 +28,7 @@
 - [x] 4.1 Add the windows, the admission rules and the area test per rule set
 - [x] 4.2 Run the tests of groups 2 and 3 against an area stage that finds nothing in a window,
       and see every test that expects a fail under the two rule sets fail
-- [x] 4.3 Make `cargo test -p psecheck-core` pass
+- [x] 4.3 Make `cargo test -p seizurecheck-core` pass
 - [x] 4.4 Date a transition at the frames in which its pixel changes, after the synchrony tests
       at 49 and 60 frames per second failed, and check that the three pinned digests stay
 - [x] 4.5 Pin the digests of the two new rule sets

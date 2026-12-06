@@ -11,7 +11,7 @@ fail a changing pattern over 25%. The loss is up to 0.278% of a 1920 x 1080 fram
 stripes and up to 0.567% for fine slanted ones.
 
 Issue:
-[A pattern just over the area limit passes when its edge row of tiles holds only a few of its rows](https://github.com/martinfrancois/psecheck/issues/90).
+[A pattern just over the area limit passes when its edge row of tiles holds only a few of its rows](https://github.com/martinfrancois/seizurecheck/issues/90).
 
 ## What Changes
 
@@ -37,6 +37,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/frame_map.rs`, `area.rs` and `detector.rs`, the analysis
+`crates/seizurecheck-core/src/pattern/frame_map.rs`, `area.rs` and `detector.rs`, the analysis
 versions of the four rule sets with a pattern rule and the results pinned with them, ADR 0175,
 and `docs/architecture/pattern-model.md`.

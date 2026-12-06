@@ -1,6 +1,6 @@
 # MPEG macroblock checks
 
-This inventory supports [issue 166](https://github.com/martinfrancois/psecheck/issues/166).
+This inventory supports [issue 166](https://github.com/martinfrancois/seizurecheck/issues/166).
 It separates checked values, ignored syntax and context restrictions, and says for each which
 test or which reason covers it. It does not establish that every malformed MPEG stream is refused.
 
@@ -10,7 +10,7 @@ The original audit inspected FFmpeg 9.0.2 with the helper's patches at
 [33c4bb04](https://github.com/martinfrancois/ffmpeg-decode-static/commit/33c4bb04419860f43d7465df248ba98bc693447d).
 The patch manifest identifies the modified source files. Function names below
 refer to that patched source. Consumer guards refer to
-`crates/psecheck-decode/src/mpeg_video.rs`.
+`crates/seizurecheck-decode/src/mpeg_video.rs`.
 
 The helper's [retained motion tests](https://github.com/martinfrancois/ffmpeg-decode-static/blob/39f9359bc4668ef4994abace54c2ffea0359ac89/tests/mpeg-motion-branches.c)
 exercise all ten motion-reader call sites. They have 20 invalid component cases,
@@ -29,12 +29,12 @@ all constraints in the inventory.
 The historical audit at 33c4bb04 found that all three macroblock quantiser-update
 branches accepted code zero. The helper subsequently corrected them in
 [4dbdfb0](https://github.com/martinfrancois/ffmpeg-decode-static/commit/4dbdfb0ad84c0266583d39d8234d3522a1f5855d),
-included in the verified release pinned by `crates/psecheck-decode/ffmpeg-pin.toml`.
+included in the verified release pinned by `crates/seizurecheck-decode/ffmpeg-pin.toml`.
 Under `AV_EF_EXPLODE`, intra, implicit-zero-motion and
 explicit-motion updates now return `InvalidData` for zero. Nonzero updates retain
 their decoded values. The shared reader covers MPEG-1 and MPEG-2; VCR2 and decoding
 without `explode` retain their existing policy. This does not add a macroblock
-parser to psecheck.
+parser to seizurecheck.
 
 [Helper ADR 0009](https://github.com/martinfrancois/ffmpeg-decode-static/blob/4dbdfb0ad84c0266583d39d8234d3522a1f5855d/docs/adr/0009-reject-zero-macroblock-quantiser.md)
 records the normative basis and policy. ISO/IEC 11172-2:1993 sections 2.4.2.7 and
@@ -87,7 +87,7 @@ picture goes through the same check and has no stream of its own.
 | Slice quantiser | `mpeg_decode_slice` rejects zero; the consumer also rejects zero in the slice header. | Consumer slice-header tests include zero. Macroblock updates are separate. |
 | Extra slice information | The decoder checks termination of the skipped information. | Payload values do not enter reconstruction state. Framing still matters. |
 | Initial macroblock address | Invalid VLC and an address outside the row fail. The consumer also checks increment overflow and MPEG-2 stuffing. | Consumer first-column and raster-order tests cover these checks. |
-| Later address increments | Invalid VLC, invalid end-of-slice conditions and skips in I pictures fail. Since ADR 0309 an increment that reaches or passes the end of the picture with no macroblock after it fails too. | Fixtures: `damaged-picture-ends-in-skipped-macroblocks-*`, `damaged-skip-past-the-picture-end.*`, and `damaged-skip-short-of-the-picture-end.m2v` for an increment that stops before the end. An MPEG-2 skip or slice over a row end fails through the decoder's count of macroblocks when it decodes on one thread, as psecheck does: `damaged-skip-over-a-row-end.m2v`, `damaged-slice-over-a-row-end.m2v`. MPEG-1 allows a skip over a row end: `mpeg1-skip-over-a-row-end.m1v`. |
+| Later address increments | Invalid VLC, invalid end-of-slice conditions and skips in I pictures fail. Since ADR 0309 an increment that reaches or passes the end of the picture with no macroblock after it fails too. | Fixtures: `damaged-picture-ends-in-skipped-macroblocks-*`, `damaged-skip-past-the-picture-end.*`, and `damaged-skip-short-of-the-picture-end.m2v` for an increment that stops before the end. An MPEG-2 skip or slice over a row end fails through the decoder's count of macroblocks when it decodes on one thread, as seizurecheck does: `damaged-skip-over-a-row-end.m2v`, `damaged-slice-over-a-row-end.m2v`. MPEG-1 allows a skip over a row end: `mpeg1-skip-over-a-row-end.m1v`. |
 | Later MPEG-2 stuffing | Since ADR 0309 the stuffing code fails in MPEG-2, before the first and before a later increment. MPEG-1 keeps it. | Fixtures: `damaged-macroblock-stuffing-*.m2v`, with `mpeg2-without-macroblock-stuffing-*` and `mpeg1-macroblock-stuffing-*` as controls. Before the first increment the consumer refused it already. |
 | Skipped macroblocks | P skips use zero forward motion; B skips reuse previous motion and reject an intra predecessor. | Fixtures: `damaged-skip-after-an-intra-macroblock-in-a-b-picture.m2v`, and `*-skip-inside-a-row-*` as controls in P and B pictures of both codecs. FFmpeg 9.0.2 has no open note at a row boundary. |
 | Macroblock type | Invalid I codes and invalid P/B VLCs fail in `mpeg_decode_mb`. | Tables restrict the resulting flags. No dedicated malformed-type regression was identified in the retained suites. |

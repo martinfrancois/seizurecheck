@@ -22,7 +22,7 @@ adds 81 bytes per pixel, and the two tests of this record now peak at 1.78 and 2
 The pattern tests `uhd-period-6` and `uhd-period-8` analyse 16 still frames of 3840 by 2160 pixels,
 8,294,400 pixels each, under ITU-R BT.1702-3, Ofcom, the provisional ISO 9241-391 and NHK/JBA. Each peaked at
 1.66 and 1.89 GB on `main` at e5e5ab2e
-([issue 54](https://github.com/martinfrancois/psecheck/issues/54)). The issue asks that the flash
+([issue 54](https://github.com/martinfrancois/seizurecheck/issues/54)). The issue asks that the flash
 stages hold less per pixel and that both tests stay under 1 GB, or that a record says why they
 cannot. A change may only hold the same values in less memory: no threshold, frame or analysis
 version may change, and the pinned digests must stay as they are.
@@ -111,7 +111,7 @@ counting stage adds 32 bytes per pixel or more, as
 The pinned digests of `generated_digest.rs`, `result_digest.rs`, the pattern tests and the real
 footage pass unchanged, and `every_number_of_threads_gives_the_same_analysis` compares 1, 2, 3 and
 16 threads. Compile-time checks next to `Track`, `Extrema` and `ChannelLeg` fail the build when
-one of them grows again. The figures of the `psecheck` command come back with the inputs and the
+one of them grows again. The figures of the `seizurecheck` command come back with the inputs and the
 command of [Performance](../performance.md#memory-per-pixel). The figures of the two tests came
 from a program outside the repository that renders the test's frames and analyses them as
 `tests/pattern/support.rs` does, and reads the peak resident set from `/proc/self/status`.
@@ -169,7 +169,7 @@ peak resident set.
 | `uhd-period-8` | 1,887.9 MB | 1,480.6 MB |
 
 The instructions in user mode fell by 0.1% to 0.2%: 277.3 against 276.7 billion and 426.2 against
-425.8 billion. The `psecheck` command peaked at 2,926 MiB before and 2,539 MiB after on red
+425.8 billion. The `seizurecheck` command peaked at 2,926 MiB before and 2,539 MiB after on red
 flashes at 3840 by 2160 under the same four rule sets, and at 5,827 and 5,017 MiB under all six on
 2 seconds of a 3840 by 2160 clip at 60 frames per second, with the same report.
 [Performance](../performance.md#memory-per-pixel) has every selection.

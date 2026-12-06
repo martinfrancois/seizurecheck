@@ -53,7 +53,7 @@ memory during the analysis and was within the run-to-run noise in time.
 ### Confirmation
 
 `a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area` in
-`crates/psecheck-cli/tests/reports.rs`, and the unit tests in `crates/psecheck-cli/src/stills.rs`.
+`crates/seizurecheck-cli/tests/reports.rs`, and the unit tests in `crates/seizurecheck-cli/src/stills.rs`.
 
 ## Pros and Cons of the Options
 

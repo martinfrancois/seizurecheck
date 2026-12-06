@@ -5,7 +5,7 @@
 The decoder SHALL time the frames of an MP4 or MOV video track by the track's edit list, which it
 reads itself. A frame SHALL be yielded from the later of its own start and its edit's start, as
 ISO/IEC 14496-12:2015, 8.6.6 notes for a sample an edit enters, and not past the edit's end. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: The first edit starts inside a frame
 
@@ -23,7 +23,7 @@ ISO/IEC 14496-12:2015, 8.6.6 notes for a sample an edit enters, and not past the
 
 Empty edits before the first edit that shows media SHALL delay the frames, and a last edit of no
 length SHALL run to the end of the media, also in a fragmented file. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: A fragmented file with an edit list
 
@@ -36,7 +36,7 @@ length SHALL run to the end of the media, also in a fragmented file. Why:
 
 The decoder SHALL end with a not-read error where an edit after the first starts inside the time
 a frame is shown for. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: A second edit that starts inside a frame
 
@@ -51,7 +51,7 @@ The decoder SHALL end with a not-read error, naming the form, where an empty edi
 that shows media, an edit plays at another rate than 1, an edit's media starts before the end of
 the edit before, an edit before the last has no length, or the list repeats outside an AVIF image
 sequence. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: A dwell
 
@@ -64,7 +64,7 @@ The decoder SHALL end with a not-read error, naming the cause, where the fragmen
 file give a sample of the video track a negative composition offset, by which FFmpeg moves the
 frame times, and where FFmpeg returns frames out of the order of their times at the border of an
 edit. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: Fragments with negative composition offsets
 

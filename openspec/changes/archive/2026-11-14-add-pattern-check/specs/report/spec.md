@@ -19,10 +19,10 @@ every JSON report SHALL be valid against it.
 - **WHEN** a field of the report changes and the checked-in schema is not regenerated
 - **THEN** the tests fail and name the command that regenerates the schema
 
-### Requirement: What psecheck does not check yet
+### Requirement: What seizurecheck does not check yet
 
-The report SHALL list what psecheck does not check yet, and the HTML report SHALL say so next to
-the verdicts. Since psecheck checks regular patterns, the analysis core names nothing.
+The report SHALL list what seizurecheck does not check yet, and the HTML report SHALL say so next to
+the verdicts. Since seizurecheck checks regular patterns, the analysis core names nothing.
 
 #### Scenario: Patterns not checked
 
@@ -33,7 +33,7 @@ the verdicts. Since psecheck checks regular patterns, the analysis core names no
 #### Scenario: Everything checked
 
 - **WHEN** the command writes a report
-- **THEN** its list of what psecheck does not check yet is empty
+- **THEN** its list of what seizurecheck does not check yet is empty
 
 ## ADDED Requirements
 

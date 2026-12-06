@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) reproduces whole-frame
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) reproduces whole-frame
 3.75 Hz flashing between black and 31 cd/m2 that passes every rule set. No part of its rise
 reaches the critical difference within the borrowed 66 ms duration.
 
@@ -61,7 +61,7 @@ those decisions and red trajectories.
 
 ### Confirmation
 
-Run `ci/run cargo test -p psecheck-core --test flash`. The slow-triangle, fade, frame-rate and
+Run `ci/run cargo test -p seizurecheck-core --test flash`. The slow-triangle, fade, frame-rate and
 time-range tests exercise the public Analyzer. Record the Trace digests and real-footage
 results with WCAG's new analysis version; inspect changed verdicts rather than copying old
 results under a new version.

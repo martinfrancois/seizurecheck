@@ -1,10 +1,10 @@
 # The project's own workflow: OpenSpec's spec-driven schema plus an `adr` step
-# between design and tasks. It lives in openspec/schemas/psecheck/, and
+# between design and tasks. It lives in openspec/schemas/seizurecheck/, and
 # docs/adr/0002-openspec-changes-with-a-decision-review-step.md says why.
-schema: psecheck
+schema: seizurecheck
 
 context: |
-  psecheck is a Rust command-line tool and library. It gives a pass or fail for
+  seizurecheck is a Rust command-line tool and library. It gives a pass or fail for
   one video file against each published photosensitive epilepsy standard, with
   a report that says where, when and why. It never calls a video "safe" and
   gives no overall verdict.
@@ -23,7 +23,7 @@ context: |
     tables where it can, the `libm` crate where it needs floating-point
     functions, no fused multiply-add, and no iteration order that depends on
     the platform. The rules are in docs/agents/rust-style.md.
-  - psecheck-core never depends on FFmpeg. Decoding stays behind an interface
+  - seizurecheck-core never depends on FFmpeg. Decoding stays behind an interface
     in its own crate.
   - Standards documents, text extracted from them, and media without an open
     licence never enter the repository. Restate a rule in your own words and

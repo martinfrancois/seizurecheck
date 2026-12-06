@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck checks six standards on every run unless the user selects fewer. Their limits overlap:
+seizurecheck checks six standards on every run unless the user selects fewer. Their limits overlap:
 for sRGB content, ITU-R, Ofcom, ISO and WCAG use the same critical difference. Standards get new
 editions, the owner wants an analysis version per standard, regular patterns will join the flash
 checks, and several measurement questions are still open until real footage has been measured.
@@ -21,7 +21,7 @@ How is the analysis core structured so that all of this fits without rework?
 * One decode and one pass over the frames for all selected standards.
 * A new edition of a standard should be data and tests.
 * An analysis version per standard that rises exactly when a verdict could change.
-* `psecheck-core` stays free of FFmpeg and can compile to WebAssembly.
+* `seizurecheck-core` stays free of FFmpeg and can compile to WebAssembly.
 * Open points must have a place to land.
 
 ## Considered Options

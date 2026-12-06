@@ -26,7 +26,7 @@ Checkerboards SHALL NOT count; the motion requirement below says which patterns 
 ### Requirement: The synthetic set gives its expected verdicts
 
 Every test of `docs/research/data/pattern-synthetic-set.json` SHALL give its expected verdict
-under each rule set psecheck checks, and raise the warnings the test names.
+under each rule set seizurecheck checks, and raise the warnings the test names.
 
 #### Scenario: The synthetic set
 

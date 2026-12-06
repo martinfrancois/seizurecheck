@@ -30,7 +30,7 @@ edition of either text was at hand.
 ### Requirement: The frame times of an MPEG-1 elementary stream
 
 The decoder SHALL give the frames of an MPEG-1 elementary stream no stored time: the first starts
-at 0 and each next one a period of the rate of the first sequence header psecheck reads after the
+at 0 and each next one a period of the rate of the first sequence header seizurecheck reads after the
 one before, and every frame is counted as estimated. MPEG-2 elementary streams and MPEG-1 video in a container that
 stores times SHALL keep FFmpeg's times. This is an interpretation, settled in
 `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
@@ -59,7 +59,7 @@ stores times SHALL keep FFmpeg's times. This is an interpretation, settled in
 
 - **WHEN** an MPEG-1 elementary stream at 30 frames per second is decoded whose first sequence
   header FFmpeg does not find when it opens the stream
-- **THEN** the frames are 1/30 s apart, the rate of the sequence header psecheck reads first
+- **THEN** the frames are 1/30 s apart, the rate of the sequence header seizurecheck reads first
 
 #### Scenario: MPEG-1 video in a program stream
 

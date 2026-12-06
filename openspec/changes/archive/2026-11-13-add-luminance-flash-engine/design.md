@@ -9,7 +9,7 @@ ISO 9241-391 as data. The sections "Transition detection", "Counting", "Flash ar
 "Boundaries as encoded" and "Shape of the core" of that page say what to compute. This page says
 how the code is laid out and which points that page left open.
 
-`psecheck-core` has the `Frame` type, colour conversion and photometry. It forbids `unsafe` and
+`seizurecheck-core` has the `Frame` type, colour conversion and photometry. It forbids `unsafe` and
 must not depend on FFmpeg.
 
 ## Goals / Non-Goals
@@ -29,7 +29,7 @@ must not depend on FFmpeg.
   are enumerations with one variant each, where those rule sets add theirs.
 - A viewing condition. No rule set of this change needs one. The change that adds WCAG adds the
   parameter to `Analyzer::new`.
-- Decoding, the command and the report. `psecheck-report` has its own input model
+- Decoding, the command and the report. `seizurecheck-report` has its own input model
   (ADR 0061), and the command will map an `Analysis` to it.
 - Work on horizontal bands. The analysis runs on one thread. The per-pixel state is laid out in
   planes that split by rows, so a later change can add bands and measure them.
@@ -77,7 +77,7 @@ must not depend on FFmpeg.
   `broadcast_30fps_combo01/f004_001fr` and `f006_002fr`, which fail on red flashes alone. The
   test fails when a listed expectation starts to agree and when an unlisted one disagrees, so the
   change that adds red flashes must remove its two.
-- `psecheck-core` is optimised in the development profile. Its flash tests ran for 392 s without
+- `seizurecheck-core` is optimised in the development profile. Its flash tests ran for 392 s without
   and run for 18 s with it.
 
 ## Risks / Trade-offs

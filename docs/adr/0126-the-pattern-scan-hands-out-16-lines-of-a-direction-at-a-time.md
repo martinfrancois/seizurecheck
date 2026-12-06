@@ -24,7 +24,7 @@ run on several threads with the same result on any number of them?
 * Every result is the same for every number of threads.
 * The scan of one line reads only that line and writes only its own samples, so lines can be
   scanned in any order.
-* No `unsafe` in `psecheck-core`, and no second way of splitting work besides `Bands`.
+* No `unsafe` in `seizurecheck-core`, and no second way of splitting work besides `Bands`.
 * No slower on one thread than the scan it replaces.
 
 ## Considered Options
@@ -62,7 +62,7 @@ own pixels, and on one thread it took 90 to 102% of the time of the scan it repl
 
 ### Confirmation
 
-`crates/psecheck-core/tests/pattern/synthetic.rs` has
+`crates/seizurecheck-core/tests/pattern/synthetic.rs` has
 `every_number_of_threads_gives_the_same_analysis_of_patterns`, which compares the whole analysis
 on 1, 2, 3 and 16 threads for tests of the synthetic set along every direction, with motion and on
 part of the frame. A unit test in `scan.rs` checks that every pixel reads the sample its line

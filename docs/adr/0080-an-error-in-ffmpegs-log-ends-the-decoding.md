@@ -8,12 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An error in FFmpeg's log ends the decoding
 
-Narrowed by [ADR 0191](0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md):
+Narrowed by [ADR 0191](0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md):
 a message of one of FFmpeg's own decoders for an audio, a subtitle or an attached stream no
 longer ends the decoding, and by
 [ADR 0198](0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
 neither do the messages of FFmpeg's own video decoders while a file opens, when its MPEG video
-starts inside a sequence and psecheck leaves out the packets they are about. Narrowed by
+starts inside a sequence and seizurecheck leaves out the packets they are about. Narrowed by
 [ADR 0202](0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md): AV1 is
 decoded in strict mode, and damage in the coded data of most other codecs leaves no sign.
 
@@ -104,8 +104,8 @@ that neither way places is counted, and every open file treats a new one as its 
   file. None was seen on the fixtures that must decode.
 * Bad, because the damage named above that leaves no sign gets a verdict. A report cannot say
   that a file is complete, only that nothing showed damage.
-  [Issue 12](https://github.com/martinfrancois/psecheck/issues/12) is about noticing a missing
-  frame in more cases and [issue 13](https://github.com/martinfrancois/psecheck/issues/13)
+  [Issue 12](https://github.com/martinfrancois/seizurecheck/issues/12) is about noticing a missing
+  frame in more cases and [issue 13](https://github.com/martinfrancois/seizurecheck/issues/13)
   about a stream that ends early.
 * Bad, because with frame threads the number of frames handed out before the error, and the byte
   offset in the error, depend on how far the reader was ahead. The offset is the one of the last
@@ -115,7 +115,7 @@ that neither way places is counted, and every open file treats a new one as its 
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/refusals.rs`:
+`crates/seizurecheck-decode/tests/decode/refusals.rs`:
 `a_file_cut_off_at_or_inside_a_frame_is_damaged`, `damaged_container_structure_is_reported` and
 `damaged_frame_data_is_reported_also_when_ffmpeg_only_logs_it`. The last one holds the two
 fixtures that only the log gives away.

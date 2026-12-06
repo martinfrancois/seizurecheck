@@ -5,7 +5,7 @@
 The synthetic set expects four passes for a full frame of stationary dots on a square lattice
 turned by 12 degrees. Ofcom Annex 1, paragraphs 5 and 5.1, counts discernible rows of repeated
 elements at any orientation. The fixture exceeds the contrast, pair count, time and area limits.
-[Issue 246](https://github.com/martinfrancois/psecheck/issues/246)
+[Issue 246](https://github.com/martinfrancois/seizurecheck/issues/246)
 
 ## What Changes
 

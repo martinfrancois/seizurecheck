@@ -1,6 +1,6 @@
 ## Why
 
-In [issue 298](https://github.com/martinfrancois/psecheck/issues/298), single-pixel grain breaks the scan chains inside stationary stripes. All four pattern rules pass although every sample in a light stripe exceeds every sample in its dark neighbours by the critical difference.
+In [issue 298](https://github.com/martinfrancois/seizurecheck/issues/298), single-pixel grain breaks the scan chains inside stationary stripes. All four pattern rules pass although every sample in a light stripe exceeds every sample in its dark neighbours by the critical difference.
 
 ## What Changes
 

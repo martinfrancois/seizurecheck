@@ -14,7 +14,7 @@ A GIF states the delay of an image in a graphic control extension before it. The
 optional. [ADR 0224](0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md)
 analyses a frame for 100 ms where Chromium, Firefox and Safari all show it so, and takes the
 other delays from FFmpeg. For an image without an extension, FFmpeg and the browsers read
-different delays ([issue 229](https://github.com/martinfrancois/psecheck/issues/229)):
+different delays ([issue 229](https://github.com/martinfrancois/seizurecheck/issues/229)):
 
 * FFmpeg's GIF parser keeps the delay of the last extension it read. It sets the delay only when it
   reads an extension
@@ -47,7 +47,7 @@ Which delay should the analysis give a GIF image without a graphic control exten
   ([ADR 0078](0078-animated-images-are-analysed-as-loops.md)).
 * Where the readings differ, the analysis must not be more lenient than the browser that shows the
   most flashes.
-* A file that decoded before must not be refused because psecheck and FFmpeg count its frames
+* A file that decoded before must not be refused because seizurecheck and FFmpeg count its frames
   differently.
 
 ## Considered Options
@@ -60,9 +60,9 @@ Which delay should the analysis give a GIF image without a graphic control exten
 
 Chosen option: "Give the image the delay of 0 the browsers read, and keep FFmpeg's times where its
 frames may differ from the images", because it gives the analysis the frames Firefox and Chromium
-show, and changes no file whose frames psecheck cannot match to FFmpeg's.
+show, and changes no file whose frames seizurecheck cannot match to FFmpeg's.
 
-* Where psecheck reads the GIF for its play count and its delays of 0
+* Where seizurecheck reads the GIF for its play count and its delays of 0
   ([ADR 0224](0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md)), it
   notes for each image the delay of the graphic control extension since the image before, or that
   there is none. An image without one has a delay of 0 and lasts 100 ms, and every later frame of
@@ -81,7 +81,7 @@ show, and changes no file whose frames psecheck cannot match to FFmpeg's.
   reads the delay from the bytes of the block and, for a block of 1 or 2 bytes, from the length
   byte after it. Wuffs stops at such a block with an error. FFmpeg reads the delay of a second
   block again from that block, and Wuffs stops at it too. A frame whose time FFmpeg reads
-  otherwise than psecheck computed ends the decoding with the error of
+  otherwise than seizurecheck computed ends the decoding with the error of
   [ADR 0170](0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md), as an APNG
   delay does.
 * A graphic control extension longer than 4 bytes states its delay in its first 4, as Firefox, the
@@ -102,12 +102,12 @@ show, and changes no file whose frames psecheck cannot match to FFmpeg's.
 
 ### Confirmation
 
-The unit tests in `crates/psecheck-decode/src/plays.rs` give an image without an extension 100 ms
+The unit tests in `crates/seizurecheck-decode/src/plays.rs` give an image without an extension 100 ms
 and count it, keep FFmpeg's times where the carried delay is 0 already, where the first image has
 no extension, where an extension is shorter than 4 bytes or has a second block, where a second
 image comes before any extension, after a stray byte, and where a second GIF follows the trailer,
 and read the delay of a longer extension.
-`crates/psecheck-decode/tests/decode/shown_delays.rs` decodes the fixture
+`crates/seizurecheck-decode/tests/decode/shown_delays.rs` decodes the fixture
 `gif-without-a-graphic-control-extension-before-the-second-image.gif`, three frames of 500 ms
 whose second extension `generate.sh` removes: the frames start at 0, 500 and 600 ms, the second
 pass at 1,100 ms, and one delay is counted.
@@ -116,12 +116,12 @@ pass at 1,100 ms, and one delay is counted.
 
 ### Give the image the delay of 0 the browsers read, and keep FFmpeg's times where its frames may differ from the images
 
-psecheck reads the delay of each image from the file, gives an image without an extension 100 ms,
+seizurecheck reads the delay of each image from the file, gives an image without an extension 100 ms,
 and keeps FFmpeg's times for a file whose frames it cannot match to its images.
 
 * Good, because the analysis sees the frames Firefox and Chromium show.
-* Good, because it reuses the exact times psecheck already gives an APNG.
-* Bad, because psecheck reads GIF blocks a second time, as FFmpeg's parser does, and has to know
+* Good, because it reuses the exact times seizurecheck already gives an APNG.
+* Bad, because seizurecheck reads GIF blocks a second time, as FFmpeg's parser does, and has to know
   where the parser splits frames.
 
 ### Keep FFmpeg's delays

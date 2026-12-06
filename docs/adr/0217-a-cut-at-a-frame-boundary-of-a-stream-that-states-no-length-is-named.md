@@ -23,13 +23,13 @@ chunk are refused as cut.
 
 ## Context and Problem Statement
 
-A file cut off must end in an error, and psecheck finds a cut inside a frame through FFmpeg's
+A file cut off must end in an error, and seizurecheck finds a cut inside a frame through FFmpeg's
 messages, a cut in MP4 through its index and a cut in Matroska through the stated size of its
 segment ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)). An H.264, HEVC, AV1,
 MPEG-1, MPEG-2 or MPEG-4 Part 2 elementary stream, and an MPEG transport or program stream, state
 neither the length of the video nor its number of frames. Cut at a frame boundary, such a file
 decodes without an error as a shorter, complete video
-([issue 13](https://github.com/martinfrancois/psecheck/issues/13)), and a pass then says nothing
+([issue 13](https://github.com/martinfrancois/seizurecheck/issues/13)), and a pass then says nothing
 about the frames that are gone.
 
 The diagnosis in issue 13 found two things in these streams:
@@ -48,7 +48,7 @@ FFmpeg shows the pictures before the cut one frame period apart, so the pictures
 come earlier than the stream meant: the 17 frames left of a 24-frame x264 stream cut that way
 last 0.68 s at 25 frames per second. A player shows the file the same way.
 
-What should psecheck say about such files, and what should it do with a hole in the display
+What should seizurecheck say about such files, and what should it do with a hole in the display
 order?
 
 ## Decision Drivers
@@ -73,11 +73,11 @@ Chosen option: "Name the limit of the format, and the pictures a hole near the e
 because it tells the reader of every such file what a pass does not cover, and says more where the
 stream itself shows that it was cut, without taking away a verdict on the frames a player shows.
 
-* `LENGTH_UNSTATED` in `crates/psecheck-decode/src/ffi/mod.rs` lists FFmpeg's readers of the
+* `LENGTH_UNSTATED` in `crates/seizurecheck-decode/src/ffi/mod.rs` lists FFmpeg's readers of the
   formats: `h264`, `hevc`, `obu`, `mpegvideo`, `m4v`, `mpegts` and `mpeg`. A file read by one of
   them gets `Notes::unstated_length`, the JSON report `video.unstated_length` (schema 2.7), and
   the summary and the HTML report a sentence that a file cut at a frame boundary looks complete.
-* Once the decoding reaches the end of an H.264, HEVC, MPEG-1 or MPEG-2 video stream, psecheck
+* Once the decoding reaches the end of an H.264, HEVC, MPEG-1 or MPEG-2 video stream, seizurecheck
   sorts the places its pictures are shown at: the picture order count of H.264 (8.2.1.1) and HEVC
   (8.3.1), and the temporal reference of MPEG video within each group of pictures, which counts
   from 0. It reads them where it already reads the slice headers and the picture headers, and
@@ -90,7 +90,7 @@ stream itself shows that it was cut, without taking away a verdict on the frames
   a picture is shown at most that many pictures after pictures decoded later. Every earlier group
   of MPEG video must hold its picture at temporal reference 0, where a group starts. A stream whose
   steps are uneven, or one with fields, a picture order count of the cycle type, or a header
-  psecheck cannot read, gets the sentence about the format only.
+  seizurecheck cannot read, gets the sentence about the format only.
 * MPEG video takes its places into the same `DisplayOrder` as H.264 and HEVC, not from `Shown`
   in `stuffing.rs`, which follows the temporal references to decide whether zero bytes hide a
   picture. One rule then finds the hole for all three codecs, and taking it from `Shown` would
@@ -108,9 +108,9 @@ stream itself shows that it was cut, without taking away a verdict on the frames
 * Bad, because a stream cut within its first few pictures, or after a picture that skips none,
   shows no hole, and so does every AV1 and MPEG-4 Part 2 stream and every stream of a transport or
   program stream that is not MPEG video, H.264 or HEVC. AV1 hides frames that later headers show,
-  and following them needs more of each frame header than psecheck reads.
+  and following them needs more of each frame header than seizurecheck reads.
 * Bad, because a unit of H.264 that marks every earlier picture as unused starts the count again
-  deep in the slice header, where psecheck does not read. The steps after it most often look
+  deep in the slice header, where seizurecheck does not read. The steps after it most often look
   uneven, and the stream gets the sentence about the format only. Where the count of the picture
   after it gains a turn instead, its step is a whole number of steps, and in the last 16 pictures
   of a stream that reads as a hole. No encoder in the trials wrote such a unit.
@@ -119,22 +119,22 @@ stream itself shows that it was cut, without taking away a verdict on the frames
 
 ### Confirmation
 
-`crates/psecheck-decode/src/display_order.rs` has unit tests of the steps. In
-`crates/psecheck-decode/tests/decode/unstated_length.rs`,
+`crates/seizurecheck-decode/src/display_order.rs` has unit tests of the steps. In
+`crates/seizurecheck-decode/tests/decode/unstated_length.rs`,
 `a_stream_cut_after_a_picture_shown_later_names_the_pictures_it_skips` reads the four
 `cut-after-a-picture-shown-later` fixtures, one of them past two wraps of the count, and
 `a_complete_stream_with_b_pictures_names_no_hole` reads `h264-b-pictures.h264`,
 `hevc-b-pictures.hevc`, `mpeg2-b-pictures.m2v`, `h264-open-groups.h264`,
 `starts-with-an-open-group.m2v` and other complete streams.
 `an_mpeg_recording_that_lost_its_last_picture_names_it` reads the fixtures cut inside their last
-picture. `crates/psecheck-cli/tests/cli.rs` checks both sentences, the JSON field, and that a
+picture. `crates/seizurecheck-cli/tests/cli.rs` checks both sentences, the JSON field, and that a
 check with `--to` names no hole.
 
 ## Pros and Cons of the Options
 
 ### Name the limit of the format, and the pictures a hole near the end leaves out
 
-psecheck names the limit for every file of these formats, and the hole where the display order
+seizurecheck names the limit for every file of these formats, and the hole where the display order
 shows one.
 
 * Good, because the reader learns where a pass stops, on every such file.
@@ -144,16 +144,16 @@ shows one.
 
 ### Refuse a stream whose display order shows a hole
 
-psecheck would end with an error, as it does for a frame number that skips one
+seizurecheck would end with an error, as it does for a frame number that skips one
 ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)).
 
 * Good, because no verdict is given for a file known to be cut.
 * Bad, because the frames before the cut get no verdict either, although a player shows them as
-  psecheck analyses them.
+  seizurecheck analyses them.
 
 ### Keep the row on the page of what a pass does not cover alone
 
-psecheck would say nothing in the report, and the page would stay the only place that names the
+seizurecheck would say nothing in the report, and the page would stay the only place that names the
 limit.
 
 * Good, because nothing changes.
@@ -168,7 +168,7 @@ An option such as `--frames` would make a shortfall an error.
 
 ### Refuse every format that states no length
 
-psecheck would end with an error for every file of these formats.
+seizurecheck would end with an error for every file of these formats.
 
 * Good, because no pass covers a cut file of these formats.
 * Bad, because it refuses every broadcast recording in a transport stream.

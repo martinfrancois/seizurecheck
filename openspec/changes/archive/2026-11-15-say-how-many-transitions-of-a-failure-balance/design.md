@@ -16,7 +16,7 @@ and carries it to the report.
 **Goals:**
 
 - Two whole numbers on each failure for luminance flashes, the same on any number of threads.
-- Words in the reports that say what was measured, that psecheck counts these transitions as
+- Words in the reports that say what was measured, that seizurecheck counts these transitions as
   flashing whatever makes them, and that the still frames show which it is.
 - No verdict, failure, area, count or analysis version changes.
 
@@ -59,7 +59,7 @@ per frame. Failures for red flashes and for scene changes carry none.
 `motion-counts-as-flashing` is a seventh kind of condition for an interpretation: a result
 lists it when one of its failures has at least an eighth of its transitions balanced. Every rule set
 names it among its interpretations, and the failure names it too. `rests_on_interpretation`
-stays false, because psecheck does not know whether the failure would be one without motion.
+stays false, because seizurecheck does not know whether the failure would be one without motion.
 
 ### The report
 
@@ -78,10 +78,10 @@ stays false, because psecheck does not know whether the failure would be one wit
 
 - On the failure: "61% of the transitions of this failure are balanced." On the failure's line of
   the summary, which prints the interpretation's words far below it: "61% of the transitions of
-  this failure are balanced, and psecheck counts them as flashing whatever makes them".
+  this failure are balanced, and seizurecheck counts them as flashing whatever makes them".
 - The interpretation: "Transitions are balanced where about as many pixels turned brighter as
   darker in the same frame. Motion makes such transitions, and so do lights that are lit in turn
-  and noise. psecheck counts all of them as flashing. The still frames of the HTML report show
+  and noise. seizurecheck counts all of them as flashing. The still frames of the HTML report show
   which it is."
 
 ## Risks / Trade-offs

@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 The HTML report ([ADR 0027](0027-command-defaults-exit-codes-and-report.md)) is read by editors, compliance staff
-and developers, some of whom have low vision or read in a dark room. psecheck is an accessibility
+and developers, some of whom have low vision or read in a dark room. seizurecheck is an accessibility
 tool; a report that fails accessibility guidance itself would undercut it. The owner has standing UI
 standards for his projects: WCAG AAA contrast, light and dark themes checked on every screen, and
 links that are obviously clickable. The first two were announced in the interview summary; the links

@@ -12,7 +12,7 @@ Narrowed by [ADR 0175](0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pa
 edge tiles count toward the pattern next to them, so the largest areas of the spokes' failures are
 no longer the 57.7% and 37.2% given below; both still fail, and
 `spokes_that_turn_at_one_period_a_second_are_partly_changing` in
-`crates/psecheck-core/tests/pattern/motion.rs` asserts the figures of today.
+`crates/seizurecheck-core/tests/pattern/motion.rs` asserts the figures of today.
 
 ## Context and Problem Statement
 
@@ -42,7 +42,7 @@ pixel leaves the wider stripe, so the edges where the boards advance into the na
 without a side. In the turn, a tile flows only where the flips of its pixels have a side in one
 direction, which the spokes give in part of the frame only.
 
-Should psecheck change the motion rule so that these cases flow, or keep the rule and record the
+Should seizurecheck change the motion rule so that these cases flow, or keep the rule and record the
 two cases as known limits?
 
 ## Decision Drivers
@@ -88,7 +88,7 @@ option changes a rule without footage to decide it, and the error it keeps is th
 `spokes_that_turn_at_one_period_a_second_are_partly_changing`,
 `a_pan_across_a_fence_with_narrow_gaps_is_partly_changing` and
 `a_pan_across_a_fence_of_equal_boards_and_gaps_flows` in
-`crates/psecheck-core/tests/pattern/motion.rs`. When real footage decides the case, a new record
+`crates/seizurecheck-core/tests/pattern/motion.rs`. When real footage decides the case, a new record
 supersedes this one and the tests change with it.
 
 ## Pros and Cons of the Options

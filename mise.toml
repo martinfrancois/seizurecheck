@@ -11,7 +11,7 @@ node = "24.22.2"
 "github:EmbarkStudios/cargo-about" = "0.9.3"
 "aqua:rhysd/actionlint" = "1.7.12"
 "aqua:koalaman/shellcheck" = "0.11.0"
-# Builds and runs the fuzz target of the decoder, crates/psecheck-decode/fuzz.
+# Builds and runs the fuzz target of the decoder, crates/seizurecheck-decode/fuzz.
 "cargo:cargo-fuzz" = "0.13.1"
 
 [env]

@@ -3,13 +3,13 @@
 ## Why
 
 FFmpeg's readers of H.264, HEVC and MPEG-4 Part 2 elementary streams state 25 frames per second
-for every stream, and psecheck took that rate. The clock uses it for a frame without any time and
+for every stream, and seizurecheck took that rate. The clock uses it for a frame without any time and
 to place a frame whose time repeats or steps back, so in a stream of 30 or 50 frames per second it
 worked with a frame of 40 ms. An H.264 or HEVC stream whose headers state no rate got frame times
 FFmpeg made up at 25 frames per second.
 
 Issue: [An H.264, HEVC or MPEG-4 Part 2 elementary stream states 25 frames per second whatever its
-rate](https://github.com/martinfrancois/psecheck/issues/196).
+rate](https://github.com/martinfrancois/seizurecheck/issues/196).
 
 ## What Changes
 
@@ -33,7 +33,7 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/ffi/mod.rs`, `mpeg4.rs`, `video_file.rs`, `error.rs`
+- `crates/seizurecheck-decode/src/ffi/mod.rs`, `mpeg4.rs`, `video_file.rs`, `error.rs`
 - Four new fixtures and their digests
 - ADR 0208, the note in ADR 0206, `docs/README.md`, `docs/reading-the-output.md`, the rows of
   issues 204 and 206 in `docs/what-a-pass-does-not-cover.md`

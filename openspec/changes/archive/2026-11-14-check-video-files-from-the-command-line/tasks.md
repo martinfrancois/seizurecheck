@@ -3,9 +3,9 @@
 ## 1. Core and report
 
 - [x] 1.1 Test and add `RuleSetId::as_str`, `RuleSetId::is_proposal`, the default pattern viewing
-      distance and `NOT_CHECKED_YET` in `psecheck-core`
-- [x] 1.2 Test and add schema 1.2 in `psecheck-report`: evidence notes, the window, the lower
-      bound, the scope of the counts and what psecheck does not check, with the HTML wording
+      distance and `NOT_CHECKED_YET` in `seizurecheck-core`
+- [x] 1.2 Test and add schema 1.2 in `seizurecheck-report`: evidence notes, the window, the lower
+      bound, the scope of the counts and what seizurecheck does not check, with the HTML wording
 - [x] 1.3 Regenerate the schema and the example reports
 - [x] 1.4 Give the values of the report in words for the summary, and share the schema check
       with the tests of the command
@@ -13,7 +13,7 @@
 
 ## 2. End-to-end tests
 
-- [x] 2.1 Write `crates/psecheck-cli/tests/cli.rs` and `tests/reports.rs` against the built
+- [x] 2.1 Write `crates/seizurecheck-cli/tests/cli.rs` and `tests/reports.rs` against the built
       binary: arguments, every exit code, the summary, both reports, the fingerprint, the
       decoder's interpretations and the still frames, and see them fail on the skeleton
 - [x] 2.2 Show that the animated PNG inputs decode to the samples they were written with

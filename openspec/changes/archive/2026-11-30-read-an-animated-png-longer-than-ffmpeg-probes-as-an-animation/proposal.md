@@ -4,9 +4,9 @@ FFmpeg chooses the reader of a file from its first 2,048 bytes. Its probe for an
 the chunks up to the first `IDAT` chunk and gives up on a chunk that does not fit those bytes,
 while its probe for still PNG pictures takes the file from the signature alone. So an animated
 PNG with a large chunk before its first frame, such as a text or ICC profile chunk, was read as
-one still picture: psecheck refused it, and the same file written twice got a verdict on its two
+one still picture: seizurecheck refused it, and the same file written twice got a verdict on its two
 default images, without frames 2 and 3 of the animation
-([issue 329](https://github.com/martinfrancois/psecheck/issues/329)).
+([issue 329](https://github.com/martinfrancois/seizurecheck/issues/329)).
 
 ## What Changes
 
@@ -28,5 +28,5 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/apng.rs` and `ffi/mod.rs`, two new decoder fixtures, the analysis
+`crates/seizurecheck-decode/src/apng.rs` and `ffi/mod.rs`, two new decoder fixtures, the analysis
 versions of every rule set and the pins that name them, and ADR 0313.

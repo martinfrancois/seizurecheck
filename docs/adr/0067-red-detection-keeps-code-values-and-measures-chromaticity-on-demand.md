@@ -77,10 +77,10 @@ values give the same coordinates later for the few pixels that need them.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/red.rs` and `red_video.rs` hold the threshold tests, with
+`crates/seizurecheck-core/tests/flash/red.rs` and `red_video.rs` hold the threshold tests, with
 colours found by an independent computation in 60-digit decimal arithmetic. The digests in
-`crates/psecheck-core/tests/flash/result_digest.rs` cover every red failure on Trace's videos.
-`cargo run --release -p psecheck-core --example analysis_speed` measures time and memory again.
+`crates/seizurecheck-core/tests/flash/result_digest.rs` cover every red failure on Trace's videos.
+`cargo run --release -p seizurecheck-core --example analysis_speed` measures time and memory again.
 
 ## Pros and Cons of the Options
 
@@ -117,7 +117,7 @@ Photometry alone, on 1920 by 1080 frames of random 8-bit sRGB colours, release b
 three rounds with the same result: 15.0 ms per frame for luminance, 30.9 ms for luminance, flags
 and coordinates.
 
-The whole analysis, measured with `cargo run --release -p psecheck-core --example analysis_speed`
+The whole analysis, measured with `cargo run --release -p seizurecheck-core --example analysis_speed`
 on 14 November 2026 in the project's container on an x86-64 Linux machine, one thread, 150
 frames of 1920 by 1080 at 30 frames per second. "Still" is one grey, "flashing" is black and
 white frames in turn, "flashing red" is black and red frames in turn, "noise" is new random

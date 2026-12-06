@@ -16,7 +16,7 @@ runs of evenly spaced edges between two levels, matches each with the line's run
 before, and claims the pixels between two edges that both moved. It ran on the analysis thread
 while the threads of the bands waited.
 
-A profile of the `psecheck` command on `main` at a9614129, on the fast cuts clip of Big Buck
+A profile of the `seizurecheck` command on `main` at a9614129, on the fast cuts clip of Big Buck
 Bunny with all six rule sets on 4 threads, sampling the cycles in user mode, put 12.2% of all
 cycles on the analysis thread. 8.1% of all cycles were in the pattern detector's scan on that
 thread, and line tables put nearly all of them in this reading, three detectors' worth per frame.
@@ -62,14 +62,14 @@ from 64.5 and 61.2 s to 56.1 and 47.1 s in two rounds, and on the first 2 s of t
 ### Confirmation
 
 `every_number_of_threads_claims_the_pixels_between_the_edges_that_turned` in
-`crates/psecheck-core/src/pattern/detector/plateau.rs` moves stripes one sample and back, along
+`crates/seizurecheck-core/src/pattern/detector/plateau.rs` moves stripes one sample and back, along
 the rows and along the columns, in planes 1 and 20 lines across, and checks every pixel on 1, 2,
 3 and 16 threads: the turn claims samples 10 to 84 of every moving line, with bit 1 on a row and
 bit 2 on a column, for two frames, and nothing else is claimed. One line in the second band or
 group holds still and claims nothing. Along the columns the claims reach into all six bands of the
 88 rows, the last of them 8 rows.
 `every_number_of_threads_gives_the_same_analysis_of_patterns`
-in `crates/psecheck-core/tests/pattern/synthetic.rs` compares whole analyses on several numbers of
+in `crates/seizurecheck-core/tests/pattern/synthetic.rs` compares whole analyses on several numbers of
 threads, and the pinned report digests of the tests and the real footage stay as they are.
 
 ## Pros and Cons of the Options
@@ -107,6 +107,6 @@ the claims while the other threads wait.
 ## More Information
 
 Measured on `main` at a9614129 and this change, built in the CI image and run in turn in
-the `psecheck-perf-profile` container on 4 processors that no other work used, of an Intel Core
+the `seizurecheck-perf-profile` container on 4 processors that no other work used, of an Intel Core
 Ultra 9 285 whose other 20 processors ran other work. `docs/performance.md`, section "The reading
 of bounded flat stripes on bands", holds the profile and the tables.

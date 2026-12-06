@@ -2,12 +2,12 @@
 
 ## Why
 
-A GIF, an APNG or an animated WebP can state how often it plays. psecheck analyses every animated
+A GIF, an APNG or an animated WebP can state how often it plays. seizurecheck analyses every animated
 image as a loop and does not read the count, so a report on an image that states "play once"
 does not say that its verdict rests on a reload playing the image again.
 
 Issue: [Decide what a stated play count of an animated image
-means](https://github.com/martinfrancois/psecheck/issues/16).
+means](https://github.com/martinfrancois/seizurecheck/issues/16).
 
 ## What Changes
 
@@ -32,6 +32,6 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/plays.rs`, `apng.rs`, `info.rs`, `video_file.rs`
-- `crates/psecheck-cli/src/decoder.rs`
+- `crates/seizurecheck-decode/src/plays.rs`, `apng.rs`, `info.rs`, `video_file.rs`
+- `crates/seizurecheck-cli/src/decoder.rs`
 - ADR 0205, a note in ADR 0078, `CONTEXT.md`

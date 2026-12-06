@@ -1,7 +1,7 @@
 # Trace test media
 
 What the Trace Center's photosensitive epilepsy test media contain, how they state their expected
-results, where they contradict themselves, and how far a prototype of psecheck's
+results, where they contradict themselves, and how far a prototype of seizurecheck's
 [analysis model](../architecture/analysis-model.md) agrees with them.
 
 - Media: [traceRERC/pse-test-media](https://github.com/traceRERC/pse-test-media), BSD-3-Clause,
@@ -9,8 +9,8 @@ results, where they contradict themselves, and how far a prototype of psecheck's
 - Proposal text: [traceRERC/pseGuidelines](https://github.com/traceRERC/pseGuidelines),
   CC BY 4.0, read at commit `48d0c20f22a3333f64f444159b52c8c9eb097c71` of 2024-12-17.
 - Read on 2026-11-13. Every number on this page is from those two commits.
-- psecheck keeps a copy of the definitions, lists, masks and patterns in
-  `crates/psecheck-testgen/vendor/`
+- seizurecheck keeps a copy of the definitions, lists, masks and patterns in
+  `crates/seizurecheck-testgen/vendor/`
   ([ADR 0040](../adr/0040-vendor-the-trace-center-test-definitions.md)) and renders them in Rust
   ([ADR 0041](../adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md)).
 
@@ -52,8 +52,8 @@ layers. A layer is a mask and a temporal pattern.
 6. The generator writes FFV1 in an AVI container. Trace recommends a lossless codec because
    4:2:0 formats alter the pixels.
 
-The renderer in `psecheck-testgen` reproduces steps 1 to 5 and gives frames in memory. The frames
-must also reach psecheck as sRGB content: as RGB, or in a file tagged with the sRGB transfer
+The renderer in `seizurecheck-testgen` reproduces steps 1 to 5 and gives frames in memory. The frames
+must also reach seizurecheck as sRGB content: as RGB, or in a file tagged with the sRGB transfer
 function. A file tagged as BT.709 video is decoded with BT.1886 under ITU-R and with Ofcom's table
 under Ofcom, and Trace's lists no longer hold. With a 2.4 power, which is BT.1886 with a black
 level of 0, the prototype agreed with 105 of the 138 broadcast expectations instead of 137.
@@ -91,7 +91,7 @@ Each definition also has an `expected_result` object with the keys `iso`, `itu_r
 `fail_red` and `fail_both`. There is no key for NHK/JBA.
 
 **The lists are authoritative.** The `expected_result` objects contradict them in seven sets, see
-below, and psecheck's tests read the lists.
+below, and seizurecheck's tests read the lists.
 
 ## The sets
 
@@ -145,7 +145,7 @@ Found by rendering every definition and comparing the result with the lists.
 
 The table counts 30 definitions. With the `s` value named below, the objects contradict the lists
 in 31 definitions and 67 entries, a broadcast definition counting once for each of its three
-keys. `TraceMedia::contradictions` in `psecheck-testgen` returns those 67, and a test pins them.
+keys. `TraceMedia::contradictions` in `seizurecheck-testgen` returns those 67, and a test pins them.
 
 Other defects in the objects: the key `itu_r1702_4` matches no published edition of BT.1702;
 `wcagc_30fps_area03/a004f021` has the value `s` for `wcag2_2`; `trace24_30fps_01/f001f034` has
@@ -180,7 +180,7 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
   `area02/f012fr014`, `area03/f011f005` and `area03/f012fr013`, are listed as failing and stay below
   the limit at 24.38% and 24.52%. The counts are the pixels whose alpha is not 0 in
   `f011_on_341x256_fhd.png` and `f012_on_341x256_fhd.png` under
-  `crates/psecheck-testgen/vendor/pse-test-media/area_patterns/25pct_341x256/`, at the vendored
+  `crates/seizurecheck-testgen/vendor/pse-test-media/area_patterns/25pct_341x256/`, at the vendored
   commit; `a011_on_341x256_fhd.png` there, which the lists mark as passing, has the same 21,282
   pixels as `f011`, spread over a box of 383 x 257.
 
@@ -204,7 +204,7 @@ transition that takes "66 ms or less", and its source, section 6.4.1 and Figure 
 [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/), says that at
 24, 25 and 30 frames per second a transition "may take place over one or two frames" and that
 with PEAT "two-frame transitions fail and three-frame transitions do not". So the lists and the
-paper disagree, and psecheck follows the paper
+paper disagree, and seizurecheck follows the paper
 ([ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)).
 
 - **Eight videos with a luminance change over two frames.** `broadcast_30fps_01/f001y033`,
@@ -264,7 +264,7 @@ The listed results of these five agree with what the definitions contain.
 
 ## Where the sources disagree with each other
 
-| Topic | One source | Another source | psecheck |
+| Topic | One source | Another source | seizurecheck |
 | --- | --- | --- | --- |
 | HDR contrast limit in ITU-R BT.1702-3 | Annex 1 Guideline 1: "more than 1/17" | Annex 2 Figure 3 note 2: "1/17 or more"; the Trace proposal and WCAG: 1/17 or greater | each rule set follows its own text; ITU-R follows Guideline 1 |
 | Red chromaticity boundary | ISO 5.2.3 and WCAG: more than 0.2 | Trace proposal: 0.2 or greater | each rule set keeps its own |
@@ -279,9 +279,9 @@ The listed results of these five agree with what the definitions contain.
 The prototype was a Python script with numpy and Pillow. It read the definitions, built each
 video's frames in memory at 1920 x 1080 as regions of constant colour with exact pixel counts,
 and evaluated candidate measurement rules on them. It is not part of the repository and no longer
-exists, so the tables below can't be run again. psecheck itself holds the first table today:
-`agreement_per_set` in `crates/psecheck-core/tests/flash/trace.rs` asserts the same agreement
-per set, apart from the scene set, on every listed video run through `psecheck-core`, and
+exists, so the tables below can't be run again. seizurecheck itself holds the first table today:
+`agreement_per_set` in `crates/seizurecheck-core/tests/flash/trace.rs` asserts the same agreement
+per set, apart from the scene set, on every listed video run through `seizurecheck-core`, and
 `every_trace_expectation_is_met_or_listed_as_not_met` there fails when a video disagrees with its
 list other than the 35 expectations of 21 videos in `NOT_MET`, or when one of those starts to
 agree. The table shows the agreement of the code of today. The candidate rules were measured on
@@ -365,5 +365,5 @@ the two red boundaries and the Michelson rule. On the scene set, the event model
 | Quarter of the frame | 24.81% | 25.19% |
 | Quarter of a 341 x 256 window | 24.94% | 25.66% |
 
-psecheck's fixed-point photometry must resolve these gaps. Its luminance unit of 1/65,536 cd/m2 is
+seizurecheck's fixed-point photometry must resolve these gaps. Its luminance unit of 1/65,536 cd/m2 is
 about 2,300 times finer than the smallest one.

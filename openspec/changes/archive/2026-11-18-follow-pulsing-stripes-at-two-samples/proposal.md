@@ -5,7 +5,7 @@
 Light stripes two pixels wide that pulse in place pass over 30.6% of a 1080p frame. The same
 happens when stripes of period 20 pulse while moving two pixels per frame. Both cases need
 the changing-pattern limit of 25% under the existing interpretation.
-[Issue 234](https://github.com/martinfrancois/psecheck/issues/234)
+[Issue 234](https://github.com/martinfrancois/seizurecheck/issues/234)
 
 ## What changes
 

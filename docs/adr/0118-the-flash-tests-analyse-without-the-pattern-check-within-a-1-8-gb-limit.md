@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by
 [ADR 0187](0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md):
-1.8 GB is the limit when the environment sets none, and `PSECHECK_TEST_MEMORY_MB` sets another for
+1.8 GB is the limit when the environment sets none, and `SEIZURECHECK_TEST_MEMORY_MB` sets another for
 the flash and the pattern tests alike.
 
 Narrowed by [ADR 0126](0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)
@@ -34,7 +34,7 @@ BT.1702-3, Ofcom, ISO 9241-391 and NHK/JBA, which on sRGB run two pattern detect
 pixel, or 850 MB by the estimate. Two of them no longer fit under 1.3 GB, so the four threads of the
 Trace tests analysed these videos one at a time. The result digest of Trace's media waits for all of
 them: in one run of `main` at e7929cb, at a load of 7 to 14, it took 1,275 s of the binary's 1,283 s
-([issue 59](https://github.com/martinfrancois/psecheck/issues/59)). How do the flash tests get their
+([issue 59](https://github.com/martinfrancois/seizurecheck/issues/59)). How do the flash tests get their
 time back without losing what they test or their memory limit?
 
 ## Decision Drivers
@@ -57,7 +57,7 @@ Chosen option: "Flash-only analyses where the tests assert flash results, and a 
 because it is the only one measured that shortens the binary and keeps its peak within what ADR
 0089 measured.
 
-* `analyse_frames` in `crates/psecheck-core/tests/flash/support.rs` takes the pattern rules out of
+* `analyse_frames` in `crates/seizurecheck-core/tests/flash/support.rs` takes the pattern rules out of
   the rule sets it is given. The tests whose digests pin whole results go through
   `analyse_frames_with_patterns`, which keeps them: Trace's videos, which the result digest and
   the Trace tests share, NHK/JBA's set of scene changes, and the generated videos. One test that
@@ -86,7 +86,7 @@ because it is the only one measured that shortens the binary and keeps its peak 
 
 ### Confirmation
 
-The comments at `mod memory_limit` in `crates/psecheck-core/tests/flash/support.rs` and at
+The comments at `mod memory_limit` in `crates/seizurecheck-core/tests/flash/support.rs` and at
 `MALLOC_MMAP_THRESHOLD_` in `.cargo/config.toml` name this record. The result digest and the
 generated digest pin the whole results and, apart, their flash parts, so a test that lost the
 pattern check where it pins it fails. To measure again, run the flash test binary and sample its

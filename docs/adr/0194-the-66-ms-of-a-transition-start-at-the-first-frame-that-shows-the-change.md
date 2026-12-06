@@ -23,7 +23,7 @@ where a pixel reaches a new high or low that differs by the critical difference 
 sample at most 66 ms old. It measured the 66 ms between the time stamps of the two frames, so from
 the last frame at the old level. At 30 frames per second the frame two back is 66.7 ms old, and a
 change had to happen in one step.
-[Issue 165](https://github.com/martinfrancois/psecheck/issues/165) shows what that lets through: at
+[Issue 165](https://github.com/martinfrancois/seizurecheck/issues/165) shows what that lets through: at
 30 frames per second the 8-bit sRGB greys 0, 77, 110, 77 in turn, which are 0, 14.84, 31.19 and
 14.84 cd/m2, flash 7.5 times a second with a swing of 31 cd/m2 and passed all six rule sets,
 whatever the swing, because no single step reaches 20 cd/m2. One blended frame on each side of a
@@ -107,7 +107,7 @@ Guideline 1, Ofcom Annex 1 paragraph 3, ISO 9241-391 (2014 draft) 3.1 and 5.2.1,
 guideline rule 1, and WCAG 2.2, whose definition of the thresholds finds a transition "between
 adjacent peaks and valleys". So step 1 of the procedure gives them the proposal's number, as
 ADR 0043 did. What a reading without a time would find under those five is measured below and
-left open in [issue 181](https://github.com/martinfrancois/psecheck/issues/181).
+left open in [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181).
 
 Red follows. The proposal words its qualifying duration for "a slow change in luminance or color"
 and asks of luminance and red transition counts alike that the transitions "are of qualifying
@@ -151,24 +151,24 @@ The reasons for the choice, as the decision of 2026-11-16 gave them:
   the rise, so six runs are left within a second. The video passes ITU-R BT.1702-3, Ofcom,
   WCAG 2.3.1, ISO 9241-391 and the proposal, where it failed. With the rise in one frame it
   passed before too. [What a pass does not cover](../what-a-pass-does-not-cover.md) lists the
-  case, and [issue 186](https://github.com/martinfrancois/psecheck/issues/186) keeps it.
+  case, and [issue 186](https://github.com/martinfrancois/seizurecheck/issues/186) keeps it.
 * Neutral, because the analysis version of every rule set rises: verdicts can differ at every
   frame rate.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/frame_rates.rs` has
+`crates/seizurecheck-core/tests/flash/frame_rates.rs` has
 `a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not` at every frame
 rate, `at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67` and
 `the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_was_shown`, and the
-two tests below 15 frames per second. `crates/psecheck-core/tests/flash/slow_changes.rs` holds the
+two tests below 15 frames per second. `crates/seizurecheck-core/tests/flash/slow_changes.rs` holds the
 flicker of issue 165, the same pictures at twice the frame rate, the rows of Figure 8, a rise
 that starts slowly, the rise before a burst that continues its run, the triangle wave, the fades,
 the dissolves and the slow rise before three flashes.
-`crates/psecheck-core/tests/flash/red.rs` has the test of a red change at every frame rate and at
+`crates/seizurecheck-core/tests/flash/red.rs` has the test of a red change at every frame rate and at
 variable frame times, and
-`crates/psecheck-core/tests/flash/nhk_jba/frame_rates.rs` the ones of a run's strength and of a
-scene change. `crates/psecheck-core/tests/flash/trace.rs` lists the twelve videos in `NOT_MET`
+`crates/seizurecheck-core/tests/flash/nhk_jba/frame_rates.rs` the ones of a run's strength and of a
+scene change. `crates/seizurecheck-core/tests/flash/trace.rs` lists the twelve videos in `NOT_MET`
 with the reason, the eight videos of the combined sets whose red result differs from the list in
 `RED_NOT_AS_LISTED`, and pins the agreement per set.
 
@@ -281,7 +281,7 @@ frames are 0.197. Trace's README of the patterns, `lum_flash_patterns/rel_lum/RE
 describes the scheme as "various multi-step flashes where each step does/doesn't exceed luminance
 threshold (checks if alternating transitions are being counted properly)". The paper's section
 6.4.1 says that with PEAT "two-frame transitions fail". The lists and the paper disagree here, and
-psecheck follows the paper, which is where the number comes from.
+seizurecheck follows the paper, which is where the number comes from.
 
 With red, four more go: `broadcast_30fps_combo01/f001_001p` and `f007_001p`, and
 `trace24_30fps_combo01/f003_001p` and `f010_001p`, listed as passing for both kinds. Pattern

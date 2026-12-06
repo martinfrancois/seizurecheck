@@ -1,7 +1,7 @@
 # nhk-jba-guideline Specification
 
 ## Purpose
-The limits of the NHK/JBA guideline, in its revision of 1 April 2020, that psecheck checks a video
+The limits of the NHK/JBA guideline, in its revision of 1 April 2020, that seizurecheck checks a video
 against, and the display the rule set assumes. Today these are the limits for luminance flashes,
 red flashes and scene changes on SDR and HDR content.
 
@@ -457,7 +457,6 @@ reading for HDR content lists it as `hdr-reading-for-pq-and-hlg-content`.
   at code value 940
 - **THEN** the rule set passes without a warning, as it would had the pixel shown from the start
 
-
 ### Requirement: The numbers follow from the brightest pixel as if known from the start
 
 The verdict under the guideline SHALL be the one an analysis would give that knew the brightest
@@ -469,6 +468,7 @@ before it. ADR 0211 records how the analysis measures both sets of numbers in on
 - **WHEN** PQ content flashes between 178.61 and 199.30 cd/m2 and only its last frame has a pixel
   above 200 cd/m2
 - **THEN** the flashing gets the reading for HDR content and is no relaxed-tier flash
+
 ### Requirement: On HDR content a transition is 20 cd/m2 or an eighth of a bright darker state
 
 Under the reading for HDR content, a change SHALL count as a transition when the darker state is
@@ -658,27 +658,15 @@ The pattern-analysis capability says which stripes count.
 - **THEN** the video passes with the warning for a short pattern, and shown for 15 frames it
   fails
 
-### Requirement: The rule set states its edition, and its analysis version follows ADR 0032
+### Requirement: The rule set states its edition, and its analysis version starts at 1 and follows ADR 0032
 
 The rule set SHALL name its standard as "NHK/JBA guideline" and its edition as "revision of 1 April
 2020", and its verdicts are not provisional. Its analysis version SHALL go up with every change that
-could alter a verdict against this guideline, as ADR 0032 records, and
-`crates/psecheck-core/tests/rule_set.rs` pins the current number. The scenarios below say what
-versions 1 and 2 covered.
-
-#### Scenario: The first analysis version
-
-- **WHEN** a result names analysis version 1
-- **THEN** it covers flashes and scene changes only, and no regular pattern
-
-#### Scenario: The second analysis version
-
-- **WHEN** a result names analysis version 2
-- **THEN** a transition in the direction of the pixel's last one continued that run however long
-  ago the last one was
+could alter a verdict against this guideline, as ADR 0032 and ADR 0329 record, and
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number. Version 1 is the first release's, as ADR 0329 records.
 
 #### Scenario: The current analysis version
 
 - **WHEN** a video is analysed against this rule set
 - **THEN** the result names the NHK/JBA guideline, revision of 1 April 2020, the analysis version
-  that `crates/psecheck-core/tests/rule_set.rs` pins, not provisional
+  that `crates/seizurecheck-core/tests/rule_set.rs` pins, not provisional

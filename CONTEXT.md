@@ -22,7 +22,7 @@ BT.1702-3 or WCAG 2.2 Success Criterion 2.3.1.
 _Avoid_: Guideline (unversioned), rules, criteria
 
 **Rule set**:
-The limits psecheck checks a video against for one standard, or for the Trace Center 2024
+The limits seizurecheck checks a video against for one standard, or for the Trace Center 2024
 proposal, which is not a standard. Each rule set gives one verdict and keeps the boundaries its
 own text states. Each has a stable identifier, such as `itu-r-bt1702-3`, that `--standard` and
 the reports use.
@@ -40,14 +40,14 @@ that can't be written. The command exits with code 2 and leaves no report.
 _Avoid_: Unknown verdict, inconclusive, error verdict
 
 **Not checked**:
-Said of a kind of flashing that psecheck does not look for yet, such as flashes on a moving
+Said of a kind of flashing that seizurecheck does not look for yet, such as flashes on a moving
 object. Every report names what is not checked in the video, and a pass says nothing about it.
 It is one group of the cases a pass does not cover, which `docs/what-a-pass-does-not-cover.md`
 lists in full.
 _Avoid_: Unsupported, out of scope, the whole list of what a pass leaves out
 
 **Not read**:
-Said of a video psecheck cannot read correctly because of its layout or reconstruction arithmetic.
+Said of a video seizurecheck cannot read correctly because of its layout or reconstruction arithmetic.
 Examples include an MPEG-2 stream that stores each field picture in a packet of its own or a
 stream whose headers describe the colours in different ways. The file may be well
 formed, but nothing shows that the decoder gives the pictures, with their colour description,
@@ -130,7 +130,7 @@ _Avoid_: Motion share, motion score, motion transition
 
 **False alarm**:
 A failure for luminance flashes in whose time span nothing flashes, because motion alone made the
-transitions psecheck counted. psecheck cannot tell which failures are false alarms, so a report
+transitions seizurecheck counted. seizurecheck cannot tell which failures are false alarms, so a report
 says only that a failure may be one, and only where the failure names the interpretation
 `motion-counts-as-flashing`. The verdict stays a fail.
 _Avoid_: Motion failure
@@ -231,7 +231,7 @@ a warning.
 _Avoid_: Ignored pattern, rejected pattern
 
 **Patterns that add up**:
-Patterns that are each under an area limit but together over it. psecheck measures each pattern
+Patterns that are each under an area limit but together over it. seizurecheck measures each pattern
 on its own, so they raise a warning and do not fail.
 _Avoid_: Combined pattern, total pattern area
 
@@ -247,26 +247,26 @@ interpretation by its applied reading, with its identifier in parentheses.
 _Avoid_: Assumption, heuristic, default, working value
 
 **Applied reading**:
-The reading of a standard's text, for one interpretation, that psecheck applies and that the
+The reading of a standard's text, for one interpretation, that seizurecheck applies and that the
 verdict rests on.
 _Avoid_: Default reading, strict reading
 
 **Lenient reading**:
 The reading of a standard's text, for one interpretation, under which the fewest videos fail. The
-verdict keeps the reading psecheck applies. psecheck evaluates some lenient readings exactly and
+verdict keeps the reading seizurecheck applies. seizurecheck evaluates some lenient readings exactly and
 names the ones it does not evaluate. For a rule set the video fails, the report says whether it
-would pass under the lenient readings psecheck evaluates. That is no second verdict: the video
+would pass under the lenient readings seizurecheck evaluates. That is no second verdict: the video
 keeps one verdict per standard.
 _Avoid_: Loose reading, relaxed reading, benefit of the doubt, lenient verdict
 
 **Rests on**:
 A failure rests on an interpretation when its lenient reading alone removes the failure: under it,
-psecheck would not report the failure.
+seizurecheck would not report the failure.
 _Avoid_: Depends on, caused by
 
 **Edit list**:
 The part of an MP4 or MOV track that says which stretches of its media are shown, from when and
-at which rate. psecheck applies the edit list of the video track itself: a frame that an edit
+at which rate. seizurecheck applies the edit list of the video track itself: a frame that an edit
 shows in part is analysed for the time it is shown, and a form that players show in different
 ways, such as a later edit that starts inside a frame, gets no verdict.
 _Avoid_: Trim list, edit box
@@ -285,7 +285,7 @@ and the verdicts stay as they are.
 _Avoid_: Dropped frame, frame gap
 
 **Unstated length**:
-The case where psecheck has no verified total length or frame count for the selected video
+The case where seizurecheck has no verified total length or frame count for the selected video
 stream. A cut at a frame boundary can leave a file that looks complete. The report gives the
 note for an elementary stream, an MPEG transport or program stream, and an AVI, IVF, FLV or
 ASF file whose writer left the length out, and an MXF whose header gives no footer location.
@@ -302,13 +302,13 @@ of: the index and the frame count of an AVI file, the frame count of an IVF file
 of an FLV file, the data packet count of an ASF file, the flag that ends the video stream on the
 last page of an Ogg file, the index at the end of a NUT file, the footer location in an
 MXF header, the trailer that ends a GIF file and the `IEND` chunk that ends an APNG file.
-psecheck refuses a file that falls short of it as damaged.
+seizurecheck refuses a file that falls short of it as damaged.
 _Avoid_: Declared length, expected duration
 
 **Cut recording**:
 An MPEG-1 or MPEG-2 video that was cut out of a longer stream, as a capture of a broadcast is:
 it starts inside a sequence, before its first sequence header, or stops inside its last
-picture. Where psecheck can tell the cut from damage, it analyses the whole pictures between
+picture. Where seizurecheck can tell the cut from damage, it analyses the whole pictures between
 the cuts, and a verdict lists what was left out at each end as an interpretation.
 _Avoid_: Damaged file, truncated file, partial file
 
@@ -415,7 +415,7 @@ _Avoid_: Corpus, test data, golden set
 
 **Footage finding**:
 A written-down difference between the verdict a clip of real footage is expected to get and the
-one psecheck gives it, or a clip that gets no verdict, with what is on screen and the issue that
+one seizurecheck gives it, or a clip that gets no verdict, with what is on screen and the issue that
 follows it up. It is a `[[finding]]` in `docs/reference-set/real-footage.toml`.
 _Avoid_: Known failure, exception, allowlist entry
 
@@ -429,7 +429,7 @@ _Avoid_: Reconstruction, replica, recreation
 **Test definition**:
 The data a synthetic test video is rendered from: size, bit depth, colour encoding, frame rate, a
 background, layers of masks with a colour per frame, and a lead-in of copies of the first frame.
-The Trace Center's published definitions and psecheck's own take this form.
+The Trace Center's published definitions and seizurecheck's own take this form.
 _Avoid_: Test pattern, test script
 
 **Analysis version**:
@@ -438,7 +438,7 @@ standard. A verdict is identified by input file, standard and analysis version.
 _Avoid_: Algorithm version, engine version, rules version
 
 **Tool version**:
-The version of psecheck itself, shared by every crate of the workspace and raised by each
+The version of seizurecheck itself, shared by every crate of the workspace and raised by each
 release. It is separate from every analysis version and from the report's schema version.
 _Avoid_: App version, product version
 
@@ -467,7 +467,7 @@ _Avoid_: Soft fail, caution, partial fail
 
 **Viewer warning**:
 A notice to the audience before a video that it holds flashing images or patterns. Ofcom's
-guidance on Rule 2.12 and the provisional ISO 9241-391 name it. psecheck can't see one, and it
+guidance on Rule 2.12 and the provisional ISO 9241-391 name it. seizurecheck can't see one, and it
 changes no verdict.
 _Avoid_: Warning, which is a finding of a rule set
 

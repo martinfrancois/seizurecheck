@@ -18,7 +18,7 @@ The NHK/JBA guideline gives a reading for HDR video "containing bright regions a
 ([the restated text](../standards/nhk-jba-2020.md)). [ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md)
 applied that reading to every file with a PQ or HLG transfer function, whatever its brightest
 region, because an SDR signal peaks at 200 cd/m2. That shows no SDR file qualifies, not that every
-PQ or HLG file does ([issue 56](https://github.com/martinfrancois/psecheck/issues/56)).
+PQ or HLG file does ([issue 56](https://github.com/martinfrancois/seizurecheck/issues/56)).
 
 The two readings differ in one band. With a darker state below 160 cd/m2 both count a change of
 20 cd/m2 or more as a transition. From 160 cd/m2 on, the reading for HDR content needs more than
@@ -99,7 +99,7 @@ reads every frame once, and costs work only for NHK/JBA on PQ and HLG content.
 
 ### Confirmation
 
-The tests in `crates/psecheck-core/tests/flash/nhk_jba/hdr.rs`: a change from 178.61 to 199.30
+The tests in `crates/seizurecheck-core/tests/flash/nhk_jba/hdr.rs`: a change from 178.61 to 199.30
 cd/m2 is a relaxed-tier flash when nothing goes above 200 cd/m2 and nothing when one pixel does,
 and so is one from 173.23 to 193.49 cd/m2 on HLG content; a
 change ending at 201.49 cd/m2 gets the reading for HDR content by itself; below a darker state of

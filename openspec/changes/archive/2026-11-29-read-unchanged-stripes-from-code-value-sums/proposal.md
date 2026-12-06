@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 205](https://github.com/martinfrancois/psecheck/issues/205) reproduces four MPEG-2 encodes of stripes that never move and fail as changing patterns. At every I-frame the samples beside the edges cross the middle between the stripes, and pattern pixels leave the frame map for a frame and return. Broadcast video is compressed, so a stationary fine pattern in it is held against the lower limit of a changing one.
+[Issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) reproduces four MPEG-2 encodes of stripes that never move and fail as changing patterns. At every I-frame the samples beside the edges cross the middle between the stripes, and pattern pixels leave the frame map for a frame and return. Broadcast video is compressed, so a stationary fine pattern in it is held against the lower limit of a changing one.
 
 ## What Changes
 

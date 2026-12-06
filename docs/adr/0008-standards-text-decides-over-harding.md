@@ -20,7 +20,7 @@ Harding and the texts do disagree in places. Examples: Harding resizes all video
 2020 HDR rules; it treats Ofcom and ITU-R as one mode in its HD manual. Most of Harding's own
 readings are unpublished, so they could not be matched exactly in any case.
 
-When the text of a standard and Harding FPA's behaviour disagree, which does psecheck follow?
+When the text of a standard and Harding FPA's behaviour disagree, which does seizurecheck follow?
 
 ## Decision Drivers
 
@@ -53,7 +53,7 @@ not put to the owner. It is on the list of agent choices reported to him.
 
 * Good, because a verdict never depends on behaviour nobody can read.
 * Good, because a difference from a Harding certificate can be explained by citing the clause.
-* Bad, because a video may pass in psecheck and fail in Harding FPA, or the reverse, on borderline
+* Bad, because a video may pass in seizurecheck and fail in Harding FPA, or the reverse, on borderline
   cases. Users who need a UK delivery certificate still need a listed device.
 * Neutral, because Harding's published readings still settle gaps, for example the scene-change
   reading for the Japanese rule 2 (80% of the image with a 20 IRE transition).
@@ -77,7 +77,7 @@ text leaves something undefined, in the order of the four-step procedure.
 
 ### Match Harding FPA's verdicts on borderline cases
 
-Tune thresholds and methods until psecheck's verdicts agree with Harding FPA on material near the
+Tune thresholds and methods until seizurecheck's verdicts agree with Harding FPA on material near the
 limits.
 
 * Good, because UK users would see fewer disagreements with their certificates.

@@ -1,6 +1,6 @@
 ## Context
 
-ADR 0186 gives MPEG-1 and MPEG-2 video a verdict only inside a set of layouts that psecheck reads
+ADR 0186 gives MPEG-1 and MPEG-2 video a verdict only inside a set of layouts that seizurecheck reads
 itself, and decodes with FFmpeg's strict error detection, which fails a picture that lacks a
 macroblock. Field pictures were outside the set by name. FFmpeg's parser puts the two field
 pictures of a frame into one packet. FFmpeg 9.0.2 decoded strictly fails every such packet: it

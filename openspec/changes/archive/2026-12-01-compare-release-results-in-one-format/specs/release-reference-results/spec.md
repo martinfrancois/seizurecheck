@@ -15,7 +15,7 @@ preceding release of the same format".
 When given `--previous`, the command MUST read a preceding file of its own format only. It MUST
 retain the rule-set comparison of analysis versions and Trace digests in `changes`, and MUST
 provide `video_verdict_changes` for Trace and real footage. Why:
-`docs/adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md`.
+`docs/adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md`.
 
 #### Scenario: The same video changes verdict
 

@@ -6,7 +6,7 @@ Yes, one.
 
 ## Decision records of this change
 
-- Added docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md:
+- Added docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md:
   the messages of FFmpeg's own decoders for audio, subtitle and attached streams do not end the
   decoding, and the decoder leaves out the packets of every other stream once the video is
   picked. FFmpeg looks at the file as before. It narrows ADR 0080.

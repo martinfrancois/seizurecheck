@@ -1,5 +1,5 @@
 //! Compares the speed of the analysis between two builds of the speed examples of
-//! `psecheck-core`, `analysis_speed` and `pattern_speed`, and fails on a clear slowdown.
+//! `seizurecheck-core`, `analysis_speed` and `pattern_speed`, and fails on a clear slowdown.
 //!
 //! Each round runs every measurement of the list with the base build and then with the head
 //! build, so that both see the same load on the machine. Other work on the machine slows a run
@@ -22,7 +22,7 @@ const FRAMES: u32 = 30;
 /// measurement, for the reasons in ADR 0127.
 const SLOWDOWN_LIMIT: (u64, u64) = (5, 4);
 
-/// A speed example of `psecheck-core`.
+/// A speed example of `seizurecheck-core`.
 #[derive(Clone, Copy)]
 enum Example {
     /// `analysis_speed`, whose time per frame is that of the whole analysis.
@@ -296,8 +296,10 @@ mod tests {
 
         impl Scratch {
             fn new(test: &str) -> Self {
-                let path = env::temp_dir()
-                    .join(format!("psecheck-benchmark-{}-{test}", std::process::id()));
+                let path = env::temp_dir().join(format!(
+                    "seizurecheck-benchmark-{}-{test}",
+                    std::process::id()
+                ));
                 fs::create_dir_all(&path).expect("the temporary directory can be written");
                 Self(path)
             }

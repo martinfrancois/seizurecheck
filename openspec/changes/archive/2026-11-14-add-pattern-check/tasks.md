@@ -2,7 +2,7 @@
 
 ## 1. Tests first
 
-- [x] 1.1 Read the synthetic set with `psecheck-testgen` and pin the digest of each video
+- [x] 1.1 Read the synthetic set with `seizurecheck-testgen` and pin the digest of each video
 - [x] 1.2 A test that runs the 118 tests of the set under ITU-R, Ofcom and ISO and compares each
       verdict and expected warning
 - [x] 1.3 Tests at 24, 25, 30,000/1,001, 50 and 60 frames per second, one frame short of 0.5 s

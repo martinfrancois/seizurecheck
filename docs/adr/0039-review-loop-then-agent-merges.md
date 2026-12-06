@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-Agents write most of psecheck's code while the owner is away
+Agents write most of seizurecheck's code while the owner is away
 ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). Every change lands through a pull request.
 GitHub Actions do not run on the private repository, so CI runs locally ([ADR
 0003](0003-run-ci-checks-in-a-pinned-container-image.md)). Who reviews a pull request, and who

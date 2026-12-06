@@ -24,7 +24,7 @@ Display P3 because the core then lacked its description.
 subsequently introduced `Primaries::P3D65`, with the chromaticities of SMPTE EG 432-1
 and integer luminance weights 15006, 45334 and 5196 over 65536.
 The decoder still refuses FFmpeg's `smpte432` tag.
-[Issue 15](https://github.com/martinfrancois/psecheck/issues/15) asks to connect them.
+[Issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) asks to connect them.
 Does accepting that tag change the other colour properties?
 
 ## Decision Drivers

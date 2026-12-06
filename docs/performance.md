@@ -2,18 +2,18 @@
 
 How fast the analysis runs and how much memory it holds, how to measure it, and the figures of the
 latest measurement. [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)
-says why psecheck has a benchmark instead of a speed target.
+says why seizurecheck has a benchmark instead of a speed target.
 
 ## How to measure
 
-The `analysis_speed` example of `psecheck-core` analyses generated frames and prints, per run, the
+The `analysis_speed` example of `seizurecheck-core` analyses generated frames and prints, per run, the
 time per frame, the frames per second that time allows, how many rule sets failed, and the most
 memory the process held during the run. Build it in release mode, in the CI container so that the
 compiler is the pinned one:
 
 ```sh
-ci/run cargo build --release -p psecheck-core --example analysis_speed
-ci/run /var/cache/psecheck/target/release/examples/analysis_speed "all six" --content sRGB --frames 60 --repeat 3
+ci/run cargo build --release -p seizurecheck-core --example analysis_speed
+ci/run /var/cache/seizurecheck/target/release/examples/analysis_speed "all six" --content sRGB --frames 60 --repeat 3
 ```
 
 With no option it runs 17 pairs of a content and a selection of rule sets, each on every picture,
@@ -35,7 +35,7 @@ The peak memory is the process's peak resident set as Linux reports it, in KiB (
 reset before each line. It includes the frame being analysed. The tables below give it in MiB, and
 in bytes per pixel of the frame.
 
-The pictures, from `psecheck-testgen`'s `workload` module:
+The pictures, from `seizurecheck-testgen`'s `workload` module:
 
 - still: one grey in every frame, so no transition;
 - flashing: black and white frames in turn, so every pixel has a transition in every frame;
@@ -51,7 +51,7 @@ To compare two builds, measure them one after the other on the same machine, wit
 options, and note the load average before and after. Other work on the machine slows a run down
 and never speeds it up, so the fastest of several runs is the closest to the true figure.
 
-Release builds compile `psecheck-core` and `psecheck-decode` as one codegen unit each. With the
+Release builds compile `seizurecheck-core` and `seizurecheck-decode` as one codegen unit each. With the
 default of 16, a change that only moves code inside a crate can change what the compiler inlines
 elsewhere in it, and with that the figures of a build:
 [ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md) and
@@ -64,8 +64,8 @@ per frame with the rule, the pattern check's part of it, and the memory the patt
 in MiB:
 
 ```sh
-ci/run cargo build --release -p psecheck-core --example pattern_speed
-ci/run /var/cache/psecheck/target/release/examples/pattern_speed --picture "binary noise per pixel" --repeat 3
+ci/run cargo build --release -p seizurecheck-core --example pattern_speed
+ci/run /var/cache/seizurecheck/target/release/examples/pattern_speed --picture "binary noise per pixel" --repeat 3
 ```
 
 It takes `--frames`, `--repeat` and `--threads` as `analysis_speed` does, 60 frames by default, and
@@ -99,12 +99,12 @@ The workflow `.github/workflows/benchmark.yml` runs it when started by hand,
 On a maintainer's machine, with the base checked out in a second worktree:
 
 ```sh
-git worktree add ../psecheck-base main
-for checkout in ../psecheck-base .; do
-  (cd "$checkout" && cargo build --release --locked -p psecheck-core \
+git worktree add ../seizurecheck-base main
+for checkout in ../seizurecheck-base .; do
+  (cd "$checkout" && cargo build --release --locked -p seizurecheck-core \
     --example analysis_speed --example pattern_speed)
 done
-cargo xtask benchmark ../psecheck-base/target/release/examples target/release/examples
+cargo xtask benchmark ../seizurecheck-base/target/release/examples target/release/examples
 ```
 
 Both builds need the options the benchmark passes, so the base must contain the benchmark's own
@@ -140,9 +140,9 @@ isolate the current detector's memory. This run does not replace the field-size 
 A change that makes the analysis faster must leave every result as it is. Two tests pin the
 results of all six rule sets as SHA3-256 digests:
 
-- `crates/psecheck-core/tests/flash/result_digest.rs`, on Trace's test media at 30 frames per
+- `crates/seizurecheck-core/tests/flash/result_digest.rs`, on Trace's test media at 30 frames per
   second in sRGB;
-- `crates/psecheck-core/tests/flash/generated_digest.rs`, on generated frames that show the four
+- `crates/seizurecheck-core/tests/flash/generated_digest.rs`, on generated frames that show the four
   pictures that change at once, in sRGB, SDR video at 8 and 10 bits, PQ and HLG, at 25,
   30,000/1,001, 30, 50, 60 and 144 frames per second, and with frames that come closer together in
   the middle.
@@ -320,7 +320,7 @@ conversion, photometry and detection hold 64% of the samples in a profile on one
 on bands, but on 8 threads the frame still takes 49% of its time on one thread, and these
 measurements don't break that remainder down. Where pixels change, the time goes to the steps on
 the whole frame above, and on red flashes to chromaticity
-([#70](https://github.com/martinfrancois/psecheck/issues/70)). The memory is that of the memory
+([#70](https://github.com/martinfrancois/seizurecheck/issues/70)). The memory is that of the memory
 work above, so red flashes and noise at 3840 by 2160 still need 2,082 to 2,272 MiB on sRGB and
 PQ, and more on SDR video.
 
@@ -338,7 +338,7 @@ rounds differ by up to 18% on one thread count. 4 threads came out slowest of th
 both rounds, by 2 to 22% against the next; 1, 2 and 8 threads changed places. So more threads give
 the pan neither a gain nor a steady loss here.
 
-The `psecheck` command on three clips of the real footage, before the pattern check, the fastest
+The `seizurecheck` command on three clips of the real footage, before the pattern check, the fastest
 of 3 runs of each build in turn, at a load of 15 to 27. `main` decodes and analyses one after the
 other; the build with bands decodes on a thread of its own and analyses on 24. The memory is the
 highest of the 3 runs. Figures of 2026-11-14:
@@ -389,7 +389,7 @@ and the memory of each build with bands the highest of its runs on 1, 8 and 24 t
 
 On 8 threads a frame takes 26 to 62% of its time on `main`, and 33 to 81% of its time with the
 stages on bands alone; red flashes keep the most, where chromaticity decides the time
-([#70](https://github.com/martinfrancois/psecheck/issues/70)). On one thread the pattern check on
+([#70](https://github.com/martinfrancois/seizurecheck/issues/70)). On one thread the pattern check on
 bands takes 90 to 136% of the time of the stages on bands alone. The 136% is the still picture of
 PQ: measured again, three rounds of both builds in turn at a load of 16 to 24,
 the pattern check on bands took 156.8 to 168.0 ms and the stages on bands alone 156.1 to 175.8 ms.
@@ -435,13 +435,13 @@ stages on bands alone. On one thread it takes 88 to 105% of the time of the stag
 The memory grows by 43 to 70 MiB, most of it the staging plane of 50 MB, and only the still
 pictures stay within 2 GB, as on `main`.
 
-The `psecheck` command on the fast cuts clip of Big Buck Bunny, 242 frames of 1920 by 1080 at 30
+The `seizurecheck` command on the fast cuts clip of Big Buck Bunny, 242 frames of 1920 by 1080 at 30
 frames per second, the fastest of 3 runs of each build in turn at a load of 10 to 14: `main` at
 b139f7f takes 57.7 s, 4.2 frames per second, and the pattern check on bands on 24 threads 17.5 s,
 13.8 frames per second. That build had the same scan and frame map on an earlier `main`, before
 the time range of #71. Every verdict is the same. It holds 827 MiB against 793 MiB on `main`.
 
-The Trace sample test, `cargo test -p psecheck-cli --test trace`, takes 78 s with the pattern
+The Trace sample test, `cargo test -p seizurecheck-cli --test trace`, takes 78 s with the pattern
 check on bands, against 133 s with the stages on bands alone and 193 s on `main` at b139f7f, one
 run each in the CI container.
 
@@ -472,7 +472,7 @@ at 1920 by 1080 on one thread.
 The time per frame was no use for this comparison. Other work moved the load average of the
 machine between 3 and 80 while it ran, and `cargo xtask benchmark` gave the same build 10% apart
 from one run to the next. The figures below are instructions instead, which the load does not
-change: `perf stat -e cpu_atom/instructions/u` in the `psecheck-perf-profile` container, the
+change: `perf stat -e cpu_atom/instructions/u` in the `seizurecheck-perf-profile` container, the
 process pinned to the efficiency cores with `taskset -c 8-23` so that one kind of core counts all
 of it, once with 40 frames and once with 10, and the difference divided by 30. That leaves out
 setting up and drawing the frames. Figures of 2026-11-15:
@@ -514,7 +514,7 @@ to 822 MB.
 [ADR 0181](adr/0181-sums-over-the-whole-frame-are-counted-on-the-bands-and-carried-down.md) moves
 the integral images of the WCAG fine pattern test, the Trace synchrony gate and the windows of the
 area limit onto the bands, and then the fine pattern test's tests per pixel. Measured with the
-`psecheck` command on the fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080, all six
+`seizurecheck` command on the fast cuts clip of Big Buck Bunny (242 frames of 1920 by 1080, all six
 rule sets, `--threads 24`): `main` at af3665b, then the first change alone, then both, each in turn
 per round, 3 rounds.
 
@@ -579,7 +579,7 @@ load of 31 before and 16 after, gave 90 to 103% of `main`. Every report is the s
 The pattern scan writes the chains of the columns and both diagonals line by line into a staging
 plane ([ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md)). Each
 band of rows then copies them to its pixels. That copy went pixel by pixel, so each pixel of a row
-read a different line. The profile is of the `psecheck` command on one thread on the fast cuts
+read a different line. The profile is of the `seizurecheck` command on one thread on the fast cuts
 clip of Big Buck Bunny: 242 frames of 1920 by 1080, all six rule sets, `main` at 8f2ff49. There
 the copy held 21.5% of the samples. Gathering each line's luminance, which worked out every
 sample's pixel with a `match` on the direction, held another 16.8%. The copy now goes line by line,
@@ -587,7 +587,7 @@ reading each line's stretch of the staging plane in order. The gather steps thro
 the direction's stride.
 
 Counted with `perf stat -e cpu_atom/instructions/u,cpu_atom/cycles/u` in the
-`psecheck-perf-profile` container, the command pinned to the efficiency cores with
+`seizurecheck-perf-profile` container, the command pinned to the efficiency cores with
 `taskset -c 8-23`, `--threads 1`. Each run is listed with the load at its start, and the builds
 ran in turn. Figures of 2026-11-15:
 
@@ -638,7 +638,7 @@ were the same, 279.4 billion at a load of 21 against 278.9 at a load of 16, so i
 ### Integral images are overwritten, not cleared
 
 Every integral image was cleared to 0 on the analysis thread before the bands counted it, a pass
-over the whole image while the threads waited. In a profile of the `psecheck` command on 24
+over the whole image while the threads waited. In a profile of the `seizurecheck` command on 24
 threads, at a load of about 40, of a build that also runs the pattern detector's per-pixel steps
 on bands (f8a906b), 54% of the analysis thread's samples were in the C library's routine that
 fills memory. The profile does not name its callers. Clearing the integral images is one such fill
@@ -669,7 +669,7 @@ the change (load 22), and peak memory was 4,930 and 4,929 MiB. Every report is t
 [ADR 0182](adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md) moves three of the
 pattern detector's passes over every pixel onto the bands: the first and last frame of each
 pattern pixel and the pattern area's tile sums (first commit), and the counts of the pattern's
-motion (second commit). All runs are of the `psecheck` command with all six rule sets, built in the
+motion (second commit). All runs are of the `seizurecheck` command with all six rule sets, built in the
 CI image from `main` at 28eee44 and from each commit, and run in turn. Rounds 1 to 3 and the runs
 on 16 and 8 threads are of the commits before the review, which then gathered the three steps'
 counts per band into one type; round 4 and the longer clips are of the commits after it. The CPU
@@ -747,7 +747,7 @@ builds before this change.
 gives ITU-R, Ofcom, ISO and NHK/JBA the turning-point stages of WCAG, luminance and red, next
 to the detection and count within 66 ms they had, with a second set of run rings per rule set and
 per-pixel counts of gradual red changes. The record's sections on cost and memory have the
-figures. Against `main` at c6ae589c, the `psecheck` command on two clips at 1920 by 1080 and 1280
+figures. Against `main` at c6ae589c, the `seizurecheck` command on two clips at 1920 by 1080 and 1280
 by 534 took 10.8% and 14.1% more instructions, 11.6% and 12.8% more time and up to 412 MiB more
 memory, and `analysis_speed "all six"` took 2.1% to 32.2% more instructions per frame. The whole
 forest clip at 3840 by 2160 peaked at 6,887 MiB in place of 5,242 MiB.
@@ -785,7 +785,7 @@ same byte for byte. The builds of this list still read the level of the stripes.
 4. The sums over each tile's neighbourhood are made once per frame from rows and columns of
    tiles, on the bands, in place of nine neighbours found by division for each sum.
 
-The `psecheck` command under ITU-R BT.1702-3 alone, on one thread kept on one performance core,
+The `seizurecheck` command under ITU-R BT.1702-3 alone, on one thread kept on one performance core,
 user CPU time for 60 frames of 1920 by 1080 in which stripes with a period of 20 pixels pan by 2
 pixels a frame over the whole frame, each build in turn per round, at a load of 8 to 17. Figures of 2026-11-16:
 
@@ -810,7 +810,7 @@ The measurements below are of the code of ADR 0167, without the level of the str
 the edges counted per scan direction, against `main` at 8af6c8d, release builds of both, each in
 turn per round.
 
-The `psecheck` command as above, on three clips of 60 frames at 1920 by 1080, the fastest of
+The `seizurecheck` command as above, on three clips of 60 frames at 1920 by 1080, the fastest of
 three or four rounds. Figures of 2026-11-16:
 
 | Clip | `main` | ADR 0167 | More than `main` |
@@ -859,7 +859,7 @@ difference.
 What is left is the cost per pattern pixel of a pattern that moves, four tiles to look up where
 all pixels of one stripe on one scan line read the same four, and the work per tile on one
 thread.
-[Issue 164](https://github.com/martinfrancois/psecheck/issues/164) has both.
+[Issue 164](https://github.com/martinfrancois/seizurecheck/issues/164) has both.
 
 ### The reading of bounded flat stripes on bands
 
@@ -867,10 +867,10 @@ thread.
 bounded flat stripes of
 [ADR 0281](adr/0281-count-observed-turns-of-bounded-flat-stripes.md) from the analysis thread onto
 the bands. All runs are of builds in the CI image from `main` at a9614129 and from this change, in
-the `psecheck-perf-profile` container, on 4 processors of the machine that no other work used.
+the `seizurecheck-perf-profile` container, on 4 processors of the machine that no other work used.
 Other work ran on the other 20, at loads of 13 to 30. Figures of 2026-12-01.
 
-Where the cycles went: the cycles in user mode of `psecheck --threads 4 --json r.json
+Where the cycles went: the cycles in user mode of `seizurecheck --threads 4 --json r.json
 big-buck-bunny-fast-cuts-1080p30.mp4`, all six rule sets, 242 frames of 1920 by 1080, sampled
 with `taskset -c 8-11 perf record -e cpu_atom/cycles/u -c 1000003` and split with
 `perf report --sort pid`. The shares are of all cycles of the process. The same command with
@@ -938,7 +938,7 @@ of one build. The benchmark below, the fastest of 3 rounds of each build, puts t
 of each other on one thread. The peak memory is 1,259 to 1,261 MiB on the fast cuts and 5,016 to 5,019 MiB on the
 forest clip for both builds. The JSON reports of these runs are the same bytes on both builds.
 
-The builds were `ci/run cargo build --locked --release -p psecheck-cli -p psecheck-core --example
+The builds were `ci/run cargo build --locked --release -p seizurecheck-cli -p seizurecheck-core --example
 analysis_speed --example pattern_speed --bins` on each commit, each run behind `taskset -c 8-11`.
 A first version had each band walk the runs of every column: 1.18% more instructions than `main`
 on the fast cuts and 2.06% more on the noise frame of `pattern_speed`, against 0.63% and 0.20% for
@@ -964,14 +964,14 @@ takes 9.4% of all cycles on the fast cuts, now spread over the threads.
 
 ### Memory per pixel
 
-[Issue 54](https://github.com/martinfrancois/psecheck/issues/54) measured up to 2.5 GB for an
+[Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) measured up to 2.5 GB for an
 analysis of 3840 by 2160 frames. The change of
 [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md) lets
 the pattern detectors share the planes that each one sets in full from its own state, packs a
 pattern track into 8 bytes, and takes 8 and 4 bytes per pixel off two states of WCAG's flash
 stages. Every report below is the same byte for byte before and after.
 
-The `psecheck` command with `--threads 4`, kept to four processors, release builds of `main` at
+The `seizurecheck` command with `--threads 4`, kept to four processors, release builds of `main` at
 e5e5ab2e and of the change, one after the other per line, in a container on the machine above,
 shared with other work.
 The peak memory is the process's peak resident set, in MiB. The inputs are animated PNG files of
@@ -1083,7 +1083,7 @@ origins, and 9 for NHK/JBA's second relaxed tier. The pattern tests of 3840 by 2
 1,733,944 and 1,959,928 kB, and the whole forest clip at 3840 by 2160 at 6,887 MiB in place of
 5,242 MiB. Where pixels flash, the run rings of both readings add more: red flashes of SDR video
 at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `analysis_speed`.
-[Issue 395](https://github.com/martinfrancois/psecheck/issues/395) collects what could take it
+[Issue 395](https://github.com/martinfrancois/seizurecheck/issues/395) collects what could take it
 back.
 
 ### The code values of 8-bit video in 8 bits
@@ -1091,7 +1091,7 @@ back.
 [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md) keeps the R'G'B' code
 values of 8-bit video in a byte per component: 3 bytes per pixel less for each frame the analysis
 keeps, 9 for the three frames it keeps at 30 frames per second. Release builds of `main` at
-9ceed5bd and of the change, each run in the `psecheck-perf-profile` container behind
+9ceed5bd and of the change, each run in the `seizurecheck-perf-profile` container behind
 `taskset -c 8-11`, in turn, three rounds, on 2026-12-01. The load average was 7.2 at the start and
 1.5 at the end. Instructions in user mode are the fewest of the three rounds, the processor time
 (task clock) the least, and the peak resident set of the process the highest. The JSON reports of
@@ -1099,9 +1099,9 @@ the command were the same bytes on both builds.
 
 | Run | Instructions, `main` | Change | Processor time, `main` | Change | Peak, `main` | Change |
 | --- | --- | --- | --- | --- | --- | --- |
-| `psecheck`, all six, 4 threads, fast cuts clip, 1920 by 1080, 8-bit, 30 fps | 1,887.0 billion | +0.57% | 125.2 s | -0.3% | 1,259.4 MiB | -18.0 MiB |
-| `psecheck`, all six, 4 threads, forest clip, first 2 s, 3840 by 2160, 8-bit, 60 fps | 4,044.8 billion | +0.53% | 299.5 s | -0.1% | 5,018.6 MiB | -120.1 MiB |
-| `psecheck`, all six, 4 threads, red flashes, 1920 by 1080, 8-bit | 2,367.4 billion | +0.83% | 104.4 s | +0.1% | 1,087.3 MiB | +0.3 MiB |
+| `seizurecheck`, all six, 4 threads, fast cuts clip, 1920 by 1080, 8-bit, 30 fps | 1,887.0 billion | +0.57% | 125.2 s | -0.3% | 1,259.4 MiB | -18.0 MiB |
+| `seizurecheck`, all six, 4 threads, forest clip, first 2 s, 3840 by 2160, 8-bit, 60 fps | 4,044.8 billion | +0.53% | 299.5 s | -0.1% | 5,018.6 MiB | -120.1 MiB |
+| `seizurecheck`, all six, 4 threads, red flashes, 1920 by 1080, 8-bit | 2,367.4 billion | +0.83% | 104.4 s | +0.1% | 1,087.3 MiB | +0.3 MiB |
 | `analysis_speed`, all six, 1 thread, sRGB, flashing, 60 frames | 424.8 billion | +0.59% | 17.0 s | +1.0% | 792.8 MiB | -17.7 MiB |
 | `analysis_speed`, all six, 1 thread, sRGB, noise, 60 frames | 823.9 billion | +0.83% | 70.2 s | +0.4% | 955.1 MiB | -17.9 MiB |
 | `analysis_speed`, all six, 1 thread, SDR video, pan, 60 frames | 642.8 billion | +0.34% | 35.7 s | +0.8% | 1,011.4 MiB | -17.5 MiB |
@@ -1144,21 +1144,21 @@ them. `#[inline]` changed nothing; `#[inline(always)]` took PQ 10 bit back to `m
 flashing sRGB to +1.13%. The second narrowed each packed pixel through `[u16; 3]`, 21 instructions
 per pixel in that loop; narrowing the samples in one flat loop took flashing sRGB to +0.59%.
 
-The commands, from the repository's root, with `PSECHECK_FOOTAGE` naming the folder of the real
+The commands, from the repository's root, with `SEIZURECHECK_FOOTAGE` naming the folder of the real
 footage that `cargo xtask real-footage` fetches. The red flashes were an APNG made for the
 measurement and kept outside the repository, so they are left out. The build copies the binaries
 out of the build volume. Each run goes through `perf stat` in the profile container, keeps the
 JSON report in `target/perfbin/out` and prints the peak resident set of the command in KiB:
 
 ```sh
-ci/run cargo build --locked --release -p psecheck-cli -p psecheck-core --example analysis_speed --bins
-ci/run sh -c 'mkdir -p /work/target/perfbin/out && cp /var/cache/psecheck/target/release/psecheck /var/cache/psecheck/target/release/examples/analysis_speed /work/target/perfbin/'
+ci/run cargo build --locked --release -p seizurecheck-cli -p seizurecheck-core --example analysis_speed --bins
+ci/run sh -c 'mkdir -p /work/target/perfbin/out && cp /var/cache/seizurecheck/target/release/seizurecheck /var/cache/seizurecheck/target/release/examples/analysis_speed /work/target/perfbin/'
 p() { podman run --rm --security-opt seccomp=unconfined --security-opt label=disable \
-  -v "$PWD/target/perfbin:/b" -v "$PSECHECK_FOOTAGE:/footage:ro" localhost/psecheck-perf-profile \
+  -v "$PWD/target/perfbin:/b" -v "$SEIZURECHECK_FOOTAGE:/footage:ro" localhost/seizurecheck-perf-profile \
   python3 -c 'import resource, subprocess, sys; subprocess.run(sys.argv[1:]); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "KiB")' \
   taskset -c 8-11 perf stat -e cpu_atom/instructions/u,task-clock -- "$@"; }
-p /b/psecheck --threads 4 --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
-p /b/psecheck --threads 4 --to 2 --json /b/out/forest.json /footage/big-buck-bunny-forest-2160p60.mp4
+p /b/seizurecheck --threads 4 --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
+p /b/seizurecheck --threads 4 --to 2 --json /b/out/forest.json /footage/big-buck-bunny-forest-2160p60.mp4
 p /b/analysis_speed "all six" --content sRGB --picture flashing --frames 60
 p /b/analysis_speed "all six" --content sRGB --picture noise --frames 60
 p /b/analysis_speed "all six" --content "SDR video" --picture pan --frames 60

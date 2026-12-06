@@ -23,7 +23,7 @@ Tools that handle it:
 
 The agent named this as one of the expected contested cases (18:48:43 UTC): "whether flashing longer
 than 5 seconds fails a video or only draws a warning". No step 2 or step 3 run of
-[ADR 0015](0015-four-step-procedure-for-interpretations.md) has been made for it. How does psecheck treat extended
+[ADR 0015](0015-four-step-procedure-for-interpretations.md) has been made for it. How does seizurecheck treat extended
 flashing until then?
 
 ## Decision Drivers
@@ -79,11 +79,11 @@ unaffected.
 The same condition fails the video under each broadcast rule set.
 
 * Good, because it is the cautious side.
-* Bad, because no text gives a threshold, so the fail would rest on psecheck's own number.
+* Bad, because no text gives a threshold, so the fail would rest on seizurecheck's own number.
 
 ### Ignore it
 
-psecheck neither warns nor fails on flashing that lasts more than 5 seconds.
+seizurecheck neither warns nor fails on flashing that lasts more than 5 seconds.
 
 * Good, because nothing is invented.
 * Bad, because the texts name it as a possible risk.

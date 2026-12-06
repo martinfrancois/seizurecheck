@@ -14,7 +14,7 @@ The Trace 2024 proposal counts transitions whose summed area reaches 25% of a 41
 window, where areas are summed when they transition in the same direction within 20 ms of each
 other. This differs from the other standards, which speak of the area of concurrent flashes. The
 proposal does not say where the count lives: with the screen, with a window or with a pixel. How
-does psecheck evaluate the proposal's area condition?
+does seizurecheck evaluate the proposal's area condition?
 
 ## Decision Drivers
 
@@ -50,7 +50,7 @@ areas overlap, which no Trace video tests.
 * Bad, because at 50 frames per second and above the gate looks up to 20 ms ahead, so a frame's
   result is final one or two frames later.
 * Bad, because a small area where two different large areas overlap fails under this rule set and
-  passes under the others. No Trace definition tests that case; psecheck must add one.
+  passes under the others. No Trace definition tests that case; seizurecheck must add one.
 
 ### Confirmation
 
@@ -90,5 +90,5 @@ The gate decides which transitions count. The count stays with the pixel.
 ## More Information
 
 Whether the pixels above the limit must themselves cover the threshold area is not answered by the
-proposal or by its test sets. psecheck does not ask for it, which is the stricter reading. This is
+proposal or by its test sets. seizurecheck does not ask for it, which is the stricter reading. This is
 a point to put to the proposal's authors once the owner agrees to contact them.

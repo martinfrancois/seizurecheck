@@ -9,13 +9,13 @@ missing, not because of a typo or a missing import. Then write the code that mak
 written after the code has never been seen to fail, so nobody knows that it can.
 
 Test through the interface a user or caller has. The command is tested by running the built
-binary and reading its exit code and output, as `crates/psecheck-cli/tests/cli.rs` does. A library
+binary and reading its exit code and output, as `crates/seizurecheck-cli/tests/cli.rs` does. A library
 rule is tested through the library's public functions.
 
 ## Command tests
 
-The tests of `psecheck-cli` write their inputs as animated PNG files with
-`crates/psecheck-cli/tests/support/mod.rs`, which gives each frame a delay of exactly one frame
+The tests of `seizurecheck-cli` write their inputs as animated PNG files with
+`crates/seizurecheck-cli/tests/support/mod.rs`, which gives each frame a delay of exactly one frame
 unless a test sets another with `Apng::push_for`,
 and use the decoder's fixtures for damaged files and for what the decoder decides. Why:
 [ADR 0109](../adr/0109-command-tests-write-animated-png-inputs.md) and
@@ -24,15 +24,15 @@ and use the decoder's fixtures for damaged files and for what the decoder decide
 - A new exit-code case gets a test that asserts the code, an empty standard output and the
   reason on standard error. `assert_no_verdict` does all three for code 2.
 - A new field in the core's result fails `every_field_of_the_core_s_result_is_mapped_or_left_out`
-  in `crates/psecheck-cli/src/mapping.rs`. Map the field, or list it there with the reason it is
+  in `crates/seizurecheck-cli/src/mapping.rs`. Map the field, or list it there with the reason it is
   left out.
-- `support::psecheck` passes `--threads` with this test's share of the processors: the
+- `support::seizurecheck` passes `--threads` with this test's share of the processors: the
   processors divided by the tests that run at once, one per processor unless `RUST_TEST_THREADS`
   says otherwise, and at least 1. Without it every command of a file would start one thread per
   processor while the other tests run theirs
   ([ADR 0128](../adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md)).
   `cargo test -- --test-threads N` is not read, so the commands then take fewer threads than they
-  could. `support::psecheck_as_given` passes the arguments as they are, for a test that needs its
+  could. `support::seizurecheck_as_given` passes the arguments as they are, for a test that needs its
   exact arguments or a command that runs alone.
 - `tests/trace.rs` runs a sample of Trace's videos at 1920 by 1080 through the binary, one at a
   time, about 600 MB each. Keep it to one test function so that the videos never run in
@@ -46,7 +46,7 @@ test with exactly three and a test with four. A rule that says "20 cd/m2 or more
 says "more than 0.2" differ at the boundary value, so test the boundary value itself.
 
 A limit that counts frames or measures time is tested at every rate of
-`psecheck_testgen::FRAME_RATES` and once at variable frame times, and on every kind of content
+`seizurecheck_testgen::FRAME_RATES` and once at variable frame times, and on every kind of content
 of the flash tests' `CONTENTS` where the content can change the result. Loop over those tables
 rather than copying a test per rate. A limit that the frame rate cannot move gets one test at
 another rate, with a comment that says why. The
@@ -56,7 +56,7 @@ the rates and kinds of content.
 The expected value in a test is written out as a literal. Never compute it with the code under
 test or a copy of that code.
 
-The one exception is a rule set's analysis version. `crates/psecheck-core/tests/rule_set.rs`
+The one exception is a rule set's analysis version. `crates/seizurecheck-core/tests/rule_set.rs`
 writes each one out as a literal, and the result digests are pinned together with it
 ([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)). Any other test that
 checks the version a result names compares it with the rule set's constant, so that raising a
@@ -79,9 +79,9 @@ thread tests compare 2, 3 and 16 threads against one. The Trace tests of the fla
 their own workers, four per 1.8 GB of the limit, at least one
 ([ADR 0190](../adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md)).
 
-Those memory limits are 1.8 GB unless `PSECHECK_TEST_MEMORY_MB` sets another, both from
-`crates/psecheck-core/tests/memory_limit/mod.rs`. The value is a whole number of megabytes of
-1,000,000 bytes, such as `PSECHECK_TEST_MEMORY_MB=5400 ci/run`; `ci/run` passes it into the
+Those memory limits are 1.8 GB unless `SEIZURECHECK_TEST_MEMORY_MB` sets another, both from
+`crates/seizurecheck-core/tests/memory_limit/mod.rs`. The value is a whole number of megabytes of
+1,000,000 bytes, such as `SEIZURECHECK_TEST_MEMORY_MB=5400 ci/run`; `ci/run` passes it into the
 container. A larger limit lets more analyses run at once, each on fewer threads, and changes no
 result. A value the tests cannot read, such as `5.4` or `5400MB`, fails every test that analyses
 through the limit.
@@ -124,39 +124,39 @@ The reference set has three parts, and each is stored differently.
   generator and the definitions, plus a checksum for each generated video, so every platform is
   shown to test the same frames.
 
-  The Trace Center's definitions are vendored in `crates/psecheck-testgen/vendor/`, and
-  `psecheck_testgen::TraceMedia` reads them. Take a Trace test's expected verdict from
+  The Trace Center's definitions are vendored in `crates/seizurecheck-testgen/vendor/`, and
+  `seizurecheck_testgen::TraceMedia` reads them. Take a Trace test's expected verdict from
   `TraceTest::verdict`, which reads the set's list, never from the definition's own
   `expected_result`: the two disagree in 31 definitions, which `TraceMedia::contradictions`
-  lists. The checksum of each Trace video is in `crates/psecheck-testgen/tests/data/`.
+  lists. The checksum of each Trace video is in `crates/seizurecheck-testgen/tests/data/`.
 
   The regular-pattern tests are `docs/research/data/pattern-synthetic-set.json`, whose format
-  `docs/research/pattern-prototype.md` defines, and `psecheck_testgen::pattern::PatternSet`
+  `docs/research/pattern-prototype.md` defines, and `seizurecheck_testgen::pattern::PatternSet`
   reads and draws them. The file is the one place their definitions and expected verdicts live:
   a test of the pattern check takes each test's definition and expected verdicts from it and
   never copies them. The checksum of each of its videos is in
-  `crates/psecheck-testgen/tests/data/pattern-video-digests.csv`.
+  `crates/seizurecheck-testgen/tests/data/pattern-video-digests.csv`.
 - **Harmless real footage**, such as pans, grain, credits and distant fireworks, comes only from
   openly licensed sources. The files live in a separate public media repository with the source,
   the licence and a checksum for each clip. `cargo xtask real-footage` downloads them by checksum
-  into the directory `PSECHECK_FOOTAGE` names, runs the built command on each, and compares the
+  into the directory `SEIZURECHECK_FOOTAGE` names, runs the built command on each, and compares the
   verdicts, and for a whole file the report digest, with
   `docs/reference-set/real-footage-results.toml`. Openly licensed footage that
   flashes is fetched the same way from its original source and never stored in a repository.
   A harmless clip that does not pass is a finding: write it down in
-  `docs/reference-set/real-footage.toml`, never change the expectation to match psecheck.
+  `docs/reference-set/real-footage.toml`, never change the expectation to match seizurecheck.
   [Real footage](../reference-set/real-footage.md) has the procedure.
 - **Real broadcasts with a documented outcome**, most of them failures, are copyrighted. This
   repository holds only a list, `docs/reference-set/broadcasts.toml`: what the clip is, where its
   outcome was documented, the time range and the expected verdict. The files stay on the owner's
   storage, and so does the `pins.toml` beside them that holds each file's digest
   ([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).
-  `crates/psecheck-decode/tests/broadcasts.rs` checks them where `PSECHECK_BROADCASTS` names their
+  `crates/seizurecheck-decode/tests/broadcasts.rs` checks them where `SEIZURECHECK_BROADCASTS` names their
   directory, which the owner does before each release. Everywhere else they are skipped, and the
   skip is printed so nobody reads it as a pass. `docs/reference-set/README.md` has the procedure.
 
-  Where a finding states a flash rate and a duration, `psecheck_testgen::documented` holds a
-  rebuild of it, checked in `crates/psecheck-core/tests/documented_cases.rs`. A value the finding
+  Where a finding states a flash rate and a duration, `seizurecheck_testgen::documented` holds a
+  rebuild of it, checked in `crates/seizurecheck-core/tests/documented_cases.rs`. A value the finding
   does not state is the weakest the finding allows for an expected fail and the strongest for an
   expected pass, and it says so in its `Basis`
   ([ADR 0103](../adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md)).
@@ -165,8 +165,8 @@ The reference set has three parts, and each is stored differently.
 
 ## Decoder fixtures
 
-The files that `psecheck-decode` is tested with are generated, never collected:
-`crates/psecheck-decode/tests/fixtures/generate.sh` renders the workspace's own test picture,
+The files that `seizurecheck-decode` is tested with are generated, never collected:
+`crates/seizurecheck-decode/tests/fixtures/generate.sh` renders the workspace's own test picture,
 encodes it with a fixed FFmpeg, and two files with a fixed GStreamer, in a container and damages
 copies. Where a test needs motion the test picture lacks, such as B pictures or a scene change
 between chosen pictures, the script uses that FFmpeg's `testsrc2` source instead. The README beside
@@ -176,7 +176,7 @@ it says how to regenerate and what the licence is.
   that states a literal expected value.
 - A lossless fixture is compared sample for sample with rendered frames. The pinned SHA3-256
   digests cover every fixture and are how a platform that decodes differently is found.
-- psecheck analyses files as real tools write them. It refuses, with the message of FFmpeg or of
+- seizurecheck analyses files as real tools write them. It refuses, with the message of FFmpeg or of
   its check and where in the file it happened: damage from real faults (a cut or truncated file,
   lost frames, zeroed or flipped bytes) where it detects it, every message of FFmpeg that ADR 0080
   and the records that narrow it count as damage, and structure no tool writes where a simple
@@ -188,16 +188,16 @@ it says how to regenerate and what the licence is.
   out before it. The decoder runs on one thread, so all three are the same in every run
   ([ADR 0200](../adr/0200-the-decoder-runs-on-one-thread.md)).
 - MPEG-1 and MPEG-2 video gets a verdict only inside the set of streams that `Syntax` in
-  `crates/psecheck-decode/src/mpeg_video.rs` reads; every other stream is refused as not read or
+  `crates/seizurecheck-decode/src/mpeg_video.rs` reads; every other stream is refused as not read or
   as damaged
-  ([ADR 0186](../adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md)).
+  ([ADR 0186](../adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md)).
   To admit a new layout, add it to that set with a unit test for its row in `mpeg_video.rs` and
   a fixture from `generate.sh`, and give the reason in a record that narrows ADR 0186, as that
   record gives one for each row of its tables.
 
 ## Fuzzing the decoder
 
-`crates/psecheck-decode/fuzz` holds a `cargo fuzz` target, `decode`. It writes any bytes to a file,
+`crates/seizurecheck-decode/fuzz` holds a `cargo fuzz` target, `decode`. It writes any bytes to a file,
 opens that file as a user's file is opened, reads every frame and then `VideoFile::notes`. An error
 from the decoder is an answer. A panic, an abort, a crash, a hang or running out of memory fails the
 target. The fuzz crate is a workspace of its own, so `cargo build` and `cargo test` in the root
@@ -209,7 +209,7 @@ The fixtures seed a run, and the inputs it finds go to `corpus/decode`, which gi
 later run on the same checkout starts from those as well:
 
 ```sh
-ci/run bash -c 'cd crates/psecheck-decode/fuzz && mkdir -p corpus/decode \
+ci/run bash -c 'cd crates/seizurecheck-decode/fuzz && mkdir -p corpus/decode \
   && nice -n 10 cargo fuzz run -s none decode corpus/decode ../tests/fixtures/media -- \
   -max_total_time=7200 -timeout=30 -fork=4 -ignore_crashes=1 -ignore_timeouts=1 \
   -ignore_ooms=1 -print_final_stats=1'
@@ -222,7 +222,7 @@ input in `artifacts/decode`.
 `-s none` builds without a sanitizer, on the pinned stable toolchain, so three kinds of fault
 stay out of reach:
 
-- A read or write past a buffer in the unsafe code of `crates/psecheck-decode/src/ffi/` that
+- A read or write past a buffer in the unsafe code of `crates/seizurecheck-decode/src/ffi/` that
   does not crash. AddressSanitizer (`-s address`) finds it, but it needs a nightly toolchain.
 - The same in FFmpeg's C code: the libraries `cargo xtask fetch-ffmpeg` fetches are built
   without a sanitizer. Finding it takes a second build of FFmpeg with `-fsanitize=address`.
@@ -230,10 +230,10 @@ stay out of reach:
   the build and not FFmpeg's C code, so it reaches new code in a demuxer or a decoder only by
   chance and through the seeds. That needs the second FFmpeg build with `-fsanitize-coverage`.
 
-[Issue 226](https://github.com/martinfrancois/psecheck/issues/226) is about closing these gaps.
+[Issue 226](https://github.com/martinfrancois/seizurecheck/issues/226) is about closing these gaps.
 ADR 0225 has the result of each run.
 
-A finding in psecheck's own code gets a fix, a fixture made by `generate.sh` that triggers it,
+A finding in seizurecheck's own code gets a fix, a fixture made by `generate.sh` that triggers it,
 and a test, as any other decoder behaviour does. A finding whose fix needs a decision, such as a
 change of what a verdict covers, gets an issue that holds the failing input instead. A crash
 inside FFmpeg can be a security fault in FFmpeg: report it privately, as
@@ -241,20 +241,21 @@ inside FFmpeg can be a security fault in FFmpeg: report it privately, as
 
 ## Pinned outputs of the report crate
 
-Three files of `psecheck-report` are compared byte for byte with what the code writes: the JSON
+Three files of `seizurecheck-report` are compared byte for byte with what the code writes: the JSON
 schema `schema/report.schema.json`, and the example reports `tests/data/example-report.json`
 and `tests/data/example-report.html`. When a change to the report is meant to change one, set
 the variable its test names and run that test, which then writes the file again:
 
 ```sh
-PSECHECK_WRITE_SCHEMA=1 ci/run cargo test -p psecheck-report --test schema
-PSECHECK_WRITE_EXAMPLE_JSON=1 ci/run cargo test -p psecheck-report --test json
-PSECHECK_WRITE_EXAMPLE_HTML=1 ci/run cargo test -p psecheck-report --test html
+SEIZURECHECK_WRITE_SCHEMA=1 ci/run cargo test -p seizurecheck-report --test schema
+SEIZURECHECK_WRITE_EXAMPLE_JSON=1 ci/run cargo test -p seizurecheck-report --test json
+SEIZURECHECK_WRITE_EXAMPLE_HTML=1 ci/run cargo test -p seizurecheck-report --test html
 ```
 
 `ci/run` passes the three variables into the container. Read the diff of the file before you
 commit it, and open the HTML example in a browser to see what the change does to the page. A
-change to the schema also raises the schema version, as the schema test's message says.
+change to the schema sets the schema version as ADR 0060 and ADR 0329 say: it stays 1.0 until the
+first release.
 
 ## Media in the repository
 

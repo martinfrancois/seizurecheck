@@ -1,6 +1,6 @@
 # Releasing
 
-How a release of psecheck is made, how to rebuild its archives on another machine, and what is
+How a release of seizurecheck is made, how to rebuild its archives on another machine, and what is
 not verified yet. The decisions behind it are
 [ADR 0135](adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md) to
 [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md),
@@ -9,7 +9,7 @@ with per-video results in [ADR 0238](adr/0238-release-results-name-each-video.md
 No release exists yet, and none is published before the go-public bar is met
 ([ADR 0256](adr/0256-evidence-backed-reference-acceptance.md)). The release workflow has not run on GitHub: everything
 below was run locally on Linux x86-64, and
-[issue 43](https://github.com/martinfrancois/psecheck/issues/43) lists what its first run must
+[issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first run must
 confirm.
 
 ## Evidence required before the first release
@@ -42,11 +42,11 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 
 | File | What it is |
 | --- | --- |
-| `psecheck-<version>-x86_64-unknown-linux-musl.tar.gz` | Linux x86-64, any distribution |
-| `psecheck-<version>-aarch64-unknown-linux-musl.tar.gz` | Linux ARM64, any distribution |
-| `psecheck-<version>-aarch64-apple-darwin.tar.gz` | macOS 11.0 or newer, Apple silicon |
-| `psecheck-<version>-x86_64-apple-darwin.tar.gz` | macOS 11.0 or newer, Intel |
-| `psecheck-<version>-x86_64-pc-windows-msvc.tar.gz` | Windows x86-64, static C runtime |
+| `seizurecheck-<version>-x86_64-unknown-linux-musl.tar.gz` | Linux x86-64, any distribution |
+| `seizurecheck-<version>-aarch64-unknown-linux-musl.tar.gz` | Linux ARM64, any distribution |
+| `seizurecheck-<version>-aarch64-apple-darwin.tar.gz` | macOS 11.0 or newer, Apple silicon |
+| `seizurecheck-<version>-x86_64-apple-darwin.tar.gz` | macOS 11.0 or newer, Intel |
+| `seizurecheck-<version>-x86_64-pc-windows-msvc.tar.gz` | Windows x86-64, static C runtime |
 | `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next |
 | `reference-results.json` | per-video reference-set results and expectations, with the analysis versions, Trace digests and changes since the release before |
 | `provenance.sigstore.json` | the build provenance attestation of the archives and both files |
@@ -71,15 +71,15 @@ numbers, which a release never changes.
    yourself on the pull request's branch:
 
    ```sh
-   gh workflow run ci.yml --ref release-please--branches--main--components--psecheck
+   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck
    ```
 
    A manual run also starts the macOS and Windows jobs. Or check out the branch and run `ci/run`.
 3. Check the real broadcasts the owner holds, as [the reference set](reference-set/README.md)
-   says: `PSECHECK_BROADCASTS=/path/to/directory ci/run`.
+   says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
    [real footage](reference-set/real-footage.md#running-it) says:
-   `PSECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage`.
+   `SEIZURECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage`.
 5. Optionally do a dry run of the release build on the branch, see below.
 6. Merge the release pull request with a rebase merge, but only once the repository is public:
    on a private one the attestation step fails and the version is lost, see below. The push to
@@ -125,7 +125,7 @@ only `podman` or `docker`:
 
 ```sh
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-ci/run cargo xtask smoke-test --archive dist/psecheck-<version>-x86_64-unknown-linux-musl.tar.gz
+ci/run cargo xtask smoke-test --archive dist/seizurecheck-<version>-x86_64-unknown-linux-musl.tar.gz
 ```
 
 On ARM64 Linux, use `aarch64-unknown-linux-musl`. On macOS and Windows, install Rust with
@@ -140,12 +140,12 @@ the first release the tag does not exist.
 
 `cargo xtask dist`:
 
-1. downloads the FFmpeg archive that `crates/psecheck-decode/ffmpeg-pin.toml` pins for the target
+1. downloads the FFmpeg archive that `crates/seizurecheck-decode/ffmpeg-pin.toml` pins for the target
    and checks its SHA3-256 digest;
 2. stops unless the build's `BUILD-INFO` states "LGPL version 2.1 or later" and its FFmpeg
    configure command has none of `--enable-gpl`, `--enable-nonfree` and `--enable-version3`;
-3. builds `psecheck-cli` with `--locked --release`;
-4. writes `dist/psecheck-<version>-<target>.tar.gz` and prints its SHA3-256 digest.
+3. builds `seizurecheck-cli` with `--locked --release`;
+4. writes `dist/seizurecheck-<version>-<target>.tar.gz` and prints its SHA3-256 digest.
 
 `cargo xtask smoke-test --archive <archive>` unpacks the archive, runs its program on a video it
 generates and compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
@@ -162,12 +162,12 @@ ci/run cargo xtask checksums dist
 
 ### Reference-set results
 
-The file is in format version 2, given in `format_version`. It holds the tool version, and the
+The file is in format version 1, given in `format_version`. It holds the tool version, and the
 rule-set metadata and Trace digests under `rule_sets`. The per-video objects have these sources:
 
 | Field | What it records |
 | --- | --- |
-| `trace` | Psecheck's verdict and, for a fail, the broken limits for each rule set on each Trace video, keyed by `set/test`. Includes the NHK/JBA results on the scene-change set. |
+| `trace` | Seizurecheck's verdict and, for a fail, the broken limits for each rule set on each Trace video, keyed by `set/test`. Includes the NHK/JBA results on the scene-change set. |
 | `real_footage` | The observations in [real-footage-results.toml](reference-set/real-footage-results.toml), keyed by the whole-file or time-range name. Each verdict keeps the analysis version at which it was recorded. |
 | `pattern_tests` | The expected verdict of the pattern check for each rule set in the synthetic pattern test's definition. |
 | `documented_rebuilds` | The expected verdict for each rule set on each synthetic rebuild, with the kind of flash expected for a fail. |
@@ -183,10 +183,10 @@ When an intended change moves a Trace verdict or its broken limits, update the d
 the existing test directs. Then record the outcomes in the same change:
 
 ```sh
-ci/run cargo test --locked -p psecheck-core --test flash record_the_verdicts_on_the_trace_media -- --ignored
+ci/run cargo test --locked -p seizurecheck-core --test flash record_the_verdicts_on_the_trace_media -- --ignored
 ```
 
-The recorder checks the digests before writing `crates/psecheck-core/tests/flash/trace-reference-results.tsv`.
+The recorder checks the digests before writing `crates/seizurecheck-core/tests/flash/trace-reference-results.tsv`.
 The normal flash tests check the recorded outcomes against the analysis.
 
 ## Compare an archive with a published one
@@ -194,7 +194,7 @@ The normal flash tests check the recorded outcomes against the analysis.
 For the Linux x86-64 archive, a rebuild of the same commit gives the same bytes: two builds of
 one commit in two checkouts, each with its own build volume, gave the same SHA3-256. The
 archive's entries are sorted, carry the commit time as their time, owner 0 and a fixed mode,
-and the program's paths of the checkout and of Cargo's downloads are replaced by `/psecheck`
+and the program's paths of the checkout and of Cargo's downloads are replaced by `/seizurecheck`
 and `/cargo`.
 
 To compare with a release, check out its tag and build as above, then compare:
@@ -202,7 +202,7 @@ To compare with a release, check out its tag and build as above, then compare:
 ```sh
 git checkout v<version>
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x86_64-unknown-linux-musl
-cksum -a sha3 -l 256 dist/psecheck-<version>-x86_64-unknown-linux-musl.tar.gz   # GNU coreutils 9.8 or newer
+cksum -a sha3 -l 256 dist/seizurecheck-<version>-x86_64-unknown-linux-musl.tar.gz   # GNU coreutils 9.8 or newer
 grep x86_64-unknown-linux-musl checksums.txt
 ```
 
@@ -210,7 +210,7 @@ The CI image installs Debian packages from the pinned base image's sources at bu
 ([ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md)), so an image built months
 later can link with a newer patch release of clang, which may change the program's bytes. If the
 digests differ, compare the files inside the two archives first: the texts must be equal, and
-only `psecheck` may differ. macOS and Windows archives have not been compared yet.
+only `seizurecheck` may differ. macOS and Windows archives have not been compared yet.
 
 For Windows, `cargo xtask dist` passes `-C link-arg=/Brepro` together with the existing
 `-C target-feature=+crt-static`. It retains caller `CARGO_ENCODED_RUSTFLAGS`, or whitespace-separated
@@ -220,7 +220,7 @@ and the scope of this setting. Local command-construction tests check the argume
 preservation and unchanged non-Windows targets. They do not run MSVC or prove equal Windows
 binaries. Two clean Windows builds of the same commit, using the same toolchain and pinned
 FFmpeg build, still need executable and archive hash comparisons and the archive smoke test.
-Those checks remain open in [issue 43](https://github.com/martinfrancois/psecheck/issues/43).
+Those checks remain open in [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43).
 
 
 ## Third-party licences
@@ -232,7 +232,7 @@ write it again and commit it:
 
 ```sh
 ci/run bash -c 'cargo fetch --locked && cargo about generate --frozen \
-  --manifest-path crates/psecheck-cli/Cargo.toml -c release/about.toml release/about.hbs \
+  --manifest-path crates/seizurecheck-cli/Cargo.toml -c release/about.toml release/about.hbs \
   -o release/THIRD-PARTY.txt'
 ```
 
@@ -242,16 +242,16 @@ A licence that `deny.toml` admits must also be in `accepted` of `release/about.t
 
 release-please raises the workspace version and every requirement between the workspace's
 crates. A new crate that requires another one, such as
-`psecheck-core = { version = "=0.1.0", path = "../psecheck-core" }`, needs
+`seizurecheck-core = { version = "=0.1.0", path = "../seizurecheck-core" }`, needs
 `# x-release-please-version` at the end of that line and its manifest in `extra-files` of
 `release-please-config.json`. The test `release_please_raises_every_version_of_the_workspace`
 fails until both are there.
 
 ## Not done yet
 
-- [Issue 43](https://github.com/martinfrancois/psecheck/issues/43): what the first hosted run
+- [Issue 43](https://github.com/martinfrancois/seizurecheck/issues/43): what the first hosted run
   must confirm, on every platform and for publishing.
-- [Issue 310](https://github.com/martinfrancois/psecheck/issues/310): a Homebrew tap, after the
+- [Issue 310](https://github.com/martinfrancois/seizurecheck/issues/310): a Homebrew tap, after the
   first release. The macOS and Windows programs stay unsigned
   ([ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md)), and
   `release/README.txt` says how to remove the quarantine mark and unblock the Windows program.

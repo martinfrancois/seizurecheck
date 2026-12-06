@@ -63,10 +63,10 @@ slow change the 66 ms limit leaves out. It is also the stricter reading.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/frame_rates.rs` has
+`crates/seizurecheck-core/tests/flash/frame_rates.rs` has
 `below_15_frames_per_second_a_change_between_two_frames_still_counts` and
 `below_15_frames_per_second_a_rise_over_two_frames_does_not_count`.
-`crates/psecheck-core/tests/flash/analyzer.rs` has
+`crates/seizurecheck-core/tests/flash/analyzer.rs` has
 `frames_further_apart_than_the_lookback_are_named_in_the_interpretations` and
 `a_change_after_a_pause_longer_than_the_counting_window_still_counts`.
 
@@ -91,7 +91,7 @@ A frame with no earlier frame within 66 ms has no transition.
 
 The analysis would refuse the video with an error.
 
-* Good, because psecheck would claim nothing about content the rule was not written for.
+* Good, because seizurecheck would claim nothing about content the rule was not written for.
 * Bad, because animated images and slide shows are content people need to check, and a single
   long gap in a video with variable frame timing would refuse the whole file.
 

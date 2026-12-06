@@ -42,7 +42,7 @@ under the lenient readings. Refer to ADR 0165.
 - **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the saturated
   red interpretation
 - **THEN** the report writes that the failure rests on it alone, and the HTML report says that
-  under its lenient reading psecheck would not report it
+  under its lenient reading seizurecheck would not report it
 
 #### Scenario: A failure marked as resting on no interpretation it names
 
@@ -58,11 +58,11 @@ under the lenient readings. Refer to ADR 0165.
 #### Scenario: A failure that remains
 
 - **WHEN** a failure remains under every evaluated reading
-- **THEN** the HTML report names the readings psecheck does not evaluate for it and says the
+- **THEN** the HTML report names the readings seizurecheck does not evaluate for it and says the
   failure can still rest on one of them
 
 #### Scenario: A rule set under the lenient readings
 
 - **WHEN** a rule set fails and every failure is removed under the lenient readings
-- **THEN** the HTML report says the video would pass under the lenient readings psecheck
-  evaluates for this rule set, and that the verdict is the one of the readings psecheck applies
+- **THEN** the HTML report says the video would pass under the lenient readings seizurecheck
+  evaluates for this rule set, and that the verdict is the one of the readings seizurecheck applies

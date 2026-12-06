@@ -13,7 +13,7 @@ tested against a model of its own in the meantime.
 
 ## What Changes
 
-- Add the `psecheck-report` library crate with the report's input model: per rule set the
+- Add the `seizurecheck-report` library crate with the report's input model: per rule set the
   verdict, provisional flag, analysis version, failures, warnings, interpretations and the
   transition count over time, plus the input file, the video, the viewing condition and the tool
   version.
@@ -39,8 +39,8 @@ None.
 
 ## Impact
 
-- New crate `crates/psecheck-report`, a new member of the workspace `Cargo.toml`.
+- New crate `crates/seizurecheck-report`, a new member of the workspace `Cargo.toml`.
 - New dependency `schemars` and the crates it brings into `Cargo.lock`. `serde` and `serde_json`
   are already in the lock file.
-- New file `crates/psecheck-report/schema/report.schema.json`, the published schema.
+- New file `crates/seizurecheck-report/schema/report.schema.json`, the published schema.
 - The HTML report is a later change of the same capability.

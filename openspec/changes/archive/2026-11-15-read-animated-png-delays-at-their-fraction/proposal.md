@@ -8,7 +8,7 @@ a file at 30 frames per second reaches the analysis at about 30.003 frames per s
 verdict.
 
 Issue:
-[Animated PNG frame delays reach the analysis rounded to 1/100,000 s](https://github.com/martinfrancois/psecheck/issues/36).
+[Animated PNG frame delays reach the analysis rounded to 1/100,000 s](https://github.com/martinfrancois/seizurecheck/issues/36).
 
 ## What Changes
 
@@ -35,6 +35,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode` (a new reader of the delays, the frame times of APNG files, the notes and
-the errors), `crates/psecheck-cli/src/decoder.rs`, the command tests' APNG writer, one fixture
+`crates/seizurecheck-decode` (a new reader of the delays, the frame times of APNG files, the notes and
+the errors), `crates/seizurecheck-cli/src/decoder.rs`, the command tests' APNG writer, one fixture
 and its digest, the analysis versions of every rule set, and ADR 0170.

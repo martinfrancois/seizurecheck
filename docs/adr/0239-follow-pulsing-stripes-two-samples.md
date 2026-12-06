@@ -17,7 +17,7 @@ trims one sample at each edge and follows a stripe while it stays at the same pi
 samples wide has no interior after the trim. A stripe moving two pixels per frame resets the
 pulse track at each pixel. Both effects let a pulsing pattern pass over 30.6% of the frame.
 How should the check keep the level and history in these two cases?
-[Issue 234](https://github.com/martinfrancois/psecheck/issues/234)
+[Issue 234](https://github.com/martinfrancois/seizurecheck/issues/234)
 
 ## Decision Drivers
 
@@ -44,7 +44,7 @@ critical difference. A pair that reaches it has no level and resets the pulse tr
 can lie on a soft edge whose luminance changes as the stripe moves. A wider stripe keeps the
 edge trim. A stripe of one sample still has no level. Using that sample as a level made some slow
 drifts with soft edges fail.
-[Issue 241](https://github.com/martinfrancois/psecheck/issues/241)
+[Issue 241](https://github.com/martinfrancois/seizurecheck/issues/241)
 
 Keep the existing local track when both edges are within one sample of their prior positions.
 Otherwise, look two samples in each direction along the primary scan line in the previous
@@ -64,7 +64,7 @@ back within the 0.5 s window to count as a pulse.
 
 ### Confirmation
 
-The `issue_234_` tests in `crates/psecheck-core/tests/pattern/pulse.rs` exercise both original
+The `issue_234_` tests in `crates/seizurecheck-core/tests/pattern/pulse.rs` exercise both original
 cases and the same two-pixel-per-frame motion without pulsing.
 `narrow_stripes_with_one_pixel_soft_edges_can_drift_without_pulsing` checks the one-pixel-soft-edge
 case. The fade, cut, two-level drift, step and twelve narrow drifts run in the same test module.

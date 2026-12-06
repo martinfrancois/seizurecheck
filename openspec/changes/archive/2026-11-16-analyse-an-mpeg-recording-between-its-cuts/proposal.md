@@ -4,12 +4,12 @@
 
 A capture of a broadcast starts and stops where the recorder did. Its MPEG-1 or MPEG-2 video
 starts inside a picture or with pictures that predict from ones before the cut, and stops inside
-its last picture. psecheck refused every such file. Of the 23 files with MPEG-2 video in
+its last picture. seizurecheck refused every such file. Of the 23 files with MPEG-2 video in
 FFmpeg's test suite, 5 had a verdict.
 
 Issue:
 [MPEG recordings cut out of a longer stream get no
-verdict](https://github.com/martinfrancois/psecheck/issues/133).
+verdict](https://github.com/martinfrancois/seizurecheck/issues/133).
 
 ## What Changes
 
@@ -35,7 +35,7 @@ verdict](https://github.com/martinfrancois/psecheck/issues/133).
   or inside an MPEG-1 picture, and a transport stream that stops inside a packet which states
   its length.
   [An MPEG recording that stops inside the last slice or the headers of a picture gets no
-  verdict](https://github.com/martinfrancois/psecheck/issues/175) is about them.
+  verdict](https://github.com/martinfrancois/seizurecheck/issues/175) is about them.
 
 ## Capabilities
 
@@ -51,7 +51,7 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/stuffing.rs`, `mpeg_video.rs`, `ffi/mod.rs`, `ffi/log.rs`, `info.rs`,
-`video_file.rs`; `crates/psecheck-cli/src/decoder.rs`; the decoder's fixtures and their tests;
+`crates/seizurecheck-decode/src/stuffing.rs`, `mpeg_video.rs`, `ffi/mod.rs`, `ffi/log.rs`, `info.rs`,
+`video_file.rs`; `crates/seizurecheck-cli/src/decoder.rs`; the decoder's fixtures and their tests;
 `docs/what-a-pass-does-not-cover.md`; ADR 0198, a sentence each in ADR 0080, ADR 0183 and
 ADR 0186.

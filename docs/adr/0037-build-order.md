@@ -6,14 +6,14 @@ consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
 
-# The order in which psecheck is built
+# The order in which seizurecheck is built
 
 ## Context and Problem Statement
 
 Version 1 covers six rule sets, flashes and patterns, SDR and HDR, a test generator, a reference set
 and a report. Some parts depend on others: the analysis needs frames, and the frames need the FFmpeg
 build, which [ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md) said comes first. Others can be built
-alongside. In what order is psecheck built?
+alongside. In what order is seizurecheck built?
 
 ## Decision Drivers
 

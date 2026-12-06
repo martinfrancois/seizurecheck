@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Runs ci/check.sh inside the CI container image, or the command given as
-# arguments: `ci/run` for the full check, `ci/run cargo test -p psecheck-cli`
+# arguments: `ci/run` for the full check, `ci/run cargo test -p seizurecheck-cli`
 # for one command with the pinned tools.
 #
-# Needs podman or docker. Set PSECHECK_CONTAINER_ENGINE to choose one when both
+# Needs podman or docker. Set SEIZURECHECK_CONTAINER_ENGINE to choose one when both
 # are installed.
 set -euo pipefail
 
 # -P: one checkout reached through a symbolic link still gets one build volume.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
-engine="${PSECHECK_CONTAINER_ENGINE:-}"
+engine="${SEIZURECHECK_CONTAINER_ENGINE:-}"
 if [ -z "$engine" ]; then
   if command -v podman >/dev/null 2>&1; then
     engine=podman
@@ -25,7 +25,7 @@ fi
 # Built on every run: the engine's layer cache makes an unchanged image a
 # no-op, and a change to ci/Containerfile, rust-toolchain.toml or mise.toml
 # rebuilds from the first layer it touches.
-image=psecheck-ci
+image=seizurecheck-ci
 "$engine" build --file "$repo_root/ci/Containerfile" --tag "$image" "$repo_root"
 
 if [ "$#" -eq 0 ]; then
@@ -36,7 +36,7 @@ fi
 # Every checkout mounts at /work, so two checkouts sharing one build directory
 # could each reuse output the other compiled. Each checkout therefore gets a
 # build volume of its own, named after a checksum of its path.
-target_volume="psecheck-ci-target-$(printf '%s' "$repo_root" | cksum | cut -d ' ' -f 1)"
+target_volume="seizurecheck-ci-target-$(printf '%s' "$repo_root" | cksum | cut -d ' ' -f 1)"
 
 terminal=()
 if [ -t 0 ] && [ -t 1 ]; then
@@ -46,31 +46,31 @@ fi
 # The owner's copies of real broadcasts with a documented outcome, for the test that checks them
 # (docs/reference-set/README.md). They are mounted read-only and never copied into the checkout.
 broadcasts=()
-if [ -n "${PSECHECK_BROADCASTS:-}" ]; then
-  broadcasts=(--volume "$PSECHECK_BROADCASTS:/broadcasts:ro,z" --env PSECHECK_BROADCASTS=/broadcasts)
+if [ -n "${SEIZURECHECK_BROADCASTS:-}" ]; then
+  broadcasts=(--volume "$SEIZURECHECK_BROADCASTS:/broadcasts:ro,z" --env SEIZURECHECK_BROADCASTS=/broadcasts)
 fi
 
 # The directory that keeps the real footage of docs/reference-set/real-footage.md, outside the
 # checkout. It is mounted writable so that `cargo xtask real-footage` can download missing clips.
 footage=()
-if [ -n "${PSECHECK_FOOTAGE:-}" ]; then
-  footage=(--volume "$PSECHECK_FOOTAGE:/footage:z" --env PSECHECK_FOOTAGE=/footage)
+if [ -n "${SEIZURECHECK_FOOTAGE:-}" ]; then
+  footage=(--volume "$SEIZURECHECK_FOOTAGE:/footage:z" --env SEIZURECHECK_FOOTAGE=/footage)
 fi
 
 # Optional pinned filter-probe outputs for the presentation comparison, outside the checkout.
 bwdif_output=()
-if [ -n "${PSECHECK_BWDIF_OUTPUT:-}" ]; then
-  bwdif_output=(--volume "$PSECHECK_BWDIF_OUTPUT:/bwdif-output:ro,z" --env PSECHECK_BWDIF_OUTPUT=/bwdif-output)
+if [ -n "${SEIZURECHECK_BWDIF_OUTPUT:-}" ]; then
+  bwdif_output=(--volume "$SEIZURECHECK_BWDIF_OUTPUT:/bwdif-output:ro,z" --env SEIZURECHECK_BWDIF_OUTPUT=/bwdif-output)
 fi
 
 # ci/in-container.sh runs the command and, when a single command fails in a checkout whose FFmpeg
 # libraries were never fetched, says how to fetch them.
 # SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
 # archive (docs/releasing.md).
-# PSECHECK_TEST_MEMORY_MB, when set, is the memory the flash and pattern tests of the core
+# SEIZURECHECK_TEST_MEMORY_MB, when set, is the memory the flash and pattern tests of the core
 # analyse within, in place of 1.8 GB for a single command and of the limit ci/check.sh works out
 # for the complete check (docs/agents/testing.md).
-# PSECHECK_WRITE_SCHEMA, PSECHECK_WRITE_EXAMPLE_JSON and PSECHECK_WRITE_EXAMPLE_HTML, when set,
+# SEIZURECHECK_WRITE_SCHEMA, SEIZURECHECK_WRITE_EXAMPLE_JSON and SEIZURECHECK_WRITE_EXAMPLE_HTML, when set,
 # make the report crate's tests write the pinned schema and example reports again
 # (docs/agents/testing.md).
 # :z relabels the checkout so a host with SELinux lets the container read it.
@@ -80,12 +80,12 @@ exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broad
   ${footage[@]+"${footage[@]}"} \
   ${bwdif_output[@]+"${bwdif_output[@]}"} \
   --volume "$repo_root:/work:z" \
-  --volume psecheck-ci-cargo:/var/cache/psecheck/cargo \
-  --volume "$target_volume:/var/cache/psecheck/target" \
+  --volume seizurecheck-ci-cargo:/var/cache/seizurecheck/cargo \
+  --volume "$target_volume:/var/cache/seizurecheck/target" \
   --env CARGO_BUILD_JOBS \
   --env SOURCE_DATE_EPOCH \
-  --env PSECHECK_TEST_MEMORY_MB \
-  --env PSECHECK_WRITE_SCHEMA \
-  --env PSECHECK_WRITE_EXAMPLE_JSON \
-  --env PSECHECK_WRITE_EXAMPLE_HTML \
+  --env SEIZURECHECK_TEST_MEMORY_MB \
+  --env SEIZURECHECK_WRITE_SCHEMA \
+  --env SEIZURECHECK_WRITE_EXAMPLE_JSON \
+  --env SEIZURECHECK_WRITE_EXAMPLE_HTML \
   "$image" ci/in-container.sh "$@"

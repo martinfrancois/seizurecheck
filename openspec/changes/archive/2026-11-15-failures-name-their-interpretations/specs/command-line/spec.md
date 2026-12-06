@@ -6,15 +6,15 @@
 
 Under each failure the summary SHALL say which evaluated lenient reading removes it alone, or that
 the evaluated readings remove it together, or that it remains under every evaluated reading and
-which readings psecheck does not evaluate for it. Under each failing rule set it SHALL say whether
-the video would pass under the lenient readings psecheck evaluates.
+which readings seizurecheck does not evaluate for it. Under each failing rule set it SHALL say whether
+the video would pass under the lenient readings seizurecheck evaluates.
 
 #### Scenario: Ofcom's nine frames at 30 frames per second
 
 - **WHEN** a video fails Ofcom only because its leading edges are 9 frames apart at 30 frames per
   second
 - **THEN** each failure says it rests on `nine-frames-are-360-ms` alone, and the rule set says the
-  video would pass under the lenient readings psecheck evaluates
+  video would pass under the lenient readings seizurecheck evaluates
 
 ### Requirement: The decoder's interpretations are not evaluated
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The limits of the Trace Center 2024 proposal that psecheck checks a video against. It is a
+The limits of the Trace Center 2024 proposal that seizurecheck checks a video against. It is a
 proposal by the Trace Center, read in its text of 17 December 2024, and not a standard. Today
 these are the limits for luminance flashes and red flashes on SDR content.
 

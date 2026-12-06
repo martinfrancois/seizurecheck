@@ -31,7 +31,7 @@ BT.1702-3, Attachment 1 to Annex 1; ISO 9241-391, 5.3.1 and its note 1):
 No text says how slow a drift is still stationary, how smooth a flow must be, or over what time
 to judge. NHK/JBA says nothing about motion. The Harding FPA manual reports stationary patterns
 only and calls a pattern under a camera pan exempt. EA IRIS has no motion classes and applies
-25% to every pattern. How does psecheck sort a pattern into one of the three classes?
+25% to every pattern. How does seizurecheck sort a pattern into one of the three classes?
 
 ## Decision Drivers
 
@@ -119,7 +119,7 @@ stationary otherwise
   ([ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md)).
 
 Deciding steps. The classes and limits are the texts' own. No source gives the speed, the window
-or the shares (steps 1a to 1d), so they are psecheck's own. Step 2 ran the 20 generated motion
+or the shares (steps 1a to 1d), so they are seizurecheck's own. Step 2 ran the 20 generated motion
 tests with a smaller and a larger value of each. The results:
 
 - Share of the pattern pixels that must flip, 1/2. With 1/4, stripes three tiles wide that
@@ -139,7 +139,7 @@ tests with a smaller and a larger value of each. The results:
 The reference clips cannot decide between the values, because none holds a pattern large enough
 for its class to matter. The window is the 0.5 s of
 [ADR 0098](0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md). The generated
-tests are psecheck's own, so they show that the values do what this record says and not that
+tests are seizurecheck's own, so they show that the values do what this record says and not that
 the values are right. The shares stay open points of the pattern model. What is left (step 4):
 when a flowing pattern is larger than 25% of the frame, the verdict is a pass and the result
 carries a warning with the area.
@@ -166,7 +166,7 @@ carries a warning with the area.
 ### Confirmation
 
 Tests the implementation generates, from the
-[pattern model](../architecture/pattern-model.md#tests-psecheck-must-generate): the whole frame
+[pattern model](../architecture/pattern-model.md#tests-seizurecheck-must-generate): the whole frame
 drifting at one and at three periods per second passes, and at a quarter of a period per second
 fails; with a period of 20 pixels a drift of 4 pixels a frame passes and of 5 fails; thin lines
 drifting at 0.75 and at 2.8 periods per second pass; stripes three tiles wide pass at one
@@ -198,7 +198,7 @@ The test above.
 * Good, because it costs one comparison per pattern pixel and a few sums per tile.
 * Good, because it needs no motion estimate, which stripes make unreliable: a stripe shifted by
   one period looks the same.
-* Bad, because its shares are psecheck's own.
+* Bad, because its shares are seizurecheck's own.
 
 ### Three classes from an optical-flow estimate of the pattern's motion
 

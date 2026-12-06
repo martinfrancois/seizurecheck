@@ -13,7 +13,7 @@ Narrowed by [ADR 0312](0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-
 ## Context and Problem Statement
 
 A file cut at a frame boundary decodes without an error
-([issue 13](https://github.com/martinfrancois/psecheck/issues/13)). ADR 0222 refuses such a file
+([issue 13](https://github.com/martinfrancois/seizurecheck/issues/13)). ADR 0222 refuses such a file
 where its container states its length or marks the end of the video, and ADR 0217 gives a note to
 a format that states no length. A GIF and an animated PNG got neither: the limits page said that
 such a file cut before its trailer or its `IEND` chunk gets a verdict on the frames up to the cut
@@ -29,7 +29,7 @@ without the mark: its GIF demuxer hands on raw bytes until the file ends
 `fcTL` chunk, at `IEND`, or where the file ends (`apng_read_packet` in
 `libavformat/apngdec.c`), and nothing logs a missing mark.
 
-Measured with psecheck at `main` e5e5ab2e on the GIF (40 frames) and the animated PNG (20 frames)
+Measured with seizurecheck at `main` e5e5ab2e on the GIF (40 frames) and the animated PNG (20 frames)
 of the real-footage set, and on an animated PNG of 6 frames of 640 by 360 from FFmpeg 8.1.3,
 whose frames span 7 data chunks each (the evidence is kept outside the repository; the fixtures
 reproduce each case):
@@ -47,7 +47,7 @@ reproduce each case):
 The limits page said that an animated PNG cut inside a frame gets no verdict. That holds only for
 a cut inside a chunk.
 
-How should psecheck treat a GIF or an animated PNG that lacks its end mark? The answer narrows
+How should seizurecheck treat a GIF or an animated PNG that lacks its end mark? The answer narrows
 [ADR 0217](0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md) and
 [ADR 0222](0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md).
 
@@ -72,13 +72,13 @@ Chosen option: "Refuse a file whose blocks or chunks run to its end without the 
 mark is required by both formats and written by every writer found, also to a pipe, so its absence
 shows a cut, and it is the only option that also catches a cut between two data chunks of a frame.
 
-psecheck reads the blocks of a GIF, and the chunks of an animated PNG, from the start of the file.
+seizurecheck reads the blocks of a GIF, and the chunks of an animated PNG, from the start of the file.
 Where they reach the trailer, or an `IEND` chunk that states no data, as the PNG specification
 requires, and holds the CRC of an `IEND` chunk, the file is whole, and bytes after the mark are left to
 FFmpeg's reading, as before: they do not make the file count as cut, and a GIF with bytes after
 its trailer keeps FFmpeg's time for an image without a graphic control extension
 ([ADR 0227](0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md)). Where they
-run to the end of the file without it, psecheck refuses the file as damaged once FFmpeg has
+run to the end of the file without it, seizurecheck refuses the file as damaged once FFmpeg has
 read every frame, as ADR 0222 does for an Ogg stream without its end-of-stream flag. A GIF whose
 blocks stop at a byte that starts no block is left to FFmpeg's reading too. The message names the
 missing mark: "the GIF ends without the trailer that ends every GIF", "the animated PNG ends
@@ -100,7 +100,7 @@ without the IEND chunk that ends every PNG".
 `a_gif_or_animated_png_without_the_mark_that_ends_it_is_damaged`,
 `a_gif_or_animated_png_cut_inside_a_frame_is_damaged_in_ffmpegs_reading` and
 `a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_without_a_note` in
-`crates/psecheck-decode/tests/decode/stated_length.rs`, on the fixtures that `generate.sh` cuts
+`crates/seizurecheck-decode/tests/decode/stated_length.rs`, on the fixtures that `generate.sh` cuts
 from `gif-transparent.gif`, `apng-delays-of-a-thirtieth.apng` and `apng-frames-of-two-chunks.apng`:
 without the mark, before the last frame, between the two data chunks of the last frame, inside
 the last frame, inside the CRC of the `IEND` chunk, where FFmpeg stops at the chunk's type and
@@ -108,18 +108,18 @@ reads every frame, with the type of the last data chunk changed to `IEND`, where
 before that chunk's data, and with an empty chunk named `IEND` and a CRC of zeros before the last
 frame, where FFmpeg stops before that frame.
 `a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict` in
-`crates/psecheck-cli/tests/cli.rs` runs the command on two of them. The unit tests
+`crates/seizurecheck-cli/tests/cli.rs` runs the command on two of them. The unit tests
 `the_blocks_of_a_gif_end_at_its_trailer_or_where_the_file_ends` in `plays.rs` and
 `the_chunks_of_a_png_end_at_its_iend_chunk_or_where_the_file_ends` in `apng.rs` cover bytes after
 the mark, a byte that starts no block, an `IEND` chunk that states data, which is refused, and
 cuts inside a block or chunk, the `IEND` chunk included. Run
-`cargo test --locked -p psecheck-decode`.
+`cargo test --locked -p seizurecheck-decode`.
 
 ## Pros and Cons of the Options
 
 ### Refuse a file whose blocks or chunks run to its end without the mark
 
-psecheck holds the end of the blocks or chunks against the mark and refuses the file when the mark
+seizurecheck holds the end of the blocks or chunks against the mark and refuses the file when the mark
 is missing.
 
 * Good, because it catches every cut that leaves whole blocks or chunks, at a frame boundary or
@@ -172,7 +172,7 @@ The animated PNG files are few, so for them the decision rests mainly on the PNG
 and on FFmpeg's writer. The real-footage GIF and animated PNG both end with their mark.
 
 Browsers show the frames of a GIF or an animated PNG up to where the file ends, so a viewer sees
-the frames psecheck refuses to analyse, minus those that are gone. Look at this again if a writer
+the frames seizurecheck refuses to analyse, minus those that are gone. Look at this again if a writer
 turns up that leaves out the mark.
 
 A complete animated PNG whose chunks before its first frame do not fit the first 2,048 bytes that

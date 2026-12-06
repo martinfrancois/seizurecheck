@@ -2,8 +2,8 @@
 
 ## Why
 
-`docs/reading-the-output.md` says the summary and both reports name each kind of hazard psecheck
-does not check yet, but the list was empty and a test kept it so. psecheck follows no moving
+`docs/reading-the-output.md` says the summary and both reports name each kind of hazard seizurecheck
+does not check yet, but the list was empty and a test kept it so. seizurecheck follows no moving
 object and does not de-interlace, and a pass says nothing about flashes that need either. The
 report also leaves out two readings that a verdict rests on: Ofcom's "9 frames" read as 360 ms
 (ADR 0044, superseded by ADR 0157, which keeps the reading), which fails at 30 frames per second what the frame count alone would pass, and ITU-R
@@ -34,15 +34,15 @@ None.
 
 ### Modified Capabilities
 
-- `report`: what psecheck does not check yet, and the interpretations per failure as built.
+- `report`: what seizurecheck does not check yet, and the interpretations per failure as built.
 - `command-line`: the summary names what is not checked.
 - `ofcom-annex-1`: the nine-frame reading is listed on every verdict.
 - `itu-r-bt1702`: the bright-image boundary is listed on every verdict.
 
 ## Impact
 
-- `psecheck-core`: `not_checked` in place of the empty `NOT_CHECKED_YET`, two interpretations in
+- `seizurecheck-core`: `not_checked` in place of the empty `NOT_CHECKED_YET`, two interpretations in
   the catalogue, the Ofcom and ITU-R rule sets.
-- `psecheck-cli`: whether a file has interlaced frames, from the decoder's facts and notes.
+- `seizurecheck-cli`: whether a file has interlaced frames, from the decoder's facts and notes.
 - `docs/reading-the-output.md`, the ITU-R digest and the analysis model.
 - The digest the smoke test pins for the program's report, because the report gains entries.

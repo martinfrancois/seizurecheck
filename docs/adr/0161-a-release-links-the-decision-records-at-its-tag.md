@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 The HTML report links each interpretation and each evidence note to its decision record. The
-links pointed at `https://github.com/martinfrancois/psecheck/blob/main/docs/adr/...`. A report is
+links pointed at `https://github.com/martinfrancois/seizurecheck/blob/main/docs/adr/...`. A report is
 kept and passed on, and `main` moves: a record a later change supersedes then reads differently
 from the one the verdict rested on. Every release has a tag `v<version>` on the commit it was
 built from
@@ -40,9 +40,9 @@ Chosen option: "The release tag for a release archive, `main` for any other buil
 release's links then show its own records, and a development build, which no tag matches, still
 reaches each record.
 
-* `cargo xtask dist` sets `PSECHECK_RECORDS_AT` to `v<version>` when it builds the program
+* `cargo xtask dist` sets `SEIZURECHECK_RECORDS_AT` to `v<version>` when it builds the program
   (`xtask/src/dist.rs`).
-* `crates/psecheck-report/src/html/view.rs` reads the variable when it is compiled and links
+* `crates/seizurecheck-report/src/html/view.rs` reads the variable when it is compiled and links
   `blob/<reference>/<record>`, with `main` when the variable is not set.
 * A rebuild with `cargo xtask dist` sets the same value, so its program is the same.
 
@@ -62,7 +62,7 @@ reaches each record.
 `a_release_links_the_records_at_its_tag_through_the_variable_the_report_reads` in
 `xtask/src/dist.rs` checks the tag's form against `release-please-config.json` and that the
 report crate reads the variable dist sets. The test `is_one_file_that_loads_nothing` in
-`crates/psecheck-report/tests/html.rs` checks the `main` links of a test build.
+`crates/seizurecheck-report/tests/html.rs` checks the `main` links of a test build.
 
 ## Pros and Cons of the Options
 

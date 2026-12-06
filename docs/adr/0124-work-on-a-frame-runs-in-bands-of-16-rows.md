@@ -35,7 +35,7 @@ parts combined?
   it out costs more than the work.
 * The admission rules and the windows of the area stage read whole-frame sums, so they can later
   work on the same parts, or build those sums once per frame between detection and counting.
-* No `unsafe` in `psecheck-core`.
+* No `unsafe` in `seizurecheck-core`.
 
 ## Considered Options
 
@@ -49,7 +49,7 @@ parts combined?
 Chosen option: "Bands of 16 whole rows, from rayon's ordered parallel iterators", because the
 bands depend on the frame size alone, so the same pixels form the same bands on any machine, and
 rayon hands the bands out and returns what each band found in band order without any `unsafe` in
-psecheck.
+seizurecheck.
 
 * A band is 16 rows of the frame. The last band holds the rows left over, so a frame of 271 rows
   has 16 whole bands and one of 15.
@@ -58,7 +58,7 @@ psecheck.
   band has a transition, how many pixels flash or the rectangle around them, comes back in band
   order, and the stage combines the results in that order. All combinations are integer or
   boolean.
-* `crates/psecheck-core/src/bands.rs` is the one place that splits a plane into bands.
+* `crates/seizurecheck-core/src/bands.rs` is the one place that splits a plane into bands.
 
 ### Consequences
 
@@ -76,7 +76,7 @@ psecheck.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/generated_digest.rs` has
+`crates/seizurecheck-core/tests/flash/generated_digest.rs` has
 `every_number_of_threads_gives_the_same_analysis`, which compares the whole analysis on 1, 2, 3
 and 16 threads for every generated video it pins. `bands.rs` has unit tests for the band layout.
 
@@ -96,10 +96,10 @@ One job per band, with the band's slices of each plane it writes, handed to rayo
 ### Bands of 16 whole rows on scoped threads of the standard library
 
 The same bands, with `std::thread::scope` starting threads for each step of each frame and a queue
-of bands of psecheck's own.
+of bands of seizurecheck's own.
 
 * Good, because the core needs no new crate.
-* Bad, because every step of every frame starts and joins its threads again, or psecheck keeps a
+* Bad, because every step of every frame starts and joins its threads again, or seizurecheck keeps a
   pool of threads and a queue of its own, which is the part of rayon this would rewrite.
 
 ### One part per thread

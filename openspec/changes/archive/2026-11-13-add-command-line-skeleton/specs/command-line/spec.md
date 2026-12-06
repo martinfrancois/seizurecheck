@@ -2,7 +2,7 @@
 
 ## Purpose
 
-What the `psecheck` command accepts, what it prints, and which exit code it returns, so that a
+What the `seizurecheck` command accepts, what it prints, and which exit code it returns, so that a
 person or a script can rely on the result of a run.
 
 ## ADDED Requirements
@@ -15,8 +15,8 @@ argument. It SHALL print nothing to standard error in that case.
 
 #### Scenario: Version is requested
 
-- **WHEN** a user runs `psecheck --version`
-- **THEN** standard output is `psecheck <version>` followed by a line feed, where `<version>` is
+- **WHEN** a user runs `seizurecheck --version`
+- **THEN** standard output is `seizurecheck <version>` followed by a line feed, where `<version>` is
   the tool version
 - **AND** standard error is empty
 - **AND** the exit code is 0
@@ -30,21 +30,21 @@ exit with code 0 or 1, the codes that stand for a pass and a fail.
 
 #### Scenario: A video file is named
 
-- **WHEN** a user runs `psecheck video.mp4`
+- **WHEN** a user runs `seizurecheck video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error contains "analysis is not implemented yet"
 
 #### Scenario: No argument is given
 
-- **WHEN** a user runs `psecheck` without arguments
+- **WHEN** a user runs `seizurecheck` without arguments
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error contains "analysis is not implemented yet"
 
 #### Scenario: The version flag comes with another argument
 
-- **WHEN** a user runs `psecheck --version video.mp4`
+- **WHEN** a user runs `seizurecheck --version video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error contains "analysis is not implemented yet"

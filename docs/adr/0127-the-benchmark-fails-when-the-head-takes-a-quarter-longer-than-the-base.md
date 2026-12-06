@@ -14,7 +14,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 place of a speed target: it reports the measured speed and fails on a clear slowdown, and the
 change that adds it must set and record what a clear slowdown is. The
 [pattern model](../architecture/pattern-model.md#cost) adds the stripe and the noise frame of its
-cost table as pattern cases, and [issue #53](https://github.com/martinfrancois/psecheck/issues/53)
+cost table as pattern cases, and [issue #53](https://github.com/martinfrancois/seizurecheck/issues/53)
 the flat frame. Hosted runners differ in speed from one run to the next, and so does a shared
 machine. What does the benchmark compare, and when does it fail?
 
@@ -39,7 +39,7 @@ because both builds see the same machine and the same load, and a quarter is abo
 between two runs of the same build.
 
 * `cargo xtask benchmark <base> <head>` takes two directories with the `analysis_speed` and
-  `pattern_speed` examples of `psecheck-core` built in release mode. Each of 3 rounds runs every
+  `pattern_speed` examples of `seizurecheck-core` built in release mode. Each of 3 rounds runs every
   measurement with the base build and then with the head build, 30 frames at 1920 by 1080 each.
   The fastest time of each build is compared, since other work on the machine slows a run down
   and never speeds it up. The time compared is the whole time per frame for `analysis_speed`, and

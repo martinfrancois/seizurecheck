@@ -2,16 +2,16 @@
 
 ## 1. Frame and colour description
 
-- [x] 1.1 Write `crates/psecheck-core/tests/frame.rs`, one test per scenario of the `frame-input`
+- [x] 1.1 Write `crates/seizurecheck-core/tests/frame.rs`, one test per scenario of the `frame-input`
       spec, and see each fail against a stub
-- [x] 1.2 Implement `colour` and `frame` until `cargo test -p psecheck-core --test frame` passes
+- [x] 1.2 Implement `colour` and `frame` until `cargo test -p seizurecheck-core --test frame` passes
 
 ## 2. Colour conversion
 
 - [x] 2.1 Compute expected R'G'B' values for each matrix and range with exact fractions outside
-      the code base, write `crates/psecheck-core/tests/conversion.rs`, and see it fail against a
+      the code base, write `crates/seizurecheck-core/tests/conversion.rs`, and see it fail against a
       stub
-- [x] 2.2 Implement `conversion` until `cargo test -p psecheck-core --test conversion` passes
+- [x] 2.2 Implement `conversion` until `cargo test -p seizurecheck-core --test conversion` passes
 - [x] 2.3 Write the decision records on chroma repetition and on the form of the conversion, and
       run `cargo xtask check-adr`
 
@@ -25,7 +25,7 @@
 - [x] 3.3 Write `tests/photometry_prototype.rs` against 1,000 colours measured by the Python
       prototype, stored in `tests/fixtures/prototype_srgb_8bit.csv`
 - [x] 3.4 Add `libm` and `sha3` as `docs/agents/dependencies.md` asks, and implement `photometry`
-      until `cargo test -p psecheck-core` passes
+      until `cargo test -p seizurecheck-core` passes
 - [x] 3.5 Write the decision records on the luminance weights and the chromaticity matrix, and on
       how a frame holds its samples, and run `cargo xtask check-adr`
 

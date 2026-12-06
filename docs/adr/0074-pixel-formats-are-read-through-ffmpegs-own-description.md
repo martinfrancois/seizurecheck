@@ -39,7 +39,7 @@ decoder turn the samples FFmpeg hands over into a frame?
 
 Chosen option: "One reader driven by FFmpeg's description of each format", because FFmpeg
 describes for every format where each component sits, and one reader for that description covers
-all formats without copying their layouts into psecheck.
+all formats without copying their layouts into seizurecheck.
 
 * For each component the description gives the plane, the step between samples, the offset, the
   shift and the depth. The reader takes a byte when shift plus depth is at most 8, and otherwise a
@@ -66,7 +66,7 @@ all formats without copying their layouts into psecheck.
 
 ### Confirmation
 
-`every_pixel_format_is_read_sample_for_sample` in `crates/psecheck-decode/tests/decode/lossless.rs`
+`every_pixel_format_is_read_sample_for_sample` in `crates/seizurecheck-decode/tests/decode/lossless.rs`
 decodes one raw file per format and compares every sample with the frame the test generator
 rendered. `pixel_formats_without_a_frame_are_refused_by_name` in `refusals.rs` covers the
 refusals. The unit tests in `src/picture.rs` cover layouts that no container carries as raw video.

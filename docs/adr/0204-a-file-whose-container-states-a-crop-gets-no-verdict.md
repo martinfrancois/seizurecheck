@@ -16,15 +16,15 @@ below is applied.
 
 A container can ask a player to show only part of the stored picture: Matroska with its
 `PixelCropTop`, `PixelCropBottom`, `PixelCropLeft` and `PixelCropRight` elements, MP4 and
-QuickTime with a clean aperture box (`clap`). psecheck analysed the whole stored picture, and
+QuickTime with a clean aperture box (`clap`). seizurecheck analysed the whole stored picture, and
 [ADR 0081](0081-rotation-and-pixel-shape-are-reported-not-applied.md) said that such a crop is
 neither applied nor reported ([issue 17, report the cropping a container
-states](https://github.com/martinfrancois/psecheck/issues/17)). Both sides are then possible: a
+states](https://github.com/martinfrancois/seizurecheck/issues/17)). Both sides are then possible: a
 flash only in the hidden border fails although the cropped picture does not show it, and a flash
 in the shown part covers a smaller share of the stored picture than of the shown one, so it can
 pass the area limit of 25%.
 
-In FFmpeg 9.0.2, the version psecheck links, two demuxers read such a crop and hand it on as the
+In FFmpeg 9.0.2, the version seizurecheck links, two demuxers read such a crop and hand it on as the
 stream's side data `AV_PKT_DATA_FRAME_CROPPING`, four numbers for the top, the bottom, the left
 and the right: `libavformat/mov.c` reads the clean aperture (`mov_read_clap`, lines 1289 to
 1396) and states no crop when all four are 0 (line 1366), and `libavformat/matroskadec.c` states
@@ -47,11 +47,11 @@ crop on each side: the ffmpeg program 8.1.3 gives 32 by 32 frames from both, ffp
 32 from both, and mpv 0.41.0 crops the Matroska file to 32 by 32 and shows the MP4 file at 64 by
 32.
 
-Which picture does psecheck analyse when the container states a crop?
+Which picture does seizurecheck analyse when the container states a crop?
 
 ## Decision Drivers
 
-* The analysis judges the picture a viewer sees, and where players differ, psecheck takes the
+* The analysis judges the picture a viewer sees, and where players differ, seizurecheck takes the
   strict choice ([ADR 0015](0015-four-step-procedure-for-interpretations.md)): it analyses what a
   player shows where the players agree, and refuses a file where they do not.
 * A pass must never rest on pictures that a player shows otherwise
@@ -73,7 +73,7 @@ because ffplay shows the stored picture of every such file and mpv the cropped o
 file, so no picture is the one players show, and neither picture gives the stricter verdict for
 every file.
 
-Measured with psecheck at 55fcf97 on the fixtures, the cropped picture made with the
+Measured with seizurecheck at 55fcf97 on the fixtures, the cropped picture made with the
 ffmpeg program's `crop` filter into lossless FFV1:
 
 | Fixture | Stored picture, 64 by 32 | Cropped picture, 32 by 32 |
@@ -102,18 +102,18 @@ ffmpeg program's `crop` filter into lossless FFV1:
 * Bad, because the crop of a codec stays as ADR 0081 left it: FFmpeg applies it, and a left crop
   of fewer than 64 pixels is not applied
   ([issue 199, a left crop of fewer than 64 pixels that an H.264 or HEVC stream states is not
-  applied](https://github.com/martinfrancois/psecheck/issues/199)).
+  applied](https://github.com/martinfrancois/seizurecheck/issues/199)).
 
 ### Confirmation
 
 `the_crop_a_container_states_is_reported_and_the_frames_keep_their_size` in
-`crates/psecheck-decode/tests/decode/facts.rs` reads the crop of
+`crates/seizurecheck-decode/tests/decode/facts.rs` reads the crop of
 `container-crop-over-a-flashing-border.mkv`, `container-crop-around-a-flash.mkv` and
 `container-crop-around-a-flash.mp4`, and none for `flashing-border.mkv`, the same packets without
 a crop. `a_file_whose_container_states_a_crop_gets_no_verdict` in
-`crates/psecheck-cli/tests/cli.rs` checks the message and the exit code of the three, and
+`crates/seizurecheck-cli/tests/cli.rs` checks the message and the exit code of the three, and
 `the_same_flashing_border_without_a_crop_fails` the verdict of the fourth.
-`crates/psecheck-decode/tests/fixtures/generate.sh` writes the four fixtures, and
+`crates/seizurecheck-decode/tests/fixtures/generate.sh` writes the four fixtures, and
 `tests/fixtures/digests.txt` pins them.
 
 ## Pros and Cons of the Options
@@ -123,7 +123,7 @@ a crop. `a_file_whose_container_states_a_crop_gets_no_verdict` in
 The decoder reports the crop, and the command refuses the file with a message that names it.
 
 * Good, because it holds for every player the table names.
-* Bad, because such a file needs cropping before psecheck checks it.
+* Bad, because such a file needs cropping before seizurecheck checks it.
 
 ### Analyse the cropped picture
 

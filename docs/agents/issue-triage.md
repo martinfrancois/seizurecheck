@@ -156,7 +156,7 @@ When asked to triage the issues, go through every open issue, not a sample:
    asks, by every point of its "Done means", close it with a comment that names the pull request
    or the code. Likeness is not enough. An issue that asks for a new reading that gives a verdict on
    what is left of a damaged or cut file, or for a reading aimed at one crafted pattern of bytes, is
-   closed as not planned, with a comment that names the message psecheck refuses the file with or
+   closed as not planned, with a comment that names the message seizurecheck refuses the file with or
    the limit that covers it. One that asks to refuse a contradiction no tool writes, with a simple
    check, stays open
    ([ADR 0317](../adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)).

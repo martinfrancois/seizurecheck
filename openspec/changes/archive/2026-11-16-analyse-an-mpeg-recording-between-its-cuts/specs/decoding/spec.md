@@ -165,7 +165,7 @@ that picture. Why:
 The decoder SHALL yield the frames of an MPEG-1 or MPEG-2 video stream only when it has read
 every start code of the stream, every header and extension, and the start of every slice, and
 has found each inside the set that
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` states. For
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md` states. For
 any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: A stream of FFmpeg's encoders
@@ -315,16 +315,16 @@ any other stream it SHALL end with an error that names what it found.
 
 ### Requirement: A refusal says whether the file is damaged or its layout is not read
 
-For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that psecheck
+For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that seizurecheck
 does not read the layout of the video and what the stream has. It SHALL say that the file is
 damaged only for a sequence error code, an element that ends before its last field, a picture
 with a part that no slice codes, and what FFmpeg reports. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
 
 - **WHEN** a picture of an MPEG-2 stream is coded as a field picture
-- **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
+- **THEN** the error reads "seizurecheck does not read the layout of the video at frame 1, at or
   shortly before the packet at byte 290: a picture coded as one field of a frame (a field
   picture)"
 
@@ -357,7 +357,7 @@ The decoder SHALL yield B pictures that stand before the second I or P picture o
 MPEG-2 stream when the last group of pictures header marks its group closed, and SHALL leave
 them out when the group is open. Its notes SHALL count each kind. Both are interpretations,
 settled in
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` and
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md` and
 `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
 
 #### Scenario: An open group at the start
@@ -416,7 +416,7 @@ the packet. Why:
 - **WHEN** a picture in the middle of a group of an MPEG-1 or an MPEG-2 stream, the first or
   last picture of a group, a whole group or two pictures are overwritten with zeros, and a
   picture follows them
-- **THEN** decoding ends with an error that says psecheck does not read the layout and that the
+- **THEN** decoding ends with an error that says seizurecheck does not read the layout and that the
   stream does not show the zero bytes to be stuffing
 
 #### Scenario: A sequence without group headers

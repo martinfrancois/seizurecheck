@@ -19,7 +19,7 @@ Version 3 checked flashes only.
 
 ### Requirement: Regular patterns over the area limit break the limit
 
-Under ISO 9241-391, 5.3.1, a recommendation that psecheck counts as a failure, a stationary
+Under ISO 9241-391, 5.3.1, a recommendation that seizurecheck counts as a failure, a stationary
 pattern SHALL fail with nine or more light-dark pairs of stripes over more than 40% of the frame,
 and a changing one with six or more over more than 25%. The pixels of changing tiles count toward
 the 40% too, and the time on screen is the 0.5 s the text states. A failure SHALL say that the

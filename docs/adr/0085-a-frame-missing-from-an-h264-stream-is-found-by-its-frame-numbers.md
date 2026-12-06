@@ -43,7 +43,7 @@ one of the three that found every lost frame others depend on in the trial below
 
 H.264 numbers the frames that other frames depend on (`frame_num`). A picture carries the
 number of the last such frame when it is the second field of that frame, and the next number
-otherwise. `crates/psecheck-decode/src/h264.rs` reads the parameter sets and the start of every
+otherwise. `crates/seizurecheck-decode/src/h264.rs` reads the parameter sets and the start of every
 slice header of a packet before FFmpeg gets the packet. A number that is neither the one of
 the last frame others depend on nor the next ends the decoding with "the H.264 stream goes
 from frame number 3 to 5, so at least one frame is missing". The count starts at the first
@@ -88,7 +88,7 @@ The rule reports nothing in these cases:
 
 Five differences to FFmpeg are left. Each needs a stream that breaks a rule of H.264 or uses
 a feature FFmpeg does not decode, and
-[issue 27](https://github.com/martinfrancois/psecheck/issues/27) is about closing them:
+[issue 27](https://github.com/martinfrancois/seizurecheck/issues/27) is about closing them:
 
 * The reader takes a picture parameter set by its first two fields, its number and the number
   of its sequence parameter set. FFmpeg refuses some picture parameter sets further in, for
@@ -123,12 +123,12 @@ a feature FFmpeg does not decode, and
   refused: the numbers jump at the join. Players show such a file, with a glitch at the join
   when the frames after it depend on frames that were cut away.
 * Bad, because the cases above in which the rule reports nothing get a verdict.
-  [Issue 12](https://github.com/martinfrancois/psecheck/issues/12) is about them and about
+  [Issue 12](https://github.com/martinfrancois/seizurecheck/issues/12) is about them and about
   the codecs whose decoder notices no missing frame at all.
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/refusals.rs`:
+`crates/seizurecheck-decode/tests/decode/refusals.rs`:
 `a_frame_missing_from_an_h264_stream_is_damage` (in MP4 and as a bare stream),
 `a_frame_missing_between_frames_nothing_depends_on_is_damage`,
 `an_h264_stream_that_starts_without_an_idr_picture_is_followed_too` and
@@ -136,7 +136,7 @@ a feature FFmpeg does not decode, and
 `a_missing_frame_that_nothing_depends_on_is_not_noticed` pins a loss the rule cannot see.
 `both_halves_of_a_stream_whose_parameter_sets_change_decode_to_the_source` in
 `tests/decode/lossless.rs` holds an undamaged FLV file with two configuration records. The unit
-tests of `crates/psecheck-decode/src/h264.rs` hold the cases no fixture reaches: fields,
+tests of `crates/seizurecheck-decode/src/h264.rs` hold the cases no fixture reaches: fields,
 numbers that wrap around, the flag for gaps, a packet with start codes in a stream of lengths,
 a packet that is a configuration record, parameter sets FFmpeg refuses, and the count that
 starts again.

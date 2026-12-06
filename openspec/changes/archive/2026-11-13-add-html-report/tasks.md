@@ -12,7 +12,7 @@
       seven days old
 - [x] 2.2 Write `tests/html.rs`, which covers the scenarios of the `report` spec, and see it fail
 - [x] 2.3 Write the palette with its contrast tests, the formatting helpers, the view and the
-      template until `cargo test -p psecheck-report` passes
+      template until `cargo test -p seizurecheck-report` passes
 - [x] 2.4 Write `tests/data/example-report.html` and look at it in a browser in the light and the
       dark theme at phone and desktop width
 - [x] 2.5 Write the records listed in `adr.md` and run `cargo xtask check-adr`

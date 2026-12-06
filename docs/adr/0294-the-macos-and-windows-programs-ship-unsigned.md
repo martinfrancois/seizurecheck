@@ -15,14 +15,14 @@ notarised, and the Windows program has no Authenticode signature
 ([ADR 0136](0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md)). macOS
 refuses to open such a program after a browser downloads it, until the user removes the quarantine
 mark. Windows SmartScreen may block it until the user unblocks it. `release/README.txt` gives the
-one command for each: `xattr -d com.apple.quarantine psecheck` and `Unblock-File psecheck.exe`.
-[Issue 44 about signing the macOS programs](https://github.com/martinfrancois/psecheck/issues/44)
+one command for each: `xattr -d com.apple.quarantine seizurecheck` and `Unblock-File seizurecheck.exe`.
+[Issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44)
 asked the owner to decide whether to sign and notarise, which needs an account only he can open.
 Do the release archives carry signed programs?
 
 ## Decision Drivers
 
-* psecheck is a command-line program. Its users type commands in a terminal to run it, so one
+* seizurecheck is a command-line program. Its users type commands in a terminal to run it, so one
   more command before the first run asks nothing new of them.
 * The release workflows read no repository secret today, so a release cannot leak one.
 * A rebuild of a release must stay comparable with the published archive
@@ -46,7 +46,7 @@ owner decided it on 2026-11-29, "in the likes of jq, ripgrep etc.". He has no Ap
 Program membership.
 
 Users who prefer not to run the extra command get a Homebrew tap of the owner's, planned in
-[issue 310 about a Homebrew tap](https://github.com/martinfrancois/psecheck/issues/310). Homebrew
+[issue 310 about a Homebrew tap](https://github.com/martinfrancois/seizurecheck/issues/310). Homebrew
 downloads a formula's archive itself, without a quarantine mark. A tap needs public release
 archives, so it follows the first release.
 
@@ -97,20 +97,20 @@ programs before it writes their archives.
 ### Sign the Windows program with an Authenticode certificate
 
 The owner buys a code-signing certificate or a cloud signing service, and the release workflow
-signs `psecheck.exe` with `signtool` before it writes the archive.
+signs `seizurecheck.exe` with `signtool` before it writes the archive.
 
 * Good, because a signed program builds a SmartScreen reputation and the warning can go away.
 * Bad, because the certificate or the service is a recurring cost in the owner's name, and the
   release workflow would hold the credentials.
-* Bad, because signing changes the bytes of `psecheck.exe`, as on macOS.
+* Bad, because signing changes the bytes of `seizurecheck.exe`, as on macOS.
 
 ## More Information
 
 The owner's decision of 2026-11-29 settles
-[issue 44 about signing the macOS programs](https://github.com/martinfrancois/psecheck/issues/44).
+[issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44).
 The Windows half follows the same reasons.
 
-Look at this decision again when psecheck gains users who are not at home in a terminal, or when a
+Look at this decision again when seizurecheck gains users who are not at home in a terminal, or when a
 distribution channel it should be in requires a signed program.
 
 Survey of sixteen widely used command-line tools, made on 2026-11-29 from each tool's release

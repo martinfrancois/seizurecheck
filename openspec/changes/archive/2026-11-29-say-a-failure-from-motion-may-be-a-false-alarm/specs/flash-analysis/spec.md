@@ -5,7 +5,7 @@
 ### Requirement: The words of the interpretation claim no cause
 
 The words of `motion-counts-as-flashing` SHALL say that motion, areas that flash in opposite
-directions, lights that are lit in turn and noise make balanced transitions, that psecheck counts
+directions, lights that are lit in turn and noise make balanced transitions, that seizurecheck counts
 them all as flashing, that the verdict is a fail either way, that a failure from motion alone may
 be a false alarm, that flashing is real where an area lights up and goes dark in place, and that
 the still frames show which it is. They SHALL NOT say that a failure is motion. Refer to ADR 0158,

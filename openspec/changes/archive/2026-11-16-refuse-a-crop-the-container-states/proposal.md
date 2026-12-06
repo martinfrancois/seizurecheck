@@ -2,12 +2,12 @@
 
 ## Why
 
-A container can ask a player to show only part of the stored picture. psecheck analysed the whole
+A container can ask a player to show only part of the stored picture. seizurecheck analysed the whole
 stored picture and did not report the crop, so a flash in a hidden border could fail and a flash
 in the shown part could pass because it covers a smaller share of the larger picture.
 
 Issue: [Report the cropping a container
-states](https://github.com/martinfrancois/psecheck/issues/17).
+states](https://github.com/martinfrancois/seizurecheck/issues/17).
 
 ## What Changes
 
@@ -32,6 +32,6 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/ffi/mod.rs`, `info.rs`, `lib.rs`, `video_file.rs`
-- `crates/psecheck-cli/src/decoder.rs`, `run.rs`
+- `crates/seizurecheck-decode/src/ffi/mod.rs`, `info.rs`, `lib.rs`, `video_file.rs`
+- `crates/seizurecheck-cli/src/decoder.rs`, `run.rs`
 - four fixtures, ADR 0204, a note in ADR 0081, the page of what a pass does not cover

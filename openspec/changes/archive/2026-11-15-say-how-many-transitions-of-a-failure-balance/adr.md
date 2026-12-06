@@ -19,7 +19,7 @@ Yes, one.
   count; the box of 128 pixels and the balance limit of 1/4 come from their measurements.
 - docs/adr/0015-four-step-procedure-for-interpretations.md: step 4, a report says where an open
   reading affects a verdict.
-- docs/adr/0007-definite-verdict-per-standard-and-version.md: what psecheck claims about a video,
+- docs/adr/0007-definite-verdict-per-standard-and-version.md: what seizurecheck claims about a video,
   and that it never calls one safe.
 - docs/adr/0049-flash-area-windows-scale-with-the-frame.md: sizes scale with the frame.
 - docs/adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md: results of bands are combined in

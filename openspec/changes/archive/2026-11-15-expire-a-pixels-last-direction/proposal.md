@@ -4,7 +4,7 @@
 
 The analysis keeps the direction of each pixel's last transition without a time limit, so a rise
 at 9 s does not count on a pixel that rose at 1 s and held its level
-([issue 66](https://github.com/martinfrancois/psecheck/issues/66)). No text asks for that, a
+([issue 66](https://github.com/martinfrancois/seizurecheck/issues/66)). No text asks for that, a
 count then depends on every frame before it, and a check of a time range can't give the whole
 file's count: 16 of 23 time ranges of the real footage reported more than the whole file.
 
@@ -42,10 +42,10 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core`: the counter in `flash/counting.rs` keeps the frame of each pixel's
+- `crates/seizurecheck-core`: the counter in `flash/counting.rs` keeps the frame of each pixel's
   last transition, `time_range.rs` adds a counting window to the margin before, and the rule
   sets carry their new analysis versions.
-- `crates/psecheck-cli` and `crates/psecheck-report`: the help of `--from` and `--to` and one
+- `crates/seizurecheck-cli` and `crates/seizurecheck-report`: the help of `--from` and `--to` and one
   comment of the report model, with the schema generated from it. No field changes.
 - `docs/reference-set/real-footage-results.toml`: every result recorded again.
 - `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`, which replaces

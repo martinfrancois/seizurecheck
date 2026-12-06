@@ -12,20 +12,20 @@ Narrowed by [ADR 0208](0208-an-elementary-stream-has-the-frame-rate-its-headers-
 H.264, HEVC or MPEG-4 Part 2 elementary stream whose headers state a frame rate, the grid is that
 rate instead of `r_frame_rate`.
 
-Narrowed by [ADR 0308](0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): the
+Narrowed by [ADR 0308](0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): the
 first frame of each edit of an MP4 edit list, and the frame after one that an edit shows in part,
 start the grid again, so the step to it is no empty slot.
 
 ## Context and Problem Statement
 
-A stream that lost a frame no other frame depends on decodes without an error, and psecheck
-analyses the frames it has ([issue 12](https://github.com/martinfrancois/psecheck/issues/12)).
+A stream that lost a frame no other frame depends on decodes without an error, and seizurecheck
+analyses the frames it has ([issue 12](https://github.com/martinfrancois/seizurecheck/issues/12)).
 A lost frame takes its flash with it, so the side where such a file can be judged wrong is a pass.
 Until now only the page of what a pass does not cover told the reader to compare the duration and
 the frame count with what they expect.
 
 Where a file has a constant frame rate, a lost frame shows in the times: the step from the frame
-before to the frame after is two frame durations. To say so, psecheck needs to know that the
+before to the frame after is two frame durations. To say so, seizurecheck needs to know that the
 rate is constant, and FFmpeg 9.0.2 has no field that says so for any container. It gives two
 rates per stream:
 
@@ -43,10 +43,10 @@ frames per second (`r_frame_rate` 120), steps 7 and 14 ms off the grid of 25 in 
 were moved, and steps of one, two and three frame durations at 30 frames per second in a file that
 holds a frame for several durations, as a screen recording that leaves out repeated frames does.
 Of 10 clips of real footage in MP4, MOV, Matroska, WebM and MPEG program streams, read through
-psecheck's decoder, `sintel-cave-dark.mkv` steps once by two frame durations at 24 frames per
+seizurecheck's decoder, `sintel-cave-dark.mkv` steps once by two frame durations at 24 frames per
 second, and `Lightningblackout1.webm` once by two at 57/4; the other 8 step by one only.
 
-Should psecheck name such slots, and how does it tell a constant rate from a variable one without
+Should seizurecheck name such slots, and how does it tell a constant rate from a variable one without
 a field that says which it is?
 
 ## Decision Drivers
@@ -108,13 +108,13 @@ variable rates tried, and leaves the verdicts on the frames the file has.
 
 ### Confirmation
 
-`crates/psecheck-decode/src/frame_slots.rs` holds unit tests of the grid: a step rounded to a
+`crates/seizurecheck-decode/src/frame_slots.rs` holds unit tests of the grid: a step rounded to a
 tick, a step off the grid, a rate whose single steps are not the most, and a clock finer than the
-stream's ticks. `crates/psecheck-decode/tests/decode/frame_slots.rs` reads the fixture
+stream's ticks. `crates/seizurecheck-decode/tests/decode/frame_slots.rs` reads the fixture
 `h264-missing-frame.mkv`, checks that `h264-vfr.mkv` and a fixture of variable frame times get no
 note, and fails when any other fixture than the three that lack a frame gets one.
 `a_frame_missing_from_a_constant_rate_is_named_and_the_verdict_stands` in
-`crates/psecheck-cli/tests/cli.rs` checks the sentence and the JSON field, and the report crate's
+`crates/seizurecheck-cli/tests/cli.rs` checks the sentence and the JSON field, and the report crate's
 tests check the field, the schema and the HTML note.
 
 ## Pros and Cons of the Options
@@ -144,7 +144,7 @@ Matroska's `DefaultDuration`, an MP4 `stts` box with one entry, or the frame rat
 sequence header would each say the rate is meant to be constant.
 
 * Good, because the file would state it.
-* Bad, because FFmpeg hands none of these on as a flag, so psecheck would read each container a
+* Bad, because FFmpeg hands none of these on as a flag, so seizurecheck would read each container a
   second time, as it reads the delays of an APNG
   ([ADR 0170](0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md)).
 * Bad, because a stated rate is no proof: an MP4 with one `stts` entry has no empty slot by
@@ -156,7 +156,7 @@ The decoder would end with an error, or the analysis would count the empty slot 
 
 * Good, because no pass would rest on a file that lacks frames.
 * Bad, because a held frame would make a sound file unusable.
-* Bad, because a fail would claim a flash psecheck never saw.
+* Bad, because a fail would claim a flash seizurecheck never saw.
 
 ## More Information
 

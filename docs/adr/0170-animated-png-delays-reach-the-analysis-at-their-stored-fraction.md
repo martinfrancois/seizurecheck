@@ -21,7 +21,7 @@ rounds it to the nearest tick, so a delay of 1/30 s becomes 3,333 ticks and fram
 inside a one-second window it should have left changed a verdict under ITU-R BT.1702-3
 ([ADR 0109](0109-command-tests-write-animated-png-inputs.md),
 [issue 36, animated PNG frame delays reach the analysis rounded to 1/100,000
-s](https://github.com/martinfrancois/psecheck/issues/36)).
+s](https://github.com/martinfrancois/seizurecheck/issues/36)).
 
 How does the decoder give the frames of an animated PNG the times the file states?
 
@@ -47,7 +47,7 @@ Chosen option: "Read the delays from the file, check them against FFmpeg's times
 exact ones", because it gives every frame its stated time in a time base fixed before the first
 frame, and the check ties each delay to the frame FFmpeg decodes.
 
-`crates/psecheck-decode/src/apng.rs` reads the delay of every `fcTL` chunk of an APNG file in file
+`crates/seizurecheck-decode/src/apng.rs` reads the delay of every `fcTL` chunk of an APNG file in file
 order and skips every other chunk unread. It takes each delay as FFmpeg's APNG reader does: a
 denominator of 0 means 100, and a numerator of 0 means one frame at 15 frames per second, FFmpeg's
 `default_fps`.
@@ -85,10 +85,10 @@ another verdict ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
 
 ### Confirmation
 
-The unit tests in `crates/psecheck-decode/src/apng.rs` hold the edges: delays FFmpeg holds,
+The unit tests in `crates/seizurecheck-decode/src/apng.rs` hold the edges: delays FFmpeg holds,
 1/30 s, mixed denominators with FFmpeg's rounded times, a zero numerator and denominator, and the
 32-bit limit on both sides. `animated_png_delays_keep_the_fraction_the_file_states` and
-`animated_png_delays_stay_exact_in_a_loop` in `crates/psecheck-decode/tests/decode/images.rs`
+`animated_png_delays_stay_exact_in_a_loop` in `crates/seizurecheck-decode/tests/decode/images.rs`
 decode `apng-delays-of-a-thirtieth.apng`, 31 frames of 1/30 s that `tests/fixtures/generate.sh`
 writes. `animated_png_delays_stay_exact_in_a_file_without_its_end` decodes the 31 frames of a
 copy without its `IEND` chunk, `damaged-apng-without-its-end.apng`, which ADR 0304 then refuses
@@ -96,9 +96,9 @@ as cut, and
 `animated_png_delays_ffmpeg_reads_exactly_keep_its_times` checks that a file with delays of
 1/10 s keeps FFmpeg's times. `a_frame_takes_its_exact_time_only_at_the_time_ffmpeg_read_for_it`
 checks `DelayNotAsRead` and its message. `each_note_of_the_decoder_is_an_interpretation` in
-`crates/psecheck-cli/src/decoder.rs` and
+`crates/seizurecheck-cli/src/decoder.rs` and
 `animated_png_delays_no_time_base_holds_are_listed_as_rounded` in
-`crates/psecheck-cli/tests/reports.rs` check the interpretation.
+`crates/seizurecheck-cli/tests/reports.rs` check the interpretation.
 
 ## Pros and Cons of the Options
 
@@ -131,10 +131,10 @@ The decoder would keep the times and say in every report that the delays were ro
 ## More Information
 
 FFmpeg's APNG reader is `libavformat/apngdec.c`, read on its `release/8.0` branch and at tag
-`n9.0.2`, the version psecheck links. Both set the time base of 1/100,000 s, take a denominator of
+`n9.0.2`, the version seizurecheck links. Both set the time base of 1/100,000 s, take a denominator of
 0 as 100 and a numerator of 0 as 1/`default_fps`, 15 by default, and round each delay with
 `av_rescale_q`. Both end the frames at `IEND` or at the end of the file, and both stop with an
-error at an `fcTL` chunk whose length is not 26. The fixture tests run the FFmpeg that psecheck
+error at an `fcTL` chunk whose length is not 26. The fixture tests run the FFmpeg that seizurecheck
 links, so the check above confirms the rule for that version. In APNG files written with
 Python's `zlib` and read with the Alpine 3.24.4 package `ffmpeg` 8.1.3, delays of 1/30, 1/25,
 7/1000 and 1/3 s came out as 3,333, 4,000, 700 and 33,333 ticks, at 0, 3,333, 7,333 and 8,033,

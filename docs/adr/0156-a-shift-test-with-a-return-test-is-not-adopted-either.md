@@ -13,7 +13,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 [ADR 0140](0140-motion-stays-in-the-flash-count.md) keeps motion in the flash count, because the
 first candidate passed lights that are lit in turn and coarse noise. It named one direction that
 was not tried: inside a box that balances, test whether a shift of bounded size explains the
-change. [Issue 37](https://github.com/martinfrancois/psecheck/issues/37) is still open: 2 of 23
+change. [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) is still open: 2 of 23
 harmless clips fail ITU-R, Ofcom and ISO (provisional), 7 fail WCAG and 4 the Trace proposal.
 
 That direction was built and measured
@@ -21,7 +21,7 @@ That direction was built and measured
 lights lit in turn with small squares, lights in three groups, reversing checkerboards and
 textures that shake. With three more conditions it keeps failing what fails today for a flash:
 the two acceptance cases of ADR 0140, the generated scenes, Trace's test media, the rebuilds of
-documented broadcasts and the five flashing files. Does psecheck adopt it?
+documented broadcasts and the five flashing files. Does seizurecheck adopt it?
 
 ## Decision Drivers
 
@@ -86,7 +86,7 @@ still gives no method. Step 2 measured the reading. Step 3 asks for the strictes
 every video of the reference set right, and no measured value gets the harmless clips right: one
 more passes, and the pan stays. So step 3 picks no value, and ADR 0015 says of that case that "where
 evidence runs out it leans strict". That leaves step 4 as in ADR 0140: the report has to say when a
-failure looks like motion ([issue 72](https://github.com/martinfrancois/psecheck/issues/72)).
+failure looks like motion ([issue 72](https://github.com/martinfrancois/seizurecheck/issues/72)).
 
 ### What a third attempt would need
 
@@ -138,20 +138,20 @@ cannot fix.
 
 ### Consequences
 
-* Good, because psecheck passes nothing it fails today, and no number without a source enters
+* Good, because seizurecheck passes nothing it fails today, and no number without a source enters
   the analysis.
 * Good, because the acceptance cases grow from two tests to seven, and the research page lists
   six more scenes with what each attacks.
-* Bad, because [issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open with
+* Bad, because [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) stays open with
   the same counts as in ADR 0140. Scrolling credits, which
   most programmes have, keep failing the broadcast rule sets.
 * Bad, because the user learns that a failure may be motion only from a note in the report,
-  once [issue 72](https://github.com/martinfrancois/psecheck/issues/72) is done, and has to look
+  once [issue 72](https://github.com/martinfrancois/seizurecheck/issues/72) is done, and has to look
   at the still frames.
 
 ### Confirmation
 
-Five generated tests in `crates/psecheck-core/tests/flash/motion_acceptance.rs` pin the scenes
+Five generated tests in `crates/seizurecheck-core/tests/flash/motion_acceptance.rs` pin the scenes
 that a shift test passes unless it also tests for a return:
 `small_lights_that_are_lit_in_turn_fail_every_rule_set`,
 `lights_in_three_groups_that_are_lit_in_turn_fail_all_but_the_trace_proposal`,
@@ -218,4 +218,4 @@ A history of 1/3 s in place of one second, or a hold that does not reach the nei
 - The numbers come from two throwaway builds that no longer exist, so none of them can be
   measured again: the reading behind a switch on top of `56331e0` and on top of `e7929cb`. The
   tests under "Confirmation" hold the verdicts of their scenes today.
-- [Issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open.
+- [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) stays open.

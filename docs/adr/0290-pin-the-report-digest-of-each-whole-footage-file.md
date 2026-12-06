@@ -16,13 +16,13 @@ of `ci.yml` do without the `--whole-file` option.
 
 The fourth release gate asks for identical whole-reference-set verdicts and matching results on
 Linux, macOS and Windows ([ADR 0256](0256-evidence-backed-reference-acceptance.md),
-[issue 23 about the three-platform run](https://github.com/martinfrancois/psecheck/issues/23)).
+[issue 23 about the three-platform run](https://github.com/martinfrancois/seizurecheck/issues/23)).
 A run of `ci.yml` started by hand runs `ci/check.sh platform` on each platform: Clippy, the
 workspace tests, which pin the results on the Trace Center's videos and the decoded frames of the
 decoder fixtures, and the smoke test, which pins the digest of one report on a generated video
 ([ADR 0138](0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md)).
 None of it reads real footage. `cargo xtask real-footage` reads the 29 openly licensed files of
-`docs/reference-set/real-footage.toml`, but only where `PSECHECK_FOOTAGE` names a directory, and
+`docs/reference-set/real-footage.toml`, but only where `SEIZURECHECK_FOOTAGE` names a directory, and
 it pins only the verdict and analysis version of each rule set
 ([ADR 0130](0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md)). A
 platform that moved a failure's time, area or measured value without changing its verdict would
@@ -70,7 +70,7 @@ from a release archive, in place of building one.
 
 * Good, because a hosted run fails on any field of the report that differs from the Linux
   record, and the failure names the file, the pinned digest and the new one.
-* Good, because `PSECHECK_FOOTAGE=... ci/run` now compares the reports of the harmless clips as
+* Good, because `SEIZURECHECK_FOOTAGE=... ci/run` now compares the reports of the harmless clips as
   well as their verdicts, so a change that moves a measured value of real footage on Linux shows
   up in the local check.
 * Good, because `--program` lets a maintainer check the program of a release archive, or a
@@ -92,7 +92,7 @@ from a release archive, in place of building one.
 
 `cargo test --locked -p xtask footage` checks the digests, their record and their comparison, and
 `a_manual_ci_run_can_check_the_real_footage_whole_on_every_platform` checks the workflow's input
-and steps. `PSECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage --offline
+and steps. `SEIZURECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage --offline
 --whole-file` on Linux x86-64 must end with every file checked and no change. A hosted run:
 `gh workflow run ci.yml --ref <branch> -f footage=all`.
 
@@ -137,7 +137,7 @@ The results file stays as it is, and a hosted run compares verdicts.
 ## More Information
 
 The digests were recorded on Linux x86-64 with
-`PSECHECK_FOOTAGE=<directory> ci/run cargo xtask real-footage --offline --record --whole-file` on
+`SEIZURECHECK_FOOTAGE=<directory> ci/run cargo xtask real-footage --offline --record --whole-file` on
 `main` at `7e181e9b217fbef64f20fb50e67873ba0ce0992c` plus this change. All 29 files were checked,
 none skipped, and every verdict and analysis version equalled the pinned one. The run took
 2,753 s on 6 processors of a shared 24-processor machine whose load average stayed near 23. The

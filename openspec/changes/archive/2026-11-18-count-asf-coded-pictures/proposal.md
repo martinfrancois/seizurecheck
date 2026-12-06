@@ -2,7 +2,7 @@
 
 ASF payloads hold pictures that FFmpeg skips after overstated packet padding. The existing
 media-object count excludes H.264, HEVC, MPEG-4 Part 2 and MPEG-2 video, so the command returns
-verdicts on fewer pictures. This closes [issue 243](https://github.com/martinfrancois/psecheck/issues/243).
+verdicts on fewer pictures. This closes [issue 243](https://github.com/martinfrancois/seizurecheck/issues/243).
 
 ## What Changes
 

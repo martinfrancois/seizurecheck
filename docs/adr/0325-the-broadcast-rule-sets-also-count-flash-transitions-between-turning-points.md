@@ -20,7 +20,7 @@ the [procedure](0015-four-step-procedure-for-interpretations.md) borrowed the pr
 [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md) dropped it for
 WCAG, whose text measures a transition between neighbouring peaks and valleys.
 
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) asks what the 66 ms let
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) asks what the 66 ms let
 through under the other four. A triangle wave of 3.75 flashes a second between black and
 31 cd/m2 passed them at every frame rate, because each change takes 133 ms. So did the rows of
 Figure 8 of Jordan and Vanderheiden 2024 that rise over three frames at 30 fps, and gradual red
@@ -73,7 +73,7 @@ under all four rule sets, short of one the NHK/JBA relaxed tier allows, fails ev
 failed with the 66 ms alone outside one case under NHK/JBA (below), keeps fades,
 dissolves passing, adds no failing verdict on the harmless clips, and leaves Trace's scene-change set in agreement with
 rule 2. The owner chose turning points on 2026-12-01 from the measurements in
-[issue 181](https://github.com/martinfrancois/psecheck/issues/181#issuecomment-7321174985), and on
+[issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7321174985), and on
 2026-12-02 asked that a transition count when either reading finds it, once turning points alone
 passed a burst that fails with the 66 ms.
 
@@ -174,18 +174,18 @@ place of `transition-within-66-ms`.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/slow_changes.rs` holds the slow flickers, the triangle waves on
+`crates/seizurecheck-core/tests/flash/slow_changes.rs` holds the slow flickers, the triangle waves on
 both sides of three flashes a second, the sawtooth, the slow rise before three flashes, the slow
 rise before a burst, which fails as it did within 66 ms alone, the fades and dissolves, and
 `the_nhk_jba_guideline_keeps_the_66_ms_for_scene_changes`.
 `every_failure_within_the_lookback_alone_remains` in
-`crates/psecheck-core/tests/flash/generated_digest.rs` checks on every pinned generated video that
+`crates/seizurecheck-core/tests/flash/generated_digest.rs` checks on every pinned generated video that
 each failure of the four, counted within 66 ms alone, lies inside a failure of the same limit.
-`crates/psecheck-core/tests/flash/frame_rates.rs` keeps the 66 ms of the proposal at every frame
-rate, with the other rule sets failing the slower rise. `crates/psecheck-core/tests/flash/red.rs`
+`crates/seizurecheck-core/tests/flash/frame_rates.rs` keeps the 66 ms of the proposal at every frame
+rate, with the other rule sets failing the slower rise. `crates/seizurecheck-core/tests/flash/red.rs`
 checks in `gradual_kinds` that the four rule sets fail for red exactly where WCAG does on a full
-frame, and holds the red 66 ms of the proposal. `crates/psecheck-core/tests/flash/trace.rs` holds
-the controls of ADR 0287, and `crates/psecheck-core/tests/flash/nhk_jba/trace_scene.rs` the
+frame, and holds the red 66 ms of the proposal. `crates/seizurecheck-core/tests/flash/trace.rs` holds
+the controls of ADR 0287, and `crates/seizurecheck-core/tests/flash/nhk_jba/trace_scene.rs` the
 agreement with Trace's scene-change set.
 
 ## Pros and Cons of the Options
@@ -241,13 +241,13 @@ A transition must reach the critical difference within a longer time from its fi
 ## More Information
 
 The measurements before the decision are in
-[the comment on issue 181](https://github.com/martinfrancois/psecheck/issues/181#issuecomment-7321174985),
+[the comment on issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7321174985),
 taken on an experiment at commit c42af22c that also moved NHK/JBA's scene changes to turning
 points.
 
 ### Cost
 
-The `psecheck` command with `--threads 4` on processors 8 to 11 of the machine of
+The `seizurecheck` command with `--threads 4` on processors 8 to 11 of the machine of
 [the performance page](../performance.md#machine), release builds of `main` at c6ae589c and of
 this change, under all six rule sets, with `perf stat` counting instructions in user mode and the
 task clock of the whole command. Each line is the median of three runs, main and the change in
@@ -321,6 +321,6 @@ change on red flashes of SDR video, and at 605,412 and 952,016 kB on those of sR
 six at 1,246,264 and 1,890,248 kB. The pattern tests therefore run one such analysis at a time
 under 1.8 GB, not two, and the flash tests estimate 70 bytes per pixel more for each rule set
 that counts under either reading.
-[Issue 395](https://github.com/martinfrancois/psecheck/issues/395) collects what could take the
+[Issue 395](https://github.com/martinfrancois/seizurecheck/issues/395) collects what could take the
 memory back.
 

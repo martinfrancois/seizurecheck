@@ -2,19 +2,19 @@
 
 ## REMOVED Requirements
 
-### Requirement: What psecheck does not check yet
+### Requirement: What seizurecheck does not check yet
 
 **Reason**: Its scenario "Everything checked" no longer holds: every report names flashes on a
-moving object. The requirement is now "The report names what psecheck does not check".
+moving object. The requirement is now "The report names what seizurecheck does not check".
 
 **Migration**: The JSON field `not_checked` keeps its type. A reader that expected an empty list
 now finds one or two entries.
 
 ## ADDED Requirements
 
-### Requirement: The report names what psecheck does not check
+### Requirement: The report names what seizurecheck does not check
 
-The report SHALL list what psecheck does not check yet in the video, and the HTML report SHALL say
+The report SHALL list what seizurecheck does not check yet in the video, and the HTML report SHALL say
 so next to the verdicts. Every report SHALL name flashes on a moving object. A report of a video
 with a frame that holds two interlaced fields, or whose stream says it does, SHALL also name flashes
 between the two fields of an interlaced frame. Refer to ADR 0159
@@ -29,7 +29,7 @@ between the two fields of an interlaced frame. Refer to ADR 0159
 #### Scenario: A progressive video
 
 - **WHEN** the command writes a report of a video whose frames are all progressive
-- **THEN** its list of what psecheck does not check yet is `flashes on a moving object`
+- **THEN** its list of what seizurecheck does not check yet is `flashes on a moving object`
 
 #### Scenario: An interlaced video
 

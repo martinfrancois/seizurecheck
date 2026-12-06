@@ -176,7 +176,7 @@ it without the warning. Refer to ADR 0021
 ### Requirement: Why rule sets disagree
 
 The HTML report SHALL explain in plain words that each rule set has its own limits and ways of
-measuring area, so a video can pass one and fail another, and that psecheck gives no verdict
+measuring area, so a video can pass one and fail another, and that seizurecheck gives no verdict
 across rule sets.
 
 #### Scenario: Rule sets disagree
@@ -230,5 +230,5 @@ set, and the input file's name, size and fingerprint.
 
 #### Scenario: Versions shown
 
-- **WHEN** psecheck 0.1.0 writes an HTML report with ITU-R BT.1702-3 at analysis version 3
+- **WHEN** seizurecheck 0.1.0 writes an HTML report with ITU-R BT.1702-3 at analysis version 3
 - **THEN** the report shows tool version 0.1.0, analysis version 3 and the fingerprint

@@ -8,19 +8,24 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The JSON report is a versioned contract with a schema generated from its types
 
+Narrowed by [ADR 0329](0329-the-version-numbers-restart-at-the-first-release.md): `schema_version`
+is 1.0 at the first release and goes up from there. Until that release it stays 1.0, and a change
+to the report updates the schema only. A number that a record written before the restart names
+counts no released version.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the JSON report holds. CI
 jobs and scripts will read it, for example to fail a build on one rule set or to archive verdicts
 by fingerprint. A field that moves or changes meaning breaks those readers without a sound. How
-does psecheck describe the JSON's shape, keep the description true, and tell readers when the
+does seizurecheck describe the JSON's shape, keep the description true, and tell readers when the
 shape changes in a way that breaks them?
 
 ## Decision Drivers
 
 * The description must not drift from what the code writes.
 * A reader must see from the document alone which shape it has.
-* A reader written for one version should keep working when psecheck only adds to the report.
+* A reader written for one version should keep working when seizurecheck only adds to the report.
 * The project's dependency rules: established crates only, releases at least seven days old, one
   version of each crate, licences from the list in `deny.toml`.
 
@@ -39,8 +44,8 @@ checked-in file shows every change to the contract in review.
 How it works:
 
 - `schemars` 1.2.3 derives the schema from the report's types, with the types' doc comments as
-  descriptions. `psecheck_report::json_schema()` returns it, and
-  `crates/psecheck-report/schema/report.schema.json` holds it.
+  descriptions. `seizurecheck_report::json_schema()` returns it, and
+  `crates/seizurecheck-report/schema/report.schema.json` holds it.
 - The test `checked_in_schema_matches_the_types` fails when the file and the types differ, and
   prints the command that rewrites the file.
 - Every report starts with `schema_version`, `MAJOR.MINOR`, starting at `1.0`. The schema states
@@ -66,10 +71,10 @@ How it works:
 
 ### Confirmation
 
-`cargo test -p psecheck-report --test schema`: `checked_in_schema_matches_the_types`,
+`cargo test -p seizurecheck-report --test schema`: `checked_in_schema_matches_the_types`,
 `schema_version_in_the_schema_is_the_one_reports_carry`, `reports_are_valid_against_the_schema`
 and `the_schema_check_finds_a_wrong_report`. `SCHEMA_VERSION` in
-`crates/psecheck-report/src/model.rs` points at this record.
+`crates/seizurecheck-report/src/model.rs` points at this record.
 
 ## Pros and Cons of the Options
 
@@ -111,4 +116,4 @@ A page in the docs lists the fields.
 The report's input model and its rules are in
 [ADR 0061](0061-report-crate-has-its-own-input-model.md). If a validator crate meets the
 dependency rules later, `reports_are_valid_against_the_schema` can switch to it and the helper in
-`crates/psecheck-report/tests/schema.rs` can go.
+`crates/seizurecheck-report/tests/schema.rs` can go.

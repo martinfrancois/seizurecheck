@@ -33,8 +33,8 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core`: the bands module, the stages that run on bands, the new error and the
+- `crates/seizurecheck-core`: the bands module, the stages that run on bands, the new error and the
   `with_threads` method. New dependency `rayon` with `rayon-core`, `crossbeam-deque`,
   `crossbeam-epoch`, `crossbeam-utils` and `either`.
-- `crates/psecheck-cli`: the option and the decoding thread.
+- `crates/seizurecheck-cli`: the option and the decoding thread.
 - `release/THIRD-PARTY.txt`, `docs/performance.md`, ADR 0124 and ADR 0125.

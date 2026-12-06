@@ -9,12 +9,12 @@ seizures caused by television". Approved in English; edition history printed on 
   [edition list](https://www.itu.int/rec/R-REC-BT.1702/en).
 - Read in full on 2026-11-13. The boundary wording below was checked against the PDF on the same
   day. Quotes are short extracts from the free ITU text; the PDF itself is not in this repository.
-- psecheck offers this edition only ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)). The UK delivery
+- seizurecheck offers this edition only ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)). The UK delivery
   rules (DPP012 v2.0) also accept BT.1702-2.
 
 ## Structure
 
-| Part | Content | Binding for psecheck |
+| Part | Content | Binding for seizurecheck |
 | --- | --- | --- |
 | Annex 1, Guideline 1 | Potentially harmful flashing images | Yes: the flash rule |
 | Annex 1, Guideline 2 | Potentially harmful patterns, in words only | Yes: the pattern rule ([ADR 0012](../adr/0012-regular-patterns-in-version-1.md)) |
@@ -110,13 +110,13 @@ standard's own rule text decides.
 
 [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) confirms this reading.
 Tests just above and just below exactly 1/17 and exactly 160 cd/m2 are on the list of tests
-psecheck must generate in the [analysis model](../architecture/analysis-model.md). The NHK/JBA
+seizurecheck must generate in the [analysis model](../architecture/analysis-model.md). The NHK/JBA
 HDR reading uses "160 or above" and "more than 1/8" in the same way
 ([NHK/JBA digest](nhk-jba-2020.md)).
 
 ## What the text leaves undefined
 
-| Gap | Where psecheck settles it |
+| Gap | Where seizurecheck settles it |
 | --- | --- |
 | What a saturated red is and how large a change counts | [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md) |
 | How a transition is measured (per pixel or not, how slow it may be, how changes accumulate) | [ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): per pixel, a change that reaches the critical difference within 66 ms and one between turning points, however long it takes, each counted apart; [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): runs of transitions counted once in a half-open second. The whole model is in the [analysis model](../architecture/analysis-model.md), the sources in [flash measurement details](../research/flash-measurement-details.md) |
@@ -132,4 +132,4 @@ HDR reading uses "160 or above" and "more than 1/8" in the same way
 | Pattern duration | [ADR 0098](../adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): 0.5 s or longer, ISO's number |
 | Checkerboards; how slow a drift is stationary and what flows smoothly | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) and [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | Viewing distance for patterns | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) |
-| Who may override: Note 1 allows regional and distributor variations | psecheck reports against the Recommendation's text only |
+| Who may override: Note 1 allows regional and distributor variations | seizurecheck reports against the Recommendation's text only |

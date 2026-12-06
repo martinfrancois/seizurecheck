@@ -34,7 +34,7 @@ issue 94, and any change to a verdict.
 ## Risks / Trade-offs
 
 - [A reader takes "would pass under the lenient readings" as a pass] → The words always add
-  "psecheck evaluates" and that the verdict is the one of the applied readings.
-- [A failure that remains reads as resting on no interpretation] → It names the readings psecheck
+  "seizurecheck evaluates" and that the verdict is the one of the applied readings.
+- [A failure that remains reads as resting on no interpretation] → It names the readings seizurecheck
   does not evaluate for its kind.
 - [More memory for Ofcom] → 8 bytes per pixel per counting stage, measured in `docs/performance.md`.

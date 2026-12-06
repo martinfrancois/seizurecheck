@@ -25,7 +25,7 @@ unless it is marked `own_run`, which keeps a run of its own.
 24-core machine: 723 s for `tears_of_steel_720p.mov`, 229 s and 140 s for the two clips at 4K,
 and 120 to 166 s for each of the three other long files that flash. Every change to the analysis
 records the results again, so the run sits in every package's feedback loop
-([issue 40](https://github.com/martinfrancois/psecheck/issues/40)). The owner asked to check a long
+([issue 40](https://github.com/martinfrancois/seizurecheck/issues/40)). The owner asked to check a long
 clip in the part that triggers the flash, "a little bit before and after". How does the check use
 time ranges ([ADR 0154](0154-the-command-checks-a-time-range-given-with-from-and-to.md)) and run
 files side by side without losing a span it checks today and without running out of memory?
@@ -52,10 +52,10 @@ ones alone", because it checks the original files by their digests, keeps the wh
 releases, and took the run from 34 minutes to 12, measured before the pattern check.
 
 * An entry of `[[flashing]]` in `docs/reference-set/real-footage.toml` may list `time_ranges`, each
-  with `from`, `to` and `what`, the times written as `psecheck --from` takes them. It states the
+  with `from`, `to` and `what`, the times written as `seizurecheck --from` takes them. It states the
   frame size as `width` and `height`. The harmless clips take their frame size from the media
   repository's manifest.
-* A run checks each range with `psecheck --from FROM --to TO --json -` and pins the result under
+* A run checks each range with `seizurecheck --from FROM --to TO --json -` and pins the result under
   `<file> from FROM to TO`. A file without ranges is checked whole under its name.
 * `--whole-file` checks every file whole and compares with, or records, the results under the
   files' names. Both kinds of result stay pinned, so a run of either kind checks against its own.
@@ -123,7 +123,7 @@ Every file whole, several at a time.
 
 ## More Information
 
-Both runs used `ci/run` with `PSECHECK_FOOTAGE` set and `cargo xtask real-footage --offline`, the
+Both runs used `ci/run` with `SEIZURECHECK_FOOTAGE` set and `cargo xtask real-footage --offline`, the
 command built beforehand, on a 24-core machine that other work shared. Before: `main` at 613346f,
 one whole file at a time, 34 min 0 s, at a load average of 15 to 22. After: this branch, its
 ranges with four files side by side, 11 min 40 s, at a load average of 8 to 10, so part of the
@@ -140,7 +140,7 @@ Each range was compared with the whole file, failure by failure, before its resu
 of the 23 ranges gave the whole file's failures exactly. The other 16 found more: a larger area,
 a failure that starts one frame earlier, or, once, a failure the whole file doesn't have there.
 None found less. `docs/reference-set/real-footage.md` lists them, and
-[issue 66](https://github.com/martinfrancois/psecheck/issues/66) asks about the cause.
+[issue 66](https://github.com/martinfrancois/seizurecheck/issues/66) asks about the cause.
 
 The broadcasts check of `docs/reference-set/broadcasts.toml` still analyses its files whole. A
 note in `docs/reference-set/README.md` says how time ranges could serve it.

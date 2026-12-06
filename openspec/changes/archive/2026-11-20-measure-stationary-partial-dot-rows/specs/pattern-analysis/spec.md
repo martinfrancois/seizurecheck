@@ -2,7 +2,7 @@
 
 ### Requirement: A held rectangle of verified dot rows supplies stationary evidence
 
-Under psecheck’s interpretation in ADR 0285, a held two-tone panel SHALL contribute stationary area only from connected rows inside complete cells of one verified in-band square lattice of disks. The detector SHALL use the original contrast, pair, area and exposure limits and date the panel from the first identical picture. It SHALL retain native motion and count overlapping pixels once in area warnings.
+Under seizurecheck’s interpretation in ADR 0285, a held two-tone panel SHALL contribute stationary area only from connected rows inside complete cells of one verified in-band square lattice of disks. The detector SHALL use the original contrast, pair, area and exposure limits and date the panel from the first identical picture. It SHALL retain native motion and count overlapping pixels once in area warnings.
 
 #### Scenario: A turned rectangular panel independently exceeds the stationary limit
 

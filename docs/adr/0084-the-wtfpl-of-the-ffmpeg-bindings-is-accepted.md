@@ -12,15 +12,15 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 [ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md) chose the crate `ffmpeg-next` to
 call FFmpeg. It and its companion `ffmpeg-sys-next` are published under the WTFPL, version 2.
-Their code becomes part of the psecheck program. `deny.toml` lists the licences the dependency
+Their code becomes part of the seizurecheck program. `deny.toml` lists the licences the dependency
 graph may carry, and the WTFPL is not among them. The same build brings in `libloading` under
-the ISC licence, through the generator of the bindings, which runs only while building. psecheck
+the ISC licence, through the generator of the bindings, which runs only while building. seizurecheck
 itself is under Apache-2.0 ([ADR 0020](0020-apache-2-0-licence.md)). Are the two licences
 accepted?
 
 ## Decision Drivers
 
-* `deny.toml` allows permissive licences that let psecheck be distributed under Apache-2.0 as
+* `deny.toml` allows permissive licences that let seizurecheck be distributed under Apache-2.0 as
   one program with an LGPL build of FFmpeg, and no licence that restricts use or redistribution.
 * An unusual licence should not become acceptable for every future crate without a look.
 * The binding was chosen for its fit with the pinned FFmpeg build, and that still holds.
@@ -50,7 +50,7 @@ conflict with Apache-2.0 or the LGPL, and an exception per crate keeps it a deci
 * Good, because another crate under the WTFPL fails `cargo deny check` until someone decides.
 * Bad, because the WTFPL has no warranty disclaimer and is not approved by the Open Source
   Initiative, and some organisations do not accept it in software they use. Such a user would
-  have to ask the authors of the bindings for other terms, or psecheck would have to change the
+  have to ask the authors of the bindings for other terms, or seizurecheck would have to change the
   binding.
 * Neutral, because the Free Software Foundation lists the WTFPL as a free licence compatible
   with the GPL.

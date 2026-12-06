@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 281](https://github.com/martinfrancois/psecheck/issues/281) reproduces four pattern Fail
+[Issue 281](https://github.com/martinfrancois/seizurecheck/issues/281) reproduces four pattern Fail
 verdicts becoming four Pass verdicts when duplicate frames are inserted into the same displayed
 pictures. Following-frame expiry treats a long timestamp gap as extra motion lifetime.
 

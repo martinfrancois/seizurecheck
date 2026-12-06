@@ -2,11 +2,11 @@
 
 ## Context
 
-See proposal.md, Why. The report already has a list of strings for what psecheck does not check,
+See proposal.md, Why. The report already has a list of strings for what seizurecheck does not check,
 `not_checked`, which the summary and the HTML report print in one sentence. The decoder states the
 field order of the first frame in `VideoInfo` and counts frames of another field order in
 `Notes`. The interpretations of a verdict come from each rule set's list in
-`crates/psecheck-core/src/rule_set/`, filtered by `ReliedOn`.
+`crates/seizurecheck-core/src/rule_set/`, filtered by `ReliedOn`.
 
 ## Goals / Non-Goals
 

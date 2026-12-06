@@ -1,10 +1,10 @@
 ## Why
 
 FFmpeg reads a GIF from the first GIF signature in the file and passes over any bytes before it,
-such as an ID3 tag. psecheck's check for the trailer read the blocks from the start of the file
+such as an ID3 tag. seizurecheck's check for the trailer read the blocks from the start of the file
 and gave no answer for such a file, so a GIF behind an ID3 tag that was cut before its trailer
 got a verdict on part of the animation
-([issue 341](https://github.com/martinfrancois/psecheck/issues/341)).
+([issue 341](https://github.com/martinfrancois/seizurecheck/issues/341)).
 
 ## What Changes
 
@@ -26,5 +26,5 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/plays.rs`, two new decoder fixtures, the fixtures README and
+`crates/seizurecheck-decode/src/plays.rs`, two new decoder fixtures, the fixtures README and
 ADR 0312. No analysis rule, analysis version or reference verdict changes.

@@ -525,68 +525,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "psecheck-cli"
-version = "0.0.0"
-dependencies = [
- "anstyle",
- "base64",
- "clap",
- "png",
- "psecheck-core",
- "psecheck-decode",
- "psecheck-report",
- "psecheck-testgen",
- "serde_json",
- "sha3",
-]
-
-[[package]]
-name = "psecheck-core"
-version = "0.0.0"
-dependencies = [
- "libm",
- "psecheck-testgen",
- "rayon",
- "sha3",
-]
-
-[[package]]
-name = "psecheck-decode"
-version = "0.0.0"
-dependencies = [
- "ffmpeg-next",
- "ffmpeg-sys-next",
- "psecheck-core",
- "psecheck-testgen",
- "sha3",
-]
-
-[[package]]
-name = "psecheck-report"
-version = "0.0.0"
-dependencies = [
- "askama",
- "base64",
- "png",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "psecheck-testgen"
-version = "0.0.0"
-dependencies = [
- "csv",
- "libm",
- "png",
- "serde",
- "serde_json",
- "sha3",
- "toml",
-]
-
-[[package]]
 name = "pulldown-cmark"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -710,6 +648,68 @@ dependencies = [
  "quote",
  "serde_derive_internals",
  "syn",
+]
+
+[[package]]
+name = "seizurecheck-cli"
+version = "0.0.0"
+dependencies = [
+ "anstyle",
+ "base64",
+ "clap",
+ "png",
+ "seizurecheck-core",
+ "seizurecheck-decode",
+ "seizurecheck-report",
+ "seizurecheck-testgen",
+ "serde_json",
+ "sha3",
+]
+
+[[package]]
+name = "seizurecheck-core"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "rayon",
+ "seizurecheck-testgen",
+ "sha3",
+]
+
+[[package]]
+name = "seizurecheck-decode"
+version = "0.0.0"
+dependencies = [
+ "ffmpeg-next",
+ "ffmpeg-sys-next",
+ "seizurecheck-core",
+ "seizurecheck-testgen",
+ "sha3",
+]
+
+[[package]]
+name = "seizurecheck-report"
+version = "0.0.0"
+dependencies = [
+ "askama",
+ "base64",
+ "png",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "seizurecheck-testgen"
+version = "0.0.0"
+dependencies = [
+ "csv",
+ "libm",
+ "png",
+ "serde",
+ "serde_json",
+ "sha3",
+ "toml",
 ]
 
 [[package]]
@@ -920,10 +920,10 @@ version = "0.0.0"
 dependencies = [
  "flate2",
  "png",
- "psecheck-core",
- "psecheck-testgen",
  "pulldown-cmark",
  "regex",
+ "seizurecheck-core",
+ "seizurecheck-testgen",
  "serde",
  "serde_json",
  "sha2",

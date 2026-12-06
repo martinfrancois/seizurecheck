@@ -23,7 +23,7 @@
 ## 2. Implementation
 
 - [x] 2.1 `SequenceEnds`, `Parameters::kept_by` and the endings of `HeldPackets` in
-      `crates/psecheck-decode/src/stuffing.rs`
+      `crates/seizurecheck-decode/src/stuffing.rs`
 
 ## 3. Records
 

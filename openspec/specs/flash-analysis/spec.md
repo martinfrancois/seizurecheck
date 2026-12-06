@@ -445,8 +445,8 @@ ADR 0053 and ADR 0032.
 
 - **WHEN** a change alters any verdict, failure, warning, window or interpretation on those
   videos
-- **THEN** the digest test fails until the analysis version of the rule set is raised and the new
-  digest is pinned with it
+- **THEN** the digest test fails until the new digest is pinned, with the rule set's analysis
+  version as ADR 0032 and ADR 0329 say
 
 #### Scenario: The videos behind each digest
 
@@ -1109,7 +1109,7 @@ file counts there. The warning SHALL hold the frames of the range only.
 For each failure for luminance flashes the analysis SHALL add up over its frames the admitted
 transitions of the pixels with more runs within one second than the flash limit allows, on the
 whole frame, and those of them that are balanced. Under a relaxed tier these SHALL be the pixels
-over the flash limit. This is a measurement of psecheck's own, recorded in ADR 0158
+over the flash limit. This is a measurement of seizurecheck's own, recorded in ADR 0158
 (`docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`).
 
 #### Scenario: A flash of the whole frame
@@ -1200,8 +1200,8 @@ says so and no line between motion and flashing, as ADR 0158 records.
 ### Requirement: The words of the interpretation claim no cause
 
 The words of `motion-counts-as-flashing` SHALL say that motion, areas that flash in opposite
-directions, lights that are lit in turn and noise make balanced transitions, that psecheck counts
-them all as flashing, that the verdict is a fail either way, that a failure from motion alone may
+directions, lights that are lit in turn and noise make balanced transitions, that they all count
+as flashing, that the verdict is a fail either way, that a failure from motion alone may
 be a false alarm, that flashing is real where an area lights up and goes dark in place, and that
 the still frames show which it is. They SHALL NOT say that a failure is motion. Refer to ADR 0158,
 0166 and 0289.
@@ -1258,7 +1258,7 @@ For each failure the analysis SHALL give the evaluated lenient readings that eac
 and whether the evaluated readings of the interpretations the verdict relied on remove it
 together. A reading removes a failure when no frame of its span breaks the limit under it. Each
 rule set SHALL get a verdict under the lenient readings it evaluates. The verdict and the
-failures SHALL be those of the readings psecheck applies (ADR 0165).
+failures SHALL be those of the readings seizurecheck applies (ADR 0165).
 
 #### Scenario: A reading that removes a failure alone
 
@@ -1282,7 +1282,7 @@ failures SHALL be those of the readings psecheck applies (ADR 0165).
 
 - **WHEN** a luminance flash failure remains under every evaluated reading
 - **THEN** it names the interpretations of its rule set and kind that the verdict relied on and
-  whose lenient readings psecheck does not evaluate
+  whose lenient readings seizurecheck does not evaluate
 
 ### Requirement: Frame numbers stop at 2^30 - 1
 

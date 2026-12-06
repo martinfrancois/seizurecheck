@@ -11,13 +11,13 @@ the mapping does not fill the pattern kinds the report already has. Both are saf
 use: a striped video gets no verdict, and nobody can check a file against the NHK/JBA guideline
 from the command.
 
-Issues: [Offer the NHK/JBA guideline in the command](https://github.com/martinfrancois/psecheck/issues/41),
-[Put pattern failures and warnings into the command's reports](https://github.com/martinfrancois/psecheck/issues/50),
-[Check the Pokemon rebuild under NHK/JBA](https://github.com/martinfrancois/psecheck/issues/28).
+Issues: [Offer the NHK/JBA guideline in the command](https://github.com/martinfrancois/seizurecheck/issues/41),
+[Put pattern failures and warnings into the command's reports](https://github.com/martinfrancois/seizurecheck/issues/50),
+[Check the Pokemon rebuild under NHK/JBA](https://github.com/martinfrancois/seizurecheck/issues/28).
 
 ## What Changes
 
-- The command offers all six rule sets. `psecheck --help` lists `nhk-jba-2020`, and a run without
+- The command offers all six rule sets. `seizurecheck --help` lists `nhk-jba-2020`, and a run without
   `--standard` checks it.
 - A failure names the limit it breaks: the flash limit, the flashes, strength or duration of the
   relaxed tier, the limit on scene changes, or the area limit of a pattern rule. A failure of the
@@ -59,10 +59,10 @@ None.
 
 ## Impact
 
-- `crates/psecheck-report`: model, schema, HTML view, template, tests and examples.
-- `crates/psecheck-cli`: mapping, still frames, summary, tests, help.
-- `crates/psecheck-core`: the enums the mapping matches are no longer `#[non_exhaustive]`; no
-  analysis code changes. `tests/documented_cases.rs` and `psecheck_testgen::documented` gain the
+- `crates/seizurecheck-report`: model, schema, HTML view, template, tests and examples.
+- `crates/seizurecheck-cli`: mapping, still frames, summary, tests, help.
+- `crates/seizurecheck-core`: the enums the mapping matches are no longer `#[non_exhaustive]`; no
+  analysis code changes. `tests/documented_cases.rs` and `seizurecheck_testgen::documented` gain the
   NHK/JBA expectation of the Pokemon rebuild.
 - Docs: `README.md`, `docs/reading-the-output.md`, `docs/reference-set/`, ADR 0147 superseding
   ADR 0088, ADR 0148 replacing a bullet of ADR 0110.

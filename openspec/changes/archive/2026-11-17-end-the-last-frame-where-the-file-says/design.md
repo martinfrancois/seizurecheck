@@ -2,11 +2,11 @@
 
 ## Context
 
-`Timeline::end_of_newest` in `crates/psecheck-core/src/pattern/timeline.rs` and
-`ExtendedFlashingState::finish` in `crates/psecheck-core/src/flash/extended.rs` let the last frame
+`Timeline::end_of_newest` in `crates/seizurecheck-core/src/pattern/timeline.rs` and
+`ExtendedFlashingState::finish` in `crates/seizurecheck-core/src/flash/extended.rs` let the last frame
 last as long as the time between the last two frames. `VideoFile::end` in
-`crates/psecheck-decode/src/video_file.rs` gives the end the file states. The command
-(`crates/psecheck-cli/src/run.rs`) used it only for the duration in the report.
+`crates/seizurecheck-decode/src/video_file.rs` gives the end the file states. The command
+(`crates/seizurecheck-cli/src/run.rs`) used it only for the duration in the report.
 
 ## Goals / Non-Goals
 

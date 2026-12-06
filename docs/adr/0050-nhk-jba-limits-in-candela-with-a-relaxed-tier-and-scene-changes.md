@@ -20,7 +20,7 @@ the criterion, and allows up to 5 per second when the change stays at 20% or les
 lasts no more than 2 seconds. Rule 2 limits scene changes with a luminance change above 20% to 3
 per second. For HDR content it restates the limits in cd/m2. It does not say what the percentages
 refer to, how the relaxed tier turns into a verdict, or how much of the screen a scene change
-involves. No test media exist for it. How does psecheck check it?
+involves. No test media exist for it. How does seizurecheck check it?
 
 ## Decision Drivers
 
@@ -64,7 +64,7 @@ HDR content is content with a PQ or HLG transfer function.
 * Good, because every number is the guideline's own except the 80% of the frame, which is Harding
   FPA's.
 * Good, because the report can say which tier a pass used.
-* Bad, because no published test exists. Every row needs a test psecheck generates.
+* Bad, because no published test exists. Every row needs a test seizurecheck generates.
 * Bad, because a cut where half the picture brightens and half darkens counts as a scene change
   with an arbitrary direction when the halves are equal. The tie goes to rising.
 * Bad, because the guideline's phrase "in principle" leaves room that a pass or fail cannot show.
@@ -72,7 +72,7 @@ HDR content is content with a PQ or HLG transfer function.
 ### Confirmation
 
 Trace's `scene_30fps_0p1rl` set, run with this scene-change logic and its own 0.1 threshold, must
-agree in all 12 videos. Tests psecheck generates must hold each row of the table on both sides of
+agree in all 12 videos. Tests seizurecheck generates must hold each row of the table on both sides of
 its limit, the relaxed tier at 10 and 11 transitions, at 40 cd/m2 and one code value above, and at
 2 s and one frame more.
 

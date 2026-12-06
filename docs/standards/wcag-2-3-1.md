@@ -10,7 +10,7 @@ conforming to WCAG 2.2 also conforms to 2.0 and 2.1.
   for 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
   (informative). [WCAG 2.0](https://www.w3.org/TR/WCAG20/) has the old red formula.
 - Read on 2026-11-13 from the W3C pages. Quotes are short extracts from the W3C text.
-- psecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
+- seizurecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
   current red definition ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).
 
 ## The criterion and its definitions (normative)
@@ -73,7 +73,7 @@ one-second period, and the concurrent flashing area is more than 25% of some 10�
 
 ## What the text leaves undefined
 
-| Gap | Where psecheck settles it |
+| Gap | Where seizurecheck settles it |
 | --- | --- |
 | Screen size and viewing distance for a video file | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md): 341 x 256 CSS px scaled to the file at full screen on 1920 x 1080 by default, or the real 10° field when the user states screen size and distance |
 | Which boundary applies at exactly 25% of the 10° field | WCAG passes "no more than" 25%, so more than 25% fails ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)) |

@@ -1,0 +1,26 @@
+[package]
+name = "seizurecheck-testgen"
+description = "seizurecheck: find flashes in videos that can trigger seizures. Synthetic test videos: renders test definitions to frames in memory, with the expected verdict per standard"
+version.workspace = true
+edition.workspace = true
+# The crate's code is Apache-2.0. The Trace Center's test definitions under
+# vendor/pse-test-media are BSD-3-Clause, see vendor/README.md.
+license = "Apache-2.0 AND BSD-3-Clause"
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+csv = "=1.4.0"
+# The cosine and arctangent of the sine, radial and spiral patterns, the same on every platform.
+libm = { version = "=0.2.16", default-features = false }
+png = { version = "=0.18.1", default-features = false }
+serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+# Reads docs/reference-set/broadcasts.toml, the list of real broadcasts with a documented outcome.
+toml = { version = "=1.2.1", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+sha3 = { version = "=0.12.0", default-features = false }
+
+[lints]
+workspace = true

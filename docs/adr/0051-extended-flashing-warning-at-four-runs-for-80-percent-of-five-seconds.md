@@ -15,11 +15,11 @@ a warning and fixed its outline: activity near the limit in at least 80% of a fi
 left open what "near the limit" is and asked the change that designs the measurement to set it
 through the [four-step procedure](0015-four-step-procedure-for-interpretations.md). ITU-R
 BT.1702-3 Guideline 1, Ofcom Annex 1 paragraph 2 and ISO 9241-391 5.2.4 give no number. How does
-psecheck measure activity near the limit?
+seizurecheck measure activity near the limit?
 
 ## Decision Drivers
 
-* The level must be a number in a unit psecheck measures: runs of transitions per pixel in the
+* The level must be a number in a unit seizurecheck measures: runs of transitions per pixel in the
   last second, and flash area.
 * The warning must reuse the counts the verdict already needs, so it costs no second analysis.
 * Step 1 of the procedure asks for a published source before a number of our own.
@@ -37,7 +37,7 @@ is the only published level stated in transitions per second (step 1c), and it r
 counts and the area test of the verdict.
 
 With `W(f)` the largest `n` such that the pixels with `n` or more runs in the last second exceed
-the rule set's area limit at frame `f`, psecheck warns when `W >= 4` holds for at least 80% of the
+the rule set's area limit at frame `f`, seizurecheck warns when `W >= 4` holds for at least 80% of the
 time of any five-second span. Four runs are two flashes a second, two thirds of the limit of six.
 The warning exists under ITU-R, Ofcom and ISO, the three rule sets whose texts mention extended
 flashing. It never changes a verdict.
@@ -53,7 +53,7 @@ decides whether it stays.
   for videos that pass.
 * Bad, because the level rests on one tool's published configuration and is not confirmed on
   footage.
-* Bad, because psecheck may warn where Harding FPA does not, or the reverse. Harding FPA's levels
+* Bad, because seizurecheck may warn where Harding FPA does not, or the reverse. Harding FPA's levels
   can't be converted, see below.
 
 ### Confirmation
@@ -72,7 +72,7 @@ least 4 s of a 5 s span.
 
 * Good, because the source states the level in transitions per second.
 * Good, because 4 s of 5 s is the 80% that Harding FPA and PEAT also publish.
-* Bad, because IRIS counts transitions of the frame's mean luminance, which is not psecheck's
+* Bad, because IRIS counts transitions of the frame's mean luminance, which is not seizurecheck's
   per-pixel count.
 
 ### One third of the count limit

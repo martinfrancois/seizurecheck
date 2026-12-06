@@ -7,7 +7,7 @@ code, the GitHub API (`gh api`) for repository metadata, and the later research 
 measurement details, patterns and languages. Where a fact comes from a summary, a search result or
 another paper, the text says so.
 
-This note explains why psecheck exists and what it must do better. The detailed evidence on how each
+This note explains why seizurecheck exists and what it must do better. The detailed evidence on how each
 tool measures red flashes, transitions, area, motion and patterns is in [red flash
 definitions](red-flash-definitions.md), [flash measurement details](flash-measurement-details.md)
 and [pattern hazards](pattern-hazards.md).
@@ -60,7 +60,7 @@ Maryland ([PEAT page](https://trace.umd.edu/peat/), [user guide](https://trace.u
   of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
   analysis.
 - Trace's page says PEAT is "breaking in slow motion": it is decaying with age. The owner quoted
-  this as the thing psecheck must avoid ([ADR 0034](../adr/0034-longevity-measures.md)).
+  this as the thing seizurecheck must avoid ([ADR 0034](../adr/0034-longevity-measures.md)).
 
 ## EA IRIS
 
@@ -115,7 +115,7 @@ false alarm because grain makes every pixel count as "changed".
 ### Where IRIS does not differ
 
 IRIS is already cross-platform, permissively licensed, and has a pattern detector. Pattern detection
-is the one area where IRIS had something psecheck has to match.
+is the one area where IRIS had something seizurecheck has to match.
 
 ## Apple VideoFlashingReduction
 
@@ -180,7 +180,7 @@ hazards](pattern-hazards.md).
 
 The Trace Center at the University of Maryland announced an [open-source photosensitive epilepsy
 analysis tool](https://trace.umd.edu/open-source-photosensitive-epilepsy-analysis-tool/) with the
-same goal as psecheck. The owner pointed to it as the model for how good psecheck should be.
+same goal as seizurecheck. The owner pointed to it as the model for how good seizurecheck should be.
 
 - Lead: J. Bern Jordan. Funding: NIDILRR grant 90REGE0024; the proposed guidelines also acknowledge
   grant 90REGE0008 and a gift from Meta.
@@ -190,7 +190,7 @@ same goal as psecheck. The owner pointed to it as the model for how good psechec
   guidelines, no analysis code.
   - [pse-test-media](https://github.com/traceRERC/pse-test-media): a Python/OpenCV generator and
     per-video definitions with expected results, BSD-3-Clause, last commit ef78542 on 2026-09-09.
-    How psecheck uses it is described in [Trace test media](trace-test-media.md).
+    How seizurecheck uses it is described in [Trace test media](trace-test-media.md).
   - [pseGuidelines](https://github.com/traceRERC/pseGuidelines): the 2024 proposal
     (`pseGuidelines.md`, CC BY 4.0) and the original text from the paper (`guidelinesFromPaper.md`,
     CC BY-ND 4.0), created 2024-12-17, last commit 48d0c20 on that day. Digest: [Trace 2024
@@ -201,15 +201,15 @@ same goal as psecheck. The owner pointed to it as the model for how good psechec
   the test videos are built ([DOI](https://doi.org/10.1007/978-3-031-93848-1_7),
   [PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC12249941/)). The 2025 paper lists the existing
   tools and says none of three it names strictly follows the standards, but it scores no tool. No
-  published per-tool score on Trace's videos was found, so psecheck publishing its own would be new.
+  published per-tool score on Trace's videos was found, so seizurecheck publishing its own would be new.
 
-## How psecheck differs from IRIS
+## How seizurecheck differs from IRIS
 
-The owner asked that psecheck not be "just making an IRIS remake"
+The owner asked that seizurecheck not be "just making an IRIS remake"
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:20:44 UTC). The agent's
 answer at 17:23 UTC, with the decisions that later made each line binding:
 
-| Aspect | IRIS, from its code | psecheck | Record |
+| Aspect | IRIS, from its code | seizurecheck | Record |
 | --- | --- | --- | --- |
 | Standard | Names none; mixes WCAG thresholds with a broadcast area rule and its own extended-flash rule | One verdict per named standard and version, each rule traceable to a clause | [ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md) |
 | Flash area | Any changed pixel counts; threshold applied to the frame average | Per-pixel tracking: the same pixels must cross the threshold in both directions | [analysis model](../architecture/analysis-model.md) |

@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 The command turns the core's result into the report's model in
-`crates/psecheck-cli/src/mapping.rs`. The core marked every public enum `#[non_exhaustive]`, so
+`crates/seizurecheck-cli/src/mapping.rs`. The core marked every public enum `#[non_exhaustive]`, so
 each match on one in the command needed a wildcard arm, which gave no verdict
 ([ADR 0110](0110-the-report-says-where-the-cores-result-is-incomplete.md)). A test compared the
 variants the mapping knew with the core's source. A variant the core added then built, and failed
@@ -49,12 +49,12 @@ variant then stops the build of the command until a match names it.
 
 * Good, because a variant the core adds can't reach a run unmapped.
 * Bad, because adding a variant to one of these enums is a breaking change of the library for
-  any outside crate that matches on it. psecheck-core has no outside users yet.
+  any outside crate that matches on it. seizurecheck-core has no outside users yet.
 
 ### Confirmation
 
 `every_variant_of_the_core_s_enums_the_mapping_matches_is_mapped` and
-`every_field_of_the_core_s_result_is_mapped_or_left_out` in `crates/psecheck-cli/src/mapping.rs`.
+`every_field_of_the_core_s_result_is_mapped_or_left_out` in `crates/seizurecheck-cli/src/mapping.rs`.
 No match on one of these enums in that file has a `_` arm.
 
 ## Pros and Cons of the Options

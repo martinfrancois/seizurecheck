@@ -10,7 +10,7 @@ informed: [martinfrancois]
 
 ## Context and Problem Statement
 
-[Issue 43](https://github.com/martinfrancois/psecheck/issues/43) identifies the missing
+[Issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) identifies the missing
 `/Brepro` linker option in Windows release builds. `cargo xtask dist` already remaps build
 paths and fixes archive metadata, but those steps do not control the executable's linker
 metadata. How should the release build request deterministic MSVC linking?

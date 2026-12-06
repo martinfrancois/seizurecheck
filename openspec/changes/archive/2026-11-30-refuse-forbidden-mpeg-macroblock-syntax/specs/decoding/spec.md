@@ -53,7 +53,7 @@ verdict or a fresh report. ADR 0309 says why.
 The decoder SHALL end with a Damaged error when the macroblock stuffing code, which MPEG-1 has
 and MPEG-2 has not, stands before a later address increment of a slice of an MPEG-2 picture
 (ITU-T H.262, 02/2000, 6.3.17 and D.9.2). The command SHALL return exit 2 without a verdict or a
-fresh report. Before the first address increment of a slice, psecheck's own reading of the slice
+fresh report. Before the first address increment of a slice, seizurecheck's own reading of the slice
 start refuses the stream as one it does not read, as it did before. ADR 0309 says why.
 
 #### Scenario: The stuffing code before a later address increment

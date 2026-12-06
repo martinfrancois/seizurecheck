@@ -6,7 +6,7 @@ A red transition needs two colours more than 0.2 apart on the CIE 1976 u'v' diag
 under the Trace Center 2024 proposal). The analysis rounded u' and v' to 1/65,536 before it
 compared the distance, which moves a distance by up to about 0.000022. Pairs just over 0.2 then
 count as under it, and their red flashes pass where the text fails them
-([issue 173](https://github.com/martinfrancois/psecheck/issues/173)): (210, 25, 29) and
+([issue 173](https://github.com/martinfrancois/seizurecheck/issues/173)): (210, 25, 29) and
 (173, 105, 144) of 8-bit BT.709 video on a BT.1886 display, and (129, 16, 16) and (111, 63, 92) on
 Ofcom's table. The test pair of PQ content that was meant to sit under 0.2, (600, 300, 300) and
 (554, 460, 408), is 0.2000082 apart. The owner decided the issue for the strict side.
@@ -42,7 +42,7 @@ None.
 
 ## Impact
 
-- `psecheck-core`: `photometry.rs` (`ExactChromaticity`, 256-bit helpers), `rule_set.rs`
+- `seizurecheck-core`: `photometry.rs` (`ExactChromaticity`, 256-bit helpers), `rule_set.rs`
   (`ChromaticityDistance::separates`), `flash/red.rs`, the analysis versions.
 - Verdicts: a red flash between two colours within about 0.000022 of 0.2 can move to the other
   side. No video of Trace's media comes that close (the nearest is 0.2017).

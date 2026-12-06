@@ -41,7 +41,7 @@ and turning on any GPL part makes all of it GPL. Its compliance checklist says t
 - some filters (`tinterlace`, `mcdeint` and `pullup` among them);
 - x264, x265 and xvid.
 
-None of the decoders psecheck needs is on that list. AV1 software decoding goes through libdav1d
+None of the decoders seizurecheck needs is on that list. AV1 software decoding goes through libdav1d
 (BSD). `vf_photosensitivity.c`, `bwdif` and `yadif` are LGPL. Statically linking a permissively
 licensed tool against LGPL FFmpeg means shipping relinkable object files (a general reading of the
 LGPL, UNVERIFIED for this case). Starting a separate ffmpeg executable involves no linking.
@@ -103,7 +103,7 @@ Windows MSI is 171 MB. NumPy at 4K was estimated to run slower than real time (n
 
 **F. Others.** [auto-editor](https://github.com/WyattBlue/auto-editor) (Nim, 5871★) ships single 27
 to 46 MB binaries with FFmpeg linked in. It is the closest existing example of the install target
-psecheck aims for.
+seizurecheck aims for.
 
 **7. The command-line pipe.** The command would be `ffmpeg -i in -vf showinfo -fps_mode passthrough
 -pix_fmt yuv420p10le -f nut pipe:`.

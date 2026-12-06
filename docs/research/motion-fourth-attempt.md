@@ -1,7 +1,7 @@
 # Motion, fourth attempt: a flash measured on a region
 
-Measured on 2026-11-29 for [issue 37](https://github.com/martinfrancois/psecheck/issues/37) and
-[issue 300](https://github.com/martinfrancois/psecheck/issues/300), after three readings were not
+Measured on 2026-11-29 for [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) and
+[issue 300](https://github.com/martinfrancois/seizurecheck/issues/300), after three readings were not
 adopted: a balance test in boxes ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md)) and
 two that look for the shift of the picture
 ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md),
@@ -12,18 +12,18 @@ barely changes. A flash over a quarter of the screen changes the mean of every r
 
 Two readings were measured, each with a prediction written before the run. Neither was adopted:
 [ADR 0288](../adr/0288-a-flash-measured-on-a-region-is-not-adopted.md). Nothing was built into
-psecheck.
+seizurecheck.
 
 - Reading A puts the region in place of the pixel, in three forms. At every region size that
   passes the credits crawl, lights of 4 pixels lit in turn pass too.
 - Reading B adds the region to the pixel, for a flash that moves. Every region width that fails
-  the moving patch of issue 300 also fails four areas lit in turn, which psecheck passes under
+  the moving patch of issue 300 also fails four areas lit in turn, which seizurecheck passes under
   ITU-R, Ofcom and ISO (provisional) on the authority of Trace's lists
   ([ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md)).
 
 ## How it was measured
 
-Outside psecheck, on a copy of the ITU-R luminance flash count written with numpy. The copy
+Outside seizurecheck, on a copy of the ITU-R luminance flash count written with numpy. The copy
 follows [the analysis model](../architecture/analysis-model.md): light from the BT.1886 curve with
 white at 200 cd/m2, a transition as a new high or low that reaches 20 cd/m2 with the darker state
 below 160, measured against the frames at most 66 ms old and the one before them, runs of one
@@ -33,9 +33,9 @@ it. Each reading is defined below so that it can be rebuilt. It ran on Python 3.
 2.5.5 and read the frames through the `ffmpeg` command of FFmpeg 8.1.3, with the BT.601 matrix
 for the 1,280 by 534 clips, which carry no colour tags.
 
-The copy was checked against psecheck at `7e181e9b` before any reading ran:
+The copy was checked against seizurecheck at `7e181e9b` before any reading ran:
 
-| Clip | psecheck, ITU-R | the copy |
+| Clip | seizurecheck, ITU-R | the copy |
 |---|---|---|
 | `tears-of-steel-credits-crawl.mov` | 254,055 pixels, 37.17% | 254,173 pixels, 37.19% |
 | `tears-of-steel-street-pan.mov` | 245,357 pixels, 35.90% | 245,375 pixels, 35.90% |
@@ -105,8 +105,8 @@ What the full table of 13 sizes shows:
 - In the gate form a real flash loses area as the region grows. The hologram falls from 41.1%
   to 25.7% at 128.
 
-The acceptance tests of [issue 67](https://github.com/martinfrancois/psecheck/issues/67) pin
-lights of 4 and 8 pixels as failures (`crates/psecheck-core/tests/flash/motion_acceptance.rs`).
+The acceptance tests of [issue 67](https://github.com/martinfrancois/seizurecheck/issues/67) pin
+lights of 4 and 8 pixels as failures (`crates/seizurecheck-core/tests/flash/motion_acceptance.rs`).
 As arithmetic only: seen from three picture heights, a 1080-line frame spans about 19 degrees, so
 a checkerboard with a period of 8 pixels has about 7 cycles per degree. This page does not settle
 whether lights that small are a hazard.
@@ -120,7 +120,7 @@ region mean is over the limit joins the flash area. Nothing leaves the area, so 
 today turns into a pass.
 
 The scenes are 1,000 by 4 at 30 frames a second, as in
-`crates/psecheck-core/tests/flash/moving_flashes.rs`. The patch is 300 columns wide, white for
+`crates/seizurecheck-core/tests/flash/moving_flashes.rs`. The patch is 300 columns wide, white for
 two frames and black for two, and moves 30 columns a frame.
 
 Predicted beforehand: a `W` of about 75 to 210 fails the moving patch and passes two lights 500
@@ -146,7 +146,7 @@ is white. With four areas each pixel has under two flashes a second and the scre
   and four areas fail from 125.
 - A flashing patch that moves 30 columns a frame is, frame for frame, a row of overlapping areas
   lit in turn. A region that adds up the first adds up the second.
-- psecheck passes areas lit in turn under ITU-R, Ofcom and ISO (provisional) because no pixel
+- seizurecheck passes areas lit in turn under ITU-R, Ofcom and ISO (provisional) because no pixel
   exceeds the count. WCAG has a bound of its own for such areas
   ([ADR 0282](../adr/0282-bound-wcag-area-for-sequential-bursts.md)). ADR 0045 chose that
   reading over a count for the whole frame on Trace's interference sets, and
@@ -165,7 +165,7 @@ footage. It fails on the generated scenes above.
 
 ## What was not run
 
-- Either reading inside psecheck, on its test suites or on Trace's sets. Both failed a generated
+- Either reading inside seizurecheck, on its test suites or on Trace's sets. Both failed a generated
   scene first, which the method asks for before an engine build.
 - Ofcom, ISO, WCAG, the Trace proposal and NHK/JBA. The copy holds the ITU-R count only.
 - Reading A on the seven other harmless clips that fail a rule set today, and on the flashing

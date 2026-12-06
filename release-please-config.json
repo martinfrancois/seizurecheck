@@ -8,13 +8,13 @@
   "force-tag-creation": true,
   "packages": {
     ".": {
-      "package-name": "psecheck",
+      "package-name": "seizurecheck",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         { "type": "generic", "path": "Cargo.toml" },
-        { "type": "generic", "path": "crates/psecheck-cli/Cargo.toml" },
-        { "type": "generic", "path": "crates/psecheck-core/Cargo.toml" },
-        { "type": "generic", "path": "crates/psecheck-decode/Cargo.toml" },
+        { "type": "generic", "path": "crates/seizurecheck-cli/Cargo.toml" },
+        { "type": "generic", "path": "crates/seizurecheck-core/Cargo.toml" },
+        { "type": "generic", "path": "crates/seizurecheck-decode/Cargo.toml" },
         { "type": "generic", "path": "xtask/Cargo.toml" },
         { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" }
       ]

@@ -2,7 +2,7 @@
 
 ## Where the rule lives
 
-`Clock::stamp` in `crates/psecheck-decode/src/timing.rs` already turns each frame's stored time
+`Clock::stamp` in `crates/seizurecheck-decode/src/timing.rs` already turns each frame's stored time
 into the time of the yielded frame and refuses one that does not rise. The rule goes there, so that
 it sees the time on the finer grid of ADR 0077 and the frame before. It needs the frame's
 best-effort timestamp, which `StoredTime` already carries, and one frame duration in ticks of the
@@ -25,6 +25,6 @@ the place ends the decoding, which takes the verdict away.
 ## What the report gets
 
 `Notes` gains `placed_frames`, with the count and the timestamps of the first and the
-last placed frame. `crates/psecheck-cli/src/decoder.rs` writes them as the interpretation
+last placed frame. `crates/seizurecheck-cli/src/decoder.rs` writes them as the interpretation
 `frame-times-from-the-decoding-times`, with the times from the first frame as `m:ss.hh`, rounded
 down as the HTML report writes a time. `interpretations` takes the command's clock for that.

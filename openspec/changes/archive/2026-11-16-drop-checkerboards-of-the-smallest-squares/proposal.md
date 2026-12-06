@@ -2,7 +2,7 @@
 
 ## Why
 
-[A checkerboard of squares of 2 pixels](https://github.com/martinfrancois/psecheck/issues/129)
+[A checkerboard of squares of 2 pixels](https://github.com/martinfrancois/seizurecheck/issues/129)
 fails the stationary limit with 100% of the frame wherever its period along the diagonals, 2.83
 pixels, lies in the band: on frames of up to 1600 x 900 pixels under the default viewing
 condition, and on larger frames seen from closer. Checkerboards do not count under any rule set
@@ -34,6 +34,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/frame_map.rs`, the analysis versions of the four rule sets with
+`crates/seizurecheck-core/src/pattern/frame_map.rs`, the analysis versions of the four rule sets with
 a pattern rule and the results pinned with them, ADR 0097 and ADR 0209,
 `docs/architecture/pattern-model.md`, the smoke report digest, and the real-footage results.

@@ -8,7 +8,7 @@ For each failure the analysis SHALL give the evaluated lenient readings that eac
 and whether the evaluated readings of the interpretations the verdict relied on remove it
 together. A reading removes a failure when no frame of its span breaks the limit under it. Each
 rule set SHALL get a verdict under the lenient readings it evaluates. The verdict and the
-failures SHALL be those of the readings psecheck applies (ADR 0165).
+failures SHALL be those of the readings seizurecheck applies (ADR 0165).
 
 #### Scenario: A reading that removes a failure alone
 
@@ -32,7 +32,7 @@ failures SHALL be those of the readings psecheck applies (ADR 0165).
 
 - **WHEN** a luminance flash failure remains under every evaluated reading
 - **THEN** it names the interpretations of its rule set and kind that the verdict relied on and
-  whose lenient readings psecheck does not evaluate
+  whose lenient readings seizurecheck does not evaluate
 
 ### Requirement: Frame numbers stop at 2^30 - 1
 

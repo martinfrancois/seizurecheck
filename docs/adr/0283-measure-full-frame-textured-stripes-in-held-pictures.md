@@ -11,7 +11,7 @@ informed: [Future maintainers]
 ## Context and Problem Statement
 
 At dabff74c, three identical 640 by 360 frames at two frames per second pass all four pattern rules. The frames show 32 pairs of ten-pixel stripes. Random grain selects 190 or 255 in the light stripes and 0 or 100 in the dark stripes. The closest levels across each boundary differ by about 77.5 cd/m² on the 200 cd/m² sRGB display. Uniform stripes at those closest levels fail over all 230,400 pixels. How should the pattern check measure the textured picture?
-[Issue 298](https://github.com/martinfrancois/psecheck/issues/298)
+[Issue 298](https://github.com/martinfrancois/seizurecheck/issues/298)
 
 ## Decision Drivers
 
@@ -43,7 +43,7 @@ Require equal widths between interior boundaries and a whole number of periods a
 
 ### Confirmation
 
-Run `cargo test -p psecheck-core --test pattern textured`. The original geometry and its transpose fail from the first picture with 32 pairs. Grain in either range alone, the checker and the interior outlier supply no stationary failure. Pair and exposure controls exercise the rule set supplied by the caller.
+Run `cargo test -p seizurecheck-core --test pattern textured`. The original geometry and its transpose fail from the first picture with 32 pairs. Grain in either range alone, the checker and the interior outlier supply no stationary failure. Pair and exposure controls exercise the rule set supplied by the caller.
 
 ## Pros and Cons of the Options
 

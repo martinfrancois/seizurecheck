@@ -41,7 +41,7 @@ the page's markup in one file a reviewer can read.
 
 How the page is built:
 
-- The template is `crates/psecheck-report/templates/report.html`, compiled by `askama`, which
+- The template is `crates/seizurecheck-report/templates/report.html`, compiled by `askama`, which
   escapes every value unless the template marks it safe; this template marks none.
 - The caller passes each still frame as 8-bit RGB pixels with its size, the failure it belongs to
   and the area to outline. The crate encodes it as a PNG with the `png` crate and embeds it as a
@@ -68,7 +68,7 @@ How the page is built:
 
 ### Confirmation
 
-`cargo test -p psecheck-report --test html` checks that the page loads nothing, never animates,
+`cargo test -p seizurecheck-report --test html` checks that the page loads nothing, never animates,
 escapes values from the file, opens with the verdicts and is equal to the checked-in example. The
 palette's unit tests check every colour pair in both themes against 7:1.
 
@@ -108,6 +108,6 @@ A JavaScript library draws the charts in the browser.
 
 ## More Information
 
-The palette and its contrast tests are in `crates/psecheck-report/src/html/palette.rs`. The
+The palette and its contrast tests are in `crates/seizurecheck-report/src/html/palette.rs`. The
 outline on still frames is in
 [ADR 0063](0063-still-frame-outline-is-a-white-and-a-black-stroke.md).

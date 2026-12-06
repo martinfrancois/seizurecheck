@@ -3,7 +3,7 @@
 ## 1. Specs
 
 - [x] 1.1 The six rule-set specs state the rule of ADR 0032 and leave the number to
-      `crates/psecheck-core/tests/rule_set.rs`
+      `crates/seizurecheck-core/tests/rule_set.rs`
 - [x] 1.2 `docs/agents/testing.md` says the specs leave the number to that test too
 
 ## 2. Checks

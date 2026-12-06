@@ -9,9 +9,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # Every MPEG sequence end code is checked, and a sequence header keeps its values
 
 Narrowed by
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
-which replaces the refusals of this record with a set of streams psecheck reads itself, in
-`Syntax` in `crates/psecheck-decode/src/mpeg_video.rs`, where a code FFmpeg reads past is refused
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md),
+which replaces the refusals of this record with a set of streams seizurecheck reads itself, in
+`Syntax` in `crates/seizurecheck-decode/src/mpeg_video.rs`, where a code FFmpeg reads past is refused
 at the end of the stream too, a repeated sequence header keeps its display extension, every
 packet holds one whole picture, and the decoder configuration holds one sequence header.
 
@@ -19,7 +19,7 @@ packet holds one whole picture, and the decoder configuration holds one sequence
 
 [ADR 0174](0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md) checks a
 sequence end code `00 00 01 B7` only where it ends a packet right after the last slice of a
-picture, which is where FFmpeg's parser puts it. psecheck did not see any other code:
+picture, which is where FFmpeg's parser puts it. seizurecheck did not see any other code:
 
 * after user data or a `sequence_error_code` at the end of a picture;
 * at the start of a packet, or alone in a packet of 4 bytes, as a Matroska file can store it;
@@ -35,16 +35,16 @@ FFmpeg does the same with a sequence header that changes its values without any 
 which the standards do not allow: a repeated sequence header may change only its quantiser
 matrices (clause 6.1.1.6 of ISO/IEC 13818-2 as decoders cite it).
 
-[Issue 112](https://github.com/martinfrancois/psecheck/issues/112) measured it: 6 MPEG-2 frames
+[Issue 112](https://github.com/martinfrancois/seizurecheck/issues/112) measured it: 6 MPEG-2 frames
 that use those coding tools, then 50 MPEG-1 frames that flash between black and dark grey. With
 the code at the start of the MPEG-1 packet in Matroska, FFmpeg decodes every MPEG-1 frame white,
-and psecheck gave exit 0 on `main` before and after ADR 0174, while the MPEG-1 part alone fails.
+and seizurecheck gave exit 0 on `main` before and after ADR 0174, while the MPEG-1 part alone fails.
 The same join without any code also gave exit 0.
 
-FFmpeg reads each packet of a Matroska, MP4 or AVI file on its own. Neither it nor psecheck sees
+FFmpeg reads each packet of a Matroska, MP4 or AVI file on its own. Neither it nor seizurecheck sees
 a start code cut between two packets, and FFmpeg drops without an error the slices of a packet
 whose picture header is in the packet before. FFmpeg also reads the decoder configuration a
-container stores for the stream before the first packet, and psecheck did not read it for MPEG.
+container stores for the stream before the first packet, and seizurecheck did not read it for MPEG.
 The review of this change built files of each kind that got a verdict from the build before
 these checks, on other pictures than the stream holds:
 
@@ -66,7 +66,7 @@ these checks, on other pictures than the stream holds:
   MPEG-1 picture with another DC precision and intra matrix, so that frames that flash pass.
 
 The decoder already checks each frame against the first: its size, pixel format and colour tags
-(`check_unchanged` in `crates/psecheck-decode/src/video_file.rs`). That check cannot see this:
+(`check_unchanged` in `crates/seizurecheck-decode/src/video_file.rs`). That check cannot see this:
 FFmpeg's frames come out with the size, format and tags they had, as FFmpeg keeps the old
 settings. Before this record it caught a change of size, chroma format or colour description in
 MPEG-2, but not `low_delay`, the MPEG version, the coding of coefficients or the picture rate.
@@ -74,7 +74,7 @@ MPEG-2, but not `low_delay`, the MPEG version, the coding of coefficients or the
 ## Decision Drivers
 
 * Wrong pictures with a verdict is the worst thing this tool can do. A file gets no verdict
-  wherever psecheck cannot show that FFmpeg decodes the pictures the stream holds
+  wherever seizurecheck cannot show that FFmpeg decodes the pictures the stream holds
   ([ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)).
 * A stream whose syntax the standards allow as it stands gets a verdict, where that costs no
   doubt. Rare legal layouts may be refused, each with a message that names the reason.
@@ -100,7 +100,7 @@ refuse are rare or outside the standards.
 
 ### The rule
 
-`SequenceEnds` in `crates/psecheck-decode/src/stuffing.rs` reads the decoder configuration the
+`SequenceEnds` in `crates/seizurecheck-decode/src/stuffing.rs` reads the decoder configuration the
 container stores for an MPEG-1 or MPEG-2 video stream, as the sequence that comes first, and then
 every packet, and refuses the file when:
 
@@ -136,7 +136,7 @@ every packet, and refuses the file when:
   `\0TMPGEXS\0`. FFmpeg then decodes every picture with a workaround for that encoder's streams
   (`mpeg_decode_user_data` in `libavcodec/mpeg12dec.c`), which another decoder does not apply.
   FFmpeg reads user data on to the end of the packet, start codes included, and compares the
-  mark at the first 20 positions after its start code where more than 29 bytes follow. psecheck
+  mark at the first 20 positions after its start code where more than 29 bytes follow. seizurecheck
   looks at those positions however many bytes follow, which errs on the side of no verdict.
 
 Zero bytes before a start code are stuffing, which may stand before any start code: they are not
@@ -191,10 +191,10 @@ stay the same.
 
 * Good, because a stream whose sequences FFmpeg would decode with settings of another gets no
   verdict, wherever the code stands and with no code at all.
-* Good, because each refusal says what psecheck found, and both checks run in the code that
+* Good, because each refusal says what seizurecheck found, and both checks run in the code that
   already reads every MPEG packet.
 * Good, because the second shape of
-  [issue 107](https://github.com/martinfrancois/psecheck/issues/107), a repeated sequence header
+  [issue 107](https://github.com/martinfrancois/seizurecheck/issues/107), a repeated sequence header
   that changes `low_delay`, gets no verdict now.
 * Bad, because the legal layouts in the list above get no verdict.
 * Bad, because a change of size, chroma format or colour description in MPEG-2 now stops at the
@@ -203,7 +203,7 @@ stay the same.
 
 ### Confirmation
 
-`crates/psecheck-decode/src/stuffing.rs` holds the rule and its unit tests:
+`crates/seizurecheck-decode/src/stuffing.rs` holds the rule and its unit tests:
 `a_sequence_end_code_ffmpeg_reads_past_is_sent_whole_only_at_the_end_of_the_stream`,
 `a_code_ffmpeg_reads_past_after_a_new_sequence_stays_too`,
 `a_code_with_bytes_after_it_is_named_before_the_header_after_it`,
@@ -218,7 +218,7 @@ stay the same.
 `a_sequence_header_may_change_only_its_quantiser_matrices` and
 `zero_bytes_before_a_start_code_are_not_part_of_the_header_or_extension_before_them`.
 
-`crates/psecheck-decode/tests/decode/end_codes.rs` decodes the fixtures from `generate.sh`: the
+`crates/seizurecheck-decode/tests/decode/end_codes.rs` decodes the fixtures from `generate.sh`: the
 code after user data, after a `sequence_error_code`, at the start of a Matroska packet and alone
 in one, an MPEG-1 sequence after an MPEG-2 one and a sequence that sets `low_delay` without a
 code, the MPEG-2 joins that change size, chroma format and colour description, a sequence header
@@ -227,7 +227,7 @@ in Matroska with an MPEG-2 configuration, two frames in one Matroska packet and 
 the TMPGEnc mark are refused; a stream that ends in user data and the code decodes to the
 pictures without them, and a join whose second header loads other matrices decodes. The Matroska files are written by `generate.sh` itself, as FFmpeg's muxers cannot store
 these packets.
-`crates/psecheck-decode/tests/decode/refusals.rs` keeps the check of each frame against the first
+`crates/seizurecheck-decode/tests/decode/refusals.rs` keeps the check of each frame against the first
 under test with H.264 joins.
 
 `cargo xtask real-footage --offline` gives the pinned results on the three MPEG clips of the real

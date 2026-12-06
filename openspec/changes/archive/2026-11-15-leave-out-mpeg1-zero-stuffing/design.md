@@ -2,7 +2,7 @@
 
 ## Context
 
-`Source::feed` in `crates/psecheck-decode/src/ffi/mod.rs` sends each packet to FFmpeg as the
+`Source::feed` in `crates/seizurecheck-decode/src/ffi/mod.rs` sends each packet to FFmpeg as the
 demuxer gives it. FFmpeg's MPEG-1 decoder, in `mpeg_decode_slice`, reports `end mismatch` when
 more than 8 bits are left after the last macroblock of a picture and `bitstream` is on, and
 conceals the slice. See proposal.md for the clip that shows it.

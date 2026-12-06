@@ -16,5 +16,5 @@ Yes, one.
 - docs/adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md
 - docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md
 - docs/adr/0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md
-- docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md
+- docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md
 - docs/adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md

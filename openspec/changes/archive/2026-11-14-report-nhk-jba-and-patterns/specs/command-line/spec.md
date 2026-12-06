@@ -5,24 +5,24 @@
 ### Requirement: Every rule set unless the user selects some
 
 Without `--standard` the command SHALL analyse the file under every rule set it offers. With
-`--standard` it SHALL analyse it under the selected rule sets only, in the order psecheck lists
+`--standard` it SHALL analyse it under the selected rule sets only, in the order seizurecheck lists
 them, each once. `--standard` SHALL take a rule set's identifier or several separated by commas,
 and MAY be given more than once.
 
 #### Scenario: One rule set selected
 
-- **WHEN** a user runs `psecheck --standard wcag-2-3-1 video.mp4`
+- **WHEN** a user runs `seizurecheck --standard wcag-2-3-1 video.mp4`
 - **THEN** the output and the reports hold the WCAG 2.3.1 verdict and no other
 
 #### Scenario: Several rule sets in two ways
 
-- **WHEN** a user runs `psecheck --standard ofcom-annex-1,itu-r-bt1702-3 --standard ofcom-annex-1
+- **WHEN** a user runs `seizurecheck --standard ofcom-annex-1,itu-r-bt1702-3 --standard ofcom-annex-1
   video.mp4`
 - **THEN** the output holds the ITU-R BT.1702-3 verdict, then the Ofcom verdict, once each
 
 #### Scenario: No selection
 
-- **WHEN** a user runs `psecheck video.mp4`
+- **WHEN** a user runs `seizurecheck video.mp4`
 - **THEN** the output holds one verdict for each of the six rule sets, the NHK/JBA guideline
   last
 
@@ -50,7 +50,7 @@ is read, with a message that lists the identifiers the command offers.
 
 #### Scenario: An unknown identifier
 
-- **WHEN** a user runs `psecheck --standard wcag-2-2 video.mp4`
+- **WHEN** a user runs `seizurecheck --standard wcag-2-2 video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard error lists the six identifiers the command offers
 

@@ -65,9 +65,9 @@ the exact conversion than 16 fractional bits at no cost in code.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/conversion.rs` holds expected values for every matrix in both ranges,
+`crates/seizurecheck-core/tests/conversion.rs` holds expected values for every matrix in both ranges,
 computed with exact fractions outside the code base. The coefficients are derived in
-`Coefficients::new` in `crates/psecheck-core/src/conversion.rs`.
+`Coefficients::new` in `crates/seizurecheck-core/src/conversion.rs`.
 
 ## Pros and Cons of the Options
 

@@ -17,7 +17,7 @@ left unresolved.
 The original CSV lists `trace24_30fps_combo01/f005_001fl` and `f012_002fl` as failures for
 luminance alone. The analysis also finds red failures. Their overall verdict agrees, but
 [ADR 0256](0256-evidence-backed-reference-acceptance.md) requires a resolution for the extra kind.
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) tracks this interpretation.
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) tracks this interpretation.
 Does source evidence explain the extra red failure independently of the analyzer, and does a
 control that removes its proposed cause remove red while retaining luminance failure?
 
@@ -66,7 +66,7 @@ isolates the endpoint mechanism without an exclusive-kind classifier or a thresh
 ### Confirmation
 
 `the_two_trace_kind_only_cases_keep_luminance_when_the_red_endpoint_is_removed` in
-`crates/psecheck-core/tests/flash/trace.rs` checks both original CSV kinds, original red failure
+`crates/seizurecheck-core/tests/flash/trace.rs` checks both original CSV kinds, original red failure
 frame and count, and both control outcomes. It directly analyzes the two original definitions
 and two in-memory variants, without initializing the full catalog. Existing exact overall and
 kind ledgers and actual-result pins remain unchanged.

@@ -1,9 +1,9 @@
-# Real footage that `cargo xtask real-footage` runs through the psecheck command: the harmless
+# Real footage that `cargo xtask real-footage` runs through the seizurecheck command: the harmless
 # clips of the public media repository and openly licensed footage that flashes.
 #
-# docs/reference-set/real-footage.md explains the method and the results. What psecheck said about
+# docs/reference-set/real-footage.md explains the method and the results. What seizurecheck said about
 # each clip is pinned in real-footage-results.toml beside this file. No video enters this
-# repository: the task downloads each file into the directory PSECHECK_FOOTAGE names and checks
+# repository: the task downloads each file into the directory SEIZURECHECK_FOOTAGE names and checks
 # its SHA3-256 digest first.
 #
 # [media]
@@ -29,20 +29,20 @@
 #   licence            the licence, the page that states it and the day that page was read
 #   ranges             where in the file it flashes, in seconds from the start, from the research
 #                      that found it (frame-average brightness only) or the source's description
-#   time_ranges        spans of the file with a result of their own, as psecheck --from and --to
+#   time_ranges        spans of the file with a result of their own, as seizurecheck --from and --to
 #                      take them; each holds a span that fails on the whole file or that
 #                      real-footage.md discusses, with at least 3 s before and after it. Every
 #                      file is checked whole, and each range gets the verdicts the whole file's
 #                      failures give it. own_run = true also checks the range by a run of its
 #                      own, which must agree with the whole file
 #
-# [[finding]]: a difference between what a clip is expected to get and what psecheck gives it.
+# [[finding]]: a difference between what a clip is expected to get and what seizurecheck gives it.
 # Every harmless clip is expected to get `expected` under every rule set, and every clip is
 # expected to get a verdict. A run fails on a difference without a finding and on a finding
 # without a difference, so this list stays true.
 #   clip               the clip's name
 #   rule_set           the rule set whose verdict differs; left out when there is no verdict
-#   note               what psecheck reports, what is on screen, and the issue that follows it up
+#   note               what seizurecheck reports, what is on screen, and the issue that follows it up
 
 [media]
 repository = "https://github.com/martinfrancois/pse-reference-media"

@@ -2,7 +2,7 @@
 
 ## Why
 
-ITU-R BT.1702-3, Ofcom and ISO 9241-391 limit regular patterns as well as flashes, and psecheck
+ITU-R BT.1702-3, Ofcom and ISO 9241-391 limit regular patterns as well as flashes, and seizurecheck
 said so in every report: it does not check them yet, so a pass says nothing about them. The
 merged pattern model (`docs/architecture/pattern-model.md`) says how to find a pattern, when it
 counts and which limit it breaks. This change builds it into the analysis core and the report.
@@ -24,7 +24,7 @@ counts and which limit it breaks. This change builds it into the analysis core a
 - The report gets the failure kinds `stationary_pattern` and `changing_pattern`, the quantity
   `stripe_pairs`, the four warning kinds, and a flag per rule set that says whether its text
   has a pattern rule. Its schema goes from 1.2 to 1.3, and the HTML report names each of them.
-- The core's list of what psecheck does not check yet is empty.
+- The core's list of what seizurecheck does not check yet is empty.
 - The command gives no verdict while a result holds a pattern failure or warning, until it maps
   them into the report. A run without pattern findings is unchanged.
 - The pattern rule of NHK/JBA is not part of this change. Its rule set came to `main` while this
@@ -44,15 +44,15 @@ counts and which limit it breaks. This change builds it into the analysis core a
 - `wcag-2-3-1`, `trace-2024-proposal`: the text has no pattern rule.
 - `flash-analysis`: a result holds the pattern result, and a pattern failure fails the verdict.
 - `report`: pattern failures, pattern warnings, the pattern rule flag, schema version 1.3, and an
-  empty list of what psecheck does not check yet.
+  empty list of what seizurecheck does not check yet.
 
 ## Impact
 
-- `crates/psecheck-core`: the module `pattern`, the field `RuleSet::pattern` with `PatternRule`,
+- `crates/seizurecheck-core`: the module `pattern`, the field `RuleSet::pattern` with `PatternRule`,
   the field `RuleSetResult::pattern`, 22 interpretations of the pattern check, and
   `NOT_CHECKED_YET` emptied.
-- `crates/psecheck-report`: new enumeration values, the field `pattern_rule`, schema 1.3.
-- `crates/psecheck-cli`: fills `pattern_rule`, and refuses a run whose result holds pattern
+- `crates/seizurecheck-report`: new enumeration values, the field `pattern_rule`, schema 1.3.
+- `crates/seizurecheck-cli`: fills `pattern_rule`, and refuses a run whose result holds pattern
   findings until the mapping comes.
 - Cost per 1920 x 1080 frame and detector, measured on one thread of a shared machine: 36 ms for
   a uniform grey frame, 83 ms for stripes with a period of 20 pixels and 150 ms for binary noise,

@@ -6,7 +6,7 @@ consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
 
-# psecheck analyses the whole frame and trims no overscan border
+# seizurecheck analyses the whole frame and trims no overscan border
 
 ## Context and Problem Statement
 
@@ -16,7 +16,7 @@ overscan "in the range 3.5% ± 1%" (EBU R95-2000); ITU-R BT.1702-3 Annex 1 Note 
 total. Both measure flash area as a share of the "displayed" screen. Modern screens and players
 usually show the whole frame. Tools: IRIS, Luma and PEAT analyse the whole frame; Harding's "Active
 Area" options are aspect-ratio crops, not overscan. No tool was found that trims an overscan border.
-Does psecheck trim a border before measuring area?
+Does seizurecheck trim a border before measuring area?
 
 ## Decision Drivers
 

@@ -8,7 +8,7 @@ although FFmpeg decodes every frame and the frame after them confirms where both
 
 Issue:
 [The frame after a placed repeated time gets no verdict when it carries that
-place](https://github.com/martinfrancois/psecheck/issues/124).
+place](https://github.com/martinfrancois/seizurecheck/issues/124).
 
 ## What Changes
 
@@ -35,5 +35,5 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/timing.rs`, three new fixtures and their digests, ADR 0168, which
+`crates/seizurecheck-decode/src/timing.rs`, three new fixtures and their digests, ADR 0168, which
 supersedes ADR 0171, `docs/reading-the-output.md` and the fixtures' README.

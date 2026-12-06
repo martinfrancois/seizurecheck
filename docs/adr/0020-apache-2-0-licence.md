@@ -6,7 +6,7 @@ consulted: [implementing coding agent]
 informed: [Future maintainers and coding agents working on this repository]
 ---
 
-# Apache-2.0 for psecheck's code
+# Apache-2.0 for seizurecheck's code
 
 ## Context and Problem Statement
 
@@ -14,7 +14,7 @@ The repository starts private, but the licence decides who can use and contribut
 public, and changing it after outside contributions arrive needs every contributor's consent. The
 people who most need this tool work at broadcasters, studios, streaming services and game companies.
 IRIS is BSD-3-Clause and requires a contributor agreement; Trace's test video generator is
-BSD-3-Clause. Which licence does psecheck use?
+BSD-3-Clause. Which licence does seizurecheck use?
 
 ## Decision Drivers
 
@@ -50,7 +50,7 @@ This was the agent's recommendation.
 * Good, because there is no contributor agreement.
 * Bad, because it is longer than MIT, and modified files must carry a notice that they were changed.
 * Neutral, because FFmpeg is under its own licence. A decode-only build stays LGPL 2.1 or later and
-  does not change psecheck's licence; the obligations it brings are in
+  does not change seizurecheck's licence; the obligations it brings are in
   [ADR 0025](0025-lgpl-obligations-for-the-built-in-ffmpeg.md).
 
 ### Confirmation
@@ -82,7 +82,7 @@ reduction code uses.
 What IRIS and the Trace test videos use; in practice MIT plus a clause against using the project's
 name to endorse products.
 
-* Good, because it matches the projects psecheck builds on.
+* Good, because it matches the projects seizurecheck builds on.
 * Bad, because it shares MIT's gaps.
 
 ### GPL-3.0 or AGPL-3.0

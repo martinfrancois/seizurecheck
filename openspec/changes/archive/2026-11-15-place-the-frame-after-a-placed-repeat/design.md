@@ -2,7 +2,7 @@
 
 ## Context
 
-`Clock::stamp` in `crates/psecheck-decode/src/timing.rs` places a frame whose stored time does not
+`Clock::stamp` in `crates/seizurecheck-decode/src/timing.rs` places a frame whose stored time does not
 rise one frame after the frame before, by ADR 0171, and remembers in `placed_last` that it did.
 The frame after a placed frame must then carry the next frame time itself. See proposal.md for
 why the frame after a placed repeat may be placed too.

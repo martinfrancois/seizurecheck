@@ -1,30 +1,11 @@
 # iso-9241-391 Specification
 
 ## Purpose
-The limits of ISO 9241-391 that psecheck checks a video against. Its verdicts are provisional: the
+The limits of ISO 9241-391 that seizurecheck checks a video against. Its verdicts are provisional: the
 limits come from the 2014 draft and secondary sources, because the published text of 2016 has not
 been read. Today these are the limits for luminance flashes and red flashes on SDR and HDR content.
 
 ## Requirements
-
-### Requirement: Verdicts against ISO 9241-391 are provisional
-
-The rule set SHALL name its standard as "ISO 9241-391", state that its limits come from the 2014
-draft, and mark every verdict as provisional. Its analysis version SHALL go up with every change
-that could alter a verdict against this standard, as ADR 0032 records, and
-`crates/psecheck-core/tests/rule_set.rs` pins the current number.
-
-#### Scenario: The provisional flag
-
-- **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom and ISO 9241-391
-- **THEN** only the result of ISO 9241-391 is provisional
-
-#### Scenario: The earlier analysis versions
-
-- **WHEN** a result names analysis version 1, 2, 3 or 4
-- **THEN** version 1 covers luminance flashes only, version 2 luminance and red flashes on SDR
-  content only, version 3 flashes only, and in version 4 a transition in the direction of the
-  pixel's last one continued that run however long ago the last one was
 
 ### Requirement: A luminance transition is a change of 20 cd/m2 or more below 160 cd/m2
 
@@ -74,7 +55,7 @@ when it has more than three flashes, counted as more than six transitions, withi
 ### Requirement: Flashes at 65 per second or faster merge
 
 ISO 9241-391, clause 5.2.1 iii of the 2014 draft, limits the rule to fewer than 65 flashes in the
-second. psecheck SHALL read this as a merge: a run that starts 1/65 s or less after the newest run
+second. seizurecheck SHALL read this as a merge: a run that starts 1/65 s or less after the newest run
 of the same direction adds no run and moves that run to its own time. A verdict SHALL list this
 interpretation only when a run merged. This is an interpretation, recorded in ADR 0047.
 
@@ -263,7 +244,7 @@ This is the stricter of the two readings, an interpretation recorded in ADR 0042
 
 ### Requirement: Regular patterns over the area limit break the limit
 
-Under ISO 9241-391, 5.3.1, a recommendation that psecheck counts as a failure, a stationary
+Under ISO 9241-391, 5.3.1, a recommendation that seizurecheck counts as a failure, a stationary
 pattern SHALL fail with nine or more light-dark pairs of stripes over more than 40% of the frame,
 and a changing one with six or more over more than 25%. The pixels of changing tiles count toward
 the 40% too, and the time on screen is the 0.5 s the text states. A failure SHALL say that the
@@ -280,3 +261,15 @@ clause is a recommendation. The pattern-analysis capability says which stripes c
 - **WHEN** stripes over 50.4% of a frame at 30 frames per second are shown for 14 frames, then
   black
 - **THEN** the video passes with no warning, because the text states the time on screen itself
+
+### Requirement: Verdicts against ISO 9241-391 are provisional, and its analysis version starts at 1
+
+The rule set SHALL name its standard as "ISO 9241-391", state that its limits come from the 2014
+draft, and mark every verdict as provisional. Its analysis version SHALL go up with every change
+that could alter a verdict against this standard, as ADR 0032 and ADR 0329 record, and
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number. Version 1 is the first release's, as ADR 0329 records.
+
+#### Scenario: The provisional flag
+
+- **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom and ISO 9241-391
+- **THEN** only the result of ISO 9241-391 is provisional

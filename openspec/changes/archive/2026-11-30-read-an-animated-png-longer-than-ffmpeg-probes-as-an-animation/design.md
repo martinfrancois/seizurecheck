@@ -12,7 +12,7 @@ was given, and 0 otherwise. A larger probe size changes nothing, since `png_pipe
 chunks before the first frame.
 
 **Non-Goals:** other choices of FFmpeg's probe; a separate default image that is not part of the
-animation ([issue 333](https://github.com/martinfrancois/psecheck/issues/333)).
+animation ([issue 333](https://github.com/martinfrancois/seizurecheck/issues/333)).
 
 ## Decisions
 

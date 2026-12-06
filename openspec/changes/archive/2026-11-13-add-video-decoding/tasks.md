@@ -4,7 +4,7 @@
 
 - [x] 1.1 Write the tests of the pin file, the stamp and the refusal to remove a foreign
       directory in `xtask/src/ffmpeg.rs`
-- [x] 1.2 Write `cargo xtask fetch-ffmpeg` and `crates/psecheck-decode/ffmpeg-pin.toml` with the
+- [x] 1.2 Write `cargo xtask fetch-ffmpeg` and `crates/seizurecheck-decode/ffmpeg-pin.toml` with the
       digests of release `v9.0.2-1`
 - [x] 1.3 Call the task from `ci/check.sh`, add `xz-utils` and `FFMPEG_DIR` to
       `ci/Containerfile`, and set `FFMPEG_DIR` and `MACOSX_DEPLOYMENT_TARGET` in
@@ -60,7 +60,7 @@
       this step was seen to decode a trial H.264 stream with one frame removed without an
       error, 19 frames of 20
 - [x] 5.4 Fix what the third review round found: the decoder reads the frame numbers of an
-      H.264 stream itself, in `crates/psecheck-decode/src/h264.rs`, because FFmpeg's debug
+      H.264 stream itself, in `crates/seizurecheck-decode/src/h264.rs`, because FFmpeg's debug
       message came for 12 of 24 trial files that lack a frame others depend on. Fixtures and
       tests for a frame missing between frames nothing depends on, for a stream that starts
       without an IDR picture, for a packet without data in raw video and for a stored time

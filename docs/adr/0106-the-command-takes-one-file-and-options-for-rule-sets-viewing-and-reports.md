@@ -14,13 +14,13 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 default: every rule set, exit codes 0, 1 and 2, a summary on standard output, reports on request.
 It left open how a user names rule sets, states a screen, and asks for a report, and how the
 options are parsed. A script will call the command with these options, so they are hard to change
-once released. Which options does `psecheck` take, and how are they read?
+once released. Which options does `seizurecheck` take, and how are they read?
 
 ## Decision Drivers
 
 * A script must be able to name a rule set by a name that does not change between releases.
 * A request the command can't carry out in full must end with exit code 2, never with 0.
-* `--help` and `--version` must not hide a check: `psecheck --help video.mp4` must not look
+* `--help` and `--version` must not hide a check: `seizurecheck --help video.mp4` must not look
   like a check that printed nothing.
 * The list of rule sets in the help must follow the core, so a new rule set needs no change here.
 * Parsing should come from an established library, not hand-written code.
@@ -56,7 +56,7 @@ core", because it is the only option that parses with a maintained library and s
 ### Consequences
 
 * Good, because a script names a rule set by an identifier pinned by a test in
-  `crates/psecheck-core/tests/rule_set.rs`.
+  `crates/seizurecheck-core/tests/rule_set.rs`.
 * Good, because a rule set added to the core appears in `--help` and in `--standard` with no
   change to the command.
 * Bad, because the help text is put together by hand around clap's list of options, so its
@@ -64,10 +64,10 @@ core", because it is the only option that parses with a maintained library and s
 
 ### Confirmation
 
-`crates/psecheck-cli/tests/cli.rs`: `help_with_a_file_checks_nothing`,
+`crates/seizurecheck-cli/tests/cli.rs`: `help_with_a_file_checks_nothing`,
 `version_flag_with_a_file_checks_nothing`, `an_unknown_rule_set_lists_the_known_identifiers`,
 `a_viewing_condition_needs_both_options_with_whole_numbers_above_zero`, and in
-`crates/psecheck-cli/tests/reports.rs` `every_rule_set_is_reported_in_psecheck_s_order_once`.
+`crates/seizurecheck-cli/tests/reports.rs` `every_rule_set_is_reported_in_seizurecheck_s_order_once`.
 
 ## Pros and Cons of the Options
 
@@ -79,7 +79,7 @@ place. The command answers `--help` or `--version` as the only argument itself a
 one next to anything else.
 
 * Good, because clap is maintained, has more than 15,000 stars and gives errors with the usage.
-* Good, because the exit code of every path is decided by psecheck's code.
+* Good, because the exit code of every path is decided by seizurecheck's code.
 * Neutral, because clap's colour feature is off: errors and help are plain text.
 
 ### clap with its built-in `--help` and `--version`
@@ -88,7 +88,7 @@ clap prints help or the version and exits with 0 as soon as it sees the flag, wh
 command line holds.
 
 * Good, because it needs no code.
-* Bad, because `psecheck --help video.mp4` would exit with 0 having checked nothing, which a
+* Bad, because `seizurecheck --help video.mp4` would exit with 0 having checked nothing, which a
   script could read as a pass.
 
 ### Hand-written parsing of the arguments

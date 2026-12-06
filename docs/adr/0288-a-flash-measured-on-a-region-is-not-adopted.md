@@ -10,16 +10,16 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck counts the transitions of each pixel. An edge that moves gives the pixels it crosses the
+seizurecheck counts the transitions of each pixel. An edge that moves gives the pixels it crosses the
 same transitions as a flash, so the credits crawl and the street pan of Tears of Steel fail ITU-R,
 Ofcom and ISO (provisional), and nine of the 24 harmless clips fail at least one rule set
-([issue 37](https://github.com/martinfrancois/psecheck/issues/37)). Three readings were measured
+([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)). Three readings were measured
 and not adopted, a balance test in boxes and two that look for the shift of the picture
 ([ADR 0140](0140-motion-stays-in-the-flash-count.md),
 [ADR 0156](0156-a-shift-test-with-a-return-test-is-not-adopted-either.md),
 [ADR 0178](0178-one-shift-for-the-whole-picture-is-not-adopted-either.md)). The same count has
 the opposite gap: a flashing patch that moves passes, because no pixel sees enough of its flashes
-([issue 300](https://github.com/martinfrancois/psecheck/issues/300)).
+([issue 300](https://github.com/martinfrancois/seizurecheck/issues/300)).
 
 One idea answers both without looking for a shift: measure a flash on the luminance of a region.
 The mean of a region several text lines tall barely changes while text scrolls through it, and it
@@ -28,8 +28,8 @@ four sizes and dropped it for two reasons that a better form might avoid
 ([motion prototype](../research/motion-prototype.md)).
 [The fourth attempt](../research/motion-fourth-attempt.md) measured the idea in four forms
 against the acceptance scenes of
-[issue 67](https://github.com/martinfrancois/psecheck/issues/67) and the moving patch of issue
-300. Does psecheck adopt one?
+[issue 67](https://github.com/martinfrancois/seizurecheck/issues/67) and the moving patch of issue
+300. Does seizurecheck adopt one?
 
 ## Decision Drivers
 
@@ -39,7 +39,7 @@ against the acceptance scenes of
 * A number in a reading needs a source or a measurement that fixes it
   ([ADR 0015](0015-four-step-procedure-for-interpretations.md)).
 * A prediction is written before a measurement, and the smallest test that can refute a reading
-  runs before any build inside psecheck.
+  runs before any build inside seizurecheck.
 
 ## Considered Options
 
@@ -51,11 +51,11 @@ against the acceptance scenes of
 ## Decision Outcome
 
 Chosen option: "Keep the count per pixel", because every other option passes a scene that the
-acceptance tests fail or fails a scene that psecheck passes under the broadcast rule sets on the
+acceptance tests fail or fails a scene that seizurecheck passes under the broadcast rule sets on the
 authority of Trace's lists, at every region size that does what the option is for.
 
 All areas are the largest ITU-R flash area as a share of the frame, measured on a copy of the
-count outside psecheck that agrees with psecheck at `7e181e9b` to 0.02 points on both clips.
+count outside seizurecheck that agrees with seizurecheck at `7e181e9b` to 0.02 points on both clips.
 Region sizes are pixels of a 1920 by 1080 frame.
 
 | Reading | Size | Credits crawl | Street pan | Lights of 4 pixels in two groups, lit in turn | Rectangle of 24.81% of the frame |
@@ -73,7 +73,7 @@ Region sizes are pixels of a 1920 by 1080 frame.
   24.81% fails from a size of 4.
 * The region added to the count fails the moving patch of issue 300 from a region of 150 of the
   frame's 1,000 columns (27.3%). Four areas of 250 columns side by side that are lit in turn fail
-  from 125 (30.0%). No pixel of them has two flashes in a second, and psecheck passes them under
+  from 125 (30.0%). No pixel of them has two flashes in a second, and seizurecheck passes them under
   ITU-R, Ofcom and ISO (provisional)
   ([ADR 0045](0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md)). A flashing patch
   that moves is, frame for frame, a row of overlapping areas lit in turn.
@@ -91,7 +91,7 @@ with the words of
 
 ### Consequences
 
-* Good, because psecheck passes nothing it fails today, and no number without a source enters the
+* Good, because seizurecheck passes nothing it fails today, and no number without a source enters the
   analysis.
 * Good, because a later attempt knows that summing light over a region meets the same pair as
   following the motion: lights in groups lit in turn and a periodic picture that moves give the
@@ -102,10 +102,10 @@ with the words of
 
 ### Confirmation
 
-* `cargo test -p psecheck-core --test flash motion_acceptance` holds the scenes a reading has to
+* `cargo test -p seizurecheck-core --test flash motion_acceptance` holds the scenes a reading has to
   keep failing, among them lights of 4 and 8 pixels.
-* `cargo test -p psecheck-core --test flash moving_flashes` holds the moving patch that passes.
-* `cargo test -p psecheck-core --test flash transitions_of_different_pixels_do_not_add_up_to_a_count`
+* `cargo test -p seizurecheck-core --test flash moving_flashes` holds the moving patch that passes.
+* `cargo test -p seizurecheck-core --test flash transitions_of_different_pixels_do_not_add_up_to_a_count`
   holds areas that flash one after the other as a pass.
 * [The research page](../research/motion-fourth-attempt.md) defines each form so that it can be
   measured again.
@@ -114,7 +114,7 @@ with the words of
 
 ### Keep the count per pixel
 
-psecheck counts the transitions of each pixel, as today, and a failure whose transitions balance
+seizurecheck counts the transitions of each pixel, as today, and a failure whose transitions balance
 says so in the report.
 
 * Good, because every pinned result stays.

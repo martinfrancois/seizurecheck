@@ -13,8 +13,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 At 4bae7bf2f9c4130b8928bbbeb779b8bf84fb9cbf, `MotionWindow::advance_support` serially
 scans both frame maps before reading retained turns. It collects failed correspondence and
 present directions per tile, then invalidates affected own-tile and neighbourhood histories.
-This work was added by [PR 274](https://github.com/martinfrancois/psecheck/pull/274), after the
-profiles in [issue 155](https://github.com/martinfrancois/psecheck/issues/155). Those historical
+This work was added by [PR 274](https://github.com/martinfrancois/seizurecheck/pull/274), after the
+profiles in [issue 155](https://github.com/martinfrancois/seizurecheck/issues/155). Those historical
 percentages do not measure this scan. Can bands reduce whole-analysis time without changing
 support eligibility or history ordering?
 
@@ -64,8 +64,8 @@ baseline parity for an execution-only change; they did not fail on the serial im
 
 After parallelization, a further test verifies correspondence across the band boundary in both
 maps. All 46 motion tests pass, including retention and thread-count controls. The public
-`observed_turns_expire_after_diagonal_oscillation_stops` regression passes. Run `cargo test -p psecheck-core --lib pattern::motion`,
-`cargo test -p psecheck-core --test pattern observed_turns_expire_after_diagonal_oscillation_stops`,
+`observed_turns_expire_after_diagonal_oscillation_stops` regression passes. Run `cargo test -p seizurecheck-core --lib pattern::motion`,
+`cargo test -p seizurecheck-core --test pattern observed_turns_expire_after_diagonal_oscillation_stops`,
 and `cargo xtask check-adr`. Keep existing result digests and reference expectations unchanged.
 
 ## Pros and Cons of the Options

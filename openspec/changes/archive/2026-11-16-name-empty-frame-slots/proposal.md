@@ -2,12 +2,12 @@
 
 ## Why
 
-A stream that lost a frame no other frame depends on decodes without an error, and psecheck
+A stream that lost a frame no other frame depends on decodes without an error, and seizurecheck
 analyses the frames it has. A lost frame takes its flash with it, so a pass on such a file can be
 wrong, and the report did not say that the file lacks a frame.
 
 Issue: [A missing frame the decoder reports no error
-for](https://github.com/martinfrancois/psecheck/issues/12).
+for](https://github.com/martinfrancois/seizurecheck/issues/12).
 
 ## What Changes
 
@@ -31,8 +31,8 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/frame_slots.rs`, `info.rs`, `video_file.rs`, `timing.rs`,
+- `crates/seizurecheck-decode/src/frame_slots.rs`, `info.rs`, `video_file.rs`, `timing.rs`,
   `ffi/mod.rs`
-- `crates/psecheck-report/src/model.rs`, `html/`, the schema and the example reports
-- `crates/psecheck-cli/src/mapping.rs`, `run.rs`
+- `crates/seizurecheck-report/src/model.rs`, `html/`, the schema and the example reports
+- `crates/seizurecheck-cli/src/mapping.rs`, `run.rs`
 - ADR 0206, `CONTEXT.md`, `docs/reading-the-output.md`, `docs/what-a-pass-does-not-cover.md`

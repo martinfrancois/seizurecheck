@@ -9,7 +9,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # The report says where the core's result is incomplete
 
 Narrowed by [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md): a failure now
-says which interpretations it rests on and whether the lenient readings psecheck evaluates remove
+says which interpretations it rests on and whether the lenient readings seizurecheck evaluates remove
 it, so `rests_on_interpretation` is no longer always false.
 
 Narrowed by
@@ -83,8 +83,8 @@ because it ships a correct verdict now and every gap is visible in the report.
 
 `every_field_of_the_core_s_result_is_mapped_or_left_out` and
 `every_variant_of_the_core_s_enums_the_mapping_matches_is_mapped` in
-`crates/psecheck-cli/src/mapping.rs`, and `a_failure_carries_its_measurements_area_and_the_lower_bound` in
-`crates/psecheck-cli/tests/reports.rs`. When the core gives the count over time or the
+`crates/seizurecheck-cli/src/mapping.rs`, and `a_failure_carries_its_measurements_area_and_the_lower_bound` in
+`crates/seizurecheck-cli/tests/reports.rs`. When the core gives the count over time or the
 interpretations per failure, that test fails on the new field, and this record is superseded.
 
 ## Pros and Cons of the Options

@@ -10,10 +10,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck is Apache-2.0 ([ADR 0020](0020-apache-2-0-licence.md)) and builds FFmpeg into its binary
+seizurecheck is Apache-2.0 ([ADR 0020](0020-apache-2-0-licence.md)) and builds FFmpeg into its binary
 ([ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md)). FFmpeg is LGPL 2.1 or later, or GPL when built
 with certain components. The language research found that a decode-only build stays under the LGPL
-and covers every format psecheck needs (18:43:17 UTC). FFmpeg's own licence checklist recommends
+and covers every format seizurecheck needs (18:43:17 UTC). FFmpeg's own licence checklist recommends
 linking it as separate library files. The LGPL also allows building it in, provided users can
 rebuild the program with a changed FFmpeg.
 
@@ -23,11 +23,11 @@ the download, at the cost of a folder where there'd be a single file." The owner
 UTC answered Q13. He did not separately choose between building FFmpeg in and shipping separate
 library files.
 
-How does psecheck meet FFmpeg's licence?
+How does seizurecheck meet FFmpeg's licence?
 
 ## Decision Drivers
 
-* psecheck's own code stays Apache-2.0.
+* seizurecheck's own code stays Apache-2.0.
 * One download that works.
 * Users must be able to rebuild with a changed FFmpeg.
 
@@ -57,7 +57,7 @@ owner should confirm it, or choose the checklist route, before the first public 
 ### Consequences
 
 * Good, because users download one file.
-* Good, because Apache-2.0 for psecheck's code holds.
+* Good, because Apache-2.0 for seizurecheck's code holds.
 * Bad, because the reading departs from FFmpeg's own recommendation. If a lawyer or the FFmpeg
   project objects, releases switch to separate library files.
 * Bad, because rebuilding with a changed FFmpeg is only possible once the source is public; while
@@ -73,7 +73,7 @@ then the FFmpeg helper repository publishes its configure flags next to each bui
 
 ### Built in, with public source and build scripts
 
-FFmpeg linked into the single binary; psecheck's public source and build scripts let anyone rebuild
+FFmpeg linked into the single binary; seizurecheck's public source and build scripts let anyone rebuild
 it with a changed FFmpeg.
 
 * Good, because of one file and a clean licence position under the agent's reading.
@@ -81,7 +81,7 @@ it with a changed FFmpeg.
 
 ### Separate FFmpeg library files in the download, as FFmpeg's checklist recommends
 
-The download holds the `psecheck` binary next to FFmpeg's library files, which it loads at start.
+The download holds the `seizurecheck` binary next to FFmpeg's library files, which it loads at start.
 
 * Good, because it follows the checklist to the letter.
 * Bad, because the download becomes a folder instead of one file.

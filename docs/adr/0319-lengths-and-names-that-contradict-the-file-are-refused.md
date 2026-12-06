@@ -10,10 +10,10 @@ informed: [martinfrancois]
 
 ## Context and Problem Statement
 
-FFmpeg 9.0.2 reads past some damage in AVI and MXF files without an error, and psecheck gave a
+FFmpeg 9.0.2 reads past some damage in AVI and MXF files without an error, and seizurecheck gave a
 verdict on the pictures it read
-([issue 371](https://github.com/martinfrancois/psecheck/issues/371),
-[issue 328](https://github.com/martinfrancois/psecheck/issues/328)):
+([issue 371](https://github.com/martinfrancois/seizurecheck/issues/371),
+[issue 328](https://github.com/martinfrancois/seizurecheck/issues/328)):
 
 * An AVI chunk whose name is no stream of the file. FFmpeg, reading the chunks in the order they
   are stored, looks for the next chunk byte by byte inside it (`avi_sync` in
@@ -30,7 +30,7 @@ verdict on the pictures it read
 
 The owner's policy of 2026-12-01
 ([ADR 0317](0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)) asks
-psecheck to refuse, with the reason in plain words, a file that players would refuse or play with
+seizurecheck to refuse, with the reason in plain words, a file that players would refuse or play with
 problems, and a file with structure that no tool writes where a check without large effort finds
 it. Which checks catch these files without refusing
 files real tools write?
@@ -81,11 +81,11 @@ The checks:
    The feature is the warning logged just before on the same thread: `missing_feature_sample`
    makes the two calls one after the other.
 4. The AVI and MXF findings are given when the reading ends, after the checks of the length a
-   container states. At a packet the container marks as corrupt, psecheck reads the AVI chunk
+   container states. At a packet the container marks as corrupt, seizurecheck reads the AVI chunk
    whose data starts at the packet's position, 8 bytes after the chunk, or the MXF item whose
    key starts there. Where the file ends inside it, that replaces the mark; any other finding,
-   or a failure to read the file, leaves the mark. A path that is no regular file when psecheck
-   opens it, such as a pipe, gets neither walk, as psecheck would wait for a writer to open it
+   or a failure to read the file, leaves the mark. A path that is no regular file when seizurecheck
+   opens it, such as a pipe, gets neither walk, as seizurecheck would wait for a writer to open it
    again; the one lookup of the file's length at the opening also gives its kind.
 
 ### Consequences
@@ -95,7 +95,7 @@ The checks:
   150`.
 * Good, because a cut AVI or MXF file whose last packet FFmpeg marks as corrupt now says that the
   file ends inside it, which covers the AVI and MXF part of
-  [issue 368](https://github.com/martinfrancois/psecheck/issues/368).
+  [issue 368](https://github.com/martinfrancois/seizurecheck/issues/368).
 * Bad, because a file whose lengths and names still agree while it hides a picture gets a
   verdict: a picture's chunk renamed `JUNK` with its length kept, which real tools also write
   with data, and an MXF item hidden between items that agree. That stays a documented limit.
@@ -113,7 +113,7 @@ The checks:
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/contradictions.rs` decodes the 20 fixtures `generate.sh`
+`crates/seizurecheck-decode/tests/decode/contradictions.rs` decodes the 20 fixtures `generate.sh`
 writes for these checks and pins each whole error, with its frame and packet byte, and two files
 written to a pipe that keep every frame. Unit tests in `avi_indexes.rs` and `mxf.rs` cover the
 edge inputs: a cut at every byte of a chunk header and of a chunk, and at the end of a chunk
@@ -127,7 +127,7 @@ or one longer than the `JUNK` chunk, and `JUNK` chunks of 99,999,992 and 99,999,
 chunk after them; a list FFmpeg does not read into; a change of palette; a cut at every byte of
 an MXF key and length; BER lengths in every form, `0x80` and 9 bytes; an MXF file that grew or
 shrank after its length was taken; and the chunk or item of a corrupt packet. Run
-`cargo test --locked -p psecheck-decode`.
+`cargo test --locked -p seizurecheck-decode`.
 
 ## Pros and Cons of the Options
 
@@ -137,7 +137,7 @@ Each check reads only what FFmpeg reads or logs, and reports only a contradictio
 stated length or name and the file.
 
 * Good, because they refuse none of the 419 valid files, measured on the final code.
-* Good, because each reads chunks, items or log lines psecheck already reads, and needs no new
+* Good, because each reads chunks, items or log lines seizurecheck already reads, and needs no new
   parser.
 * Bad, because it finds only what contradicts the file, not damage that keeps the lengths and
   names consistent.

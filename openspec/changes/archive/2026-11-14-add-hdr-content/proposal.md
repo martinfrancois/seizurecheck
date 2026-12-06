@@ -2,7 +2,7 @@
 
 ## Why
 
-`psecheck-core` refuses PQ and HLG content, so an HDR video gets no verdict at all. ITU-R
+`seizurecheck-core` refuses PQ and HLG content, so an HDR video gets no verdict at all. ITU-R
 BT.1702-3 has a rule written for HDR programmes, WCAG's Understanding page and the Trace Center
 2024 proposal name HDR limits, and Ofcom and ISO 9241-391 have limits in cd/m2 that apply to the
 light of any screen. This change measures HDR content and gives it a verdict under the five rule
@@ -21,7 +21,7 @@ sets.
   with a reference of 200 cd/m2, and Ofcom and ISO their SDR limits on the displayed luminance.
 - A result names the photometric model its verdict used, and a verdict on HDR content lists the
   interpretations of its display and of its rule set's HDR rule.
-- `psecheck-testgen` can define PQ and HLG videos.
+- `seizurecheck-testgen` can define PQ and HLG videos.
 - **BREAKING** for callers of the library: `PhotometricModel::for_content` returns the model
   instead of a `Result`, `PhotometryError::UnsupportedTransfer` and `AnalysisError::Photometry`
   are gone, and `PhotometricModel` and `PhotometryError` are `#[non_exhaustive]`. No release
@@ -47,7 +47,7 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core`: new variants of `PhotometricModel` and `Primaries`, the constants
+- `crates/seizurecheck-core`: new variants of `PhotometricModel` and `Primaries`, the constants
   `PQ_PEAK_CD_M2` and `HLG_PEAK_CD_M2`, `Photometer::system_gamma_table`, the field
   `FlashRule::hdr_critical_difference` with `critical_difference_for`, the field
   `RuleSetResult::photometric_model`, three new `ReliedOn` conditions and four interpretations.

@@ -1,6 +1,6 @@
-# Working on psecheck
+# Working on seizurecheck
 
-psecheck is a Rust command-line tool and library that gives a pass or fail for a video file
+seizurecheck is a Rust command-line tool and library that gives a pass or fail for a video file
 against each published photosensitive epilepsy standard. `README.md` says what exists today,
 `CONTEXT.md` fixes the words, `docs/adr/` holds the decisions and their reasons, and `openspec/`
 holds the specifications.
@@ -24,7 +24,7 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - Nothing that may not be shared goes into the repository, in any form. No standards document or
   extract of one goes in either, whatever its licence. Restate a standard's rule in your own words
   and cite the clause.
-- Until the first release, keep no compatibility with an earlier state of psecheck: rename, remove
+- Until the first release, keep no compatibility with an earlier state of seizurecheck: rename, remove
   or change the format, and write no alias, deprecation or migration.
   [Default workflow](docs/agents/default-workflow.md#before-the-first-release) has the rule.
 - When the user corrects a repeatable mistake or states a preference for this repository, write it
@@ -41,7 +41,7 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   expected result.
 - [Rust style and determinism](docs/agents/rust-style.md): read before writing Rust, above all
   arithmetic that can change a verdict.
-- [Performance](docs/performance.md): read before a change meant to make psecheck faster, and
+- [Performance](docs/performance.md): read before a change meant to make seizurecheck faster, and
   before measuring one with `cargo xtask benchmark`.
 - [Dependencies](docs/agents/dependencies.md): read before adding or updating a crate, a tool, a
   GitHub action or the container image, and before writing a tool, a script or a workflow step of

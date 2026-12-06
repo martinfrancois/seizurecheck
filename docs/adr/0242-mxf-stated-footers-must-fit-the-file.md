@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 An MXF header names the offset of its footer partition. FFmpeg recovers from a missing footer
 in some files and decodes only the surviving frames. The 48-frame reproduction in
-[issue 238](https://github.com/martinfrancois/psecheck/issues/238), written with FFmpeg 8.1.3
+[issue 238](https://github.com/martinfrancois/seizurecheck/issues/238), written with FFmpeg 8.1.3
 and cut at byte 33598, still decodes without an error with the pinned FFmpeg 9.0.2 build.
 Cutting the existing three-frame fixture instead gives an FFmpeg seek error before any frame.
 The size of the file therefore changes whether FFmpeg's recovery exposes the cut. How should
@@ -59,8 +59,8 @@ zero. Such files receive an unstated-length note even if later metadata states t
 
 ### Confirmation
 
-Run `ci/run cargo test --locked -p psecheck-decode mxf` and
-`ci/run cargo test --locked -p psecheck-decode --test decode stated_length`.
+Run `ci/run cargo test --locked -p seizurecheck-decode mxf` and
+`ci/run cargo test --locked -p seizurecheck-decode --test decode stated_length`.
 The generated 48-frame MPEG-2 fixture states a footer at byte 54784. A cut at byte 14602
 ends inside fill after its ninth essence item. Unit tests cover run-in offsets through
 65,536 bytes, a footer one byte short, incorrect partition kinds and offsets, malformed

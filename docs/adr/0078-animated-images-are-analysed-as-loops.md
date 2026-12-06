@@ -73,7 +73,7 @@ longest window has been filled, and five seconds fill the longest window the ana
 
 `an_animated_gif_repeats_for_five_seconds_after_its_first_pass`, `the_loop_tail_can_be_set`,
 `every_kind_of_animated_image_loops` and `a_video_file_and_a_single_picture_do_not_loop` in
-`crates/psecheck-decode/tests/decode/images.rs`.
+`crates/seizurecheck-decode/tests/decode/images.rs`.
 
 ## Pros and Cons of the Options
 

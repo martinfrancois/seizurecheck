@@ -1,11 +1,11 @@
 # Motion prototype
 
-Measured on 2026-11-14 for [issue 37](https://github.com/martinfrancois/psecheck/issues/37):
+Measured on 2026-11-14 for [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37):
 ordinary footage with motion in it failed as if it flashed. This page holds what was tried, what
 each candidate measured, and which values lost. No candidate was adopted:
 [ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md) keeps motion in the count, because
 the candidate that went furthest passes two kinds of generated content that flash. "Today" and
-"before" on this page are psecheck as it is, and "candidate" is that reading with the values it
+"before" on this page are seizurecheck as it is, and "candidate" is that reading with the values it
 ended on.
 
 How it was run. Two tools did the measuring, and neither is on `main`.
@@ -16,17 +16,17 @@ How it was run. Two tools did the measuring, and neither is on `main`.
   [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) says. It ran
   the first round of candidates on the clips below 1080p, on excerpts of the longer files, on
   generated scenes of 960 by 540 pixels, and on Trace's test media.
-- A build of `psecheck` on top of `56331e0` (branch `scratch/motion-proto`, commit `9c18ec9`,
+- A build of `seizurecheck` on top of `56331e0` (branch `scratch/motion-proto`, commit `9c18ec9`,
   not merged) with the motion test and the join added behind environment
   variables, used for every number that decides a value. Its results are what the engine gives.
   Where the two tools ran the same whole clip with the same candidate they agree to the pixel.
 
 Neither tool is on `main`, so no figure on this page can be measured again from it. The Python
 prototype was never committed. The build is commit `9c18ec9` on the branch `scratch/motion-proto`,
-and the candidate as `psecheck-core` code is commit `39f8152` on the branch `feat/motion`; neither
+and the candidate as `seizurecheck-core` code is commit `39f8152` on the branch `feat/motion`; neither
 branch is merged, and once one is deleted its figures can't be measured again. The two acceptance
-cases of ADR 0140 are tests in `crates/psecheck-core/tests/flash/motion_acceptance.rs`, which hold
-that they fail today. The verdicts psecheck gives the same footage today are pinned in
+cases of ADR 0140 are tests in `crates/seizurecheck-core/tests/flash/motion_acceptance.rs`, which hold
+that they fail today. The verdicts seizurecheck gives the same footage today are pinned in
 [real-footage-results.toml](../reference-set/real-footage-results.toml), and
 `cargo xtask real-footage` checks them.
 
@@ -92,7 +92,7 @@ What else the numbers do not show:
   in night vision go from 8.8% to 19.4% under Ofcom and still pass.
 - One new false alarm under WCAG. A whip of the camera at 572.8 s of the film fails WCAG
   where it passed. 19 other spans of the film that were motion stop failing.
-- One test that psecheck already had would change its verdict, the one with new noise in every
+- One test that seizurecheck already had would change its verdict, the one with new noise in every
   frame.
 
 Under the Trace proposal the same four harmless clips fail as today, with smaller areas. The
@@ -528,8 +528,8 @@ One pair of frames cannot tell either from motion. A texture that moves by one e
 and a texture whose elements swap in place give the same two pictures. A test that could tell
 them apart has to ask whether a shift explains the change, which is a motion estimate inside
 the boxes that balance. It was not tried.
-[Issue 67](https://github.com/martinfrancois/psecheck/issues/67) holds both cases as
-acceptance cases, and two tests of `psecheck-core` assert that they fail.
+[Issue 67](https://github.com/martinfrancois/seizurecheck/issues/67) holds both cases as
+acceptance cases, and two tests of `seizurecheck-core` assert that they fail.
 
 ### Margins on both sides
 
@@ -690,13 +690,13 @@ the area allowed. No viewer would call any of them but the butterfly a flash, so
 alarms that the motion test does not reach.
 
 `dog-cart-1947-4x3.mpg` gets no verdict from the command
-([issue 38](https://github.com/martinfrancois/psecheck/issues/38)). In the prototype, with the
+([issue 38](https://github.com/martinfrancois/seizurecheck/issues/38)). In the prototype, with the
 motion test alone, it has 3.4% under Ofcom and 35.7% of WCAG's window.
 
 ### NHK/JBA on the harmless clips
 
 The command does not offer NHK/JBA yet
-([issue 41](https://github.com/martinfrancois/psecheck/issues/41)), so the build had a switch
+([issue 41](https://github.com/martinfrancois/seizurecheck/issues/41)), so the build had a switch
 for it. Today 2 of the 23 clips with a verdict fail it, the same two as under
 ITU-R: the credits crawl with 34.8% of the frame and the street pan clip with 26.6%. With the
 candidate all 23 pass. The largest area is the street pan clip with 10.5%, and the car park
@@ -868,10 +868,10 @@ motion test leaves in.
 
 ## Noise
 
-psecheck's own test `new_noise_in_every_frame_passes_under_wcag` shows 40 frames of white noise
+seizurecheck's own test `new_noise_in_every_frame_passes_under_wcag` shows 40 frames of white noise
 of single pixels at 1920 x 1080 and expects a failure under ITU-R and a pass under WCAG. With
 the motion test ITU-R would pass too: half of the pixels change at each frame, as many up as
-down, in every box. Of the tests psecheck had before this work it is the one whose verdict the candidate changes.
+down, in every box. Of the tests seizurecheck had before this work it is the one whose verdict the candidate changes.
 
 Step 1 has evidence that such noise is no flash under ITU-R. Annex 3 of BT.1702-3 lists a
 spatial filter whose purpose is to "reduce spurious detection due to noise and fine patterns".
@@ -905,9 +905,9 @@ candidate was not adopted.
 `noise_that_inverts_at_every_frame_passes_under_wcag` keeps its verdicts: every pixel changes,
 so every box is dense.
 
-## Trace's test media and psecheck's own tests
+## Trace's test media and seizurecheck's own tests
 
-A build of the candidate in `psecheck-core` ran the whole test suite of the crate.
+A build of the candidate in `seizurecheck-core` ran the whole test suite of the crate.
 
 - Trace's sets keep their agreement: 137 of 138 for the broadcast rule sets, 48 of 52 for WCAG
   and 172 of 176 for the Trace proposal. The twelve rebuilt videos keep their verdicts.
@@ -917,7 +917,7 @@ A build of the candidate in `psecheck-core` ran the whole test suite of the crat
   of interpretations: the motion test dropped a transition or a pixel joined on some videos, and
   no number moved. The digest of WCAG is the same even with them, so on the videos of WCAG's
   sets neither step did anything.
-- Of the tests psecheck had before this work, one changes its verdict under the candidate: the
+- Of the tests seizurecheck had before this work, one changes its verdict under the candidate: the
   noise test above. The two acceptance tests added with this page fail under it too. The pinned digest of
   the generated content changes too, because that content holds a quarter of noise and a
   quarter of moving squares. Every other test passes as it was.
@@ -939,8 +939,8 @@ The time per frame and the peak memory were not measured.
 
 ## What a second design starts from
 
-[Issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open, and
-[issue 67](https://github.com/martinfrancois/psecheck/issues/67) holds the two cases a reading
+[Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) stays open, and
+[issue 67](https://github.com/martinfrancois/seizurecheck/issues/67) holds the two cases a reading
 has to keep failing.
 
 The first point below was built and measured afterwards:
@@ -968,6 +968,6 @@ The first point below was built and measured afterwards:
   condition was measured.
 - Red transitions get the motion test and no join. No footage here has a red flash on moving
   content.
-- [Issue 52](https://github.com/martinfrancois/psecheck/issues/52), motion in the pattern
+- [Issue 52](https://github.com/martinfrancois/seizurecheck/issues/52), motion in the pattern
   check, is not covered. The pattern check classes motion by the flips of stripes, and nothing
   here carries over without a second design.

@@ -10,15 +10,15 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck reads files from people it does not know. FFmpeg finds the reader for a file by looking
+seizurecheck reads files from people it does not know. FFmpeg finds the reader for a file by looking
 at its content, and the pinned build has every demuxer switched on. Some of them read a text file
 that names other files and open those: playlists, the concatenation script, numbered picture
-sequences, subtitle and metadata scripts. A file handed to psecheck could make it open another
+sequences, subtitle and metadata scripts. A file handed to seizurecheck could make it open another
 file on the machine and report on it. Which files does the decoder let FFmpeg open?
 
 ## Decision Drivers
 
-* A file must never make psecheck open a file nobody named.
+* A file must never make seizurecheck open a file nobody named.
 * The error for a file that is not accepted must say so plainly.
 * The containers video and animated images really come in must work.
 
@@ -37,12 +37,12 @@ does not.
 * The decoder passes FFmpeg a list of demuxers: MP4 and QuickTime, Matroska and WebM, AVI, MPEG
   transport and program streams, bare MPEG video, H.264, HEVC and AV1 streams, IVF, NUT, FLV, ASF,
   MXF, Ogg, GIF, APNG, animated WebP, and single WebP, PNG and JPEG pictures.
-* A single picture is on the list although psecheck analyses no still images
+* A single picture is on the list although seizurecheck analyses no still images
   ([ADR 0026](0026-version-1-scope-files-in-verdicts-out.md)). The decoder hands it out as one
   frame, so its caller can tell a still image from a file in an unknown container and say
   which of the two it met.
 * A name comes onto the list together with a fixture that the decoder reads through it and a
-  row for that fixture in the test named under Confirmation. `psecheck_decode::containers()`
+  row for that fixture in the test named under Confirmation. `seizurecheck_decode::containers()`
   gives the list to a caller, for a message or for the documentation.
 * The only protocol is `file`, and the path is passed with that prefix, so a path can never be
   read as an address or as another protocol. The pinned build has no network protocol in any
@@ -52,7 +52,7 @@ does not.
 ### Consequences
 
 * Good, because a playlist or a concatenation script is refused as a file that is no video.
-* Good, because the demuxers psecheck runs on untrusted input are a known set, and the fixtures
+* Good, because the demuxers seizurecheck runs on untrusted input are a known set, and the fixtures
   hold a file for each.
 * Bad, because a real video in a container outside the list is refused: RealMedia, raw DV, GXF,
   AV1 in its Annex B form, for which the FFmpeg that makes the fixtures has no writer, and
@@ -63,9 +63,9 @@ does not.
 ### Confirmation
 
 `a_list_of_other_files_is_not_opened` and `a_file_that_is_no_video_does_not_open` in
-`crates/psecheck-decode/tests/decode/refusals.rs`, and `every_container_on_the_list_is_read` in
+`crates/seizurecheck-decode/tests/decode/refusals.rs`, and `every_container_on_the_list_is_read` in
 `tests/decode/facts.rs`, which decodes one file per reader and fails when a name of the list
-has no row. The list is the constant `CONTAINERS` in `crates/psecheck-decode/src/ffi/mod.rs`.
+has no row. The list is the constant `CONTAINERS` in `crates/seizurecheck-decode/src/ffi/mod.rs`.
 
 ## Pros and Cons of the Options
 

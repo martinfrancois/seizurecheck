@@ -17,7 +17,7 @@ The frame-number reader resolves a picture parameter set's sequence number at ea
 FFmpeg 9.0.2 instead retains the sequence parameter set that existed when the picture parameter
 set was read. Replacing that sequence number without replacing the picture set makes the two
 readers use different frame-number widths. This is the binding case in
-[issue 27](https://github.com/martinfrancois/psecheck/issues/27).
+[issue 27](https://github.com/martinfrancois/seizurecheck/issues/27).
 How should the reader retain the same description without implementing the other open cases?
 
 ## Decision Drivers
@@ -58,7 +58,7 @@ new or changed set remains; avoiding that reset is also separate work.
 
 ### Confirmation
 
-The packet-level tests in `crates/psecheck-decode/src/h264.rs` cover retained four-bit numbers
+The packet-level tests in `crates/seizurecheck-decode/src/h264.rs` cover retained four-bit numbers
 and a true gap, a replacement PPS using eight-bit numbers, three PPS IDs, an initially unknown
 sequence, and an unreadable replacement SPS. Existing valid-file decoder tests and fixture
 digests remain the public file controls. These packet-header tests establish reader behavior;

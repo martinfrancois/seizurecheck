@@ -23,7 +23,7 @@ rise at 9 s, because that rise continued a run that began eight seconds earlier.
 counted on a pixel that had never changed.
 
 So a count at a frame depended on every frame before it.
-[Issue 66](https://github.com/martinfrancois/psecheck/issues/66) shows what follows. A check of a
+[Issue 66](https://github.com/martinfrancois/seizurecheck/issues/66) shows what follows. A check of a
 time range starts without a direction
 ([ADR 0153](0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md)), so it counted a run
 where the check of the whole file continued one. On the real footage of
@@ -124,7 +124,7 @@ extended flashing adds the five seconds of the warning's span
 looks back over. That gives 2.066 s for WCAG 2.3.1, 2.101 s for the Trace proposal, 5.066 s for
 NHK/JBA, 7.066 s for ITU-R BT.1702-3 and Ofcom, and 7.066 s plus 1/65 s, about 7.081 s, for
 ISO 9241-391 and for all six together. `Margins::for_rule_sets` in
-`crates/psecheck-core/src/time_range.rs` computes it. Of ADR 0149 this changes only the margin
+`crates/seizurecheck-core/src/time_range.rs` computes it. Of ADR 0149 this changes only the margin
 for the warning's span, which gets the second counting window like every counted frame; how the
 warning is timed stays as that record decided.
 
@@ -183,16 +183,16 @@ ISO 9241-391 to 5, WCAG 2.3.1, the Trace proposal and NHK/JBA to 3.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/transitions.rs`:
+`crates/seizurecheck-core/tests/flash/transitions.rs`:
 `a_rise_exactly_one_second_after_the_last_rise_starts_a_run`,
 `a_rise_one_frame_less_than_a_second_after_the_last_rise_continues_its_run` and
 `rises_less_than_a_second_apart_stay_one_run_however_long_they_go_on`.
 `a_scene_change_a_second_after_the_last_one_in_its_direction_counts` in
-`crates/psecheck-core/tests/flash/nhk_jba/scene_changes.rs` holds the same edge for scene changes.
+`crates/seizurecheck-core/tests/flash/nhk_jba/scene_changes.rs` holds the same edge for scene changes.
 
-`crates/psecheck-core/tests/flash/time_range.rs`:
+`crates/seizurecheck-core/tests/flash/time_range.rs`:
 `a_rise_long_after_the_last_rise_starts_a_run_in_the_whole_video_as_in_a_range` is the case of
-[issue 66](https://github.com/martinfrancois/psecheck/issues/66), and `a_range_gets_what_the_whole_video_gets_after_a_change_long_before_it` compares
+[issue 66](https://github.com/martinfrancois/seizurecheck/issues/66), and `a_range_gets_what_the_whole_video_gets_after_a_change_long_before_it` compares
 ranges of that video with the whole video.
 `a_rise_long_after_the_last_rise_starts_a_run_on_any_number_of_threads` holds the case on a frame
 of three bands of rows

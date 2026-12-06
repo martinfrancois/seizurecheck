@@ -13,7 +13,7 @@ June 2002, and re-issued as Ofcom notes on 25 July 2005.
   copy](https://web.archive.org/web/20210402125242id_/https://www.ofcom.org.uk/__data/assets/pdf_file/0021/16248/gn_flash.pdf).
 - Read in full on 2026-11-13. Quotes are short extracts from the free Ofcom text; the PDF is not in
   this repository.
-- Harding FPA treats Ofcom and ITU-R as one mode in its HD manual 3.6.0. psecheck gives each its own
+- Harding FPA treats Ofcom and ITU-R as one mode in its HD manual 3.6.0. seizurecheck gives each its own
   verdict ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)); the texts differ in the pacing exception (frames
   against milliseconds), HDR (none in Ofcom) and the status of the pattern numbers.
 
@@ -67,7 +67,7 @@ used in place of the guidelines if editorially justified", and point to Annex 1.
 
 ## What the text leaves undefined
 
-| Gap | Where psecheck settles it |
+| Gap | Where seizurecheck settles it |
 | --- | --- |
 | Saturated red | [ADR 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md) |
 | "9 frames" at frame rates other than the 25 fps the note was written for (it says European pictures refresh 50 times a second with 25 Hz interlace flicker; 9 frames at 25 fps is 360 ms, the ITU figure) | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): 9 frames are read as 360 ms, and the allowance follows from counting on exact timestamps; not discussed in the interview. ITU-R BT.1702-0 has the same sentence with nine frames for 50 Hz and ten frames for 60 Hz ([ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md)) |

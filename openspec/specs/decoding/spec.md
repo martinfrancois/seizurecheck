@@ -1,7 +1,7 @@
 # decoding Specification
 
 ## Purpose
-What psecheck reads from a video file or an animated image: which frames, timestamps and colour
+What seizurecheck reads from a video file or an animated image: which frames, timestamps and colour
 description it hands to the analysis, what it reports about the file, how it reads what a file
 leaves open, and when it refuses a file instead of analysing it.
 
@@ -1014,7 +1014,7 @@ Interpretation:
 The decoder SHALL yield the frames of an MPEG-1 or MPEG-2 video stream only when it has read
 every start code of the stream, every header and extension, and the start of every slice, and
 has found each inside the set that
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` states. For
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md` states. For
 any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: A stream of FFmpeg's encoders
@@ -1169,13 +1169,13 @@ The decoder SHALL compare the start codes it read in each packet of an MPEG-1 or
 stream with the ones FFmpeg's decoder reports for that packet, before it yields the next frame.
 It SHALL end with an error when they differ or FFmpeg reports none, and the error SHALL name the
 packet's place in the file when the container gives one. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A start code in the data of a slice
 
 - **WHEN** the first slice of a picture holds a coefficient escape with the level 0 whose bits
   form the start code of a second slice, which FFmpeg reads as coefficients
-- **THEN** decoding ends with an error that says FFmpeg did not find the start codes psecheck
+- **THEN** decoding ends with an error that says FFmpeg did not find the start codes seizurecheck
   read in a packet, at the byte of that packet and before a frame of it is yielded
 
 #### Scenario: A stream FFmpeg and the decoder read alike
@@ -1189,12 +1189,12 @@ For MPEG-1/2 outside the supported set, the error SHALL name the layout not read
 report damage for a sequence error code, an incomplete element, missing coded picture area,
 or a decoding error other than typed unsupported decoding. Typed unsupported decoding SHALL
 be not read, not damage. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
 
 - **WHEN** a picture of a progressive MPEG-2 sequence is marked as a field picture
-- **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
+- **THEN** the error reads "seizurecheck does not read the layout of the video at frame 1, at or
   shortly before the packet at byte 290: a field picture whose picture coding extension sets
   top_field_first, repeat_first_field or progressive_frame, or that stands in a progressive
   sequence"
@@ -1285,7 +1285,7 @@ of an open group out and count them, an interpretation of ADR 0186 and 0198.
 The decoder SHALL NOT end with an error for a message the decoding library logs from one of its
 own decoders for an audio, a subtitle or an attached stream, as no such stream is analysed. Every
 other message SHALL end the decoding as damage, also one that names no stream. Why:
-`docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
+`docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
 
 #### Scenario: Audio that starts inside a frame
 
@@ -1303,7 +1303,7 @@ other message SHALL end the decoding as damage, also one that names no stream. W
 The decoder SHALL let the decoding library look at every stream of a file while the file opens,
 and SHALL then tell it to leave out the packets of every stream but the video it decodes, also of
 a stream the container adds later. Why:
-`docs/adr/0191-an-error-about-a-stream-psecheck-does-not-analyse-does-not-end-the-decoding.md`.
+`docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
 
 #### Scenario: Frames and times stay the same
 
@@ -1350,7 +1350,7 @@ the packet. Why:
 - **WHEN** a picture in the middle of a group of an MPEG-1 or an MPEG-2 stream, the first or
   last picture of a group, a whole group or two pictures are overwritten with zeros, and a
   picture follows them
-- **THEN** decoding ends with an error that says psecheck does not read the layout and that the
+- **THEN** decoding ends with an error that says seizurecheck does not read the layout and that the
   stream does not show the zero bytes to be stuffing
 
 #### Scenario: A sequence without group headers
@@ -1462,7 +1462,7 @@ data has a set bit after 23 or more zero bits in a row. Why:
 
 The decoder SHALL read zero bytes between two slices of an MPEG-1 or MPEG-2 picture as stuffing
 while they are fewer than the headers of a picture take: 17 bytes in MPEG-2 and 8 in MPEG-1.
-For that many or more it SHALL end with an error that says psecheck does not read the layout.
+For that many or more it SHALL end with an error that says seizurecheck does not read the layout.
 Why: `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 
 #### Scenario: 16 and 17 zero bytes in MPEG-2
@@ -1486,7 +1486,7 @@ Why: `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-
 
 The decoder SHALL read fewer than 4 zero bytes after a header, an extension or user data of an
 MPEG-1 or MPEG-2 video stream as stuffing. For 4 or more it SHALL end with an error that says
-psecheck does not read the layout and names the element they follow. Why:
+seizurecheck does not read the layout and names the element they follow. Why:
 `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 
 #### Scenario: 3 and 4 zero bytes
@@ -1497,7 +1497,7 @@ psecheck does not read the layout and names the element they follow. Why:
 #### Scenario: Zeros in place of the first slice of a picture
 
 - **WHEN** zeros stand in place of the first slice of an MPEG-1 picture
-- **THEN** the error reads "4 or more zero bytes follow a picture header, where psecheck cannot
+- **THEN** the error reads "4 or more zero bytes follow a picture header, where seizurecheck cannot
   tell stuffing from a part of the stream overwritten with zeros"
 
 #### Scenario: Zeros in place of the last slice of a picture
@@ -1965,7 +1965,7 @@ edition of either text was at hand.
 ### Requirement: The frame times of an MPEG-1 elementary stream
 
 The decoder SHALL give the frames of an MPEG-1 elementary stream no stored time: the first starts
-at 0 and each next one a period of the rate of the first sequence header psecheck reads after the
+at 0 and each next one a period of the rate of the first sequence header seizurecheck reads after the
 one before, and every frame is counted as estimated. MPEG-2 elementary streams and MPEG-1 video in a container that
 stores times SHALL keep FFmpeg's times. This is an interpretation, settled in
 `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
@@ -1994,7 +1994,7 @@ stores times SHALL keep FFmpeg's times. This is an interpretation, settled in
 
 - **WHEN** an MPEG-1 elementary stream at 30 frames per second is decoded whose first sequence
   header FFmpeg does not find when it opens the stream
-- **THEN** the frames are 1/30 s apart, the rate of the sequence header psecheck reads first
+- **THEN** the frames are 1/30 s apart, the rate of the sequence header seizurecheck reads first
 
 #### Scenario: MPEG-1 video in a program stream
 
@@ -2041,7 +2041,7 @@ stream in a container at its rate. Why:
 ### Requirement: The frame times of MPEG-1 video in an AVI file
 
 The decoder SHALL give the frames of MPEG-1 video in an AVI file no stored time: the first starts
-at 0 and each next one a period of the rate of the first sequence header psecheck reads after the
+at 0 and each next one a period of the rate of the first sequence header seizurecheck reads after the
 one before, and every frame is counted as estimated. A packet whose decoding time is missing or
 not one period after the one before SHALL end the decoding unread. Settled in
 `docs/adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md`.
@@ -2077,7 +2077,7 @@ not one period after the one before SHALL end the decoding unread. Settled in
 - **WHEN** an AVI file of MPEG-1 video is decoded whose seventh chunk is empty, or whose period
   of 1,001/24,000 s is no whole number of its ticks of 1/600 s, or which steps by 1/30 s while
   its sequence header states 25 frames per second
-- **THEN** the decoding ends with an error that psecheck does not read the layout of the video,
+- **THEN** the decoding ends with an error that seizurecheck does not read the layout of the video,
   and there is no verdict
 
 ### Requirement: The index of the video of an AVI file
@@ -2098,28 +2098,28 @@ and `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-
 
 - **WHEN** an AVI file of MPEG-1 video is decoded whose index lists its fifth chunk as one of a
   stream the file does not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Raw video in AVI whose index leaves a chunk out
 
 - **WHEN** an AVI file of 9 frames of raw video is decoded whose only index, `idx1`, lists its
   fifth chunk as one of a stream the file does not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: MPEG-1 video in AVI whose index lists a chunk twice
 
 - **WHEN** an AVI file of MPEG-1 video is decoded whose last index entry gives the seventh chunk,
   with the length of the last one
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: MPEG-1 video in AVI whose index lists a chunk it does not store
 
 - **WHEN** an AVI file of MPEG-1 video is decoded whose last stored chunk is tagged as junk while
   its index lists it
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: MPEG-1 video in AVI without an index
@@ -2148,21 +2148,21 @@ before a video chunk. Settled in
 - **WHEN** an AVI file of raw video is decoded whose OpenDML index lists every chunk and whose
   `idx1` gives its fifth entry the seventh chunk, or marks it as one of a stream the file does
   not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: An index that gives a chunk another length than it stores
 
 - **WHEN** an AVI file of raw video is decoded whose `idx1` gives its fifth chunk the length of
   two chunks and a header
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: An index that lists a chunk twice in a row
 
 - **WHEN** an AVI file of raw video is decoded whose `idx1` gives its fifth entry the start of
   the fourth chunk, which VLC then reads twice and FFmpeg once
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A chunk stored after the last one the index lists
@@ -2170,35 +2170,35 @@ before a video chunk. Settled in
 - **WHEN** an AVI file of raw video that sets `AVIF_MUSTUSEINDEX` is decoded whose `idx1` lists
   every chunk and which stores a copy of its first chunk after `idx1`, which FFmpeg does not read
   and VLC shows
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Two chunks stored in another order than the index lists them
 
 - **WHEN** an AVI file of raw video that FFmpeg reads by its index is decoded whose `idx1` lists
   the fifth chunk before the fourth
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A stored chunk of a name no reader knows
 
 - **WHEN** an AVI file of raw video is decoded whose last stored chunk has the name `ABCD`, or
   `99dc` in a file of one stream
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A stream before the video that VLC leaves out
 
 - **WHEN** an AVI file of raw video after PCM audio is decoded whose audio has a scale greater
   than its rate, so that VLC leaves the audio out and takes the video for its first stream
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: An index that lists the audio alone
 
 - **WHEN** an AVI file of raw video after PCM audio is decoded whose `idx1` marks every chunk of
   the video as one of a stream the file does not have
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Video after audio
@@ -2210,7 +2210,7 @@ before a video chunk. Settled in
 
 - **WHEN** an AVI file of raw video that sets `AVIF_MUSTUSEINDEX` is decoded whose `idx1` lists
   the chunks from the second on, with offsets from the tag `movi`
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Offsets of idx1 that FFmpeg and VLC count from the start of the file
@@ -2251,7 +2251,7 @@ count of data packets or end-of-stream flag. Why:
 
 ### Requirement: A GIF or APNG file without the mark that ends it
 
-Where decoding reaches the end of a file whose end psecheck read when it opened it, decoding
+Where decoding reaches the end of a file whose end seizurecheck read when it opened it, decoding
 SHALL end with a damage error if the blocks of a GIF starting with its signature run to that
 end without the trailer (GIF89a, section 27), or the chunks of an animated APNG do not end at a
 complete `IEND` chunk (PNG Third Edition, 11.2.4). Bytes after the mark SHALL NOT count as a
@@ -2380,7 +2380,7 @@ that size is 0. Settled in
 
 - **WHEN** an AVI file of raw video without an index is decoded whose header `RIFF` gives the
   length of a chunk of the video less 9 bytes, so FFmpeg searches each chunk from a pipe
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Chunks as long as the size the RIFF header gives plus 8 bytes
@@ -2394,7 +2394,7 @@ that size is 0. Settled in
 - **WHEN** an AVI file of raw video without an index whose header `RIFF` gives the length of a
   chunk less 8 bytes is decoded whose fifth chunk has the length of two chunks and a header, so
   FFmpeg finds the sixth inside it from a pipe
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A RIFF size of 0
@@ -2576,7 +2576,7 @@ be distinguished from a positive decoder duration. Unproved facts SHALL remain u
 
 ### Requirement: A typed unsupported decoding operation is not file damage
 
-When FFmpeg returns `AVERROR_PATCHWELCOME` while decoding, psecheck SHALL return the existing
+When FFmpeg returns `AVERROR_PATCHWELCOME` while decoding, seizurecheck SHALL return the existing
 `NotRead` error with the decoding position. It SHALL retain the diagnostic logged for that
 file, or the error-code text if there is no diagnostic. Classification SHALL use the typed
 return value, not the diagnostic's wording. `AVERROR_INVALIDDATA` SHALL retain its damaged-file
@@ -2883,7 +2883,7 @@ verdict or a fresh report. ADR 0309 says why.
 The decoder SHALL end with a Damaged error when the macroblock stuffing code, which MPEG-1 has
 and MPEG-2 has not, stands before a later address increment of a slice of an MPEG-2 picture
 (ITU-T H.262, 02/2000, 6.3.17 and D.9.2). The command SHALL return exit 2 without a verdict or a
-fresh report. Before the first address increment of a slice, psecheck's own reading of the slice
+fresh report. Before the first address increment of a slice, seizurecheck's own reading of the slice
 start refuses the stream as one it does not read, as it did before. ADR 0309 says why.
 
 #### Scenario: The stuffing code before a later address increment
@@ -3046,7 +3046,7 @@ field picture. Why:
 The decoder SHALL time the frames of an MP4 or MOV video track by the track's edit list, which it
 reads itself. A frame SHALL be yielded from the later of its own start and its edit's start, as
 ISO/IEC 14496-12:2015, 8.6.6 notes for a sample an edit enters, and not past the edit's end. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: The first edit starts inside a frame
 
@@ -3064,7 +3064,7 @@ ISO/IEC 14496-12:2015, 8.6.6 notes for a sample an edit enters, and not past the
 
 Empty edits before the first edit that shows media SHALL delay the frames, and a last edit of no
 length SHALL run to the end of the media, also in a fragmented file. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: A fragmented file with an edit list
 
@@ -3077,7 +3077,7 @@ length SHALL run to the end of the media, also in a fragmented file. Why:
 
 The decoder SHALL end with a not-read error where an edit after the first starts inside the time
 a frame is shown for. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: A second edit that starts inside a frame
 
@@ -3092,7 +3092,7 @@ The decoder SHALL end with a not-read error, naming the form, where an empty edi
 that shows media, an edit plays at another rate than 1, an edit's media starts before the end of
 the edit before, an edit before the last has no length, or the list repeats outside an AVIF image
 sequence. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: A dwell
 
@@ -3105,7 +3105,7 @@ The decoder SHALL end with a not-read error, naming the cause, where the fragmen
 file give a sample of the video track a negative composition offset, by which FFmpeg moves the
 frame times, and where FFmpeg returns frames out of the order of their times at the border of an
 edit. Why:
-`docs/adr/0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+`docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 
 #### Scenario: Fragments with negative composition offsets
 

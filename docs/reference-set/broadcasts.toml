@@ -18,7 +18,7 @@
 #   kind         "luminance" or "red": the kind of flash the finding describes, "" if it says none
 #   expected     the verdict per rule set that the finding supports, keyed by itu-r, ofcom, iso,
 #                wcag, trace-2024 and nhk-jba; empty where no regulator applied a standard
-#   rebuilds     the synthetic rebuilds of psecheck_testgen::documented made from this finding
+#   rebuilds     the synthetic rebuilds of seizurecheck_testgen::documented made from this finding
 #   obtain       how someone could lawfully obtain the clip, where a source says; "" if none does
 #   sha3_256     the SHA3-256 digest of the owner's file where it may be public, else "". The
 #                pins file beside the owner's files pins the rest (decision record 0286)

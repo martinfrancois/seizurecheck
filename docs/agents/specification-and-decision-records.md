@@ -1,7 +1,7 @@
 # Specification and decision records
 
 How OpenSpec governs what the tool does, and when and how to write a decision record. The specs
-say what psecheck must do. The records say why it was decided that way and what else was weighed.
+say what seizurecheck must do. The records say why it was decided that way and what else was weighed.
 
 ## Behaviour changes go through an OpenSpec change
 
@@ -9,8 +9,8 @@ A change in what a user can observe starts as an OpenSpec change and is archived
 request that implements it. Archiving merges the change's requirements into `openspec/specs/`, so
 `main` always holds specs that match the code.
 
-The project uses its own workflow schema, `psecheck`, set in `openspec/config.yaml` and defined in
-`openspec/schemas/psecheck/`. A change has five artifacts, written in this order:
+The project uses its own workflow schema, `seizurecheck`, set in `openspec/config.yaml` and defined in
+`openspec/schemas/seizurecheck/`. A change has five artifacts, written in this order:
 
 1. `proposal.md`: why the change is needed and which capabilities it adds or modifies.
 2. `specs/<capability>/spec.md`: the requirements, as a delta against `openspec/specs/`.
@@ -51,7 +51,8 @@ OpenSpec version update, run `openspec update` and commit the result, and never 
 - A requirement with a numeric limit has one scenario just inside the limit and one just outside
   it.
 - A change that can alter any verdict against a standard raises that standard's analysis version
-  in the same change.
+  in the same change, from the first release on. Before it the version stays 1
+  ([ADR 0329](../adr/0329-the-version-numbers-restart-at-the-first-release.md)).
 
 A change with no requirement at all, such as a refactor, sets `skip_specs: true` in its
 `.openspec.yaml`. Most such work needs no OpenSpec change in the first place.

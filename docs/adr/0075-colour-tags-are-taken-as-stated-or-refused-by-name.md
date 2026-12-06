@@ -51,7 +51,7 @@ primaries and range a file gets that states neither. What does the decoder do wi
 * A wrong colour description gives a wrong luminance and so a wrong verdict.
 * A report must be able to say which parts of the description the file stated and which were
   filled in, because the filled-in parts are an interpretation.
-* A file must never be analysed with a colour description psecheck made up for a tag it does not
+* A file must never be analysed with a colour description seizurecheck made up for a tag it does not
   know.
 
 ## Considered Options
@@ -112,7 +112,7 @@ Missing tags, an interpretation in the sense of the glossary:
 
 ### Confirmation
 
-The unit tests in `crates/psecheck-decode/src/colour.rs` hold one case per tag and the three cases
+The unit tests in `crates/seizurecheck-decode/src/colour.rs` hold one case per tag and the three cases
 around 576 lines. `stated_colour_tags_are_taken_as_stated`,
 `a_ycbcr_file_without_tags_is_read_by_its_height` and
 `an_rgb_file_without_tags_is_read_as_full_range_srgb` in `tests/decode/facts.rs` and
@@ -144,7 +144,7 @@ Display P3 would be read as BT.709, linear light as sRGB, and so on.
 Only a file that states all four properties would be analysed.
 
 * Good, because nothing would be filled in.
-* Bad, because most GIF, MPEG-2 and older H.264 files state none, and they are the files psecheck
+* Bad, because most GIF, MPEG-2 and older H.264 files state none, and they are the files seizurecheck
   is for.
 
 ### Read every file as BT.709

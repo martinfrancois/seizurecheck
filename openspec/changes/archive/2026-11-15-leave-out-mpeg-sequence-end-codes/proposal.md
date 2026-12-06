@@ -3,14 +3,14 @@
 ## Why
 
 ISO/IEC 11172-2 and ISO/IEC 13818-2 end every video sequence with the sequence end code
-`00 00 01 B7`. psecheck refuses MPEG-1 and MPEG-2 streams that end with it, or join two sequences
+`00 00 01 B7`. seizurecheck refuses MPEG-1 and MPEG-2 streams that end with it, or join two sequences
 with it, with exit code 2: FFmpeg's parser puts the code into the packet of the last picture, and
-FFmpeg's decoder, with the error detection `bitstream` that psecheck sets, counts its 32 bits
+FFmpeg's decoder, with the error detection `bitstream` that seizurecheck sets, counts its 32 bits
 among the bits left after the last macroblock and reports `end mismatch`.
 
 Issue:
 [MPEG-1 and MPEG-2 streams that end with their sequence end code get no
-verdict](https://github.com/martinfrancois/psecheck/issues/99).
+verdict](https://github.com/martinfrancois/seizurecheck/issues/99).
 
 ## What Changes
 
@@ -22,7 +22,7 @@ verdict](https://github.com/martinfrancois/psecheck/issues/99).
 - Every other such code refuses the file with a message that says why: anything but a sequence
   header after the code, other parameters, a new sequence that does not start with an I
   picture, a first I picture coded as fields, and a B picture right after that I picture.
-  psecheck refuses these itself, as a code sent to FFmpeg can hide a missing last row (#106).
+  seizurecheck refuses these itself, as a code sent to FFmpeg can hide a missing last row (#106).
 - In MPEG-1, zero stuffing before the code is left out only where the groups of pictures show
   that no picture is missing, as for any other stuffing.
 - No interpretation is listed and no analysis version changes: the code is part of the syntax,
@@ -41,5 +41,5 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/stuffing.rs`, the packet loop in `crates/psecheck-decode/src/ffi`,
+`crates/seizurecheck-decode/src/stuffing.rs`, the packet loop in `crates/seizurecheck-decode/src/ffi`,
 eighteen new fixtures from `generate.sh`, ADR 0174 and the fixtures' README.

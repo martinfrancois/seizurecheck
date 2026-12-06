@@ -33,7 +33,7 @@ Which rule sets get a pattern check, and which limits does each one apply?
   comes before a tool maker's.
 * A verdict should cover the whole standard
   ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)).
-* psecheck checks nothing a text does not ask for.
+* seizurecheck checks nothing a text does not ask for.
 
 ## Considered Options
 
@@ -72,9 +72,9 @@ from another standard.
 ### Consequences
 
 * Good, because four verdicts cover the pattern rule of their text.
-* Good, because every number is a published one. psecheck adds none.
+* Good, because every number is a published one. seizurecheck adds none.
 * Bad, because the NHK/JBA limit is another standard's number. A broadcaster who reads "most of
-  the screen" as more than half would pass content that psecheck fails between 25% and 50%. The
+  the screen" as more than half would pass content that seizurecheck fails between 25% and 50%. The
   result names the interpretation.
 * Bad, because an ISO verdict can fail on a clause that the draft words as a recommendation. The
   failure says so.

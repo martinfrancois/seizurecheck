@@ -15,7 +15,7 @@ APNG frames get their exact delays, so the grid of 1/50,000 s below is no longer
 
 The command is tested through the built binary
 ([docs/agents/testing.md](../agents/testing.md)), so its tests need files. The FFmpeg that
-psecheck links has no encoder, the machine that builds has no FFmpeg program, and the repository
+seizurecheck links has no encoder, the machine that builds has no FFmpeg program, and the repository
 holds only small decoder fixtures of 16 by 8 or 64 by 32 pixels. The tests need videos with
 flashes of known size and timing, among them Trace's test videos at 1920 by 1080. Which files do
 the command's tests use, and how are they made?
@@ -38,7 +38,7 @@ the command's tests use, and how are they made?
 Chosen option: "Animated PNG files written by the tests with the `png` crate", because PNG is
 lossless, the decoder reads APNG, and `png` is already a dependency of the report crate.
 
-* `crates/psecheck-cli/tests/support/mod.rs` writes 8-bit R'G'B' frames without colour tags,
+* `crates/seizurecheck-cli/tests/support/mod.rs` writes 8-bit R'G'B' frames without colour tags,
   which the decoder reads as sRGB, the colour of Trace's definitions.
 * `the_test_inputs_decode_to_the_samples_they_were_written_with` decodes a written file and
   compares every sample.
@@ -65,9 +65,9 @@ lossless, the decoder reads APNG, and `png` is already a dependency of the repor
 ### Confirmation
 
 `the_test_inputs_decode_to_the_samples_they_were_written_with` in
-`crates/psecheck-cli/tests/reports.rs`, and
+`crates/seizurecheck-cli/tests/reports.rs`, and
 `a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command` in
-`crates/psecheck-cli/tests/trace.rs`.
+`crates/seizurecheck-cli/tests/trace.rs`.
 
 ## Pros and Cons of the Options
 

@@ -10,7 +10,7 @@
 
 ## 2. Rule set
 
-- [x] 2.1 Extend `crates/psecheck-core/tests/rule_set.rs`: the clauses, the critical difference
+- [x] 2.1 Extend `crates/seizurecheck-core/tests/rule_set.rs`: the clauses, the critical difference
       without a level for the darker state, the relaxed tier, the scene-change rule and the
       strength limit at its boundary under both comparisons
 - [x] 2.2 Add `RelaxedTier`, `SceneChangeRule` and `StrengthLimit`, make the level for the
@@ -35,7 +35,7 @@
 - [x] 4.2 Keep the luminance each transition is measured against, the newest run that reached
       each ring place a limit asks about, and rings as long as the highest limit a rule set asks
       about
-- [x] 4.3 Implement the relaxed tier and the scene changes until `cargo test -p psecheck-core`
+- [x] 4.3 Implement the relaxed tier and the scene changes until `cargo test -p seizurecheck-core`
       passes, and refuse a rule set that combines either with a window or an admission rule
 - [x] 4.4 Break each limit in the code in turn and see the tests of that limit fail, since the
       tests of group 3 could not compile before the types of 4.1 existed

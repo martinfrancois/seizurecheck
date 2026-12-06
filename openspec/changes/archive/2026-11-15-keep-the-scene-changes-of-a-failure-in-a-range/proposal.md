@@ -6,7 +6,7 @@ A time range that starts inside a failure for scene changes under the NHK/JBA gu
 the failure from the range's first frame, and its area came from the frames of the range alone.
 When those frames hold no scene change of their own, the report said "Largest scene change: 0% of
 the frame" against the limit of 80%, although every scene change covers at least 80%
-([issue 76](https://github.com/martinfrancois/psecheck/issues/76)). The verdict was right; the
+([issue 76](https://github.com/martinfrancois/seizurecheck/issues/76)). The verdict was right; the
 number contradicted it.
 
 ## What Changes
@@ -32,9 +32,9 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core/src/analysis.rs`: the state of a rule set's scene changes keeps the most
+- `crates/seizurecheck-core/src/analysis.rs`: the state of a rule set's scene changes keeps the most
   pixels of one scene change since the count last went over the limit.
-- Tests: `crates/psecheck-core/tests/flash/time_range.rs` and
-  `crates/psecheck-cli/tests/time_range.rs`.
+- Tests: `crates/seizurecheck-core/tests/flash/time_range.rs` and
+  `crates/seizurecheck-cli/tests/time_range.rs`.
 - The summary, the JSON report and the HTML report change for such a range only, because they
   show the core's area.

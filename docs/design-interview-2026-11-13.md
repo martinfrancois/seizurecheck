@@ -1,6 +1,6 @@
 # Design interview, 2026-11-13
 
-psecheck's design was settled in one interview between the owner, martinfrancois, and a coding agent
+seizurecheck's design was settled in one interview between the owner, martinfrancois, and a coding agent
 on 2026-11-13, from 17:13 to 19:24 UTC. This page traces every question and every other exchange
 that shaped a decision, so a maintainer can see who decided what, from which options, and on which
 facts. The decision records in `docs/adr/` hold the reasons and consequences; this page links to
@@ -17,12 +17,12 @@ them.
   brackets.
 - The quotes as typed are in the history. The last version with them is commit
   `8f2ff492f2df98b313422c552eb061f606f2ccab`: [this page at that
-  commit](https://github.com/martinfrancois/psecheck/blob/8f2ff492f2df98b313422c552eb061f606f2ccab/docs/design-interview-2026-11-13.md).
+  commit](https://github.com/martinfrancois/seizurecheck/blob/8f2ff492f2df98b313422c552eb061f606f2ccab/docs/design-interview-2026-11-13.md).
   The decision records at the same commit hold their quotes as typed too. His messages of
   2026-11-15 reached the repository already copyedited.
 - The agent's questions and recommendations are summarised. Short phrases in quotation marks are the
   agent's exact words.
-- Left out: model selection commands, background-task notices and remarks unrelated to psecheck.
+- Left out: model selection commands, background-task notices and remarks unrelated to seizurecheck.
 - "Recommended" means the agent's recommendation. Where the owner chose something else, the entry
   says so.
 
@@ -223,12 +223,13 @@ in [existing tools](research/existing-tools.md) and [sources](research/sources.m
 
 ### Q17: Name
 
-- Asked 18:55:07. Options: `psecheck`, `photic`, `threeflash`, `strobecheck`.
-- Recommended: `psecheck`.
-- The owner asked back, 18:57:39 (copyedited): "psecheck or pse-check?" The agent recommended
-  `psecheck` (18:57:48).
+- Asked 18:55:07. Options: PSE check as one word, `photic`, `threeflash`, `strobecheck`.
+- Recommended: PSE check as one word.
+- The owner asked back, 18:57:39, whether to write it as one word or as `pse-check`. The agent
+  recommended one word (18:57:48).
 - Answer, 18:58:28 (copyedited): "Go with that"
-- Record: [ADR 0029](adr/0029-name-psecheck.md).
+- Record: [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md). The name changed
+  to seizurecheck before the first release: [ADR 0328](adr/0328-the-name-is-seizurecheck.md).
 
 ### Q18: macOS and Windows verification while private
 
@@ -292,15 +293,15 @@ These messages were not answers to numbered questions, but each shaped a decisio
 | Time | What happened | Where it led |
 | --- | --- | --- |
 | 17:16:19 | The owner (copyedited): "The biggest problem for me with IRIS is this part: IRIS is not intended to guarantee, certify or otherwise validate visual content's compliance with legal, regulatory or other requirements." | Q1; [ADR 0007](adr/0007-definite-verdict-per-standard-and-version.md) |
-| 17:20:44 | The owner (copyedited): "Also make sure we're not just making an IRIS remake - tell me what would set our tool apart from EA's". The agent read IRIS's source and answered at 17:23:14 with two worked examples of its area test and a comparison table. | [Existing tools](research/existing-tools.md), section "How psecheck differs from IRIS" |
+| 17:20:44 | The owner (copyedited): "Also make sure we're not just making an IRIS remake - tell me what would set our tool apart from EA's". The agent read IRIS's source and answered at 17:23:14 with two worked examples of its area test and a comparison table. | [Existing tools](research/existing-tools.md), section "How seizurecheck differs from IRIS" |
 | 17:28:05 and 17:39:52 | The owner asked whether the material gave enough context for ISO (copyedited: "Does this already provide enough context for ISO, or also give us more information we didn't consider before?"), then sent the link he had meant, the 2024 Trace gap analysis on dl.acm.org. The agent had read the same paper's author manuscript and listed four new points: red undefined in ITU-R and Ofcom, Harding's unpublished extended-flash rule, camera motion, slow changes at high frame rates. | Q2 revision; [red flash definitions](research/red-flash-definitions.md), [flash measurement details](research/flash-measurement-details.md) |
-| 18:01:23 | The owner set a longevity goal (copyedited): "I want our tool to also be able to handle [typed: "ganlfe"] this aspect as well 'but it's breaking in slow motion'. I don't want it to break in slow motion." The agent read the phrase as PEAT decaying with age, not slow-motion video (18:04:20). In the same message he asked to keep the standards texts out of the GitHub repository, because they may not be shared, and offered to fetch sources the agent could not reach ("Let me know if you're not able to get something, provide me with the link and I'll get it for you", copyedited). On 2026-11-15 he stated the rule in general: nothing that may not be shared is added to the repository. His rule also settles the Ofcom guidance, a free public document: what counts is whether a text may be shared, which its licence decides. psecheck's own rule is stricter and keeps every standards text out. | [ADR 0034](adr/0034-longevity-measures.md), [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md) |
+| 18:01:23 | The owner set a longevity goal (copyedited): "I want our tool to also be able to handle [typed: "ganlfe"] this aspect as well 'but it's breaking in slow motion'. I don't want it to break in slow motion." The agent read the phrase as PEAT decaying with age, not slow-motion video (18:04:20). In the same message he asked to keep the standards texts out of the GitHub repository, because they may not be shared, and offered to fetch sources the agent could not reach ("Let me know if you're not able to get something, provide me with the link and I'll get it for you", copyedited). On 2026-11-15 he stated the rule in general: nothing that may not be shared is added to the repository. His rule also settles the Ofcom guidance, a free public document: what counts is whether a text may be shared, which its licence decides. seizurecheck's own rule is stricter and keeps every standards text out. | [ADR 0034](adr/0034-longevity-measures.md), [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md) |
 | 18:10:00 and 18:10:50 | The owner sent an archive link to the JBA guideline and the Ofcom guidance the agent had asked for, then asked (copyedited): "Also check if there's maybe a new version of the Japanese standard to follow". The agent found the 2020 revision still current (18:14:55). | [NHK/JBA digest](standards/nhk-jba-2020.md) |
 | 18:20:15 | The owner (copyedited, first part of the message that also answered Q6): "Please also use OpenSpec with ADRs and add AGENTS.md guidance to ensure it's kept up to date automatically, similar to my other projects (I've not used OpenSpec before but similar like the spec.md and ADR approaches I've used)". The agent proposed a setup at 18:21:31: OpenSpec 2.0.0, MADR 4 records in `docs/adr/` with a shape check, hand-written `AGENTS.md` rules, `openspec validate --all --strict` in CI, telemetry off, and the version pinned with the seven-day wait (eligible on 18 November). | [ADR 0001](adr/0001-record-decisions-as-madr-4.md), [ADR 0002](adr/0002-openspec-changes-with-a-decision-review-step.md) |
 | 18:22:20 and 18:23:22 | The owner accepted the setup (copyedited: "Yes good") and overrode the wait (copyedited: "However go with version 2 already as it's easier to get started even though it breaks our 7 day rule"). The agent recorded a one-off exception; later OpenSpec updates follow the normal wait. | [ADR 0002](adr/0002-openspec-changes-with-a-decision-review-step.md), [ADR 0005](adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md) |
 | 18:28:05 | The owner (copyedited): "Also please consider regarding OpenSpec with ADR if we should use something like https://github.com/intent-driven-dev/intent-driven-template". The agent read the template and asked Q7. | Q7 |
 | 18:33:41 | The owner let agents use subagents and choose their model by task complexity. | [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md) |
-| 18:57:39 | The name spelling question, under Q17. | [ADR 0029](adr/0029-name-psecheck.md) |
+| 18:57:39 | The name spelling question, under Q17. | [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md) |
 | 19:06:47 | "Why would you keep the old WCAGs around", under Q20. | [ADR 0010](adr/0010-current-editions-only-one-wcag-choice.md) |
 | 19:24:21 | The autonomy, review, merge and documentation instructions, under Q22. | [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md), [ADR 0039](adr/0039-review-loop-then-agent-merges.md) |
 
@@ -353,7 +354,7 @@ decision record states the rule, follow that page.
   The seven-day wait for new releases did come up in the interview: the agent cited it at 18:21:31
   and the owner made a one-off exception for OpenSpec at 18:23:22.
 - Performance changes are measured, and only measured wins are kept.
-- SHA-3 hashes where the choice of hash is psecheck's own.
+- SHA-3 hashes where the choice of hash is seizurecheck's own.
 
 ## Open points
 

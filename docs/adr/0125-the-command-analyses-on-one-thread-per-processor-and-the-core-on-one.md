@@ -16,8 +16,8 @@ one thread more than the analysis.
 
 The work on a frame now splits over threads, with the same result on any number of them
 ([ADR 0124](0124-work-on-a-frame-runs-in-bands-of-16-rows.md)). Someone has to choose how many.
-`psecheck-core` is a library: a program that embeds it may run several analyses at once, or have
-threads of its own. The `psecheck` command checks one file and runs no other work of its own. Its
+`seizurecheck-core` is a library: a program that embeds it may run several analyses at once, or have
+threads of its own. The `seizurecheck` command checks one file and runs no other work of its own. Its
 decoder already takes one thread per processor for frame threads
 ([ADR 0083](0083-decoders-run-bit-exact-with-frame-threads.md)), and decoding and analysis ran one
 after the other on the main thread. How many threads does each use when nobody says?
@@ -67,9 +67,9 @@ runs nothing else. What other programs run on the machine, neither knows.
 
 ### Confirmation
 
-`crates/psecheck-cli/tests/cli.rs` runs the command with `--threads 1` and `--threads 3` on the
+`crates/seizurecheck-cli/tests/cli.rs` runs the command with `--threads 1` and `--threads 3` on the
 same file and compares the reports, and refuses `--threads 0`.
-`crates/psecheck-core/tests/flash/generated_digest.rs` has
+`crates/seizurecheck-core/tests/flash/generated_digest.rs` has
 `every_number_of_threads_gives_the_same_analysis`.
 
 ## Pros and Cons of the Options

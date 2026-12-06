@@ -8,7 +8,7 @@ and players show them. HLS is how a large share of online video is delivered, so
 file could not be checked at all.
 
 Issue:
-[Files whose frame times repeat or step back get no verdict, though FFmpeg decodes them](https://github.com/martinfrancois/psecheck/issues/63).
+[Files whose frame times repeat or step back get no verdict, though FFmpeg decodes them](https://github.com/martinfrancois/seizurecheck/issues/63).
 
 ## What Changes
 
@@ -36,6 +36,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode` (the clock, the notes and the errors), `crates/psecheck-cli/src/decoder.rs`,
+`crates/seizurecheck-decode` (the clock, the notes and the errors), `crates/seizurecheck-cli/src/decoder.rs`,
 eight fixtures and their digests, ADR 0169, which supersedes ADR 0077, and
 `docs/reading-the-output.md`.

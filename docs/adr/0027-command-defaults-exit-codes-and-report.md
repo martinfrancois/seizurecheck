@@ -38,7 +38,7 @@ they answer to.
 
 Command behaviour:
 
-- With no options psecheck checks every rule set and reports each verdict.
+- With no options seizurecheck checks every rule set and reports each verdict.
 - `--standard` takes one or several rule sets.
 - Exit code 0 when every selected rule set passes, 1 when any selected one fails, 2 when the tool
   could not analyse the file.
@@ -64,7 +64,7 @@ Origin: the command behaviour is the owner's interview decision, Q16, 2026-11-13
 The report contents are the agent's proposal, made with Q16 "unless you object" (18:52:31 UTC); the
 owner's answer did not object and added the requirement that the report make clear which standards
 are violated and why. The choice of SHA3-256 follows the owner's standing rule to prefer SHA-3 where
-the choice is psecheck's own, a rule not discussed in the interview. How the HTML report looks is in
+the choice is seizurecheck's own, a rule not discussed in the interview. How the HTML report looks is in
 [ADR 0028](0028-html-report-follows-the-owners-ui-standards.md).
 
 ### Consequences
@@ -72,7 +72,7 @@ the choice is psecheck's own, a rule not discussed in the interview. How the HTM
 * Good, because a CI job fails only on the rule sets it selected.
 * Good, because exit code 2 keeps an unreadable file from passing a gate.
 * Good, because each failure can be traced to a clause, a time span and a measurement.
-* Bad, because a newcomer who runs psecheck without options will often see a WCAG fail next to
+* Bad, because a newcomer who runs seizurecheck without options will often see a WCAG fail next to
   broadcast passes; the report must explain why the rule sets differ.
 * Bad, because still frames show less than the motion that caused a failure.
 
@@ -106,7 +106,7 @@ Every rule set is checked and reported, but only a fixed default subset decides 
 
 * Good, because it is friendlier in CI.
 * Bad, because which subset is "the default" is a judgement about the user's country and industry
-  that psecheck cannot make.
+  that seizurecheck cannot make.
 
 ## More Information
 

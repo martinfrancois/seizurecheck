@@ -102,7 +102,7 @@ Red share of at least 0.8, colour change of more than 0.2, each standard's own a
 limits, no relaxed tier for red under NHK/JBA.
 
 * Good, because it is published, measurable and tested by Trace for two of the three.
-* Bad, because for NHK/JBA it is psecheck's reading, not Japanese practice.
+* Bad, because for NHK/JBA it is seizurecheck's reading, not Japanese practice.
 
 ### The ISO definition for ITU-R and Ofcom, TV Tokyo's definition for NHK/JBA
 

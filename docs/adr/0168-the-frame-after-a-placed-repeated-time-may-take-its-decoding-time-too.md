@@ -19,7 +19,7 @@ it, it requires the frame after a placed frame to carry the next frame time itse
 the decoding otherwise.
 
 [Issue 124, the frame after a placed repeated time gets no verdict when it carries that
-place](https://github.com/martinfrancois/psecheck/issues/124) reports a file that ends there. In
+place](https://github.com/martinfrancois/seizurecheck/issues/124) reports a file that ends there. In
 `times-early-frame-after-a-near-repeat.mp4`, 25 frames per second in ticks of 1/90,000 s, the
 frames in the decoder's order are:
 
@@ -125,7 +125,7 @@ the reference set changes between the options.
 
 ### Confirmation
 
-In `crates/psecheck-decode/src/timing.rs`, the unit tests
+In `crates/seizurecheck-decode/src/timing.rs`, the unit tests
 `a_frame_after_a_placed_repeat_that_stores_its_place_takes_its_decoding_time`,
 `a_frame_after_a_placed_repeat_takes_only_a_decoding_time_exactly_one_frame_later`,
 `a_frame_after_a_placed_step_back_must_carry_the_next_frame_time`,
@@ -135,12 +135,12 @@ In `crates/psecheck-decode/src/timing.rs`, the unit tests
 `a_frame_placed_after_a_placed_repeat_as_the_last_frame_keeps_its_place`,
 `a_frame_after_a_placed_repeat_just_after_its_place_on_a_coarse_grid_stays_an_error` and
 `a_frame_after_a_placed_repeat_at_other_frame_rates_and_time_bases` hold the edges. In
-`crates/psecheck-decode/tests/decode/`,
+`crates/seizurecheck-decode/tests/decode/`,
 `a_frame_after_a_near_repeat_that_carries_its_place_takes_its_decoding_time`,
 `near_repeats_at_the_start_and_later_with_early_frames_after_them_are_placed`,
 `an_early_frame_after_a_near_repeat_at_the_end_is_refused` and
 `frame_times_out_of_the_decoders_order_are_refused` decode the fixtures, and
-`crates/psecheck-decode/tests/fixtures/digests.txt` pins them.
+`crates/seizurecheck-decode/tests/fixtures/digests.txt` pins them.
 
 ## Pros and Cons of the Options
 
@@ -213,7 +213,7 @@ The decoder places them at 25,200, 28,800, 32,400 and 36,000. Every frame either
 analysed. `times-early-frames-after-near-repeats-at-the-start-and-later.mp4` gives the same
 picture at frames 0 to 3 and 9 to 12 for both players.
 
-The fixtures are made by `crates/psecheck-decode/tests/fixtures/generate.sh` with the `setts`
+The fixtures are made by `crates/seizurecheck-decode/tests/fixtures/generate.sh` with the `setts`
 bitstream filter. FFmpeg's best-effort timestamp follows the decoding times once a stored time
 has failed to rise more often than a decoding time, and a decoder that holds a frame back for its
 B-frames gives each frame the decoding time of a later packet. That is how a frame stores a time

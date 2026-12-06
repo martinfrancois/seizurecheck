@@ -1,6 +1,6 @@
 # Repeat-bob controls and the BWDIF counterexample
 
-[Issue 264](https://github.com/martinfrancois/psecheck/issues/264) requires controls for the
+[Issue 264](https://github.com/martinfrancois/seizurecheck/issues/264) requires controls for the
 explicit presentation introduced by [ADR0264](../../adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md).
 These are luminance-only measurements through the public `SpatialBobRepeat` and `Analyzer`
 interfaces. The tests disable the pattern rule on a copy of ITU-R BT.1702-3, as the flash tests
@@ -8,7 +8,7 @@ do. A luminance pass here says nothing about the separate pattern verdict.
 
 ## Public controls
 
-`crates/psecheck-core/tests/presentation.rs` constructs 25 identical 100-by-64, 8-bit sRGB
+`crates/seizurecheck-core/tests/presentation.rs` constructs 25 identical 100-by-64, 8-bit sRGB
 RGB pictures at exact 1/25-second intervals. It checks both TFF and BFF. Repeat bob produces
 50 full-height progressive samples at exact 1/50-second intervals.
 
@@ -38,8 +38,8 @@ not become another supported mode through these tests.
 Run the ordinary public controls with the repository's pinned tools:
 
 ```sh
-CARGO_BUILD_JOBS=2 PSECHECK_TEST_MEMORY_MB=512 ci/run \
-  cargo test -p psecheck-core --test presentation -- --test-threads=1
+CARGO_BUILD_JOBS=2 SEIZURECHECK_TEST_MEMORY_MB=512 ci/run \
+  cargo test -p seizurecheck-core --test presentation -- --test-threads=1
 ```
 
 ## Pinned optional BWDIF comparison
@@ -55,7 +55,7 @@ The tool is the GNU x86-64 archive from
 build revision `33c4bb04419860f43d7465df248ba98bc693447d`. Its `BUILD-INFO` records FFmpeg
 9.0.2, GCC 14.2.1, the configuration and the original source/patch hashes. The upstream
 FFmpeg source SHA-256 is `8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`.
-The archive includes the BWDIF filter. This comparison neither changes psecheck's FFmpeg pin
+The archive includes the BWDIF filter. This comparison neither changes seizurecheck's FFmpeg pin
 nor links libavfilter into the Rust tests or CLI.
 
 On Linux x86-64 with glibc 2.28 or newer, a C11 compiler, and `curl`, `tar` and `sha256sum`,
@@ -63,7 +63,7 @@ run from the repository root. An already-downloaded archive with the same checks
 used instead of downloading it again.
 
 ```sh
-BWDIF_WORK=$(mktemp -d /var/tmp/psecheck-bwdif.XXXXXX)
+BWDIF_WORK=$(mktemp -d /var/tmp/seizurecheck-bwdif.XXXXXX)
 export BWDIF_WORK
 curl --fail --location --output "$BWDIF_WORK/ffmpeg.tar.xz" \
   https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/v9.0.2-2/ffmpeg-decode-static-x86_64-unknown-linux-gnu.tar.xz
@@ -94,7 +94,7 @@ cf3427d4f45f6b0b965cc367d26cd92c8897b9e4ae7571f37b7046f0ae5a03ec  bwdif-bff.raw
 To check those outputs through the public analyzer, with the repository's pinned tools:
 
 ```sh
-PSECHECK_BWDIF_OUTPUT="$BWDIF_WORK" ci/run cargo test -p psecheck-core --test presentation \
+SEIZURECHECK_BWDIF_OUTPUT="$BWDIF_WORK" ci/run cargo test -p seizurecheck-core --test presentation \
   pinned_bwdif -- --ignored --test-threads=1
 ```
 

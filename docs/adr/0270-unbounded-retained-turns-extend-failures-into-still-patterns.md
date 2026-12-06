@@ -13,7 +13,7 @@ informed: [martinfrancois, Future maintainers]
 [ADR 0269](0269-retain-observed-turns-only-while-their-support-corresponds.md) retains an
 observed reversal for one second while its stripe support continues to correspond. At revision
 08a6608b02488b83f347f0af4d90b83e81b7452a, that detects the two- and three-second oscillations
-measured for [issue 137](https://github.com/martinfrancois/psecheck/issues/137), but misses a
+measured for [issue 137](https://github.com/martinfrancois/seizurecheck/issues/137), but misses a
 four-second cycle with the same half-pixel amplitude and 35%-area diagonal stripe patch.
 
 Removing only the retained-turn age check detects that missed witness. Does continuous stripe
@@ -66,8 +66,8 @@ whole-clip Fail verdict.
 ### Confirmation
 
 Run `observed_turns_expire_after_diagonal_oscillation_stops` in
-`crates/psecheck-core/tests/pattern/oscillation.rs` through
-`ci/run cargo test --release -p psecheck-core --test pattern` with that test-name filter.
+`crates/seizurecheck-core/tests/pattern/oscillation.rs` through
+`ci/run cargo test --release -p seizurecheck-core --test pattern` with that test-name filter.
 It asserts all four pattern verdicts and the exact changing-failure spans. Bypassing only the
 retained-turn read-age condition must fail that regression.
 

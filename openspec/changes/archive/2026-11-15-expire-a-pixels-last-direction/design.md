@@ -3,7 +3,7 @@
 ## Context
 
 A counting stage keeps, per pixel, a ring of its newest runs and the direction of its last
-transition. `Counter::record` in `crates/psecheck-core/src/flash/counting.rs` skips a transition
+transition. `Counter::record` in `crates/seizurecheck-core/src/flash/counting.rs` skips a transition
 in that direction, band of rows by band of rows on the threads of the analysis. Every frame
 arrives with the oldest frame inside its counting window, which the clock works out on exact
 timestamps, and that frame travels with the counted frame through the synchrony gate.

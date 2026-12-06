@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck's analysis must be tested against every Trace test video, on Linux, macOS and Windows
+seizurecheck's analysis must be tested against every Trace test video, on Linux, macOS and Windows
 ([ADR 0019](0019-go-public-bar.md)). [ADR 0031](0031-reference-set-storage.md) says the synthetic
 videos are generated when the tests run, with a checksum per generated video so that every platform
 is shown to test the same frames. Trace publishes definitions and a Python generator built on
@@ -23,19 +23,19 @@ frames Trace means?
 * The tests run with `cargo test` alone, on three platforms, with no Python or encoder installed.
 * The frames must be exactly Trace's, pixel for pixel, or a disagreement could be the generator's
   fault instead of the analysis's.
-* The model must carry frame rate, size, bit depth and colour encoding as data, so psecheck's own
+* The model must carry frame rate, size, bit depth and colour encoding as data, so seizurecheck's own
   definitions at other rates, sizes and depths use it too.
 * The test suite must stay fast in the debug build that `ci/check.sh` runs.
 
 ## Considered Options
 
-* A Rust renderer in `psecheck-testgen`, checked against digests of frames from Trace's generator
+* A Rust renderer in `seizurecheck-testgen`, checked against digests of frames from Trace's generator
 * Run Trace's Python generator before the tests and decode its videos
 * Commit the encoded videos
 
 ## Decision Outcome
 
-Chosen option: "A Rust renderer in `psecheck-testgen`, checked against digests of frames from
+Chosen option: "A Rust renderer in `seizurecheck-testgen`, checked against digests of frames from
 Trace's generator", because it needs nothing beyond Cargo, renders all 15,052 frames in about 7 s
 on one thread, and the digests prove the frames equal Trace's on every platform that runs the tests.
 
@@ -47,7 +47,7 @@ How it works:
   order, and `padding` copies of the first frame come first. This is what Trace's
   `generate_frames.py` and `generate_video.py` do at commit `ef78542`.
 - The reference digests were made outside the repository by the steps in
-  `crates/psecheck-testgen/tests/data/README.md`: Pillow's `alpha_composite`, exactly as Trace's
+  `crates/seizurecheck-testgen/tests/data/README.md`: Pillow's `alpha_composite`, exactly as Trace's
   `merge_images` calls it, then the alpha channel dropped as `cv2.imread` drops it.
 - Per video, the checksum is the SHA3-256 of the SHA3-256 digests of all its frames, in order.
   A second list holds the digest of the first frame of every distinct picture and of the last
@@ -60,25 +60,25 @@ How it works:
 ### Consequences
 
 * Good, because every platform proves on each test run that it renders Trace's frames bit for bit.
-* Good, because the same model renders psecheck's own definitions later: 10-bit, other frame rates
+* Good, because the same model renders seizurecheck's own definitions later: 10-bit, other frame rates
   and sizes are data, and a colour encoding for HDR is one more enum variant.
 * Good, because no encoder or decoder stands between the definition and the analysis tests, so
   decoder behaviour can't change a Trace result. Decoding gets its own tests.
 * Bad, because the renderer reproduces Trace's generator only for what Trace's definitions use: an
   alpha of 0 or 255 in patterns and an opaque background. Anything else is rejected with an error.
-* Neutral, because the debug build compiles `psecheck-testgen`, `sha3` and the PNG decoder with
+* Neutral, because the debug build compiles `seizurecheck-testgen`, `sha3` and the PNG decoder with
   `opt-level = 3`, see below.
 
 ### Confirmation
 
-`cargo test -p psecheck-testgen --test trace_frames` passes: 18 tests, one per set, each comparing
+`cargo test -p seizurecheck-testgen --test trace_frames` passes: 18 tests, one per set, each comparing
 every video's checksum and the selected frame digests. The digest lists are
-`crates/psecheck-testgen/tests/data/trace-video-digests.csv` (346 rows) and
+`crates/seizurecheck-testgen/tests/data/trace-video-digests.csv` (346 rows) and
 `trace-frame-digests.csv` (1,638 rows).
 
 ## Pros and Cons of the Options
 
-### A Rust renderer in `psecheck-testgen`, checked against digests of frames from Trace's generator
+### A Rust renderer in `seizurecheck-testgen`, checked against digests of frames from Trace's generator
 
 A Rust crate reads the definitions and renders frames in memory. Digests computed once from
 Trace's generator logic, committed as data, prove the frames are Trace's.
@@ -120,9 +120,9 @@ final `tests/trace_frames.rs`, which renders every frame:
 
 An earlier version of the frame test, which rendered only the 1,638 selected frames, ran for more
 than 4 minutes in a debug build without overrides before it was stopped. The overrides in the root
-`Cargo.toml` set `opt-level = 3` for `psecheck-testgen` and for the crates that hash and decode
+`Cargo.toml` set `opt-level = 3` for `seizurecheck-testgen` and for the crates that hash and decode
 PNGs (`sha3`, `keccak`, `png`, `fdeflate`, `miniz_oxide`, `crc32fast`, `adler2`,
-`simd-adler32`). With the override for `psecheck-testgen` alone, the one-set test took 2.4 s in
+`simd-adler32`). With the override for `seizurecheck-testgen` alone, the one-set test took 2.4 s in
 that earlier version. Debug assertions and overflow checks stay on.
 
 Libraries: `serde` and `serde_json` read the definitions, `csv` the lists and patterns, `png` the

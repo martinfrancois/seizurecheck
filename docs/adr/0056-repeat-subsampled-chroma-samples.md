@@ -67,8 +67,8 @@ chroma at row `y >> 1`.
 The tests `with_420_chroma_four_pixels_share_one_chroma_sample`,
 `with_420_chroma_the_third_row_takes_the_second_chroma_row` and
 `with_422_chroma_two_pixels_of_a_row_share_one_chroma_sample` in
-`crates/psecheck-core/tests/conversion.rs` pin the rule. `rgb_row` in
-`crates/psecheck-core/src/conversion.rs` is the one place that implements it.
+`crates/seizurecheck-core/tests/conversion.rs` pin the rule. `rgb_row` in
+`crates/seizurecheck-core/src/conversion.rs` is the one place that implements it.
 
 ## Pros and Cons of the Options
 

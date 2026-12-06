@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 137](https://github.com/martinfrancois/psecheck/issues/137) retains a missed diagonal oscillation: sampled boundaries reverse on different frames, and the earlier turn expires before enough of the admitted pattern is classified as changing. Extending aggregate marks alone transfers old motion evidence to replacement stripes.
+[Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137) retains a missed diagonal oscillation: sampled boundaries reverse on different frames, and the earlier turn expires before enough of the admitted pattern is classified as changing. Extending aggregate marks alone transfers old motion evidence to replacement stripes.
 
 ## What Changes
 

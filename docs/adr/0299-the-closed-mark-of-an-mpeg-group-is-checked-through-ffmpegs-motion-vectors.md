@@ -8,10 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The closed mark of an MPEG group is checked through FFmpeg's motion vectors
 
-Narrowed by [ADR 0308](0308-psecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): FFmpeg's
+Narrowed by [ADR 0308](0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md): FFmpeg's
 MP4 reader now ignores the edit list, starts at the first picture and marks no packet as discarded
 for an edit. The decoder checks the B pictures before the start of an edit as they come, without
-clearing a mark, and the edit list psecheck applies leaves them out.
+clearing a mark, and the edit list seizurecheck applies leaves them out.
 
 ## Context and Problem Statement
 
@@ -20,17 +20,17 @@ it, before the stream's second I or P picture. When the group header sets `close
 decodes those B pictures with a grey frame in place of the picture before the group, which it has
 not decoded. The picture is right only if the mark is true: no macroblock of those B pictures
 predicts forward.
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md) took the
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md) took the
 mark at its word, and every verdict on such a stream listed the interpretation
 `closed-gop-flag-taken-at-its-word`. A stream whose mark is false got a verdict on pictures that
 are partly grey.
-[Issue 136](https://github.com/martinfrancois/psecheck/issues/136) asks for the mark to be
+[Issue 136](https://github.com/martinfrancois/seizurecheck/issues/136) asks for the mark to be
 checked. ADR 0186 named two ways: read the macroblock layer, or take FFmpeg's motion vector
 export once it is shown to cover every macroblock, skipped ones included. A third is a check
-inside psecheck's patched FFmpeg, as the macroblock checks of
-[PR 263](https://github.com/martinfrancois/psecheck/pull/263) are.
+inside seizurecheck's patched FFmpeg, as the macroblock checks of
+[PR 263](https://github.com/martinfrancois/seizurecheck/pull/263) are.
 
-How does psecheck find out whether a B picture decoded with that grey frame reads from it?
+How does seizurecheck find out whether a B picture decoded with that grey frame reads from it?
 
 ## Decision Drivers
 
@@ -39,12 +39,12 @@ How does psecheck find out whether a B picture decoded with that grey frame read
   predict from nothing.
 * The check must judge the pictures FFmpeg decoded, not a second reading that could differ from
   it.
-* The less patch psecheck carries in its FFmpeg build, the less each FFmpeg update costs.
+* The less patch seizurecheck carries in its FFmpeg build, the less each FFmpeg update costs.
 * The pixels of every file that decodes today stay the same.
 
 ## Considered Options
 
-* psecheck reads the macroblock layer itself
+* seizurecheck reads the macroblock layer itself
 * FFmpeg's motion vector export (`AV_CODEC_EXPORT_DATA_MVS`)
 * A check inside the patched FFmpeg
 
@@ -54,7 +54,7 @@ Chosen option: "FFmpeg's motion vector export (`AV_CODEC_EXPORT_DATA_MVS`)", bec
 from the macroblock types FFmpeg decoded with, skipped macroblocks included, it named every
 macroblock that predicts in each measured stream, and it needs no patch.
 
-The decoder opens MPEG-1 and MPEG-2 video with `export_side_data=mvs`. psecheck's parser of the
+The decoder opens MPEG-1 and MPEG-2 video with `export_side_data=mvs`. seizurecheck's parser of the
 stream already finds, in decoding order, each B picture that stands before the stream's second I
 or P picture in a group marked closed (`ForwardReference::GreyForAClosedGroup`), and the decoder
 marks the packet that holds it. FFmpeg returns a B picture as soon as it has decoded it, so the
@@ -63,8 +63,8 @@ next frame FFmpeg returns after such a packet is that picture. When it carries a
 message "a B picture at the start of the stream predicts from a picture before its group of
 pictures, which was not decoded, although the group is marked closed". The picture may be in
 the file but before the key frame where an MP4 edit list makes FFmpeg start. Such a frame
-without vectors psecheck can read is not read: FFmpeg attaches none to a picture of intra
-macroblocks only, and none when it cannot allocate them, and psecheck cannot tell the two apart.
+without vectors seizurecheck can read is not read: FFmpeg attaches none to a picture of intra
+macroblocks only, and none when it cannot allocate them, and seizurecheck cannot tell the two apart.
 When the next frame is another one, or the stream ends first, the file is not read either. The
 first frame of another type than B ends the export, and the decoder then clears the flag. A
 stream whose B pictures predict backward only gets its verdict with no interpretation about the
@@ -115,28 +115,28 @@ group, whose hidden B pictures predict from their group only, still decodes.
 
 * `a_b_picture_that_predicts_from_before_a_group_marked_closed_is_damage` and
   `a_b_picture_before_the_second_reference_picture_is_decoded_only_in_a_closed_group` in
-  `crates/psecheck-decode/tests/decode/mpeg_set.rs`.
+  `crates/seizurecheck-decode/tests/decode/mpeg_set.rs`.
 * `b_pictures_shown_to_predict_backward_in_a_closed_group_rest_on_no_interpretation` in
-  `crates/psecheck-cli/tests/reports.rs`, and
+  `crates/seizurecheck-cli/tests/reports.rs`, and
   `a_b_picture_that_predicts_from_before_a_group_marked_closed_gets_no_verdict` in
-  `crates/psecheck-cli/tests/cli.rs`.
+  `crates/seizurecheck-cli/tests/cli.rs`.
 * `a_b_picture_without_motion_vectors_first_in_a_closed_group_is_not_read` in
-  `crates/psecheck-decode/tests/decode/mpeg_set.rs`, with
+  `crates/seizurecheck-decode/tests/decode/mpeg_set.rs`, with
   `unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v`.
 * `pictures_before_the_start_of_an_edit_list_may_be_predicted_from` in
-  `crates/psecheck-decode/tests/decode/mpeg_set.rs`. Before the check followed the parser, its
+  `crates/seizurecheck-decode/tests/decode/mpeg_set.rs`. Before the check followed the parser, its
   first file was refused as damaged. The damage test above holds the file whose edit list hides
   B pictures with a false mark.
 * `a_frame_is_marked_damaged_by_its_flag_or_its_error_flags` in
-  `crates/psecheck-decode/src/ffi/mod.rs`, for the two damage marks of a frame. That
+  `crates/seizurecheck-decode/src/ffi/mod.rs`, for the two damage marks of a frame. That
   `check_grey_b` refuses a marked B picture with either mark before it reads the vectors, hidden
   or not, has no test: no file at hand makes FFmpeg mark one.
 * `a_leading_b_picture_is_judged_by_the_sources_of_its_vectors` in
-  `crates/psecheck-decode/src/ffi/mod.rs`, for a frame without vectors and for bytes that are not
+  `crates/seizurecheck-decode/src/ffi/mod.rs`, for a frame without vectors and for bytes that are not
   whole vectors, and
   `a_b_picture_before_the_second_reference_picture_of_a_closed_group_is_sent_marked` in
-  `crates/psecheck-decode/src/stuffing.rs`.
-* The seven fixtures that `closed_group` in `crates/psecheck-decode/tests/fixtures/generate.sh`
+  `crates/seizurecheck-decode/src/stuffing.rs`.
+* The seven fixtures that `closed_group` in `crates/seizurecheck-decode/tests/fixtures/generate.sh`
   makes, a true and a false mark each in MPEG-1, in MPEG-2, and in interlaced MPEG-2 whose B
   pictures have macroblocks with field prediction, and an MPEG-2 stream with a false mark whose B4
   predicts from I6 only and B5 from the picture before the group, the three that `edited_mp4` makes,
@@ -144,9 +144,9 @@ group, whose hidden B pictures predict from their group only, still decodes.
 
 ## Pros and Cons of the Options
 
-### psecheck reads the macroblock layer itself
+### seizurecheck reads the macroblock layer itself
 
-A reader in psecheck walks each slice of those B pictures macroblock by macroblock and reads
+A reader in seizurecheck walks each slice of those B pictures macroblock by macroblock and reads
 `macroblock_type`. To find where a macroblock ends it has to read its motion vectors, its coded
 block pattern and its coefficients.
 
@@ -168,7 +168,7 @@ only.
   picture `mpeg_decode_mb` in `libavcodec/mpeg12dec.c` copies the type of the macroblock before,
   the same macroblock whose prediction directions the motion compensation keeps, and refuses a
   skip after an intra macroblock. So the export holds the directions FFmpeg predicted with.
-* Good, because it needs no patch, and the check stays in psecheck's decoder.
+* Good, because it needs no patch, and the check stays in seizurecheck's decoder.
 * Good, because the measurements below show it names every macroblock that predicts, in each
   measured stream. Field prediction marks the type 16x8 and interlaced and exports two vectors per
   direction. For dual prime FFmpeg takes the directions from the macroblock type too (`HAS_MV` in
@@ -183,7 +183,7 @@ only.
 
 ### A check inside the patched FFmpeg
 
-A fourth patch to psecheck's FFmpeg build fails a B macroblock whose forward prediction reads
+A fourth patch to seizurecheck's FFmpeg build fails a B macroblock whose forward prediction reads
 the grey frame (`last_pic` marked `dummy`).
 
 * Good, because it is the most direct test: it looks at the reference the motion compensation
@@ -195,7 +195,7 @@ the grey frame (`last_pic` marked `dummy`).
 ## More Information
 
 The predictions were written down before the run that separates the ways, and the run used
-psecheck's FFmpeg 9.0.2 build of helper release v9.0.2-3 on 2026-11-30:
+seizurecheck's FFmpeg 9.0.2 build of helper release v9.0.2-3 on 2026-11-30:
 
 * The B picture of the earlier fixture with `closed_gop` set by hand, now
   `damaged-b-picture-first-in-a-group-marked-closed.m2v`, exports 5 vectors from the past and 3
@@ -227,7 +227,7 @@ Decoding speed of `examples/decode_speed.rs` in a release build in the container
 per second: `car-park-portrait-25fps.mpg` 665.7 without the export, 628.1 with it,
 657.8 with it cleared after the check; `iss-lab-interlaced-sd.mpg` 720.5, 687.5 and 712.9.
 
-Look at this record again when psecheck moves to another FFmpeg version, or reads field pictures
-([issue 104](https://github.com/martinfrancois/psecheck/issues/104)): in a field picture a
+Look at this record again when seizurecheck moves to another FFmpeg version, or reads field pictures
+([issue 104](https://github.com/martinfrancois/seizurecheck/issues/104)): in a field picture a
 skipped macroblock of the second field reads its type from the other field's row
 (`mpeg_decode_mb` in `libavcodec/mpeg12dec.c`), which these measurements do not cover.

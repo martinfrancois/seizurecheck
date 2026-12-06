@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-Every limit psecheck checks is a luminance in cd/m2 or a share of a maximum luminance. A video
+Every limit seizurecheck checks is a luminance in cd/m2 or a share of a maximum luminance. A video
 file stores code values. The standards name different displays: ITU-R BT.1702-3 Annex 2 Table 1
 uses BT.1886 with white at 200 cd/m2, Ofcom Annex 1 says a gamma of 2.2 may be assumed and prints
 a voltage table, WCAG defines relative luminance with the sRGB formula, and ISO 9241-391 draws a

@@ -3,10 +3,10 @@
 ## Why
 
 FFmpeg returned the video before a cut or a broken media data size in a fragmented MP4.
-psecheck passed those frames without saying that the result covered only a prefix.
+seizurecheck passed those frames without saying that the result covered only a prefix.
 A cut that keeps a nonzero movie-wide duration also passes without a note.
-[Issue 240](https://github.com/martinfrancois/psecheck/issues/240),
-[issue 247](https://github.com/martinfrancois/psecheck/issues/247)
+[Issue 240](https://github.com/martinfrancois/seizurecheck/issues/240),
+[issue 247](https://github.com/martinfrancois/seizurecheck/issues/247)
 
 ## What Changes
 

@@ -21,15 +21,15 @@ error that `--version` takes no other argument, and exit with code 2.
 
 #### Scenario: Version is requested
 
-- **WHEN** a user runs `psecheck --version`
-- **THEN** standard output is `psecheck <version>` followed by a line feed, where `<version>` is
+- **WHEN** a user runs `seizurecheck --version`
+- **THEN** standard output is `seizurecheck <version>` followed by a line feed, where `<version>` is
   the tool version
 - **AND** standard error is empty
 - **AND** the exit code is 0
 
 #### Scenario: The version flag comes with a file
 
-- **WHEN** a user runs `psecheck --version video.mp4`
+- **WHEN** a user runs `seizurecheck --version video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error says that `--version` takes no other argument
@@ -38,22 +38,22 @@ error that `--version` takes no other argument, and exit with code 2.
 
 ### Requirement: Help lists the rule sets
 
-`psecheck --help` SHALL print the usage to standard output and exit with code 0. The usage SHALL
-list every rule set psecheck has, each with the identifier `--standard` takes, its name and its
+`seizurecheck --help` SHALL print the usage to standard output and exit with code 0. The usage SHALL
+list every rule set seizurecheck has, each with the identifier `--standard` takes, its name and its
 edition, taken from the rule sets themselves, and SHALL name the FFmpeg version built into the
 program and its licence. When `--help` comes with any other argument, the command SHALL check no
 file and exit with code 2.
 
 #### Scenario: Help is requested
 
-- **WHEN** a user runs `psecheck --help`
+- **WHEN** a user runs `seizurecheck --help`
 - **THEN** standard output lists `itu-r-bt1702-3` with "ITU-R BT.1702-3" and each other rule set
   with its identifier, name and edition
 - **AND** the exit code is 0
 
 #### Scenario: Help with a file
 
-- **WHEN** a user runs `psecheck --help video.mp4`
+- **WHEN** a user runs `seizurecheck --help video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 
@@ -65,44 +65,44 @@ output, say on standard error what was wrong, and exit with code 2.
 
 #### Scenario: No file
 
-- **WHEN** a user runs `psecheck` without arguments
+- **WHEN** a user runs `seizurecheck` without arguments
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 
 #### Scenario: Two files
 
-- **WHEN** a user runs `psecheck a.mp4 b.mp4`
+- **WHEN** a user runs `seizurecheck a.mp4 b.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 
 ### Requirement: Every rule set unless the user selects some
 
-Without `--standard` the command SHALL analyse the file under every rule set psecheck has. With
-`--standard` it SHALL analyse it under the selected rule sets only, in the order psecheck lists
+Without `--standard` the command SHALL analyse the file under every rule set seizurecheck has. With
+`--standard` it SHALL analyse it under the selected rule sets only, in the order seizurecheck lists
 them, each once. `--standard` SHALL take a rule set's identifier or several separated by commas,
 and MAY be given more than once.
 
 #### Scenario: One rule set selected
 
-- **WHEN** a user runs `psecheck --standard wcag-2-3-1 video.mp4`
+- **WHEN** a user runs `seizurecheck --standard wcag-2-3-1 video.mp4`
 - **THEN** the output and the reports hold the WCAG 2.3.1 verdict and no other
 
 #### Scenario: Several rule sets in two ways
 
-- **WHEN** a user runs `psecheck --standard ofcom-annex-1,itu-r-bt1702-3 --standard ofcom-annex-1
+- **WHEN** a user runs `seizurecheck --standard ofcom-annex-1,itu-r-bt1702-3 --standard ofcom-annex-1
   video.mp4`
 - **THEN** the output holds the ITU-R BT.1702-3 verdict, then the Ofcom verdict, once each
 
 ### Requirement: An unknown rule set is refused
 
-An identifier psecheck does not know SHALL end the run with exit code 2 before any file is read,
+An identifier seizurecheck does not know SHALL end the run with exit code 2 before any file is read,
 with a message that lists the identifiers it knows.
 
 #### Scenario: An unknown identifier
 
-- **WHEN** a user runs `psecheck --standard wcag-2-2 video.mp4`
+- **WHEN** a user runs `seizurecheck --standard wcag-2-2 video.mp4`
 - **THEN** the exit code is 2
-- **AND** standard error lists the identifiers psecheck knows
+- **AND** standard error lists the identifiers seizurecheck knows
 
 ### Requirement: Exit code from the selected rule sets
 
@@ -138,7 +138,7 @@ be written, and an internal error.
 
 #### Scenario: A missing file
 
-- **WHEN** a user runs `psecheck missing.mp4` and the file does not exist
+- **WHEN** a user runs `seizurecheck missing.mp4` and the file does not exist
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 - **AND** standard error names the file and says there is no verdict
@@ -162,7 +162,7 @@ be written, and an internal error.
 
 #### Scenario: A report that cannot be written
 
-- **WHEN** a user runs `psecheck --json /nonexistent/report.json video.mp4`
+- **WHEN** a user runs `seizurecheck --json /nonexistent/report.json video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty
 
@@ -173,7 +173,7 @@ exit code 2 before the file is read.
 
 #### Scenario: A report over the file to check
 
-- **WHEN** a user runs `psecheck --json video.mp4 video.mp4`
+- **WHEN** a user runs `seizurecheck --json video.mp4 video.mp4`
 - **THEN** the exit code is 2
 - **AND** the file `video.mp4` is unchanged
 
@@ -210,13 +210,13 @@ words of the HTML report.
 
 After the rule sets the summary SHALL give the viewing condition where a verdict depends on it,
 what about the file the verdicts do not cover, such as other video streams, the interpretations
-the verdicts relied on, the evidence notes of the failing rule sets, and what psecheck does not
+the verdicts relied on, the evidence notes of the failing rule sets, and what seizurecheck does not
 check yet.
 
 #### Scenario: What a pass does not cover
 
 - **WHEN** any video is checked and the analysis does not check regular patterns
-- **THEN** the summary says that psecheck does not check regular patterns yet
+- **THEN** the summary says that seizurecheck does not check regular patterns yet
 
 ### Requirement: Colour only on a terminal
 
@@ -239,7 +239,7 @@ distance. Refer to ADR 0021 and ADR 0070.
 
 #### Scenario: A stated screen
 
-- **WHEN** a user runs `psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4`
+- **WHEN** a user runs `seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4`
 - **THEN** the reports record a stated viewing condition of 509 by 286 mm seen from 711 mm
 - **AND** the summary holds no viewing-condition warning
 
@@ -251,7 +251,7 @@ distance. Refer to ADR 0021 and ADR 0070.
 
 #### Scenario: A screen without a distance
 
-- **WHEN** a user runs `psecheck --screen-mm 509x286 video.mp4`
+- **WHEN** a user runs `seizurecheck --screen-mm 509x286 video.mp4`
 - **THEN** the exit code is 2
 
 ### Requirement: Reports on request
@@ -264,13 +264,13 @@ exit code 2.
 
 #### Scenario: JSON to a file and HTML
 
-- **WHEN** a user runs `psecheck --json report.json --html report.html video.mp4`
+- **WHEN** a user runs `seizurecheck --json report.json --html report.html video.mp4`
 - **THEN** both files are written, the summary goes to standard output, and the exit code is the
   verdict's
 
 #### Scenario: JSON to standard output
 
-- **WHEN** a user runs `psecheck --json - video.mp4`
+- **WHEN** a user runs `seizurecheck --json - video.mp4`
 - **THEN** standard output holds the JSON report and nothing else
 
 ### Requirement: A still frame for each failure

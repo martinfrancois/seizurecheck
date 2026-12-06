@@ -14,7 +14,7 @@ The frame-number reader clears its count whenever a parameter-set map entry chan
 an unused PPS. Adding a valid unused PPS immediately before the 3-to-5 gap in the generated
 missing-frame fixture makes the decoder accept that damaged file to EOF. The unchanged complete
 nine-frame control still decodes identically with the same insertion. This reproduces the reset
-case of [issue 27](https://github.com/martinfrancois/psecheck/issues/27).
+case of [issue 27](https://github.com/martinfrancois/seizurecheck/issues/27).
 When should a parameter-set change restart frame-number comparisons?
 
 ## Decision Drivers
@@ -53,7 +53,7 @@ description still clears the count. IDR and the existing 0/1 allowance remain un
 
 ### Confirmation
 
-Run `cargo test --locked -p psecheck-decode`. The public test
+Run `cargo test --locked -p seizurecheck-decode`. The public test
 `an_unused_picture_set_does_not_hide_a_missing_h264_frame` checks four emitted frames, damage
 at byte 2060, the exact 3-to-5 diagnostic and termination after the error. Its valid-file control
 compares all nine Frames, including pixels, format and timestamps, with the original.
@@ -100,4 +100,4 @@ The pinned helper v9.0.2-1 identifies the
 list. `libavcodec/h264_slice.c` selects `pps->sps`, reads the frame number at that SPS's width
 and compares it with the preceding number in `h264_field_start`. Adding an unused PPS does
 not reset that preceding number. FFmpeg fills the known missing-frame case without an error;
-psecheck's independent check must therefore retain its history to refuse it.
+seizurecheck's independent check must therefore retain its history to refuse it.

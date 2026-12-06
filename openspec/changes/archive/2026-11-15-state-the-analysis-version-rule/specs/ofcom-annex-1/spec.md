@@ -5,7 +5,7 @@
 The rule set SHALL name its standard as "Ofcom Guidance Notes, Section 2, Annex 1" and its edition
 as the issue of 18 July 2017, and its verdicts are not provisional. Its analysis version SHALL go up
 with every change that could alter a verdict against this standard, as ADR 0032 records, and
-`crates/psecheck-core/tests/rule_set.rs` pins the current number. The scenarios below say what
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number. The scenarios below say what
 versions 1 to 4 covered.
 
 #### Scenario: The first analysis version
@@ -33,13 +33,13 @@ versions 1 to 4 covered.
 
 - **WHEN** a video is analysed against this rule set
 - **THEN** the result names Ofcom Guidance Notes, Section 2, Annex 1, the issue of 18 July 2017,
-  the analysis version that `crates/psecheck-core/tests/rule_set.rs` pins, not provisional
+  the analysis version that `crates/seizurecheck-core/tests/rule_set.rs` pins, not provisional
 
 ## REMOVED Requirements
 
 ### Requirement: The rule set states its edition and analysis version
 
 **Reason**: It stated a number that every raise of the analysis version made wrong. The added
-requirement states the rule and leaves the number to `crates/psecheck-core/tests/rule_set.rs`.
+requirement states the rule and leaves the number to `crates/seizurecheck-core/tests/rule_set.rs`.
 
 **Migration**: None; the code and the results do not change.

@@ -4,7 +4,7 @@
 
 `avformat_find_stream_info` in FFmpeg's `libavformat/demux.c` opens a decoder context of its own
 for every stream and decodes packets of each until it knows what the container does not state
-(`try_decode_frame`). These contexts have no `opaque` pointer, so psecheck's log callback could
+(`try_decode_frame`). These contexts have no `opaque` pointer, so seizurecheck's log callback could
 not tell them apart and counted their errors as damage of the file. See proposal.md.
 
 ## Goals / Non-Goals
@@ -17,7 +17,7 @@ not tell them apart and counted their errors as damage of the file. See proposal
 
 ## Decisions
 
-- The log callback drops a message when its context is a decoder context that psecheck did not
+- The log callback drops a message when its context is a decoder context that seizurecheck did not
   open and whose `codec_type` is audio, subtitle or attachment. Such a context decodes one
   stream, and its parser logs through it too. One list, `NEVER_VIDEO` in `ffi/log.rs`, names
   the three kinds.

@@ -1,0 +1,1677 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "seizurecheck report",
+  "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.",
+  "type": "object",
+  "properties": {
+    "input": {
+      "$ref": "#/$defs/InputFile"
+    },
+    "not_checked": {
+      "description": "What seizurecheck does not check yet, for example flashes on a moving object. A pass says\nnothing about these. They are some of the cases a pass does not cover, and\n`what_a_pass_does_not_cover` names the page that lists all of them.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "presentation": {
+      "description": "Explicit presentation assumption and source correspondence, absent for stored pictures.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PresentationReport"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rule_sets": {
+      "description": "One entry per analysed rule set, in the order they were analysed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RuleSetResult"
+      }
+    },
+    "schema_version": {
+      "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
+      "type": "string",
+      "const": "1.0"
+    },
+    "time_range": {
+      "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TimeRange"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tool_version": {
+      "description": "The version of seizurecheck that wrote the report.",
+      "type": "string"
+    },
+    "video": {
+      "$ref": "#/$defs/Video"
+    },
+    "viewing_condition": {
+      "$ref": "#/$defs/ViewingCondition"
+    },
+    "what_a_pass_does_not_cover": {
+      "description": "The page that lists every known case a pass does not cover, as a path in the seizurecheck\nrepository at the release of `tool_version`, for example\n`docs/what-a-pass-does-not-cover.md`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool_version",
+    "input",
+    "video",
+    "viewing_condition",
+    "not_checked",
+    "what_a_pass_does_not_cover",
+    "rule_sets"
+  ],
+  "$defs": {
+    "Area": {
+      "description": "A flash area or a pattern's area: pixels and their share of the region they were measured in.",
+      "type": "object",
+      "properties": {
+        "comparison": {
+          "description": "How the share breaks the limit.",
+          "$ref": "#/$defs/Comparison"
+        },
+        "limit": {
+          "description": "The rule set's limit as a share of the region. A rule set that fails when any pixel\nexceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`.",
+          "type": "number"
+        },
+        "pixels": {
+          "description": "Pixels of the area inside the region.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "region": {
+          "description": "Where the area was measured.",
+          "$ref": "#/$defs/Region"
+        },
+        "region_pixels": {
+          "description": "Pixels in the region.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "share": {
+          "description": "`pixels` divided by `region_pixels`.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pixels",
+        "region",
+        "region_pixels",
+        "share",
+        "limit",
+        "comparison"
+      ]
+    },
+    "BalancedTransitions": {
+      "description": "How many of a failure's transitions are balanced. The frame is cut into boxes, 128 pixels a\nside at 1920 by 1080 and scaled with the frame. A transition is balanced when the rising and\nthe falling transitions of the flash area in its box, at its frame, differ by a quarter of\ntheir number or less. Motion makes balanced transitions, and so do lights that are lit in\nturn and noise. seizurecheck counts all of them as flashing, and the still frames of the HTML\nreport show which it is. From the share that ADR 0158 gives on, the failure names the\ninterpretation that says so.",
+      "type": "object",
+      "properties": {
+        "balanced": {
+          "description": "Those of them that are balanced. At most `transitions`.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "share": {
+          "description": "`balanced` divided by `transitions`.",
+          "type": "number"
+        },
+        "transitions": {
+          "description": "The transitions of the pixels of the flash area, added up over the frames of the failure.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "transitions",
+        "balanced",
+        "share"
+      ]
+    },
+    "ColourDescription": {
+      "description": "The colour description the analysis used, by the names the decoder gives.",
+      "type": "object",
+      "properties": {
+        "matrix": {
+          "description": "Matrix from `Y'CbCr` to `R'G'B'`, for example `bt709`, or `rgb` for RGB input.",
+          "type": "string"
+        },
+        "primaries": {
+          "description": "Colour primaries, for example `bt709` or `bt2020`.",
+          "type": "string"
+        },
+        "range": {
+          "description": "Code value range: `limited` or `full`.",
+          "type": "string"
+        },
+        "transfer": {
+          "description": "Transfer function, for example `bt709`, `smpte2084` (PQ) or `arib-std-b67` (HLG).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "primaries",
+        "transfer",
+        "matrix",
+        "range"
+      ]
+    },
+    "Comparison": {
+      "description": "How a measured value breaks its limit.",
+      "oneOf": [
+        {
+          "description": "The value breaks the limit when it is larger than the limit.",
+          "type": "string",
+          "const": "more_than"
+        },
+        {
+          "description": "The value breaks the limit when it equals or exceeds the limit.",
+          "type": "string",
+          "const": "at_least"
+        }
+      ]
+    },
+    "CountEffect": {
+      "description": "What a count above a count limit does.",
+      "oneOf": [
+        {
+          "description": "The rule set fails.",
+          "type": "string",
+          "const": "fails"
+        },
+        {
+          "description": "The relaxed tier of the rule set applies, whose own limits then decide.",
+          "type": "string",
+          "const": "relaxed_tier"
+        }
+      ]
+    },
+    "CountLimit": {
+      "description": "A count limit of a rule set, for one kind of count.",
+      "type": "object",
+      "properties": {
+        "effect": {
+          "description": "What a count above the limit does.",
+          "$ref": "#/$defs/CountEffect"
+        },
+        "kind": {
+          "description": "What is counted.",
+          "$ref": "#/$defs/FailureKind"
+        },
+        "limit": {
+          "description": "A count above this value has the `effect` when the flash area is large enough.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "limit",
+        "effect"
+      ]
+    },
+    "CountScope": {
+      "description": "Which stretches of time `transition_counts` covers.",
+      "oneOf": [
+        {
+          "description": "Every stretch in which the count was above zero.",
+          "type": "string",
+          "const": "whole_video"
+        },
+        {
+          "description": "Only the failures, with the count during each. Outside them the count may have been\nabove zero and at or below the limit.",
+          "type": "string",
+          "const": "failures_only"
+        }
+      ]
+    },
+    "CountStretch": {
+      "description": "A stretch of time in which a rule set's transition count was constant and above zero.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "The count during the stretch.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "end": {
+          "description": "When it ends.",
+          "$ref": "#/$defs/Time"
+        },
+        "kind": {
+          "description": "What was counted.",
+          "$ref": "#/$defs/FailureKind"
+        },
+        "lower_bound": {
+          "description": "Whether the actual count is at least this value because retained history\nsaturated.",
+          "type": "boolean"
+        },
+        "start": {
+          "description": "When the stretch starts.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "kind",
+        "start",
+        "end",
+        "count",
+        "lower_bound"
+      ]
+    },
+    "Curve": {
+      "description": "A curve from code values to the light of a screen.",
+      "oneOf": [
+        {
+          "description": "The sRGB transfer function of IEC 61966-2-1.",
+          "type": "string",
+          "const": "srgb"
+        },
+        {
+          "description": "The reference display of ITU-R BT.1886.",
+          "type": "string",
+          "const": "bt1886"
+        },
+        {
+          "description": "The voltage table of the Ofcom Guidance Notes, Section 2, Annex 1.",
+          "type": "string",
+          "const": "ofcom_table"
+        },
+        {
+          "description": "The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.",
+          "type": "string",
+          "const": "pq"
+        },
+        {
+          "description": "HLG on the reference display of ITU-R BT.2100.",
+          "type": "string",
+          "const": "hlg"
+        }
+      ]
+    },
+    "DarkerStateShare": {
+      "description": "A share of the darker state that limits a change, from a level of the darker state on.",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "description": "See `numerator`.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "from_cd_m2": {
+          "description": "The share applies when the darker state is at this many cd/m2 or more.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "numerator": {
+          "description": "The limit is `numerator / denominator` of the darker state.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "from_cd_m2",
+        "numerator",
+        "denominator"
+      ]
+    },
+    "EmptyFrameSlots": {
+      "description": "The slots of the grid of a video's frame rate that hold no frame, while the frames around\nthem sit on that grid. Each such slot lost its frame, or shows the frame before it for\nlonger. A file can lose a frame and still decode without an error, and a lost frame can be\none that flashes, so a pass says nothing about these slots. Why:\n`docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "How many slots hold no frame.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "first": {
+          "description": "Where the first slot that holds no frame starts.",
+          "$ref": "#/$defs/Time"
+        },
+        "frame_rate": {
+          "description": "The frame rate whose grid the frames sit on, as FFmpeg gives it for the stream.",
+          "$ref": "#/$defs/FrameRate"
+        },
+        "last": {
+          "description": "Where the last slot that holds no frame starts, the same as `first` for one slot.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "count",
+        "frame_rate",
+        "first",
+        "last"
+      ]
+    },
+    "EvidenceNote": {
+      "description": "A statement that a limit's number has little published evidence behind it. It is not an\ninterpretation: the number can be a standard's own.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Stable identifier.",
+          "type": "string"
+        },
+        "record": {
+          "description": "Path of the decision record with the sources, in the seizurecheck repository.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What a reader is told, in one sentence.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "summary",
+        "record"
+      ]
+    },
+    "Failure": {
+      "description": "One place where the video broke a rule set's limit.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "description": "The flash area, or the pattern's area, at the failure's peak.",
+          "$ref": "#/$defs/Area"
+        },
+        "balanced_transitions": {
+          "description": "How many of the transitions of the flash area are balanced, added up over the frames of\nthe failure. Present on a failure for luminance flashes whose flash area has at least as\nmany transitions as one box has pixels, and null on any other. For each limit of a relaxed tier, the flash area here is the pixels\nover the flash limit. The numbers describe the failure and change nothing else of it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BalancedTransitions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clause": {
+          "description": "The clause of the rule set's text that the video broke.",
+          "type": "string"
+        },
+        "end": {
+          "description": "When the failure ends.",
+          "$ref": "#/$defs/Time"
+        },
+        "focus": {
+          "description": "A display window around the densest place of pixels over the count at this\nTrace failure's first frame. This is a viewing aid, not the measured region\nor the bounds of the entire failure. Null for other rule sets.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Window"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interpretations": {
+          "description": "Identifiers of the interpretations this failure relied on besides those its rule set\nrelies on for every failure.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "What failed.",
+          "$ref": "#/$defs/FailureKind"
+        },
+        "lenient_readings_evaluated": {
+          "description": "Identifiers of the interpretations the verdict relied on that can decide this kind of\nfailure and whose lenient reading seizurecheck evaluates.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lenient_readings_not_evaluated": {
+          "description": "Identifiers of the interpretations the verdict relied on that can decide this kind of\nfailure and whose lenient reading seizurecheck does not evaluate, because it needs another\npass of a stage of the analysis. The failure can rest on one of them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limit": {
+          "description": "The limit of the clause that the video broke.",
+          "$ref": "#/$defs/Limit"
+        },
+        "measurements": {
+          "description": "Every measured value next to its limit.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Measurement"
+          }
+        },
+        "pattern": {
+          "description": "What the pattern check found in the largest failing pattern, so a reader can see what was\nfound. Present on a pattern failure and null on any other.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PatternFound"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recommendation": {
+          "description": "True when the clause is a recommendation, as ISO 9241-391 5.3.1 is: the text says the\ncontent should stay within it, and seizurecheck reports a breach as a failure.",
+          "type": "boolean"
+        },
+        "removed_under_lenient_readings": {
+          "description": "True when seizurecheck would not report this failure with every interpretation of\n`lenient_readings_evaluated` read leniently together.",
+          "type": "boolean"
+        },
+        "rests_on": {
+          "description": "Identifiers of the interpretations this failure rests on alone: under the lenient reading\nof any one of them, seizurecheck would not report the failure. Each is in\n`lenient_readings_evaluated`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rests_on_interpretation": {
+          "description": "True when the failure rests on an interpretation alone: `rests_on` names at least one.",
+          "type": "boolean"
+        },
+        "start": {
+          "description": "When the failure starts.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "kind",
+        "clause",
+        "recommendation",
+        "limit",
+        "start",
+        "end",
+        "measurements",
+        "area",
+        "interpretations",
+        "rests_on_interpretation",
+        "rests_on",
+        "removed_under_lenient_readings",
+        "lenient_readings_evaluated",
+        "lenient_readings_not_evaluated"
+      ]
+    },
+    "FailureKind": {
+      "description": "What a failure or a stretch of the transition count is about.",
+      "oneOf": [
+        {
+          "description": "Flashes of luminance.",
+          "type": "string",
+          "const": "luminance_flash"
+        },
+        {
+          "description": "Flashes to or from saturated red.",
+          "type": "string",
+          "const": "red_flash"
+        },
+        {
+          "description": "Abrupt changes of the whole picture, as the NHK/JBA guideline, revision of 1 April 2020,\ncounts them.",
+          "type": "string",
+          "const": "scene_change"
+        },
+        {
+          "description": "A regular pattern that neither changes nor flows, over the limit for stationary patterns.",
+          "type": "string",
+          "const": "stationary_pattern"
+        },
+        {
+          "description": "A regular pattern that changes direction, oscillates, flashes or reverses its contrast,\nover the limit for changing patterns.",
+          "type": "string",
+          "const": "changing_pattern"
+        }
+      ]
+    },
+    "FieldOrderOrigin": {
+      "description": "Evidence behind each source picture's reported field order.",
+      "oneOf": [
+        {
+          "description": "The decoder's retained per-picture flags.",
+          "type": "string",
+          "const": "decoder-output"
+        }
+      ]
+    },
+    "FrameRate": {
+      "description": "Frames per second, exact as a fraction and also as a number.",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "description": "Denominator of the exact frames per second.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "frames_per_second": {
+          "description": "The frames per second, `numerator / denominator`, for reading.",
+          "type": "number"
+        },
+        "numerator": {
+          "description": "Numerator of the exact frames per second.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "frames_per_second",
+        "numerator",
+        "denominator"
+      ]
+    },
+    "InputFile": {
+      "description": "The analysed file, identified without its location.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The file name without any directory.",
+          "type": "string"
+        },
+        "sha3_256": {
+          "description": "The SHA3-256 fingerprint of the file's bytes.",
+          "$ref": "#/$defs/Sha3Digest"
+        },
+        "size_bytes": {
+          "description": "The file's size in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "size_bytes",
+        "sha3_256"
+      ]
+    },
+    "Interpretation": {
+      "description": "A named, documented choice of a measurable value where a standard bans something without\nsaying how to measure it.",
+      "type": "object",
+      "properties": {
+        "applied_reading": {
+          "description": "The reading seizurecheck applies, in a few words that fit into a sentence, such as \"sRGB\ncurve on a screen with white at 200 cd/m2\". The sentences of the HTML report and the\nsummary name the interpretation by these words, with its identifier after them.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable identifier.",
+          "type": "string"
+        },
+        "lenient_reading": {
+          "description": "What seizurecheck does with the interpretation's lenient reading under this rule set.",
+          "$ref": "#/$defs/LenientReading"
+        },
+        "record": {
+          "description": "Path of the decision record in the seizurecheck repository.",
+          "type": "string"
+        },
+        "title": {
+          "description": "What was chosen, in one line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "applied_reading",
+        "record",
+        "lenient_reading"
+      ]
+    },
+    "LenientReading": {
+      "description": "What seizurecheck does with the lenient reading of an interpretation: the reading of the text\nunder which the fewest videos fail. The reasons are in\n`docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.",
+      "oneOf": [
+        {
+          "description": "seizurecheck evaluates the lenient reading exactly, and each failure says whether it rests on\nit.",
+          "type": "string",
+          "const": "evaluated"
+        },
+        {
+          "description": "The reading seizurecheck applies is already the lenient one.",
+          "type": "string",
+          "const": "applied"
+        },
+        {
+          "description": "seizurecheck does not evaluate the lenient reading, because it needs another pass of a stage\nof the analysis, or the file decoded again.",
+          "type": "string",
+          "const": "not_evaluated"
+        },
+        {
+          "description": "There is no lenient reading to test: no reading seizurecheck can measure fails fewer videos.\nThe readings weighed fail more videos of one kind and fewer of another, or there is no\nother reading.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "Limit": {
+      "description": "The limit a failure broke. A clause can have several, as rule 1 (3) of the NHK/JBA guideline\nhas.",
+      "oneOf": [
+        {
+          "description": "The flash limit: more transitions within one second than the rule set allows, over the\narea limit. The measurements give the count.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "flash_limit"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The flash limit of a relaxed tier, such as 5 flashes within one second under the NHK/JBA\nguideline. The measurements give the count against it.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "relaxed_flashes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The strength limit of a relaxed tier: flashing above the flash limit with runs stronger\nthan this, over the area limit. The area is the pixels with a stronger run.",
+          "type": "object",
+          "properties": {
+            "change_cd_m2": {
+              "description": "The strongest change a run may have, in cd/m2.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "comparison": {
+              "description": "How a run's change breaks it.",
+              "$ref": "#/$defs/Comparison"
+            },
+            "darker_state_share": {
+              "description": "For HDR content: from a darker state on, a share of the darker state takes the place\nof `change_cd_m2`. Null where the limit is the same for every darker state.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DarkerStateShare"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "relaxed_strength"
+            }
+          },
+          "required": [
+            "type",
+            "change_cd_m2",
+            "comparison"
+          ]
+        },
+        {
+          "description": "The duration limit of a relaxed tier: flashing above the flash limit that went on for\nlonger than the tier allows. The measurements give the duration against the limit.",
+          "type": "object",
+          "properties": {
+            "since": {
+              "description": "The first transition of the flashing.",
+              "$ref": "#/$defs/Time"
+            },
+            "type": {
+              "type": "string",
+              "const": "relaxed_duration"
+            },
+            "until": {
+              "description": "The latest transition of the flashing up to the end of the failure.",
+              "$ref": "#/$defs/Time"
+            }
+          },
+          "required": [
+            "type",
+            "since",
+            "until"
+          ]
+        },
+        {
+          "description": "The limit on scene changes within one second. The area is the most pixels that took part\nin one scene change of the failure, against the share a scene change needs.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "scene_changes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The area limit of a pattern rule. The measurements give the stripe pairs.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pattern_area"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "Measurement": {
+      "description": "A measured value next to the limit it broke.",
+      "type": "object",
+      "properties": {
+        "comparison": {
+          "description": "How the measured value breaks the limit.",
+          "$ref": "#/$defs/Comparison"
+        },
+        "limit": {
+          "description": "The rule set's limit.",
+          "type": "number"
+        },
+        "lower_bound": {
+          "description": "True when the analysis stopped counting at the measured value, so the true value can be\nhigher.",
+          "type": "boolean"
+        },
+        "measured": {
+          "description": "The measured value.",
+          "type": "number"
+        },
+        "quantity": {
+          "description": "What was measured.",
+          "$ref": "#/$defs/Quantity"
+        }
+      },
+      "required": [
+        "quantity",
+        "measured",
+        "lower_bound",
+        "limit",
+        "comparison"
+      ]
+    },
+    "PatternFound": {
+      "description": "What the pattern check found in the largest pattern of a pattern failure, at the frame where\nit was largest.",
+      "type": "object",
+      "properties": {
+        "even_pixels": {
+          "description": "The pattern's pixels whose stripes are even: each period within 1/8 of the next. At most\nthe pixels of the pattern area.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "longest_period": {
+          "description": "The longest period of a stripe pair among the pattern's pixels.",
+          "$ref": "#/$defs/StripePeriod"
+        },
+        "onset": {
+          "description": "When the first pixel of the failing patterns at the failure's start became a pattern\npixel. A pattern counts once it has been on screen for 0.5 s.",
+          "$ref": "#/$defs/Time"
+        },
+        "shortest_period": {
+          "description": "The shortest period of a stripe pair among the pattern's pixels.",
+          "$ref": "#/$defs/StripePeriod"
+        }
+      },
+      "required": [
+        "onset",
+        "shortest_period",
+        "longest_period",
+        "even_pixels"
+      ]
+    },
+    "PhotometricModel": {
+      "description": "The photometric model of a verdict: the curve from code values to light, and the brightest\nlight it gives.",
+      "type": "object",
+      "properties": {
+        "curve": {
+          "description": "The curve the code values were read with.",
+          "$ref": "#/$defs/Curve"
+        },
+        "peak_cd_m2": {
+          "description": "The white of an SDR curve, or the peak of an HDR one, in cd/m2.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "curve",
+        "peak_cd_m2"
+      ]
+    },
+    "PresentationFailure": {
+      "description": "Identities of a failure's endpoints and still frame under the explicit model.",
+      "type": "object",
+      "properties": {
+        "failure": {
+          "description": "Zero-based failure index within that rule set.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "first": {
+          "description": "First failing sample.",
+          "$ref": "#/$defs/SourceSample"
+        },
+        "focus": {
+          "description": "Sample whose display focus is shown, when that failure has a focus.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceSample"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last": {
+          "description": "Last failing sample.",
+          "$ref": "#/$defs/SourceSample"
+        },
+        "rule_set": {
+          "description": "Rule-set identifier.",
+          "type": "string"
+        },
+        "still": {
+          "description": "Sample used for the HTML still.",
+          "$ref": "#/$defs/SourceSample"
+        }
+      },
+      "required": [
+        "rule_set",
+        "failure",
+        "first",
+        "last",
+        "still"
+      ]
+    },
+    "PresentationField": {
+      "description": "Part of the stored picture used by one sample.",
+      "oneOf": [
+        {
+          "description": "Even stored rows, starting at row 0.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "Odd stored rows, starting at row 1.",
+          "type": "string",
+          "const": "bottom"
+        },
+        {
+          "description": "An unchanged progressive picture.",
+          "type": "string",
+          "const": "whole-picture"
+        }
+      ]
+    },
+    "PresentationIntervalOrigin": {
+      "description": "Independent declaration establishing picture duration.",
+      "oneOf": [
+        {
+          "description": "Exact scale/rate from the selected AVI stream header.",
+          "type": "string",
+          "const": "avi-stream-header"
+        },
+        {
+          "description": "Exact MPEG-2 sequence rate.",
+          "type": "string",
+          "const": "mpeg2-sequence"
+        },
+        {
+          "description": "Explicit contract supplied by a library caller.",
+          "type": "string",
+          "const": "caller-declared"
+        }
+      ]
+    },
+    "PresentationModel": {
+      "description": "Supported explicit reconstruction models.",
+      "oneOf": [
+        {
+          "description": "Repeat rows from the selected field at exact half-picture intervals.",
+          "type": "string",
+          "const": "spatial-bob-repeat"
+        }
+      ]
+    },
+    "PresentationOrder": {
+      "description": "Fixed order of a source or analysis sequence.",
+      "oneOf": [
+        {
+          "description": "One progressive picture per sample.",
+          "type": "string",
+          "const": "progressive"
+        },
+        {
+          "description": "Top then bottom field.",
+          "type": "string",
+          "const": "top-field-first"
+        },
+        {
+          "description": "Bottom then top field.",
+          "type": "string",
+          "const": "bottom-field-first"
+        }
+      ]
+    },
+    "PresentationReport": {
+      "description": "The explicit presentation measured instead of stored pictures.",
+      "type": "object",
+      "properties": {
+        "analysis_field_order": {
+          "description": "Prepared sample field order.",
+          "$ref": "#/$defs/PresentationOrder"
+        },
+        "assumption": {
+          "description": "What the reconstruction assumes about presentation, without identifying a player.",
+          "type": "string"
+        },
+        "failures": {
+          "description": "Source correspondence for each reported failure.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PresentationFailure"
+          }
+        },
+        "field_order_origin": {
+          "description": "Provenance of the retained per-picture field flags.",
+          "$ref": "#/$defs/FieldOrderOrigin"
+        },
+        "interval_origin": {
+          "description": "Independent source of picture durations, including the final picture.",
+          "$ref": "#/$defs/PresentationIntervalOrigin"
+        },
+        "model": {
+          "description": "Name of the selected reconstruction.",
+          "$ref": "#/$defs/PresentationModel"
+        },
+        "samples": {
+          "description": "Number of samples offered, including time-range warm-up and trailing margin.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_field_order": {
+          "description": "Source field order used by this fixed-order model.",
+          "$ref": "#/$defs/PresentationOrder"
+        },
+        "source_pictures": {
+          "description": "Number of source pictures represented through the last sample offered to analysis.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source_video": {
+          "description": "Stored-picture format before reconstruction.",
+          "$ref": "#/$defs/Video"
+        }
+      },
+      "required": [
+        "model",
+        "assumption",
+        "source_video",
+        "source_field_order",
+        "field_order_origin",
+        "analysis_field_order",
+        "source_pictures",
+        "samples",
+        "interval_origin",
+        "failures"
+      ]
+    },
+    "Quantity": {
+      "description": "A measured quantity.",
+      "oneOf": [
+        {
+          "description": "Transitions within one second. Two transitions make one flash.",
+          "type": "string",
+          "const": "transitions_in_one_second"
+        },
+        {
+          "description": "Scene changes within one second.",
+          "type": "string",
+          "const": "scene_changes_in_one_second"
+        },
+        {
+          "description": "How long a state lasted, in seconds.",
+          "type": "string",
+          "const": "duration_seconds"
+        },
+        {
+          "description": "Light-dark pairs of stripes in a pattern.",
+          "type": "string",
+          "const": "stripe_pairs"
+        }
+      ]
+    },
+    "Region": {
+      "description": "Where an area was measured.",
+      "oneOf": [
+        {
+          "description": "The whole frame.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "whole_frame"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A window inside the frame.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "window"
+            }
+          },
+          "$ref": "#/$defs/Window",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "RuleSetKind": {
+      "description": "Whether a rule set belongs to a published standard or to a proposal.",
+      "oneOf": [
+        {
+          "description": "A published standard.",
+          "type": "string",
+          "const": "standard"
+        },
+        {
+          "description": "A proposal, such as the Trace Center 2024 proposal, which is not a standard.",
+          "type": "string",
+          "const": "proposal"
+        }
+      ]
+    },
+    "RuleSetResult": {
+      "description": "The result of one rule set.",
+      "type": "object",
+      "properties": {
+        "analysis_version": {
+          "description": "The rule set's analysis version: it goes up whenever a change could alter any verdict\nagainst it.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "count_limits": {
+          "description": "Per kind the rule set counts, the count above which it fails when the flash area is large\nenough and, for a kind with a relaxed tier, the count above which the tier applies. At\nmost one per kind and effect.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountLimit"
+          }
+        },
+        "evidence_notes": {
+          "description": "Statements that a limit of this rule set has little published evidence behind it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceNote"
+          }
+        },
+        "failures": {
+          "description": "Where and why the video broke the rule set's limits.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Failure"
+          }
+        },
+        "id": {
+          "description": "Stable identifier of the rule set, for example `itu-r-bt1702-3`.",
+          "type": "string"
+        },
+        "interpretations": {
+          "description": "Every interpretation the verdict relied on.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Interpretation"
+          }
+        },
+        "kind": {
+          "description": "Whether the rule set is a published standard or a proposal.",
+          "$ref": "#/$defs/RuleSetKind"
+        },
+        "name": {
+          "description": "The standard and edition, or the proposal, as a reader knows it.",
+          "type": "string"
+        },
+        "pattern_rule": {
+          "description": "Whether the rule set's text has a rule on regular patterns. Where it has none, as in WCAG\n2.3.1 and the Trace Center 2024 proposal, the verdict says nothing about patterns.",
+          "type": "boolean"
+        },
+        "photometric_model": {
+          "description": "How the analysis turned the stored colour values into light for this verdict.",
+          "$ref": "#/$defs/PhotometricModel"
+        },
+        "provisional": {
+          "description": "True for a provisional verdict: one against a standard whose published text seizurecheck has\nnot read.",
+          "type": "boolean"
+        },
+        "transition_counts": {
+          "description": "Per kind, the stretches of time in which the count this rule set compares with its limit\nwas above zero. The count is the number of transitions within the last second that the\nrule set's flash area reached. Stretches where it was zero are left out.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CountStretch"
+          }
+        },
+        "transition_counts_scope": {
+          "description": "Whether `transition_counts` covers the whole video or only the failures.",
+          "$ref": "#/$defs/CountScope"
+        },
+        "verdict": {
+          "description": "Pass or fail against this rule set. A fail lists at least one failure; a pass lists none.",
+          "$ref": "#/$defs/Verdict"
+        },
+        "verdict_under_lenient_readings": {
+          "description": "The verdict with the lenient readings seizurecheck evaluates for this rule set, of the\ninterpretations the verdict relied on, read together: pass when seizurecheck would report\nnone of the failures then, so when each has `removed_under_lenient_readings`. The\nreadings seizurecheck does not evaluate stay as applied, so a pass here says that the video\nwould pass under the lenient readings seizurecheck evaluates, and no more. `verdict` stays the verdict of the readings seizurecheck\napplies.",
+          "$ref": "#/$defs/Verdict"
+        },
+        "warnings": {
+          "description": "Findings that don't change the verdict.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          }
+        },
+        "window": {
+          "description": "The window the area limit was measured in, in pixels of the frame, or null for a rule set\nthat measures the whole frame. It depends on the viewing condition.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WindowSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "analysis_version",
+        "verdict",
+        "verdict_under_lenient_readings",
+        "provisional",
+        "failures",
+        "warnings",
+        "interpretations",
+        "transition_counts",
+        "count_limits",
+        "transition_counts_scope",
+        "photometric_model",
+        "evidence_notes",
+        "pattern_rule"
+      ]
+    },
+    "Sha3Digest": {
+      "description": "A SHA3-256 digest as 64 lowercase hexadecimal digits.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "SourceSample": {
+      "description": "Source identity of one reported presentation sample.",
+      "type": "object",
+      "properties": {
+        "field": {
+          "description": "Top field, bottom field, or whole progressive picture.",
+          "$ref": "#/$defs/PresentationField"
+        },
+        "picture": {
+          "description": "Zero-based source picture index.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sample": {
+          "description": "Zero-based presentation index from the beginning of the file.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "time": {
+          "description": "Exact time relative to the first presentation sample.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "sample",
+        "picture",
+        "field",
+        "time"
+      ]
+    },
+    "StripePeriod": {
+      "description": "The period of a light and a dark stripe.",
+      "type": "object",
+      "properties": {
+        "cycles_per_degree": {
+          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000.",
+          "type": "number"
+        },
+        "pixels": {
+          "description": "The mean period along the scan line with the shortest one, in pixels of the frame, in\nsteps of 1/16 pixel, rounded down.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pixels",
+        "cycles_per_degree"
+      ]
+    },
+    "Time": {
+      "description": "A time from the start of the video, exact as a fraction of seconds and also in seconds.",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "description": "Denominator of the exact time in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "numerator": {
+          "description": "Numerator of the exact time in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "seconds": {
+          "description": "The time in seconds, `numerator / denominator`, for reading.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "seconds",
+        "numerator",
+        "denominator"
+      ]
+    },
+    "TimeRange": {
+      "description": "A part of the file, in time from its first frame. The verdicts of a report with a time range\ncover the frames shown from `from` to `to`, both included, and say nothing about the rest of\nthe file.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "Where the range starts.",
+          "$ref": "#/$defs/Time"
+        },
+        "margin_after": {
+          "description": "How long after `to` the analysis went on reading, for the rule sets that decide a frame\nonly once the frames after it are known. Nothing found there is reported.",
+          "$ref": "#/$defs/Time"
+        },
+        "margin_before": {
+          "description": "How long before `from` the analysis started to read, so that every window of a rule set\nthat ends inside the range saw what it looks back over. The verdicts are those of a video\nthat begins with the frame on screen then. A flash failure in the range is the one the\nwhole file has there, and a warning or a pattern result at an edge of the range can\ndiffer from the whole file's. Nothing found before `from` is reported.",
+          "$ref": "#/$defs/Time"
+        },
+        "to": {
+          "description": "Where the range ends.",
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "margin_before",
+        "margin_after"
+      ]
+    },
+    "UncountedPixels": {
+      "description": "Why the stripes of an uncounted pattern were not counted, in pixels of the frame. A pixel can\nbe in both.",
+      "type": "object",
+      "properties": {
+        "checkerboard_pixels": {
+          "description": "Pixels whose stripes cross like a checkerboard.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "incoherent_pixels": {
+          "description": "Pixels whose stripes do not continue from one line to the next.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "incoherent_pixels",
+        "checkerboard_pixels"
+      ]
+    },
+    "UnstatedLength": {
+      "description": "What the file shows about its end when the selected video stream has no verified total\nlength or frame count. This includes elementary streams, MPEG transport or program\nstreams, AVI, IVF, FLV and ASF written without a length, and fragmented MP4. A cut at a\nframe boundary can leave a file that looks complete. A pass says nothing about frames\nafter its end. Why:\n`docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,\n`docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,\nand `docs/adr/0236-fragmented-mp4-box-sizes-show-cuts.md`.",
+      "type": "object",
+      "properties": {
+        "missing_at_the_end": {
+          "description": "How many frames are missing from a hole in the order the frames are shown in, near the\nend of the file: the stream was cut after a frame coded ahead of frames shown before it.\nNull when the order shows no such hole or cannot tell.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
+    },
+    "Verdict": {
+      "description": "A pass or fail of the video against one rule set.",
+      "oneOf": [
+        {
+          "description": "The video meets the rule set's limits as seizurecheck measures them.",
+          "type": "string",
+          "const": "pass"
+        },
+        {
+          "description": "The video breaks at least one of the rule set's limits.",
+          "type": "string",
+          "const": "fail"
+        }
+      ]
+    },
+    "Video": {
+      "description": "What was decoded from the file.",
+      "type": "object",
+      "properties": {
+        "colour": {
+          "description": "The colour description the analysis used.",
+          "$ref": "#/$defs/ColourDescription"
+        },
+        "duration": {
+          "description": "From the start of the first frame to the end of the last, or null when decoding stopped\nafter a time range that ended before the file did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "empty_frame_slots": {
+          "description": "The slots of the grid of the video's frame rate that hold no frame, or null when the\nframes leave none empty or do not sit on such a grid.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EmptyFrameSlots"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "description": "Frame height in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "unstated_length": {
+          "description": "What the file shows about its end when the selected video stream has no verified total\nlength or frame count. Null when the decoder gives no such note.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnstatedLength"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Frame width in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "colour"
+      ]
+    },
+    "ViewingCondition": {
+      "description": "The screen size and viewing distance the verdicts assume. Flash area under WCAG and the\nTrace proposal and the pattern checks depend on it.",
+      "oneOf": [
+        {
+          "description": "The user stated no viewing condition, so seizurecheck used its default: the video full screen\non a display of the given size in CSS pixels, and patterns seen from the given number of\npicture heights. Verdicts that depend on the viewing condition rest on these values, and\nwhoever shows them must say so (`docs/adr/0021-viewing-condition-default-with-override.md`).",
+          "type": "object",
+          "properties": {
+            "display_height_css_px": {
+              "description": "Height of the assumed display in CSS pixels.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "display_width_css_px": {
+              "description": "Width of the assumed display in CSS pixels.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "pattern_viewing_distance_picture_heights": {
+              "description": "Viewing distance for pattern checks, in picture heights.",
+              "type": "number"
+            },
+            "source": {
+              "type": "string",
+              "const": "default"
+            }
+          },
+          "required": [
+            "source",
+            "display_width_css_px",
+            "display_height_css_px",
+            "pattern_viewing_distance_picture_heights"
+          ]
+        },
+        {
+          "description": "The user stated the screen and the viewing distance.",
+          "type": "object",
+          "properties": {
+            "screen_height_mm": {
+              "description": "Height of the screen's picture in millimetres.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "screen_width_mm": {
+              "description": "Width of the screen's picture in millimetres.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "source": {
+              "type": "string",
+              "const": "stated"
+            },
+            "viewing_distance_mm": {
+              "description": "Distance from the viewer's eyes to the screen in millimetres.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "source",
+            "screen_width_mm",
+            "screen_height_mm",
+            "viewing_distance_mm"
+          ]
+        }
+      ]
+    },
+    "Warning": {
+      "description": "A finding that doesn't change the verdict.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "description": "The largest area the warning is about within its span, against the limit that area is\nover: the flash area for a relaxed tier, or the pixels of a pattern warning.",
+          "$ref": "#/$defs/Area"
+        },
+        "clause": {
+          "description": "The clause of the rule set's text it refers to.",
+          "type": "string"
+        },
+        "end": {
+          "description": "When it ends.",
+          "$ref": "#/$defs/Time"
+        },
+        "interpretations": {
+          "description": "Identifiers of the interpretations it relied on.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "What the warning is about.",
+          "$ref": "#/$defs/WarningKind"
+        },
+        "start": {
+          "description": "When it starts.",
+          "$ref": "#/$defs/Time"
+        },
+        "uncounted": {
+          "description": "For an uncounted pattern: of the pixels of `area`, those the pattern check did not count\nfor each reason. Null for any other kind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UncountedPixels"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "clause",
+        "start",
+        "end",
+        "area",
+        "interpretations"
+      ]
+    },
+    "WarningKind": {
+      "description": "What a warning is about.",
+      "oneOf": [
+        {
+          "description": "Extended flashing: flashing near the rule set's limits that fills at least 80% of a\nfive-second span. The texts mention it and set no limit, so it never changes a verdict.",
+          "type": "string",
+          "const": "extended_flashing"
+        },
+        {
+          "description": "The flashing of the warning's time span stays within the limits only under the relaxed\ntier of rule 1 (3) of the NHK/JBA guideline, revision of 1 April 2020. Other flashing can\nstill fail the video.",
+          "type": "string",
+          "const": "relaxed_tier"
+        },
+        {
+          "description": "No pattern is over an area limit, but the patterns of a frame together are.",
+          "type": "string",
+          "const": "patterns_add_up"
+        },
+        {
+          "description": "For 0.5 s or longer, stripes over 25% of the frame were not counted, because they do not\ncontinue from one line to the next or cross like a checkerboard.",
+          "type": "string",
+          "const": "uncounted_pattern"
+        },
+        {
+          "description": "A pattern over 25% of the frame flows smoothly in one direction, which the text exempts.",
+          "type": "string",
+          "const": "flowing_pattern"
+        },
+        {
+          "description": "A pattern over 25% of the frame left before it had been on screen for 0.5 s, a time the\ntext does not state.",
+          "type": "string",
+          "const": "short_pattern"
+        }
+      ]
+    },
+    "Window": {
+      "description": "A rectangle of pixels inside the frame, from its top left corner.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "x": {
+          "description": "Column of the left edge, 0 at the frame's left.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "y": {
+          "description": "Row of the top edge, 0 at the frame's top.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "WindowSize": {
+      "description": "The size of a window in pixels of the frame. It can be larger than the frame.",
+      "type": "object",
+      "properties": {
+        "height": {
+          "description": "Height in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "width": {
+          "description": "Width in pixels.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ]
+    }
+  }
+}

@@ -19,11 +19,11 @@ An H.264 or HEVC stream can carry an alternative transfer characteristics messag
 message of payload type 147 that names a transfer function in place of the one its sequence
 parameter sets state. HLG broadcasts carry one that names HLG, with sets that state the BT.2020
 transfer function, so that a display without HLG still shows a picture. FFmpeg gives the frames
-the transfer function of the message, and psecheck took it from the frames. But FFmpeg keeps a
+the transfer function of the message, and seizurecheck took it from the frames. But FFmpeg keeps a
 message in force until the decoder is closed, for frames whose own part of the stream has none
 (`h264_init_ps` in `libavcodec/h264_slice.c`, `export_stream_params_from_sei` in
 `libavcodec/hevc/hevcdec.c`), so a frame can get the transfer function of another part
-([issue 170](https://github.com/martinfrancois/psecheck/issues/170)). Should psecheck refuse
+([issue 170](https://github.com/martinfrancois/seizurecheck/issues/170)). Should seizurecheck refuse
 streams with the message, or read them, and which?
 
 ## Decision Drivers
@@ -48,7 +48,7 @@ FFmpeg reads on its own", because it keeps the ordinary HLG broadcast read as HL
 refusal would cost, and refuses the streams where FFmpeg gives a frame the message of another
 part, or gives frames other transfer functions by the thread that decodes them. It costs the
 H.264 stream as x264 writes it, with the message on key frames alone: such a stream gets no
-verdict ([issue 185](https://github.com/martinfrancois/psecheck/issues/185)).
+verdict ([issue 185](https://github.com/martinfrancois/seizurecheck/issues/185)).
 
 The decoder reads the messages of the SEI units of the stream that FFmpeg reads, and those of an
 HEVC decoder configuration. It passes over a message that names the unspecified transfer
@@ -68,7 +68,7 @@ frame threads hand the message on:
   it decoded itself. A part is a packet: every packet with a picture must have the message
   before it. x264 writes the message with key frames alone, and such a stream of nine frames with
   a key frame every third gave the frames HLG with one thread and BT.2020 for some frames with
-  four or sixteen. psecheck runs one thread per processor, so it refused the stream on one
+  four or sixteen. seizurecheck runs one thread per processor, so it refused the stream on one
   computer at the first frame whose tags changed and gave a verdict on another.
 
 A stream whose messages name two transfer functions, whose pictures come before the first
@@ -99,12 +99,12 @@ before.
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/alternative_transfer.rs` reads the HLG fixtures of
+`crates/seizurecheck-decode/tests/decode/alternative_transfer.rs` reads the HLG fixtures of
 `generate.sh` with the message in every sequence (HEVC) or every packet (H.264), and a join of
 two such HEVC streams, as HLG. It refuses an HEVC join of a stream with the message and one
 without, in both orders, a join of streams whose messages name HLG and PQ, and an H.264 stream
 with the message on key frames alone. The unit tests in
-`crates/psecheck-decode/src/alternative_transfer.rs` read the messages and the parts.
+`crates/seizurecheck-decode/src/alternative_transfer.rs` read the messages and the parts.
 
 ## Pros and Cons of the Options
 
@@ -129,13 +129,13 @@ characteristics message.
 
 ### Decode an H.264 stream with the message on one frame thread
 
-psecheck would open the decoder of an H.264 stream with the message on one thread and hold it
+seizurecheck would open the decoder of an H.264 stream with the message on one thread and hold it
 to the rule of HEVC, a message before every IDR picture. On one thread FFmpeg gives every frame
 after a message its transfer function, so a stream with the message on key frames alone would
 get HLG frames on every computer.
 
 * Good, because x264's HLG output would get a verdict.
-* Bad, because psecheck opens the decoder with one thread per processor
+* Bad, because seizurecheck opens the decoder with one thread per processor
   ([ADR 0083](0083-decoders-run-bit-exact-with-frame-threads.md)) before it reads a packet, so
   it would have to read ahead or open the decoder again, and such streams would decode slower.
   Issue 185 holds it.
@@ -160,5 +160,5 @@ at the first frame of the second part, whose tags changed, and
 an HLG frame. The three files read as HLG gave the same frames.
 
 FFmpeg's own sample `hevc/atc-sei-reset.hevc` has a sequence with the message and sets that
-state BT.2020, then one without either. FFmpeg 8.1.3 gives all eight frames HLG. psecheck
+state BT.2020, then one without either. FFmpeg 8.1.3 gives all eight frames HLG. seizurecheck
 refuses it already by ADR 0192, as its sets describe the colours in two ways.

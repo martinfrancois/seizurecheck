@@ -4,7 +4,7 @@
 
 `docs/architecture/analysis-model.md` is the design of the whole analysis. Its section on the
 photometric model names the screens for PQ and HLG content, and its rule set tables name each
-rule set's HDR limits. `psecheck-core` had SDR models only and refused PQ and HLG content. This
+rule set's HDR limits. `seizurecheck-core` had SDR models only and refused PQ and HLG content. This
 page says how the HDR models and limits are laid out in the code and which points the analysis
 model left open.
 
@@ -62,7 +62,7 @@ model left open.
   about, through the new conditions `PqContent`, `HlgContent` and `HdrContent`.
 - The analysis versions go up: ITU-R, Ofcom and ISO from 2 to 3, WCAG and the Trace proposal from
   1 to 2. The pinned digests of the Trace videos stay the same, because those videos are SDR.
-- `psecheck-testgen` gains the encodings `Bt2100Pq` and `Bt2100Hlg`: BT.2020 primaries, narrow
+- `seizurecheck-testgen` gains the encodings `Bt2100Pq` and `Bt2100Hlg`: BT.2020 primaries, narrow
   range. The threshold tests define their videos with them at 10 and 12 bit.
 
 ## Risks / Trade-offs

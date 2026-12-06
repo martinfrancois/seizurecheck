@@ -8,8 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Release results name each video
 
-Narrowed by [ADR 0318](0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md),
+Narrowed by [ADR 0318](0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md),
 which drops the comparison with a format 1 predecessor: no release ever published one.
+
+Narrowed by [ADR 0329](0329-the-version-numbers-restart-at-the-first-release.md): the format of the
+release results is 1 at the first release, and the formats this record names count no release.
 
 ## Context and Problem Statement
 
@@ -18,7 +21,7 @@ The release publishes the digests of the Trace results, as decided in
 A digest cannot tell a user which video changed verdict. The repository now has real-footage
 recordings, synthetic pattern expectations and documented rebuild expectations. How should the
 release publish and compare these results?
-[Issue 45](https://github.com/martinfrancois/psecheck/issues/45)
+[Issue 45](https://github.com/martinfrancois/seizurecheck/issues/45)
 
 ## Decision Drivers
 
@@ -66,7 +69,7 @@ and the other checked-in results.
 
 ### Generate every result during the release
 
-The release job renders and analyses the synthetic videos again and runs psecheck on the footage.
+The release job renders and analyses the synthetic videos again and runs seizurecheck on the footage.
 
 * Good, because a fresh record could include the broken limits for the real footage.
 * Bad, because a release needs another full analysis run and access to the media, and would need

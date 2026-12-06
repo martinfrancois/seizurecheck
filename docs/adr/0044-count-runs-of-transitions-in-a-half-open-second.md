@@ -17,7 +17,7 @@ All standards forbid more than three flashes within any one second, which ITU-R 
 out as six changes in luminance. The texts leave open whether a change in several steps is one
 transition or several, when a multi-step transition happens, and whether a seventh transition
 exactly one second after the first is inside "any one-second period". ITU-R and Ofcom add pacing
-allowances: leading edges 360 ms apart at 50 Hz, 334 ms at 60 Hz, or 9 frames. How does psecheck
+allowances: leading edges 360 ms apart at 50 Hz, 334 ms at 60 Hz, or 9 frames. How does seizurecheck
 count?
 
 ## Decision Drivers
@@ -56,7 +56,7 @@ as the 360 ms of ITU-R.
   short of ITU-R's 334 ms. The allowance is a sufficient condition in the text, and Trace expects
   a pass for ITU-R at exactly this spacing.
 * Bad, because at 30 frames per second Ofcom's "9 frames" taken literally would be 300 ms and
-  would pass a sequence that has seven transitions in 0.9 s. psecheck fails it.
+  would pass a sequence that has seven transitions in 0.9 s. seizurecheck fails it.
 
 ### Confirmation
 

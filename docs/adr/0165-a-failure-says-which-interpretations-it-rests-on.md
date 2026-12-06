@@ -19,17 +19,17 @@ report says where a verdict rests on an open reading. The lenient reading of an 
 the reading of the text under which the fewest videos fail. Until now no failure said whether it
 rests on one: [ADR 0110](0110-the-report-says-where-the-cores-result-is-incomplete.md) left
 `rests_on_interpretation` false, because the core listed interpretations per rule set and not per
-failure ([issue 34](https://github.com/martinfrancois/psecheck/issues/34)).
+failure ([issue 34](https://github.com/martinfrancois/seizurecheck/issues/34)).
 
-psecheck applies 54 interpretations across its six rule sets. For some, the lenient reading can be
+seizurecheck applies 54 interpretations across its six rule sets. For some, the lenient reading can be
 told from what the stages already hold: a run that started only because the pixel's last direction
 had expired, the leading edges of a pixel, the kind of a failure. For others it needs a stage to run
 a second time with other numbers, which would double its cost. Which lenient readings does
-psecheck evaluate, how exactly, and what may the report claim about the others?
+seizurecheck evaluate, how exactly, and what may the report claim about the others?
 
 ## Decision Drivers
 
-* The verdict stays the one of the readings psecheck applies
+* The verdict stays the one of the readings seizurecheck applies
   ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)). The lenient readings add fields
   and change no verdict, failure, count or area.
 * The report never claims more than was evaluated. A failure that remains under every evaluated
@@ -54,15 +54,15 @@ pictures, and names the readings it
 does not evaluate where a failure remains, so a report claims nothing it did not measure.
 
 Each interpretation has one of four classes, in its constant in
-`crates/psecheck-core/src/rule_set/interpretation.rs`:
+`crates/seizurecheck-core/src/rule_set/interpretation.rs`:
 
 * Evaluated exactly. Each failure says whether it rests on it.
 * Applied reading is the lenient one. The record named in the table decided the reading, and the
   other reading would fail more videos.
 * Not evaluated: it needs a second run of a stage, which the table names. Option B, a second stage
   behind an option that is off by default, is
-  [issue 94](https://github.com/martinfrancois/psecheck/issues/94).
-* No reading to test: the text leaves no other reading that psecheck could measure.
+  [issue 94](https://github.com/martinfrancois/seizurecheck/issues/94).
+* No reading to test: the text leaves no other reading that seizurecheck could measure.
 
 `RuleSet::lenient_of` gives the class of an interpretation under a rule set. It is the
 interpretation's own class, but for `four-rule-sets-judge-patterns`: leaving the pattern rule out
@@ -99,23 +99,23 @@ The eight evaluated readings and how the stages tell them apart:
 
 The report says, per failure, in the HTML report and the summary:
 
-* "This failure rests on `<id>` alone: under its lenient reading, psecheck would not report it."
+* "This failure rests on `<id>` alone: under its lenient reading, seizurecheck would not report it."
   "alone" is said only when one reading by itself removes the failure.
-* "No interpretation alone removes this failure, but psecheck would not report it under the lenient
+* "No interpretation alone removes this failure, but seizurecheck would not report it under the lenient
   readings it evaluates for it read together: `<ids>`."
 * "This failure rests on each of `<ids>` alone: under the lenient reading of any one of them,
-  psecheck would not report it."
-* "This failure remains under every lenient reading psecheck evaluates for it: `<ids>`.", or for a
-  kind of failure no evaluated reading can decide, "psecheck evaluates no lenient reading for this
+  seizurecheck would not report it."
+* "This failure remains under every lenient reading seizurecheck evaluates for it: `<ids>`.", or for a
+  kind of failure no evaluated reading can decide, "seizurecheck evaluates no lenient reading for this
   kind of failure."
 
-A failure that remains then gets "psecheck does not evaluate the lenient readings of `<ids>`, so
+A failure that remains then gets "seizurecheck does not evaluate the lenient readings of `<ids>`, so
 the failure can still rest on one of them." That sentence names the interpretations of the rule
 set that can decide this kind of failure, that the verdict relied on, and whose lenient reading is
 not evaluated, with the decoder's.
 
-Per rule set the video fails: "The video would pass under the lenient readings psecheck evaluates
-for this rule set." or "The video would still fail under the lenient readings psecheck evaluates
+Per rule set the video fails: "The video would pass under the lenient readings seizurecheck evaluates
+for this rule set." or "The video would still fail under the lenient readings seizurecheck evaluates
 for this rule set." Never a bare "would pass".
 
 The JSON report, schema version 2.3, adds `verdict_under_lenient_readings` to a rule set, and
@@ -126,7 +126,7 @@ names one. Each interpretation gets `lenient_reading`: `evaluated`, `applied`, `
 and a verdict under the lenient readings that contradicts the failures.
 
 `motion-counts-as-flashing` is outside the mechanism. Its lenient reading would take motion out of
-the count, and psecheck can't tell motion from flashing: the two readings measured for that were
+the count, and seizurecheck can't tell motion from flashing: the two readings measured for that were
 not adopted ([ADR 0140](0140-motion-stays-in-the-flash-count.md),
 [ADR 0156](0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)). So it has no reading to
 test, and a failure keeps the note of
@@ -147,18 +147,18 @@ digests and the analysis versions of
 
 * Good, because a reader sees per failure which open reading decides it, and per rule set whether
   the evaluated readings would pass the video.
-* Good, because a failure that remains under them names the readings psecheck does not evaluate,
+* Good, because a failure that remains under them names the readings seizurecheck does not evaluate,
   so nobody reads it as resting on no interpretation.
 * Bad, because 34 of the readings are not evaluated, among them every reading of the photometry and
   the pattern scan, so a failure can rest on one of them unseen until
-  [issue 94](https://github.com/martinfrancois/psecheck/issues/94) is done.
+  [issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) is done.
 * Bad, because the flashing pictures, where every pixel changes at every frame, take 6.4 and 7.2%
   more instructions per frame, over the 5% of the drivers. The coordinating agent, to which the
   owner delegated the choice, accepted this on 2026-11-15: the still, pan and noise pictures stay
   within the drivers, the reading that costs most, Ofcom's nine frames, is the one an audit found
   deciding a failure, and the close pair per direction, 0.8 and 0.6 points of it, is what a
   correct claim costs, since a leading edge can be a rise or a fall.
-  [Issue 100](https://github.com/martinfrancois/psecheck/issues/100) has a way to save part of it.
+  [Issue 100](https://github.com/martinfrancois/seizurecheck/issues/100) has a way to save part of it.
 * Bad, because a file with more than 2^30 - 1 frames gives no verdict.
 * Neutral, because each counting stage Ofcom reads holds 8 bytes more per pixel once it sees a
   transition.
@@ -166,10 +166,10 @@ digests and the analysis versions of
 ### Confirmation
 
 `the_record_gives_every_interpretation_the_class_the_code_gives_it` in
-`crates/psecheck-core/tests/rule_set.rs` reads the table below and fails when it and the code
+`crates/seizurecheck-core/tests/rule_set.rs` reads the table below and fails when it and the code
 differ, also when an interpretation is missing from the table. The tests in
-`crates/psecheck-core/tests/flash/lenient_readings.rs` and
-`crates/psecheck-core/tests/pattern/lenient_readings.rs` give, per evaluated reading, a video that
+`crates/seizurecheck-core/tests/flash/lenient_readings.rs` and
+`crates/seizurecheck-core/tests/pattern/lenient_readings.rs` give, per evaluated reading, a video that
 fails as applied and passes under the reading, one that fails under both, and a pair case where
 one exists. `a_failure_under_both_readings_lists_the_readings_not_evaluated` pins the readings a
 remaining failure names.
@@ -203,7 +203,7 @@ Each failure lists the interpretations of its kind, with no lenient evaluation.
 
 ## More Information
 
-The table gives every interpretation, the reading psecheck applies, its lenient reading, the
+The table gives every interpretation, the reading seizurecheck applies, its lenient reading, the
 class, the record that decided it and the rule sets it has that class under.
 `four-rule-sets-judge-patterns` has a row per class.
 

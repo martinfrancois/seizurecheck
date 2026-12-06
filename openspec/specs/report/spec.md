@@ -15,7 +15,7 @@ every JSON report SHALL be valid against it.
 #### Scenario: A report is written
 
 - **WHEN** a report is written as JSON
-- **THEN** its `schema_version` is `2.8`
+- **THEN** its `schema_version` is `1.0`
 - **AND** the document is valid against the JSON Schema in the repository
 
 #### Scenario: The model changes without the schema
@@ -25,10 +25,11 @@ every JSON report SHALL be valid against it.
 
 ### Requirement: Schema changes are versioned
 
-A change that removes or renames a field, changes its type or meaning, or narrows the values it
-may hold SHALL raise the major number of `schema_version` and reset the minor number. A change
-that only adds a field or an enumeration value SHALL raise the minor number. Readers SHALL be
-able to ignore fields and enumeration values they don't know.
+From the first release on, a change that removes or renames a field, changes its type or meaning,
+or narrows the values it may hold SHALL raise the major number of `schema_version` and reset the
+minor number, and a change that only adds a field or an enumeration value SHALL raise the minor
+number. Before it, `schema_version` stays 1.0, as ADR 0329 records. Readers SHALL be able to
+ignore fields and enumeration values they don't know.
 
 #### Scenario: A field is added
 
@@ -206,7 +207,7 @@ effect, or two stretches of one kind that overlap.
 
 ### Requirement: Viewing condition recorded
 
-The report SHALL record the viewing condition and whether the user stated it or psecheck used its
+The report SHALL record the viewing condition and whether the user stated it or seizurecheck used its
 default. A default condition SHALL carry the values it assumes: the display size in CSS pixels
 and the viewing distance for patterns in picture heights. A stated condition SHALL carry the
 screen's width and height and the viewing distance in millimetres.
@@ -230,7 +231,7 @@ ADR 0032 (`docs/adr/0032-tool-version-and-analysis-version-per-standard.md`).
 
 #### Scenario: Versions in a report
 
-- **WHEN** psecheck 0.1.0 writes a report with the ITU-R BT.1702-3 rule set at analysis version 3
+- **WHEN** seizurecheck 0.1.0 writes a report with the ITU-R BT.1702-3 rule set at analysis version 3
 - **THEN** the report gives the tool version `0.1.0` and that entry gives analysis version 3
 
 ### Requirement: Input file identified without its location
@@ -400,7 +401,7 @@ it without the warning. Refer to ADR 0021
 ### Requirement: Why rule sets disagree
 
 The HTML report SHALL explain in plain words that each rule set has its own limits and ways of
-measuring area, so a video can pass one and fail another, and that psecheck gives no verdict
+measuring area, so a video can pass one and fail another, and that seizurecheck gives no verdict
 across rule sets.
 
 #### Scenario: Rule sets disagree
@@ -454,7 +455,7 @@ set, and the input file's name, size and fingerprint.
 
 #### Scenario: Versions shown
 
-- **WHEN** psecheck 0.1.0 writes an HTML report with ITU-R BT.1702-3 at analysis version 3
+- **WHEN** seizurecheck 0.1.0 writes an HTML report with ITU-R BT.1702-3 at analysis version 3
 - **THEN** the report shows tool version 0.1.0, analysis version 3 and the fingerprint
 
 ### Requirement: Evidence notes
@@ -704,9 +705,9 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 - **WHEN** 9,999 of 10,000 transitions are balanced
 - **THEN** the share reads 99.9%, not 100%
 
-### Requirement: The report names what psecheck does not check
+### Requirement: The report names what seizurecheck does not check
 
-The report SHALL list what psecheck does not check yet in the video, and the HTML report SHALL say
+The report SHALL list what seizurecheck does not check yet in the video, and the HTML report SHALL say
 so next to the verdicts. Every report SHALL name flashes on a moving object. A stored-picture report of a video
 with a frame that holds two interlaced fields, or whose stream says it does, SHALL also name flashes
 between the two fields of an interlaced frame. Refer to ADR 0159
@@ -721,7 +722,7 @@ between the two fields of an interlaced frame. Refer to ADR 0159
 #### Scenario: A progressive video
 
 - **WHEN** the command writes a report of a video whose frames are all progressive
-- **THEN** its list of what psecheck does not check yet is `flashes on a moving object`
+- **THEN** its list of what seizurecheck does not check yet is `flashes on a moving object`
 
 #### Scenario: An interlaced video
 
@@ -784,12 +785,12 @@ other build. Refer to ADR 0161
 ### Requirement: Interpretations relied on and their lenient readings
 
 Each rule set's entry SHALL list every interpretation its verdict relied on, with its
-identifier, a title, the reading psecheck applies, its record and whether its lenient reading is
+identifier, a title, the reading seizurecheck applies, its record and whether its lenient reading is
 evaluated, applied, not evaluated or not there to test. That reading SHALL be the one in ADR
 0165's table, or for an interpretation of the decoder the one its code gives. The report SHALL refuse a failure or warning that names one its
 entry lacks. Refer to ADR 0014, ADR 0165 and ADR 0166.
 
-#### Scenario: The reading psecheck applies
+#### Scenario: The reading seizurecheck applies
 
 - **WHEN** a rule set relied on `red-flash-by-the-iso-definition`
 - **THEN** its interpretation in the JSON report has `applied_reading` "ISO's red flash
@@ -810,14 +811,14 @@ entry lacks. Refer to ADR 0014, ADR 0165 and ADR 0166.
 Each failure SHALL give the interpretations it rests on, whether the lenient readings remove it
 together, and the readings evaluated and not evaluated for it. Each rule set SHALL give its verdict
 under the lenient readings. The sentences of the HTML report SHALL name each interpretation by the
-reading psecheck applies, with its identifier in parentheses. Refer to ADR 0165 and ADR 0166.
+reading seizurecheck applies, with its identifier in parentheses. Refer to ADR 0165 and ADR 0166.
 
 #### Scenario: A failure rests on an interpretation alone
 
 - **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the
   interpretation `red-flash-by-the-iso-definition`
 - **THEN** the report writes that the failure rests on it alone, and the HTML report says that
-  under its lenient reading psecheck would not report it: "ISO's red flash definition, within the
+  under its lenient reading seizurecheck would not report it: "ISO's red flash definition, within the
   limits of luminance flashes (red-flash-by-the-iso-definition)"
 
 #### Scenario: A failure marked as resting on no interpretation it names
@@ -834,14 +835,14 @@ reading psecheck applies, with its identifier in parentheses. Refer to ADR 0165 
 #### Scenario: A failure that remains
 
 - **WHEN** a failure remains under every evaluated reading
-- **THEN** the HTML report names the readings psecheck does not evaluate for it, each by the
-  reading psecheck applies with its identifier, and says the failure can still rest on one of them
+- **THEN** the HTML report names the readings seizurecheck does not evaluate for it, each by the
+  reading seizurecheck applies with its identifier, and says the failure can still rest on one of them
 
 #### Scenario: A rule set under the lenient readings
 
 - **WHEN** a rule set fails and every failure is removed under the lenient readings
-- **THEN** the HTML report says the video would pass under the lenient readings psecheck
-  evaluates for this rule set, and that the verdict is the one of the readings psecheck applies
+- **THEN** the HTML report says the video would pass under the lenient readings seizurecheck
+  evaluates for this rule set, and that the verdict is the one of the readings seizurecheck applies
 
 ### Requirement: A failure for scene changes gives its limit with its count
 
@@ -882,7 +883,7 @@ SHALL keep the words as the analysis gives them.
 
 ### Requirement: The HTML report links what a pass does not cover
 
-After what psecheck does not check, the HTML report SHALL say that these are not the only cases a
+After what seizurecheck does not check, the HTML report SHALL say that these are not the only cases a
 pass does not cover, and link the page `docs/what-a-pass-does-not-cover.md` at the same Git
 reference as the decision records, whatever the verdicts. Refer to ADR 0193
 (`docs/adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md`).
@@ -890,10 +891,10 @@ reference as the decision records, whatever the verdicts. Refer to ADR 0193
 #### Scenario: A report with something not checked
 
 - **WHEN** an HTML report of a development build is given regular patterns as not checked
-- **THEN** it says "psecheck does not check regular patterns yet, so a pass says nothing about
+- **THEN** it says "seizurecheck does not check regular patterns yet, so a pass says nothing about
   them. These are not the only cases a pass does not cover. The page what a pass does not cover
   lists every known one.", with the page's name linked to
-  `https://github.com/martinfrancois/psecheck/blob/main/docs/what-a-pass-does-not-cover.md`
+  `https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md`
 
 #### Scenario: A pass and a fail
 
@@ -920,8 +921,7 @@ root, in `what_a_pass_does_not_cover`, the same for every build. Refer to ADR 01
 #### Scenario: Any JSON report
 
 - **WHEN** any JSON report is written
-- **THEN** it gives `"what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md"` and
-  schema version 2.5
+- **THEN** it gives `"what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md"`
 
 ### Requirement: The page has a row for every lenient applied reading
 
@@ -935,7 +935,7 @@ not. Refer to ADR 0193
 
 - **WHEN** a change classes an interpretation's applied reading as the lenient one and adds no row
   for it to the page
-- **THEN** a test in `crates/psecheck-core/tests/rule_set.rs` fails and names the interpretation
+- **THEN** a test in `crates/seizurecheck-core/tests/rule_set.rs` fails and names the interpretation
 
 #### Scenario: Other rule sets
 
@@ -944,7 +944,7 @@ not. Refer to ADR 0193
 
 ### Requirement: The page has a row for everything a report names as not checked
 
-The page of what a pass does not cover SHALL have a row, in its group of what psecheck does not
+The page of what a pass does not cover SHALL have a row, in its group of what seizurecheck does not
 look for, for each entry a report can name as not checked, and its rows SHALL name only
 interpretations the code has. A test SHALL fail when either does not hold.
 
@@ -979,7 +979,7 @@ are, where they are, and that a pass says nothing about them. No verdict SHALL c
 ### Requirement: The report names a format that states no length
 
 When the decoder notes unstated length, the JSON report SHALL give `video.unstated_length`.
-The summary and HTML SHALL say that psecheck has no verified total length or frame count for
+The summary and HTML SHALL say that seizurecheck has no verified total length or frame count for
 the selected video stream. They SHALL say that a cut at a frame boundary can look complete or,
 when the decoder noted a hole in display order near the end, how many frames the hole leaves
 out. No verdict SHALL change.
@@ -1043,7 +1043,7 @@ start or stated video end. Without a stated end, the last frame's start SHALL en
 
 ### Requirement: A failure can name a display focus separately from its measured area
 
-JSON schema 2.8 SHALL add optional `focus` to a failure, as a rectangle with `x`, `y`, `width`
+A failure SHALL have an optional `focus`, as a rectangle with `x`, `y`, `width`
 and `height` in source-frame pixels. A reported Trace failure SHALL name its first-frame
 display focus; other failures SHALL serialize null. This field SHALL NOT replace or alter
 `area.region`, the measured area or its limit.
@@ -1087,7 +1087,7 @@ reading, without claiming case-specific dependence of a pass on the earlier tran
 An explicit-presentation report SHALL name spatial-bob-repeat, its interpolation assumption,
 source and analysis formats, source-picture and sample counts, and duration provenance.
 Reported failure and still locations SHALL retain presentation index, source picture and
-field. Default fields SHALL retain their meanings; optional additions SHALL raise the minor schema version. The model SHALL NOT imply universal interlace coverage.
+field. Default fields SHALL retain their meanings; from the first release on, optional additions SHALL raise the minor schema version. The model SHALL NOT imply universal interlace coverage.
 
 #### Scenario: A failure begins in the second field
 

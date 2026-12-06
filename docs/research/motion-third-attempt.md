@@ -1,6 +1,6 @@
 # Motion, third attempt: one shift for the whole picture
 
-Measured on 2026-11-15 for [issue 37](https://github.com/martinfrancois/psecheck/issues/37), after
+Measured on 2026-11-15 for [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37), after
 the [first candidate](motion-prototype.md) and the [second](motion-second-attempt.md) were not
 adopted ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md),
 [ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)). This page holds
@@ -8,24 +8,24 @@ a diagnosis of the second reading, a third reading in six forms, every number ea
 measured with, and the pairs of pictures that all three attempts ran into. The third reading was
 not adopted either:
 [ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md). Its strictest
-form still passes flashes that psecheck's own tests pin, and it gains less than the second
+form still passes flashes that seizurecheck's own tests pin, and it gains less than the second
 attempt did.
 
-"Today" on this page is psecheck as it is. The words and the footage are those of the two earlier
+"Today" on this page is seizurecheck as it is. The words and the footage are those of the two earlier
 pages: the 24 harmless clips and the five flashing files of
 [the real-footage page](../reference-set/real-footage.md), areas as the largest flash area of
 luminance flashes, as a share of the frame for ITU-R, Ofcom and ISO (provisional) and of the
 densest window for WCAG. Under the Trace proposal any admitted area fails. Bold marks a failure.
 Flashing footage was judged on numbers and still frames, never on playback.
 
-How it was run. The reading lived in one throwaway build that is not in the repository: `psecheck`
+How it was run. The reading lived in one throwaway build that is not in the repository: `seizurecheck`
 on top of `71964b2` with the reading behind an environment variable that carries the search range
 and one bit per test. The flash check of `71964b2` is the flash check of today. The same build ran
 the test suites with the switch on.
 
 So every figure on this page was measured on a build that no longer exists, and none of them can be
 run again. The five scenes under [the scenes that became tests](#the-scenes-that-became-tests) are
-tests, which hold their verdicts today. The verdicts psecheck gives the same footage today are
+tests, which hold their verdicts today. The verdicts seizurecheck gives the same footage today are
 pinned in [real-footage-results.toml](../reference-set/real-footage-results.toml), and
 `cargo xtask real-footage` checks them.
 
@@ -103,7 +103,7 @@ What the table says:
 - The meadow and the fade to black are not motion of the picture. In the meadow a wing beats.
   In the fade nothing moves.
 - The LED flash is a warning: a shift explains up to 87% of the pixels a real flash changes.
-- The two shapes of [issue 52](https://github.com/martinfrancois/psecheck/issues/52), a pattern
+- The two shapes of [issue 52](https://github.com/martinfrancois/seizurecheck/issues/52), a pattern
   that turns and a pan across unequal stripes, fail in the pattern check and not in the flash
   count. No condition of the second reading touches them, and the third reading does not reach
   the pattern check either.
@@ -277,7 +277,7 @@ pass none of the 46.
 
 ### The scenes that became tests
 
-Five scenes are tests in `crates/psecheck-core/tests/flash/motion_acceptance.rs`, on frames of
+Five scenes are tests in `crates/seizurecheck-core/tests/flash/motion_acceptance.rs`, on frames of
 480 by 270 with half the lengths named above:
 
 1. `bars_lit_in_turn_whose_brightness_rises_from_bar_to_bar_fail_every_rule_set`: the bars
@@ -307,9 +307,9 @@ already had fail under A for the same reason.
 Test 5 differs from its scene under form A. The scene of the table passes WCAG, and the test,
 on a frame of half the size, fails it. The cause was not looked into.
 
-## psecheck's own tests
+## seizurecheck's own tests
 
-`cargo test -p psecheck-core --test flash --test documented_cases --test pattern` and the
+`cargo test -p seizurecheck-core --test flash --test documented_cases --test pattern` and the
 command's test on Trace's videos, with the switch on in the build on top of `71964b2`.
 
 - Form E: at least 39 tests of `flash` fail. The run was stopped there.
@@ -471,7 +471,7 @@ five pairs below are the cases where it could, and a flash made them.
 | 5 | A flash between or over a texture that moves | The texture alone | No. The shift explains a share of the flash's transitions by chance, half of them for a texture of two levels | Share: 7/8 of a tile | A flash on less than a seventh of a tile, and it keeps 9% to 67% of the transitions of the harmless clips |
 
 Pair 1 is the one no test on frames can settle. A fence filmed in a pan of a third of its period
-a frame and lights in three groups lit in turn are one sequence. psecheck fails it today, the
+a frame and lights in three groups lit in turn are one sequence. seizurecheck fails it today, the
 fence and the lights alike, because each pixel goes through pairs of opposing changes. Whether
 it should is a question for a text.
 [ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md#two-sequences-that-are-the-same-frames)

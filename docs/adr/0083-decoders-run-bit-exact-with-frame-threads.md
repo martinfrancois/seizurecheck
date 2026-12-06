@@ -14,7 +14,7 @@ did whether there was a verdict at all; the bit-exact flags and the plain invers
 
 ## Context and Problem Statement
 
-psecheck promises the same verdict on Linux, macOS and Windows, on x86-64 and ARM64. FFmpeg's
+seizurecheck promises the same verdict on Linux, macOS and Windows, on x86-64 and ARM64. FFmpeg's
 decoders use hand-written processor code that differs per platform. For codecs whose standard
 fixes every output bit, such as H.264, HEVC, VP9 and AV1, all of them give the same samples. MPEG-2,
 MPEG-4 Part 2 and Motion JPEG leave the inverse transform to the decoder within a tolerance, and
@@ -61,17 +61,17 @@ largest measured gain.
 
 ### Confirmation
 
-`every_fixture_decodes_to_its_pinned_digest` in `crates/psecheck-decode/tests/decode/digests.rs`
+`every_fixture_decodes_to_its_pinned_digest` in `crates/seizurecheck-decode/tests/decode/digests.rs`
 compares the decoded frames of every fixture with a pinned SHA3-256 digest. The hosted workflow
 runs it on Linux x86-64, macOS ARM64 and Windows x86-64. The speed can be measured again with
-`cargo run --release --package psecheck-decode --example decode_speed -- <video file>`.
+`cargo run --release --package seizurecheck-decode --example decode_speed -- <video file>`.
 
 ## Pros and Cons of the Options
 
 ### Bit-exact flags, the plain integer transform, and frame threads on all processors
 
 The decoder options are set once, in `DECODER_OPTIONS` and `open_decoder` of
-`crates/psecheck-decode/src/ffi/mod.rs`.
+`crates/seizurecheck-decode/src/ffi/mod.rs`.
 
 * Good, because the settings are FFmpeg's own, made for comparing its output across platforms.
 * Bad, because a decoder that has no frame threading still decodes on one thread.
@@ -120,7 +120,7 @@ once the analysis itself is faster than 400 frames per second.
 
 ## Inverse-transform cost on MPEG-2 and MJPEG
 
-Measured for [issue 20](https://github.com/martinfrancois/psecheck/issues/20) on 2026-11-19,
+Measured for [issue 20](https://github.com/martinfrancois/seizurecheck/issues/20) on 2026-11-19,
 from revision `fa4731dc5471509cc6cb8f1c4140e0ae31f78e7e`. The release `decode_speed` example
 reads each file into core frames, including sample copying and frame validation. Two builds
 differ only in `DECODER_OPTIONS`: the current `idct=simple` and an experimental `idct=auto`.
@@ -168,11 +168,11 @@ ffmpeg -hide_banner -loglevel error -nostdin \
   -f lavfi -i 'testsrc2=size=1920x1080:rate=30' -frames:v 300 -an \
   -c:v mjpeg -threads 1 -q:v 5 -pix_fmt yuvj420p \
   -color_primaries bt709 -color_trc bt709 -colorspace bt709 mjpeg.mkv
-ci/run cargo build --release --locked -p psecheck-decode --example decode_speed
+ci/run cargo build --release --locked -p seizurecheck-decode --example decode_speed
 ```
 
 Preserve the first executable outside the build directory. In a separate experimental checkout,
-change only `("idct", "simple")` to `("idct", "auto")` in `crates/psecheck-decode/src/ffi/mod.rs`
+change only `("idct", "simple")` to `("idct", "auto")` in `crates/seizurecheck-decode/src/ffi/mod.rs`
 and build the same example. Preserve that executable too. Run both with
 `taskset -c 0 <executable> <file>` on the same host, alternating their order over six pairs for
 each file. Use the example's reported frames per second, not container startup time.

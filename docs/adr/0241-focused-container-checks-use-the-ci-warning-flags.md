@@ -47,8 +47,8 @@ Run both commands in the same checkout. The second should name the same executab
 the test target fresh.
 
 ```sh
-ci/run env 'RUSTFLAGS=-D warnings' cargo test --locked -p psecheck-core --test rule_set --no-run -v
-ci/run cargo test --locked -p psecheck-core --test rule_set --no-run -v
+ci/run env 'RUSTFLAGS=-D warnings' cargo test --locked -p seizurecheck-core --test rule_set --no-run -v
+ci/run cargo test --locked -p seizurecheck-core --test rule_set --no-run -v
 ```
 
 Run `ci/run env 'RUSTFLAGS=-C debuginfo=0' printenv RUSTFLAGS` to check an explicit override.

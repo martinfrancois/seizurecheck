@@ -13,7 +13,7 @@ frame and date expiry from that observation, with the existing retention duratio
 
 ## Context and Problem Statement
 
-[Issue 137](https://github.com/martinfrancois/psecheck/issues/137) includes coarse diagonal
+[Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137) includes coarse diagonal
 stripes whose sampled edges register a reversal at different frames. At revision
 34745f0faf6e2a8cd8acc9357fdd922f56e4eafc, a 1920 by 1080 video with a 1008 by 720 patch of
 45-degree stripes, period 120 pixels, moving half a pixel each way over a 60-frame cycle,
@@ -92,7 +92,7 @@ age bound, so the pattern boundary limitation of ADR 0157 remains.
 
 Run the scanner replacement and same-pixel interval tests in `src/pattern/motion.rs`, the
 oscillation tests in `tests/pattern/oscillation.rs`, and the range tests in
-`tests/flash/time_range.rs`, all under `crates/psecheck-core`. Check exact failure spans for
+`tests/flash/time_range.rs`, all under `crates/seizurecheck-core`. Check exact failure spans for
 replacement, boundary crossing, pulse replacement and mixed replacement. Keep fixed and
 variable timestamp expiry tests at the one-second boundary. Run the complete ordinary local
 checks, the harmless-footage controls and the documented benchmark before merging.

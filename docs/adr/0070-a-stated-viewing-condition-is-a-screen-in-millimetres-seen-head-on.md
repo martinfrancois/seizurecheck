@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 The owner decided that a user can state the screen size and the viewing distance, and that
-psecheck then computes the real 10 degree field
+seizurecheck then computes the real 10 degree field
 ([ADR 0021](0021-viewing-condition-default-with-override.md)).
 [ADR 0049](0049-flash-area-windows-scale-with-the-frame.md) made that field a square with the
 pixel area of a 10 degree circle. Neither record says in which form the screen is stated, how a
@@ -88,7 +88,7 @@ reading.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/stated_viewing.rs` holds a quarter of the window, one pixel
+`crates/seizurecheck-core/tests/flash/stated_viewing.rs` holds a quarter of the window, one pixel
 less and one pixel more for the screen above, for a screen of one metre by one metre seen from
 two metres (310 pixels) and for a field larger than the frame. Its expected sizes were worked out
 in 60-digit decimal arithmetic outside the code base. The same file tests that squares of 4

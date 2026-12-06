@@ -10,8 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck will have an analysis part that decides the verdicts, a decoding part that links FFmpeg,
-a report part, the `psecheck` command and a generator for synthetic test videos. The analysis must
+seizurecheck will have an analysis part that decides the verdicts, a decoding part that links FFmpeg,
+a report part, the `seizurecheck` command and a generator for synthetic test videos. The analysis must
 give the same verdict on every platform, and the owner wants to keep the way open to run it in a
 browser later. FFmpeg can't go there, and decoder differences must not reach the verdict logic.
 The first pull request contains none of that code. How should the Rust code be laid out from the
@@ -26,27 +26,27 @@ start, and how much of the layout should exist before there is code to put in it
 
 ## Considered Options
 
-* A workspace with `psecheck-core`, `psecheck-cli` and an `xtask` crate, more crates when needed
+* A workspace with `seizurecheck-core`, `seizurecheck-cli` and an `xtask` crate, more crates when needed
 * One crate with modules
 * A workspace with all five planned crates from the start
 
 ## Decision Outcome
 
-Chosen option: "A workspace with `psecheck-core`, `psecheck-cli` and an `xtask` crate, more crates
+Chosen option: "A workspace with `seizurecheck-core`, `seizurecheck-cli` and an `xtask` crate, more crates
 when needed", because the boundary that matters most, analysis without FFmpeg, is then enforced by
 the dependency graph from the first commit, and nothing empty has to be maintained.
 
 ### Consequences
 
-* Good, because `psecheck-core` can't call FFmpeg by accident: the dependency would have to be
+* Good, because `seizurecheck-core` can't call FFmpeg by accident: the dependency would have to be
   added to its `Cargo.toml`, where a review sees it.
 * Good, because `[workspace.lints]` and `[workspace.package]` in the root `Cargo.toml` give every
   crate the same lint rules, edition and licence.
 * Good, because the record checker's three libraries are dependencies of `xtask` only.
-* Bad, because the planned crates `psecheck-decode`, `psecheck-report` and `psecheck-testgen` are
+* Bad, because the planned crates `seizurecheck-decode`, `seizurecheck-report` and `seizurecheck-testgen` are
   only a plan. Whoever adds the first of them may find a better split, and then writes a record
   that supersedes this one.
-* Neutral, because `psecheck-cli` reads its arguments by hand for now. With one flag there is
+* Neutral, because `seizurecheck-cli` reads its arguments by hand for now. With one flag there is
   nothing for an argument parser to do. The change that adds the first real option chooses a
   parser.
 * Neutral, because until analysis exists every call except `--version` exits with code 2, the
@@ -56,17 +56,17 @@ the dependency graph from the first commit, and nothing empty has to be maintain
 
 ### Confirmation
 
-The root `Cargo.toml` lists the members `crates/psecheck-core`, `crates/psecheck-cli` and `xtask`,
-plus the crates added later with their first code, such as `crates/psecheck-testgen`. `crates/psecheck-core/src/lib.rs` starts with `#![forbid(unsafe_code)]` and its crate
-documentation says it must not depend on FFmpeg. `cargo tree -p psecheck-core` shows no FFmpeg
+The root `Cargo.toml` lists the members `crates/seizurecheck-core`, `crates/seizurecheck-cli` and `xtask`,
+plus the crates added later with their first code, such as `crates/seizurecheck-testgen`. `crates/seizurecheck-core/src/lib.rs` starts with `#![forbid(unsafe_code)]` and its crate
+documentation says it must not depend on FFmpeg. `cargo tree -p seizurecheck-core` shows no FFmpeg
 binding.
 
 ## Pros and Cons of the Options
 
-### A workspace with `psecheck-core`, `psecheck-cli` and an `xtask` crate, more crates when needed
+### A workspace with `seizurecheck-core`, `seizurecheck-cli` and an `xtask` crate, more crates when needed
 
-A Cargo workspace with three members: `psecheck-core`, the library that will hold the analysis
-without FFmpeg and without `unsafe`, `psecheck-cli`, which builds the `psecheck` binary, and
+A Cargo workspace with three members: `seizurecheck-core`, the library that will hold the analysis
+without FFmpeg and without `unsafe`, `seizurecheck-cli`, which builds the `seizurecheck` binary, and
 `xtask`, which holds development commands and is never published or installed. Decoding,
 reporting and test generation get their own crates when their first code is written.
 
@@ -76,7 +76,7 @@ reporting and test generation get their own crates when their first code is writ
 
 ### One crate with modules
 
-A single `psecheck` crate, with analysis, decoding, reporting and the command as modules.
+A single `seizurecheck` crate, with analysis, decoding, reporting and the command as modules.
 
 * Good, because it is the simplest layout and the fastest to build.
 * Bad, because nothing stops the analysis module from using a decoder type, and a WebAssembly
@@ -85,7 +85,7 @@ A single `psecheck` crate, with analysis, decoding, reporting and the command as
 
 ### A workspace with all five planned crates from the start
 
-The workspace above plus empty `psecheck-decode`, `psecheck-report` and `psecheck-testgen` crates.
+The workspace above plus empty `seizurecheck-decode`, `seizurecheck-report` and `seizurecheck-testgen` crates.
 
 * Good, because the whole plan is visible in the directory tree.
 * Bad, because three crates would hold nothing but a manifest and a comment, and each still needs
@@ -100,6 +100,6 @@ small interface, and did not rule on the crate layout. He told the agents in tha
 (19:24 UTC) to work on their own and to decide and report later whatever is easy to change. This
 record is that report.
 
-`unsafe_code` is denied for the whole workspace and forbidden in `psecheck-core`. A later crate
+`unsafe_code` is denied for the whole workspace and forbidden in `seizurecheck-core`. A later crate
 that binds FFmpeg allows it with an attribute at the one site that needs it, and says there why
 the call is sound.

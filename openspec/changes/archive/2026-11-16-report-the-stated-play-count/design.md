@@ -27,5 +27,5 @@ See proposal.md.
 ## Risks / Trade-offs
 
 - A file read a second time: the readers skip all data but the blocks and chunks they need.
-- A GIF read by FFmpeg as playing one time fewer than browsers show it: psecheck never lets
+- A GIF read by FFmpeg as playing one time fewer than browsers show it: seizurecheck never lets
   FFmpeg repeat the packets, so only the report uses the count.

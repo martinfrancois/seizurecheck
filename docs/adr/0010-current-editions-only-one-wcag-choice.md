@@ -44,7 +44,7 @@ old-formula choice would mean maintaining a measurement its authors replaced.
 
 One principle comes with it: an old edition stays selectable only when a revision changes the
 binding rule. If ITU-R publishes a BT.1702-4 with different limits, the tool adds it and keeps
-BT.1702-3. A change to an informative note updates psecheck's measurement and gets a decision
+BT.1702-3. A change to an informative note updates seizurecheck's measurement and gets a decision
 record.
 
 Origin: interview decision by the owner, Q20, 2026-11-13. The agent first recommended the seventh
@@ -63,7 +63,7 @@ UTC). The owner answered "y" (19:08:35 UTC).
   2.3.1, measured with the current red definition".
 * Bad, because a few videos would get a different red result under the old formula, in both
   directions, and someone who wants the exact formula printed in WCAG 2.1 does not get it from
-  psecheck.
+  seizurecheck.
 * Bad, because a UK user whose delivery rules name BT.1702-2 gets a BT.1702-3 verdict. -2 already
   has the HDR rule; whether -3 changed any binding limit was not compared clause by clause, and the
   change that implements ITU-R must check it under the principle above.

@@ -12,14 +12,14 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Motion stays in the flash count after a fourth attempt
 ([ADR 0288](0288-a-flash-measured-on-a-region-is-not-adopted.md)). Nine of the 24 harmless clips
-fail at least one rule set ([issue 37](https://github.com/martinfrancois/psecheck/issues/37)), so
+fail at least one rule set ([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)), so
 a user will meet a failure on a video in which nothing flashes. What the report gives that user
 is the note of
 [ADR 0158](0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) in the
 words of [ADR 0166](0166-report-sentences-name-an-interpretation-by-its-reading.md).
 
 On the credits crawl of Tears of Steel the summary's line for the ITU-R failure ends "96.9% of
-the transitions of this failure are balanced, and psecheck counts them as flashing whatever makes
+the transitions of this failure are balanced, and seizurecheck counts them as flashing whatever makes
 them". The line does not name motion. The words of the interpretation, further down, say that
 motion makes such transitions and that "the verdict is a fail either way". Neither says what that
 means for the user: the failure may be wrong. A reader has to work that out from a term of the
@@ -27,7 +27,7 @@ glossary.
 
 ADR 0166 changed the words for the opposite reader. Words that flash against their background
 balance in full, and a reader who sees "motion" may dismiss a real flash
-([issue 123](https://github.com/martinfrancois/psecheck/issues/123)). How does the note serve
+([issue 123](https://github.com/martinfrancois/seizurecheck/issues/123)). How does the note serve
 both readers?
 
 ## Decision Drivers
@@ -36,7 +36,7 @@ both readers?
   alarm, and where to look.
 * A user whose video flashes is not led to dismiss the failure. This is the driver of ADR 0166,
   and it stays.
-* psecheck cannot tell motion from flashing. The note says so and never says that a failure is
+* seizurecheck cannot tell motion from flashing. The note says so and never says that a failure is
   motion.
 * No verdict, number, result digest or analysis version changes.
 
@@ -56,19 +56,19 @@ The words of `motion-counts-as-flashing` become: "Transitions are balanced where
 pixels turned brighter as darker in the same frame. Motion makes such transitions: a pan,
 scrolling text or a moving object. So do areas that flash in opposite directions, such as words
 that turn from black to white while their background turns from white to black, or lights that
-are lit in turn, and so does noise. psecheck cannot tell them apart and counts all of them as
+are lit in turn, and so does noise. seizurecheck cannot tell them apart and counts all of them as
 flashing, so the verdict is a fail either way. Where motion alone made them, the failure may be a
 false alarm. Where an area lights up and goes dark in place, the flashing is real. The still
 frames of the HTML report show which it is." The HTML report keeps ending them with "this report".
 
 The summary's line for the failure gives the share and then "so the failure may be a false alarm
-if motion alone made them and is real if an area flashes, and psecheck counts them as flashing
+if motion alone made them and is real if an area flashes, and seizurecheck counts them as flashing
 whatever makes them".
 
 The sentence about real flashing names what a reader can see in the still frames, an area that
 lights up and goes dark in place. With "in place" the sentence does not fit a bright object that
 crosses the picture. The sentence does not say "any other source", because noise is one of the sources and
-psecheck cannot know that a failure from noise is real flashing: ITU-R BT.1702-3 Annex 3 lists a
+seizurecheck cannot know that a failure from noise is real flashing: ITU-R BT.1702-3 Annex 3 lists a
 step against spurious detection from noise
 ([ADR 0140](0140-motion-stays-in-the-flash-count.md)).
 
@@ -88,18 +88,18 @@ The order of ADR 0166 stays too: the sign first, then everything that makes it, 
 
 ### Confirmation
 
-* `cargo test -p psecheck-cli --test findings a_failure_whose_transitions_are_balanced_says_so_in_every_report`
+* `cargo test -p seizurecheck-cli --test findings a_failure_whose_transitions_are_balanced_says_so_in_every_report`
   checks the words in the summary, the JSON and the HTML report.
-* `cargo test -p psecheck-cli --test findings text_that_flashes_against_its_background_carries_the_note_in_every_report`
+* `cargo test -p seizurecheck-cli --test findings text_that_flashes_against_its_background_carries_the_note_in_every_report`
   checks that a real flash carries the same words, with the sentence that such flashing is real.
-* `cargo test -p psecheck-report --test html says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpretation`
+* `cargo test -p seizurecheck-report --test html says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpretation`
   checks the note under a failure of the HTML report.
 
 ## Pros and Cons of the Options
 
 ### Name both outcomes side by side
 
-The note says that psecheck cannot tell the sources apart, that a failure from motion alone may
+The note says that seizurecheck cannot tell the sources apart, that a failure from motion alone may
 be a false alarm, and that the flashing is real where an area lights up and goes dark in place.
 The summary's line names both outcomes in one clause.
 
@@ -127,6 +127,6 @@ balanced.
 
 ## More Information
 
-The share of the street pan and the line of the credits crawl are psecheck's output at
+The share of the street pan and the line of the credits crawl are seizurecheck's output at
 `7e181e9b` on `tears-of-steel-street-pan.mov` and `tears-of-steel-credits-crawl.mov` of the
 reference media.

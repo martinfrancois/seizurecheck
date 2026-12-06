@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 At 5208e44c6352f98b6ab433ae1ebc409c46e430c8, `Levels::of` reads its predecessor before
 rotating the two cached rows. At column zero, the map comparison uses the preceding row
-but its cached level comes from two rows earlier. [Issue 278](https://github.com/martinfrancois/psecheck/issues/278)
+but its cached level comes from two rows earlier. [Issue 278](https://github.com/martinfrancois/seizurecheck/issues/278)
 records the defect. A scanner-generated horizontal dark stripe reads 200 cd/m² instead of
 0 at its second sample. How should the cache preserve the stripe's actual level?
 
@@ -51,7 +51,7 @@ a calculation that could alter a verdict, not a claim that the bounded probe fou
 
 ### Confirmation
 
-Run `cargo test --release -p psecheck-core --lib pattern::level` and the motion tests.
+Run `cargo test --release -p seizurecheck-core --lib pattern::level` and the motion tests.
 `scanner_stripe_at_first_column_reads_the_previous_row` establishes admission and direction
 through the real scanner before asserting 0 at the dark stripe's first and second samples.
 `scanner_levels_match_stripe_samples_across_band_starts_and_skipped_pixels` checks more than 7,000
@@ -96,4 +96,4 @@ fixtures, not universal output equivalence. The comparison preceded the version 
 Recorded footage results retain their measured prior analysis versions until a new actual run.
 This change does not relabel those records, alter expected verdicts or replace digest hashes to
 obtain agreement. Release-candidate evidence remains subject to the
-[release acceptance gate in issue 245](https://github.com/martinfrancois/psecheck/issues/245).
+[release acceptance gate in issue 245](https://github.com/martinfrancois/seizurecheck/issues/245).

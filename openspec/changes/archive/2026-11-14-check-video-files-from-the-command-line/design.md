@@ -2,8 +2,8 @@
 
 ## Context
 
-See proposal.md, "Why". `psecheck-decode` yields frames with exact timestamps, `psecheck-core`
-analyses them under a list of rule sets, and `psecheck-report` builds the JSON and HTML reports
+See proposal.md, "Why". `seizurecheck-decode` yields frames with exact timestamps, `seizurecheck-core`
+analyses them under a list of rule sets, and `seizurecheck-report` builds the JSON and HTML reports
 from an input model of its own (ADR 0061), with still frames the caller decodes (ADR 0062). The
 core keeps no frames and keeps the transition count only during a failure.
 

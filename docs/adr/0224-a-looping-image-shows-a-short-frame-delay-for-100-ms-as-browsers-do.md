@@ -17,10 +17,10 @@ FFmpeg gives it the delay of the image before.
 [ADR 0078](0078-animated-images-are-analysed-as-loops.md) repeats the frames of an animated image
 until 5 s after the end of its first pass, and says the extra work "has a limit that does not
 depend on the file". It does depend on the file: the number of passes is 5 s divided by the length
-of one pass. The fuzzer of [issue 21](https://github.com/martinfrancois/psecheck/issues/21) made
-an AVIF sequence of three frames that last 92 µs together, and psecheck decoded it about 54,000
+of one pass. The fuzzer of [issue 21](https://github.com/martinfrancois/seizurecheck/issues/21) made
+an AVIF sequence of three frames that last 92 µs together, and seizurecheck decoded it about 54,000
 times, more than 160,000 frames in 45 s, where a viewer sees no such thing
-([issue 225](https://github.com/martinfrancois/psecheck/issues/225)).
+([issue 225](https://github.com/martinfrancois/seizurecheck/issues/225)).
 
 A browser never shows a frame that short. Chromium, Firefox and Safari show a frame whose delay is
 10 ms or less for 100 ms, in one place that every format of animated image goes through:
@@ -92,10 +92,10 @@ delay where one browser keeps it, and bounds the work for any file.
   later frame of the pass starts later by what the frames before it gained, and the next pass
   starts again from the times the file states.
 * A delay of 0 lasts 100 ms in a GIF, an APNG or an animated WebP. FFmpeg's GIF and WebP readers
-  give it 100 ms already. psecheck sets the APNG reader's `default_fps` to 10 so that it does too,
+  give it 100 ms already. seizurecheck sets the APNG reader's `default_fps` to 10 so that it does too,
   and sets the WebP reader's `min_delay` to 0, so that the short delays it would lengthen on its
   own are lengthened and counted with the others. The frames FFmpeg hands on do not show that a
-  delay was 0, so psecheck counts those frames where it reads the file for the play count. In an
+  delay was 0, so seizurecheck counts those frames where it reads the file for the play count. In an
   AVIF sequence a delay of 0 starts the next frame at the same time, which the decoder already
   refuses, and leaves the last frame without a duration, which
   [ADR 0078](0078-animated-images-are-analysed-as-loops.md) refuses.
@@ -118,7 +118,7 @@ delay where one browser keeps it, and bounds the work for any file.
   an error that names the short frame delays and the loop tail. A pass ends when its last frame
   ends, and that frame lasts either 100 ms or more than 10 ms, so a pass is longer than 10 ms and
   the 5 s tail takes at most 500 passes: the bound refuses no file with the default tail. It
-  bounds the work of every other tail too, as a caller of `psecheck-decode` can set a longer one.
+  bounds the work of every other tail too, as a caller of `seizurecheck-decode` can set a longer one.
 * `Notes::lengthened_frame_delays` counts the frames of the first pass that state a delay of 0 or
   were lengthened. Above 0, the report lists the interpretation
   `short-frame-delays-shown-for-100-ms`, which names this record: "3 frame delays of the animated
@@ -135,18 +135,18 @@ delay where one browser keeps it, and bounds the work for any file.
 * Good, because every pass of an animated image now has a limit that holds for every file.
 * Bad, because a player that keeps the delays the file states, as FFmpeg's own does for a GIF
   delay of 10 ms, shows such an image faster than the analysis does.
-* Bad, because a caller of `psecheck-decode` that sets a tail longer than 1,000 passes of a short
+* Bad, because a caller of `seizurecheck-decode` that sets a tail longer than 1,000 passes of a short
   image gets an error where it got frames before.
 * Neutral, because a delay between 11 and 17 ms is kept, although a 60 Hz display shows each frame
   for a whole refresh or skips it; the analysis keeps the delay the browser schedules.
 
 ### Confirmation
 
-The unit tests in `crates/psecheck-decode/src/shown_delays.rs` hold the limits: 10.99 ms and 11 ms
+The unit tests in `crates/seizurecheck-decode/src/shown_delays.rs` hold the limits: 10.99 ms and 11 ms
 for APNG, 10 ms and 10.01 ms for AVIF, the time base of the fuzzer's file, a time base whose finer
 one does not fit 32 bits, a second pass, and a delay that is unknown. The unit tests in
 `plays.rs` count the delays of 0 a GIF and a WebP state.
-`crates/psecheck-decode/tests/decode/shown_delays.rs` decodes the fixtures:
+`crates/seizurecheck-decode/tests/decode/shown_delays.rs` decodes the fixtures:
 
 * a GIF, an APNG, a WebP and an AVIF sequence of 10 ms frames, and a GIF and a WebP whose frames
   state 0, which are shown at 0, 100 and 200 ms and counted;
@@ -159,7 +159,7 @@ one does not fit 32 bits, a second pass, and a delay that is unknown. The unit t
 
 The fuzzer's file itself is not a fixture, because every fixture is made by `generate.sh`; the
 AVIF fixture has frames of the same kind. `each_note_of_the_decoder_is_an_interpretation` in
-`crates/psecheck-cli/src/decoder.rs` and two tests in `crates/psecheck-cli/tests/reports.rs`, one
+`crates/seizurecheck-cli/src/decoder.rs` and two tests in `crates/seizurecheck-cli/tests/reports.rs`, one
 of them on an APNG whose frames state 0, check the interpretation.
 
 ## Pros and Cons of the Options

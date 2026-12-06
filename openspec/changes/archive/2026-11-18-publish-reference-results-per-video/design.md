@@ -6,7 +6,7 @@ test name, the verdict, and the broken limits. The release task refuses rows it 
 
 The JSON adds a map for each source. Trace and real-footage results use each source's existing
 video key and the rule-set identifier. Real-footage observations keep their recorded versions.
-Pattern and documented rebuild expectations come from `psecheck-testgen`, which the tests
+Pattern and documented rebuild expectations come from `seizurecheck-testgen`, which the tests
 already use to read those expectations.
 
 Format 2 keeps the format 1 rule-set comparison. The per-video comparison matches pass and fail

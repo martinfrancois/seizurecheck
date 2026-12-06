@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 14](https://github.com/martinfrancois/psecheck/issues/14) requests 4:1:1, 4:1:0 and 4:4:0
+[Issue 14](https://github.com/martinfrancois/seizurecheck/issues/14) requests 4:1:1, 4:1:0 and 4:4:0
 video. The core frame represents only 4:4:4, 4:2:2 and 4:2:0, so the decoder refuses the other
 three layouts. This excludes the 4:1:1 chroma used by 525-line DV, even when the existing
 FFmpeg build decodes the file.
@@ -77,12 +77,12 @@ frames retain the same samples, conversion and measurements.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/chroma.rs` checks literal 5-by-5 pixel maps, luminance and saturated
+`crates/seizurecheck-core/tests/chroma.rs` checks literal 5-by-5 pixel maps, luminance and saturated
 red for each layout and field order. It accepts exact plane lengths and rejects lengths one
 sample shorter and longer at 8, 10 and 16 bits.
 
-`crates/psecheck-decode/tests/decode/chroma.rs` checks the original three fixtures against
-literal chroma samples extracted from their raw packets independently of psecheck. Their
+`crates/seizurecheck-decode/tests/decode/chroma.rs` checks the original three fixtures against
+literal chroma samples extracted from their raw packets independently of seizurecheck. Their
 historical `unsupported-` names remain, preserving the original files byte for byte. Three
 new 5-by-5 raw NUT fixtures have literal planes written by `generate.sh`; their tests check
 every stored sample and explicit pixel coordinates across block edges. Raw NUT leaves the

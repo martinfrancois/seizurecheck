@@ -4,12 +4,12 @@
 
 Two defects of the pattern scan make still patterns fail as changing, on the strict side:
 
-- [a still pattern in compressed video](https://github.com/martinfrancois/psecheck/issues/156):
+- [a still pattern in compressed video](https://github.com/martinfrancois/seizurecheck/issues/156):
   the scan puts an edge on the shoulder of a soft edge, and compression that makes the edge
   sharper at each I-frame and softer after it moves that shoulder, so the motion stage reads
   stripes that move to and fro. 17 of 150 encoded still patterns over 30.6% of the frame fail by
   it.
-- [still fine stripes just over the critical difference under noise](https://github.com/martinfrancois/psecheck/issues/157):
+- [still fine stripes just over the critical difference under noise](https://github.com/martinfrancois/seizurecheck/issues/157):
   with the edge on the shoulder the light and the dark stripes differ in width, the flips of
   noise at the edges have a side, and the tile flows by them with no edge that moves, which
   ADR 0167 makes changing. 3 more of the 150 fail by it.
@@ -37,6 +37,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/scan.rs`, the analysis versions of the four rule sets with a
+`crates/seizurecheck-core/src/pattern/scan.rs`, the analysis versions of the four rule sets with a
 pattern rule and the results pinned with them, ADR 0096, ADR 0167 and ADR 0207,
 `docs/architecture/pattern-model.md`, the smoke report digest, and the real-footage results.

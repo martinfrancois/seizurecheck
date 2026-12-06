@@ -2,14 +2,14 @@
 
 ## Why
 
-psecheck refuses a video as damaged when FFmpeg logs an error about its audio, although psecheck
+seizurecheck refuses a video as damaged when FFmpeg logs an error about its audio, although seizurecheck
 analyses the pictures alone. While a file opens, FFmpeg decodes the first packets of every
 stream to learn what the container does not state. A recording cut out of a longer stream
 usually starts its audio inside an audio frame, the MPEG audio decoder logs "Header missing" at
 error level, and ADR 0080 ends the decoding at any such message.
 
 Issue: [An audio track that starts inside a frame refuses the whole
-video](https://github.com/martinfrancois/psecheck/issues/134).
+video](https://github.com/martinfrancois/seizurecheck/issues/134).
 
 ## What Changes
 
@@ -36,6 +36,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/ffi/log.rs` (where a message goes),
-`crates/psecheck-decode/src/ffi/mod.rs` (the streams left out), three new fixtures from
+`crates/seizurecheck-decode/src/ffi/log.rs` (where a message goes),
+`crates/seizurecheck-decode/src/ffi/mod.rs` (the streams left out), three new fixtures from
 `generate.sh`, ADR 0191, which narrows ADR 0080, and the fixtures' README.

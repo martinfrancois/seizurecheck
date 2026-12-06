@@ -24,9 +24,9 @@ that can change a verdict follows these rules:
   its bit-exact flags.
 
 The proof has two parts. The lookup tables are the only values built with floating-point
-functions, and `crates/psecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
+functions, and `crates/seizurecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
 one, so a platform that builds a different table fails its tests. The second part is
-`crates/psecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
+`crates/seizurecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
 of every verdict, failure, warning, window and interpretation on the Trace Center's test videos,
 so a platform that computes any of them differently fails its tests. The digest sits next to the
 rule set's analysis version: a change that could alter a verdict raises that version and pins the
@@ -70,7 +70,7 @@ command, the functions that stay and why Clippy's `cognitive_complexity` lint is
 
 ## Safety
 
-- `psecheck-core` forbids `unsafe` with `#![forbid(unsafe_code)]`, and it never depends on FFmpeg
+- `seizurecheck-core` forbids `unsafe` with `#![forbid(unsafe_code)]`, and it never depends on FFmpeg
   or on a crate that links it. Decoding stays behind an interface in a crate of its own.
 - The rest of the workspace denies `unsafe`. A crate that must call foreign code allows it at the
   one site that needs it, with a comment that says why the call is sound.
@@ -90,7 +90,7 @@ in the pull request: what was run, on what input, the numbers before and after. 
 makes a verdict differ between platforms is never worth its speed.
 
 [Performance](../performance.md) says how to measure: the `analysis_speed` and `pattern_speed`
-examples of `psecheck-core` for one build, and `cargo xtask benchmark`, which compares two builds
+examples of `seizurecheck-core` for one build, and `cargo xtask benchmark`, which compares two builds
 and fails when the head takes more than a quarter longer than the base.
 `.github/workflows/benchmark.yml` runs the benchmark when someone starts it by hand; nothing runs it
 on every change

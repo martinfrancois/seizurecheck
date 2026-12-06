@@ -34,7 +34,7 @@ None.
 
 ## Impact
 
-- `psecheck-report`: `crates/psecheck-report/src/html/view.rs` and the checked-in example
+- `seizurecheck-report`: `crates/seizurecheck-report/src/html/view.rs` and the checked-in example
   report.
-- `xtask`: `cargo xtask dist` sets `PSECHECK_RECORDS_AT` when it builds the program.
+- `xtask`: `cargo xtask dist` sets `SEIZURECHECK_RECORDS_AT` when it builds the program.
 - No JSON field, schema version, verdict or analysis version changes.

@@ -9,7 +9,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # Frames of other codecs get a verdict only where their headers describe the colours alike
 
 Narrowed by [ADR 0200](0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread,
-on which FFmpeg reads a Theora identification header among the packets, so psecheck refuses such
+on which FFmpeg reads a Theora identification header among the packets, so seizurecheck refuses such
 a header as not read on every computer.
 
 ## Context and Problem Statement
@@ -23,8 +23,8 @@ the frame is handed out. A decoder that copies a header's colours to the context
 header states them leaves the colours of an earlier header there, and the context starts from
 the tags `avformat_find_stream_info` found, which can come from a later header. Other codecs
 state their colours in headers that can repeat and can leave them out
-([issue 171](https://github.com/martinfrancois/psecheck/issues/171)). Which of the codecs
-psecheck decodes have the same defect, and what does psecheck do about each?
+([issue 171](https://github.com/martinfrancois/seizurecheck/issues/171)). Which of the codecs
+seizurecheck decodes have the same defect, and what does seizurecheck do about each?
 
 ## Decision Drivers
 
@@ -75,7 +75,7 @@ headers describe the colours alike.
   picture after one with the comment comes out as narrow range. Every picture must have the
   comment, or none. A picture whose comment comes after its frame header, which
   FFmpeg applies from the next picture on, needs no rule of its own: the first picture comes out
-  full range and the next narrow, and psecheck refuses a stream whose tags change between frames.
+  full range and the next narrow, and seizurecheck refuses a stream whose tags change between frames.
   FFmpeg decodes SP5X and AMV with the same decoder, but writes their headers itself, so a
   comment in their data comes after the frame header too.
 * When a header differs from the first, or an AV1 or MPEG-4 header cannot be read as far as its
@@ -84,16 +84,16 @@ headers describe the colours alike.
   descriptions, for PNG the chunks of the two pictures, and for Motion JPEG which picture has
   the comment.
 
-This record checks the other codecs psecheck has fixtures or real footage of in FFmpeg 9.0.2:
+This record checks the other codecs seizurecheck has fixtures or real footage of in FFmpeg 9.0.2:
 
 | Codec | Where FFmpeg takes the colour tags from | Defect |
 | --- | --- | --- |
 | H.264, HEVC | the sequence parameter sets | yes: ADR 0192 |
-| MPEG-1, MPEG-2 | the sequence display extension, which psecheck's own reader requires to stay the same in every sequence header ([ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md)) | no |
-| VP9 | every key frame and intra-only frame sets the colour space and range of the context (`read_colorspace_details` in `libavcodec/vp9.c`), and a frame takes them when its buffer is taken | no, but for a frame shown again after an intra-only frame: [issue 178](https://github.com/martinfrancois/psecheck/issues/178) |
-| VP8, lossy WebP | every key frame sets the range, and the BT.601 matrix unless its colour space bit has the reserved value 1 (`vp78_decode_frame` in `libavcodec/vp8.c`) | only for the reserved value: [issue 178](https://github.com/martinfrancois/psecheck/issues/178) |
+| MPEG-1, MPEG-2 | the sequence display extension, which seizurecheck's own reader requires to stay the same in every sequence header ([ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md)) | no |
+| VP9 | every key frame and intra-only frame sets the colour space and range of the context (`read_colorspace_details` in `libavcodec/vp9.c`), and a frame takes them when its buffer is taken | no, but for a frame shown again after an intra-only frame: [issue 178](https://github.com/martinfrancois/seizurecheck/issues/178) |
+| VP8, lossy WebP | every key frame sets the range, and the BT.601 matrix unless its colour space bit has the reserved value 1 (`vp78_decode_frame` in `libavcodec/vp8.c`) | only for the reserved value: [issue 178](https://github.com/martinfrancois/seizurecheck/issues/178) |
 | ProRes | every frame header, before the frame's buffer is taken (`decode_frame_header` in `libavcodec/proresdec.c`) | no |
-| Theora | the identification header in the configuration (`theora_decode_header` in `libavcodec/vp3.c`). FFmpeg refuses a header in the packets at error level when it runs frame threads, which it does on a computer with more than one processor. On one processor it reads an identification header there, and reports the comment header that must follow it at error level, so the decoding ends as damage before a frame of the new header | no, but for a stream that leaves the comment header out, on one processor: [issue 178](https://github.com/martinfrancois/psecheck/issues/178) |
+| Theora | the identification header in the configuration (`theora_decode_header` in `libavcodec/vp3.c`). FFmpeg refuses a header in the packets at error level when it runs frame threads, which it does on a computer with more than one processor. On one processor it reads an identification header there, and reports the comment header that must follow it at error level, so the decoding ends as damage before a frame of the new header | no, but for a stream that leaves the comment header out, on one processor: [issue 178](https://github.com/martinfrancois/seizurecheck/issues/178) |
 | VC-1 | the sequence header of the configuration, once; FFmpeg takes no colours from a sequence header in the packets (`vc1_decode_init` in `libavcodec/vc1dec.c`) | no |
 | FFV1, GIF, lossless WebP, animated PNG, raw video, WMV2, H.263 | no colours from the stream, or a fixed value | no |
 
@@ -103,11 +103,11 @@ frame it hands out (`update_context_from_thread` in `ff_thread_receive_frame`,
 frame's tags only through a decoder that keeps them, or through a frame the decoder itself hands
 out after a later header.
 
-Among the decoders psecheck has no fixture or footage of, VVC, Dirac, DPX, QOI, DDS and IMM5 can
+Among the decoders seizurecheck has no fixture or footage of, VVC, Dirac, DPX, QOI, DDS and IMM5 can
 give a frame the tags of another picture in the same ways, and so can JPEG-LS, THP and SMV JPEG,
 which FFmpeg decodes with its Motion JPEG decoder and which read the comment alike. The FFmpeg
 that `generate.sh` uses has no encoder that writes such a stream, so they stay in
-[issue 178](https://github.com/martinfrancois/psecheck/issues/178), with a row on the page of
+[issue 178](https://github.com/martinfrancois/seizurecheck/issues/178), with a row on the page of
 what a pass does not cover.
 
 ### Analysis versions
@@ -133,13 +133,13 @@ reference set and the real footage stay the same.
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/colour_descriptions.rs` refuses the joins of
+`crates/seizurecheck-decode/tests/decode/colour_descriptions.rs` refuses the joins of
 `generate.sh`: AV1 and MPEG-4 Part 2 streams without colours joined to streams with BT.709, in
 both orders, an MPEG-4 Part 2 stream whose first part has no visual object header, PNG streams
 with and without a `gAMA` and a `cICP` chunk, in both orders, and Motion JPEG streams with and
 without the comment `CS=ITU601`, in both orders. It reads the joins of two parts that describe
 the colours alike. The unit tests in
-`crates/psecheck-decode/src/av1.rs`, `mpeg4.rs`, `png.rs` and `mjpeg.rs` read written headers, the
+`crates/seizurecheck-decode/src/av1.rs`, `mpeg4.rs`, `png.rs` and `mjpeg.rs` read written headers, the
 configuration records, the operating points and timing information of AV1, the studio profile
 of MPEG-4 and the chunks of damaged pictures. `colour_tags_that_change_end_the_decoding` in
 `tests/decode/refusals.rs` keeps the check of each frame's tags against the first, on a ProRes

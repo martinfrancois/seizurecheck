@@ -14,12 +14,12 @@ names the interpretation `motion-counts-as-flashing`.
 
 ## Context and Problem Statement
 
-psecheck counts transitions per pixel
+seizurecheck counts transitions per pixel
 ([ADR 0045](0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md)). An edge that moves
 across a pixel changes its luminance by more than the critical difference, the same as a flash
 would. So a credits crawl fails ITU-R, Ofcom and ISO (provisional) with 35% to 38% of the frame,
 a street pan with 27% to 32%, and six more harmless clips fail WCAG or the Trace proposal
-([issue 37](https://github.com/martinfrancois/psecheck/issues/37),
+([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37),
 [real footage](../reference-set/real-footage.md)). ADR 0045 named this as its open cost. ITU-R
 BT.1702-3 Annex 3 lists motion estimation and compensation as steps that "reduce spurious
 detection due to panning and object motion" and gives no method.
@@ -28,11 +28,11 @@ Several ways to take motion out of the count were measured on the reference foot
 ([motion prototype](../research/motion-prototype.md)). One went far enough to be built: a test
 that drops transitions which balance inside a box, with a join that gives a flashing patch the
 pixels that moved with it. It passes every harmless clip under the broadcast rule sets. It also
-passes two kinds of generated content that flash. Does psecheck adopt it?
+passes two kinds of generated content that flash. Does seizurecheck adopt it?
 
 ## Decision Drivers
 
-* psecheck exists to find flashing. Passing content that flashes is the worse of the two
+* seizurecheck exists to find flashing. Passing content that flashes is the worse of the two
   errors, and failing a pan is the lesser one.
 * Every result on Trace's test media must stay as it is.
 * Every flash that the frames of the open flashing footage show must still fail.
@@ -61,11 +61,11 @@ issue 37 stay until a reading passes the acceptance cases below.
 Deciding step of the [four-step procedure](0015-four-step-procedure-for-interpretations.md):
 step 1 says that motion must not count (ITU-R Annex 3) and gives no method, so the candidates
 were measured (step 2). Verdicts change, and step 3 takes the strictest value that still gets
-every video of the reference set right. The reference set holds psecheck's own test videos, and
+every video of the reference set right. The reference set holds seizurecheck's own test videos, and
 the two below are now among them. No measured value of the candidate gets them right together
 with the harmless clips, so no value is taken. That leaves step 4: a report has to say when an
 open gap affects a verdict. Today a failure that comes from motion carries no such note, and
-[issue 72](https://github.com/martinfrancois/psecheck/issues/72) tracks it.
+[issue 72](https://github.com/martinfrancois/seizurecheck/issues/72) tracks it.
 
 ### The candidate, exactly
 
@@ -92,7 +92,7 @@ detected. Nothing is kept between frames.
 
 ### What the candidate wins
 
-Whole files, largest flash area. "Before" is psecheck as it is.
+Whole files, largest flash area. "Before" is seizurecheck as it is.
 
 | Case | Before | Candidate |
 | --- | --- | --- |
@@ -157,11 +157,11 @@ NHK/JBA guideline among them:
    source exempts noise that coarse (step 1).
 
 It also keeps what the candidate wins, and states its margins against the 2.3 points above.
-[Issue 67](https://github.com/martinfrancois/psecheck/issues/67) holds the cases.
+[Issue 67](https://github.com/martinfrancois/seizurecheck/issues/67) holds the cases.
 
 ### Consequences
 
-* Good, because psecheck passes nothing it fails today. No verdict changes.
+* Good, because seizurecheck passes nothing it fails today. No verdict changes.
 * Good, because the measurements are kept: the research page has every candidate, every value
   that lost and the generated scenes, so a second design starts from them.
 * Bad, because issue 37 stays open. Two of 23 harmless clips fail the broadcast rule sets, seven
@@ -175,7 +175,7 @@ Two generated tests assert that each of the six rule sets fails the acceptance c
 luminance flashes, so that a failure of the pattern check or for scene changes cannot stand in:
 `lights_in_two_groups_that_are_lit_in_turn_fail_every_rule_set` and
 `new_noise_in_blocks_of_4_and_8_pixels_fails_every_rule_set`, in
-`crates/psecheck-core/tests/flash/motion_acceptance.rs`. On the candidate's branch both fail at
+`crates/seizurecheck-core/tests/flash/motion_acceptance.rs`. On the candidate's branch both fail at
 their first case, squares of 16 pixels and blocks of 4 pixels at 1920 x 1080, where all six
 rule sets pass. A reading that is to pass either needs a decision record that supersedes this
 one.
@@ -227,10 +227,10 @@ A box keeps both directions as soon as half of its pixels change.
   neighbours of every number, the footage span by span and the generated scenes.
 - The numbers above come from a throwaway build with the candidate behind switches (branch
   `scratch/motion-proto`, commit `9c18ec9`). The candidate is also implemented in
-  `psecheck-core` on the branch `feat/motion` (commit `39f8152`). Neither is merged, and once a
+  `seizurecheck-core` on the branch `feat/motion` (commit `39f8152`). Neither is merged, and once a
   branch is deleted its figures can't be measured again. The two tests under "Confirmation" hold
   what the decision rests on today.
 - One direction that was not tried: inside a box that is balanced, test whether a shift of
   bounded size explains the change. A pan does, and lights lit in turn and new noise do not.
   ADR 0156 tried it later, and ADR 0178 one shift for the whole picture; neither was adopted.
-- [Issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open.
+- [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) stays open.

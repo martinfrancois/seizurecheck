@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 Part 4 of the go-public bar asks for identical verdicts on Linux, macOS and Windows
-([ADR 0019](0019-go-public-bar.md)). The tests of `psecheck-core` pin digests of the results on
+([ADR 0019](0019-go-public-bar.md)). The tests of `seizurecheck-core` pin digests of the results on
 the Trace Center's videos, but they test the library in the debug profile of the machine that
 runs them. The program a user downloads is another build: the release profile, another target
 for Linux (musl) and Windows (the static C runtime), FFmpeg linked in, and on Linux a program
@@ -29,7 +29,7 @@ the same result as everywhere else?
 ## Considered Options
 
 * A generated video and a pinned digest of the JSON report
-* `psecheck --version` only
+* `seizurecheck --version` only
 * The test suite run against the release build
 
 ## Decision Outcome
@@ -39,7 +39,7 @@ decoding, analysis and the report of the shipped program on every platform and c
 whole result, not only the verdicts.
 
 `cargo xtask smoke-test --archive <archive>` unpacks the archive, writes a 5 s animated PNG of
-128 by 72 pixels at 25 frames per second, and runs `psecheck --json` on it. The video is grey
+128 by 72 pixels at 25 frames per second, and runs `seizurecheck --json` on it. The video is grey
 for 1 s, then for 2 s its left half turns black and white every second frame, then for 2 s a
 square of 24 by 24 pixels turns saturated red and black every second frame. Every rule set
 fails, on different parts: the broadcast rule sets on the luminance flash only, WCAG and the
@@ -79,7 +79,7 @@ The check described above.
 * Good, because it meets every driver.
 * Bad, because the digest has to follow every intended change of the report.
 
-### `psecheck --version` only
+### `seizurecheck --version` only
 
 The workflow would start the program and read its version.
 

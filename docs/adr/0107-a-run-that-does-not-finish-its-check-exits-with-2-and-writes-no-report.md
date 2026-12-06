@@ -14,7 +14,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 A script reads 0 as a pass, so the worst mistake the command can make is to exit with 0, or with
 1, for a file it did not analyse in full. Errors can come from many places: the file system, the
 decoder, the analysis, the mapping into the report, writing the reports, writing to standard
-output, and a mistake in psecheck itself. Which cases end with 2, and what may the run leave
+output, and a mistake in seizurecheck itself. Which cases end with 2, and what may the run leave
 behind?
 
 ## Decision Drivers
@@ -42,7 +42,7 @@ last", because it makes 0 and 1 reachable from one place only, after the last wr
   that can't be written; a file whose bytes changed between the first reading and the last.
 * A panic is caught in `main` and ends the run with 2.
 * The summary, the JSON report and the HTML page are built in memory. Only then are the report
-  files written, each beside its destination as a hidden `.<name>.psecheck-partial` file, and
+  files written, each beside its destination as a hidden `.<name>.seizurecheck-partial` file, and
   moved into place when all are complete. Then standard output is written. A failure at any of
   these steps removes the files this run wrote.
 * Before reading anything, the run refuses a report path that names the file to check, or one
@@ -69,13 +69,13 @@ last", because it makes 0 and 1 reachable from one place only, after the last wr
 
 ### Confirmation
 
-`crates/psecheck-cli/tests/cli.rs`: `a_missing_file_gets_no_verdict`,
+`crates/seizurecheck-cli/tests/cli.rs`: `a_missing_file_gets_no_verdict`,
 `a_file_that_is_not_a_video_gets_no_verdict`, `a_file_damaged_in_its_last_frame_gets_no_verdict`,
 `a_colour_without_a_reading_gets_no_verdict`, `a_still_image_gets_no_verdict`,
 `a_report_that_cannot_be_written_takes_the_verdict_away`,
 `a_report_already_in_place_is_removed_when_a_later_one_fails`, the unit test
-`a_panic_ends_the_run_with_code_2` in `crates/psecheck-cli/src/main.rs`, and
-`a_file_that_changed_since_its_fingerprint_gives_no_verdict` in `crates/psecheck-cli/src/run.rs`.
+`a_panic_ends_the_run_with_code_2` in `crates/seizurecheck-cli/src/main.rs`, and
+`a_file_that_changed_since_its_fingerprint_gives_no_verdict` in `crates/seizurecheck-cli/src/run.rs`.
 
 ## Pros and Cons of the Options
 

@@ -2,7 +2,7 @@
 
 ## Where the delays come from
 
-`crates/psecheck-decode/src/apng.rs` reads the file's chunks when `VideoFile::open_with` opens an
+`crates/seizurecheck-decode/src/apng.rs` reads the file's chunks when `VideoFile::open_with` opens an
 APNG file: it reads the 26 bytes of each `fcTL` chunk and skips every other chunk by its length.
 FFmpeg's APNG reader takes the same chunks as frames, one packet per `fcTL` chunk, so the n-th
 delay belongs to the n-th frame of a pass.

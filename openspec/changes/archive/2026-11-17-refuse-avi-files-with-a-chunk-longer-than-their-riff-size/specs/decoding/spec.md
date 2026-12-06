@@ -12,7 +12,7 @@ that size is 0. Settled in
 
 - **WHEN** an AVI file of raw video without an index is decoded whose header `RIFF` gives the
   length of a chunk of the video less 9 bytes, so FFmpeg searches each chunk from a pipe
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: Chunks as long as the size the RIFF header gives plus 8 bytes
@@ -26,7 +26,7 @@ that size is 0. Settled in
 - **WHEN** an AVI file of raw video without an index whose header `RIFF` gives the length of a
   chunk less 8 bytes is decoded whose fifth chunk has the length of two chunks and a header, so
   FFmpeg finds the sixth inside it from a pipe
-- **THEN** the decoding ends before the first frame with an error that psecheck does not read
+- **THEN** the decoding ends before the first frame with an error that seizurecheck does not read
   the layout of the video
 
 #### Scenario: A RIFF size of 0

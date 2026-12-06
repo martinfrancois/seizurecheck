@@ -7,26 +7,26 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use psecheck_core::rule_set::{RULE_SETS, RuleSet, RuleSetId};
-use psecheck_testgen::documented::{Expected, Kind, REBUILDS};
-use psecheck_testgen::pattern::PatternSet;
-use psecheck_testgen::trace::{RuleSet as ReferenceRuleSet, Verdict as ReferenceVerdict};
 use regex::Regex;
+use seizurecheck_core::rule_set::{RULE_SETS, RuleSet, RuleSetId};
+use seizurecheck_testgen::documented::{Expected, Kind, REBUILDS};
+use seizurecheck_testgen::pattern::PatternSet;
+use seizurecheck_testgen::trace::{RuleSet as ReferenceRuleSet, Verdict as ReferenceVerdict};
 use serde_json::{Map, Value, json};
 
 use crate::ffmpeg::cannot;
 use crate::footage;
 
 /// The test file that pins the digests, from the repository root.
-pub const DIGEST_FILE: &str = "crates/psecheck-core/tests/flash/result_digest.rs";
+pub const DIGEST_FILE: &str = "crates/seizurecheck-core/tests/flash/result_digest.rs";
 
 /// The per-video outcomes checked by the Trace result test.
-const TRACE_FILE: &str = "crates/psecheck-core/tests/flash/trace-reference-results.tsv";
+const TRACE_FILE: &str = "crates/seizurecheck-core/tests/flash/trace-reference-results.tsv";
 
 /// The version of the format of the file this task writes. It goes up with any change to the
 /// format, so that a comparison refuses a file it cannot read. Why it reads no other format:
-/// `docs/adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md`.
-const FORMAT_VERSION: u64 = 2;
+/// `docs/adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md`.
+const FORMAT_VERSION: u64 = 1;
 
 /// The table in [`DIGEST_FILE`]: its declared length and its body.
 static TABLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -91,7 +91,7 @@ fn rule_set_results(digest_file: &str) -> Result<Vec<Value>, String> {
             && row.analysis_version != rule_set.analysis_version
         {
             return Err(format!(
-                "{DIGEST_FILE} pins analysis version {} for {}, and the rule set has {}. Run the tests of psecheck-core.",
+                "{DIGEST_FILE} pins analysis version {} for {}, and the rule set has {}. Run the tests of seizurecheck-core.",
                 row.analysis_version,
                 rule_set.id.as_str(),
                 rule_set.analysis_version
@@ -439,11 +439,11 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
     #[test]
     fn publishes_trace_and_real_footage_outcomes() {
         let release = results(repository(), "9.9.9", None).expect("the results");
-        assert_eq!(release["format_version"], 2);
+        assert_eq!(release["format_version"], 1);
         assert_eq!(
             release["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702-3"]["verdict"],
             "pass",
-            "publish the verdict psecheck gave the Trace video"
+            "publish the verdict seizurecheck gave the Trace video"
         );
         let trace = release["trace"].as_object().expect("Trace results");
         assert_eq!(trace.len(), 346);
@@ -556,9 +556,6 @@ no_verdict = "the file has no video"
     #[test]
     fn refuses_a_previous_file_of_another_format() {
         let current = results(repository(), "1.0.0", None).expect("the results");
-        // A file of format 1 held the rule sets and their Trace digests, and no per-video results.
-        let mut digests_only = json!({"format_version": 1, "tool_version": "1.0.0"});
-        digests_only["rule_sets"] = current["rule_sets"].clone();
         let mut without_format = current.clone();
         without_format
             .as_object_mut()
@@ -570,9 +567,9 @@ no_verdict = "the file has no video"
             previous
         };
         for (previous, found) in [
-            (digests_only, "format_version 1"),
-            (numbered(json!(3)), "format_version 3"),
-            (numbered(json!("2")), "format_version \"2\""),
+            (numbered(json!(2)), "format_version 2"),
+            (numbered(json!(0)), "format_version 0"),
+            (numbered(json!("1")), "format_version \"1\""),
             (numbered(Value::Null), "format_version null"),
             (without_format, "no format_version"),
             // Without any other field, so that the format is checked before any field is read.
@@ -582,7 +579,7 @@ no_verdict = "the file has no video"
             assert_eq!(
                 results(repository(), "1.1.0", Some(&previous)),
                 Err(format!(
-                    "cannot compare with the previous results: the file has {found}, and this task reads format_version 2 only"
+                    "cannot compare with the previous results: the file has {found}, and this task reads format_version 1 only"
                 )),
                 "{found}"
             );
@@ -592,7 +589,7 @@ no_verdict = "the file has no video"
     #[test]
     fn writes_no_file_when_the_previous_file_has_another_format() {
         let directory = env::temp_dir().join(format!(
-            "psecheck-xtask-results-{}-another-format",
+            "seizurecheck-xtask-results-{}-another-format",
             std::process::id()
         ));
         // A directory of this name left by an earlier process of the same number goes first.
@@ -600,14 +597,14 @@ no_verdict = "the file has no video"
         fs::create_dir(&directory).expect("the temporary directory can be written");
         let previous = directory.join("previous.json");
         let out = directory.join("reference-results.json");
-        fs::write(&previous, r#"{"format_version": 1}"#).expect("the file can be written");
+        fs::write(&previous, r#"{"format_version": 2}"#).expect("the file can be written");
         let written = write(repository(), Some(&previous), &out);
         let left = out.exists();
         let _ = fs::remove_dir_all(&directory);
         assert_eq!(
             written,
             Err(
-                "cannot compare with the previous results: the file has format_version 1, and this task reads format_version 2 only"
+                "cannot compare with the previous results: the file has format_version 2, and this task reads format_version 1 only"
                     .to_owned()
             )
         );

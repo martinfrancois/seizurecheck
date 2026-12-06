@@ -14,8 +14,8 @@ where the pictures shown around them are numbered without a gap, and keeps this 
 of the time code for the end of a group.
 
 Narrowed by
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
-under which psecheck itself refuses a packet whose zero bytes this rule does not show to be
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md),
+under which seizurecheck itself refuses a packet whose zero bytes this rule does not show to be
 stuffing, where this record sent it to FFmpeg whole, and says that it does not read the layout,
 not that the file is damaged.
 
@@ -35,7 +35,7 @@ every one of those bits is zero. A sequence header follows each of them. ISO/IEC
 encoder write any number of zero bytes before a start code (`next_start_code()`, clause 2.3), so
 the bits are stuffing, and FFmpeg without `bitstream` decodes all 127 frames without a message.
 [Issue 38, an MPEG-1 clip that FFmpeg plays gets no
-verdict](https://github.com/martinfrancois/psecheck/issues/38) asks whether the bits are damage.
+verdict](https://github.com/martinfrancois/seizurecheck/issues/38) asks whether the bits are damage.
 
 Zero bytes alone cannot say that. A picture overwritten with zeros looks the same to FFmpeg's
 parser: it joins the zeros to the packet before, as if they were stuffing after that packet's
@@ -161,11 +161,11 @@ numbers of the 1993 edition were not at hand to compare.
 
 A file whose zero bytes pass these checks is, with the zeros left out, a stream whose syntax
 ISO/IEC 11172-2 allows as it stands, with temporal references and time codes that agree. Every
-decoder that follows the standard decodes every picture in it and shows the pictures psecheck
+decoder that follows the standard decodes every picture in it and shows the pictures seizurecheck
 analysed. A damaged file gets no verdict
 ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)) because a decoder hides the
 damage with grey or repeated blocks, and the analysis would pass pictures nobody checked. A
-stream with a part removed cleanly has no damage to hide: psecheck judges the pictures a file
+stream with a part removed cleanly has no damage to hide: seizurecheck judges the pictures a file
 shows, not the file somebody meant to write, and nothing in a stream can prove what its editor
 meant.
 
@@ -207,7 +207,7 @@ where the packet of the first starts, so a reader of the report sees that the ru
   picture, so zeros at the end of a packet do not stand in for them.
 * A whole picture missing from a stream with no zeros in its place, the gap that
   [ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md) records for MPEG-2 and other
-  codecs and [issue 12](https://github.com/martinfrancois/psecheck/issues/12) is about. This rule
+  codecs and [issue 12](https://github.com/martinfrancois/seizurecheck/issues/12) is about. This rule
   looks at the groups only where a packet ends in zero bytes, so a file without them is read as
   before.
 
@@ -215,11 +215,11 @@ where the packet of the first starts, so a reader of the report sees that the ru
 
 FFmpeg runs the same check in the decoder it shares between MPEG-1 and MPEG-2, and
 constant-bit-rate MPEG-2 is full of zero stuffing. FFmpeg 8.1.3's own DVD-style MPEG-2 encoding
-of a flat picture stuffs 98 of 100 pictures, and psecheck refuses it before and after this
+of a flat picture stuffs 98 of 100 pictures, and seizurecheck refuses it before and after this
 change. MPEG-2 makes group headers optional (ISO/IEC 13818-2), so the proof above does not carry
 over as it is.
 [Issue 98, constant-bit-rate MPEG-2 with zero stuffing gets no
-verdict](https://github.com/martinfrancois/psecheck/issues/98) holds the measurement. The same
+verdict](https://github.com/martinfrancois/seizurecheck/issues/98) holds the measurement. The same
 measurement shows that a constant-bit-rate MPEG-1 file stays refused: its last picture is
 stuffed, and the last group is never proven.
 
@@ -232,7 +232,7 @@ existed changes ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
   next group's time code is 15 pictures on, as the group's 15 pictures need. It passes the
   broadcast rule sets and NHK/JBA and fails WCAG 2.3.1 and the Trace proposal on the turning
   spokes of the cart's wheel, which is motion
-  ([issue 37](https://github.com/martinfrancois/psecheck/issues/37)).
+  ([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)).
 * Good, because a set bit anywhere after the last macroblock is still damage. The cut stops
   after the last byte with a set bit, so FFmpeg counts that bit among the ones left and reports
   `end mismatch`.
@@ -252,7 +252,7 @@ existed changes ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
   byte where the first packet starts (`zero-stuffing-left-out`).
 * Bad, because stuffing in the last group of a stream still refuses the file, which covers every
   constant-bit-rate MPEG-1 file, and MPEG-2 is refused as a whole
-  ([issue 98](https://github.com/martinfrancois/psecheck/issues/98)).
+  ([issue 98](https://github.com/martinfrancois/seizurecheck/issues/98)).
 * Bad, because stuffing before a group header without a sequence header still refuses the file,
   so a stream whose encoder writes its sequence header only once gets no verdict if it stuffs at
   the end of a group.
@@ -266,7 +266,7 @@ existed changes ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
 
 ### Confirmation
 
-`crates/psecheck-decode/src/stuffing.rs` holds the rule and its unit tests: the length on both
+`crates/seizurecheck-decode/src/stuffing.rs` holds the rule and its unit tests: the length on both
 sides of 3 zero bytes and of a last set bit; a group that the next group confirms, decided only
 when it ends, and one that is one picture off either way; temporal references with a gap, a
 repeat, or not from 0, in and out of the order the pictures are shown, a forbidden or reserved
@@ -278,7 +278,7 @@ earlier; 29.97 pictures per second counted as 30; the last group; a group withou
 that is not decided; and held packets that wait for their group, keep their order, and go whole
 when it is not shown complete or when the stream ends.
 
-`crates/psecheck-decode/tests/decode/stuffing.rs` decodes the fixtures, copies of `mpeg1.m1v`
+`crates/seizurecheck-decode/tests/decode/stuffing.rs` decodes the fixtures, copies of `mpeg1.m1v`
 with three groups of three, four and two pictures, B pictures and two slices each, made by
 `generate.sh`: `mpeg1-zero-stuffing-after-the-last-slice.m1v` and
 `mpeg1-zero-stuffing-in-the-middle-of-a-group.m1v` decode to the pictures and times of
@@ -363,5 +363,5 @@ video, `oxideav-mpeg12video`, has 3 stars on GitHub, below the project's bar of 
 The check is in `libavcodec/mpeg12dec.c` of FFmpeg 9.0.2, in `mpeg_decode_slice`.
 
 Look at this again when FFmpeg's pinned version changes, when
-[issue 98](https://github.com/martinfrancois/psecheck/issues/98) is decided, and when a
+[issue 98](https://github.com/martinfrancois/seizurecheck/issues/98) is decided, and when a
 file turns up that this rule refuses although it decodes cleanly otherwise.

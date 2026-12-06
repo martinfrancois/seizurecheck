@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 A pattern counts once it has been on screen for 0.5 s
 ([ADR 0098](0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md)). Under
-ITU-R, Ofcom and NHK/JBA that time is psecheck's reading, so the
+ITU-R, Ofcom and NHK/JBA that time is seizurecheck's reading, so the
 [pattern model](../architecture/pattern-model.md#failures-and-warnings) warns where it decided a
 verdict: the warning "Short pattern" is raised when pattern pixels that are not yet on screen
 cover more than 25% of the frame and no failure starts within the next 0.5 s.
@@ -66,8 +66,8 @@ warning the synthetic set expects.
 
 `a_pattern_that_stays_on_screen_is_not_short` and
 `a_pattern_over_40_percent_shown_for_14_frames_is_short` in
-`crates/psecheck-core/tests/pattern/warnings.rs`, and the tests at five frame rates in
-`crates/psecheck-core/tests/pattern/time.rs`.
+`crates/seizurecheck-core/tests/pattern/warnings.rs`, and the tests at five frame rates in
+`crates/seizurecheck-core/tests/pattern/time.rs`.
 
 ## Pros and Cons of the Options
 

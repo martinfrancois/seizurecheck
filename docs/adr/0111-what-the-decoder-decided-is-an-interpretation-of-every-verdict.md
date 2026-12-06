@@ -39,7 +39,7 @@ file that a verdict rests on. Where does the report say so?
 Chosen option: "An interpretation in every rule set's list", because it uses the place the
 report already has for the readings a verdict rests on, and needs no new field in the schema.
 
-* `crates/psecheck-cli/src/decoder.rs` turns each fact and each count above zero into an
+* `crates/seizurecheck-cli/src/decoder.rs` turns each fact and each count above zero into an
   interpretation with an identifier, a sentence that gives the count, and the decoder's record.
 * The command appends them to the core's interpretations of every rule set.
 * The summary also tells the user, outside the list, when the file has more than one video stream,
@@ -54,8 +54,8 @@ report already has for the readings a verdict rests on, and needs no new field i
 ### Confirmation
 
 `what_the_decoder_decided_is_listed_as_an_interpretation` and
-`the_summary_names_a_second_video_stream` in `crates/psecheck-cli/tests/reports.rs`, and
-`each_note_of_the_decoder_is_an_interpretation` in `crates/psecheck-cli/src/decoder.rs`.
+`the_summary_names_a_second_video_stream` in `crates/seizurecheck-cli/tests/reports.rs`, and
+`each_note_of_the_decoder_is_an_interpretation` in `crates/seizurecheck-cli/src/decoder.rs`.
 
 ## Pros and Cons of the Options
 

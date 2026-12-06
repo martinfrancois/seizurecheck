@@ -5,21 +5,21 @@
 Six issues show patterns that change and still pass, because the motion stage calls a tile
 changing only on flips or on stripe moves both ways within 0.5 s:
 
-- [still stripes with soft edges flow under noise](https://github.com/martinfrancois/psecheck/issues/130),
+- [still stripes with soft edges flow under noise](https://github.com/martinfrancois/seizurecheck/issues/130),
   and a flowing pattern counts toward no limit;
-- [stripes at 45 degrees that oscillate by under 0.71 pixels](https://github.com/martinfrancois/psecheck/issues/132)
+- [stripes at 45 degrees that oscillate by under 0.71 pixels](https://github.com/martinfrancois/seizurecheck/issues/132)
   lose part of their changing area;
-- [a pattern that oscillates about once a second by under a pixel](https://github.com/martinfrancois/psecheck/issues/137)
+- [a pattern that oscillates about once a second by under a pixel](https://github.com/martinfrancois/seizurecheck/issues/137)
   is stationary, because the move one way and the move back never fall into one window;
-- [stripes that change width in place](https://github.com/martinfrancois/psecheck/issues/138)
+- [stripes that change width in place](https://github.com/martinfrancois/seizurecheck/issues/138)
   count as noise between their edges;
-- [a pixel more than 255 samples from its stripe's end](https://github.com/martinfrancois/psecheck/issues/139)
+- [a pixel more than 255 samples from its stripe's end](https://github.com/martinfrancois/seizurecheck/issues/139)
   misses that end's moves;
-- [a coarse pattern that zooms in and out once a second](https://github.com/martinfrancois/psecheck/issues/144)
+- [a coarse pattern that zooms in and out once a second](https://github.com/martinfrancois/seizurecheck/issues/144)
   is stationary.
 
 A seventh was found on the way:
-[a still pattern whose light stripes pulse in place](https://github.com/martinfrancois/psecheck/issues/149)
+[a still pattern whose light stripes pulse in place](https://github.com/martinfrancois/seizurecheck/issues/149)
 moves no edge and flips no pixel. This change leaves it open: reading the level of the stripes
 was built and taken out, because it failed still patterns that fade in and out, and ADR 0167
 has the scenes.
@@ -66,8 +66,8 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/motion.rs`, `scan.rs` and `detector.rs`, the analysis versions
+`crates/seizurecheck-core/src/pattern/motion.rs`, `scan.rs` and `detector.rs`, the analysis versions
 of the four rule sets with a pattern rule and the results pinned with them, the interpretation in
-`crates/psecheck-core/src/rule_set/interpretation.rs` and the table of ADR 0165, ADR 0167 and
+`crates/seizurecheck-core/src/rule_set/interpretation.rs` and the table of ADR 0165, ADR 0167 and
 ADR 0180, `docs/architecture/pattern-model.md`, the smoke report digest, and the real-footage
 results.

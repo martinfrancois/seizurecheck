@@ -18,7 +18,7 @@ UCS. Even samples nine frames apart are at most 0.1368 apart. Relative luminance
 by only 0.0722. The clip completes 3.75 cycles per second.
 [WCAG 2.2, flash threshold definition and notes](https://www.w3.org/TR/WCAG22/#dfn-general-flash-and-red-flash-thresholds)
 specifies successive extrema and a chromaticity distance. It supplies no duration limit on a leg.
-[The red trajectory investigation](https://github.com/martinfrancois/psecheck/issues/181)
+[The red trajectory investigation](https://github.com/martinfrancois/seizurecheck/issues/181)
 also covers paths with turns in two chromaticity dimensions.
 
 ## Decision Drivers
@@ -87,7 +87,7 @@ area for successive small bursts. The synchronized count measures its own area.
 
 ### Confirmation
 
-Run `cargo test -p psecheck-core --test flash -- red`. The full-field regression isolates
+Run `cargo test -p seizurecheck-core --test flash -- red`. The full-field regression isolates
 red from luminance. The spatial regression compares concurrent patches in both phases with
 two successive bursts. The distance tests use adjacent blue codes either side of 0.2.
 The existing reference digest checks the original fixtures.

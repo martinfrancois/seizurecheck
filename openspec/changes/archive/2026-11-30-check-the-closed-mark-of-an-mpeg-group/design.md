@@ -4,7 +4,7 @@
 
 See proposal.md for why. FFmpeg 9.0.2 decodes a B picture that stands before the second I or P
 picture of an MPEG stream with a grey frame as its forward reference when its group is marked
-closed. In an open group it leaves them out, and psecheck counts them (ADR 0198). psecheck's
+closed. In an open group it leaves them out, and seizurecheck counts them (ADR 0198). seizurecheck's
 parser of the stream already finds these pictures in decoding order (`ForwardReference` in
 `mpeg_video.rs`).
 
@@ -17,8 +17,8 @@ parser of the stream already finds these pictures in decoding order (`ForwardRef
 
 **Non-Goals:**
 
-- A macroblock reader of psecheck's own.
-- A new patch to psecheck's FFmpeg build.
+- A macroblock reader of seizurecheck's own.
+- A new patch to seizurecheck's FFmpeg build.
 
 ## Decisions
 
@@ -43,7 +43,7 @@ parser of the stream already finds these pictures in decoding order (`ForwardRef
   open codec context, which FFmpeg reads again for each frame it returns while decoding. The
   decoder runs on one thread (ADR 0200), so no other thread reads the flag.
 - A prediction from the picture before the group is damage, not "not read": the decoder had to
-  make up part of a picture. A picture whose vectors psecheck cannot read, or that FFmpeg does
+  make up part of a picture. A picture whose vectors seizurecheck cannot read, or that FFmpeg does
   not return next, is not read.
 
 ## Risks / Trade-offs

@@ -18,12 +18,12 @@ sample lies on the far shoulder, just past the first 20 cd/m2 of the rise.
 [ADR 0167](0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md) reads the moves
 of edges, and two defects of the scan show through it:
 
-* [Issue 156](https://github.com/martinfrancois/psecheck/issues/156). Compression makes the edges
+* [Issue 156](https://github.com/martinfrancois/seizurecheck/issues/156). Compression makes the edges
   of a still picture a little sharper at each I-frame and softer in the frames after it. The
   shoulder moves by a sample with it, on every line of a tile in the same frame, and the motion
   stage reads stripes that move to and fro. Of 150 encoded still patterns over 30.6% of the
   frame at noise strengths 0 to 4, 20 failed the 25% limit as changing, 17 of them by this.
-* [Issue 157](https://github.com/martinfrancois/psecheck/issues/157). With the edge on the
+* [Issue 157](https://github.com/martinfrancois/seizurecheck/issues/157). With the edge on the
   shoulder, a light stripe between two soft edges is narrower than the dark one next to it, or
   wider. The flips that noise causes at the edges then have a side
   ([ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md)), the tile flows by its flips,
@@ -37,8 +37,8 @@ changes?
 
 * A still pattern is stationary, whatever the codec does to the steepness of its edges.
 * No changing pattern between 25% and 40% of the frame may pass that fails today: the scenes of
-  the closed issues [130](https://github.com/martinfrancois/psecheck/issues/130), [132](https://github.com/martinfrancois/psecheck/issues/132), [137](https://github.com/martinfrancois/psecheck/issues/137), [138](https://github.com/martinfrancois/psecheck/issues/138), [139](https://github.com/martinfrancois/psecheck/issues/139)
-  and [144](https://github.com/martinfrancois/psecheck/issues/144), and the attacks of ADR 0167.
+  the closed issues [130](https://github.com/martinfrancois/seizurecheck/issues/130), [132](https://github.com/martinfrancois/seizurecheck/issues/132), [137](https://github.com/martinfrancois/seizurecheck/issues/137), [138](https://github.com/martinfrancois/seizurecheck/issues/138), [139](https://github.com/martinfrancois/seizurecheck/issues/139)
+  and [144](https://github.com/martinfrancois/seizurecheck/issues/144), and the attacks of ADR 0167.
 * Which samples belong to a pattern does not change: the same edges, chains, periods and pairs,
   so the band, the regularity and the area stay as they are.
 * Integer arithmetic, the same on every platform
@@ -78,7 +78,7 @@ encoded stills of issue 156, the upright black and white edges keep that place w
 pixels over 60 frames while their steepest step changes from 149 to 189 code values.
 
 The stills at 45 degrees as MPEG-2 at 3 Mb/s pass too. Their edges do move on screen, by 0.33 to
-0.40 pixels for one frame at each I-frame ([issue 156](https://github.com/martinfrancois/psecheck/issues/156)). That is less than half a pixel, the least
+0.40 pixels for one frame at each I-frame ([issue 156](https://github.com/martinfrancois/seizurecheck/issues/156)). That is less than half a pixel, the least
 movement each way that ADR 0167 holds the detector to.
 
 Why issue 157 closes too. With the edge at the middle, the light and the dark stripes of an even
@@ -89,14 +89,14 @@ What is left. Where a sample of the edge lies close to the middle itself, compre
 move it across: the upright black and white stripes of a period of 20 pixels as MPEG-2 at 3 Mb/s
 have their edge samples at code values 183 to 210, close to the middle of black and white in
 luminance at about code value 180. 4 of those 5 videos fail as changing where they passed today,
-[issue 205](https://github.com/martinfrancois/psecheck/issues/205).
+[issue 205](https://github.com/martinfrancois/seizurecheck/issues/205).
 
 ### Consequences
 
 * Good, because 30 of the 43 encoded still patterns that fail today pass, all 20 of those at
   noise strengths 0 to 4, and the drawn stills under noise lose their changing failures but
   one.
-* Good, because the stripes of the soft-edged scene of [issue 130](https://github.com/martinfrancois/psecheck/issues/130) under noise are stationary
+* Good, because the stripes of the soft-edged scene of [issue 130](https://github.com/martinfrancois/seizurecheck/issues/130) under noise are stationary
   over the whole pattern, and no part flows or changes.
 * Good, because the edges, chains and pairs stay where the critical difference finds them, and
   only their position moves.
@@ -111,11 +111,11 @@ luminance at about code value 180. 4 of those 5 videos fail as changing where th
 `an_edge_lies_at_the_first_sample_past_the_middle_between_its_stripes`,
 `an_edge_that_gets_sharper_keeps_its_place` and
 `the_middle_is_taken_between_the_extremes_of_the_two_stripes` in
-`crates/psecheck-core/src/pattern/scan.rs`;
+`crates/seizurecheck-core/src/pattern/scan.rs`;
 `a_still_pattern_whose_edges_get_sharper_and_softer_stays_stationary`, the period of 8 pixels
 in `a_still_pattern_under_noise_stays_stationary` and
 `still_fine_stripes_with_soft_edges_never_flow_under_noise` in
-`crates/psecheck-core/tests/pattern/oscillation.rs`. `move_to_the_middle` in `scan.rs` points
+`crates/seizurecheck-core/tests/pattern/oscillation.rs`. `move_to_the_middle` in `scan.rs` points
 here.
 
 ## Pros and Cons of the Options
@@ -154,7 +154,7 @@ The scan keeps the edge where it finds it, on the far shoulder of a soft edge.
 
 ## More Information
 
-Measured on `main` at [96f9891](https://github.com/martinfrancois/psecheck/commit/96f9891) and on
+Measured on `main` at [96f9891](https://github.com/martinfrancois/seizurecheck/commit/96f9891) and on
 the code of this change, with FFmpeg 8.1.3, on the sets of ADR 0167: 250 encoded still patterns
 over 30.6% of the frame, 10 pictures at 5 noise strengths, each as FFV1, H.264 at 1 and 8 Mb/s
 and MPEG-2 at 3 and 15 Mb/s; and the drawn scenes of its table, run in the detector with the

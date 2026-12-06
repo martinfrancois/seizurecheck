@@ -4,12 +4,12 @@
 
 A file with a damaged byte in its coded pictures can decode to other pictures without any sign
 from FFmpeg, and then gets a verdict on pictures it was not encoded with. A trial of 40 damaged
-copies per codec found this in most codecs psecheck reads. AV1 is the one codec among them whose
+copies per codec found this in most codecs seizurecheck reads. AV1 is the one codec among them whose
 format lets the decoder find such damage: a tile's data ends with fixed trailing bits, and dav1d
 checks them in strict mode.
 
 Issue: [A damaged file whose decoder gives no sign of the damage gets a verdict on other
-pictures](https://github.com/martinfrancois/psecheck/issues/193).
+pictures](https://github.com/martinfrancois/seizurecheck/issues/193).
 
 ## What Changes
 
@@ -34,6 +34,6 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/ffi/mod.rs`
+- `crates/seizurecheck-decode/src/ffi/mod.rs`
 - A new fixture, `damaged-data-av1.ivf`, and its test
 - ADR 0202, a note in ADR 0080

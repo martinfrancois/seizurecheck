@@ -9,7 +9,7 @@ stuffing rule of ADR 0172, for the end codes of ADR 0174, and for the refusals o
 
 ## Goals / Non-Goals
 
-- Goal: no verdict for a stream unless psecheck has read all of it down to the slice starts and
+- Goal: no verdict for a stream unless seizurecheck has read all of it down to the slice starts and
   found it inside a stated set.
 - Goal: the ordinary files keep their verdicts, and decoding is not measurably slower.
 - Goal: a refusal says whether the file is damaged or its layout is not read.
@@ -27,11 +27,11 @@ stuffing rule of ADR 0172, for the end codes of ADR 0174, and for the refusals o
   that are damage. `ffi/mod.rs` turns the others into `DecodeError::NotRead`.
 - `HeldPackets` in `stuffing.rs` keeps its job, the stuffing proof and the end codes, on
   `PacketFacts`. `Groups::read` no longer parses bytes.
-- A packet whose zero bytes are not shown to be stuffing is refused by psecheck when its group is
+- A packet whose zero bytes are not shown to be stuffing is refused by seizurecheck when its group is
   decided, in the order of the packets, so the refusal names the right packet.
 - When FFmpeg fails to open a stream, the decoder reads the first packet with `Syntax` and
   reports its reason when it has one. A stream that starts before its first sequence header
-  then gets psecheck's sentence, not FFmpeg's "Invalid frame dimensions".
+  then gets seizurecheck's sentence, not FFmpeg's "Invalid frame dimensions".
 - `explode` is set through the decoder options for the two codec ids only (`is_mpeg_video`), so
   no other decoder changes.
 - The parser's tests write streams field by field with the `testing` module, so each row of the

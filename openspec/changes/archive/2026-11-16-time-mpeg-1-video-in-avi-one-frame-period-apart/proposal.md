@@ -8,7 +8,7 @@ are counted further apart than a decoder shows them, so a window of one second c
 transition less.
 
 Issue:
-[MPEG-1 video in an AVI file gets one frame period too many at its start](https://github.com/martinfrancois/psecheck/issues/195).
+[MPEG-1 video in an AVI file gets one frame period too many at its start](https://github.com/martinfrancois/seizurecheck/issues/195).
 
 ## What Changes
 
@@ -33,6 +33,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode` (`Source::feed` and `Source::frame_duration_in_place_of_made_up_times`
+`crates/seizurecheck-decode` (`Source::feed` and `Source::frame_duration_in_place_of_made_up_times`
 in `ffi/mod.rs`), twelve fixtures and their digests, the analysis versions of every rule set, the
 real-footage results, ADR 0213, the note on ADR 0203, and the page of what a pass does not cover.

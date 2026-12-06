@@ -1,6 +1,6 @@
 ## Why
 
-The stationary dot panel in [issue 297](https://github.com/martinfrancois/psecheck/issues/297) passes all four pattern rules at 12 degrees. It fails when turned upright.
+The stationary dot panel in [issue 297](https://github.com/martinfrancois/seizurecheck/issues/297) passes all four pattern rules at 12 degrees. It fails when turned upright.
 
 ## What Changes
 

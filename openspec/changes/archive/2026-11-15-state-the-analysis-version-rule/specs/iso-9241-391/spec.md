@@ -5,7 +5,7 @@
 The rule set SHALL name its standard as "ISO 9241-391", state that its limits come from the 2014
 draft, and mark every verdict as provisional. Its analysis version SHALL go up with every change
 that could alter a verdict against this standard, as ADR 0032 records, and
-`crates/psecheck-core/tests/rule_set.rs` pins the current number.
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number.
 
 #### Scenario: The provisional flag
 

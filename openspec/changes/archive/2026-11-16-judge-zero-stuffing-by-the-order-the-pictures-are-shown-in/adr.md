@@ -13,7 +13,7 @@ Yes, one.
   proof does not see.
 - Superseded docs/adr/0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md
   and narrowed docs/adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md
-  and docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md, with a
+  and docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md, with a
   sentence under each title.
 
 ## Records in force that this change relies on
@@ -22,4 +22,4 @@ Yes, one.
 - docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md
 - docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md
 - docs/adr/0174-a-sequence-end-code-after-the-last-slice-of-a-picture-is-left-out.md
-- docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md
+- docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md

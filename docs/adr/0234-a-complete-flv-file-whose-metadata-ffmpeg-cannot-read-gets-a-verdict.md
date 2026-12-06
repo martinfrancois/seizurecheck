@@ -12,12 +12,12 @@ Narrowed by [ADR 0251](0251-flv-tags-must-fit-and-agree-with-their-backward-size
 
 ## Context and Problem Statement
 
-psecheck refuses a file as damaged once FFmpeg logs an error
+seizurecheck refuses a file as damaged once FFmpeg logs an error
 ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)). Three kinds of complete file
 make FFmpeg 9.0.2 log one at the opening, although it then reads every frame:
 
 * An FLV file that GStreamer's `flvmux` writes to a file it can seek in
-  ([issue 218](https://github.com/martinfrancois/psecheck/issues/218)). `flvmux` puts
+  ([issue 218](https://github.com/martinfrancois/seizurecheck/issues/218)). `flvmux` puts
   `duration` and `filesize` into the `onMetaData` tag and pads it with a string named
   `gstfiller`, which leaves room for the keyframe index it writes at the end
   ([`gst_flv_mux_preallocate_index`](https://github.com/GStreamer/gstreamer/blob/1.28.3/subprojects/gst-plugins-good/gst/flv/gstflvmux.c#L1207-L1233)).
@@ -39,7 +39,7 @@ make FFmpeg 9.0.2 log one at the opening, although it then reads every frame:
   AMF_END_OF_OBJECT in AMF_DATA_TYPE_MIXEDARRAY, found 0". Written to a pipe, it states no size
   of the file either.
 * A NUT file written without its index, as `-write_index 0` does
-  ([issue 219](https://github.com/martinfrancois/psecheck/issues/219)). The NUT format allows
+  ([issue 219](https://github.com/martinfrancois/seizurecheck/issues/219)). The NUT format allows
   it. FFmpeg's reader logs "no index at the end" as a warning and "read_timestamp failed." as an
   error while it looks for the duration (`libavformat/nutdec.c`).
 
@@ -49,28 +49,28 @@ short of. FFmpeg logs the same errors for a file of each kind cut short: the met
 first two kinds sits at the start, and a NUT file cut short has lost its index, which is how ADR
 0222 finds such a cut.
 
-Which of these files can psecheck give a verdict without passing a file that was cut short?
+Which of these files can seizurecheck give a verdict without passing a file that was cut short?
 
 ## Decision Drivers
 
 * A verdict must cover every frame of the file
   ([ADR 0222](0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md)).
-* An error FFmpeg logs is set aside only where psecheck shows by other means that it costs no
+* An error FFmpeg logs is set aside only where seizurecheck shows by other means that it costs no
   frame and that the file is whole.
 * A complete file from a common writer should get a verdict.
 
 ## Considered Options
 
-* Set the error aside where psecheck reads the metadata whole and it states the size of the file
+* Set the error aside where seizurecheck reads the metadata whole and it states the size of the file
 * Set the errors of these writers aside whatever the file states
 * Refuse all three, as before
 
 ## Decision Outcome
 
-Chosen option: "Set the error aside where psecheck reads the metadata whole and it states the
+Chosen option: "Set the error aside where seizurecheck reads the metadata whole and it states the
 size of the file", because only there does the file itself show that nothing of it is missing.
 
-* psecheck reads the `onMetaData` tag of an FLV file itself, with AMF0, the format the tag is
+* seizurecheck reads the `onMetaData` tag of an FLV file itself, with AMF0, the format the tag is
   written in. Where the whole tag reads to its end marker, holds a string value of 1,024 bytes or
   more, and states a `filesize` that is the size of the file, and FFmpeg logged nothing at the
   opening but "AMF_DATA_TYPE_STRING parsing failed", the error does not end the decoding. The
@@ -95,44 +95,44 @@ size of the file", because only there does the file itself show that nothing of 
 * Bad, because complete FLV files of FFmpeg's writer to a pipe with a keyframe index, and
   complete NUT files without an index, get no verdict. The refusal names FFmpeg's error, and the
   file must be written again, or remuxed, to be checked.
-* Neutral, because psecheck reads up to the first megabyte of an FLV file once more where FFmpeg
+* Neutral, because seizurecheck reads up to the first megabyte of an FLV file once more where FFmpeg
   logs that error and nothing else.
 
 ### Confirmation
 
-The unit tests in `crates/psecheck-decode/src/flv_metadata.rs` show a file whole with a string
+The unit tests in `crates/seizurecheck-decode/src/flv_metadata.rs` show a file whole with a string
 of 1,024 or 2,200 bytes and its own size, and not with a string of 1,023 bytes, another size, a
 size with a fraction, metadata without its end marker, a long name, or no `filesize`.
 
-In `crates/psecheck-decode/tests/decode/shown_whole.rs`, the test
+In `crates/seizurecheck-decode/tests/decode/shown_whole.rs`, the test
 `an_flv_file_whose_metadata_states_its_size_reads_past_a_string_too_long_for_ffmpeg` decodes
 `flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv`, three frames that `generate.sh`
 writes with `flvmux` to a file, to its 3 frames with no note on its length. The test
 `a_file_that_cannot_be_shown_whole_stays_damaged` refuses
 `damaged-flvmux-cut-at-a-frame-boundary.flv`, the same file cut where the tag of the third frame
 starts, and `written-without-an-index.nut`, three frames written with `-write_index 0`, with the
-message FFmpeg logs. The sink tests in `crates/psecheck-decode/src/ffi/log.rs` set the error
+message FFmpeg logs. The sink tests in `crates/seizurecheck-decode/src/ffi/log.rs` set the error
 aside only where it is the only message and the metadata shows the file whole, and read the
 metadata only then. `digests.txt` pins all three files.
 
-Run by hand, psecheck gave a verdict on the 50-frame `flvmux` file of issue 218 and on one with
+Run by hand, seizurecheck gave a verdict on the 50-frame `flvmux` file of issue 218 and on one with
 AAC sound whose filler is 1,066 bytes, and refused the file of FFmpeg's writer to a pipe with a
 keyframe index. None of these files is in the repository.
 
 ## Pros and Cons of the Options
 
-### Set the error aside where psecheck reads the metadata whole and it states the size of the file
+### Set the error aside where seizurecheck reads the metadata whole and it states the size of the file
 
-psecheck would read the `onMetaData` tag itself and set FFmpeg's error aside where the file is
+seizurecheck would read the `onMetaData` tag itself and set FFmpeg's error aside where the file is
 the size the tag states.
 
 * Good, because the file shows that it is whole, as ADR 0222 asks of every FLV file that states
   its size.
-* Bad, because psecheck reads AMF0 itself next to FFmpeg, about a hundred lines.
+* Bad, because seizurecheck reads AMF0 itself next to FFmpeg, about a hundred lines.
 
 ### Set the errors of these writers aside whatever the file states
 
-psecheck would set aside "AMF_DATA_TYPE_STRING parsing failed", the two errors of the keyframe
+seizurecheck would set aside "AMF_DATA_TYPE_STRING parsing failed", the two errors of the keyframe
 index and "read_timestamp failed." in a NUT file.
 
 * Good, because every complete file of the three kinds would get a verdict.
@@ -141,7 +141,7 @@ index and "read_timestamp failed." in a NUT file.
 
 ### Refuse all three, as before
 
-psecheck would keep refusing each file whose opening FFmpeg logs an error for.
+seizurecheck would keep refusing each file whose opening FFmpeg logs an error for.
 
 * Good, because it needs no code.
 * Bad, because the default output of `flvmux` would get no verdict, though it shows itself
@@ -150,4 +150,4 @@ psecheck would keep refusing each file whose opening FFmpeg logs an error for.
 ## More Information
 
 The trial files were made with Alpine 3.24's FFmpeg 8.1.3 and GStreamer 1.28.3, and read with
-FFmpeg 9.0.2, which psecheck links.
+FFmpeg 9.0.2, which seizurecheck links.

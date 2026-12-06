@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-psecheck gives a pass or fail against published standards, and much of its behaviour will rest on
+seizurecheck gives a pass or fail against published standards, and much of its behaviour will rest on
 choices the code can't explain: which reading of a vague rule was taken, which measurement settled
 a threshold, which library was rejected. Most of the code will be written by coding agents in
 sessions whose conversations are gone afterwards. The owner asked that someone on a different
@@ -120,7 +120,7 @@ The format is described at [MADR](https://adr.github.io/madr/). The template is 
 MADR 4.0.0 template: sections that MADR marks optional and this project requires are no longer
 marked optional, and the placeholders state the project's conventions.
 
-The checker lives in the `xtask` crate so that its dependencies stay out of the crates psecheck
+The checker lives in the `xtask` crate so that its dependencies stay out of the crates seizurecheck
 ships. Two other homes were weighed. A Rust integration test would run the check only as part of
 `cargo test` and print a list of problems as one failed assertion. A Python or Node script would
 add a second toolchain to a Rust repository.

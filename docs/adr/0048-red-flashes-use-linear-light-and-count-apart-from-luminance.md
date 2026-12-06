@@ -94,7 +94,7 @@ Linear values of the file's own red, green and blue, with separate counts per ki
 
 * Good, because it meets all drivers.
 * Neutral, because no Trace definition has a distance of exactly 0.2; the nearest are 0.1955 and
-  0.2017. The two boundaries can only differ on a test psecheck generates.
+  0.2017. The two boundaries can only differ on a test seizurecheck generates.
 
 ## More Information
 

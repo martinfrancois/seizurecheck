@@ -2,7 +2,7 @@
 
 ## Context
 
-`psecheck-core` defines `Frame`, `FrameFormat`, `Timestamp` and `ColourDescription`, and its
+`seizurecheck-core` defines `Frame`, `FrameFormat`, `Timestamp` and `ColourDescription`, and its
 analyser refuses a frame whose format differs from the first or whose timestamp does not rise. The
 decode-only FFmpeg build is a release of a public helper repository, one archive per platform with
 a SHA3-256 digest each. The machine the work is done on has no C compiler, so everything that
@@ -17,7 +17,7 @@ links runs in the CI container.
 - The code values of the file reach the core unchanged: no colour conversion and no scaling by
   FFmpeg.
 - The same file gives the same frames and times on Linux, macOS and Windows.
-- A file that is damaged, or that psecheck cannot read correctly, is an error and never a pass.
+- A file that is damaged, or that seizurecheck cannot read correctly, is an error and never a pass.
 - All unsafe code sits in one module.
 
 **Non-Goals:**
@@ -30,7 +30,7 @@ links runs in the CI container.
 
 ## Decisions
 
-- **The archive is fetched by an xtask** that reads `crates/psecheck-decode/ffmpeg-pin.toml`,
+- **The archive is fetched by an xtask** that reads `crates/seizurecheck-decode/ffmpeg-pin.toml`,
   downloads with `curl`, checks the SHA3-256 digest and unpacks into the directory `FFMPEG_DIR`
   names. `ci/check.sh` runs it before it compiles. Recorded in
   `docs/adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md`.
@@ -68,7 +68,7 @@ links runs in the CI container.
 - **Fixtures are generated**, not collected. `tests/fixtures/generate.sh` renders the test
   pattern with the workspace's own code, encodes it with a pinned FFmpeg in a container and
   damages copies. Each fixture has a pinned SHA3-256 digest of its decoded frames, and each
-  lossless fixture is compared sample for sample with the frames `psecheck-testgen` renders.
+  lossless fixture is compared sample for sample with the frames `seizurecheck-testgen` renders.
 
 ## Risks / Trade-offs
 

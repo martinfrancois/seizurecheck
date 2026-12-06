@@ -1,5 +1,5 @@
 # Settings of cargo-about, which writes THIRD-PARTY.txt beside this file: the licence of every
-# crate the psecheck program contains, for the release archives. ci/check.sh writes the file again
+# crate the seizurecheck program contains, for the release archives. ci/check.sh writes the file again
 # and fails when it differs from the committed one. docs/releasing.md has the command.
 
 # cargo-about picks the first licence of this list that a crate offers. deny.toml decides which
@@ -18,7 +18,7 @@ targets = [
 ]
 
 # Build scripts, procedural macros run by the compiler and test crates do not end up in the
-# program, and psecheck's own crates are under LICENSE.
+# program, and seizurecheck's own crates are under LICENSE.
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 private = { ignore = true }

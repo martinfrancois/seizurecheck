@@ -10,7 +10,7 @@ informed: [martinfrancois]
 
 ## Context and Problem Statement
 
-[Issue 15](https://github.com/martinfrancois/psecheck/issues/15) includes refused YCgCo files.
+[Issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) includes refused YCgCo files.
 ITU-T H.273 V4, July 2024, section 8.3, Table 4 distinguishes equal-depth YCgCo from reversible
 forms with different component depths. The core stores one depth for all components. How should
 it support the defined equal-depth form without guessing the other colour properties?

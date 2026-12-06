@@ -18,9 +18,9 @@ An H.264, HEVC or MPEG-4 Part 2 elementary stream has no container around it. FF
 of such streams set the stream's average frame rate to their `framerate` option, 25 by default
 (`ff_raw_video_read_header` in `libavformat/rawdec.c` at FFmpeg 9.0.2), and
 `VideoInfo::frame_rate` came from that average
-([issue 196](https://github.com/martinfrancois/psecheck/issues/196)). The frame times were right
+([issue 196](https://github.com/martinfrancois/seizurecheck/issues/196)). The frame times were right
 where the stream states its rate: FFmpeg's parser times an H.264 or HEVC frame by the rate the
-parameter sets state, and an MPEG-4 Part 2 picture states its own time. The clock of psecheck
+parameter sets state, and an MPEG-4 Part 2 picture states its own time. The clock of seizurecheck
 uses the stated rate for a frame without any time and to place a frame whose time repeats or
 steps back ([ADR 0077](0077-frame-times-are-exact-also-when-the-container-rounds-them.md),
 [ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md)),
@@ -42,16 +42,16 @@ FFmpeg's `r_frame_rate` of the H.264 streams was 60 and 100: FFmpeg doubles the 
 whose frames can be fields. For an MPEG-4 Part 2 stream without a fixed rate, FFmpeg's decoder
 takes the time resolution as the rate, which counts ticks and not frames.
 
-Which frame rate should psecheck take for an elementary stream, and what should it do with one
+Which frame rate should seizurecheck take for an elementary stream, and what should it do with one
 whose headers state none?
 
 ## Decision Drivers
 
-* A frame time psecheck uses must be one the file gives, not one a reader makes up
+* A frame time seizurecheck uses must be one the file gives, not one a reader makes up
   ([ADR 0077](0077-frame-times-are-exact-also-when-the-container-rounds-them.md)).
 * A stream timed at a lower rate than its own spreads its flashes apart, the side where a pass
   can be wrong.
-* psecheck has no option to give a frame rate, and adding one is a choice for the owner.
+* seizurecheck has no option to give a frame rate, and adding one is a choice for the owner.
 * The rate the clock uses should be the one FFmpeg timed the frames by, so that the two agree.
 
 ## Considered Options
@@ -76,18 +76,18 @@ times FFmpeg made up.
   they state several, the frame times follow each, and the stated rate is that of the last
   parameter set FFmpeg's decoder read while FFmpeg opened the file. A frame timed while no
   parameter set has stated a rate is 1/25 s after the one before
-  ([issue 206](https://github.com/martinfrancois/psecheck/issues/206)).
+  ([issue 206](https://github.com/martinfrancois/seizurecheck/issues/206)).
 * H.264 timing information states a tick, and FFmpeg takes half the tick rate as the frame rate
   whatever `fixed_frame_rate_flag` says (`h264_slice.c`). A stream whose frames last more than
   two ticks gets frame times closer together than a player shows, as it did before.
 * An H.264 or HEVC elementary stream whose headers state no rate gets no verdict. The message
   says to put the stream in a container that stores the times, at the rate it was made at, and
   gives `mkvmerge -o checked.mkv --default-duration 0:30fps <stream>` as an example. In the trial,
-  `mkvmerge` 99.0 wrapped the HEVC stream without a rate at 50 frames per second, and psecheck read
+  `mkvmerge` 99.0 wrapped the HEVC stream without a rate at 50 frames per second, and seizurecheck read
   its frames 20 ms apart. FFmpeg's own stream copy failed for Matroska on both streams tried,
   which have B frames, and for MP4 gave frame times that were not one frame apart or that
-  psecheck refused.
-* For FFmpeg's reader `m4v`, psecheck reads the first video object layer header of the stream's
+  seizurecheck refused.
+* For FFmpeg's reader `m4v`, seizurecheck reads the first video object layer header of the stream's
   configuration. With `fixed_vop_rate` set, the rate is `vop_time_increment_resolution` over
   `fixed_vop_time_increment`, and the grid of the frame slots is that rate. Without it the stream
   states no rate: `VideoInfo::frame_rate` is `None`, and the grid stays FFmpeg's `r_frame_rate`.
@@ -97,7 +97,7 @@ times FFmpeg made up.
   ([ADR 0203](0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md)),
   and AV1 in the low overhead
   bitstream format, whose frame times FFmpeg makes up at 25 frames per second, of
-  [issue 204](https://github.com/martinfrancois/psecheck/issues/204).
+  [issue 204](https://github.com/martinfrancois/seizurecheck/issues/204).
 
 ### Consequences
 
@@ -112,10 +112,10 @@ times FFmpeg made up.
 * Good, because a stream whose frame times FFmpeg would make up gets no verdict instead of one at
   times a player need not show.
 * Bad, because an H.264 or HEVC elementary stream without timing information, which some
-  encoders and cameras write, needs a second tool before psecheck checks it.
+  encoders and cameras write, needs a second tool before seizurecheck checks it.
 * Bad, because a stream whose first parameter sets state no rate and a later one does is
   analysed, and FFmpeg times its frames before that parameter set 1/25 s apart
-  ([issue 206](https://github.com/martinfrancois/psecheck/issues/206)).
+  ([issue 206](https://github.com/martinfrancois/seizurecheck/issues/206)).
 * Neutral, because an MPEG-4 Part 2 stream without a fixed rate has no rate in `VideoInfo`: a
   repeated time in it ends the decoding, as in any file that states no rate.
 
@@ -124,9 +124,9 @@ times FFmpeg made up.
 `an_elementary_stream_states_the_frame_rate_its_headers_give`,
 `an_elementary_stream_at_30_frames_per_second_has_frames_one_thirtieth_of_a_second_apart` and
 `an_elementary_stream_that_states_no_frame_rate_is_refused` in
-`crates/psecheck-decode/tests/decode/times.rs` read the fixtures `h264-at-30.h264`,
+`crates/seizurecheck-decode/tests/decode/times.rs` read the fixtures `h264-at-30.h264`,
 `hevc-at-50.hevc`, `mpeg4-at-30000-over-1001.m4v`, `mpeg4-bare.m4v` and
-`hevc-without-a-frame-rate.hevc`. `crates/psecheck-decode/src/mpeg4.rs` has unit tests of the
+`hevc-without-a-frame-rate.hevc`. `crates/seizurecheck-decode/src/mpeg4.rs` has unit tests of the
 video object layer header: with and without a fixed rate, with the optional fields, a studio
 profile and a resolution of zero.
 
@@ -134,7 +134,7 @@ profile and a resolution of zero.
 
 ### Take the rate the headers state, and give an H.264 or HEVC stream without one no verdict
 
-psecheck takes the rate FFmpeg's decoder read from the H.264 or HEVC timing information, reads
+seizurecheck takes the rate FFmpeg's decoder read from the H.264 or HEVC timing information, reads
 the fixed rate of an MPEG-4 Part 2 video object layer itself, and refuses an H.264 or HEVC stream
 that states no rate.
 
@@ -184,4 +184,4 @@ A command line option would give the rate of a stream that states none.
 ## More Information
 
 The trial streams and the scripts that made them were scratch files and are not in the
-repository. The fixtures above come from `crates/psecheck-decode/tests/fixtures/generate.sh`.
+repository. The fixtures above come from `crates/seizurecheck-decode/tests/fixtures/generate.sh`.

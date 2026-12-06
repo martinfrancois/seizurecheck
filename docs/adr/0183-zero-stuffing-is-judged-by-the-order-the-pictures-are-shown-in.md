@@ -26,11 +26,11 @@ A picture overwritten with zeros looks the same. So
 [ADR 0172](0172-zero-stuffing-after-the-last-slice-of-an-mpeg-1-picture-is-left-out.md) took 3 or
 more zero bytes for stuffing only in an MPEG-1 stream, and only where the next group's time code
 counted the pictures of the group they are in.
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md) made
-psecheck refuse every other packet with such zero bytes itself. That left three kinds of file
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md) made
+seizurecheck refuse every other packet with such zero bytes itself. That left three kinds of file
 without a verdict, and
 [issue 98, constant-bit-rate MPEG-2 with zero stuffing gets no
-verdict](https://github.com/martinfrancois/psecheck/issues/98) is about them:
+verdict](https://github.com/martinfrancois/seizurecheck/issues/98) is about them:
 
 * every MPEG-2 stream with stuffing, because MPEG-2 makes group headers optional and the rule
   needs them;
@@ -43,7 +43,7 @@ verdict](https://github.com/martinfrancois/psecheck/issues/98) is about them:
 Of 21 files that FFmpeg 8.1.3's encoders wrote at a constant bit rate from moving content
 (MPEG-1 and MPEG-2, with and without B pictures, open and closed groups, 4:2:2, interlaced,
 29.97 pictures per second with and without a drop-frame time code, D-10, and in transport and
-program streams, Matroska, AVI and MXF), psecheck at 237da41, the commit before this decision,
+program streams, Matroska, AVI and MXF), seizurecheck at 237da41, the commit before this decision,
 gave 3 a verdict: the three whose pictures end in fewer than 3 zero bytes.
 
 What in a stream shows that zero bytes after a picture are stuffing, without a group header and
@@ -86,8 +86,8 @@ pictures header and counts on where a stream has none.
 
 A decoder shows the pictures in another order than the stream stores them. It shows a B picture
 as soon as it has decoded it. It shows an I or P picture when the next I or P picture comes, or
-when the group or the stream ends. psecheck follows that order packet by packet (`Shown` in
-`crates/psecheck-decode/src/stuffing.rs`). Each picture shown must have the reference of the
+when the group or the stream ends. seizurecheck follows that order packet by packet (`Shown` in
+`crates/seizurecheck-decode/src/stuffing.rs`). Each picture shown must have the reference of the
 picture shown before it plus 1, or 0 for the first picture shown after a group header.
 
 Zeros in place of a picture leave a later picture shown with a number that does not follow. So:
@@ -96,7 +96,7 @@ Zeros in place of a picture leave a later picture shown with a number that does 
   packet whose picture has been shown are stuffing. A picture missing there would have been
   shown before this one.
 * When a picture is shown whose number does not follow, none of the zero bytes that wait are
-  shown to be stuffing, and psecheck refuses the file at the first of them.
+  shown to be stuffing, and seizurecheck refuses the file at the first of them.
 
 At the start of a sequence without a group header no number is known to come first. B pictures
 shown before the first I picture count on among themselves and decide nothing, until an I or P
@@ -107,7 +107,7 @@ picture of the sequence has been shown.
 The numbers start again in the next group, so pictures missing at the end of a group leave no
 gap. The pictures that are left must still end the group in the order they are shown: zeros in
 place of `B4 B5` after `I0 P3 B1 B2 P6` leave the picture 6 shown after the picture 3. Zeros in
-place of `P6 B4 B5` leave a shorter group that counts right. There psecheck asks the next group:
+place of `P6 B4 B5` leave a shorter group that counts right. There seizurecheck asks the next group:
 
 * When the next group's time code can be counted, it must be this group's plus its pictures.
   The count is the one of ADR 0172, at the picture rate rounded to whole pictures (M1 2.4.3.3,
@@ -132,8 +132,8 @@ numbers decide as anywhere else. Nothing after the last picture can show that mo
 followed it, with or without zero bytes. That holds for every stream of every codec, so zero
 bytes there are read as stuffing.
 
-psecheck holds back a packet with zero bytes to decide, and the packets after it, until the
-decision. Inside a group that is one or two packets. psecheck gives up after 1,024 packets
+seizurecheck holds back a packet with zero bytes to decide, and the packets after it, until the
+decision. Inside a group that is one or two packets. seizurecheck gives up after 1,024 packets
 (`MOST_PACKETS_HELD`): `temporal_reference` numbers no more pictures, and only a sequence
 without a group header that starts with B pictures can wait that long. A picture reaches FFmpeg
 only once its zero bytes are decided, so a run that stops early gets no frame from a packet
@@ -156,7 +156,7 @@ next start code and holds no 23 zero bits in a row (M2 6.3.4.1). A set bit after
 user data therefore puts the stream outside the set too, because the zero bits may stand where a
 start code was.
 [Issue 151, MPEG video with zero stuffing after a header or an extension gets no
-verdict](https://github.com/martinfrancois/psecheck/issues/151) is about a limit for each place.
+verdict](https://github.com/martinfrancois/seizurecheck/issues/151) is about a limit for each place.
 
 Between two slices of a picture the numbers are not enough. Zeros from the middle of one picture
 to the middle of the next leave one packet with the headers and upper slices of the first and
@@ -165,7 +165,7 @@ because every macroblock is there once. Where the proof takes zero bytes for the
 or of the stream, a picture is missing; here a picture that is shown would be wrong. Such zeros
 cover at least the headers of the second picture: a picture header of 8 bytes with its start
 code, and in MPEG-2 a picture coding extension of 9 (`SHORTEST_PICTURE_HEADER` and
-`SHORTEST_PICTURE_CODING_EXTENSION` in `crates/psecheck-decode/src/mpeg_video.rs`). So 17 or
+`SHORTEST_PICTURE_CODING_EXTENSION` in `crates/seizurecheck-decode/src/mpeg_video.rs`). So 17 or
 more zero bytes between two slices of an MPEG-2 picture, and 8 or more in MPEG-1, put the stream
 outside the set. Fewer are stuffing without proof. No other picture can have started in their
 place, and a whole slice of the same picture overwritten with zeros leaves macroblocks that
@@ -174,10 +174,10 @@ bytes of a slice are another matter, under "What the proof does not see".
 
 ### The zero bytes stay in the packet
 
-psecheck no longer cuts the zero bytes off. FFmpeg reads the packet as the stream holds it, and
+seizurecheck no longer cuts the zero bytes off. FFmpeg reads the packet as the stream holds it, and
 its MPEG-1 and MPEG-2 decoder runs with the error detection of every other decoder
 (`+crccheck+bitstream+buffer`) changed by `-bitstream+compliant+explode`
-(`MPEG_VIDEO_ERROR_DETECTION` in `crates/psecheck-decode/src/ffi/mod.rs`). FFmpeg 9.0.2 reads
+(`MPEG_VIDEO_ERROR_DETECTION` in `crates/seizurecheck-decode/src/ffi/mod.rs`). FFmpeg 9.0.2 reads
 `bitstream` in five places of `libavcodec/mpeg12dec.c`:
 
 | Where | What `bitstream` fails | With `compliant` in its place |
@@ -189,7 +189,7 @@ its MPEG-1 and MPEG-2 decoder runs with the error detection of every other decod
 The fifth is what stuffing trips, and it is the only place where the two flags differ in this
 decoder. Without it FFmpeg still fails a picture when the next 23 bits after its last macroblock,
 or all of them if fewer are left, are not zero. It reads nothing after those 23 bits, and it
-ends every other slice the same way: at 23 zero bits where a macroblock would start. psecheck
+ends every other slice the same way: at 23 zero bits where a macroblock would start. seizurecheck
 reads the rest itself: a set bit after 23 or more zero bits in a row in any slice of a picture
 puts the stream outside the set (`FFMPEG_END_BITS`). 23 zero bits and a 1 are a start code
 prefix, which no slice of a stream that follows the standards holds (M2 5.2.3). So every bit
@@ -230,18 +230,18 @@ it. ADR 0172 says the same of its own proof. These pass:
   picture and the pictures left count on from it.
 
 Zeros over the last bytes of a slice are not seen either, and here the pictures are not the
-stream's. psecheck does not read macroblocks. Where the zeros stand in place of a motion code,
+stream's. seizurecheck does not read macroblocks. Where the zeros stand in place of a motion code,
 FFmpeg reads a code that no stream can hold, takes a vector for it without an error
 (`mpeg_decode_motion`), and ends the slice at the zero bits of the next start code with every
 macroblock counted. libmpeg2 decodes other pictures from such a stream. With the last one or
 two bytes of 83 slices of three B pictures set to zero, three frames of a stream of 176 by 144
-differ from the undamaged ones, the worst by 28 of 255 on average over its pixels, and psecheck
+differ from the undamaged ones, the worst by 28 of 255 on average over its pixels, and seizurecheck
 gives a verdict. One zero byte before a start code is legal stuffing, and of the 3,973 slices
 of an undamaged broadcast sample that another slice follows, 468 end in one. So without
 reading macroblocks the set cannot be narrowed to shut this out. It was so before this
 decision.
 [Issue 166, MPEG video with zeros over the end of a slice gets a verdict on other
-pictures](https://github.com/martinfrancois/psecheck/issues/166) has the measurement and the
+pictures](https://github.com/martinfrancois/seizurecheck/issues/166) has the measurement and the
 ways to close it.
 
 The [helper at 4dbdfb0](https://github.com/martinfrancois/ffmpeg-decode-static/commit/4dbdfb0ad84c0266583d39d8234d3522a1f5855d)
@@ -263,7 +263,7 @@ the embedded-start-code fixture is now rejected before the start-code comparison
 that comparison remains for other mismatches.
 
 The consumer now pins the verified release containing these patches through
-`crates/psecheck-decode/ffmpeg-pin.toml`. Neither the patches nor these regressions
+`crates/seizurecheck-decode/ffmpeg-pin.toml`. Neither the patches nor these regressions
 establish complete macroblock conformance. The [macroblock inventory](../research/mpeg-macroblock-checks.md)
 separates the historical audit at 33c4bb04, the corrected quantiser branches,
 ignored syntax and context restrictions. The stuffing
@@ -282,10 +282,10 @@ FFmpeg does not look at the bits after the last macroblock at all in three cases
 (`mpeg_decode_slice`): an I picture with the shape of D-10 (4:2:2, intra DC precision 10 bits,
 the non-linear quantiser scale, level 5 of profile 0), a picture whose next whole bytes are
 `06 0E 2B`, the start of an MXF key, and a picture whose next whole bytes are `00 00 02 01`.
-psecheck does not read macroblocks, so it sees a set bit there only after 23 zero bits. Every
+seizurecheck does not read macroblocks, so it sees a set bit there only after 23 zero bits. Every
 macroblock of such a picture is decoded, and FFmpeg's count with `explode` shows it, so the
 pictures are the stream's. The bits after them are no part of a picture. Before this decision
-psecheck refused the first two cases through FFmpeg's check on 8 bits and gave the third a
+seizurecheck refused the first two cases through FFmpeg's check on 8 bits and gave the third a
 verdict, as it does now.
 
 ### Consequences
@@ -299,18 +299,18 @@ verdict, as it does now.
   refusal for a macroblock that ends in zero bits is gone.
 * Good, because a stream at a constant bit rate that stops inside its last picture is refused
   as cut short, not for its zero bytes.
-* Good, because psecheck now reads every bit after the last slice that FFmpeg skips, so a set
+* Good, because seizurecheck now reads every bit after the last slice that FFmpeg skips, so a set
   bit far into the stuffing is refused. FFmpeg alone decodes
   `damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v` without an error.
 * Bad, because zero stuffing at the end of a group is refused when no sequence header follows it,
   or when the next group is open and its time code cannot be counted.
   [Issue 152, zero stuffing at the end of a group of pictures gets no verdict when the next
-  group cannot confirm it](https://github.com/martinfrancois/psecheck/issues/152) has the
+  group cannot confirm it](https://github.com/martinfrancois/seizurecheck/issues/152) has the
   measurement. A broadcast sample of FFmpeg's test suite has such groups.
 * Bad, because 4 or more zero bytes after a header or an extension are refused, which a
   broadcast sample has after every picture coding extension
   ([issue 151, MPEG video with zero stuffing after a header or an extension gets no
-  verdict](https://github.com/martinfrancois/psecheck/issues/151)). Before this decision
+  verdict](https://github.com/martinfrancois/seizurecheck/issues/151)). Before this decision
   such a stream was in the set when it had no zero bytes after a slice. Of the files measured,
   only streams built by hand lose a verdict to it.
 * Bad, because 4 or more zero bytes after user data, 17 or more between two slices of an MPEG-2
@@ -322,11 +322,11 @@ verdict, as it does now.
   at the join: the second clip's time code starts again and does not count the last group of
   the first.
   [Issue 163, two constant-bit-rate MPEG clips joined without a sequence end code get no
-  verdict](https://github.com/martinfrancois/psecheck/issues/163) has the measurement.
+  verdict](https://github.com/martinfrancois/seizurecheck/issues/163) has the measurement.
 * Bad, because a recording that stops between two pictures of its last group and ends in zero
   bytes is refused: the picture that is missing at the end leaves a gap in the numbers.
   [Issue 133, MPEG recordings cut out of a longer stream get no
-  verdict](https://github.com/martinfrancois/psecheck/issues/133) covers it.
+  verdict](https://github.com/martinfrancois/seizurecheck/issues/133) covers it.
 * Bad, because the limits under "What the proof does not see" stay.
 * Bad, because the decoder holds back up to 1,024 packets in memory, as before.
 * Neutral, because decoding takes the same time to within 0.01 ms a frame. See More
@@ -334,20 +334,20 @@ verdict, as it does now.
 
 ### Confirmation
 
-`crates/psecheck-decode/src/stuffing.rs` holds `Shown` and its unit tests: pictures numbered on
+`crates/seizurecheck-decode/src/stuffing.rs` holds `Shown` and its unit tests: pictures numbered on
 in the order shown and out of it, with and without B pictures; a gap, a repeat and a wrap at
 1,024; B pictures before the first I picture of a sequence without a group header; a group
 header whose time code counts, miscounts and cannot be counted, with the next group showing its
 I picture or a B picture first; a drop-frame time code across a minute and a tenth minute; a
 repeated field; a bare group header after zero bytes; the end of the stream and a sequence end
 code; 1,024 packets held; and a packet outside the set while zero bytes wait.
-`crates/psecheck-decode/src/mpeg_video.rs` tests 3 and 4 zero bytes after the last slice, after
+`crates/seizurecheck-decode/src/mpeg_video.rs` tests 3 and 4 zero bytes after the last slice, after
 a picture coding extension, after a group header and after user data; 16 and 17 zero bytes
 between two slices of an MPEG-2 picture and 7 and 8 in MPEG-1; and a set bit after 22 and after
 23 zero bits in the last slice, in another slice and in user data, with the run at every place
 in a slice.
 
-`crates/psecheck-decode/tests/decode/stuffing.rs` decodes the fixtures of `generate.sh`: the four
+`crates/seizurecheck-decode/tests/decode/stuffing.rs` decodes the fixtures of `generate.sh`: the four
 `mpeg1-zero-stuffing-` and the two `mpeg2-zero-stuffing-` files give the frames and times of the
 stream without the zero bytes, `mpeg2-constant-bit-rate.m2v` decodes with 8 pictures counted, and
 the `damaged-zeros-for-` files, the file with a late set bit and the constant-bit-rate file cut
@@ -362,7 +362,7 @@ verdict of the JSON report.
 
 ### Take the zero bytes for stuffing where the pictures shown around them are numbered without a gap
 
-psecheck follows the order in which a decoder shows the pictures and checks that each
+seizurecheck follows the order in which a decoder shows the pictures and checks that each
 `temporal_reference` follows the one before, as the Decision Outcome describes. The zero bytes
 stay in the packet.
 
@@ -388,7 +388,7 @@ references of a group are 0 to n - 1 and the next group's time code is n picture
 
 ### Take zero bytes for stuffing when they are too few to hold a picture
 
-psecheck would compute the fewest bytes a picture of the stream can have, from its headers and
+seizurecheck would compute the fewest bytes a picture of the stream can have, from its headers and
 one slice for each macroblock row, and take any shorter run of zero bytes for stuffing.
 
 * Good, because it needs no state across packets.
@@ -399,7 +399,7 @@ one slice for each macroblock row, and take any shorter run of zero bytes for st
 
 ### Take every run of zero bytes after a slice for stuffing
 
-psecheck would send every packet on as it is and let FFmpeg without `bitstream` decode it.
+seizurecheck would send every packet on as it is and let FFmpeg without `bitstream` decode it.
 
 * Good, because it is the least code and refuses no legal stream.
 * Bad, because a picture overwritten with zeros gets a verdict on the pictures that are left.
@@ -432,7 +432,7 @@ other stream that 237da41 refuses is still refused.
 
 Cost: decoding the 3,000 frames of 720 by 576 of a constant-bit-rate program stream without
 stuffing takes 2.38 s of processor time with this change and 2.40 s at 237da41
-(`crates/psecheck-decode/examples/decode_speed.rs`, median of 20 runs each, in turns, on 24
+(`crates/seizurecheck-decode/examples/decode_speed.rs`, median of 20 runs each, in turns, on 24
 processors at a load of 15 to 19): 0.79 ms and 0.80 ms a frame. A second such stream with zero
 stuffing, which 237da41 refuses at its third frame, decodes in 1.98 s: 0.66 ms a frame. The
 pass over every slice for a set bit after 23 zero bits is in these times. As a plain loop over
@@ -442,7 +442,7 @@ at a time where no two zero bytes follow each other. The whole analysis of the f
 takes about 143 ms of processor time a frame (426 to 446 s in four runs of both builds), of
 which decoding is under 1 %.
 
-These times are of release builds with `psecheck-decode` as one codegen unit.
+These times are of release builds with `seizurecheck-decode` as one codegen unit.
 [ADR 0184](0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md) has why.
 
 A broadcast recording went through the proof too: the first 1,544,797 bytes of
@@ -458,10 +458,10 @@ Look at this again when FFmpeg's pinned version changes (the five places and the
 read from its source),
 when
 [issue 151, MPEG video with zero stuffing after a header or an extension gets no
-verdict](https://github.com/martinfrancois/psecheck/issues/151) or
+verdict](https://github.com/martinfrancois/seizurecheck/issues/151) or
 [issue 152, zero stuffing at the end of a group of pictures gets no verdict when the next group
-cannot confirm it](https://github.com/martinfrancois/psecheck/issues/152) is decided, and if
-psecheck ever reads macroblocks
+cannot confirm it](https://github.com/martinfrancois/seizurecheck/issues/152) is decided, and if
+seizurecheck ever reads macroblocks
 ([issue 145, MPEG video with very large coefficients gets a verdict on other pixels than a
-player shows](https://github.com/martinfrancois/psecheck/issues/145)): the end of the last
+player shows](https://github.com/martinfrancois/seizurecheck/issues/145)): the end of the last
 macroblock would then be known, and the three cases FFmpeg does not check could be closed.

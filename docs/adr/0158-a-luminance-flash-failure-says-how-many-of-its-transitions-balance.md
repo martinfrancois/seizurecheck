@@ -20,17 +20,17 @@ both outcomes in one clause.
 
 ## Context and Problem Statement
 
-psecheck counts the transitions of every pixel, so fast motion can fail a video that does not
-flash ([issue 37](https://github.com/martinfrancois/psecheck/issues/37)). Two readings that were
+seizurecheck counts the transitions of every pixel, so fast motion can fail a video that does not
+flash ([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)). Two readings that were
 to take motion out of the count were measured and not adopted
 ([ADR 0140](0140-motion-stays-in-the-flash-count.md),
 [ADR 0156](0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)). Step 4 of the
 [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a report says so
 where an open reading may affect a verdict. Until now it did not: the harmless street pan clip
 failed ITU-R, Ofcom and ISO with no interpretation named
-([issue 72](https://github.com/martinfrancois/psecheck/issues/72)).
+([issue 72](https://github.com/martinfrancois/seizurecheck/issues/72)).
 
-psecheck can't tell which failures come from motion. Where a picture moves, about as many pixels
+seizurecheck can't tell which failures come from motion. Where a picture moves, about as many pixels
 turn brighter as darker in the same frame, close to each other; where an area flashes, its pixels
 turn one way at once. That is cheap to measure. Which sign does a failure carry, from which value
 does the report name the interpretation, and what may the words claim?
@@ -38,7 +38,7 @@ does the report name the interpretation, and what may the words claim?
 ## Decision Drivers
 
 * The note must never change a verdict, a failure, an area or a count
-  ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)). psecheck never calls a video
+  ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)). seizurecheck never calls a video
   safe, and the words must not say that a failure is motion.
 * A note on a real flash in a moving picture is true and changes nothing. No note on a pan is the
   miss that matters, because the reader then has no reason to look at the still frames.
@@ -89,7 +89,7 @@ The sign, per failure for luminance flashes:
 * From one eighth of the transitions balanced, the failure names the interpretation
   `motion-counts-as-flashing`, which points at ADR 0140, and its rule set's result lists it.
 
-`rests_on_interpretation` stays false on such a failure: psecheck does not know whether the video
+`rests_on_interpretation` stays false on such a failure: seizurecheck does not know whether the video
 would pass under a reading without motion.
 
 Red flash failures get no sign. A red flash is a change of colour, and the boxes count rising and
@@ -98,11 +98,11 @@ none either: a scene change is a change of the whole frame, not a flash area.
 
 The words. On the failure in the HTML report: "61% of the transitions of this failure are
 balanced", rounded down to a tenth of a percent. The summary prints the words of the
-interpretation far below a failure's line, so on that line it adds "and psecheck counts them as
+interpretation far below a failure's line, so on that line it adds "and seizurecheck counts them as
 flashing whatever makes them". The interpretation says what that means and claims nothing about
 the cause: "Transitions are balanced where about as many pixels turned brighter as darker in
 the same frame. Motion makes such transitions, and so do lights that are lit in turn and noise.
-psecheck counts all of them as flashing. The still frames of the HTML report show which it is."
+seizurecheck counts all of them as flashing. The still frames of the HTML report show which it is."
 Lights that are lit in turn and noise balance in full or for the most part, as ADR 0140's
 acceptance cases showed; the tests below show it on generated frames.
 
@@ -110,7 +110,7 @@ acceptance cases showed; the tests below show it on generated frames.
 
 A release build of the branch on the reference footage's public clips and the flashing files
 (`cargo xtask real-footage` lists them), against every rule set, with the street pan clip and the
-other harmless clips of [issue 37](https://github.com/martinfrancois/psecheck/issues/37). Share per
+other harmless clips of [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37). Share per
 failure for luminance flashes, failures without a sign apart, rounded down to a tenth as the
 reports give it.
 
@@ -158,7 +158,7 @@ proposal, not judged from frames, lie from 0.0% to 98%.
 The limits not taken leave harmless motion without a note. At one third: the meadow at 27.7%
 (Trace), the fade-to-black clip at 28.6% (WCAG) and the panel move at 32.5% (Trace). At one half,
 as well: the street pan under NHK/JBA and the Trace proposal (45.9%, 40.4%), which
-[issue 72](https://github.com/martinfrancois/psecheck/issues/72) names, the fade-to-black clip at
+[issue 72](https://github.com/martinfrancois/seizurecheck/issues/72) names, the fade-to-black clip at
 44.5%, the car park at 41.8%, the panel move under WCAG at 44.7% and the tracking shot under the
 Trace proposal at 48.6%.
 
@@ -182,7 +182,7 @@ the version rule does not cover: a list that changes while no verdict can. Three
 were checked:
 
 * The digests of the results on Trace's test media in
-  `crates/psecheck-core/tests/flash/result_digest.rs` keep their values: no failure there names the
+  `crates/seizurecheck-core/tests/flash/result_digest.rs` keep their values: no failure there names the
   interpretation.
 * The digests of the generated videos in `generated_digest.rs` cover the list of interpretations
   of each result, and the noise and the moving squares of those videos name the new one. With
@@ -226,7 +226,7 @@ cost. A quiet machine would be needed to give it a number.
 
 ### Confirmation
 
-* The tests in `crates/psecheck-core/tests/flash/balanced_transitions.rs`: a flash of the whole
+* The tests in `crates/seizurecheck-core/tests/flash/balanced_transitions.rs`: a flash of the whole
   frame has none of its transitions balanced and names nothing; lights in two groups lit in turn
   balance in full and are named under all six rule sets; a pan across a texture and new noise
   balance for the most part; a box at the balance limit and one past it; a failure at one eighth
@@ -234,7 +234,7 @@ cost. A quiet machine would be needed to give it a number.
   1, 2, 3 and 16 threads; red flashes and scene changes without a sign.
 * `a_range_adds_up_the_balanced_transitions_of_its_own_frames` in `time_range.rs`.
 * `BalancedTransitions::name_the_interpretation` and `NAMED_FROM` in
-  `crates/psecheck-core/src/flash/balance.rs` hold the limit, `Boxes::at_least_a_box` the
+  `crates/seizurecheck-core/src/flash/balance.rs` hold the limit, `Boxes::at_least_a_box` the
   floor.
 * The digest tests above pass with the new digests. Before they were pinned, the generated
   videos were checked to give the old digests with the interpretation left out of the digested
@@ -264,7 +264,7 @@ The sign as above, with the interpretation from a third of the transitions on.
 ### The same sign, named from one half
 
 The sign as above, with the interpretation from half of the transitions on. The first plan of
-[issue 72](https://github.com/martinfrancois/psecheck/issues/72).
+[issue 72](https://github.com/martinfrancois/seizurecheck/issues/72).
 
 * Good, because the words then say what most of a failure's transitions are.
 * Bad, because the street pan clip, which the issue names, would carry no note under NHK/JBA

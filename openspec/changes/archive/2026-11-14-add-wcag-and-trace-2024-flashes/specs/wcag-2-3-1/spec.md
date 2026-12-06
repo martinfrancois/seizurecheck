@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The limits of WCAG Success Criterion 2.3.1, "Three Flashes or Below Threshold", that psecheck
+The limits of WCAG Success Criterion 2.3.1, "Three Flashes or Below Threshold", that seizurecheck
 checks a video against. The criterion reads the same in WCAG 2.0, 2.1 and 2.2, so one rule set
 covers the three. Today these are the limits for luminance flashes and red flashes on SDR
 content.
@@ -26,7 +26,7 @@ in ADR 0010.
 
 Under WCAG 2.2, in the definition of general flash and red flash thresholds, a change in relative
 luminance SHALL count as a transition when the brighter state exceeds the darker one by 10% or
-more of the maximum relative luminance and the darker state is below 0.80. psecheck measures SDR
+more of the maximum relative luminance and the darker state is below 0.80. seizurecheck measures SDR
 content on a screen with white at 200 cd/m2, so the limits are 20 cd/m2 and 160 cd/m2, compared
 in units of 1/65,536 cd/m2.
 
@@ -109,7 +109,7 @@ the window is 341 by 256 CSS pixels, scaled to the frame. The failure SHALL name
 
 ### Requirement: Fine, balanced patterns do not count
 
-WCAG 2.2 excepts fine, balanced patterns with squares smaller than 0.1 degree. psecheck SHALL drop
+WCAG 2.2 excepts fine, balanced patterns with squares smaller than 0.1 degree. seizurecheck SHALL drop
 a transition under this rule set when no square of 0.1 degree around its pixel changes in one
 direction at that frame, and the rising and falling transitions in a box of 0.2 degree around it
 differ by a quarter of their number or less. A verdict SHALL list this interpretation only when a

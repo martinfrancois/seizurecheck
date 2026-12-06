@@ -19,7 +19,7 @@ waits for one complete check on a maintainer's machine, and only one such check 
 one at a time: a merge moves `main` and makes every other check that is under way a check of an
 old base.
 
-[Issue 323 about the wait between a finished change and its verified merge](https://github.com/martinfrancois/psecheck/issues/323)
+[Issue 323 about the wait between a finished change and its verified merge](https://github.com/martinfrancois/seizurecheck/issues/323)
 measured one complete check at 38 minutes with a warm build on 12 processors. With several
 approved pull requests, each waits for the checks of all the ones before it. One way out
 changes what a pass proves, so the issue put it to the owner: one complete check for several

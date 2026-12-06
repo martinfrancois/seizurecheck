@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-[Issue 145](https://github.com/martinfrancois/psecheck/issues/145) describes legal MPEG
+[Issue 145](https://github.com/martinfrancois/seizurecheck/issues/145) describes legal MPEG
 coefficients that FFmpeg's selected integer reconstruction does not handle correctly.
 The helper candidate returns `AVERROR_PATCHWELCOME` for unsupported coefficient saturation
 or IDCT arithmetic, and `AVERROR_INVALIDDATA` for malformed coefficient escapes.

@@ -16,7 +16,7 @@ under the Trace Center 2024 proposal). Photometry computed `u' = 4X / (X + 15Y +
 compared the squared distance of the rounded points with the limit
 ([ADR 0053](0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)). Each rounded
 coordinate is off by up to half a unit, so a distance moved by up to about 1.4 units, 0.000022.
-[Issue 173](https://github.com/martinfrancois/psecheck/issues/173) found pairs that are more
+[Issue 173](https://github.com/martinfrancois/seizurecheck/issues/173) found pairs that are more
 than 0.2 apart and passed: on 8-bit BT.709 video, (210, 25, 29) and (173, 105, 144) on a BT.1886
 display, and (129, 16, 16) and (111, 63, 92) on Ofcom's table. The test pair of PQ content in
 BT.2020 primaries that was meant to sit under the limit, (600, 300, 300) and (554, 460, 408), is
@@ -82,12 +82,12 @@ rounded comparison, well inside the owner's limit of 2% (see More Information).
 ### Confirmation
 
 `a_distance_just_over_0_2_fails_after_the_rounding` in
-`crates/psecheck-core/tests/flash/red_video.rs`,
+`crates/seizurecheck-core/tests/flash/red_video.rs`,
 `a_pq_red_flash_just_over_0_2_fails_where_rounding_would_pass_it` in
-`crates/psecheck-core/tests/flash/hdr.rs`,
+`crates/seizurecheck-core/tests/flash/hdr.rs`,
 `a_red_transition_needs_a_distance_of_0_2_compared_as_each_text_words_it` and
-`a_chromaticity_distance_holds_for_the_largest_values` in `crates/psecheck-core/tests/rule_set.rs`,
-and the 256-bit helpers' unit tests in `crates/psecheck-core/src/photometry.rs`. Tests run in
+`a_chromaticity_distance_holds_for_the_largest_values` in `crates/seizurecheck-core/tests/rule_set.rs`,
+and the 256-bit helpers' unit tests in `crates/seizurecheck-core/src/photometry.rs`. Tests run in
 debug builds, where an overflow of the 128-bit steps would stop them.
 
 ## Pros and Cons of the Options
@@ -130,7 +130,7 @@ Keep the comparison and record the error and its bound, as ADR 0053 does for lum
 
 ### Cost
 
-`analysis_speed` of `psecheck-core` on the flashing red content of all five kinds of colour
+`analysis_speed` of `seizurecheck-core` on the flashing red content of all five kinds of colour
 (sRGB, SDR video at 8 and 10 bits, PQ, HLG), all six rule sets and one thread, before and with
 this change, in alternating pairs, each run pinned to processors 0 to 7 at plain priority. The
 machine, 24 processors, was shared with other builds on 2026-11-16, at a one-minute load of 3 to

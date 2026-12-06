@@ -80,12 +80,12 @@ The rules for all primaries:
 
 ### Confirmation
 
-`crates/psecheck-core/tests/photometry_prototype.rs` compares 1,000 colours with the prototype's
+`crates/seizurecheck-core/tests/photometry_prototype.rs` compares 1,000 colours with the prototype's
 numbers and states each tolerance with its reason. `srgb_colours_of_the_analysis_model`,
 `every_grey_has_the_same_chromaticity`, `bt2020_primaries_have_their_own_weights_and_chromaticities`
 and `bt601_primaries_have_their_own_weights_and_chromaticities` in
-`crates/psecheck-core/tests/photometry.rs` pin the constants. The constants are in
-`crates/psecheck-core/src/photometry.rs`, one per set of primaries.
+`crates/seizurecheck-core/tests/photometry.rs` pin the constants. The constants are in
+`crates/seizurecheck-core/src/photometry.rs`, one per set of primaries.
 
 ## Pros and Cons of the Options
 
@@ -116,7 +116,7 @@ The matrix keeps WCAG's first and third row and takes 0.2126, 0.7152 and 0.0722 
 
 ## More Information
 
-Measured on the 1,000 colours of `crates/psecheck-core/tests/fixtures/prototype_srgb_8bit.csv`:
+Measured on the 1,000 colours of `crates/seizurecheck-core/tests/fixtures/prototype_srgb_8bit.csv`:
 the largest difference from the prototype is 0.64 units in u', 0.62 units in v' and 946 units in
 luminance (pure red). Black is left out, because the prototype gave it the D65 point. Against
 luminance computed with the four-decimal weights on the prototype's linear values the largest

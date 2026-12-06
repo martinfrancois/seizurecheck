@@ -18,7 +18,7 @@ pub const USAGE: &str = "  dist --target TARGET [--out DIR]
   checksums DIR
                 write DIR/checksums.txt with the SHA-256 and SHA3-256 of every other file in DIR
   smoke-test [--program PATH | --archive PATH]
-                run psecheck on a generated video and compare the report with the pinned digest;
+                run seizurecheck on a generated video and compare the report with the pinned digest;
                 without an option, build the program of the checks first
   reference-results [--previous FILE] OUT
                 write the reference-set results of this version to OUT, with the changes since

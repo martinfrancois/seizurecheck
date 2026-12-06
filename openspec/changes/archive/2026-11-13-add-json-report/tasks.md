@@ -2,7 +2,7 @@
 
 ## 1. Crate
 
-- [x] 1.1 Add `crates/psecheck-report` to the workspace with `serde`, `serde_json` and
+- [x] 1.1 Add `crates/seizurecheck-report` to the workspace with `serde`, `serde_json` and
       `schemars`, and check that each new `Cargo.lock` entry is at least seven days old
 
 ## 2. Report model and JSON
@@ -10,7 +10,7 @@
 - [x] 2.1 Write `tests/json.rs` and `tests/data/example-report.json`, which cover the scenarios of
       the `report` spec, and see the refusal tests fail
 - [x] 2.2 Implement the model, `Report::new` and `Report::to_json` in `src/model.rs` until
-      `cargo test -p psecheck-report --test json` passes
+      `cargo test -p seizurecheck-report --test json` passes
 - [x] 2.3 Add Failure, Warning, Fingerprint and Report to `CONTEXT.md`
 
 ## 3. Schema

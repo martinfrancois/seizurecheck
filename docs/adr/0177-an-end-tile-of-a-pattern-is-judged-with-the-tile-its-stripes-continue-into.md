@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-[Issue 92](https://github.com/martinfrancois/psecheck/issues/92) found that a tile at the start
+[Issue 92](https://github.com/martinfrancois/seizurecheck/issues/92) found that a tile at the start
 or the end of a pattern's scan lines that holds only the pixels nearest one end of their
 stripes is sorted as flowing when the pattern reverses in contrast, so its pixels count toward no
 limit. [ADR 0176](0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md) closes that for
@@ -104,7 +104,7 @@ tile ahead is judged by the flips of its own direction. Both are in the known li
 [pattern model](../architecture/pattern-model.md#known-limits). Stripes that move to and fro by
 much less than their width flip only near their edges, and a tile where fewer than half of the
 pattern pixels flip is stationary, a rule this record does not touch ([issue
-102](https://github.com/martinfrancois/psecheck/issues/102)). An oscillation of stripes 60
+102](https://github.com/martinfrancois/seizurecheck/issues/102)). An oscillation of stripes 60
 pixels wide by 5 pixels over half of a 1920 x 1080 frame had no changing tile before or after.
 Stripes with a period of 20 pixels moving by 1 pixel lost up to 20% of their area from the
 changing area before and after. Moving by 2 pixels, they lost up to 1.252% of a 1920 x 1080
@@ -142,11 +142,11 @@ changes, so step 3 does not apply, and the stricter reading stands.
 
 `a_flowing_tile_is_changing_when_the_tile_its_stripes_continue_into_turns_back` and
 `a_flowing_tile_is_judged_only_with_the_tile_ahead_of_it` in
-`crates/psecheck-core/src/pattern/motion.rs` test the rule on two tiles, and
+`crates/seizurecheck-core/src/pattern/motion.rs` test the rule on two tiles, and
 `a_step_along_a_line_is_the_step_from_one_sample_to_the_next` in `scan.rs` ties the step to the
 scan. `an_oscillating_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles` and
 `a_drifting_pattern_whose_end_tiles_hold_two_lines_of_a_stripe_flows` in
-`crates/psecheck-core/tests/pattern/tile_edges.rs` test both sides, and
+`crates/seizurecheck-core/tests/pattern/tile_edges.rs` test both sides, and
 `every_test_of_the_set_gives_its_expected_verdicts_and_warnings` holds the drift tests of the
 synthetic set.
 

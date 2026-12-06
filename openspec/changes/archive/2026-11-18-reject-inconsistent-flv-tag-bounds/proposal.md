@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 250](https://github.com/martinfrancois/psecheck/issues/250) replaces the final video
+[Issue 250](https://github.com/martinfrancois/seizurecheck/issues/250) replaces the final video
 tag without changing the file size. FFmpeg 9.0.2 ends decoding after two of three frames
 without an error. Both GStreamer and FFmpeg files then receive a verdict on that prefix.
 The metadata size alone does not detect the overwrite.

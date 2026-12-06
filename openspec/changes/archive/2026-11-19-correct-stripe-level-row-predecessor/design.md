@@ -25,4 +25,4 @@ keep the versions actually measured until a new run supplies evidence.
 The corrected level feeds pulse detection. Six public fixtures have identical detailed results
 before the version bump, but do not establish universal verdict equivalence. Ordinary checks,
 affected pulse/range controls and review remain required before merge. Release qualification
-remains tracked by [issue 245](https://github.com/martinfrancois/psecheck/issues/245).
+remains tracked by [issue 245](https://github.com/martinfrancois/seizurecheck/issues/245).

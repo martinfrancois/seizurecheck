@@ -22,7 +22,7 @@ shared.
 Never copy a passage of ISO 9241-391 into code, a comment, a spec, a decision record, a test, an
 issue or a commit message. Restate the rule in your own words and cite the clause number, for
 example "ISO 9241-391, 5.2.1". A reader with the standard can then find the rule, and a reader
-without it still learns what psecheck checks.
+without it still learns what seizurecheck checks.
 
 Short quotes from freely published texts are fine when the source is named: ITU-R
 recommendations, the Ofcom guidance notes, W3C documents and published papers. Keep them short,
@@ -53,7 +53,7 @@ whether the recording got it.
 - No path that exists on one machine only, and no wording such as "on this host". Docs, comments
   and scripts must work for a maintainer on a different machine. Name the condition, for example
   "on a machine without a C compiler".
-- No private repository's name in anything public, and nothing public that names psecheck while it
+- No private repository's name in anything public, and nothing public that names seizurecheck while it
   is private.
 
 ## If it happened anyway

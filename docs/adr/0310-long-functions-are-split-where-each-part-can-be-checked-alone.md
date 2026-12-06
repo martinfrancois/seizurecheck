@@ -14,7 +14,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 in one function of 211 lines.
 `rust-code-analysis-cli` 0.0.25 gave it a cognitive complexity of 93, where 99 of 100 functions
 outside tests were at 22 or below, and it put eleven more functions above 25
-([issue 324](https://github.com/martinfrancois/psecheck/issues/324)). The issue asks to split
+([issue 324](https://github.com/martinfrancois/seizurecheck/issues/324)). The issue asks to split
 `count_runs` and `analysis.rs`, to decide for each of the eleven whether a split makes it easier
 to check, and to consider Clippy's `cognitive_complexity` lint so that the number cannot grow
 back unnoticed.
@@ -51,14 +51,14 @@ gives it, closures counted into the function that holds them:
 | `pattern/detector/held/dots.rs` `areas` | 36 | 0 | the tile roles, the areas of the found patterns and the count against the native frame, at most 20 each |
 | `pattern/motion.rs` `mark_edges` | 35 | 10 | the pulse, the turn over the window, the turn at a frame and forgetting, at most 7 each |
 | `flash/admission.rs` `admit` | 32 | 5 | the balance test (9) and the block test (14) |
-| `psecheck-decode` `hevc.rs` `unit` | 32 | 18 | the picture parameter set (1) and the slice (8) |
+| `seizurecheck-decode` `hevc.rs` `unit` | 32 | 18 | the picture parameter set (1) and the slice (8) |
 | `pattern/motion.rs` `advance_support` | 31 | 11 | the directions whose support is read (19) |
 | `pattern/detector/plateau.rs` `observe` | 30 | 7 | the claim between two moved edges (13) |
 | `pattern/motion.rs` `count_band` | 39 | 39 | stays, see below |
-| `psecheck-decode` `hevc.rs` `description` | 32 | 32 | stays, see below |
-| `psecheck-decode` `ffi/mod.rs` `hold_next` | 27 | 27 | waits, see below |
+| `seizurecheck-decode` `hevc.rs` `description` | 32 | 32 | stays, see below |
+| `seizurecheck-decode` `ffi/mod.rs` `hold_next` | 27 | 27 | waits, see below |
 | `pattern/scan.rs` `write_chains` | 26 | 26 | stays, see below |
-| `psecheck-decode` `h264.rs` `sequence_fields` | 26 | 26 | stays, see below |
+| `seizurecheck-decode` `h264.rs` `sequence_fields` | 26 | 26 | stays, see below |
 
 The functions that stay whole:
 
@@ -76,7 +76,7 @@ The functions that stay whole:
   chain and one flag from edge to edge. A helper would have to take them in and give them back.
 
 `hold_next` would be easier to check with its `match` over the packet rules as a function of its
-own. [Pull request 327](https://github.com/martinfrancois/psecheck/pull/327), which analyses a
+own. [Pull request 327](https://github.com/martinfrancois/seizurecheck/pull/327), which analyses a
 recording that stops inside a packet, was open when this was decided and changes that function. A
 move of its code would conflict with that change, so the split waits for it.
 
@@ -147,8 +147,8 @@ A maintainer would cut every function of the table until none is above 25.
 
 The table's numbers come from the commit before each split and the commit after it. Three pull
 requests hold the instruction counts before and after:
-[pull request 340](https://github.com/martinfrancois/psecheck/pull/340) for `count_runs`,
-[pull request 345](https://github.com/martinfrancois/psecheck/pull/345) for the module split of
+[pull request 340](https://github.com/martinfrancois/seizurecheck/pull/340) for `count_runs`,
+[pull request 345](https://github.com/martinfrancois/seizurecheck/pull/345) for the module split of
 `analysis.rs`, with the proof that it moved every item whole, and the pull request of this record
 for the six other functions.
 

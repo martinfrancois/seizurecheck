@@ -20,7 +20,7 @@ like to any other stripe. Beside stripes of 60 pixels, a stripe cut to 15 pixels
 of 75 next to 120, exactly at the limit, and one cut to 14 makes 74 and is no part of the
 pattern.
 
-[Issue 159](https://github.com/martinfrancois/psecheck/issues/159): upright stripes with a period
+[Issue 159](https://github.com/martinfrancois/seizurecheck/issues/159): upright stripes with a period
 of 120 pixels over 888 x 584 pixels from column and row 106, 25.009% of a 1920 x 1080 frame,
 whose side cuts the first stripe to 15 pixels, moving a pixel each way once a second, passed.
 When the stripes move the cut stripe to 14 pixels it leaves the pattern for 0.5 s, too long to
@@ -89,9 +89,9 @@ pairs, mean period and evenness are those of its other stripes.
 ### Confirmation
 
 `a_stripe_that_the_side_of_a_pattern_cuts_joins_at_any_width` in
-`crates/psecheck-core/src/pattern/scan.rs` and
+`crates/seizurecheck-core/src/pattern/scan.rs` and
 `a_pattern_that_oscillates_once_a_second_over_a_quarter_fails` in
-`crates/psecheck-core/tests/pattern/oscillation.rs`. `write_chains` in `scan.rs` points here.
+`crates/seizurecheck-core/tests/pattern/oscillation.rs`. `write_chains` in `scan.rs` points here.
 
 ## Pros and Cons of the Options
 

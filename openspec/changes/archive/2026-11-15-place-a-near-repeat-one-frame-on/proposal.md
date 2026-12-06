@@ -8,7 +8,7 @@ with code 2. FFmpeg decodes every frame of such a file, and the frame after it c
 repeated frame belongs.
 
 Issue:
-[A repeated frame time whose decoding time is one tick later gets no verdict](https://github.com/martinfrancois/psecheck/issues/86).
+[A repeated frame time whose decoding time is one tick later gets no verdict](https://github.com/martinfrancois/seizurecheck/issues/86).
 
 ## What Changes
 
@@ -37,6 +37,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/timing.rs`, the wording of the interpretation in
-`crates/psecheck-cli/src/decoder.rs`, one new fixture and two digests, ADR 0171, which supersedes
+`crates/seizurecheck-decode/src/timing.rs`, the wording of the interpretation in
+`crates/seizurecheck-cli/src/decoder.rs`, one new fixture and two digests, ADR 0171, which supersedes
 ADR 0169, `CONTEXT.md` and `docs/reading-the-output.md`.

@@ -2,7 +2,7 @@
 
 An MXF cut in padding before the last video frame reaches EOF without an FFmpeg error.
 Its header still points to a missing footer, but the decoder gives a verdict on the prefix.
-Issue: https://github.com/martinfrancois/psecheck/issues/238
+Issue: https://github.com/martinfrancois/seizurecheck/issues/238
 
 ## What Changes
 

@@ -15,7 +15,7 @@ by half a pixel each way in four seconds. Its 120-pixel period and diagonal orie
 leave few edges crossing sample positions in any given frame. Its peak mature
 six-pair changing area is 458,258 pixels. The limit is 518,400.
 Which pixels independently show that their own stripes belong to the oscillation?
-[Issue 137](https://github.com/martinfrancois/psecheck/issues/137)
+[Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137)
 
 ## Decision Drivers
 

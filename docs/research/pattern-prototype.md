@@ -1,6 +1,6 @@
 # Pattern prototype
 
-Measured on 2026-11-14, before any pattern code existed in `psecheck-core`. A throwaway
+Measured on 2026-11-14, before any pattern code existed in `seizurecheck-core`. A throwaway
 prototype of the [pattern model](../architecture/pattern-model.md) ran over generated videos and
 over the clips of harmless footage in the reference media repository. This page holds what it
 measured: the candidate values that were tried, the results per clip, the cost, and the
@@ -16,8 +16,8 @@ condition unless a test states one.
 
 Every figure on this page was measured on that prototype, which no longer exists, so none of them
 can be run again. What holds today: `every_test_of_the_set_gives_its_expected_verdicts_and_warnings`
-in `crates/psecheck-core/tests/pattern/synthetic.rs` runs every test of the synthetic set through
-`psecheck-core` and checks its expected verdicts,
+in `crates/seizurecheck-core/tests/pattern/synthetic.rs` runs every test of the synthetic set through
+`seizurecheck-core` and checks its expected verdicts,
 [real-footage-results.toml](../reference-set/real-footage-results.toml) pins the verdicts of the
 reference clips, and [Performance](../performance.md) has the cost of the pattern check in Rust.
 
@@ -32,7 +32,7 @@ synthetic set now expects four failures. [ADR 0237](../adr/0237-follow-the-rows-
 - The largest pattern in any sampled frame of a clip is 1.17% of the frame. The nearest
   limit is 25%.
 - No public pattern test video exists, so the expected verdicts of the generated tests are
-  psecheck's own. They show that the method does what the design says. They cannot show that
+  seizurecheck's own. They show that the method does what the design says. They cannot show that
   the design is what the standards' authors meant.
 
 ## Regularity tolerance
@@ -114,7 +114,7 @@ main direction as a share of those with it, and "deep" the share of all flips th
 | window 1 s | 0 | none |
 | every flip has a side, also from the narrower stripe | 1 | `drift-thin-lines` |
 
-The generated tests are psecheck's own, so this table shows which constants the tests pin. It
+The generated tests are seizurecheck's own, so this table shows which constants the tests pin. It
 cannot show that a value is right for real footage.
 
 ### The fast end of flow at seven frame rates

@@ -1,12 +1,12 @@
 # Pattern model
 
-How psecheck finds regular patterns and how a measurement becomes a verdict under each rule set
-that restricts them. This page is the design of the pattern check in `psecheck-core`. A
+How seizurecheck finds regular patterns and how a measurement becomes a verdict under each rule set
+that restricts them. This page is the design of the pattern check in `seizurecheck-core`. A
 maintainer can implement the check from it, or audit the code against it, with no other source
 than the standards themselves.
 
 Status: implemented. The page was written as the design before the code, and the `pattern`
-module of `psecheck-core` implements it. Before the code, a throwaway prototype tested every
+module of `seizurecheck-core` implements it. Before the code, a throwaway prototype tested every
 choice on this page that a generated video can test. It got 118 of 118 generated tests right, and
 all 23 reference clips it could decode passed.
 [Pattern prototype](../research/pattern-prototype.md) holds the measurements, the candidate
@@ -23,7 +23,7 @@ science and the tools are in [pattern hazards](../research/pattern-hazards.md).
   set, photometric model, critical difference, interpretation, the steps 1a to 1d, 2, 3 and 4
   of the [four-step procedure](../adr/0015-four-step-procedure-for-interpretations.md).
 - A stripe is a run of pixels along a scan line that is light or dark against its neighbours. A
-  stripe pair is a light stripe and the dark stripe next to it. psecheck measures a regular
+  stripe pair is a light stripe and the dark stripe next to it. seizurecheck measures a regular
   pattern as a run of stripe pairs with similar periods that continues on the neighbouring scan
   lines. The sections below give each of those words a number.
 - Stricter reading, as a deciding step: steps 1a to 1d give nothing. Every generated test
@@ -39,7 +39,7 @@ science and the tools are in [pattern hazards](../research/pattern-hazards.md).
 - Luminance is an integer in units of 1/65,536 cd/m2 on the screen a rule set assumes, as
   photometry produces it. Lengths are in pixels of the video. Time is the exact rational
   timestamp of a frame.
-- No public test video for patterns exists. Every expected result on this page is psecheck's
+- No public test video for patterns exists. Every expected result on this page is seizurecheck's
   own, derived from the texts and the interpretations named here.
 - ISO 9241-391 is restated in our own words with clause numbers of the 2014 draft and never
   quoted.
@@ -143,7 +143,7 @@ detector.
 
 NHK/JBA's SDR difference finds an edge that ITU-R's does not only where the darker stripe is at
 160 cd/m2 or above, so the lighter one is at 180 or above. On a frame whose largest luminance is
-below 180 cd/m2 the two frame maps are identical. psecheck does not use that: rule sets share a
+below 180 cd/m2 the two frame maps are identical. seizurecheck does not use that: rule sets share a
 detector only when they read the same luminance plane with the same critical difference, the
 same fewest pairs, the same reading of checkerboards and the same time on screen, so the NHK/JBA
 detector scans every frame of SDR video itself.
@@ -158,7 +158,7 @@ for a stated one,
 
 A stripe pair counts when it is between 1/18.5 and 1/0.41 degree wide for the viewer: 0.41 to
 18.5 cycles per degree. Outside that range the risk curve of Wilkins, Emmett and Harding (2005)
-is zero (step 1d). The curve peaks at 2.25 cycles per degree. psecheck applies the band as a
+is zero (step 1d). The curve peaks at 2.25 cycles per degree. seizurecheck applies the band as a
 cut and gives every stripe inside it the same weight.
 
 ```text
@@ -353,7 +353,7 @@ the one before of its sense. Either way the chain takes one stripe more, whateve
 its samples only: `keep` takes the pairs, the mean period and evenness from the other stripes.
 Without this, a stripe cut to just under the share the tolerance allows, a quarter of the next
 one for even stripes, leaves the pattern, and stripes that move it across that width take it in
-and out ([issue 159](https://github.com/martinfrancois/psecheck/issues/159)).
+and out ([issue 159](https://github.com/martinfrancois/seizurecheck/issues/159)).
 
 `keep(s, t, a, b)` keeps a chain of `len = t - s + 1 - a - b` edges, those of `e[s + a..=t - b]`,
 when it has at least 2 stripe pairs and its mean period is not above the coarse limit. `a` and
@@ -558,7 +558,7 @@ Decision records:
 
 The texts name three kinds of pattern: stationary, changing (the stripes change direction,
 oscillate, flash or reverse in contrast), and flowing smoothly in one direction, which is
-exempt. psecheck sorts every tile into one of the three from the flips of its pixels, the
+exempt. seizurecheck sorts every tile into one of the three from the flips of its pixels, the
 moves of their stripes' ends, the way the edges of its neighbourhood moved and the level of its
 stripes. A stationary
 pattern is one whose tiles are neither changing nor flowing.
@@ -897,7 +897,7 @@ nothing.
 - A flip has a side only when the pixel leaves the wider of the two stripes. Where the light and
   the dark stripes differ much in width, the flips at the edges where the wider stripe advances
   have none, and tiles that only those edges cross within 0.5 s are changing (known limits).
-- The shares 1/2 and 1/4 and the window of 0.5 s are psecheck's own. No source gives a
+- The shares 1/2 and 1/4 and the window of 0.5 s are seizurecheck's own. No source gives a
   speed or a measure of smoothness (steps 1a to 1d). The
   [pattern prototype](../research/pattern-prototype.md#motion-constants) ran each with a
   smaller and a larger value (step 2). The tests of the set pin the share of pixels that
@@ -968,9 +968,9 @@ unchanged = in place and range(dstep around) < least change of the critical diff
   stripes moves the rising and the falling edges opposite ways by the same amount and leaves the
   mean. Chroma noise and clipping at black and white cause such changes at the I-frames of an
   MPEG-2 encode, by about 1.4 code values, which is 0.06 to 0.087 of a sample for one kind.
-- The floors are psecheck's own. 1/16 of a sample is half of the smallest movement a test pins,
+- The floors are seizurecheck's own. 1/16 of a sample is half of the smallest movement a test pins,
   an eighth of a pixel. Over one second the four stationary encodes of
-  [issue 205](https://github.com/martinfrancois/psecheck/issues/205) stay within 57/1,024 of a
+  [issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) stay within 57/1,024 of a
   sample and the encodes that move by an eighth of a pixel travel at least 117/1,024. Half a
   sample is the least movement an edge reading resolves. The least change of the critical
   difference is the change below which the rule set sees no transition.
@@ -1077,7 +1077,7 @@ All of them apply to all four rule sets, with these exceptions:
 
 ### Lenient readings
 
-psecheck works out exactly, on the same frames, what these lenient readings of the pattern rule do
+seizurecheck works out exactly, on the same frames, what these lenient readings of the pattern rule do
 to each failure ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)):
 
 | Lenient reading | Of the interpretation | Rule sets |
@@ -1088,7 +1088,7 @@ to each failure ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-
 | Changing tiles do not count toward the limit of a stationary pattern | `changing-tiles-count-toward-the-stationary-limit` | all four |
 | Each mature pixel keeps the motion class of its tile | `bounded-flat-stripe-turns` | all four |
 
-- At each frame and for each kind of failure, psecheck counts every pattern over its limit once
+- At each frame and for each kind of failure, seizurecheck counts every pattern over its limit once
   with its changing tiles and once without them, and holds each count against the limit and
   against more than half of the frame. It also makes these comparisons using the tile-only counts of the same connected pattern. A reading removes the frame when no pattern breaks the
   limit under it. The readings combine: under NHK/JBA, a stationary failure of a pattern over 40%
@@ -1101,7 +1101,7 @@ to each failure ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-
   `pattern-area-is-one-connected-pattern` already apply the lenient reading
   ([what a pass does not cover](../what-a-pass-does-not-cover.md)),
   `patterns-are-chains-of-edges` and `no-kind-of-picture-is-exempt` have none, and the rest
-  would need the pattern check run again, which psecheck does not do.
+  would need the pattern check run again, which seizurecheck does not do.
 
 ## Patterns and flashes
 
@@ -1261,13 +1261,13 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Pans across an irregular fence | A pattern pixel that leaves the frame map and returns within half a second counts as a flash of the pattern, and a board that slides past leaves such pixels wherever the fence does not hold six pairs of stripes. A photographed picket fence that moves one pixel per frame is changing in up to 29.3% of a frame of 448 by 64 pixels and fails. Three readings that leave such pixels out where the picture moves one way were measured and not adopted ([ADR 0293](../adr/0293-returned-pixels-keep-counting-under-a-pan.md), [research page](../research/pan-returned-pixels.md)) | none: the clips come from a photograph outside the repository |
 | Corners of slanted patterns at small tiles | A kept tile at the corner of a pattern whose only links to the rest are edge tiles is a pattern of its own. At 640 x 360, with tiles of 8 pixels, slanted stripes lose up to 0.286% of the frame that way; at 1920 x 1080 and 3840 x 2160 no loss was measured ([ADR 0175](../adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md)) | none |
 | Oscillating slanted stripes at the ends of their scan lines | Where a rectangle cuts slanted stripes, a few end tiles of an oscillating pattern stay out of the changing area. A tile that holds the last 2 columns sees few flips in one scan direction and is stationary, and a tile whose primary direction differs from that of the tile ahead is judged by the flips of its own direction and can flow. With stripes at 45 degrees both sides together lost up to 0.021% of a 1920 x 1080 frame and 0.70% of a 640 x 360 frame. The moves of their stripes' ends now make those tiles changing: from the floor up, at most 8 pixels of a 640 x 360 frame stay out, and none at 1920 x 1080 or 3840 x 2160 ([ADR 0179](../adr/0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)). Reversing and flashing patterns lose nothing ([ADR 0177](../adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md)) | the oscillating patterns in `tile_edges.rs` test slanted stripes on tile edges only |
-| Oscillations by less than half a pixel each way | An edge moves by whole samples along the scan line its stripes are found on. Stripes that move to and fro by less than half a pixel each way leave the edges on some lines where they are. Upright and level stripes are found along rows and columns and are changing from half a pixel each way. Stripes at 45 degrees are found along a diagonal, whose samples are 1.41 pixels apart: half a pixel moves the edge on some of those lines, and the edges that moved agree on a way, so with a cycle of up to a second they are changing from half a pixel each way too, where they lost up to 37.5% of their area ([issue 132](https://github.com/martinfrancois/psecheck/issues/132), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | `a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails` and the two tests of every tile in the core's pattern tests sit on the floor |
-| Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood, in one frame or over the window of 0.5 s, agree on a way and later on the other, more than three standard deviations of chance each time, and over the window with at most a quarter of them against the way. At revision 08a6608, the 35%-area patch of 45-degree stripes with period 120 pixels fails with two- and three-second cycles, but passes with a four-second cycle. Its mature pattern reaches 541,699 pixels while changing area reaches only 458,258, below the 518,400-pixel threshold. Removing only retained-turn age eligibility in a diagnostic build makes this witness fail, but does not establish correct behavior after motion stops. The bounded reading in [ADR 0281](../adr/0281-count-observed-turns-of-bounded-flat-stripes.md) reaches 522,144 mature changing pixels on the four-second drawing. Other offsets, shapes and smaller movements remain unqualified. See [issue 137 measurements](https://github.com/martinfrancois/psecheck/issues/137#issuecomment-7002042716) and [ADR 0269](../adr/0269-retain-observed-turns-only-while-their-support-corresponds.md). | `half_pixel_diagonal_oscillation_over_a_quarter_is_changing` covers the two-second witness; `four_second_half_pixel_diagonal_oscillation_is_changing` covers the four-second witness |
+| Oscillations by less than half a pixel each way | An edge moves by whole samples along the scan line its stripes are found on. Stripes that move to and fro by less than half a pixel each way leave the edges on some lines where they are. Upright and level stripes are found along rows and columns and are changing from half a pixel each way. Stripes at 45 degrees are found along a diagonal, whose samples are 1.41 pixels apart: half a pixel moves the edge on some of those lines, and the edges that moved agree on a way, so with a cycle of up to a second they are changing from half a pixel each way too, where they lost up to 37.5% of their area ([issue 132](https://github.com/martinfrancois/seizurecheck/issues/132), [ADR 0167](../adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md)) | `a_pattern_whose_edges_move_by_one_pixel_over_a_quarter_fails` and the two tests of every tile in the core's pattern tests sit on the floor |
+| Slow moves of slanted stripes by half a pixel | A tile turns when the edges of its neighbourhood, in one frame or over the window of 0.5 s, agree on a way and later on the other, more than three standard deviations of chance each time, and over the window with at most a quarter of them against the way. At revision 08a6608, the 35%-area patch of 45-degree stripes with period 120 pixels fails with two- and three-second cycles, but passes with a four-second cycle. Its mature pattern reaches 541,699 pixels while changing area reaches only 458,258, below the 518,400-pixel threshold. Removing only retained-turn age eligibility in a diagnostic build makes this witness fail, but does not establish correct behavior after motion stops. The bounded reading in [ADR 0281](../adr/0281-count-observed-turns-of-bounded-flat-stripes.md) reaches 522,144 mature changing pixels on the four-second drawing. Other offsets, shapes and smaller movements remain unqualified. See [issue 137 measurements](https://github.com/martinfrancois/seizurecheck/issues/137#issuecomment-7002042716) and [ADR 0269](../adr/0269-retain-observed-turns-only-while-their-support-corresponds.md). | `half_pixel_diagonal_oscillation_over_a_quarter_is_changing` covers the two-second witness; `four_second_half_pixel_diagonal_oscillation_is_changing` covers the four-second witness |
 | Single-sample pulses with asymmetric neighbours | A single-sample stripe has no level when its adjacent scan samples differ by the critical difference. The hard one-pixel lines at spacings 4 to 20 and the symmetric softened reproduction are covered; arbitrary asymmetric waveforms are not established by those controls. [ADR 0244](../adr/0244-count-single-sample-pulses.md) | The `issue_241_` pulse tests |
-| Stripes that pulse while moving faster than two samples per frame | The pulse track follows a shift of two samples when the previous frame has an exact match. Faster shifts can break that track. [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md), [issue 299](https://github.com/martinfrancois/psecheck/issues/299) | `issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing` covers the two-sample case |
-| Stationary patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the tile reads a turn. Such a turn does not count where the sums of grey code values show the edges in place ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), [stripes that the grey code values show unchanged](#stripes-that-the-grey-code-values-show-unchanged)), and the four MPEG-2 encodes of [issue 205](https://github.com/martinfrancois/psecheck/issues/205) that failed by it pass. That measurement needs fine stripes over at least 8 by 8 tiles. By the geometry of its windows, upright stripes with a period of about 48 pixels or more at 1920 x 1080 leave too many tiles without an edge of one kind, and the 3 tiles along the border of a pattern have too few tiles around them: 600 to 660 border tiles of those encodes stay changing. A frame at which the surroundings give no place shows nothing while it is in the turn memory, so the first second of a pattern can keep the old reading: under NHK/JBA the encode with noise 4 keeps 2,010 changing tiles in its first second against the 2,025 of the limit. There the reading of [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md) stands, and a compressed stationary pattern can fail as a changing one. The margin is thin: the four encodes reach 57/1,024 of a sample against the floor of 64, so a harder encode can fail too | `still_stripes_whose_edge_samples_cross_the_middle_stay_stationary` and `still_stripes_that_ripple_for_a_frame_stay_stationary` draw the two mechanisms; the encodes are made outside the repository |
+| Stripes that pulse while moving faster than two samples per frame | The pulse track follows a shift of two samples when the previous frame has an exact match. Faster shifts can break that track. [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md), [issue 299](https://github.com/martinfrancois/seizurecheck/issues/299) | `issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing` covers the two-sample case |
+| Stationary patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the tile reads a turn. Such a turn does not count where the sums of grey code values show the edges in place ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), [stripes that the grey code values show unchanged](#stripes-that-the-grey-code-values-show-unchanged)), and the four MPEG-2 encodes of [issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) that failed by it pass. That measurement needs fine stripes over at least 8 by 8 tiles. By the geometry of its windows, upright stripes with a period of about 48 pixels or more at 1920 x 1080 leave too many tiles without an edge of one kind, and the 3 tiles along the border of a pattern have too few tiles around them: 600 to 660 border tiles of those encodes stay changing. A frame at which the surroundings give no place shows nothing while it is in the turn memory, so the first second of a pattern can keep the old reading: under NHK/JBA the encode with noise 4 keeps 2,010 changing tiles in its first second against the 2,025 of the limit. There the reading of [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md) stands, and a compressed stationary pattern can fail as a changing one. The margin is thin: the four encodes reach 57/1,024 of a sample against the floor of 64, so a harder encode can fail too | `still_stripes_whose_edge_samples_cross_the_middle_stay_stationary` and `still_stripes_that_ripple_for_a_frame_stay_stationary` draw the two mechanisms; the encodes are made outside the repository |
 | Movements that the grey code values do not show | A turn counts in a tile of fine stripes only when the sums of grey code values show that its stripes moved. Stripes that move to and fro by less than 1/16 of a sample, stripes whose two edges move opposite ways by less than half a sample, and bands narrower than 9 tiles that move by less than half a sample opposite ways, or beside bands that stay, are in place by that measurement. So are lines and bands thinner than a tile that move opposite ways and stay within half a sample of where they lay at the reference frame. Where the edge reading saw a turn in them before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), it no longer counts. Measured: stripes with a period of 20 pixels in bands of 64 rows that move an eighth of a pixel opposite ways, with edge samples that cross the middle every 15 frames, failed with 604,992 changing pixels and now pass. Without the crossing edge samples the same bands passed before too, and so did stripes that grow a quarter of a pixel wider at each edge and back | `stripes_that_move_an_eighth_of_a_pixel_while_their_edge_samples_cross_the_middle_are_changing` pins an eighth of a pixel over the whole pattern; `bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen` pins the bands; `lines_that_go_a_pixel_opposite_ways_are_changing` pins the four cases in which single lines and bands of 8 rows that go a whole pixel fail |
-| Single rows that go a pixel opposite ways | Upright stripes with a period of 20 pixels over 28.1% of the frame, whose rows go a pixel opposite ways, fail as changing patterns in bands of 8 rows when they jump every 15 frames, take four frames for the pixel, or jump once at frame 30. Single rows fail only when they jump every 15 frames, and pass at the two other timings, as they did before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md). Which verdict is right is open ([issue 312](https://github.com/martinfrancois/psecheck/issues/312)): one pixel of a stripe 10 pixels wide moves, and no stripe swaps light for dark | `single_lines_that_go_a_pixel_opposite_ways_in_four_frames_or_in_one_late_jump_pass` pins the two passes as they are, and fails when a later reading fails them |
+| Single rows that go a pixel opposite ways | Upright stripes with a period of 20 pixels over 28.1% of the frame, whose rows go a pixel opposite ways, fail as changing patterns in bands of 8 rows when they jump every 15 frames, take four frames for the pixel, or jump once at frame 30. Single rows fail only when they jump every 15 frames, and pass at the two other timings, as they did before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md). Which verdict is right is open ([issue 312](https://github.com/martinfrancois/seizurecheck/issues/312)): one pixel of a stripe 10 pixels wide moves, and no stripe swaps light for dark | `single_lines_that_go_a_pixel_opposite_ways_in_four_frames_or_in_one_late_jump_pass` pins the two passes as they are, and fails when a later reading fails them |
 | Stripes with fine texture or grain on them | Grain can break the scan chains. The separate held-picture observation covers equal-width upright or level stripes across the full frame with critically separated luminance ranges | 32 textured stripe pairs and their transpose |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 
@@ -1302,12 +1302,12 @@ failed.
 | An absence shorter than 0.5 s | time on screen | a flashing pattern, which is changing |
 | Changing tiles and the 40% limit | pattern area | changing tiles count toward it together with stationary ones |
 
-## Tests psecheck must generate
+## Tests seizurecheck must generate
 
 The implementation's tests render the synthetic set of the
 [pattern prototype](../research/pattern-prototype.md#the-synthetic-set) with the test generator
 and give the expected verdict of every test, per rule set
-(`crates/psecheck-core/tests/pattern/synthetic.rs`). The set is data:
+(`crates/seizurecheck-core/tests/pattern/synthetic.rs`). The set is data:
 [`pattern-synthetic-set.json`](../research/data/pattern-synthetic-set.json). Its groups:
 
 1. Stripe pairs: 5, 6, 8 and 9 light stripes on black and dark stripes on white, stationary and
@@ -1361,7 +1361,7 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
     pattern over 25%, a pattern over 40% shown for 14 frames.
 20. The reference clips: every clip of the reference media that the implementation's decoder
     reads passes all four rule sets. The prototype's decoder could not read
-    `simple-animated-clock.webp`. psecheck reads it, and it passes every rule set
+    `simple-animated-clock.webp`. seizurecheck reads it, and it passes every rule set
     ([real-footage results](../reference-set/real-footage-results.toml)).
 
 ## Interpretations and what decided them

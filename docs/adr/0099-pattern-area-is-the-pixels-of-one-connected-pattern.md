@@ -66,7 +66,7 @@ pattern and of the area it occupies, and both published tools measure one patter
 
 Deciding steps. One pattern at a time is the texts' wording, and both published tools measure
 that way (step 1c). No source gives the distance at which two striped areas are one pattern
-(steps 1a to 1d), so the tile size is psecheck's own. Step 2 ran the 90 generated tests without
+(steps 1a to 1d), so the tile size is seizurecheck's own. Step 2 ran the 90 generated tests without
 motion with tiles of 8 and of 32 pixels in place of 16. Tiles of 8 and of 16 pixels get every
 test right. Tiles of 32 pixels fail grey noise in cells of 12 pixels, with 42.9% of the frame in
 one pattern. A larger tile joins striped areas across a wider gap, which is the stricter
@@ -91,7 +91,7 @@ whether separate patterns add up.
 ### Confirmation
 
 Tests the implementation generates, from the
-[pattern model](../architecture/pattern-model.md#tests-psecheck-must-generate): stationary
+[pattern model](../architecture/pattern-model.md#tests-seizurecheck-must-generate): stationary
 stripes over exactly 40% of the frame pass and over 40.04% fail; two patterns of 22.3% each,
 372 pixels apart, pass with the warning; one pattern of 44.2% fails; the same pattern passes
 when a grey bar 64 pixels wide cuts it in two and fails with a bar 8 pixels wide.

@@ -1,6 +1,6 @@
 # Dependencies
 
-Rules for everything psecheck pins: crates, the Rust toolchain, the tools in `mise.toml`, GitHub
+Rules for everything seizurecheck pins: crates, the Rust toolchain, the tools in `mise.toml`, GitHub
 actions, and the container image. The reasons are in
 [ADR 0005](../adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md).
 
@@ -9,13 +9,13 @@ actions, and the container image. The reasons are in
 | What | Where |
 | --- | --- |
 | Rust | `rust-toolchain.toml` |
-| Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock`; the fuzz target's own `Cargo.toml` and `Cargo.lock` in `crates/psecheck-decode/fuzz`, see [the fuzz target](#the-fuzz-target) |
+| Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock`; the fuzz target's own `Cargo.toml` and `Cargo.lock` in `crates/seizurecheck-decode/fuzz`, see [the fuzz target](#the-fuzz-target) |
 | Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz | `mise.toml` |
 | Base image, rustup, mise | `ci/Containerfile` |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
-| FFmpeg libraries | `crates/psecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
+| FFmpeg libraries | `crates/seizurecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
 | release-please | `.github/workflows/release-please.yml`, as the commit SHA of release-please-action, which bundles release-please |
-| psecheck's own version | `Cargo.toml`, `[workspace.package]`, raised by release-please; see [Releasing](../releasing.md) |
+| seizurecheck's own version | `Cargo.toml`, `[workspace.package]`, raised by release-please; see [Releasing](../releasing.md) |
 
 `ci/Containerfile` installs Rust from `rust-toolchain.toml` and the tools from `mise.toml`, so
 neither file's versions are repeated anywhere. Keep it that way: a version that appears twice
@@ -52,7 +52,7 @@ existing solution that we can only overcome this way."
 4. Run `ci/run`. `cargo deny check` fails on a licence outside the list in `deny.toml`, a known
    vulnerability, a yanked or unmaintained crate, a second version of a crate, and a source other
    than crates.io.
-5. A new licence is a decision about what psecheck ships. Add it to `deny.toml` only if it fits the
+5. A new licence is a decision about what seizurecheck ships. Add it to `deny.toml` only if it fits the
    rule written there, and say so in the pull request. Add it to `accepted` in
    `release/about.toml` too.
 6. A crate the program uses changes `release/THIRD-PARTY.txt`. Write it again with the command in
@@ -60,7 +60,7 @@ existing solution that we can only overcome this way."
 7. Choosing between two or more maintained libraries is a decision. Record it, see
    [Specification and decision records](specification-and-decision-records.md).
 
-`psecheck-core` never depends on FFmpeg or on a crate that links it. Only `psecheck-decode` does.
+`seizurecheck-core` never depends on FFmpeg or on a crate that links it. Only `seizurecheck-decode` does.
 
 ## New releases wait seven days
 
@@ -70,21 +70,21 @@ pulled within that time. Two kinds of release are exempt.
 **Security fixes.** Apply a security fix at once, and say in the pull request which advisory it
 fixes.
 
-**Releases of psecheck's own FFmpeg build.** A release of
+**Releases of seizurecheck's own FFmpeg build.** A release of
 [ffmpeg-decode-static](#the-ffmpeg-libraries) may be pinned before it is seven days old, when the
 pull request that pins it tests the build in three ways:
 
 1. `every_fixture_decodes_to_its_pinned_digest` passes, and every row that
-   `crates/psecheck-decode/tests/fixtures/digests.txt` already holds keeps its value, a digest or
+   `crates/seizurecheck-decode/tests/fixtures/digests.txt` already holds keeps its value, a digest or
    `refused`. A fixture that the pull request adds gets a new row.
 2. The 23 MPEG-2 samples of FFmpeg's test suite, listed in
    [MPEG video samples of FFmpeg's test suite](../research/mpeg-samples-of-ffmpegs-test-suite.md),
    give the same result as on `main`: the same exit code, the same report where there is one, and
-   the same reason where psecheck refuses the sample. A sample whose result the pull request
-   changes on purpose, through a change of psecheck's own code, is named in the pull request with
+   the same reason where seizurecheck refuses the sample. A sample whose result the pull request
+   changes on purpose, through a change of seizurecheck's own code, is named in the pull request with
    the reason.
 3. The real footage passes as the complete check runs it, `cargo xtask real-footage --offline
-   harmless` with `PSECHECK_FOOTAGE` set, and the run skips no clip. See
+   harmless` with `SEIZURECHECK_FOOTAGE` set, and the run skips no clip. See
    [Real footage](../reference-set/real-footage.md#running-it).
 
 The exemption removes only the wait. The steps in
@@ -116,24 +116,24 @@ passes. See [Local CI and platforms](local-ci.md).
 
 ## The fuzz target
 
-`crates/psecheck-decode/fuzz` is a workspace of its own, as cargo-fuzz expects, so it has its own
-`Cargo.lock`. It holds the crates of `psecheck-decode` at the versions of the root `Cargo.lock`,
+`crates/seizurecheck-decode/fuzz` is a workspace of its own, as cargo-fuzz expects, so it has its own
+`Cargo.lock`. It holds the crates of `seizurecheck-decode` at the versions of the root `Cargo.lock`,
 and five that only libFuzzer needs: `libfuzzer-sys`, pinned in its `Cargo.toml`, `arbitrary`,
 `jobserver`, `getrandom` and `r-efi`. `cargo deny` reads only the root lockfile.
 
-Renovate moves the root lockfile alone. When it raises a crate that `psecheck-decode` or
-`psecheck-core` names, the step `cargo fetch --locked` on the fuzz target fails, and the pull
+Renovate moves the root lockfile alone. When it raises a crate that `seizurecheck-decode` or
+`seizurecheck-core` names, the step `cargo fetch --locked` on the fuzz target fails, and the pull
 request needs the fuzz lockfile again: copy the root `Cargo.lock` over it, run `cargo fetch
---manifest-path crates/psecheck-decode/fuzz/Cargo.toml`, which adds the five crates back at their
+--manifest-path crates/seizurecheck-decode/fuzz/Cargo.toml`, which adds the five crates back at their
 newest versions, and check that each was published at least seven days ago, as for a new crate. A
 crate the root lockfile moves only as a dependency of another does not fail the step; the same
 refresh brings it along.
 
 ## The FFmpeg libraries
 
-`psecheck-decode` links a decode-only static build of FFmpeg. The build is a release of
+`seizurecheck-decode` links a decode-only static build of FFmpeg. The build is a release of
 [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static), with one archive
-per platform. `crates/psecheck-decode/ffmpeg-pin.toml` names the release and the SHA3-256 digest of
+per platform. `crates/seizurecheck-decode/ffmpeg-pin.toml` names the release and the SHA3-256 digest of
 each archive, and nothing else in the repository names them. It lists the archives CI uses, one per
 platform, and the ones the release archives link: musl for Linux and the static C runtime for
 Windows.
@@ -164,7 +164,7 @@ reviews. The pull request changes only the tag, and the download fails until the
    which Cargo would otherwise reuse.
 3. Read the result of the test `every_fixture_decodes_to_its_pinned_digest`. A digest that changed
    means the new FFmpeg decodes that fixture to other sample values. Find out why before you
-   replace the digest in `crates/psecheck-decode/tests/fixtures/digests.txt`: a lossless fixture
+   replace the digest in `crates/seizurecheck-decode/tests/fixtures/digests.txt`: a lossless fixture
    must never change, and a change in a lossy one can move a verdict.
 4. Start the workflow by hand, `gh workflow run ci.yml --ref <branch>`, so that macOS and Windows
    build and test with their archives. Say in the pull request what ran.
@@ -175,13 +175,13 @@ release notes of the build say which crate version it was tested with.
 ### Patches to FFmpeg
 
 The helper repository applies patches of its own to FFmpeg, listed in
-`patches/ffmpeg-<version>/series` there. Every patch has an open psecheck issue that tracks its
+`patches/ffmpeg-<version>/series` there. Every patch has an open seizurecheck issue that tracks its
 upstream state, titled "Offer the FFmpeg patch for ... upstream". Create the issue in the same step
 as the patch, and link in it what FFmpeg's tracker, mailing list and pull requests hold about the
 case. Sending a patch to FFmpeg is the owner's step.
 
-When an FFmpeg release carries the fix, the helper repository drops the patch, psecheck pins the
-build of that release, and the pull request that pins it closes the issue. While psecheck is private, the helper
+When an FFmpeg release carries the fix, the helper repository drops the patch, seizurecheck pins the
+build of that release, and the pull request that pins it closes the issue. While seizurecheck is private, the helper
 repository must not name it, so the issue lives here.
 
 ## When the toolchain reaches Rust 1.100
@@ -208,6 +208,6 @@ apply the setting, so it is not in the repository yet. In the pull request that 
 ## After an OpenSpec update
 
 `openspec update` regenerates the skills in `.agents/skills/`. The project's schema in
-`openspec/schemas/psecheck/` was forked from the built-in `spec-driven` schema and does not follow
+`openspec/schemas/seizurecheck/` was forked from the built-in `spec-driven` schema and does not follow
 it on its own. Fork the new built-in schema under a temporary name, compare, and carry over what
 changed. The Renovate pull request repeats these steps.

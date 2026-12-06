@@ -21,7 +21,7 @@ every file forever. How is each kind stored?
 ## Decision Drivers
 
 * Anyone should be able to rerun as much of the reference set as the law allows.
-* Copyrighted broadcasts must never be published by psecheck.
+* Copyrighted broadcasts must never be published by seizurecheck.
 * The main repository should stay small.
 * Every platform must test the same frames.
 
@@ -37,7 +37,7 @@ Chosen option: "Split by what the law and the size allow", because each kind sit
 allows, the main repository stays small, and anyone can rerun the synthetic and harmless-footage
 tests from public material alone.
 
-- **Synthetic threshold tests** (Trace's and psecheck's own) are not stored. The repository holds
+- **Synthetic threshold tests** (Trace's and seizurecheck's own) are not stored. The repository holds
   the generator and the definitions, and the videos are produced when the tests run. A checksum per
   generated video proves every platform tests the same frames. Trace's generator and definitions are
   BSD-3-Clause.
@@ -65,7 +65,7 @@ This was the agent's recommendation.
 * Bad, because the known-failed broadcast tests can only run where the owner's files are, so outside
   maintainers cannot reproduce that part.
 * Bad, because the public media repository is another repository to maintain, and it can be public
-  only once naming it does not reveal psecheck while psecheck is private.
+  only once naming it does not reveal seizurecheck while seizurecheck is private.
 
 ### Confirmation
 
@@ -86,7 +86,7 @@ copyrighted broadcasts, as described above.
 
 ### Everything in the main repository through Git LFS
 
-All reference videos committed to psecheck's repository, stored through Git's large-file extension.
+All reference videos committed to seizurecheck's repository, stored through Git's large-file extension.
 
 * Good, because there is one place for everything.
 * Bad, because the copyrighted broadcasts could never be included once the repository is public, and

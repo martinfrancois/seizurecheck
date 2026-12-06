@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 278](https://github.com/martinfrancois/psecheck/issues/278) shows that the first-column
+[Issue 278](https://github.com/martinfrancois/seizurecheck/issues/278) shows that the first-column
 stripe-level lookup reads two rows back before rotating its buffers. Scanner-generated maps
 reproduce 200 cd/m² in a dark stripe whose correct level is0.
 

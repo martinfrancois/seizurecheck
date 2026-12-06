@@ -11,12 +11,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 [ADR 0083](0083-decoders-run-bit-exact-with-frame-threads.md) let FFmpeg decode with frame
-threads, one per processor: while psecheck takes one frame, other threads decode the frames after
-it. A thread that finds damage logs it at a time of its own, and psecheck reads FFmpeg's log after
+threads, one per processor: while seizurecheck takes one frame, other threads decode the frames after
+it. A thread that finds damage logs it at a time of its own, and seizurecheck reads FFmpeg's log after
 each call ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)). So the frame and the
 byte a refusal names depended on the number of processors and on timing
-([issue 177](https://github.com/martinfrancois/psecheck/issues/177),
-[issue 188](https://github.com/martinfrancois/psecheck/issues/188)). Worse, a check of a time
+([issue 177](https://github.com/martinfrancois/seizurecheck/issues/177),
+[issue 188](https://github.com/martinfrancois/seizurecheck/issues/188)). Worse, a check of a time
 range stops decoding after the margin after the range, and whether a thread had logged damage
 in a frame after that point by then decided between a verdict and none. The same file with the
 same options could get a verdict in one run and none in the next. How does the decoder run so
@@ -47,7 +47,7 @@ thread per processor
 analysis sets the speed, so that thread has time to spare even with a slower decoder, and the
 frame threads only took processor time from the analysis.
 
-`open_decoder` in `crates/psecheck-decode/src/ffi/mod.rs` asks FFmpeg for one thread. That also
+`open_decoder` in `crates/seizurecheck-decode/src/ffi/mod.rs` asks FFmpeg for one thread. That also
 holds dav1d, which decodes AV1, to one thread: FFmpeg hands it the same count. The bit-exact
 flags and the plain inverse transform of ADR 0083 stay.
 
@@ -55,20 +55,20 @@ FFmpeg's VVC decoder does not go by the thread count alone. It keeps one frame i
 processor, up to 16, and hands each frame out that many packets after it reads it
 (`vvc_decode_init` in `libavcodec/vvc/dec.c`), so a refusal named another frame, and a check of a
 time range got a verdict or none, depending on the number of processors. `open_decoder` asks it
-for low delay, which keeps one frame in decoding. No other decoder in psecheck's FFmpeg build reads
+for low delay, which keeps one frame in decoding. No other decoder in seizurecheck's FFmpeg build reads
 the number of processors.
 
 On one thread FFmpeg's Theora decoder reads an identification header that comes among the
 packets of the frames, as the second of two Theora streams chained in an Ogg file brings it, and
 keeps the colours of the header before where the new one states none (`vp3_decode_frame` and
 `theora_decode_header` in `libavcodec/vp3.c`). With frame threads it refused such a header. So
-psecheck refuses a Theora header among the packets as not read, before FFmpeg reads it. This closes
-the Theora case of [issue 178](https://github.com/martinfrancois/psecheck/issues/178), which was
+seizurecheck refuses a Theora header among the packets as not read, before FFmpeg reads it. This closes
+the Theora case of [issue 178](https://github.com/martinfrancois/seizurecheck/issues/178), which was
 open on one processor before.
 
 ### Consequences
 
-* Good, because FFmpeg logs damage while psecheck waits for the call that decodes the damaged
+* Good, because FFmpeg logs damage while seizurecheck waits for the call that decodes the damaged
   packet, so a refusal names the same frame and byte in every run and on every computer.
 * Good, because damage after the margin after a time range no longer refuses a check on a
   computer with many processors and lets one through on a computer with few.
@@ -76,7 +76,7 @@ open on one processor before.
 * Neutral, because ADR 0197 refuses an H.264 stream with an alternative transfer characteristics
   message on key frames alone for a reason that one thread removes: one thread gives every frame
   the message's transfer function.
-  [Issue 185](https://github.com/martinfrancois/psecheck/issues/185) is about reading such
+  [Issue 185](https://github.com/martinfrancois/seizurecheck/issues/185) is about reading such
   streams as HLG.
 * Neutral, because the frames are the same: every pinned fixture digest and the frames of 553
   samples of FFmpeg's test suite are the same on one thread as on eight.
@@ -86,14 +86,14 @@ open on one processor before.
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/every_run.rs` decodes every fixture five times and requires
+`crates/seizurecheck-decode/tests/decode/every_run.rs` decodes every fixture five times and requires
 the same number of frames and the same error, and requires the damaged FFV1 fixture to stop at its third
 frame in each of twenty runs. `damage_after_the_time_range_gets_the_same_verdict_in_every_run` in
-`crates/psecheck-cli/tests/time_range.rs` checks a range that ends before a damaged frame eleven
+`crates/seizurecheck-cli/tests/time_range.rs` checks a range that ends before a damaged frame eleven
 times and requires the same verdict each time. `a_theora_header_in_the_packets_is_not_read` in
-`crates/psecheck-decode/tests/decode/colour_descriptions.rs` refuses two chained Theora streams.
+`crates/seizurecheck-decode/tests/decode/colour_descriptions.rs` refuses two chained Theora streams.
 
-The four samples of issue 188 are FFmpeg's, not psecheck's, and no test runs them. The 60 runs
+The four samples of issue 188 are FFmpeg's, not seizurecheck's, and no test runs them. The 60 runs
 under More Information are the record issue 188 allows instead: on one thread each of them gave
 one outcome, the same frame count and the same message. No test covers VVC either: the FFmpeg that
 generates the fixtures cannot encode it, so the measurement under More Information stands for it.
@@ -122,7 +122,7 @@ The slices of one frame would be decoded in parallel, and the frame returned whe
 
 ### Frame threads, with the log read at a point that does not depend on timing
 
-psecheck would tie each log line to the packet it belongs to, or read the log only once the
+seizurecheck would tie each log line to the packet it belongs to, or read the log only once the
 decoder has finished the file.
 
 * Good, because decoding alone would stay fast.
@@ -134,7 +134,7 @@ decoder has finished the file.
 
 ### Frame threads, and one thread from the first error on
 
-At the first error, psecheck would open the file again on one thread, decode and drop the frames
+At the first error, seizurecheck would open the file again on one thread, decode and drop the frames
 it had already handed on, and go on from there, so that the outcome would be that of one thread.
 
 * Good, because an undamaged file would decode as fast as now.
@@ -171,7 +171,7 @@ named another frame or byte on eight threads than on one, and one, `MVHEVCS_B.bi
 from run to run in those five.
 
 A verdict against none, with `damaged-data-ffv1-at-frame-21.mkv`, whose 21st frame is damaged,
-five runs of `psecheck --to` for each case:
+five runs of `seizurecheck --to` for each case:
 
 | `--to` | 1 thread | 4 threads | one per processor (24) |
 | --- | --- | --- | --- |
@@ -184,10 +184,10 @@ runs each. On one thread it passed with `--to 0.7` and below in every run.
 FFmpeg's VVC test sample `POC_A_1.bit` in Matroska, with one byte changed in its 15th packet,
 three runs each on 1, 4 and 24 processors: before low delay a refusal named frame 15, 12 and 1;
 with it, frame 15 on each. The same stream five times over with its 45th packet damaged, at 1.76
-seconds, and `psecheck --to 1.2`: before low delay a pass on 1 processor and no verdict on 24;
+seconds, and `seizurecheck --to 1.2`: before low delay a pass on 1 processor and no verdict on 24;
 with it, a pass on each in three runs.
 
-The cost, the fastest of three whole checks with `psecheck` in seconds, and decoding alone with
+The cost, the fastest of three whole checks with `seizurecheck` in seconds, and decoding alone with
 the `decode_speed` example:
 
 | Clip | Frames | Check, frame threads | Check, 1 thread | Check on 4 processors, frame threads | Check on 4 processors, 1 thread | Decoding, frame threads | Decoding, 1 thread |

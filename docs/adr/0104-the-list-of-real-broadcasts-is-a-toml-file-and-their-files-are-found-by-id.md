@@ -25,30 +25,30 @@ test find the owner's file and tell a skip from a pass?
 * A finding is cited in one place, read by the rebuilds and by the test of real files alike.
 * The list must read well for a person who wants to obtain the clips, and be checked by a test.
 * An established parser already in the workspace, no new dependency.
-* The test of real files decodes video, and `psecheck-core` never depends on FFmpeg.
+* The test of real files decodes video, and `seizurecheck-core` never depends on FFmpeg.
 * A skipped test must never look like a pass, also on a run where every test passes.
 * The owner must be able to run the test with the same `ci/run` as every other check.
 
 ## Considered Options
 
-* A TOML file under `docs/reference-set/`, read by `psecheck-testgen`
+* A TOML file under `docs/reference-set/`, read by `seizurecheck-testgen`
 * A CSV file read with the `csv` crate
-* The list as Rust constants in `psecheck-testgen`
+* The list as Rust constants in `seizurecheck-testgen`
 
 ## Decision Outcome
 
-Chosen option: "A TOML file under `docs/reference-set/`, read by `psecheck-testgen`", because
+Chosen option: "A TOML file under `docs/reference-set/`, read by `seizurecheck-testgen`", because
 each entry holds nested and free-text fields (the finding, a verdict per rule set) that TOML keeps
 readable, and `toml` 1.2.1 is already in `Cargo.lock` through `xtask`.
 
 * `docs/reference-set/broadcasts.toml` holds one `[[broadcast]]` per clip. Its header describes
-  every field. `psecheck_testgen::broadcasts` embeds the file at build time and rejects an unknown
+  every field. `seizurecheck_testgen::broadcasts` embeds the file at build time and rejects an unknown
   field, rule set, verdict or kind, a repeated id, and a digest that is not 64 lowercase
   hexadecimal digits.
 * A rebuild names its entry by id and takes the citation from there.
-* The test of real files is `crates/psecheck-decode/tests/broadcasts.rs`, in the crate that
-  decodes; it uses the analysis of `psecheck-core` through the public interface.
-* The owner's files sit in one directory that the variable `PSECHECK_BROADCASTS` names. A file is
+* The test of real files is `crates/seizurecheck-decode/tests/broadcasts.rs`, in the crate that
+  decodes; it uses the analysis of `seizurecheck-core` through the public interface.
+* The owner's files sit in one directory that the variable `SEIZURECHECK_BROADCASTS` names. A file is
   found by its name without the extension, which is the entry's id, so any container works.
 * A present file must match the SHA3-256 digest of its entry. A present file whose entry has no
   digest fails and prints its digest, so the owner adds it after checking that the file is the
@@ -57,7 +57,7 @@ readable, and `toml` 1.2.1 is already in `Cargo.lock` through `xtask`.
   standard error stream. The test harness captures `eprintln!` and shows it only for a failing
   test; a direct write shows on every run.
 * `ci/run` mounts the directory read-only at `/broadcasts` and sets the variable in the
-  container when `PSECHECK_BROADCASTS` is set on the host.
+  container when `SEIZURECHECK_BROADCASTS` is set on the host.
 * The test compares verdicts, and for an expected fail that a failure of the described kind
   exists. It does not compare time ranges: the list gives them in the broadcast's own time, and
   where a file starts within the broadcast is not known.
@@ -67,21 +67,21 @@ readable, and `toml` 1.2.1 is already in `Cargo.lock` through `xtask`.
 * Good, because the citation of a finding changes in one file, and a test checks that the
   rebuilds and the list agree.
 * Good, because every run shows which broadcasts were checked and which were skipped and why.
-* Bad, because `psecheck-testgen` embeds a file from `docs/`, outside its crate directory. The
+* Bad, because `seizurecheck-testgen` embeds a file from `docs/`, outside its crate directory. The
   crate is never published, so packaging does not break; publishing it would need the file
   moved.
 * Bad, because the time ranges are informative only until a file records where it starts.
 
 ### Confirmation
 
-`crates/psecheck-testgen/tests/documented.rs` reads the list and checks it against the rebuilds.
-The harness tests in `crates/psecheck-decode/tests/broadcasts.rs` run it on a decoder fixture:
+`crates/seizurecheck-testgen/tests/documented.rs` reads the list and checks it against the rebuilds.
+The harness tests in `crates/seizurecheck-decode/tests/broadcasts.rs` run it on a decoder fixture:
 skipped without a directory and without a file, failed without a digest and with another digest,
 checked with the right one, failed on a wrong verdict.
 
 ## Pros and Cons of the Options
 
-### A TOML file under `docs/reference-set/`, read by `psecheck-testgen`
+### A TOML file under `docs/reference-set/`, read by `seizurecheck-testgen`
 
 One `[[broadcast]]` table per clip with a nested `[broadcast.finding]` table.
 
@@ -93,11 +93,11 @@ One `[[broadcast]]` table per clip with a nested `[broadcast.finding]` table.
 
 One row per clip, as the Trace Center's lists are.
 
-* Good, because `csv` is already a dependency of `psecheck-testgen`.
+* Good, because `csv` is already a dependency of `seizurecheck-testgen`.
 * Bad, because a verdict per rule set and the finding's fields would be a dozen columns, several
   of them long free text, which a person can't read in a CSV.
 
-### The list as Rust constants in `psecheck-testgen`
+### The list as Rust constants in `seizurecheck-testgen`
 
 The entries as `const` items next to the rebuilds.
 

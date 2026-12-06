@@ -3,11 +3,11 @@
 FFmpeg reads past some damage in AVI and MXF files without an error: a chunk named for no stream,
 a `JUNK` chunk that holds a picture, and a chunk or item whose length runs past the end of the
 file. A decoder that meets a feature FFmpeg does not implement, such as H.264 data partitioning,
-logs a warning and decodes on without that part. psecheck gave a verdict on the pictures FFmpeg
-showed ([issue 371](https://github.com/martinfrancois/psecheck/issues/371),
-[issue 328](https://github.com/martinfrancois/psecheck/issues/328)). FFmpeg also reads a GIF
-behind other bytes, which Chromium does not show, and psecheck timed it in two ways
-([issue 347](https://github.com/martinfrancois/psecheck/issues/347)).
+logs a warning and decodes on without that part. seizurecheck gave a verdict on the pictures FFmpeg
+showed ([issue 371](https://github.com/martinfrancois/seizurecheck/issues/371),
+[issue 328](https://github.com/martinfrancois/seizurecheck/issues/328)). FFmpeg also reads a GIF
+behind other bytes, which Chromium does not show, and seizurecheck timed it in two ways
+([issue 347](https://github.com/martinfrancois/seizurecheck/issues/347)).
 
 ## What Changes
 
@@ -31,7 +31,7 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/avi_indexes.rs`, `mxf.rs`, `plays.rs`, `ffi/mod.rs` and
+`crates/seizurecheck-decode/src/avi_indexes.rs`, `mxf.rs`, `plays.rs`, `ffi/mod.rs` and
 `ffi/log.rs`, eleven new decoder fixtures and two removed, the fixtures README, ADR 0319 and
 ADR 0320, ADR 0312 marked as superseded, `docs/README.md` and the limits page. No analysis rule, analysis
 version or reference verdict changes.

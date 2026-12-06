@@ -23,7 +23,7 @@ lists. The prototype stays outside the repository. Its agreement tables are in
   standards.
 - For every interpretation: the step that decided it, the evidence, and a decision record.
 - A list of the tests Trace's media can't provide, for the test generator.
-- A shape for `psecheck-core` that evaluates six rule sets in one pass and takes a new edition of
+- A shape for `seizurecheck-core` that evaluates six rule sets in one pass and takes a new edition of
   a standard as data plus tests.
 
 **Non-Goals:**
@@ -75,7 +75,7 @@ The full model is `docs/architecture/analysis-model.md`. The decisions, each wit
   is reopened.
 - Trace's media are all 30 frames per second, sRGB, 8 bit and 1920 x 1080. Other frame rates,
   video transfer functions, HDR, NHK/JBA and every exact boundary rest on the texts and on tests
-  psecheck must generate.
+  seizurecheck must generate.
 - Per-pixel detection without motion or noise handling will report transitions on pans and grain.
   The pipeline keeps a named stage for each, and they are settled on real footage.
 - The balance limit of the WCAG fine-pattern test and the level of the extended-flashing warning

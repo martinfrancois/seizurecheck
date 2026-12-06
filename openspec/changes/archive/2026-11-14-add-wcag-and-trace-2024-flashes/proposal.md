@@ -2,7 +2,7 @@
 
 ## Why
 
-`psecheck-core` gives a verdict for luminance flashes and red flashes under ITU-R BT.1702-3,
+`seizurecheck-core` gives a verdict for luminance flashes and red flashes under ITU-R BT.1702-3,
 Ofcom and ISO 9241-391, which all measure the flash area on the whole frame. WCAG Success
 Criterion 2.3.1 and the Trace Center 2024 proposal limit flashes to a quarter of a 10 degree
 field of the viewer's vision, which depends on the screen and the viewing distance. This change
@@ -43,8 +43,8 @@ the project give a verdict for both kinds of flash.
 
 ### New Capabilities
 
-- `wcag-2-3-1`: the limits of WCAG Success Criterion 2.3.1 that psecheck checks.
-- `trace-2024-proposal`: the limits of the Trace Center 2024 proposal that psecheck checks.
+- `wcag-2-3-1`: the limits of WCAG Success Criterion 2.3.1 that seizurecheck checks.
+- `trace-2024-proposal`: the limits of the Trace Center 2024 proposal that seizurecheck checks.
 - `viewing-condition`: the screen and viewing distance a verdict assumes, the default and a
   stated one, and the size of a window under each.
 
@@ -59,7 +59,7 @@ the project give a verdict for both kinds of flash.
 
 ## Impact
 
-- `crates/psecheck-core`: the new public module `viewing_condition`, the rule sets `WCAG_2_3_1`
+- `crates/seizurecheck-core`: the new public module `viewing_condition`, the rule sets `WCAG_2_3_1`
   and `TRACE_2024` in `rule_set`, and new variants and fields in its limit types. `RULE_SETS` has
   five entries, in the order of the README. `Analyzer::new` takes the viewing condition between
   the rule sets and the format. `Failure`, `RuleSetResult` and `Analysis` gain fields.

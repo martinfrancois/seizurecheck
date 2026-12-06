@@ -2,7 +2,7 @@
 
 ## Where the number lives
 
-`crates/psecheck-core/tests/rule_set.rs` writes each rule set's analysis version out as a
+`crates/seizurecheck-core/tests/rule_set.rs` writes each rule set's analysis version out as a
 literal and pins the result digests with it. Every other test compares a result's version with
 the rule set's constant. The specs now do what those tests do: each states the rule of ADR 0032
 and points to the one test that pins the number, so a raise changes the code and that test and

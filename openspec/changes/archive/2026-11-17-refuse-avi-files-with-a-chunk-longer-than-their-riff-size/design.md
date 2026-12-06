@@ -15,7 +15,7 @@ into it whatever its length where `Reader::ffmpeg_acts_inside_the_header_of` fin
 bytes in its header that FFmpeg acts on in either reading, and stops there as at a search where it
 finds one. At a chunk FFmpeg searches byte by byte, from the file and from a pipe alike, the walk
 stops: the file counts as read otherwise where a chunk longer than the size still fits in the file
-after that point, since psecheck does not follow the search. A chunk no longer than the size that
+after that point, since seizurecheck does not follow the search. A chunk no longer than the size that
 the file ends inside also stops the walk, and is left to the reading of a cut file.
 
 ## The order of the checks

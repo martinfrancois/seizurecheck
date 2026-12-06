@@ -19,7 +19,7 @@ The owner's brief asked that the tool "should have a good performance"
 proposed a number (18:34:29 UTC): a 1080p video at 30 frames per second analysed at 5 times playback
 speed on a 4-core laptop. 1920 x 1080 x 30 is 62.2 million pixels per second, so 5 times is 311
 million per second, about 78 million per core. That was an estimate, not a measurement. What does
-"good performance" mean for psecheck?
+"good performance" mean for seizurecheck?
 
 ## Decision Drivers
 

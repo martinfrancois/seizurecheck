@@ -13,7 +13,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ISO 9241-391 5.2.1 limits flashes to more than 3 and fewer than 65 in any second. The Trace 2024
 proposal says that flashes whose same-direction transitions are 15 ms or less apart merge into two
 transitions. ITU-R BT.1702-3, Ofcom, WCAG and NHK/JBA have no upper limit. Video at 144 or 240
-frames per second can hold such flashes. How does psecheck treat flashing above 65 per second
+frames per second can hold such flashes. How does seizurecheck treat flashing above 65 per second
 under each rule set?
 
 ## Decision Drivers
@@ -76,7 +76,7 @@ counting.
 * Good, because a pure fast flash passes under ISO as 5.2.1 intends.
 * Good, because it follows another standard's published number for the same thing.
 * Bad, because the Trace proposal analyses a merged flash at its start and at its end, while
-  psecheck keeps it counted throughout. Windows that lie wholly inside a long burst count 2 here
+  seizurecheck keeps it counted throughout. Windows that lie wholly inside a long burst count 2 here
   and 0 there. That can't change a verdict, since 2 is below the limit.
 
 ## More Information

@@ -10,11 +10,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck analyses the chunks of an AVI file that FFmpeg reads for the video. Other readers can
+seizurecheck analyses the chunks of an AVI file that FFmpeg reads for the video. Other readers can
 take other chunks of the same file, because an AVI file can list its chunks in two indexes and
 leaves open where the offsets of one of them count from
 ([issue 213, Readers can take other chunks of an AVI file for the video than FFmpeg
-does](https://github.com/martinfrancois/psecheck/issues/213)):
+does](https://github.com/martinfrancois/seizurecheck/issues/213)):
 
 * The old index `idx1` follows the chunks and lists the chunks of every stream. The OpenDML index
   has a part `indx` in the header of each stream, which lists the stream's chunks or points at
@@ -51,7 +51,7 @@ does](https://github.com/martinfrancois/psecheck/issues/213)):
   such input (`Demux_UnSeekable`, chosen at lines 467 to 478).
 
 Files of nine frames of raw video that FFmpeg 8.1.3 wrote into AVI and that the fixture script
-then changed show the difference. The column FFmpeg gives the chunks FFmpeg 9.0.2, as psecheck
+then changed show the difference. The column FFmpeg gives the chunks FFmpeg 9.0.2, as seizurecheck
 links it, reads; the column VLC those VLC 3.0.21 takes by its source; the last column those a
 reader takes that counts the offsets of `idx1` from `movi`, as the AVI documentation states.
 Chunks are counted from 1:
@@ -85,7 +85,7 @@ Which AVI files get a verdict, given that readers take their chunks from differe
 
 * The analysis must never see less flashing than a player shows
   ([ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md)).
-* psecheck refuses a file whose pictures it cannot be sure of rather than guess
+* seizurecheck refuses a file whose pictures it cannot be sure of rather than guess
   ([ADR 0015](0015-four-step-procedure-for-interpretations.md)).
 * The rule holds for every codec an AVI file can carry.
 * Every pinned fixture keeps its frames, and AVI files that FFmpeg writes keep their verdict.
@@ -101,10 +101,10 @@ Which AVI files get a verdict, given that readers take their chunks from differe
 
 Chosen option: "No verdict where an index a reader goes by lists other chunks than FFmpeg reads",
 because where every index lists the chunks FFmpeg reads, a reader that goes by either shows the
-pictures psecheck analysed, and where one does not, no rule psecheck has says which pictures a
+pictures seizurecheck analysed, and where one does not, no rule seizurecheck has says which pictures a
 viewer sees.
 
-* When it opens an AVI file, psecheck reads `idx1` and the OpenDML index of the video stream
+* When it opens an AVI file, seizurecheck reads `idx1` and the OpenDML index of the video stream
   itself, as VLC reads them, with VLC's rule for where the offsets of `idx1` count from. The
   file gets no verdict, before its first frame, where:
   * VLC leaves out a stream before the video, so it takes the chunks of another stream for the
@@ -115,7 +115,7 @@ viewer sees.
   * the index VLC goes by gives a chunk another length than the chunk stores, or lists a chunk
     that is not there;
   * the file has an index VLC loads that lists chunks of other streams and none of the video;
-  * VLC, reading on from where it does, finds a chunk of the video. psecheck reads on as VLC
+  * VLC, reading on from where it does, finds a chunk of the video. seizurecheck reads on as VLC
     does: from the last chunk any index VLC loads lists for any of its streams, subtitles among
     them, or from the first chunk in `movi` where that chunk starts before it, into the lists
     `movi` and `rec ` and the `RIFF` chunks `AVIX` whatever their lengths, and past any other
@@ -125,7 +125,7 @@ viewer sees.
     FFmpeg leaves out a chunk listed again right after itself, which VLC reads twice;
   * or the chunks of the video in the order they are stored are not those the index VLC goes by
     lists, in its order, or a chunk is stored that a reader that reads them in that order does
-    not pass over by its length. psecheck reads the chunks from the first in `movi` on as such a
+    not pass over by its length. seizurecheck reads the chunks from the first in `movi` on as such a
     reader does: into the lists `movi` and `rec ` and the `RIFF` chunks `AVIX`, past `JUNK`,
     `idx1`, `indx`, the parts of an index and the chunks of the other streams FFmpeg sets up,
     and past a change of palette FFmpeg reads whole. It takes every other chunk with the number
@@ -137,7 +137,7 @@ viewer sees.
   the next entry of FFmpeg's copy of the index, at the same decoding time and chunk, and the last
   packet the last entry. It catches a chunk FFmpeg reads that every index leaves out where FFmpeg
   finds a chunk the reading in stored order above does not.
-* The messages name the case, and psecheck does not read the layout of the file.
+* The messages name the case, and seizurecheck does not read the layout of the file.
 
 The analysis versions stay: the change only refuses files, and every file that keeps a verdict
 keeps its frames ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)).
@@ -159,7 +159,7 @@ keeps its frames ([ADR 0032](0032-tool-version-and-analysis-version-per-standard
   one of video at half a frame a second. No file of the real footage is an AVI file.
 * Bad, because a file gets no verdict where only a reader of `idx1` alone would show other
   pictures, though FFmpeg and VLC show the same.
-* Bad, because psecheck reads `idx1` whole when it opens an AVI file, 16 bytes per chunk of every
+* Bad, because seizurecheck reads `idx1` whole when it opens an AVI file, 16 bytes per chunk of every
   stream, and the header of every chunk stored from `movi` on, some of them twice.
 * Bad, because a file with a chunk of a name no reader knows among its stored chunks, or with a
   list of another type than `movi` and `rec ` after `movi`, gets no verdict, though it may hide
@@ -168,7 +168,7 @@ keeps its frames ([ADR 0032](0032-tool-version-and-analysis-version-per-standard
   refused when it opens.
 * Bad, because a file with a stream VLC leaves out before the video, such as subtitles of the
   type `txts`, gets no verdict.
-* Bad, because an `idx1` of more than 100,000,000 bytes, which VLC does not read, leaves psecheck
+* Bad, because an `idx1` of more than 100,000,000 bytes, which VLC does not read, leaves seizurecheck
   with no index to compare FFmpeg's with, so such a file, of more than 6 million chunks, gets no
   verdict.
 * Bad, because the fixtures hold one `RIFF` chunk each, and no file of a writer other than
@@ -179,7 +179,7 @@ keeps its frames ([ADR 0032](0032-tool-version-and-analysis-version-per-standard
 ### Confirmation
 
 `an_avi_file_whose_readers_take_other_chunks_of_the_video_than_ffmpeg_is_not_read` in
-`crates/psecheck-decode/tests/decode/avi_indexes.rs` checks the refusal and the frames before it
+`crates/seizurecheck-decode/tests/decode/avi_indexes.rs` checks the refusal and the frames before it
 of `raw-in-avi-leaving-a-chunk-out-of-its-index.avi`,
 `raw-in-avi-whose-index-gives-a-chunk-another-length.avi`,
 `raw-in-avi-whose-index-lists-a-chunk-twice-in-a-row.avi`,
@@ -196,7 +196,7 @@ of `raw-in-avi-leaving-a-chunk-out-of-its-index.avi`,
 `lossless.rs` checks every sample of `raw-in-avi.avi`, `raw-in-avi-with-two-indexes.avi`,
 `raw-in-avi-read-by-its-index.avi`,
 `raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi` and
-`raw-in-avi-after-audio.avi`. The unit tests in `crates/psecheck-decode/src/avi_indexes.rs`
+`raw-in-avi-after-audio.avi`. The unit tests in `crates/seizurecheck-decode/src/avi_indexes.rs`
 check VLC's rule for the offsets of `idx1`, the streams VLC keeps, that only a stream before the
 video it leaves out refuses the file, the entries it loads, the comparisons, how VLC reads on
 past the index, and how a reader takes the chunks in the order they are stored, with the
@@ -208,7 +208,7 @@ writes the seventeen fixtures, and
 
 ### No verdict where an index a reader goes by lists other chunks than FFmpeg reads
 
-psecheck reads both indexes the way VLC does and compares them with each other and with FFmpeg's
+seizurecheck reads both indexes the way VLC does and compares them with each other and with FFmpeg's
 index and packets.
 
 * Good, because it covers every codec with one check at the container.
@@ -217,17 +217,17 @@ index and packets.
 
 ### A verdict for each reading of the file, and the worse one counts
 
-psecheck would decode the chunks of each index as well as FFmpeg's and give the verdict of the
+seizurecheck would decode the chunks of each index as well as FFmpeg's and give the verdict of the
 reading that fails.
 
 * Good, because a file whose indexes disagree would still get a verdict.
-* Bad, because FFmpeg reads an AVI file one way, so psecheck would have to hand it the chunks of
+* Bad, because FFmpeg reads an AVI file one way, so seizurecheck would have to hand it the chunks of
   the other readings itself, a second reader of AVI to keep up.
 * Bad, because the report would have to say which reader each verdict holds for.
 
 ### FFmpeg's chunks alone, as before
 
-psecheck would keep analysing the chunks FFmpeg reads.
+seizurecheck would keep analysing the chunks FFmpeg reads.
 
 * Good, because no file loses its verdict.
 * Bad, because the verdict holds only for players built on FFmpeg, and a viewer in VLC can see
@@ -235,7 +235,7 @@ psecheck would keep analysing the chunks FFmpeg reads.
 
 ### The offsets of `idx1` counted from `movi` only
 
-psecheck would take the offsets of `idx1` from the tag `movi`, as the AVI documentation states,
+seizurecheck would take the offsets of `idx1` from the tag `movi`, as the AVI documentation states,
 and refuse a file where FFmpeg takes them from elsewhere.
 
 * Good, because the rule is one sentence and no reader's.
@@ -244,7 +244,7 @@ and refuse a file where FFmpeg takes them from elsewhere.
 
 ## More Information
 
-The FFmpeg source read is tag `n9.0.2`, the version psecheck links, and the VLC source tag
+The FFmpeg source read is tag `n9.0.2`, the version seizurecheck links, and the VLC source tag
 `3.0.21`: `modules/demux/avi/avi.c` and `modules/demux/avi/libavi.c` (`AVI_ChunkRead_indx` and
 `AVI_READCHUNK_ENTER`). The fixtures come from FFmpeg 8.1.3 in the image
 `tests/fixtures/generate.sh` names. The files of the other codecs were written the same way and

@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 [ADR 0104](0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md)
 puts the SHA3-256 digest of each of the owner's broadcast files into
-`docs/reference-set/broadcasts.toml`, and `crates/psecheck-decode/tests/broadcasts.rs` fails a
+`docs/reference-set/broadcasts.toml`, and `crates/seizurecheck-decode/tests/broadcasts.rs` fails a
 present file whose entry has no digest. The owner holds recordings of documented broadcasts on
 the condition that nothing about them is documented publicly: where a recording came from, and
 details such as its digest or size that identify the file. The repository will become public.
@@ -28,7 +28,7 @@ nothing about a privately held recording?
   held recording came from, or pin its digest, size or source.
 * A present file must still be identified before its verdict counts, so a wrong file can't pass
   as the documented broadcast.
-* The owner runs the check with the same `PSECHECK_BROADCASTS=/path ci/run` as before.
+* The owner runs the check with the same `SEIZURECHECK_BROADCASTS=/path ci/run` as before.
 * The list still serves as the public record of each finding and its expected verdict.
 * One place for each digest, and a typo in an id or a digest fails loudly.
 
@@ -45,9 +45,9 @@ Chosen option: "A pins file beside the recordings, read by the test", because it
 identity check of ADR 0104 and moves only the digest, into the directory that already holds the
 recordings and never enters the repository.
 
-* The directory `PSECHECK_BROADCASTS` names may hold `pins.toml`, with one table `[sha3_256]`
+* The directory `SEIZURECHECK_BROADCASTS` names may hold `pins.toml`, with one table `[sha3_256]`
   that maps an entry's id to the digest of the owner's file. `Broadcasts::pinned` in
-  `crates/psecheck-testgen/src/broadcasts.rs` reads it and refuses an id the list lacks, an entry
+  `crates/seizurecheck-testgen/src/broadcasts.rs` reads it and refuses an id the list lacks, an entry
   the list pins already, a digest that is not 64 lowercase hexadecimal digits and any other table.
 * The list's `sha3_256` field stays, for a recording whose digest may be public. No entry uses it
   today.
@@ -77,11 +77,11 @@ the expected verdict, is unchanged.
 
 ### Confirmation
 
-The harness tests in `crates/psecheck-decode/tests/broadcasts.rs` run a decoder fixture through
+The harness tests in `crates/seizurecheck-decode/tests/broadcasts.rs` run a decoder fixture through
 the pins file: checked with its pinned digest, failed with another one, a list unchanged without
 a pins file, and a pins file refused for each mistake above. `git grep` for `sha3_256 = "` in
 `docs/reference-set/broadcasts.toml` finds no digest of a privately held recording. Before a
-release the owner runs `PSECHECK_BROADCASTS=/path ci/run` and reads a "checked" line for each
+release the owner runs `SEIZURECHECK_BROADCASTS=/path ci/run` and reads a "checked" line for each
 recording he holds.
 
 ## Pros and Cons of the Options
@@ -98,7 +98,7 @@ the test adds those digests to the list it reads.
 
 ### Digests in an environment variable
 
-A variable such as `PSECHECK_BROADCAST_PINS=id=digest,...` that `ci/run` passes into the
+A variable such as `SEIZURECHECK_BROADCAST_PINS=id=digest,...` that `ci/run` passes into the
 container.
 
 * Good, because no file is needed beside the recordings.

@@ -1,0 +1,278 @@
+//! Every sample of the fixtures that lose nothing: the decoded frames must equal the frames
+//! `seizurecheck-testgen` renders from the definition the fixtures were encoded from.
+
+use seizurecheck_core::frame::Pixels;
+
+use crate::support::pattern;
+use crate::support::rawformat::{self, Backdrop, Family, Picture, RawFormat};
+use crate::{frames, once};
+
+/// A fixture and what it was encoded from.
+struct Fixture {
+    file: String,
+    /// The raw pixel format of the source, by FFmpeg's name.
+    format: &'static str,
+    width: u32,
+    height: u32,
+    frames: usize,
+    /// Whether a grey picture arrives as equal R', G' and B', as the PNG family stores it.
+    grey_is_rgb: bool,
+}
+
+fn fixture(file: &str, format: &'static str) -> Fixture {
+    Fixture {
+        file: file.to_owned(),
+        format,
+        width: pattern::WIDTH,
+        height: pattern::HEIGHT,
+        frames: 3,
+        grey_is_rgb: false,
+    }
+}
+
+fn sized(file: &str, format: &'static str, width: u32, height: u32) -> Fixture {
+    Fixture {
+        width,
+        height,
+        ..fixture(file, format)
+    }
+}
+
+fn long(file: &str, format: &'static str, frames: usize) -> Fixture {
+    Fixture {
+        frames,
+        ..fixture(file, format)
+    }
+}
+
+/// What a fully transparent pixel becomes on the default backdrop, which is white.
+///
+/// White is the highest code value of a full-range signal and 235 of an 8-bit narrow-range one,
+/// which a Y'CbCr file without a range tag is read as. Cb and Cr without colour sit in the
+/// middle of the code values.
+fn white(format: &RawFormat, grey_is_rgb: bool) -> Backdrop {
+    let (full_range_white, narrow_range_white, neutral) = match format.bit_depth {
+        8 => (255, 235, 128),
+        10 => (1023, 940, 512),
+        12 => (4095, 3760, 2048),
+        16 => (65_535, 60_160, 32_768),
+        depth => panic!("no fixture with opacity has {depth} bits"),
+    };
+    Backdrop {
+        level: if format.family == Family::Rgb || grey_is_rgb {
+            full_range_white
+        } else {
+            narrow_range_white
+        },
+        neutral,
+    }
+}
+
+/// The frames a fixture must decode to.
+fn expected(fixture: &Fixture) -> Vec<Pixels> {
+    let format = rawformat::format(fixture.format);
+    let rendered: Vec<Vec<u16>> =
+        pattern::definition(fixture.width, fixture.height, format.bit_depth)
+            .frames()
+            .expect("the definition is valid")
+            .map(|frame| pattern::samples(&frame))
+            .collect();
+    (0..fixture.frames)
+        .map(|index| {
+            let picture = Picture {
+                width: fixture.width,
+                height: fixture.height,
+                index,
+                samples: &rendered[index % rendered.len()],
+            };
+            let pixels = rawformat::decoded(format, &picture, white(format, fixture.grey_is_rgb));
+            match pixels {
+                Pixels::PlanarYCbCr { y, .. } if fixture.grey_is_rgb => {
+                    Pixels::PackedRgb(y.iter().flat_map(|&sample| [sample; 3]).collect())
+                }
+                pixels => pixels,
+            }
+        })
+        .collect()
+}
+
+fn check(fixture: &Fixture) {
+    let decoded = frames(&fixture.file, &once());
+    let expected = expected(fixture);
+    assert_eq!(
+        decoded.len(),
+        expected.len(),
+        "{} has another number of frames",
+        fixture.file
+    );
+    for (index, (frame, expected)) in decoded.iter().zip(&expected).enumerate() {
+        assert!(
+            frame.pixels() == expected,
+            "frame {index} of {} differs:\n  decoded  {:?}\n  expected {expected:?}",
+            fixture.file,
+            frame.pixels()
+        );
+    }
+}
+
+/// The raw formats no container holds as raw video. Their fixtures are PNG pictures.
+const NOT_RAW: [&str; 1] = ["ya16be"];
+
+#[test]
+fn display_p3_preserves_every_source_sample() {
+    check(&long("ffv1-unsupported-primaries.mkv", "yuv420p", 1));
+}
+
+#[test]
+fn every_pixel_format_is_read_sample_for_sample() {
+    for format in rawformat::FORMATS {
+        if NOT_RAW.contains(&format.name) {
+            continue;
+        }
+        check(&fixture(&format!("raw-{}.nut", format.name), format.name));
+    }
+}
+
+#[test]
+fn chroma_planes_of_odd_sizes_round_up() {
+    for format in ["yuv420p", "nv12", "yuv422p10le", "yuva420p"] {
+        check(&sized(
+            &format!("raw-{format}-odd.nut"),
+            format,
+            pattern::ODD_WIDTH,
+            pattern::ODD_HEIGHT,
+        ));
+    }
+}
+
+#[test]
+fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
+    let fixtures = [
+        // B-frames: the frames are stored in another order than they are shown in.
+        long("h264-420-8-bt709.mp4", "yuv420p", 9),
+        fixture("h264-420-8-full-range.mp4", "yuv420p"),
+        fixture("h264-444-8.mkv", "yuv444p"),
+        fixture("h264-420-10.mkv", "yuv420p10le"),
+        sized("hevc-420-10-bt2020-pq.mkv", "yuv420p10le", 64, 32),
+        fixture("vp9-420-8.webm", "yuv420p"),
+        fixture("vp9-444-10.webm", "yuv444p10le"),
+        sized("av1-420-8.mp4", "yuv420p", 64, 32),
+        sized("av1-420-10.mp4", "yuv420p10le", 64, 32),
+        sized("avif-444-8.avif", "yuv444p", 64, 32),
+        // The same codecs without a container, and in containers of their own.
+        sized("hevc-bare.hevc", "yuv420p", 64, 32),
+        sized("av1-bare.obu", "yuv420p", 64, 32),
+        sized("av1.ivf", "yuv420p", 64, 32),
+        fixture("h264.flv", "yuv420p"),
+    ];
+    fixtures.iter().for_each(check);
+}
+
+#[test]
+fn raw_video_in_avi_whose_indexes_list_the_chunks_ffmpeg_reads_decodes_to_the_source() {
+    // Two indexes that list the same chunks, a file FFmpeg reads in the order of its index,
+    // offsets of idx1 that count from the start of the file, as both FFmpeg and VLC take them,
+    // the video as the second stream, after audio, and files without an index whose header RIFF
+    // gives a size of 0, which FFmpeg takes for no size, or a size that with the header's 8 bytes
+    // is as long as a chunk, which FFmpeg takes whole from a pipe as well.
+    for file in [
+        "raw-in-avi.avi",
+        "raw-in-avi-with-two-indexes.avi",
+        "raw-in-avi-read-by-its-index.avi",
+        "raw-in-avi-whose-idx1-offsets-count-from-the-start-of-the-file.avi",
+        "raw-in-avi-after-audio.avi",
+        "raw-in-avi-without-an-index-whose-riff-size-is-0.avi",
+        "raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi",
+    ] {
+        check(&Fixture {
+            frames: 9,
+            ..sized(file, "yuv420p", 64, 32)
+        });
+    }
+}
+
+#[test]
+fn both_halves_of_a_stream_whose_parameter_sets_change_decode_to_the_source() {
+    // Five frames of the source, encoded twice. The second half has frame numbers of four
+    // bits where the first has five, and only a second configuration record says so.
+    let file = "h264-new-parameter-sets.flv";
+    let half = expected(&Fixture {
+        frames: 5,
+        ..sized(file, "yuv420p", 64, 32)
+    });
+    let decoded = frames(file, &once());
+    assert_eq!(decoded.len(), 10);
+    for (index, frame) in decoded.iter().enumerate() {
+        assert!(
+            frame.pixels() == &half[index % half.len()],
+            "frame {index} differs"
+        );
+    }
+}
+
+#[test]
+fn ffv1_decodes_to_the_source_at_every_depth_and_chroma_layout() {
+    let fixtures = [
+        fixture("ffv1-420-8-bt601-625.mkv", "yuv420p"),
+        fixture("ffv1-420-8-bt601-525.mkv", "yuv420p"),
+        fixture("ffv1-420-8-srgb-transfer.mkv", "yuv420p"),
+        fixture("ffv1-422-10-bt2020-sdr.mkv", "yuv422p10le"),
+        fixture("ffv1-444-12-bt2020-hlg.mkv", "yuv444p12le"),
+        fixture("ffv1-420-16.mkv", "yuv420p16le"),
+        fixture("ffv1-gbrp-10.mkv", "gbrp10le"),
+        fixture("ffv1-gray-8.mkv", "gray"),
+        sized("ffv1-untagged-576-lines.mkv", "yuv420p", 16, 576),
+        sized("ffv1-untagged-577-lines.mkv", "yuv420p", 16, 577),
+        sized("two-video-streams.mkv", "yuv420p", 64, 32),
+    ];
+    fixtures.iter().for_each(check);
+}
+
+#[test]
+fn the_timing_and_geometry_fixtures_decode_to_the_source() {
+    let fixtures = [
+        long("h264-ntsc-1ms.mkv", "yuv420p", 9),
+        long("h264-ntsc.mp4", "yuv420p", 9),
+        long("h264-vfr.mkv", "yuv420p", 5),
+        long("h264-no-timestamps.h264", "yuv420p", 9),
+        // Neither the rotation nor the pixel shape the file states changes a sample.
+        fixture("h264-rotated-90-sar-4-3.mp4", "yuv420p"),
+    ];
+    fixtures.iter().for_each(check);
+}
+
+#[test]
+fn images_decode_to_the_source_on_a_white_backdrop() {
+    let grey = |file, format| Fixture {
+        grey_is_rgb: true,
+        ..fixture(file, format)
+    };
+    let fixtures = [
+        fixture("apng-rgb-8.apng", "rgb24"),
+        fixture("apng-rgb-16.apng", "rgb48be"),
+        fixture("apng-rgba-8.apng", "rgba"),
+        fixture(
+            "apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng",
+            "rgba",
+        ),
+        fixture(
+            "apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng",
+            "rgba",
+        ),
+        grey("apng-gray-8.apng", "gray"),
+        grey("apng-graya-16.apng", "ya16be"),
+        fixture("webp-rgba.webp", "rgba"),
+        fixture("gif-transparent.gif", "pal8"),
+        long("gif-one-frame.gif", "pal8", 1),
+        // Single pictures of the same two codecs.
+        long("still.png", "rgb24", 1),
+        long("still.webp", "rgba", 1),
+    ];
+    fixtures.iter().for_each(check);
+}
+
+#[test]
+fn fcc_preserves_every_source_sample() {
+    check(&long("ffv1-fcc-narrow.mkv", "yuv420p", 1));
+    check(&long("ffv1-fcc-full.mkv", "yuv444p", 1));
+}

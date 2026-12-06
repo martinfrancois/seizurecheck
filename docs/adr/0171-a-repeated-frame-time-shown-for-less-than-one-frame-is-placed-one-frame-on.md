@@ -21,7 +21,7 @@ timestamp for it, which FFmpeg works out from the decoding times, is exactly the
 shape refused: a frame whose stored time repeats the time of the frame before and whose
 best-effort timestamp is one tick after that frame.
 [Issue 86, a repeated frame time whose decoding time is one tick later gets no
-verdict](https://github.com/martinfrancois/psecheck/issues/86) asks what to do with it. The
+verdict](https://github.com/martinfrancois/seizurecheck/issues/86) asks what to do with it. The
 command exits with code 2 on such a file
 ([ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)),
 although FFmpeg decodes every frame of it.
@@ -83,13 +83,13 @@ What stays refused, with `TimestampProblem::NotIncreasing`:
 * a stored time that steps back, earlier than the frame before, with a best-effort timestamp less
   than one frame after the frame before, also when both land on one grid point. Nothing in the
   file confirms that such a frame is a repeat of a frame shown for a moment, and
-  [issue 86](https://github.com/martinfrancois/psecheck/issues/86) only asked about the repeat;
+  [issue 86](https://github.com/martinfrancois/seizurecheck/issues/86) only asked about the repeat;
 * a repeat of a time the frame before does not carry itself, because FFmpeg or the clock worked
   it out: the file then stores no repeat;
 * every other shape that ADR 0169 refuses.
 
 The placed frames of both kinds are counted together in `Notes::placed_frames`, and
-`crates/psecheck-cli/src/decoder.rs` lists them in every rule set's interpretation
+`crates/seizurecheck-cli/src/decoder.rs` lists them in every rule set's interpretation
 `frame-times-from-the-decoding-times`. Its sentence now says that the decoder placed the frames one
 frame after the frame before by the decoding times the file gives, which is true for both kinds.
 
@@ -126,7 +126,7 @@ counted.
 
 ### Confirmation
 
-In `crates/psecheck-decode/src/timing.rs`, the unit tests
+In `crates/seizurecheck-decode/src/timing.rs`, the unit tests
 `a_repeated_time_with_a_decoding_time_less_than_one_frame_later_is_placed_one_frame_on` (one tick
 after and one tick short of one frame),
 `a_repeated_time_takes_a_decoding_time_one_frame_later` (exactly one frame, ADR 0169's case),
@@ -137,10 +137,10 @@ tick, and one on the grid point of the frame before),
 `a_repeat_of_a_time_the_frame_before_does_not_store_places_nothing`,
 `the_frame_after_a_near_repeat_must_be_two_frames_after_the_frame_before` and
 `a_near_repeat_at_other_frame_rates_and_time_bases` hold the edges. In
-`crates/psecheck-decode/tests/decode/times.rs`,
+`crates/seizurecheck-decode/tests/decode/times.rs`,
 `a_repeated_time_whose_decoding_time_is_one_tick_later_is_placed_one_frame_on` decodes the fixture,
 and the command's test `a_flash_on_the_frame_before_a_near_repeat_is_counted` in
-`crates/psecheck-cli/tests/reports.rs` checks the flash and the listed frames.
+`crates/seizurecheck-cli/tests/reports.rs` checks the flash and the listed frames.
 
 ## Pros and Cons of the Options
 
@@ -194,7 +194,7 @@ at 28,800, where the source had it. FFmpeg's best-effort timestamps, from `ffpro
 25,200 for frame 7 and 25,201 for frame 8. The decoder links FFmpeg 9.0.2, whose best-effort
 timestamps give the same placed frames, which the pinned digests show.
 
-The fixtures are made by `crates/psecheck-decode/tests/fixtures/generate.sh` with the `setts`
+The fixtures are made by `crates/seizurecheck-decode/tests/fixtures/generate.sh` with the `setts`
 bitstream filter. `times-flash-before-a-near-repeat.mp4` has the times of
 `times-near-repeat-before-a-key-frame.mp4` in pictures that FFmpeg's `geq` filter turns black or
 white by frame number: frames 0, 2, 4 and 7 are black.

@@ -7,10 +7,10 @@ for it and the file is cut. Review of pull request 326 also found two promises o
 requirement that the decoder does not keep: bytes after a GIF's trailer can change the times of
 its frames, since a GIF with an image without an extension then keeps the times FFmpeg reads, as
 ADR 0227 says, and a complete APNG file whose `acTL` chunk lies past FFmpeg's
-probe gets no verdict, as a still image or for another reason psecheck finds in that picture
-first ([issue 329](https://github.com/martinfrancois/psecheck/issues/329)).
+probe gets no verdict, as a still image or for another reason seizurecheck finds in that picture
+first ([issue 329](https://github.com/martinfrancois/seizurecheck/issues/329)).
 
-Refs: [issue 13](https://github.com/martinfrancois/psecheck/issues/13).
+Refs: [issue 13](https://github.com/martinfrancois/seizurecheck/issues/13).
 
 ## What Changes
 
@@ -35,6 +35,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/apng.rs`, three new decoder fixtures made from
+`crates/seizurecheck-decode/src/apng.rs`, three new decoder fixtures made from
 `apng-frames-of-two-chunks.apng`, a command test, ADR 0304 and the limits page. No analysis rule,
 analysis version or reference verdict changes.

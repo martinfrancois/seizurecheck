@@ -70,12 +70,12 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 ### Requirement: Interpretations relied on and their lenient readings
 
 Each rule set's entry SHALL list every interpretation its verdict relied on, with its
-identifier, a title, the reading psecheck applies, its record and whether its lenient reading is
+identifier, a title, the reading seizurecheck applies, its record and whether its lenient reading is
 evaluated, applied, not evaluated or not there to test. That reading SHALL be the one in ADR
 0165's table, or for an interpretation of the decoder the one its code gives. The report SHALL refuse a failure or warning that names one its
 entry lacks. Refer to ADR 0014, ADR 0165 and ADR 0166.
 
-#### Scenario: The reading psecheck applies
+#### Scenario: The reading seizurecheck applies
 
 - **WHEN** a rule set relied on `saturated-red`
 - **THEN** its interpretation in the JSON report has `applied_reading` "a red share of at least
@@ -96,14 +96,14 @@ entry lacks. Refer to ADR 0014, ADR 0165 and ADR 0166.
 Each failure SHALL give the interpretations it rests on, whether the lenient readings remove it
 together, and the readings evaluated and not evaluated for it. Each rule set SHALL give its verdict
 under the lenient readings. The sentences of the HTML report SHALL name each interpretation by the
-reading psecheck applies, with its identifier in parentheses. Refer to ADR 0165 and ADR 0166.
+reading seizurecheck applies, with its identifier in parentheses. Refer to ADR 0165 and ADR 0166.
 
 #### Scenario: A failure rests on an interpretation alone
 
 - **WHEN** the report is given a red flash failure of ITU-R BT.1702-3 that rests on the saturated
   red interpretation
 - **THEN** the report writes that the failure rests on it alone, and the HTML report says that
-  under its lenient reading psecheck would not report it: "a red share of at least 0.8
+  under its lenient reading seizurecheck would not report it: "a red share of at least 0.8
   (saturated-red)"
 
 #### Scenario: A failure marked as resting on no interpretation it names
@@ -120,14 +120,14 @@ reading psecheck applies, with its identifier in parentheses. Refer to ADR 0165 
 #### Scenario: A failure that remains
 
 - **WHEN** a failure remains under every evaluated reading
-- **THEN** the HTML report names the readings psecheck does not evaluate for it, each by the
-  reading psecheck applies with its identifier, and says the failure can still rest on one of them
+- **THEN** the HTML report names the readings seizurecheck does not evaluate for it, each by the
+  reading seizurecheck applies with its identifier, and says the failure can still rest on one of them
 
 #### Scenario: A rule set under the lenient readings
 
 - **WHEN** a rule set fails and every failure is removed under the lenient readings
-- **THEN** the HTML report says the video would pass under the lenient readings psecheck
-  evaluates for this rule set, and that the verdict is the one of the readings psecheck applies
+- **THEN** the HTML report says the video would pass under the lenient readings seizurecheck
+  evaluates for this rule set, and that the verdict is the one of the readings seizurecheck applies
 
 ## ADDED Requirements
 

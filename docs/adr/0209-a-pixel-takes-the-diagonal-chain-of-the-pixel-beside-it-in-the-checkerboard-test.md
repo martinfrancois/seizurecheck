@@ -15,7 +15,7 @@ half of its pixels with a strong chain have chains of close period along the row
 and at least half along both diagonals. Each pixel is tested on its own lines.
 
 A checkerboard of squares of 2 pixels fails that test
-([issue 129](https://github.com/martinfrancois/psecheck/issues/129)). Along each diagonal
+([issue 129](https://github.com/martinfrancois/seizurecheck/issues/129)). Along each diagonal
 through a pixel the squares are either one colour or change at every pixel: where `x - y` is
 even, the line down and to the right stays one colour and the line down and to the left
 alternates, and where it is odd, the other way round. No pixel has a chain along both diagonals,
@@ -100,8 +100,8 @@ The test in `warnings.rs` holds that they fail on the same six frame sizes.
 
 `a_checkerboard_of_squares_of_2_pixels_is_an_uncounted_pattern_on_any_frame` and
 `lines_one_pixel_wide_at_45_degrees_count_on_the_same_frames` in
-`crates/psecheck-core/tests/pattern/warnings.rs`, and the synthetic set in `synthetic.rs`.
-`diagonal_period` in `crates/psecheck-core/src/pattern/frame_map.rs` points here.
+`crates/seizurecheck-core/tests/pattern/warnings.rs`, and the synthetic set in `synthetic.rs`.
+`diagonal_period` in `crates/seizurecheck-core/src/pattern/frame_map.rs` points here.
 
 ## Pros and Cons of the Options
 
@@ -139,7 +139,7 @@ of 2 pixels as a known limit.
 ## More Information
 
 Measured on the code of this change and on `main` at
-[the commit that added ADR 0167](https://github.com/martinfrancois/psecheck/commit/96f9891), with every test of the
+[the commit that added ADR 0167](https://github.com/martinfrancois/seizurecheck/commit/96f9891), with every test of the
 synthetic set that names no viewing condition, under the default viewing condition and under a
 stated screen of 1,600 x 900 mm seen from 2,400 mm, where 2.83 pixels lies in the band. Under
 ITU-R BT.1702-3:

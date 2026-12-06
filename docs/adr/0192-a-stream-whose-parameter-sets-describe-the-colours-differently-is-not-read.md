@@ -10,8 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck takes the colour description of a frame from the tags FFmpeg gives it, and refuses a
-file whose frames change their tags (`check_unchanged` in `crates/psecheck-decode/src/video_file.rs`).
+seizurecheck takes the colour description of a frame from the tags FFmpeg gives it, and refuses a
+file whose frames change their tags (`check_unchanged` in `crates/seizurecheck-decode/src/video_file.rs`).
 In H.264 and HEVC the sequence parameter set of a frame states the colours, or states none. FFmpeg
 does not give each frame the tags of its own set:
 
@@ -30,15 +30,15 @@ does not give each frame the tags of its own set:
 So in a stream whose sets differ in whether or how they describe the colours, a frame can carry
 the tags of another set than its own, and nothing shows it. A stream of three frames whose sets
 state no colours joined to three frames described as BT.709 decodes to six frames tagged
-BT.709, and psecheck gave it a verdict on those tags
-([issue 113](https://github.com/martinfrancois/psecheck/issues/113)). How can psecheck keep
+BT.709, and seizurecheck gave it a verdict on those tags
+([issue 113](https://github.com/martinfrancois/seizurecheck/issues/113)). How can seizurecheck keep
 frames from being read with tags they do not have?
 
 ## Decision Drivers
 
 * No verdict on frames read with a colour description they do not have.
 * Every file that got a verdict on frames read with their own tags keeps it.
-* psecheck must be able to show that its reading holds, from FFmpeg's source or from a test.
+* seizurecheck must be able to show that its reading holds, from FFmpeg's source or from a test.
 
 ## Considered Options
 
@@ -50,7 +50,7 @@ frames from being read with tags they do not have?
 ## Decision Outcome
 
 Chosen option: "Read every sequence parameter set, and refuse a stream whose sets describe the
-colours in more than one way", because it is the only option whose reading psecheck can show
+colours in more than one way", because it is the only option whose reading seizurecheck can show
 holds for every frame: where all sets describe the colours alike, every set FFmpeg can take the
 tags from gives the same ones. This narrows
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): the tags FFmpeg gives the
@@ -65,13 +65,13 @@ the colours alike.
 * When a set differs from the first in any of these, or cannot be read that far, the decoder
   ends with the error that it does not read the video (`DecodeError::NotRead`), before FFmpeg
   decodes the packet: in H.264 the packet that holds the set, in HEVC the packet with the first
-  slice that uses it. The message names the two descriptions. A set psecheck cannot read
+  slice that uses it. The message names the two descriptions. A set seizurecheck cannot read
   differs from every set, also from another it cannot read, so a misread refuses rather than
   passes. A damaged set is then refused as not read, where FFmpeg would mostly have reported it
   as damage.
 * Units FFmpeg passes over do not count: in HEVC those whose header FFmpeg refuses or whose
   layer is 63. A set FFmpeg drops for its conformance window, a scaling list value or a count
-  of buffered or reordered pictures counts as one psecheck cannot read. A set FFmpeg refuses
+  of buffered or reordered pictures counts as one seizurecheck cannot read. A set FFmpeg refuses
   for another field before the colours is not checked here: FFmpeg reports it as an error, and
   that ends the decoding as damage when FFmpeg reads the packet
   ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)).
@@ -84,7 +84,7 @@ the colours alike.
   and takes the description a slice of the base layer reaches. A set of a higher layer that
   takes its picture format from the video parameter set is read in its own shape. The alpha
   layer of an HEVC file with transparency, whose sets state the full range, is passed over.
-* A video parameter set of HEVC states no colours, so psecheck does not look at it.
+* A video parameter set of HEVC states no colours, so seizurecheck does not look at it.
 
 ### Analysis versions
 
@@ -111,11 +111,11 @@ reference set and the real footage stay the same.
 
 ### Confirmation
 
-`crates/psecheck-decode/tests/decode/colour_descriptions.rs` refuses the joins of
+`crates/seizurecheck-decode/tests/decode/colour_descriptions.rs` refuses the joins of
 `generate.sh` (no colours then BT.709 and BT.709 then none, in H.264 and in HEVC; none then a
 full range alone, and BT.709 then BT.601, in H.264) and reads the joins of two parts that
 describe the colours alike, in both codecs. The unit tests in
-`crates/psecheck-decode/src/h264.rs` and `crates/psecheck-decode/src/hevc.rs` read the
+`crates/seizurecheck-decode/src/h264.rs` and `crates/seizurecheck-decode/src/hevc.rs` read the
 descriptions of written sets and a configuration record of MP4, and in HEVC a set of another
 layer that replaces one the base layer uses, and sets a higher layer uses alone.
 `colour_tags_that_change_end_the_decoding` in `tests/decode/refusals.rs` keeps the check of each
@@ -139,7 +139,7 @@ The decoder would follow which set each frame uses and set the frame's tags from
 * Bad, because FFmpeg hands frames out in display order, after a delay that depends on the
   stream and on the threads, and a frame names no parameter set. Only its time stamp could tie
   it to its packet, and a stream without time stamps, such as a bare H.264 stream, has FFmpeg's
-  guesses there. psecheck cannot show from FFmpeg's source which set each frame was decoded
+  guesses there. seizurecheck cannot show from FFmpeg's source which set each frame was decoded
   with.
 
 ### Keep the reading as it is
@@ -168,6 +168,6 @@ packet an error names. The fixtures, the 29 files of the real footage list and t
 
 An alternative transfer characteristics message (SEI) can change the transfer function FFmpeg
 gives the frames of both codecs, and FFmpeg's H.264 decoder keeps it until it is flushed:
-[issue 170](https://github.com/martinfrancois/psecheck/issues/170). Other codecs whose sequence
+[issue 170](https://github.com/martinfrancois/seizurecheck/issues/170). Other codecs whose sequence
 headers may state no colours can show the same defect:
-[issue 171](https://github.com/martinfrancois/psecheck/issues/171).
+[issue 171](https://github.com/martinfrancois/seizurecheck/issues/171).

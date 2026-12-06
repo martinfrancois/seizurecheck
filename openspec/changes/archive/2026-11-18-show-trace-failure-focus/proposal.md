@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue 39](https://github.com/martinfrancois/psecheck/issues/39) remains unresolved when
+[Issue 39](https://github.com/martinfrancois/seizurecheck/issues/39) remains unresolved when
 widely separated failing pixels make the HTML outline cover most of the frame. JSON also
 has no place for a useful display location. The core already records the full bounds.
 

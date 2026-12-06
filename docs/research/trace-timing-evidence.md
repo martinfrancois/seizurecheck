@@ -30,7 +30,7 @@ rule rather than a demonstrated physiological boundary.
 
 ## Original inputs and exact event witnesses
 
-All paths below are relative to `crates/psecheck-testgen/vendor/pse-test-media/`, upstream
+All paths below are relative to `crates/seizurecheck-testgen/vendor/pse-test-media/`, upstream
 `ef78542aad496827f25064f57aaf13d6a741ba75`. Each case is the original
 `video_creation/<set>/<name>.json`; its expectation comes from that set's original CSV. Follow
 its `temporal_color` and `spatial` paths, without substituting a pattern inferred from the name.
@@ -109,7 +109,7 @@ bound for durations above 60 ms and up to 66 ms, although the caption of Figure 
 ## Regression protection
 
 `the_six_trace_timing_dispositions_keep_their_source_event_failures` in
-`crates/psecheck-core/tests/flash/trace.rs` preserves each original CSV pass, the measured failure
+`crates/seizurecheck-core/tests/flash/trace.rs` preserves each original CSV pass, the measured failure
 kind, first failure frame and seven-transition threshold. It analyses only these six definitions, so a focused run does not initialize the
 whole Trace catalog.
 The adjacent-only alternative would lose the qualifying failures. Existing Figure 8 controls in

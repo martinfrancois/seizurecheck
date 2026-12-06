@@ -19,7 +19,7 @@ blue late. The two colours are 0.2074 apart in CIE 1976 u'v', relative luminance
 sides of the saturated-red test are more than 0.1073 apart, so the sampled reading counts
 nothing. Both components change at every step, so the reading of ADR 0280 has no leg to
 follow. WCAG analysis version 15 passes the video.
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) asks which samples of such a
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) asks which samples of such a
 path are the two states of a red transition, and when two transitions oppose.
 
 ## Decision Drivers
@@ -63,11 +63,11 @@ of two states, "the difference between states" in the CIE 1976 UCS diagram. The
 calls the two "State 1" and "State 2". Neither page gives a transition a duration, and
 neither says how to pick the two states of a gradual change.
 
-psecheck plots the red share R/(R + G + B) of each pixel in linear light. The colours at its
+seizurecheck plots the red share R/(R + G + B) of each pixel in linear light. The colours at its
 peaks and valleys are the states of Note 3. The change between two of them is a red
 transition when exactly one has a share of 0.8 or more and the two are more than 0.2 apart in
-u'v'. Two saturated reds are never that far apart: for every set of primaries psecheck
-supports, the saturated reds span at most 0.1832 ([issue 181](https://github.com/martinfrancois/psecheck/issues/181)). The share only finds the states.
+u'v'. Two saturated reds are never that far apart: for every set of primaries seizurecheck
+supports, the saturated reds span at most 0.1832 ([issue 181](https://github.com/martinfrancois/seizurecheck/issues/181)). The share only finds the states.
 The difference is still the distance between their chromaticities, which answers the objection
 of ADR 0252 to scalar extrema. That record also found no source that selects an axis. Note 3
 selects this one, because the share is the only value it gives for one state.
@@ -176,7 +176,7 @@ lie farthest apart.
 
 ### Confirmation
 
-Run `cargo test -p psecheck-core --test flash -- red`. The tests named
+Run `cargo test -p seizurecheck-core --test flash -- red`. The tests named
 `a_gradual_red_flash_*`, `wcag_counts_a_gradual_red_flash_along_a_curved_path`,
 `a_gradual_red_excursion_must_end_more_than_0_2_from_its_turning_point` and
 `one_gradual_red_fade_and_six_gradual_red_changes_pass` hold the reading through the public
@@ -245,7 +245,7 @@ Leave ADR 0280 as it is and report curved paths as not evaluated.
 
 A model of one pixel compared four readings on 73 colour sequences and on the 176 colour lists
 of Trace's media that use one mask. The sequences were the 45 trajectories of the earlier
-investigation in [issue 181](https://github.com/martinfrancois/psecheck/issues/181), arcs at 0.199 and 0.201, and new curved flashes through two legs
+investigation in [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181), arcs at 0.199 and 0.201, and new curved flashes through two legs
 or along a diagonal at 30, 50, 60 and 120 frames per second with their controls. The chosen
 reading counted 7 on every gradual flash at 3.75 flashes a second or more, apart from three
 sequences built like the yellow and red example. It differed from the comparison of every

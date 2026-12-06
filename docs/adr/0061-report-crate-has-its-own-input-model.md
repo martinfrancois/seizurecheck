@@ -60,7 +60,7 @@ The model and its rules:
 
 ### Consequences
 
-* Good, because the report crate builds and tests with no dependency on `psecheck-core`.
+* Good, because the report crate builds and tests with no dependency on `seizurecheck-core`.
 * Good, because a mistake in mapping the core's result onto the model shows as an error, not as a
   wrong report.
 * Bad, because the command line must map the core's `Analysis` onto this model, field by field.
@@ -70,22 +70,22 @@ The model and its rules:
 
 ### Confirmation
 
-`cargo test -p psecheck-report --test json` holds a test per refusal, the byte-for-byte example
+`cargo test -p seizurecheck-report --test json` holds a test per refusal, the byte-for-byte example
 `tests/data/example-report.json`, and the tests for times and numbers.
-`crates/psecheck-report/Cargo.toml` has no dependency on `psecheck-core`.
+`crates/seizurecheck-report/Cargo.toml` has no dependency on `seizurecheck-core`.
 
 ## Pros and Cons of the Options
 
 ### An input model of the report's own, checked when a report is built
 
-Serde types in `psecheck-report` that the caller fills, and a constructor that checks them.
+Serde types in `seizurecheck-report` that the caller fills, and a constructor that checks them.
 
 * Good, because the contract and the core can change apart.
 * Bad, because the mapping is code that someone has to write and test.
 
 ### The core's `Analysis` type as the input
 
-The report crate depends on `psecheck-core` and serialises its result directly.
+The report crate depends on `seizurecheck-core` and serialises its result directly.
 
 * Good, because there is no mapping.
 * Bad, because every refactoring of the core would change the public JSON.

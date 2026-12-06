@@ -66,10 +66,10 @@ black only on results that used it.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/rule_set.rs` has
+`crates/seizurecheck-core/tests/rule_set.rs` has
 `every_red_rule_says_that_its_distance_rests_on_thin_evidence`.
-`crates/psecheck-core/tests/flash/red.rs` has `a_verdict_that_counted_red_against_black_says_so`,
-and `crates/psecheck-core/tests/flash/analyzer.rs` checks the interpretations of a result per
+`crates/seizurecheck-core/tests/flash/red.rs` has `a_verdict_that_counted_red_against_black_says_so`,
+and `crates/seizurecheck-core/tests/flash/analyzer.rs` checks the interpretations of a result per
 rule set.
 
 ## Pros and Cons of the Options

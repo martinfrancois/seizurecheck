@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-Core transition detection, WCAG analysis version, result recordings, time-range context and documentation. Addresses the WCAG luminance part of [issue 181](https://github.com/martinfrancois/psecheck/issues/181).
+Core transition detection, WCAG analysis version, result recordings, time-range context and documentation. Addresses the WCAG luminance part of [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181).

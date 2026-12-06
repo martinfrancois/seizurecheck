@@ -57,7 +57,7 @@ of the four texts state it, and the fourth is filled from them by step 1a of the
 - The luminance of a pixel is the one the rule set's photometric model gives
   ([ADR 0042](0042-photometric-model-per-standard-and-content-type.md)).
 - NHK/JBA names no contrast for patterns. ITU-R's attachment says how a standard with a flash
-  rule fills this: the pattern difference is the flash difference. psecheck applies that
+  rule fills this: the pattern difference is the flash difference. seizurecheck applies that
   sentence to NHK/JBA with NHK/JBA's own flash numbers
   ([ADR 0050](0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md)).
 - "Clearly discernible" adds no second contrast test. A stripe counts when it meets the critical
@@ -85,7 +85,7 @@ of the four texts state it, and the fourth is filled from them by step 1a of the
 
 ### Confirmation
 
-The tests in the [pattern model](../architecture/pattern-model.md#tests-psecheck-must-generate)
+The tests in the [pattern model](../architecture/pattern-model.md#tests-seizurecheck-must-generate)
 hold stripes that differ by 19.998 and 20.002 cd/m2, and stripes whose darker side is 159.82 and
 161.39 cd/m2. The second pair passes under ITU-R, Ofcom and ISO and fails under NHK/JBA.
 
@@ -107,7 +107,7 @@ A stripe would also need a Michelson contrast above some value, such as the 0.2 
 Darby and Binnie (1979) saw the risk begin to rise.
 
 * Good, because it would drop faint patterns on a bright surround.
-* Bad, because no text states a ratio for SDR content, so the number would be psecheck's.
+* Bad, because no text states a ratio for SDR content, so the number would be seizurecheck's.
 * Bad, because it is more lenient than the texts as written.
 
 ### 3 cd/m2, the stripe definition of Wilkins 2005

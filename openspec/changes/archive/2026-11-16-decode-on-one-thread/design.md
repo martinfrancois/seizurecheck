@@ -3,7 +3,7 @@
 ## Context
 
 `ff_thread_receive_frame` in FFmpeg's `libavcodec/pthread_frame.c` keeps one packet in decoding
-per thread and hands frames back in order. psecheck reads FFmpeg's log after each call, so a
+per thread and hands frames back in order. seizurecheck reads FFmpeg's log after each call, so a
 line that a thread logs while it decodes a later packet lands at a call that depends on timing.
 See proposal.md.
 

@@ -17,7 +17,7 @@ frame. Ofcom Annex 1 (2017), paragraphs 5 and 5.1, and ITU-R BT.1702-3, Annex 1,
 include rows of repeated elements regardless of orientation. On this lattice there are more
 than eight pairs, also enough under the provisional ISO reading of clause 5.3.1. NHK/JBA uses
 ITU-R's numbers under ADR 0093. How should the detector recognize the rows?
-[Issue 246](https://github.com/martinfrancois/psecheck/issues/246)
+[Issue 246](https://github.com/martinfrancois/seizurecheck/issues/246)
 
 ## Decision Drivers
 

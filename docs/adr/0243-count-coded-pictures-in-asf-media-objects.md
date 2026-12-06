@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 243](https://github.com/martinfrancois/psecheck/issues/243) reports an ASF file of H.264
+[Issue 243](https://github.com/martinfrancois/seizurecheck/issues/243) reports an ASF file of H.264
 video that passes after FFmpeg silently leaves out frames. ADR 0230 counts complete media
 objects, but excludes H.264, HEVC, MPEG-4 Part 2 and MPEG-2 because objects without pictures
 are not necessarily packets FFmpeg hands on.
@@ -79,7 +79,7 @@ error naming 28 read pictures. No expected duration is inferred and no analysis 
 
 ### Confirmation
 
-Run `ci/run cargo test --locked -p psecheck-decode --test decode asf_frames`. The generated
+Run `ci/run cargo test --locked -p seizurecheck-decode --test decode asf_frames`. The generated
 50-frame regressions assert not-read errors with 50 held pictures and the read counts above,
 and 15, 15, 7 and 27 frames yielded. Valid controls cover complete files, objects spanning
 200-byte packets, header-only objects, MPEG-2 zero objects, multiple slices and audio before

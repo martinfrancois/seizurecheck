@@ -70,11 +70,11 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         env:
-          PSECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_CONTAINER_ENGINE: docker
           TARGET: ${{ matrix.target }}
         run: |
           ci/run cargo xtask dist --target "$TARGET"
-          ci/run cargo xtask smoke-test --archive dist/psecheck-*-"$TARGET".tar.gz
+          ci/run cargo xtask smoke-test --archive dist/seizurecheck-*-"$TARGET".tar.gz
 
       - name: Install the pinned Rust toolchain
         if: runner.os != 'Linux'
@@ -87,7 +87,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           cargo xtask dist --target "$TARGET"
-          cargo xtask smoke-test --archive dist/psecheck-*-"$TARGET".tar.gz
+          cargo xtask smoke-test --archive dist/seizurecheck-*-"$TARGET".tar.gz
 
       - name: Keep the archive for the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -135,7 +135,7 @@ jobs:
       - name: Write the reference-set results and the checksum file
         shell: bash
         env:
-          PSECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_CONTAINER_ENGINE: docker
         run: |
           previous=()
           if [ -f previous/reference-results.json ]; then

@@ -1,18 +1,18 @@
 # Analysis model
 
-How psecheck measures flashes, red flashes and scene changes, and how a measurement becomes a
-verdict. This page is the design the analysis code in `psecheck-core` implements. A maintainer can
+How seizurecheck measures flashes, red flashes and scene changes, and how a measurement becomes a
+verdict. This page is the design the analysis code in `seizurecheck-core` implements. A maintainer can
 implement the analysis from it, or audit the code against it, with no other source than the
 standards themselves.
 
 Status: written as the design before the analysis code, and corrected against the code since.
-`psecheck-core` implements the luminance flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO
+`seizurecheck-core` implements the luminance flashes and the red flashes of ITU-R BT.1702-3, Ofcom, ISO
 9241-391, WCAG 2.3.1, the Trace Center 2024 proposal and the NHK/JBA guideline on SDR and HDR
 content, with the viewing condition and the windows, under the NHK/JBA guideline the relaxed tier
 with its warning and the scene changes, and under ITU-R, Ofcom and ISO the warning for extended
 flashing. A throwaway prototype, which is not in the repository, tested every choice on this page
 that Trace's test media can test. [Trace test media](../research/trace-test-media.md) holds its
-results. The Trace tests in `crates/psecheck-core/tests/flash/trace.rs` check the same choices on
+results. The Trace tests in `crates/seizurecheck-core/tests/flash/trace.rs` check the same choices on
 the code of today. Where a bullet below compares a choice with an alternative by its agreement
 with Trace's lists, the counts are the prototype's, out of 137 of 138 broadcast expectations and
 172 of 176 of the proposal's. The code of today agrees with 131 and 166, because
@@ -24,12 +24,12 @@ leaves ready for them.
 What each standard says, clause by clause, is in the digests under [standards](../standards/).
 The published sources for each gap are in
 [flash measurement details](../research/flash-measurement-details.md) and
-[red flash definitions](../research/red-flash-definitions.md). This page says what psecheck does
+[red flash definitions](../research/red-flash-definitions.md). This page says what seizurecheck does
 with them.
 
 ## How to read this page
 
-- A **rule set** holds the limits psecheck checks for one standard, as data: thresholds, clause
+- A **rule set** holds the limits seizurecheck checks for one standard, as data: thresholds, clause
   references and interpretations. There are six: ITU-R BT.1702-3, Ofcom Guidance Notes Section 2
   Annex 1 (issue of 18 July 2017), ISO 9241-391 (provisional, from the 2014 draft), WCAG 2.2
   Success Criterion 2.3.1, the NHK/JBA guideline as revised on 1 April 2020, and the Trace Center
@@ -63,7 +63,7 @@ frame (code values, timestamp, colour description)
   -> flash area               per rule set: which pixels exceed the limit, and how much area
   -> events                   per rule set: failures and warnings with time, place and numbers
   -> verdict                  per rule set: fail if any failure, else pass, and the verdict
-                               under the lenient readings psecheck evaluates
+                               under the lenient readings seizurecheck evaluates
 ```
 
 Three stages before photometry are places in this design that the code does not have:
@@ -71,7 +71,7 @@ de-interlacing, spatial pre-filtering and motion compensation. No stage, type or
 for them; the comment on `Analyzer::push` says where they would go.
 [Open points](#open-points-for-measurement-on-real-footage) says why they are open.
 
-The verdict under the lenient readings is the verdict with each lenient reading that psecheck
+The verdict under the lenient readings is the verdict with each lenient reading that seizurecheck
 evaluates read in place of the one it applies, all together
 ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)). It never changes
 the verdict. [Shape of the core](#shape-of-the-core) says what a failure holds for it.
@@ -141,7 +141,7 @@ Where the numbers come from:
   18.0. The curve `L = 200 * ((v + 19) / 719) ^ 2.2`, with `v` in millivolts from 0 to 700,
   reproduces 30 of the table's 31 rows after rounding to 0.1 cd/m2, with a largest error of
   0.19 cd/m2. A pure 2.2 power, a pure 2.4 power, sRGB and BT.1886 with a 0.1 cd/m2 black level
-  each reproduce at most 3 rows. psecheck uses the fitted curve, with `v = 700 * V`.
+  each reproduce at most 3 rows. seizurecheck uses the fitted curve, with `v = 700 * V`.
 - ISO 9241-391 uses the Ofcom table model for SDR video. Its Annex D is informative and only
   draws a typical curve of luminance against signal voltage. The flash limits and the 200 cd/m2
   screen are the same as Ofcom's (step 1a).
@@ -149,7 +149,7 @@ Where the numbers come from:
   2.3.1 sends content outside sRGB to the ITU-R limits. The Trace proposal names BT.1886 at
   200 cd/m2 for SDR television. NHK/JBA note 1 sets the same nominal peaks as ITU-R: 200 cd/m2 for
   SDR, 1,000 for HLG and 10,000 for PQ.
-- Ofcom and ISO have no rule for HDR. Their limits are written in cd/m2, so psecheck applies
+- Ofcom and ISO have no rule for HDR. Their limits are written in cd/m2, so seizurecheck applies
   them to the displayed luminance of HDR content as written: a transition needs a darker state
   below 160 cd/m2. No source says how these two apply to HDR, and the other reading is no verdict
   at all, so this is the stricter reading. The report states that the standard has no HDR rule.
@@ -329,7 +329,7 @@ Why this form, and what decided it:
   side passes whatever its swing.
 - Trace's lists disagree with the paper in eight videos: `broadcast_30fps_01/f006l034` steps
   0.342, 0.440, 0.539 of relative luminance over two frames. Each step is below 0.1, the total is
-  0.197, and the list expects a pass. psecheck fails it and lists the eight as not met, see
+  0.197, and the list expects a pass. seizurecheck fails it and lists the eight as not met, see
   [the page on Trace's media](../research/trace-test-media.md). No longer time agrees with more
   of the lists: a detector that adds up changes between a low and a high without a time limit
   fails the same eight.
@@ -431,7 +431,7 @@ failures the whole video has on the range's frames
 ### Pacing allowances are consequences
 
 ITU-R Guideline 1 accepts flashes whose leading edges are 360 ms or more apart at 50 Hz, or 334 ms
-or more at 60 Hz. Ofcom paragraph 3.1.1 accepts leading edges 9 frames or more apart. psecheck has no
+or more at 60 Hz. Ofcom paragraph 3.1.1 accepts leading edges 9 frames or more apart. seizurecheck has no
 separate test for these. Any seven consecutive transitions hold two edges of the same kind three
 flashes apart. With leading edges at least 334 ms apart those two are at least 1.002 s apart, so
 such a sequence never has seven runs within one second. Ofcom's 9 frames are read as 9 frames of
@@ -451,7 +451,7 @@ Decision record: [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-tra
 
 ISO 9241-391 5.2.1 limits flashes to more than 3 and fewer than 65 in one second. The Trace
 proposal merges flashes whose same-direction transitions are 15 ms or less apart into two
-transitions. psecheck implements both with the `merge` interval in the pseudocode above: 1/65 s
+transitions. seizurecheck implements both with the `merge` interval in the pseudocode above: 1/65 s
 for ISO, 15 ms for the Trace proposal, none for the other rule sets, whose texts have no upper
 limit. A run that starts within the interval after the previous run of the same direction does not
 add a run. It refreshes the earlier one, so a burst of fast flashes counts as two transitions for
@@ -545,7 +545,7 @@ No Trace video has a small area that sees more than six admitted transitions fro
 large areas. Under the pixel model of the other rule sets such a video passes. Under the Trace
 rule set it fails, because the proposal's text asks only that each counted transition is large.
 This is the stricter reading and is listed under
-[tests psecheck must generate](#tests-psecheck-must-generate).
+[tests seizurecheck must generate](#tests-seizurecheck-must-generate).
 
 ### Windows
 
@@ -754,7 +754,7 @@ readings, [ADR
 relaxed tier is measured, and [ADR
 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)
 for what a result reports. Both columns are in the code. No published test media exist for this
-guideline, so `crates/psecheck-core/tests/flash/nhk_jba/` holds a test on both sides of every
+guideline, so `crates/seizurecheck-core/tests/flash/nhk_jba/` holds a test on both sides of every
 limit.
 
 | Item | SDR content | HDR content (PQ, HLG) | Clause |
@@ -839,13 +839,13 @@ for the measure, and
 [ADR 0149](../adr/0149-extended-flashing-is-timed-on-whole-frames.md) for its timing.
 
 ITU-R, Ofcom and ISO 5.2.4 say that flashing for more than five seconds may be a risk even when it
-meets the limits, and give no rule. psecheck reports it as a warning under those three rule sets.
+meets the limits, and give no rule. seizurecheck reports it as a warning under those three rule sets.
 A warning never changes a verdict.
 
 Harding FPA and PEAT publish the span: activity near the limit in at least 80% of five seconds.
 Only IRIS publishes a level in transitions: 4 to 6 in the last second (step 1c). With `W(f)` the
 largest `n` such that the pixels with `n` or more runs in the last second exceed the rule set's
-area limit at frame `f`, psecheck warns when `W >= 4` holds for at least 80% of the time of any
+area limit at frame `f`, seizurecheck warns when `W >= 4` holds for at least 80% of the time of any
 five-second span. Four runs are two flashes in a second, two thirds of the limit.
 
 A frame near the limit lasts until the next frame begins, and the last frame until the end the
@@ -871,7 +871,7 @@ Under a stated viewing condition 0.1 degree is a hundredth of the diameter of th
 circle (ADR 0070), and `3.41 * k` and `6.82 * k` below are that length and twice that length in
 pixels.
 
-psecheck drops a transition from the WCAG flash area when it is fine and balanced. Two tests
+seizurecheck drops a transition from the WCAG flash area when it is fine and balanced. Two tests
 decide, for a pixel with a transition at frame `f`:
 
 ```text
@@ -896,7 +896,7 @@ has a transition: checkerboards with squares of 1, 2 and 3 pixels lose every tra
 4 to 8 pixels keep every one, and white noise keeps about 14%. Today
 `checkerboards_with_squares_of_1_to_3_pixels_do_not_count_under_wcag` and
 `checkerboards_with_squares_of_4_and_5_pixels_count_in_full` in
-`crates/psecheck-core/tests/flash/fine_patterns.rs` hold the checkerboards; no test holds the
+`crates/seizurecheck-core/tests/flash/fine_patterns.rs` hold the checkerboards; no test holds the
 share of white noise. The balance test alone would also drop squares of 4 pixels, which
 is why the block test exists. The limit of 1/4 has no published source and goes to measurement on
 the reference set.
@@ -1073,7 +1073,7 @@ What the code has of this today, and where it differs:
   strong run started after a pause
   ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
 
-- `psecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
+- `seizurecheck-core` takes frames and knows nothing about files or FFmpeg. The decoder crate turns a
   file into frames with exact timestamps and the colour description.
 - Per-pixel state per detector: the earlier luminance samples (two at 30 frames per second, four
   at 60, eight at 120), the same for the red and black flags and the chromaticity, and per kind
@@ -1103,7 +1103,7 @@ What the code has of this today, and where it differs:
   Eight tenths of each figure are the run rings, which exist for both kinds in every video. HLG
   adds its system gamma table of 256 KiB once per analysis.
 - Time per 1920 by 1080 frame with all five rule sets, measured like the table in ADR 0065 with
-  `cargo run --release -p psecheck-core --example analysis_speed` on one core of a shared x86-64
+  `cargo run --release -p seizurecheck-core --example analysis_speed` on one core of a shared x86-64
   machine, on the code of the commit that added these lines, before the NHK/JBA guideline:
   27 ms for a still picture, 129 ms when the whole frame flashes between black and
   white, 279 ms between black and red and 302 ms for new noise in every frame, on sRGB content.
@@ -1175,7 +1175,7 @@ one stage or one number.
 | Balance limit of the WCAG fine-pattern exemption | one constant | 1/4 |
 | Extended-flashing warning levels | one rule per rule set | `W >= 4` for 80% of 5 s |
 
-## Tests psecheck must generate
+## Tests seizurecheck must generate
 
 Trace's media are all 30 frames per second, sRGB, 8 bit, 1920 x 1080, and leave these untested.
 The test generator needs definitions for each, on both sides of the limit:

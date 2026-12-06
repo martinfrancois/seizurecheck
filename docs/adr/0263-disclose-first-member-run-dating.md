@@ -10,10 +10,10 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 186](https://github.com/martinfrancois/psecheck/issues/186) records seven changes in a
+[Issue 186](https://github.com/martinfrancois/seizurecheck/issues/186) records seven changes in a
 burst that passes five rule sets when a preceding same-direction rise dates its first run
 outside the counting second. The burst without that earlier rise fails. The public regression
-in `crates/psecheck-core/tests/flash/slow_changes.rs` preserves the sequence.
+in `crates/seizurecheck-core/tests/flash/slow_changes.rs` preserves the sequence.
 
 [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) keeps first-member
 dating and expires a pixel's direction when its last transition leaves the counting window.
@@ -52,7 +52,7 @@ Its existing always-listed condition stays. The explanation appears on passing a
 reports and does not assert that the particular input contains this case. No schema or
 analysis-version change is needed. This supplements ADR0157's report disclosure without changing
 its run dating. A measured comparison remains separate work under
-[issue 94](https://github.com/martinfrancois/psecheck/issues/94).
+[issue 94](https://github.com/martinfrancois/seizurecheck/issues/94).
 
 ### Consequences
 

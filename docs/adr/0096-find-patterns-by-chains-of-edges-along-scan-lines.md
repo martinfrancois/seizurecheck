@@ -38,7 +38,7 @@ any orientation, straight or curved, parallel or radial, and rows of repeated el
 dots. No text says how regular a pattern must be, and none gives a method. The Harding FPA
 manual mentions a regularity limit and does not publish its value.
 
-psecheck needs a method that measures pairs, contrast and area in the texts' own terms, in
+seizurecheck needs a method that measures pairs, contrast and area in the texts' own terms, in
 integer arithmetic ([ADR 0053](0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)),
 and keeps text, noise, foliage and water out. Which method, how regular must stripes be, and is
 any kind of picture exempt?

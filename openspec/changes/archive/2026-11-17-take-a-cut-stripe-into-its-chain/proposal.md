@@ -2,7 +2,7 @@
 
 ## Why
 
-[A pattern just over a quarter of the frame passes](https://github.com/martinfrancois/psecheck/issues/159)
+[A pattern just over a quarter of the frame passes](https://github.com/martinfrancois/seizurecheck/issues/159)
 when its side cuts a stripe near the width a chain still takes: upright stripes with a period of
 120 pixels over 25.009% of the frame, whose side cuts the first stripe to 15 pixels, that move a
 pixel each way once a second. At 14 pixels the cut stripe makes a period of 74 next to 120,
@@ -32,7 +32,7 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/scan.rs`, the analysis versions of the four rule sets with a
+`crates/seizurecheck-core/src/pattern/scan.rs`, the analysis versions of the four rule sets with a
 pattern rule and the results pinned with them, ADR 0096 and ADR 0219,
 `docs/architecture/pattern-model.md`, `docs/what-a-pass-does-not-cover.md`, the smoke report
 digest, and the real-footage results.

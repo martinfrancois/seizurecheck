@@ -3,7 +3,7 @@
 ## Context
 
 ADR 0174 holds back an MPEG packet that ends in a sequence end code after a slice, in
-`SequenceEnds` and `HeldPackets` in `crates/psecheck-decode/src/stuffing.rs`, which read every
+`SequenceEnds` and `HeldPackets` in `crates/seizurecheck-decode/src/stuffing.rs`, which read every
 packet of an MPEG-1 or MPEG-2 video stream. Other codes went to FFmpeg unchecked. The check of
 each frame against the first, in `video_file.rs`, sees a change of size, pixel format or colour
 tags, but FFmpeg's frames show nothing of the settings it carries from one sequence to the next.
@@ -40,7 +40,7 @@ tags, but FFmpeg's frames show nothing of the settings it carries from one seque
   frame.
 - The TMPGEnc mark `\0TMPGEXS\0` at one of the first 20 positions after a user data start code
   refuses the file. FFmpeg reads user data on to the end of the packet, start codes included,
-  and looks there when more than 29 bytes follow; psecheck looks however many follow.
+  and looks there when more than 29 bytes follow; seizurecheck looks however many follow.
 - The check whether an extension belongs to a sequence is `sequence_extension_id`, used wherever
   extensions are told apart.
 - The bytes of a header or extension end before the zero bytes before the next start code, and a

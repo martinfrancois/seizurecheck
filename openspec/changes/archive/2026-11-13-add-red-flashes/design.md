@@ -4,7 +4,7 @@
 
 `docs/architecture/analysis-model.md` is the design of the whole analysis. Its sections "Red
 flashes", "What photometry produces per pixel", "Transition detection", "Counting" and
-"Boundaries as encoded" say what a red flash is and how it is counted. `psecheck-core` has the
+"Boundaries as encoded" say what a red flash is and how it is counted. `seizurecheck-core` has the
 stages for luminance flashes: photometry per photometric model, detection, counting with run
 rings, the flash area and failures. This change adds the red transition next to the luminance
 transition and reuses every stage after detection. This page says how the code is laid out and

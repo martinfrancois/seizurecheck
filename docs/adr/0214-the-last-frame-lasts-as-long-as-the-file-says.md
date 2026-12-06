@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["martinfrancois, for taking the end time the file states and the range's own end after a time range, in the brief for [issue 51](https://github.com/martinfrancois/psecheck/issues/51) on 2026-11-16", "implementing coding agent, for how the analysis takes them and for reading the range's own end as the end of the margin after it"]
+decision-makers: ["martinfrancois, for taking the end time the file states and the range's own end after a time range, in the brief for [issue 51](https://github.com/martinfrancois/seizurecheck/issues/51) on 2026-11-16", "implementing coding agent, for how the analysis takes them and for reading the range's own end as the end of the margin after it"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -16,7 +16,7 @@ last as long as the time between the last two frames: the pattern timeline
 when its last frame stops being shown, by the duration of its last packet or by a frame duration,
 and `VideoFile::end` gives that end. The command used it only for the duration in the report,
 because `Analyzer::finish` took no end time
-([issue 51](https://github.com/martinfrancois/psecheck/issues/51)).
+([issue 51](https://github.com/martinfrancois/seizurecheck/issues/51)).
 
 A last frame held for 2 s then counted as on screen for one frame interval, so a pattern shown
 only in it passed where it should count. The other way round, a short last frame after a long one
@@ -83,17 +83,17 @@ frame of the file.
 
 ### Confirmation
 
-* `crates/psecheck-core/tests/pattern/time.rs`:
+* `crates/seizurecheck-core/tests/pattern/time.rs`:
   `a_pattern_in_a_last_frame_held_until_500_ms_counts_and_until_499_ms_does_not` and
   `after_a_time_range_the_last_frame_read_ends_with_the_margin_after_it`.
-* `crates/psecheck-core/tests/flash/extended.rs`:
+* `crates/seizurecheck-core/tests/flash/extended.rs`:
   `a_last_frame_held_until_five_seconds_gives_the_video_a_span_to_warn_in`.
-* `crates/psecheck-cli/tests/findings.rs`:
+* `crates/seizurecheck-cli/tests/findings.rs`:
   `a_pattern_in_a_last_frame_held_for_half_a_second_fails_and_one_held_shorter_passes`, whose
   stripes held 0.49 s at the end of the loop failed before this change. A looping image can't
   show the other side, a held last frame that passed before: each earlier pass already shows the
   held frame for its whole delay. The core test above shows it with the end passed directly.
-* The unit tests of `Timeline` in `crates/psecheck-core/src/pattern/timeline.rs`.
+* The unit tests of `Timeline` in `crates/seizurecheck-core/src/pattern/timeline.rs`.
 
 ## Pros and Cons of the Options
 
@@ -127,7 +127,7 @@ The last frame lasts as long as the time between the last two frames, whatever t
 
 * Good, because nothing changes.
 * Bad, because a pattern held in the last frame of a file passes where it should count, the case
-  of [issue 51](https://github.com/martinfrancois/psecheck/issues/51).
+  of [issue 51](https://github.com/martinfrancois/seizurecheck/issues/51).
 
 ## More Information
 

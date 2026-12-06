@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 [ADR 0140](0140-motion-stays-in-the-flash-count.md) and
 [ADR 0156](0156-a-shift-test-with-a-return-test-is-not-adopted-either.md) keep motion in the flash
-count. [Issue 37](https://github.com/martinfrancois/psecheck/issues/37) is still open: of the 23
+count. [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) is still open: of the 23
 harmless clips with a verdict, 2 fail ITU-R, Ofcom and ISO (provisional) and 7 fail WCAG. The owner
 asked for a third attempt and knew that it might change nothing.
 
@@ -31,7 +31,7 @@ rule set passes the scene, and it passes the hologram of Tears of Steel under th
 sets. Six further tests bring those back. Five were added for one kind of flash each, and one
 narrows another so that it keeps less real motion. With four of them the acceptance tests pass
 and at least 39 pinned flash tests fail. With all six, 14 pinned flash tests still fail, and the
-credits crawl fails again. Does psecheck adopt the reading in any of its forms?
+credits crawl fails again. Does seizurecheck adopt the reading in any of its forms?
 
 ## Decision Drivers
 
@@ -82,7 +82,7 @@ The 14 are flashes that pass, or pinned results that move. At 1920 by 1080 a rev
 checkerboard with squares of 5 pixels passes ITU-R and WCAG, and two areas that change in opposite
 directions in the same frame pass WCAG. On a frame of 8 by 8 pixels two areas that flash out of
 step pass ITU-R, Ofcom and ISO. 14 verdicts on Trace's media, which are 1920 by 1080, leave
-Trace's lists. [The research page](../research/motion-third-attempt.md#psechecks-own-tests) names
+Trace's lists. [The research page](../research/motion-third-attempt.md#seizurechecks-own-tests) names
 all 14.
 
 What the form with all six tests adds:
@@ -135,7 +135,7 @@ Wilkins (1985, [PubMed 2408857](https://pubmed.ncbi.nlm.nih.gov/2408857)) found 
 reverse the most and gratings that drift the least epileptogenic. That speaks for a line between
 `N = 2` and `N` of 3 or more. It is a measurement on gratings and not a rule of any of the six
 texts. So pair 1 is not a mistake of the detector that a better test repairs. It is one
-sequence, and psecheck fails it.
+sequence, and seizurecheck fails it.
 
 What follows for the harmless clips, by what moves in them:
 
@@ -189,18 +189,18 @@ Without one of them the next reading is a fourth set of numbers, and the pairs s
 
 ### Consequences
 
-* Good, because psecheck passes nothing it fails today, and no number without a source enters
+* Good, because seizurecheck passes nothing it fails today, and no number without a source enters
   the analysis.
 * Good, because the acceptance tests grow from seven to twelve.
 * Good, because the next attempt starts from five named pairs.
-* Bad, because [issue 37](https://github.com/martinfrancois/psecheck/issues/37) stays open with
+* Bad, because [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) stays open with
   the same counts. Credits and fast pans keep failing the broadcast rule sets.
-* Bad, because [issue 52](https://github.com/martinfrancois/psecheck/issues/52) is not touched.
+* Bad, because [issue 52](https://github.com/martinfrancois/seizurecheck/issues/52) is not touched.
   The reading never reached the pattern check.
 
 ### Confirmation
 
-Five generated tests in `crates/psecheck-core/tests/flash/motion_acceptance.rs` pin one scene
+Five generated tests in `crates/seizurecheck-core/tests/flash/motion_acceptance.rs` pin one scene
 for each way in which the shift of the whole picture explained a flash:
 `bars_lit_in_turn_whose_brightness_rises_from_bar_to_bar_fail_every_rule_set` (pair 4),
 `lights_between_rows_of_a_texture_that_moves_as_they_change_fail_every_rule_set` and
@@ -277,6 +277,6 @@ where the shift took it, and a repeat counts only across a change of the picture
   verdicts of their scenes today.
 - ADR 0140 and ADR 0156 stay in force. This record adds a third reading to them and replaces
   neither.
-- [Issue 37](https://github.com/martinfrancois/psecheck/issues/37),
-  [issue 52](https://github.com/martinfrancois/psecheck/issues/52) and
-  [issue 67](https://github.com/martinfrancois/psecheck/issues/67) stay open.
+- [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37),
+  [issue 52](https://github.com/martinfrancois/seizurecheck/issues/52) and
+  [issue 67](https://github.com/martinfrancois/seizurecheck/issues/67) stay open.

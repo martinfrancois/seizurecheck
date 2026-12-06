@@ -12,9 +12,9 @@ colours to the context only where the header states them. See proposal.md.
 
 - Goal: no frame of an AV1, MPEG-4 Part 2 or PNG stream is read with the tags of another header
   than its own.
-- Goal: every codec psecheck has fixtures or real footage of is checked, from FFmpeg's source
+- Goal: every codec seizurecheck has fixtures or real footage of is checked, from FFmpeg's source
   and with a join where the codec has an encoder.
-- Non-goal: decoders psecheck has no files of (issue 178), and the alternative transfer
+- Non-goal: decoders seizurecheck has no files of (issue 178), and the alternative transfer
   characteristics message (issue 170).
 
 ## Decisions

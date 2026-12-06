@@ -2,7 +2,7 @@
 
 ## Does this change make a lasting decision?
 
-Yes. The change is nothing but decisions: it fixes how psecheck measures a flash under each rule
+Yes. The change is nothing but decisions: it fixes how seizurecheck measures a flash under each rule
 set, before any analysis code exists. None of them could be read off the code later, because the
 code would show one reading and not the readings that lost.
 
@@ -62,4 +62,4 @@ point they left open; their decisions are unchanged.
 - docs/adr/0035-extended-flashing-is-a-warning.md: extended flashing never changes a verdict.
 - docs/adr/0036-analyse-the-whole-frame.md: no overscan border is trimmed.
 - docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md: the analysis
-  lives in `psecheck-core`.
+  lives in `seizurecheck-core`.

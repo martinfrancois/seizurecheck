@@ -12,12 +12,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 MPEG-2 can code an interlaced frame as two field pictures, each with its own picture header,
 picture coding extension and slices. Broadcast and camera material often is.
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md) put every
-field picture outside the set of layouts psecheck reads, so such a file got no verdict, and
-[issue 104](https://github.com/martinfrancois/psecheck/issues/104) asks for one.
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md) put every
+field picture outside the set of layouts seizurecheck reads, so such a file got no verdict, and
+[issue 104](https://github.com/martinfrancois/seizurecheck/issues/104) asks for one.
 
 Two things stood in the way on `main` at c1997d1 with the FFmpeg build v9.0.2-3. The parser of
-psecheck refused a field picture by name before it read anything else of it. And FFmpeg 9.0.2,
+seizurecheck refused a field picture by name before it read anything else of it. And FFmpeg 9.0.2,
 decoded strictly as ADR 0186 does, fails every frame of two field pictures: a stream of 9 such
 frames written by hand gave 9 errors. Its count of decoded macroblocks takes a slice of a field
 picture for two macroblock rows of the frame, sets the count to its largest value at the last
@@ -33,9 +33,9 @@ that lost a part of a field picture, or a whole one, is still refused?
 
 * A verdict must rest on the pictures a decoder that follows ISO/IEC 13818-2 shows. A stream
   that decoders show differently gets none.
-* What tells psecheck that the bytes after a first field picture are the second must be exact:
+* What tells seizurecheck that the bytes after a first field picture are the second must be exact:
   its own headers, the same frame, the other field.
-* Damage that FFmpeg decodes without a word must be found by psecheck or by a check FFmpeg runs
+* Damage that FFmpeg decodes without a word must be found by seizurecheck or by a check FFmpeg runs
   when it decodes strictly.
 * No stream that has a verdict may lose it or decode to other frames.
 * The proofs of ADR 0183 and ADR 0198, which count pictures by packet, should stay as they are.
@@ -54,7 +54,7 @@ macroblocks of each", because it is the only option that gives a sound stream a 
 still refused all 234 damaged copies that were measured.
 
 FFmpeg's parser puts the two field pictures of a frame into one packet of an elementary, a
-program or a transport stream. The parser of psecheck reads such a packet as one frame:
+program or a transport stream. The parser of seizurecheck reads such a packet as one frame:
 
 | What | Inside the set | Why |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ when FFmpeg decodes strictly, which the `ffmpeg` program does not by default:
   which lies in the frame before. FFmpeg decodes it without a word, and so do libmpeg2 and the
   MPEG reference decoder.
 * It refuses a packet that ends with the headers of a field picture and no slice. The parser of
-  psecheck refuses that packet before FFmpeg sees it.
+  seizurecheck refuses that packet before FFmpeg sees it.
 * It leaves out the B pictures of an open group while the picture before the stream is made up.
   After a first frame of an I field with a P field FFmpeg otherwise decodes them from the grey
   frame, where it leaves them out after an I frame picture.
@@ -136,7 +136,7 @@ field picture cover it once.
 
 ### Decode field pictures without FFmpeg's strict check
 
-psecheck would ask FFmpeg not to fail a packet with a field picture and rely on its own parser.
+seizurecheck would ask FFmpeg not to fail a packet with a field picture and rely on its own parser.
 
 * Good, because FFmpeg needs no patch.
 * Bad, because the parser reads the start of each slice and not its macroblocks. Of 36 copies
@@ -163,23 +163,23 @@ Nothing changes.
 
 ## More Information
 
-Measured on 2026-11-30 with psecheck on this branch, the FFmpeg 9.0.2 build with the five
+Measured on 2026-11-30 with seizurecheck on this branch, the FFmpeg 9.0.2 build with the five
 patches, the `ffmpeg` program 8.1.3 of Alpine 3.24, libmpeg2 0.5.1 and the decoder of the MPEG
 Software Simulation Group's `mpeg2vidcodec` 1.2. "The model" is the frames the writer of a
 hand-written stream computes without a decoder.
 
 Sound streams, frame by frame:
 
-| Streams | psecheck against | Result |
+| Streams | seizurecheck against | Result |
 | --- | --- | --- |
 | the 5 sound fixtures of 10 frames, also in a program and a transport stream | the model, FFmpeg 8.1.3, libmpeg2, the reference decoder | every sample equal |
-| the fixture that starts with an open group | the same | psecheck's 7 frames equal the last 7 of each decoder. Each shows 2 B frames before them, predicted from a group the stream does not hold, and libmpeg2's differ from FFmpeg's |
+| the fixture that starts with an open group | the same | seizurecheck's 7 frames equal the last 7 of each decoder. Each shows 2 B frames before them, predicted from a group the stream does not hold, and libmpeg2's differ from FFmpeg's |
 | 3 streams of two sequences joined by a sequence end code, the second starting with two I field pictures, 10 to 20 frames | the model, FFmpeg 8.1.3, libmpeg2 | every sample equal |
 | 4 hand-written streams 48, 80 and 112 lines high, where a field has 2 or 4 macroblock rows and the last is cropped, one of them 80 pixels wide with 4:2:2 chroma | the model | every sample equal |
 | 7 streams of the reference encoder, 352 by 288, 24 frames each: I, P and B field pictures, both field orders, 4:2:0 and 4:2:2 | FFmpeg 8.1.3 | every sample equal |
 | the same | libmpeg2, the reference decoder | mean difference of a frame at most 0.041 and 0.011 of 255. A stream of frame pictures of the same encoder gives 0.023 and 0.008 |
 | `mpeg2/sony-ct3.bs` of FFmpeg's test suite, 720 by 480, 3 frames of field pictures between 4 frame pictures | FFmpeg 8.1.3, libmpeg2, the reference decoder | equal, at most 0.029, at most 0.009 |
-| `mpeg2/t.mpg`, 352 by 288, 353 frames of field pictures | FFmpeg 8.1.3 | psecheck's 351 frames equal. It refuses the last frame: a sequence end code stands between its two field pictures |
+| `mpeg2/t.mpg`, 352 by 288, 353 frames of field pictures | FFmpeg 8.1.3 | seizurecheck's 351 frames equal. It refuses the last frame: a sequence end code stands between its two field pictures |
 
 For that last frame of `mpeg2/t.mpg` FFmpeg shows 353 frames, libmpeg2 352 and the reference
 decoder 351. Their first 351 differ from FFmpeg's by at most 0.069 and 0.013 of 255.
@@ -188,7 +188,7 @@ Damaged streams. A hand-written stream of 9 frames of 96 by 96 pixels was damage
 picture, the first or the second of an I, a P and a B frame, on each of its three macroblock
 rows: 18 copies of each kind.
 
-| Damage to a field picture | Copies | FFmpeg, strict, with the patch | psecheck |
+| Damage to a field picture | Copies | FFmpeg, strict, with the patch | seizurecheck |
 | --- | --- | --- | --- |
 | a slice missing | 18 | 18 refused | 18 refused by the parser |
 | a slice that stops after two macroblocks, or one before its end | 36 | 36 refused | 36 refused by FFmpeg |

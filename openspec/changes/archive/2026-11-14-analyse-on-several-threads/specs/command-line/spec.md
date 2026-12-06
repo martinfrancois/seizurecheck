@@ -16,6 +16,6 @@ number above 0 SHALL end the run with exit code 2 before any file is read. See A
 
 #### Scenario: Zero threads
 
-- **WHEN** a user runs `psecheck --threads 0 video.mp4`
+- **WHEN** a user runs `seizurecheck --threads 0 video.mp4`
 - **THEN** the exit code is 2
 - **AND** standard output is empty

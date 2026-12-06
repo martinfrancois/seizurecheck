@@ -75,14 +75,14 @@ Deciding steps. ISO: the text's own note. ITU-R, Ofcom and NHK/JBA: step 1a, ISO
 the same thing, and the Harding FPA manual (step 1c) and Wilkins (step 1d) point the same way.
 
 No source says what makes a picture a checkerboard (steps 1a to 1d), so the two shares of one
-half and the period tolerance of 1/4 are psecheck's own. Step 2 ran the 90 generated tests
+half and the period tolerance of 1/4 are seizurecheck's own. Step 2 ran the 90 generated tests
 without motion with a smaller and a larger value of each. With shares of 1/4, two arrangements of dots pass that Ofcom and ITU-R count: round dots 10
 pixels wide every 20 pixels, and the same arrangement at 45 degrees. With shares of 3/4, three
 verdicts change to a failure: dots 16 pixels wide every 20 pixels, a grid of lines 3 pixels wide
 every 24 pixels, and grey noise in cells of 12 pixels, which is a negative. With a period
 tolerance of 1/8 the grid and the grey noise fail, and with 1/2 hexagonal dots pass, which the
 texts count. One half and 1/4 are the only tested values that get every test of the set right
-(step 3). The set is psecheck's own, so the values stay open points of the pattern model.
+(step 3). The set is seizurecheck's own, so the values stay open points of the pattern model.
 
 What the test does with other arrangements, measured at 1920 x 1080:
 
@@ -126,7 +126,7 @@ result carries a warning with both shares. A reader then sees every case this re
 ### Confirmation
 
 Tests the implementation generates, from the
-[pattern model](../architecture/pattern-model.md#tests-psecheck-must-generate): checkerboards
+[pattern model](../architecture/pattern-model.md#tests-seizurecheck-must-generate): checkerboards
 with squares of 2, 3, 4, 8, 20, 60 and 73 pixels and one turned by 45 degrees pass, those with
 squares of 3 pixels and more with the warning; round dots 10 pixels wide every 20 pixels fail;
 round dots 16 pixels wide every 20 pixels pass with the warning; stripes at 45 degrees fail.
@@ -156,7 +156,7 @@ The test above.
 
 * Good, because it separates checkerboards from stripes at any angle with data the scan already
   has.
-* Bad, because its two shares and its tolerance are psecheck's own.
+* Bad, because its two shares and its tolerance are seizurecheck's own.
 
 ### Drop, under every rule set, any tile with chains in two crossing directions
 

@@ -2,7 +2,7 @@
 
 ### Requirement: A typed unsupported decoding operation is not file damage
 
-When FFmpeg returns `AVERROR_PATCHWELCOME` while decoding, psecheck SHALL return the existing
+When FFmpeg returns `AVERROR_PATCHWELCOME` while decoding, seizurecheck SHALL return the existing
 `NotRead` error with the decoding position. It SHALL retain the diagnostic logged for that
 file, or the error-code text if there is no diagnostic. Classification SHALL use the typed
 return value, not the diagnostic's wording. `AVERROR_INVALIDDATA` SHALL retain its damaged-file
@@ -35,12 +35,12 @@ For MPEG-1/2 outside the supported set, the error SHALL name the layout not read
 report damage for a sequence error code, an incomplete element, missing coded picture area,
 or a decoding error other than typed unsupported decoding. Typed unsupported decoding SHALL
 be not read, not damage. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
 
 - **WHEN** a picture of an MPEG-2 stream is coded as a field picture
-- **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
+- **THEN** the error reads "seizurecheck does not read the layout of the video at frame 1, at or
   shortly before the packet at byte 290: a picture coded as one field of a frame (a field
   picture)"
 

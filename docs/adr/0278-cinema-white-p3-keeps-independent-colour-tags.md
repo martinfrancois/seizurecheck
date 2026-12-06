@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-[Issue 15](https://github.com/martinfrancois/psecheck/issues/15) includes refusal of SMPTE431.
+[Issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) includes refusal of SMPTE431.
 H.273 V4, July 2024, section 8.1, Table 2 assigns code 11 P3 RGB chromaticities with white
 x = 0.314, y = 0.351. Code 12 uses the same primaries with D65. The
 [source audit](../research/dci-p3.md) separates this definition from a cinema projector contract.
@@ -173,7 +173,7 @@ This extends the red-region argument to this candidate matrix without changing t
 primary sets. It covers exact chromaticity fractions of nonnegative linear components, not
 negative-light transforms or arbitrary future primary sets. The implementation verification
 receipt matches all nine candidate integers to
-`crates/psecheck-core/src/photometry.rs` with SHA-256
+`crates/seizurecheck-core/src/photometry.rs` with SHA-256
 `a71958ed4dd4b3800ac58be341c815ce52e9bcce3cbde7f0b4f02a9a9f6ce3d7`.
 That comparison verifies the matrix at that source state, not the full photometry pipeline,
 regression results or all temporal red-flash behavior.

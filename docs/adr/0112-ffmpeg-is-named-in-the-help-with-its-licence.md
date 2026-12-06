@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck links a decode-only LGPL build of FFmpeg into its binary
+seizurecheck links a decode-only LGPL build of FFmpeg into its binary
 ([ADR 0025](0025-lgpl-obligations-for-the-built-in-ffmpeg.md)). FFmpeg's legal checklist asks a
 program that uses it to say so, for example in an about box. The spec of `--version` fixes its
 output to the name and the tool version and nothing on standard error, and scripts may read it.
@@ -34,7 +34,7 @@ Where does the command say which FFmpeg it contains and under which licence?
 Chosen option: "In `--help`, after the options", because it is where a user looks for what the
 program is, and it leaves `--version` as specified.
 
-The last paragraph of `--help` gives `psecheck_decode::ffmpeg_version()`, says that FFmpeg is
+The last paragraph of `--help` gives `seizurecheck_decode::ffmpeg_version()`, says that FFmpeg is
 built into the program and is under the GNU LGPL 2.1 or later, and links FFmpeg's legal page.
 
 ### Consequences
@@ -46,7 +46,7 @@ built into the program and is under the GNU LGPL 2.1 or later, and links FFmpeg'
 ### Confirmation
 
 `help_lists_every_rule_set_with_its_identifier_name_and_edition` in
-`crates/psecheck-cli/tests/cli.rs` checks that the help names FFmpeg and the LGPL.
+`crates/seizurecheck-cli/tests/cli.rs` checks that the help names FFmpeg and the LGPL.
 
 ## Pros and Cons of the Options
 

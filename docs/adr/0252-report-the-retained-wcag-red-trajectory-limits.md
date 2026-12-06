@@ -13,7 +13,7 @@ Narrowed by [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-t
 
 ## Context and Problem Statement
 
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) remains open for red trajectories
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) remains open for red trajectories
 after [ADR 0235](0235-wcag-luminance-transitions-follow-adjacent-extrema.md) removed the WCAG
 luminance duration cap. In `flash/red.rs`, a qualifying pair has exactly one saturated-red
 endpoint. Entering red and leaving red supply its opposing directions. Comparisons use the

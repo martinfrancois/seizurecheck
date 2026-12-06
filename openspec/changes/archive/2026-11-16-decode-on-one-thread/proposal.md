@@ -8,9 +8,9 @@ processors and on timing, and a check of a time range that ends before damaged f
 verdict in one run and none in the next.
 
 Issues: [The frame number in the message for a damaged FFV1 file differs from run to
-run](https://github.com/martinfrancois/psecheck/issues/177) and [Four FFmpeg conformance samples
+run](https://github.com/martinfrancois/seizurecheck/issues/177) and [Four FFmpeg conformance samples
 give a different frame count or refusal position from run to
-run](https://github.com/martinfrancois/psecheck/issues/188).
+run](https://github.com/martinfrancois/seizurecheck/issues/188).
 
 ## What Changes
 
@@ -40,6 +40,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/ffi/mod.rs`, two new fixtures from `generate.sh`, ADR 0200 and notes
+`crates/seizurecheck-decode/src/ffi/mod.rs`, two new fixtures from `generate.sh`, ADR 0200 and notes
 in ADRs 0083, 0125 and 0196, `docs/README.md`, `docs/reading-the-output.md`,
 `docs/what-a-pass-does-not-cover.md`, `docs/agents/testing.md`, the fixtures' README.

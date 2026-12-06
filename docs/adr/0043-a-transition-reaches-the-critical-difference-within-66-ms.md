@@ -17,7 +17,7 @@ The standards define a flash as a pair of opposing changes in luminance of a giv
 the broadcast standards says how fast a change must be to count, and none says how to find a
 change in a sampled signal. WCAG 2.2 says a transition is the change between adjacent peaks and
 valleys. The Trace 2024 proposal says a change that takes more than 66 ms to reach the critical
-difference does not count. How does psecheck decide, per pixel and per frame, that a transition
+difference does not count. How does seizurecheck decide, per pixel and per frame, that a transition
 happened?
 
 ## Decision Drivers

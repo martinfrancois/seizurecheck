@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-[Issue 15](https://github.com/martinfrancois/psecheck/issues/15) includes BT.2020
+[Issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) includes BT.2020
 constant-luminance input. H.273 matrix code 10 needs a nonlinear reconstruction before display
 photometry. The existing SDR-video transfer group contains several distinct curves, and
 quantization takes some valid nominal colours outside the nominal reconstruction domain.
@@ -112,19 +112,19 @@ Run the optional [numerical generator](../research/bt2020-constant-luminance/gen
 an external empty output directory, as the research note describes. Its complete table pins are
 `a286272e7a591ef143b2a3e87f4aa72eea1d4912b4d4234f41701014e502e303` for f and
 `a821c6b86fdfb2c402942061e74fc81a83af690e25c1ab3662626c9a374b3da9` for h.
-Compare its 450 literal vector rows to `crates/psecheck-core/tests/data/bt2020-constant-vectors.csv`.
+Compare its 450 literal vector rows to `crates/seizurecheck-core/tests/data/bt2020-constant-vectors.csv`.
 
 `bt2020_constant_curve_tables_match_independent_smooth_functions` in
-`crates/psecheck-core/tests/photometry_tables.rs` checks production hashes.
+`crates/seizurecheck-core/tests/photometry_tables.rs` checks production hashes.
 `bt2020_constant_matches_independent_vectors_across_depths_and_ranges`,
 `bt2020_constant_preserves_quantization_excursions` and the other constant-luminance checks in
-`crates/psecheck-core/tests/conversion.rs` cover conversion, frame contracts and row layouts.
-`crates/psecheck-decode/tests/decode/constant_luminance.rs` checks decoded planes and literal
+`crates/seizurecheck-core/tests/conversion.rs` cover conversion, frame contracts and row layouts.
+`crates/seizurecheck-decode/tests/decode/constant_luminance.rs` checks decoded planes and literal
 RGB for aliases 1/14 at 10-bit narrow range and 6/15 at 12-bit full range, plus transfer refusals.
 Each acceptance fixture has three pictures at 25 Hz. Verify all pictures, not just its metadata.
 
-Run `cargo test --locked -p psecheck-core --test conversion`,
-`cargo test --locked -p psecheck-core --test photometry_tables` and the decoder/command
+Run `cargo test --locked -p seizurecheck-core --test conversion`,
+`cargo test --locked -p seizurecheck-core --test photometry_tables` and the decoder/command
 constant-luminance tests. Preserve previous fixture digests and existing conversion results.
 Run `cargo xtask check-adr`, validate the active OpenSpec change while present, then archive it
 before the complete `ci/run`. Focused checks do not substitute for full integration or platform CI.

@@ -1,4 +1,4 @@
-//! Runs real footage through the `psecheck` command and compares the verdicts and report digests
+//! Runs real footage through the `seizurecheck` command and compares the verdicts and report digests
 //! with the ones pinned in the repository.
 //!
 //! Two kinds of footage take part. The harmless clips of the public media repository come from
@@ -6,7 +6,7 @@
 //! alone. The footage that flashes comes from its original sources, each named in [`LIST_FILE`]
 //! by address and digest. Every file is kept in the directory [`CACHE_VARIABLE`] names, outside
 //! the checkout, and checked by its SHA3-256 digest before each use. [`RESULTS_FILE`] pins what
-//! psecheck said about each clip, so a change to the analysis shows which real clips changed
+//! seizurecheck said about each clip, so a change to the analysis shows which real clips changed
 //! verdict, and the digest of the report on each whole file, so that a run on another platform
 //! shows any result that differs. The reasons are in
 //! `docs/adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md` and
@@ -36,7 +36,7 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 
-use psecheck_core::time_range::Seconds;
+use seizurecheck_core::time_range::Seconds;
 use serde::{Deserialize, Serialize};
 
 use crate::ffmpeg::{self, cannot, is_digest, is_name, sha3_256_of};
@@ -45,11 +45,11 @@ use crate::{dist, smoke};
 /// The list of real footage, from the repository root.
 pub const LIST_FILE: &str = "docs/reference-set/real-footage.toml";
 
-/// The verdicts psecheck gave each clip, from the repository root.
+/// The verdicts seizurecheck gave each clip, from the repository root.
 pub const RESULTS_FILE: &str = "docs/reference-set/real-footage-results.toml";
 
 /// The environment variable that names the directory the clips are kept in.
-pub const CACHE_VARIABLE: &str = "PSECHECK_FOOTAGE";
+pub const CACHE_VARIABLE: &str = "SEIZURECHECK_FOOTAGE";
 
 const COMMIT_PLACEHOLDER: &str = "{commit}";
 const FILE_PLACEHOLDER: &str = "{file}";
@@ -87,8 +87,8 @@ pub fn threads_per_job(processors: NonZeroUsize, jobs: NonZeroUsize) -> NonZeroU
 /// holds about 4 GB.
 const ALONE_ABOVE_PIXELS: u64 = 1920 * 1080;
 
-/// The exit codes of `psecheck`, as `docs/reading-the-output.md` defines them. They repeat the
-/// constants of `crates/psecheck-cli/src/no_verdict.rs`, a binary crate this task can't import.
+/// The exit codes of `seizurecheck`, as `docs/reading-the-output.md` defines them. They repeat the
+/// constants of `crates/seizurecheck-cli/src/no_verdict.rs`, a binary crate this task can't import.
 const EXIT_PASS: i32 = 0;
 const EXIT_FAIL: i32 = 1;
 const EXIT_NO_VERDICT: i32 = 2;
@@ -163,7 +163,7 @@ struct Flashing {
     time_ranges: Vec<TimeRange>,
 }
 
-/// A time range of a file, as `psecheck --from` and `--to` take it.
+/// A time range of a file, as `seizurecheck --from` and `--to` take it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimeRange {
@@ -172,7 +172,7 @@ pub struct TimeRange {
     /// What the range holds, for readers.
     #[serde(default)]
     pub what: String,
-    /// Whether a run of its own, `psecheck --from --to`, checks the range. Every other range
+    /// Whether a run of its own, `seizurecheck --from --to`, checks the range. Every other range
     /// takes its verdicts from the report of its whole file.
     #[serde(default)]
     pub own_run: bool,
@@ -197,13 +197,13 @@ struct Range {
     what: String,
 }
 
-/// A difference between what a clip is expected to get and what psecheck gave it, written down
+/// A difference between what a clip is expected to get and what seizurecheck gave it, written down
 /// so that a run can tell a known difference from a new one.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Finding {
     clip: String,
-    /// The rule set whose verdict differs, or none when psecheck gave no verdict at all.
+    /// The rule set whose verdict differs, or none when seizurecheck gave no verdict at all.
     rule_set: Option<String>,
     /// What the finding is, for readers.
     #[expect(dead_code, reason = "read by people, not by the task")]
@@ -235,11 +235,11 @@ pub struct RuleSetResult {
     pub analysis_version: u32,
 }
 
-/// What psecheck said about one clip.
+/// What seizurecheck said about one clip.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Observation {
-    /// No verdict, with the reason psecheck gave.
+    /// No verdict, with the reason seizurecheck gave.
     NoVerdict { no_verdict: String },
     /// The result of each rule set, by its identifier.
     Verdicts(BTreeMap<String, RuleSetResult>),
@@ -305,7 +305,7 @@ pub struct Clip {
     pub time_ranges: Vec<TimeRange>,
 }
 
-/// What one run of psecheck checks: a whole clip, or one time range of it.
+/// What one run of seizurecheck checks: a whole clip, or one time range of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part<'a> {
     pub clip: &'a Clip,
@@ -401,7 +401,7 @@ fn nanoseconds(text: &str) -> Option<u128> {
 }
 
 impl Clip {
-    /// What a run checks of this clip with psecheck: the whole clip, then each time range that
+    /// What a run checks of this clip with seizurecheck: the whole clip, then each time range that
     /// has a run of its own. The other ranges take their verdicts from the whole clip's report:
     /// `docs/adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md`.
     #[must_use]
@@ -433,7 +433,7 @@ fn every_part_name(clips: &[Clip]) -> BTreeSet<String> {
         .collect()
 }
 
-/// A time as `psecheck --from` takes it: digits, with colons and one decimal point. psecheck
+/// A time as `seizurecheck --from` takes it: digits, with colons and one decimal point. seizurecheck
 /// itself checks the rest, and a range it refuses gives no verdict.
 fn is_time(text: &str) -> bool {
     !text.is_empty()
@@ -568,7 +568,7 @@ impl List {
         Ok(clips)
     }
 
-    /// The differences between what the observed clips are expected to get and what psecheck
+    /// The differences between what the observed clips are expected to get and what seizurecheck
     /// gave them that no finding explains, and the findings that no longer match a difference.
     pub fn unexplained(
         &self,
@@ -607,7 +607,7 @@ impl List {
             if !known.contains(&(*clip, *rule_set)) {
                 problems.push(match rule_set {
                     None => format!(
-                        "{clip}: psecheck gave no verdict, and no finding in {LIST_FILE} says why"
+                        "{clip}: seizurecheck gave no verdict, and no finding in {LIST_FILE} says why"
                     ),
                     Some(rule_set) => format!(
                         "{clip}: {rule_set} is not {}, and no finding in {LIST_FILE} says why",
@@ -619,7 +619,7 @@ impl List {
         for (clip, rule_set) in &known {
             if checked.contains(clip) && !differences.contains(&(*clip, *rule_set)) {
                 problems.push(format!(
-                    "{clip}: the finding about {} in {LIST_FILE} no longer matches what psecheck gives; remove it",
+                    "{clip}: the finding about {} in {LIST_FILE} no longer matches what seizurecheck gives; remove it",
                     rule_set.unwrap_or("the missing verdict")
                 ));
             }
@@ -637,7 +637,7 @@ impl Results {
     /// The text of [`RESULTS_FILE`] for these results, in a fixed order.
     pub fn to_text(&self) -> String {
         let mut text = String::from(
-            "# What psecheck said about each clip of docs/reference-set/real-footage.toml.\n\
+            "# What seizurecheck said about each clip of docs/reference-set/real-footage.toml.\n\
              # Written by `cargo xtask real-footage --record`; docs/reference-set/real-footage.md says\n\
              # when to record again.\n",
         );
@@ -741,7 +741,7 @@ impl Results {
         lines
     }
 
-    /// Adds what psecheck said about `part`, and the digest of its report when `part` is a whole
+    /// Adds what seizurecheck said about `part`, and the digest of its report when `part` is a whole
     /// file.
     pub fn insert(
         &mut self,
@@ -756,7 +756,7 @@ impl Results {
     }
 }
 
-/// The digest of the report psecheck wrote when it gave verdicts, from its exit code and output.
+/// The digest of the report seizurecheck wrote when it gave verdicts, from its exit code and output.
 pub fn report_digest(code: Option<i32>, stdout: &str) -> Result<Option<String>, String> {
     match code {
         Some(EXIT_PASS | EXIT_FAIL) => smoke::report_digest(stdout).map(Some),
@@ -797,7 +797,7 @@ fn quoted(text: &str) -> String {
     toml::Value::String(text.to_owned()).to_string()
 }
 
-/// The part of psecheck's JSON report this task reads.
+/// The part of seizurecheck's JSON report this task reads.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Report {
     video: ReportedVideo,
@@ -806,7 +806,7 @@ pub struct Report {
 
 #[derive(Clone, Debug, Deserialize)]
 struct ReportedVideo {
-    /// Where the file ends, when psecheck could tell.
+    /// Where the file ends, when seizurecheck could tell.
     duration: Option<ReportedTime>,
 }
 
@@ -816,7 +816,7 @@ struct ReportedRuleSet {
     verdict: Verdict,
     analysis_version: u32,
     /// The report fails a rule set exactly when it lists a failure: `RuleSetResult::check` in
-    /// `crates/psecheck-report/src/model.rs` refuses any other report.
+    /// `crates/seizurecheck-report/src/model.rs` refuses any other report.
     failures: Vec<ReportedFailure>,
 }
 
@@ -847,7 +847,7 @@ fn in_words(time: Seconds) -> String {
     format!("{}/{} s", time.numerator(), time.denominator())
 }
 
-/// Reads psecheck's JSON report from its exit code and its output, when it gave verdicts.
+/// Reads seizurecheck's JSON report from its exit code and its output, when it gave verdicts.
 pub fn report(code: Option<i32>, stdout: &str) -> Result<Option<Report>, String> {
     match code {
         Some(EXIT_PASS | EXIT_FAIL) => parse_report(stdout).map(Some),
@@ -857,7 +857,7 @@ pub fn report(code: Option<i32>, stdout: &str) -> Result<Option<Report>, String>
 
 fn parse_report(stdout: &str) -> Result<Report, String> {
     serde_json::from_str(stdout)
-        .map_err(|error| format!("cannot read psecheck's JSON report: {error}"))
+        .map_err(|error| format!("cannot read seizurecheck's JSON report: {error}"))
 }
 
 impl Report {
@@ -885,7 +885,7 @@ impl Report {
     ///
     /// # Errors
     ///
-    /// When the range is one that psecheck refuses for this file, as [`Span::of`] says.
+    /// When the range is one that seizurecheck refuses for this file, as [`Span::of`] says.
     pub fn range_observation(&self, range: &TimeRange) -> Result<Observation, String> {
         let span = Span::of(range, self.end())?;
         Ok(Observation::Verdicts(
@@ -929,13 +929,13 @@ struct Span {
 }
 
 impl Span {
-    /// The range, when psecheck would analyse it in a file that ends at `end`.
+    /// The range, when seizurecheck would analyse it in a file that ends at `end`.
     ///
     /// # Errors
     ///
     /// When a time is not one [`nanoseconds`] reads, when the range is empty or reversed, and
     /// when it starts or ends after `end`. The task does not know the frame times, so it cannot
-    /// refuse a range that holds no frame, as psecheck does; every range of the list is seconds
+    /// refuse a range that holds no frame, as seizurecheck does; every range of the list is seconds
     /// long.
     fn of(range: &TimeRange, end: Option<Seconds>) -> Result<Self, String> {
         let seconds = |text: &str| {
@@ -947,7 +947,7 @@ impl Span {
         let (from, to) = seconds(&range.from)
             .zip(seconds(&range.to))
             .ok_or_else(|| format!("cannot read {}", named()))?;
-        psecheck_core::time_range::TimeRange::new(from, Some(to))
+        seizurecheck_core::time_range::TimeRange::new(from, Some(to))
             .map_err(|error| format!("{}: {error}", named()))?;
         if let Some(end) = end
             && (from >= end || to > end)
@@ -963,9 +963,9 @@ impl Span {
 
     /// Whether `failure` reaches into the span. Its start and end are the times of its first
     /// and last frame, and the span holds the frames shown from `from` to `to`, both included, as
-    /// `TimeRange::holds` in `crates/psecheck-core/src/time_range.rs` says. In a span that holds a
+    /// `TimeRange::holds` in `crates/seizurecheck-core/src/time_range.rs` says. In a span that holds a
     /// frame, the two overlap exactly when one of the failure's frames is shown inside it; a span
-    /// between two frames, which psecheck refuses, overlaps without holding one.
+    /// between two frames, which seizurecheck refuses, overlaps without holding one.
     fn reaches(&self, failure: &ReportedFailure) -> bool {
         failure.start.seconds() <= self.to && failure.end.seconds() >= self.from
     }
@@ -1014,7 +1014,7 @@ pub fn derived_ranges<'a>(
 /// be those [`Ran::range_observation`] gives. Two runs without a verdict agree whatever their
 /// reasons; each reason is compared with its own pinned result. Its failures and warnings are not compared: a run
 /// of a range can cut those that cross an edge, with other times, area and counts, and give a
-/// warning at an edge that the whole file lacks, as `crates/psecheck-core/tests/flash/time_range.rs`
+/// warning at an edge that the whole file lacks, as `crates/seizurecheck-core/tests/flash/time_range.rs`
 /// allows.
 ///
 /// # Errors
@@ -1043,8 +1043,8 @@ pub fn range_run_difference(
     }))
 }
 
-/// What a run of `psecheck --json - <file>` says, from its exit code and its output. `path`
-/// is the file psecheck read, which a reason for no verdict may name; it is replaced by `name`
+/// What a run of `seizurecheck --json - <file>` says, from its exit code and its output. `path`
+/// is the file seizurecheck read, which a reason for no verdict may name; it is replaced by `name`
 /// so that the results hold no path of one machine.
 pub fn observation(
     code: Option<i32>,
@@ -1059,10 +1059,10 @@ pub fn observation(
             no_verdict: stderr.trim().replace(path, name),
         }),
         Some(other) => Err(format!(
-            "psecheck ended with code {other} and said: {}",
+            "seizurecheck ended with code {other} and said: {}",
             stderr.trim()
         )),
-        None => Err("psecheck was stopped by a signal, which is how the system ends a program when memory runs out".to_owned()),
+        None => Err("seizurecheck was stopped by a signal, which is how the system ends a program when memory runs out".to_owned()),
     }
 }
 
@@ -1144,25 +1144,25 @@ impl Clip {
     }
 }
 
-/// What one run of psecheck gave.
+/// What one run of seizurecheck gave.
 #[derive(Clone, Debug)]
 pub struct Ran {
     pub observation: Observation,
-    /// The digest of the report, when psecheck gave verdicts.
+    /// The digest of the report, when seizurecheck gave verdicts.
     pub report_digest: Option<String>,
-    /// The report, when psecheck gave verdicts.
+    /// The report, when seizurecheck gave verdicts.
     pub report: Option<Report>,
 }
 
-/// Runs `psecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
+/// Runs `seizurecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
 /// range, and reads what it says, its report and the report's digest.
-pub fn run_psecheck(
-    psecheck: &Path,
+pub fn run_seizurecheck(
+    seizurecheck: &Path,
     path: &Path,
     part: &Part<'_>,
     threads: NonZeroUsize,
 ) -> Result<Ran, String> {
-    let mut command = Command::new(psecheck);
+    let mut command = Command::new(seizurecheck);
     command.args(["--threads", &threads.to_string()]);
     if let Some(range) = part.range {
         command.args(["--from", &range.from, "--to", &range.to]);
@@ -1171,7 +1171,7 @@ pub fn run_psecheck(
         .args(["--json", "-"])
         .arg(path)
         .output()
-        .map_err(|error| format!("cannot start {}: {error}", psecheck.display()))?;
+        .map_err(|error| format!("cannot start {}: {error}", seizurecheck.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let code = output.status.code();
     let report = report(code, &stdout)?;
@@ -1261,8 +1261,8 @@ pub fn side_by_side<T: Sync, R: Send, K: Ord>(
     });
 }
 
-/// Builds the `psecheck` command in the release profile and returns where it is.
-pub fn build_psecheck(repository: &Path) -> Result<PathBuf, String> {
+/// Builds the `seizurecheck` command in the release profile and returns where it is.
+pub fn build_seizurecheck(repository: &Path) -> Result<PathBuf, String> {
     let output = ffmpeg::cargo()
         .args([
             "build",
@@ -1283,7 +1283,7 @@ pub fn build_psecheck(repository: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("cargo built no executable called {}", dist::PROGRAM))
 }
 
-/// The path of the `psecheck` executable in Cargo's JSON messages.
+/// The path of the `seizurecheck` executable in Cargo's JSON messages.
 fn executable(messages: &str) -> Option<PathBuf> {
     messages.lines().find_map(|line| {
         let message: serde_json::Value = serde_json::from_str(line).ok()?;
@@ -1416,7 +1416,7 @@ time_ranges = [
     /// warnings.
     type ReportedRules<'a> = (&'a str, &'a str, u32, Vec<String>, Vec<String>);
 
-    /// The JSON report psecheck writes with these rule sets, as it reads back.
+    /// The JSON report seizurecheck writes with these rule sets, as it reads back.
     fn report_with(rule_sets: &[ReportedRules<'_>]) -> Report {
         let rule_sets: Vec<String> = rule_sets
             .iter()
@@ -1473,7 +1473,7 @@ time_ranges = [
     impl Scratch {
         fn new(test: &str) -> Self {
             let path = env::temp_dir().join(format!(
-                "psecheck-xtask-footage-{}-{test}",
+                "seizurecheck-xtask-footage-{}-{test}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).expect("the temporary directory can be written");
@@ -1618,7 +1618,7 @@ time_ranges = [
         assert_eq!(
             list("").unexplained(&clips(), &refused),
             vec![String::from(
-                "storm.webm: psecheck gave no verdict, and no finding in docs/reference-set/real-footage.toml says why"
+                "storm.webm: seizurecheck gave no verdict, and no finding in docs/reference-set/real-footage.toml says why"
             )]
         );
         let explained = list("[[finding]]\nclip = \"storm.webm\"\nnote = \"n\"\n");
@@ -1636,7 +1636,7 @@ time_ranges = [
         assert_eq!(
             findings.unexplained(&clips(), &passing),
             vec![String::from(
-                "meadow.mp4: the finding about wcag-2-3-1 in docs/reference-set/real-footage.toml no longer matches what psecheck gives; remove it"
+                "meadow.mp4: the finding about wcag-2-3-1 in docs/reference-set/real-footage.toml no longer matches what seizurecheck gives; remove it"
             )]
         );
         assert_eq!(
@@ -1872,7 +1872,7 @@ time_ranges = [
 
     #[test]
     fn reads_the_verdicts_of_a_json_report() {
-        let report = r#"{"schema_version": "2.0", "video": {"duration": null}, "rule_sets": [
+        let report = r#"{"schema_version": "1.0", "video": {"duration": null}, "rule_sets": [
             {"id": "itu-r-bt1702-3", "verdict": "pass", "analysis_version": 3, "failures": [],
              "warnings": []},
             {"id": "wcag-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [
@@ -1886,7 +1886,7 @@ time_ranges = [
                 ("wcag-2-3-1", Verdict::Fail, 2),
             ]))
         );
-        // psecheck always writes both lists, so a report without them is not one of its own.
+        // seizurecheck always writes both lists, so a report without them is not one of its own.
         let without_lists = r#"{"video": {"duration": null}, "rule_sets": [
             {"id": "wcag-2-3-1", "verdict": "pass", "analysis_version": 2}
         ]}"#;
@@ -1899,7 +1899,7 @@ time_ranges = [
                 "meadow.mp4"
             ),
             Err(
-                "cannot read psecheck's JSON report: missing field `failures` at line 2 column 74"
+                "cannot read seizurecheck's JSON report: missing field `failures` at line 2 column 74"
                     .to_owned()
             )
         );
@@ -1926,11 +1926,14 @@ time_ranges = [
         let killed = observation(None, "", "", "/c/a", "a").expect_err("a signal is an error");
         assert_eq!(
             killed,
-            "psecheck was stopped by a signal, which is how the system ends a program when memory runs out"
+            "seizurecheck was stopped by a signal, which is how the system ends a program when memory runs out"
         );
         let crashed =
             observation(Some(101), "", "panicked", "/c/a", "a").expect_err("a crash is an error");
-        assert_eq!(crashed, "psecheck ended with code 101 and said: panicked");
+        assert_eq!(
+            crashed,
+            "seizurecheck ended with code 101 and said: panicked"
+        );
     }
 
     #[test]
@@ -2193,7 +2196,7 @@ time_ranges = [
     }
 
     #[test]
-    fn a_range_psecheck_would_refuse_gets_no_derived_verdict() {
+    fn a_range_seizurecheck_would_refuse_gets_no_derived_verdict() {
         // The file ends at 60 s.
         let whole = report_with(&[("wcag-2-3-1", "pass", 16, vec![], vec![])]);
         let refusal = |from: &str, to: &str| {
@@ -2333,7 +2336,7 @@ time_ranges = [
         assert_eq!(
             list("").unexplained(&clips(), &refused),
             vec![String::from(
-                "storm.webm: psecheck gave no verdict, and no finding in docs/reference-set/real-footage.toml says why"
+                "storm.webm: seizurecheck gave no verdict, and no finding in docs/reference-set/real-footage.toml says why"
             )]
         );
     }
@@ -2490,12 +2493,12 @@ time_ranges = [
 
     #[test]
     fn finds_the_executable_in_cargo_s_messages() {
-        let messages = r#"{"reason":"compiler-artifact","target":{"name":"psecheck_core"},"executable":null}
-{"reason":"compiler-artifact","target":{"name":"psecheck"},"executable":"/target/release/psecheck"}
+        let messages = r#"{"reason":"compiler-artifact","target":{"name":"seizurecheck_core"},"executable":null}
+{"reason":"compiler-artifact","target":{"name":"seizurecheck"},"executable":"/target/release/seizurecheck"}
 {"reason":"build-finished","success":true}"#;
         assert_eq!(
             executable(messages),
-            Some(PathBuf::from("/target/release/psecheck"))
+            Some(PathBuf::from("/target/release/seizurecheck"))
         );
     }
 
@@ -2542,8 +2545,10 @@ time_ranges = [
         );
         assert_eq!(reported, parts.iter().map(Part::name).collect::<Vec<_>>());
         assert!(
-            psecheck_core::time_range::Margins::for_rule_sets(&psecheck_core::rule_set::RULE_SETS)
-                .from_start
+            seizurecheck_core::time_range::Margins::for_rule_sets(
+                &seizurecheck_core::rule_set::RULE_SETS
+            )
+            .from_start
         );
     }
 

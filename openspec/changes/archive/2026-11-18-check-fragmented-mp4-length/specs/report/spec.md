@@ -3,7 +3,7 @@
 ### Requirement: The report names a format that states no length
 
 When the decoder notes unstated length, the JSON report SHALL give `video.unstated_length`.
-The summary and HTML SHALL say that psecheck has no verified total length or frame count for
+The summary and HTML SHALL say that seizurecheck has no verified total length or frame count for
 the selected video stream. They SHALL say that a cut at a frame boundary can look complete or,
 when the decoder noted a hole in display order near the end, how many frames the hole leaves
 out. No verdict SHALL change.

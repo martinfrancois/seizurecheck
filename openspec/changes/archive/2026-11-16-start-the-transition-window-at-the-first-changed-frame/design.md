@@ -4,7 +4,7 @@
 
 A detection stage compares the newest frame of a pixel with earlier samples and finds a
 transition where one of them differs by the critical difference with no sample between on the
-other side. `Reach` in `crates/psecheck-core/src/analysis.rs` chose those samples: the frames at
+other side. `Reach` in `crates/seizurecheck-core/src/analysis.rs` chose those samples: the frames at
 most 66 ms old on exact time stamps, and the frame before the newest. Luminance stages, red stages
 and the strength of a scene change all read them, and the histories of code values and of each
 photometric model keep the frames from the oldest one any stage reaches. See proposal.md for the
@@ -31,7 +31,7 @@ flicker this lets through and ADR 0194 for the source of the 66 ms.
 - `TRANSITION_LOOKBACK` stays 66 ms and stays the one constant. The interpretation
   `transition-within-66-ms` keeps its identifier, so a reader of reports finds it where it was,
   and gets the new wording and ADR 0194 as its record.
-- `FrameRate::within_66_ms` in `psecheck-testgen` keeps its meaning, the frames at most 66 ms
+- `FrameRate::within_66_ms` in `seizurecheck-testgen` keeps its meaning, the frames at most 66 ms
   old. The tests say "one frame more" where they mean the limit, so the helper does not hide the
   rule.
 - The analysis version of every rule set rises by one, by ADR 0032: verdicts can change at every

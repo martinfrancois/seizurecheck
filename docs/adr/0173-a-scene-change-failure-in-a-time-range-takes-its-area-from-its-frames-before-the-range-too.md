@@ -17,7 +17,7 @@ A time range reports a failure that began before it from the range's first frame
 frames of the range added to the failure. When the scene changes that break the limit lie before
 the range, the frames of the range hold none, and the report said "Largest scene change: 0% of the
 frame" against the limit of 80%
-([issue 76](https://github.com/martinfrancois/psecheck/issues/76)). The count was right and the
+([issue 76](https://github.com/martinfrancois/seizurecheck/issues/76)). The count was right and the
 verdict too; the area contradicted them. Which scene changes does a failure in a range take its
 area from?
 
@@ -75,11 +75,11 @@ failure began less than 3 s before the range, and it changes nothing for the who
 ### Confirmation
 
 `a_range_that_starts_inside_a_scene_change_failure_reports_its_scene_changes` in
-`crates/psecheck-core/tests/flash/time_range.rs` checks the area of a failure in a range against
+`crates/seizurecheck-core/tests/flash/time_range.rs` checks the area of a failure in a range against
 the whole video's, and
 `a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_scene_changes` in
-`crates/psecheck-cli/tests/time_range.rs` reads it in the summary, the JSON and the HTML report.
-The digest test `crates/psecheck-core/tests/flash/result_digest.rs` shows that the whole file's
+`crates/seizurecheck-cli/tests/time_range.rs` reads it in the summary, the JSON and the HTML report.
+The digest test `crates/seizurecheck-core/tests/flash/result_digest.rs` shows that the whole file's
 results did not move.
 
 ## Pros and Cons of the Options

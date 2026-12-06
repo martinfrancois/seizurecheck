@@ -1,0 +1,1354 @@
+//! What the HTML template shows, as ready strings and drawing coordinates. Every value that
+//! comes from the caller stays a plain string here; the template escapes it.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::num::NonZeroU64;
+
+use askama::Template;
+
+use super::Still;
+use super::format;
+use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
+use crate::model::{
+    Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
+    Failure, FailureKind, Interpretation, Limit, Measurement, Number, PatternFound,
+    PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
+    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, ViewingCondition,
+    Warning, WarningKind,
+};
+
+/// The Git reference the links into the repository point at, so the report can link each
+/// interpretation to its record and every report to the page of what a pass does not cover. `cargo xtask dist` sets `SEIZURECHECK_RECORDS_AT` to the release tag
+/// of the version it builds, so a release links the records as that version had them. Any other
+/// build has no tag of its own and links `main`. Why:
+/// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
+const RECORDS_AT: &str = match option_env!("SEIZURECHECK_RECORDS_AT") {
+    Some(reference) => reference,
+    None => "main",
+};
+
+/// The address of `file`, a path from the repository root, at [`RECORDS_AT`].
+pub(crate) fn repository_url(file: &str) -> String {
+    format!("{}/blob/{RECORDS_AT}/{file}", env!("CARGO_PKG_REPOSITORY"))
+}
+
+/// Width of the drawing area of the timeline and the chart, in SVG units.
+const DRAWING_WIDTH: f64 = 1000.0;
+
+/// Height of the chart's drawing area and its margin at the top, in SVG units.
+const CHART_HEIGHT: f64 = 200.0;
+const CHART_TOP: f64 = 10.0;
+
+/// The narrowest bar on the timeline, so that a failure of one instant stays visible.
+const MIN_BAR_WIDTH: f64 = 3.0;
+
+/// A still frame with its PNG ready to embed.
+pub(crate) struct EncodedStill<'report> {
+    pub(crate) still: &'report Still,
+    pub(crate) data_uri: String,
+    pub(crate) source: Option<&'report crate::SourceSample>,
+}
+
+#[derive(Template)]
+#[template(path = "report.html")]
+pub(crate) struct Page {
+    presentation: Option<String>,
+    title: String,
+    counts: String,
+    time_range: Option<String>,
+    empty_frame_slots: Option<String>,
+    unstated_length: Option<String>,
+    not_covered: NotCovered,
+    summary: Vec<SummaryRow>,
+    viewing: Viewing,
+    rule_sets: Vec<RuleSetView>,
+    about: Vec<Fact>,
+    light: Theme,
+    dark: Theme,
+    outline_outer: &'static str,
+    outline_inner: &'static str,
+    drawing_width: String,
+    chart_height: String,
+    start_label: String,
+}
+
+/// What a pass does not cover: what seizurecheck does not check yet, and the page that lists every
+/// known case.
+struct NotCovered {
+    /// What seizurecheck does not check yet, as one sentence, or nothing when it checks everything.
+    not_checked: Option<String>,
+    /// The address of the page.
+    url: String,
+}
+
+struct SummaryRow {
+    anchor: String,
+    name: String,
+    verdict: VerdictView,
+    notes: Vec<&'static str>,
+    reason: String,
+}
+
+struct VerdictView {
+    word: &'static str,
+    class: &'static str,
+}
+
+struct Viewing {
+    warning: bool,
+    text: String,
+}
+
+struct RuleSetView {
+    anchor: String,
+    name: String,
+    verdict: VerdictView,
+    notes: Vec<&'static str>,
+    analysis_version: u32,
+    failures: Vec<FailureView>,
+    warnings: Vec<String>,
+    interpretations: Vec<InterpretationView>,
+    evidence_notes: Vec<InterpretationView>,
+    window: Option<String>,
+    photometric_model: String,
+    timeline: Timeline,
+    chart: Chart,
+}
+
+struct FailureView {
+    heading: String,
+    clause: String,
+    recommendation: Option<&'static str>,
+    limit: Option<String>,
+    measurements: Vec<String>,
+    area: String,
+    /// What the pattern check found, for a pattern failure.
+    found: Vec<String>,
+    /// Which interpretations the failure rests on, as [`lenient_readings`] says.
+    lenient: String,
+    /// What the failure relies on besides what its rule set relies on for every failure.
+    relies_on: Option<String>,
+    stills: Vec<StillView>,
+}
+
+struct StillView {
+    data_uri: String,
+    width: u32,
+    height: u32,
+    outline: Option<Rectangle>,
+    caption: String,
+}
+
+struct Rectangle {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+struct InterpretationView {
+    url: String,
+    title: String,
+    id: String,
+}
+
+struct Timeline {
+    failures: Vec<Bar>,
+    warnings: Vec<Bar>,
+    end_label: String,
+    entries: Vec<String>,
+}
+
+struct Bar {
+    x: String,
+    width: String,
+}
+
+struct Chart {
+    title: &'static str,
+    label: String,
+    series: Vec<Series>,
+    limits: Vec<LimitLine>,
+    y_max: u32,
+    end_label: String,
+    summary: String,
+    scope_note: Option<&'static str>,
+}
+
+struct Series {
+    class: &'static str,
+    label: String,
+    points: String,
+}
+
+struct LimitLine {
+    class: &'static str,
+    y: String,
+    label: String,
+}
+
+/// One dash pattern per limit line, so a chart with several limits tells them apart. A chart
+/// has one line per value, and the NHK/JBA guideline, with the most values, has three. A fourth
+/// line would reuse the first pattern rather than go missing.
+const LIMIT_CLASSES: [&str; 3] = ["limit-first", "limit-second", "limit-third"];
+
+struct Fact {
+    label: &'static str,
+    value: String,
+}
+
+fn presentation_note(presentation: &crate::model::PresentationReport) -> String {
+    use crate::model::PresentationIntervalOrigin;
+    let origin = match presentation.interval_origin {
+        PresentationIntervalOrigin::AviStreamHeader => "AVI stream header",
+        PresentationIntervalOrigin::Mpeg2Sequence => "MPEG-2 sequence",
+        PresentationIntervalOrigin::CallerDeclared => "caller declaration",
+    };
+    format!(
+        "{} {} source pictures; {} presentation samples. Duration provenance: {}.",
+        presentation.assumption, presentation.source_pictures, presentation.samples, origin
+    )
+}
+
+impl Page {
+    pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>]) -> Self {
+        let drawn = Drawn::of(report);
+        Self {
+            title: format!("seizurecheck report: {}", report.input.name),
+            presentation: report.presentation.as_ref().map(presentation_note),
+            counts: counts(&report.rule_sets),
+            time_range: report.time_range.map(time_range_note),
+            empty_frame_slots: report
+                .video
+                .empty_frame_slots
+                .as_ref()
+                .map(empty_frame_slots_note),
+            unstated_length: report
+                .video
+                .unstated_length
+                .as_ref()
+                .map(unstated_length_note),
+            not_covered: NotCovered {
+                not_checked: not_checked(&report.not_checked),
+                url: repository_url(&report.what_a_pass_does_not_cover),
+            },
+            summary: report.rule_sets.iter().map(summary_row).collect(),
+            viewing: viewing(&report.viewing_condition),
+            rule_sets: report
+                .rule_sets
+                .iter()
+                .map(|rule_set| rule_set_view(rule_set, drawn, stills))
+                .collect(),
+            about: about(report),
+            light: LIGHT,
+            dark: DARK,
+            outline_outer: OUTLINE_OUTER,
+            outline_inner: OUTLINE_INNER,
+            drawing_width: coordinate(DRAWING_WIDTH),
+            chart_height: coordinate(CHART_HEIGHT),
+            start_label: format::time(drawn.start),
+        }
+    }
+}
+
+/// The stretch of time the timeline and the chart draw: the whole video, or the time range the
+/// verdicts cover.
+#[derive(Clone, Copy)]
+struct Drawn {
+    start: Time,
+    end: Time,
+}
+
+impl Drawn {
+    fn of(report: &Report) -> Self {
+        let zero = Time::new(0, NonZeroU64::MIN);
+        match report.time_range {
+            Some(range) => Self {
+                start: range.from,
+                end: range.to,
+            },
+            None => Self {
+                start: zero,
+                end: report.video.duration.unwrap_or(zero),
+            },
+        }
+    }
+}
+
+fn counts(rule_sets: &[RuleSetResult]) -> String {
+    let fails = rule_sets
+        .iter()
+        .filter(|rule_set| rule_set.verdict == Verdict::Fail)
+        .count();
+    let passes = rule_sets.len() - fails;
+    let checked = if rule_sets.len() == 1 {
+        "rule set checked"
+    } else {
+        "rule sets checked"
+    };
+    let fail_word = if fails == 1 { "fails" } else { "fail" };
+    let pass_word = if passes == 1 { "passes" } else { "pass" };
+    format!(
+        "{} {checked}: {fails} {fail_word}, {passes} {pass_word}.",
+        rule_sets.len()
+    )
+}
+
+/// The note on the slots of the frame rate's grid that hold no frame.
+pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
+    let rate = format::decimal(slots.frame_rate.frames_per_second(), format::NUMBER_PLACES);
+    let slots_in_words = if slots.count == 1 {
+        format!(
+            "one slot of that grid holds no frame, at {}",
+            format::time(slots.first)
+        )
+    } else {
+        format!(
+            "{} slots of that grid hold no frame, the first at {} and the last at {}",
+            format::grouped(slots.count),
+            format::time(slots.first),
+            format::time(slots.last)
+        )
+    };
+    format!(
+        "The frames sit on the grid of {rate} frames per second, and {slots_in_words}. Each such \
+         slot lost its frame, or shows the frame before it for longer. A file can lose a frame \
+         and still decode without an error, and a lost frame can be one that flashes, so a pass \
+         says nothing about these slots."
+    )
+}
+
+/// The note on a video stream with no verified total length or frame count.
+pub(crate) fn unstated_length_note(unstated: &UnstatedLength) -> String {
+    const LENGTH: &str =
+        "seizurecheck has no verified total length or frame count for the selected video stream.";
+    match unstated.missing_at_the_end {
+        None => format!(
+            "{LENGTH} A file cut at a frame boundary can look complete. A pass says nothing \
+             about frames after its end."
+        ),
+        Some(missing) => {
+            let frames = if missing == 1 {
+                "one frame".to_owned()
+            } else {
+                format!("{} frames", format::grouped(missing))
+            };
+            format!(
+                "{LENGTH} The order its frames are shown in skips {frames} near its end, so the \
+                 file was cut. A pass says nothing about the missing frames or any after them."
+            )
+        }
+    }
+}
+
+/// What seizurecheck does not check yet, as one sentence, or nothing when it checks everything.
+fn not_checked(items: &[String]) -> Option<String> {
+    let (last, rest) = items.split_last()?;
+    let named = if rest.is_empty() {
+        last.clone()
+    } else {
+        format!("{} and {last}", rest.join(", "))
+    };
+    Some(format!(
+        "seizurecheck does not check {named} yet, so a pass says nothing about them. These are not \
+         the only cases a pass does not cover."
+    ))
+}
+
+/// The photometric model as a reader needs it: which curve and how bright.
+pub(crate) fn photometric_model(model: PhotometricModel) -> String {
+    let peak = format::grouped(u64::from(model.peak_cd_m2));
+    match model.curve {
+        Curve::Srgb => format!("the sRGB curve, white at {peak} cd/m2"),
+        Curve::Bt1886 => format!("a BT.1886 display, white at {peak} cd/m2"),
+        Curve::OfcomTable => format!("Ofcom's voltage table, white at {peak} cd/m2"),
+        Curve::Pq => format!("the PQ curve at the luminance it codes, up to {peak} cd/m2"),
+        Curve::Hlg => format!("an HLG reference display with its peak at {peak} cd/m2"),
+    }
+}
+
+fn anchor(rule_set: &RuleSetResult) -> String {
+    format!("rule-set-{}", rule_set.id)
+}
+
+fn verdict(verdict: Verdict) -> VerdictView {
+    match verdict {
+        Verdict::Pass => VerdictView {
+            word: "Passes",
+            class: "pass",
+        },
+        Verdict::Fail => VerdictView {
+            word: "Fails",
+            class: "fail",
+        },
+    }
+}
+
+fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
+    let mut notes = Vec::new();
+    if rule_set.kind == RuleSetKind::Proposal {
+        notes.push("A proposal, not a standard.");
+    }
+    if rule_set.provisional {
+        notes.push(
+            "Provisional verdict: built from drafts and secondary sources, not from the \
+             published text.",
+        );
+    }
+    if !rule_set.pattern_rule {
+        notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
+    }
+    notes.extend(verdict_under_lenient_readings(rule_set));
+    notes
+}
+
+fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
+    let reason = match rule_set.failures.split_first() {
+        Some((first, rest)) => {
+            let more = match rest.len() {
+                0 => String::new(),
+                1 => " 1 more failure below.".to_owned(),
+                count => format!(" {count} more failures below."),
+            };
+            let limit = limit(first).map_or_else(String::new, |limit| format!("{limit}; "));
+            format!(
+                "{}: {limit}{}, over {}, from {} to {}.{more}",
+                kind_label(first.kind),
+                first
+                    .measurements
+                    .iter()
+                    .map(measurement)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                failure_area(first),
+                format::time(first.start),
+                format::time(first.end),
+            )
+        }
+        None => match rule_set.warnings.len() {
+            0 => "No failures.".to_owned(),
+            1 => "No failures, 1 warning.".to_owned(),
+            count => format!("No failures, {count} warnings."),
+        },
+    };
+    SummaryRow {
+        anchor: anchor(rule_set),
+        name: rule_set.name.clone(),
+        verdict: verdict(rule_set.verdict),
+        notes: notes(rule_set),
+        reason,
+    }
+}
+
+pub(crate) fn kind_label(kind: FailureKind) -> &'static str {
+    match kind {
+        FailureKind::LuminanceFlash => "Luminance flashes",
+        FailureKind::RedFlash => "Red flashes",
+        FailureKind::SceneChange => "Scene changes",
+        FailureKind::StationaryPattern => "Stationary pattern",
+        FailureKind::ChangingPattern => "Changing pattern",
+    }
+}
+
+/// What a count of this kind counts, in a sentence such as "8 transitions in one second".
+fn counted(kind: FailureKind) -> &'static str {
+    match kind {
+        FailureKind::LuminanceFlash | FailureKind::RedFlash => "transitions",
+        FailureKind::SceneChange => "scene changes",
+        // A pattern is judged by its area and time on screen, and no rule set counts patterns
+        // per second, so a count of patterns would be a mapping mistake.
+        FailureKind::StationaryPattern | FailureKind::ChangingPattern => "patterns",
+    }
+}
+
+/// What a failure's area is the area of, which its limit decides.
+fn area_label(limit: &Limit) -> &'static str {
+    match limit {
+        Limit::FlashLimit | Limit::RelaxedFlashes | Limit::RelaxedDuration { .. } => "Flash area",
+        Limit::RelaxedStrength { .. } => "Area with a stronger run",
+        Limit::SceneChanges => "Largest scene change",
+        Limit::PatternArea => "Pattern area",
+    }
+}
+
+/// The limit a failure broke, in a sentence such as "Limit: the flashes of the relaxed tier", or
+/// nothing for the flash limit, the limit on scene changes and the area of a pattern, which the
+/// measurements name already.
+pub(crate) fn limit(failure: &Failure) -> Option<String> {
+    match &failure.limit {
+        Limit::FlashLimit | Limit::SceneChanges | Limit::PatternArea => None,
+        Limit::RelaxedFlashes => Some("Limit: the flashes of the relaxed tier".to_owned()),
+        Limit::RelaxedStrength {
+            change_cd_m2,
+            comparison,
+            darker_state_share,
+        } => {
+            let change = format!("{change_cd_m2} cd/m2");
+            let mut text = format!(
+                "Limit: the strength of the relaxed tier, a run of {}",
+                format::failing(*comparison, &change)
+            );
+            if let Some(share) = darker_state_share {
+                let _ = write!(
+                    text,
+                    ", or from a darker state of {} cd/m2 on, a run of {}",
+                    share.from_cd_m2,
+                    format::failing(
+                        *comparison,
+                        &format!(
+                            "{}/{} of the darker state",
+                            share.numerator, share.denominator
+                        )
+                    )
+                );
+            }
+            Some(text)
+        }
+        Limit::RelaxedDuration { since, until } => Some(format!(
+            "Limit: the duration of the relaxed tier, flashing from {} to {}",
+            format::time(*since),
+            format::time(*until)
+        )),
+    }
+}
+
+/// What the HTML report says of a clause that is a recommendation.
+pub(crate) const RECOMMENDATION: &str =
+    "The clause is a recommendation; seizurecheck reports a pattern over its limits as a failure.";
+
+pub(crate) fn measurement(measurement: &Measurement) -> String {
+    let (measured, limit) = format::against(
+        measurement.measured.value(),
+        measurement.limit.value(),
+        format::NUMBER_PLACES,
+    );
+    let measured = if measurement.lower_bound {
+        format!("at least {measured}")
+    } else {
+        measured
+    };
+    match measurement.quantity {
+        Quantity::TransitionsInOneSecond => format!(
+            "{measured} transitions in one second ({})",
+            format::limit(measurement.comparison, &limit)
+        ),
+        Quantity::SceneChangesInOneSecond => format!(
+            "{measured} scene changes in one second ({})",
+            format::limit(measurement.comparison, &limit)
+        ),
+        Quantity::DurationSeconds => format!(
+            "lasted {measured} s ({})",
+            format::limit(measurement.comparison, &format!("{limit} s"))
+        ),
+        Quantity::StripePairs => format!(
+            "{measured} light-dark pairs of stripes ({})",
+            format::limit(measurement.comparison, &limit)
+        ),
+    }
+}
+
+pub(crate) fn area(area: &Area) -> String {
+    area_against(area, |limit| {
+        if area.limit == crate::model::Number::from(0) {
+            "fails when any pixel exceeds the count".to_owned()
+        } else {
+            format::limit(area.comparison, limit)
+        }
+    })
+}
+
+/// The area of a failure. The area of a scene change is the share of the frame that made a frame
+/// one, and the count of scene changes is what fails, so its words say what the share does.
+fn failure_area(failure: &Failure) -> String {
+    match failure.limit {
+        Limit::SceneChanges => area_against(&failure.area, |limit| {
+            format!("{limit} or more makes a frame a scene change")
+        }),
+        Limit::FlashLimit
+        | Limit::RelaxedFlashes
+        | Limit::RelaxedStrength { .. }
+        | Limit::RelaxedDuration { .. }
+        | Limit::PatternArea => area(&failure.area),
+    }
+}
+
+/// The area of a warning and the limit it is over. A warning changes no verdict, so the words
+/// leave out which values fail, which next to a pass would read as a failure.
+fn warning_area(area: &Area) -> String {
+    area_against(area, |limit| format!("the area limit is {limit}"))
+}
+
+/// The area's share and region, with `limit_words` given the limit in percent in parentheses.
+fn area_against(area: &Area, limit_words: impl Fn(&str) -> String) -> String {
+    let (share, limit_digits) = format::against(
+        area.share.value() * 100.0,
+        area.limit.value() * 100.0,
+        format::PERCENT_PLACES,
+    );
+    let limit = limit_words(&format!("{limit_digits}%"));
+    match area.region {
+        Region::WholeFrame => format!("{share}% of the frame ({limit})"),
+        Region::Window(window) => format!(
+            "{share}% of {} {} x {} pixel window at column {}, row {} ({limit})",
+            format::indefinite_article(window.width.get()),
+            window.width,
+            window.height,
+            window.x,
+            window.y
+        ),
+    }
+}
+
+fn viewing(condition: &ViewingCondition) -> Viewing {
+    let description = viewing_description(condition);
+    match condition {
+        ViewingCondition::Default { .. } => Viewing {
+            warning: true,
+            text: format!(
+                "These verdicts assume {description}. WCAG, the Trace proposal and pattern \
+                 checks depend on this. Give your screen's size and viewing distance to get \
+                 verdicts for the way you watch."
+            ),
+        },
+        ViewingCondition::Stated { .. } => Viewing {
+            warning: false,
+            text: format!("Viewing condition: {description}, as you stated."),
+        },
+    }
+}
+
+/// The note that the verdicts cover a time range only, which the report and the summary print
+/// first. The analysis read the range as a video that begins where the margin before it begins.
+/// A flash failure in the range is the whole file's, but a warning or a pattern result at an edge
+/// of the range can differ, see
+/// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
+pub(crate) fn time_range_note(range: TimeRange) -> String {
+    format!(
+        "Only part of the file was checked: from {} to {}, as if the file began at {}. Each \
+         verdict covers this time range only. It says nothing about the rest of the file, and a \
+         check of the whole file can give another result in this time range.",
+        format::time(range.from),
+        format::time(range.to),
+        format::time(range.from.saturating_sub(range.margin_before))
+    )
+}
+
+/// The viewing condition in words, for the first screen and for the facts at the end.
+pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
+    match condition {
+        ViewingCondition::Default {
+            display_width_css_px,
+            display_height_css_px,
+            pattern_viewing_distance_picture_heights,
+        } => format!(
+            "a {display_width_css_px} x {display_height_css_px} CSS-pixel display that the video \
+             fills, with patterns seen from {} picture heights",
+            format::number(*pattern_viewing_distance_picture_heights)
+        ),
+        ViewingCondition::Stated {
+            screen_width_mm,
+            screen_height_mm,
+            viewing_distance_mm,
+        } => format!(
+            "a {} x {} mm screen seen from {} mm",
+            format::grouped(u64::from(*screen_width_mm)),
+            format::grouped(u64::from(*screen_height_mm)),
+            format::grouped(u64::from(*viewing_distance_mm))
+        ),
+    }
+}
+
+fn rule_set_view(
+    rule_set: &RuleSetResult,
+    drawn: Drawn,
+    stills: &[EncodedStill<'_>],
+) -> RuleSetView {
+    RuleSetView {
+        anchor: anchor(rule_set),
+        name: rule_set.name.clone(),
+        verdict: verdict(rule_set.verdict),
+        notes: notes(rule_set),
+        analysis_version: rule_set.analysis_version,
+        failures: rule_set
+            .failures
+            .iter()
+            .enumerate()
+            .map(|(index, failure)| failure_view(rule_set, index, failure, stills))
+            .collect(),
+        warnings: rule_set.warnings.iter().map(warning_text).collect(),
+        interpretations: rule_set
+            .interpretations
+            .iter()
+            .map(|interpretation| InterpretationView {
+                url: repository_url(&interpretation.record),
+                title: in_this_report(&interpretation.title),
+                id: interpretation.id.clone(),
+            })
+            .collect(),
+        evidence_notes: rule_set
+            .evidence_notes
+            .iter()
+            .map(|note| InterpretationView {
+                url: repository_url(&note.record),
+                title: note.summary.clone(),
+                id: note.id.clone(),
+            })
+            .collect(),
+        window: rule_set.window.map(|window| {
+            format!(
+                "Window of the area limit: {} x {} pixels of the frame.",
+                window.width, window.height
+            )
+        }),
+        photometric_model: format!(
+            "Light measured with {}.",
+            photometric_model(rule_set.photometric_model)
+        ),
+        timeline: timeline(rule_set, drawn),
+        chart: chart(rule_set, drawn),
+    }
+}
+
+/// The shares of the frame an uncounted pattern was dropped for, each reason on its own.
+fn uncounted_shares(uncounted: UncountedPixels, warning_area: &Area) -> String {
+    format!(
+        " Of the frame, {}% had stripes that don't continue from one line to the next, and {}% \
+         stripes that cross like a checkerboard.",
+        percent_of_region(uncounted.incoherent_pixels, warning_area),
+        percent_of_region(uncounted.checkerboard_pixels, warning_area)
+    )
+}
+
+/// `pixels` as a percentage of the area's region, in the places of the report's percentages.
+fn percent_of_region(pixels: u32, area: &Area) -> String {
+    let share = Number::ratio(u64::from(pixels) * 100, area.region_pixels.max(1));
+    format::against(share.value(), 0.0, format::PERCENT_PLACES).0
+}
+
+pub(crate) fn warning_text(warning: &Warning) -> String {
+    let start = format::time(warning.start);
+    let end = format::time(warning.end);
+    let clause = &warning.clause;
+    let label = match warning.kind {
+        WarningKind::ExtendedFlashing => "Area near the limit",
+        WarningKind::RelaxedTier
+        | WarningKind::PatternsAddUp
+        | WarningKind::UncountedPattern
+        | WarningKind::FlowingPattern
+        | WarningKind::ShortPattern => "Area",
+    };
+    let over = format!("{label}: {}.", warning_area(&warning.area));
+    let text = match warning.kind {
+        WarningKind::ExtendedFlashing => format!(
+            "Extended flashing, {start} to {end}: flashing near the limits over a long stretch. \
+             The text names it without a limit, so it doesn't change the verdict. Clause: \
+             {clause}."
+        ),
+        WarningKind::RelaxedTier => format!(
+            "Relaxed tier, {start} to {end}: the flashing in this time span stays within the \
+             limits only under the tier of this rule set that allows more flashes for a short \
+             time. Clause: {clause}."
+        ),
+        WarningKind::PatternsAddUp => format!(
+            "Patterns that add up, {start} to {end}: no pattern is over the area limit, but \
+             together they are. seizurecheck measures each pattern on its own, so it doesn't change \
+             the verdict. Clause: {clause}."
+        ),
+        WarningKind::UncountedPattern => format!(
+            "Uncounted pattern, {start} to {end}: stripes over 25% of the frame were not counted, \
+             because they don't continue from one line to the next or cross like a \
+             checkerboard.{} Clause: {clause}.",
+            warning
+                .uncounted
+                .map(|uncounted| uncounted_shares(uncounted, &warning.area))
+                .unwrap_or_default()
+        ),
+        WarningKind::FlowingPattern => format!(
+            "Flowing pattern, {start} to {end}: a pattern over 25% of the frame flows smoothly \
+             in one direction, which the text exempts. Clause: {clause}."
+        ),
+        WarningKind::ShortPattern => format!(
+            "Short pattern, {start} to {end}: a pattern over 25% of the frame left before it had \
+             been on screen for 0.5 s. The text gives no time, and seizurecheck counts a pattern \
+             from 0.5 s on. Clause: {clause}."
+        ),
+    };
+    format!("{text} {over}")
+}
+
+fn failure_view(
+    rule_set: &RuleSetResult,
+    index: usize,
+    failure: &Failure,
+    stills: &[EncodedStill<'_>],
+) -> FailureView {
+    let titles: Vec<String> = failure
+        .interpretations
+        .iter()
+        .filter_map(|id| {
+            rule_set
+                .interpretations
+                .iter()
+                .find(|interpretation| &interpretation.id == id)
+                .map(|interpretation| in_this_report(&interpretation.title))
+        })
+        .collect();
+    FailureView {
+        heading: format!(
+            "{}, {} to {}",
+            kind_label(failure.kind),
+            format::time(failure.start),
+            format::time(failure.end)
+        ),
+        clause: format!("Clause: {}", failure.clause),
+        recommendation: failure.recommendation_in_words(),
+        limit: limit(failure),
+        measurements: failure.measurements.iter().map(measurement).collect(),
+        area: labelled_area(failure),
+        found: failure.pattern_found_in_words(),
+        lenient: lenient_readings(failure, &rule_set.interpretations),
+        relies_on: relies_on(failure, &titles),
+        stills: stills
+            .iter()
+            .filter(|encoded| {
+                encoded.still.rule_set == rule_set.id && encoded.still.failure == index
+            })
+            .map(|encoded| still_view(encoded, failure))
+            .collect(),
+    }
+}
+
+/// What the report says of the lenient readings of a failure: which interpretations it rests on
+/// alone, or whether the lenient readings seizurecheck evaluates remove it only together, or that it
+/// remains under all of them. A failure that remains names the interpretations whose lenient
+/// reading seizurecheck does not evaluate, so that nobody reads it as a failure that rests on no
+/// interpretation. Each sentence ends with the interpretations it is about, each by its applied
+/// reading and then its identifier, which `interpretations`, the rule set's list, gives. Why:
+/// `docs/adr/0166-report-sentences-name-an-interpretation-by-its-reading.md`.
+pub(crate) fn lenient_readings(failure: &Failure, interpretations: &[Interpretation]) -> String {
+    let in_words = |ids: &[String]| named(ids, interpretations);
+    let evaluated = in_words(&failure.lenient_readings_evaluated);
+    let found = match failure.rests_on.as_slice() {
+        [] if failure.removed_under_lenient_readings => format!(
+            "No interpretation alone removes this failure, but seizurecheck would not report it \
+             under the lenient readings it evaluates for it read together: {evaluated}."
+        ),
+        [] if failure.lenient_readings_evaluated.is_empty() => {
+            "seizurecheck evaluates no lenient reading for this kind of failure.".to_owned()
+        }
+        [] => format!(
+            "This failure remains under every lenient reading seizurecheck evaluates for it: \
+             {evaluated}."
+        ),
+        [_] => format!(
+            "This failure rests on one interpretation alone, and under its lenient reading \
+             seizurecheck would not report it: {}.",
+            in_words(&failure.rests_on)
+        ),
+        _ => format!(
+            "This failure rests on each of these interpretations alone, and under the lenient \
+             reading of any one of them seizurecheck would not report it: {}.",
+            in_words(&failure.rests_on)
+        ),
+    };
+    if failure.removed_under_lenient_readings || failure.lenient_readings_not_evaluated.is_empty() {
+        return found;
+    }
+    format!(
+        "{found} seizurecheck does not evaluate the lenient readings of these interpretations, so the \
+         failure can still rest on one of them: {}.",
+        in_words(&failure.lenient_readings_not_evaluated)
+    )
+}
+
+/// What the report says of the verdict under the lenient readings, for a rule set the video
+/// fails.
+pub(crate) fn verdict_under_lenient_readings(rule_set: &RuleSetResult) -> Option<&'static str> {
+    (rule_set.verdict == Verdict::Fail).then_some(match rule_set.verdict_under_lenient_readings {
+        Verdict::Pass => {
+            "The video would pass under the lenient readings seizurecheck evaluates for this rule \
+             set. The verdict is the one of the readings seizurecheck applies."
+        }
+        Verdict::Fail => {
+            "The video would still fail under the lenient readings seizurecheck evaluates for this \
+             rule set."
+        }
+    })
+}
+
+/// The interpretations `ids`, each by its applied reading and then its identifier, joined by
+/// semicolons because a reading can hold a comma. An identifier the list lacks stays bare; a
+/// report refuses a failure that names one its rule set does not list.
+fn named(ids: &[String], interpretations: &[Interpretation]) -> String {
+    ids.iter()
+        .map(|id| {
+            interpretations
+                .iter()
+                .find(|interpretation| &interpretation.id == id)
+                .map_or_else(
+                    || id.clone(),
+                    |interpretation| format!("{} ({id})", interpretation.applied_reading),
+                )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// What the report says under a failure that names interpretations of its own: how many of its
+/// transitions are balanced, where it has the numbers, and then what each interpretation says,
+/// by its title.
+fn relies_on(failure: &Failure, titles: &[String]) -> Option<String> {
+    if titles.is_empty() {
+        return None;
+    }
+    let balanced = balanced_transitions(failure).map(|words| format!("{words}."));
+    let sentences: Vec<&str> = balanced
+        .as_deref()
+        .into_iter()
+        .chain(titles.iter().map(String::as_str))
+        .collect();
+    Some(sentences.join(" "))
+}
+
+/// The words of an interpretation as the HTML report prints them. The words are written for
+/// every report, and a sentence that sends the reader to "the HTML report", where the still frames
+/// are, points inside the HTML report at the report itself.
+fn in_this_report(title: &str) -> String {
+    title.replace("the HTML report", "this report")
+}
+
+/// The share of a failure's transitions that are balanced, for a failure that names an
+/// interpretation. The analysis decides from which share a failure names one. Below it the
+/// share explains nothing to a reader, and the JSON report still holds the numbers.
+pub(crate) fn balanced_transitions(failure: &Failure) -> Option<String> {
+    if failure.interpretations.is_empty() {
+        return None;
+    }
+    let balanced = failure.balanced_transitions?;
+    Some(format!(
+        "{}% of the transitions of this failure are balanced",
+        format::percent_rounded_down(balanced.balanced, balanced.transitions)
+    ))
+}
+
+/// Decimals of a stripe period in pixels, which comes in steps of 1/16 pixel.
+const PERIOD_PLACES: usize = 4;
+
+/// The area of a failure with the label that says what it counts.
+pub(crate) fn labelled_area(failure: &Failure) -> String {
+    format!("{}: {}", area_label(&failure.limit), failure_area(failure))
+}
+
+/// The period, the even stripes and the onset of a failing pattern.
+pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<String> {
+    let period = |period: StripePeriod| {
+        (
+            format::decimal(period.pixels.value(), PERIOD_PLACES),
+            format::number(period.cycles_per_degree),
+        )
+    };
+    let (shortest, longest) = (period(found.shortest_period), period(found.longest_period));
+    let periods = if shortest == longest {
+        format!(
+            "Stripe period: {} pixels, {} cycles per degree",
+            shortest.0, shortest.1
+        )
+    } else {
+        format!(
+            "Stripe period: {} to {} pixels, {} to {} cycles per degree",
+            shortest.0, longest.0, longest.1, shortest.1
+        )
+    };
+    let even = Number::ratio(
+        u64::from(found.even_pixels) * 100,
+        u64::from(pattern_area.pixels.max(1)),
+    );
+    vec![
+        periods,
+        format!(
+            "Even stripes: {}% of the pattern area",
+            format::against(even.value(), 0.0, format::PERCENT_PLACES).0
+        ),
+        format!(
+            "On screen from {}; a pattern counts once it has been on screen for 0.5 s",
+            format::time(found.onset)
+        ),
+    ]
+}
+
+fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
+    let still = encoded.still;
+    let outline = still.outline.map(|window| Rectangle {
+        x: window.x,
+        y: window.y,
+        width: window.width.get(),
+        height: window.height.get(),
+    });
+    let outlined = if failure.focus.is_some() {
+        "display focus"
+    } else {
+        match failure.kind {
+            FailureKind::LuminanceFlash | FailureKind::RedFlash => "flash area",
+            FailureKind::SceneChange => "scene change",
+            FailureKind::StationaryPattern | FailureKind::ChangingPattern => "pattern",
+        }
+    };
+    let mut caption = if outline.is_some() {
+        format!("Frame at {}, {outlined} outlined", format::time(still.time))
+    } else {
+        format!("Frame at {}", format::time(still.time))
+    };
+    if let Some(source) = encoded.source {
+        use std::fmt::Write as _;
+        write!(
+            &mut caption,
+            "; source picture {}, {} field, presentation sample {}; indices start at 0",
+            source.picture, source.field, source.sample
+        )
+        .expect("writing into a string succeeds");
+    }
+    StillView {
+        data_uri: encoded.data_uri.clone(),
+        width: still.image.width.get(),
+        height: still.image.height.get(),
+        outline,
+        caption,
+    }
+}
+
+/// The horizontal position of `time` on a drawing of the whole video or the time range.
+fn x_of(time: Time, drawn: Drawn) -> f64 {
+    let total = drawn.end.seconds() - drawn.start.seconds();
+    if total > 0.0 {
+        ((time.seconds() - drawn.start.seconds()) / total).clamp(0.0, 1.0) * DRAWING_WIDTH
+    } else {
+        0.0
+    }
+}
+
+fn coordinate(value: f64) -> String {
+    format!("{value:.1}")
+}
+
+fn bar(start: Time, end: Time, drawn: Drawn) -> Bar {
+    let x = x_of(start, drawn);
+    let width = (x_of(end, drawn) - x).max(MIN_BAR_WIDTH);
+    Bar {
+        x: coordinate(x.min(DRAWING_WIDTH - MIN_BAR_WIDTH)),
+        width: coordinate(width),
+    }
+}
+
+fn timeline(rule_set: &RuleSetResult, drawn: Drawn) -> Timeline {
+    let mut entries: Vec<String> = rule_set
+        .failures
+        .iter()
+        .map(|failure| {
+            format!(
+                "{} to {}: {} fail",
+                format::time(failure.start),
+                format::time(failure.end),
+                kind_label(failure.kind).to_lowercase()
+            )
+        })
+        .collect();
+    entries.extend(rule_set.warnings.iter().map(|warning| {
+        let kind = match warning.kind {
+            WarningKind::ExtendedFlashing => "extended flashing warning",
+            WarningKind::RelaxedTier => "relaxed tier warning",
+            WarningKind::PatternsAddUp => "patterns that add up warning",
+            WarningKind::UncountedPattern => "uncounted pattern warning",
+            WarningKind::FlowingPattern => "flowing pattern warning",
+            WarningKind::ShortPattern => "short pattern warning",
+        };
+        format!(
+            "{} to {}: {kind}",
+            format::time(warning.start),
+            format::time(warning.end)
+        )
+    }));
+    Timeline {
+        failures: rule_set
+            .failures
+            .iter()
+            .map(|failure| bar(failure.start, failure.end, drawn))
+            .collect(),
+        warnings: rule_set
+            .warnings
+            .iter()
+            .map(|warning| bar(warning.start, warning.end, drawn))
+            .collect(),
+        end_label: format::time(drawn.end),
+        entries,
+    }
+}
+
+fn series_class(kind: FailureKind) -> &'static str {
+    match kind {
+        // No rule set counts patterns, see `counted`, so a pattern has no series of its own.
+        FailureKind::LuminanceFlash
+        | FailureKind::StationaryPattern
+        | FailureKind::ChangingPattern => "series-luminance",
+        FailureKind::RedFlash => "series-red",
+        FailureKind::SceneChange => "series-scene",
+    }
+}
+
+fn chart(rule_set: &RuleSetResult, drawn: Drawn) -> Chart {
+    let highest_count = rule_set
+        .transition_counts
+        .iter()
+        .map(|stretch| stretch.count)
+        .chain(rule_set.count_limits.iter().map(|limit| limit.limit))
+        .max()
+        .unwrap_or(0);
+    let y_max = highest_count.saturating_add(1);
+    let y_of = |count: u32| {
+        CHART_HEIGHT - f64::from(count) / f64::from(y_max) * (CHART_HEIGHT - CHART_TOP)
+    };
+
+    let mut kinds: Vec<FailureKind> = rule_set
+        .count_limits
+        .iter()
+        .map(|limit| limit.kind)
+        .chain(
+            rule_set
+                .transition_counts
+                .iter()
+                .map(|stretch| stretch.kind),
+        )
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+
+    let series: Vec<Series> = kinds
+        .iter()
+        .map(|&kind| Series {
+            class: series_class(kind),
+            label: kind_label(kind).to_owned(),
+            points: step_points(&rule_set.transition_counts, kind, drawn, &y_of),
+        })
+        .collect();
+    let counts_scene_changes = kinds.contains(&FailureKind::SceneChange);
+    let counts_flashes = kinds.iter().any(|&kind| kind != FailureKind::SceneChange);
+    let (title, counted) = match (counts_flashes, counts_scene_changes) {
+        (true, true) => (
+            "Transition and scene change counts over time",
+            "Transitions and scene changes",
+        ),
+        (false, true) => ("Scene change count over time", "Scene changes"),
+        _ => ("Transition count over time", "Transitions"),
+    };
+
+    Chart {
+        title,
+        label: format!("{counted} in the last second over the video, from 0 to {y_max}"),
+        series,
+        limits: limit_lines(&rule_set.count_limits)
+            .into_iter()
+            .zip(LIMIT_CLASSES.into_iter().cycle())
+            .map(|((limit, label), class)| LimitLine {
+                class,
+                y: coordinate(y_of(limit)),
+                label,
+            })
+            .collect(),
+        y_max,
+        end_label: format::time(drawn.end),
+        summary: highest(&rule_set.transition_counts),
+        scope_note: match rule_set.transition_counts_scope {
+            CountScope::WholeVideo => Some(
+                "Counts cover the reported frames and require the rule set's area. \
+                 Counts at the retained-history limit are lower bounds. Tier and pacing rules \
+                 also affect the verdict.",
+            ),
+            CountScope::FailuresOnly => Some(
+                "The chart shows the count during the failures only. Counts at or below the \
+                 limit are not recorded, so the line stays at zero there.",
+            ),
+        },
+    }
+}
+
+/// A step line of one kind's count over the video, at zero outside its stretches. Stretches
+/// that touch step straight from one count to the next, without dropping to zero between them.
+fn step_points(
+    stretches: &[CountStretch],
+    kind: FailureKind,
+    drawn: Drawn,
+    y_of: &impl Fn(u32) -> f64,
+) -> String {
+    let mut own: Vec<&CountStretch> = stretches
+        .iter()
+        .filter(|stretch| stretch.kind == kind)
+        .collect();
+    own.sort_by(|first, second| first.start.cmp_exact(second.start));
+    let base = coordinate(y_of(0));
+    let mut points = vec![format!("0.0,{base}")];
+    let mut previous_end: Option<Time> = None;
+    for stretch in own {
+        let start = coordinate(x_of(stretch.start, drawn));
+        let height = coordinate(y_of(stretch.count));
+        match previous_end {
+            Some(end) if end.cmp_exact(stretch.start) == Ordering::Equal => {}
+            Some(end) => {
+                let end = coordinate(x_of(end, drawn));
+                points.extend([format!("{end},{base}"), format!("{start},{base}")]);
+            }
+            None => points.push(format!("{start},{base}")),
+        }
+        let end = coordinate(x_of(stretch.end, drawn));
+        points.extend([format!("{start},{height}"), format!("{end},{height}")]);
+        previous_end = Some(stretch.end);
+    }
+    if let Some(end) = previous_end {
+        points.push(format!("{},{base}", coordinate(x_of(end, drawn))));
+    }
+    points.push(format!("{},{base}", coordinate(DRAWING_WIDTH)));
+    points.join(" ")
+}
+
+/// One line per value, labelled with every limit at that value. Two limits at one value share a
+/// line, so neither hides the other.
+fn limit_lines(limits: &[CountLimit]) -> Vec<(u32, String)> {
+    let mut by_value: BTreeMap<u32, [Vec<String>; 2]> = BTreeMap::new();
+    for limit in limits {
+        let effect = match limit.effect {
+            CountEffect::RelaxedTier => 0,
+            CountEffect::Fails => 1,
+        };
+        by_value.entry(limit.limit).or_default()[effect]
+            .push(kind_label(limit.kind).to_lowercase());
+    }
+    by_value
+        .into_iter()
+        .map(|(value, [tier, fails])| (value, limit_label(value, &tier, &fails)))
+        .collect()
+}
+
+/// The label of a limit line. Where a count that fails and the start of a relaxed tier share a
+/// value, the count that fails comes first, so that its "more than ... fails" is not read as said
+/// of the tier, which allows more.
+fn limit_label(value: u32, tier: &[String], fails: &[String]) -> String {
+    let fails_words = |separator: &str| {
+        format!(
+            "Limit for {}: {value}{separator} {} fails",
+            fails.join(" and "),
+            format::failing(Comparison::MoreThan, &value.to_string())
+        )
+    };
+    let tier_words = |start: &str| format!("{start} tier for {} above {value}", tier.join(" and "));
+    match (tier.is_empty(), fails.is_empty()) {
+        (false, false) => format!("{}; {}", fails_words(","), tier_words("relaxed")),
+        (false, true) => tier_words("Relaxed"),
+        (true, false) => fails_words(";"),
+        (true, true) => String::new(),
+    }
+}
+
+fn highest(stretches: &[CountStretch]) -> String {
+    let highest = stretches
+        .iter()
+        .fold(None, |best: Option<&CountStretch>, stretch| match best {
+            Some(best)
+                if (best.count, best.lower_bound) >= (stretch.count, stretch.lower_bound) =>
+            {
+                Some(best)
+            }
+            _ => Some(stretch),
+        });
+    match highest {
+        Some(stretch) => format!(
+            "Highest count: {}{} {} in one second, from {} to {}.",
+            if stretches.iter().any(|stretch| stretch.lower_bound) {
+                "at least "
+            } else {
+                ""
+            },
+            stretch.count,
+            counted(stretch.kind),
+            format::time(stretch.start),
+            format::time(stretch.end)
+        ),
+        None => "Nothing was counted.".to_owned(),
+    }
+}
+
+fn about(report: &Report) -> Vec<Fact> {
+    let colour = &report.video.colour;
+    let source = match report.viewing_condition {
+        ViewingCondition::Default { .. } => "default",
+        ViewingCondition::Stated { .. } => "stated",
+    };
+    let viewing = format!(
+        "{source}: {}",
+        viewing_description(&report.viewing_condition)
+    );
+    let mut facts = vec![
+        Fact {
+            label: "File",
+            value: report.input.name.clone(),
+        },
+        Fact {
+            label: "Size",
+            value: format!("{} bytes", format::grouped(report.input.size_bytes)),
+        },
+        Fact {
+            label: "SHA3-256 fingerprint",
+            value: report.input.sha3_256.to_string(),
+        },
+        Fact {
+            label: "Video",
+            value: match report.video.duration {
+                Some(duration) => format!(
+                    "{} x {} pixels, {} long",
+                    report.video.width,
+                    report.video.height,
+                    format::time(duration)
+                ),
+                None => format!(
+                    "{} x {} pixels; its length was not measured, because decoding stopped after \
+                     the time range",
+                    report.video.width, report.video.height
+                ),
+            },
+        },
+        Fact {
+            label: "Colour",
+            value: format!(
+                "primaries {}, transfer {}, matrix {}, {} range",
+                colour.primaries, colour.transfer, colour.matrix, colour.range
+            ),
+        },
+        Fact {
+            label: "Viewing condition",
+            value: viewing,
+        },
+        Fact {
+            label: "Written by",
+            value: format!("seizurecheck {}", report.tool_version),
+        },
+        Fact {
+            label: "Report format",
+            value: format!("JSON schema version {SCHEMA_VERSION}"),
+        },
+    ];
+    if let Some(range) = report.time_range {
+        facts.insert(
+            4,
+            Fact {
+                label: "Time range checked",
+                value: format!(
+                    "{} to {}, read from {} before it to {} after it",
+                    format::time(range.from),
+                    format::time(range.to),
+                    format::duration(range.margin_before),
+                    format::duration(range.margin_after)
+                ),
+            },
+        );
+    }
+    facts
+}

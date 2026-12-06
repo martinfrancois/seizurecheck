@@ -2,7 +2,7 @@
 
 ## Context
 
-`psecheck-core` has no analysis types yet. `docs/architecture/analysis-model.md`, section "Shape
+`seizurecheck-core` has no analysis types yet. `docs/architecture/analysis-model.md`, section "Shape
 of the core", says what its `Analysis` result will hold per rule set. The HTML report comes in a
 later change and must show the same facts as the JSON.
 
@@ -22,12 +22,12 @@ later change and must show the same facts as the JSON.
 ## Decisions
 
 - **The crate has its own input model** with public fields, built by `Report::new`, which checks
-  the rules the spec lists. Considered: depending on `psecheck-core` (blocks on the core and ties
+  the rules the spec lists. Considered: depending on `seizurecheck-core` (blocks on the core and ties
   the JSON to its internals) and an unchecked model (a mapping mistake writes a misleading
   report). Recorded in `docs/adr/0061-report-crate-has-its-own-input-model.md`.
 - **The schema is generated from the types with `schemars`** and checked in at
-  `crates/psecheck-report/schema/report.schema.json`. A test compares the file with a fresh
-  generation; setting `PSECHECK_WRITE_SCHEMA=1` while running it rewrites the file. Considered:
+  `crates/seizurecheck-report/schema/report.schema.json`. A test compares the file with a fresh
+  generation; setting `SEIZURECHECK_WRITE_SCHEMA=1` while running it rewrites the file. Considered:
   a hand-written schema with a validator crate (two places to change, and `jsonschema` 0.60.2
   fails the dependency rules) and prose only (nothing checks it). Recorded with the versioning
   rule in `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.

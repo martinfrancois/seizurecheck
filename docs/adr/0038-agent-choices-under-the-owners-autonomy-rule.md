@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-After the interview, coding agents build psecheck while the owner is away. Many choices come up that
+After the interview, coding agents build seizurecheck while the owner is away. Many choices come up that
 the interview did not settle: crate layout, boundaries at exact values, report styling and more.
 Waiting for the owner on each would stop the work; deciding silently would hide choices he may want
 to reverse. How do agents handle a choice the owner has not made?

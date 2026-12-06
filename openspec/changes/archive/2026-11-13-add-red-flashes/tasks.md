@@ -9,7 +9,7 @@
 
 ## 2. Rule sets
 
-- [x] 2.1 Extend `crates/psecheck-core/tests/rule_set.rs`: the red clauses, the distance at its
+- [x] 2.1 Extend `crates/seizurecheck-core/tests/rule_set.rs`: the red clauses, the distance at its
       boundary under both comparisons, black, the evidence note and analysis version 2
 - [x] 2.2 Add `RedFlashRule`, `ChromaticityDistance`, `EvidenceNote`, `Comparison::OrMore` and
       `FlashKind::Red`, and give each rule set its red rule and its interpretations
@@ -29,7 +29,7 @@
 
 - [x] 4.1 Wire the red stages into the `Analyzer` with a detection that finds nothing, and see
       the tests of group 3 fail on every video that expects a red failure
-- [x] 4.2 Implement red detection until `cargo test -p psecheck-core` passes
+- [x] 4.2 Implement red detection until `cargo test -p seizurecheck-core` passes
 - [x] 4.3 Check that the luminance results on the 90 earlier Trace videos did not change: the
       digests pinned at version 1 still match when red failures and red interpretations are
       left out

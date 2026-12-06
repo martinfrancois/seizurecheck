@@ -10,7 +10,7 @@ informed: [Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 264](https://github.com/martinfrancois/psecheck/issues/264) records a field-rate
+[Issue 264](https://github.com/martinfrancois/seizurecheck/issues/264) records a field-rate
 discriminator: 25 identical interlaced pictures at 25 pictures per second hold opposite fields
 over 40% of the image. Stored-picture luminance analysis passes. Separating the fields gives
 50 alternating full-height samples at 50 samples per second and a luminance failure. The file

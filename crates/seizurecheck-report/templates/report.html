@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }}</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --background: {{ light.background }};
+  --surface: {{ light.surface }};
+  --text: {{ light.text }};
+  --muted: {{ light.muted }};
+  --link: {{ light.link }};
+  --fail: {{ light.fail }};
+  --pass: {{ light.pass }};
+  --warning: {{ light.warning }};
+  --scene: {{ light.scene }};
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: {{ dark.background }};
+    --surface: {{ dark.surface }};
+    --text: {{ dark.text }};
+    --muted: {{ dark.muted }};
+    --link: {{ dark.link }};
+    --fail: {{ dark.fail }};
+    --pass: {{ dark.pass }};
+    --warning: {{ dark.warning }};
+    --scene: {{ dark.scene }};
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--background); color: var(--text); }
+body {
+  margin: 0 auto;
+  max-width: 56rem;
+  padding: 1rem;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0.5rem 0 0.25rem; }
+h2 { font-size: 1.3rem; line-height: 1.3; margin: 0; }
+h3 { font-size: 1.05rem; margin: 0 0 0.25rem; }
+p { margin: 0.25rem 0; }
+a { color: var(--link); text-decoration: underline; text-decoration-thickness: 0.1em; text-underline-offset: 0.15em; }
+.counts { font-size: 1.15rem; font-weight: 600; margin-bottom: 0.75rem; }
+.summary { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.5rem; }
+.summary li, .card { background: var(--surface); border: 1px solid var(--muted); border-radius: 0.4rem; padding: 0.75rem; }
+.verdict { display: inline-block; font-weight: 700; border: 2px solid currentColor; border-radius: 0.3rem; padding: 0 0.4rem; margin-right: 0.4rem; }
+.verdict.fail { color: var(--fail); }
+.verdict.pass { color: var(--pass); }
+.name { font-weight: 600; }
+.note { color: var(--muted); }
+.viewing-warning { border: 2px solid var(--warning); border-radius: 0.4rem; padding: 0.75rem; margin: 0 0 1rem; }
+.viewing-warning strong { color: var(--warning); }
+.warning-text { color: var(--warning); font-weight: 600; }
+.rule-set { border-top: 2px solid var(--muted); margin-top: 1.5rem; padding-top: 1rem; }
+.rule-set > header { margin-bottom: 0.75rem; }
+.failures { display: grid; gap: 0.75rem; margin: 0.5rem 0; }
+.failure h3 { color: var(--fail); }
+.measurements { margin: 0.25rem 0; padding-left: 1.25rem; }
+.rests-on { border-left: 4px solid var(--warning); padding-left: 0.5rem; }
+.relies-on { border-left: 4px solid var(--muted); padding-left: 0.5rem; }
+.stills { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.5rem; }
+figure { margin: 0; max-width: 100%; }
+figure svg { display: block; width: 20rem; max-width: 100%; height: auto; border: 1px solid var(--muted); }
+figcaption { color: var(--muted); font-size: 0.9rem; }
+.outline-outer { fill: none; stroke: {{ outline_outer }}; stroke-width: 4; vector-effect: non-scaling-stroke; }
+.outline-inner { fill: none; stroke: {{ outline_inner }}; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.drawing { margin: 0.75rem 0; }
+.drawing svg { display: block; width: 100%; }
+svg.timeline { height: 2.5rem; }
+svg.count-chart { height: 10rem; border-left: 1px solid var(--text); border-bottom: 1px solid var(--text); }
+.axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.9rem; }
+.track { fill: var(--muted); }
+.bar-fail { fill: var(--fail); }
+.bar-warning { fill: var(--warning); }
+.series-luminance, .series-red, .series-scene, .limit { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.series-luminance { stroke: var(--link); }
+.series-red { stroke: var(--fail); stroke-dasharray: 8 4; }
+.series-scene { stroke: var(--scene); stroke-dasharray: 2 3; }
+.limit { stroke: var(--text); }
+.limit-first { stroke-dasharray: 3 6; }
+.limit-second { stroke-dasharray: 14 4 3 4; }
+.limit-third { stroke-dasharray: 14 8; }
+.legend { list-style: none; padding: 0; margin: 0.25rem 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.legend svg { width: 2rem; height: 0.8rem; vertical-align: middle; margin-right: 0.3rem; }
+.swatch-fail, .swatch-warning { display: inline-block; width: 1rem; height: 0.8rem; vertical-align: middle; margin-right: 0.3rem; }
+.swatch-fail { background: var(--fail); }
+.swatch-warning { background: var(--warning); }
+.entries { margin: 0.25rem 0; padding-left: 1.25rem; }
+dl.about { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+dl.about dt { font-weight: 600; }
+dl.about dd { margin: 0; }
+@media (max-width: 36rem) {
+  dl.about { grid-template-columns: 1fr; }
+  dl.about dd { margin-bottom: 0.5rem; }
+}
+</style>
+</head>
+<body>
+<header>
+<h1>{{ title }}</h1>
+<p class="counts">{{ counts }}</p>
+{% if let Some(presentation) = presentation %}<p class="presentation">{{ presentation }}</p>{% endif %}
+{% if let Some(time_range) = time_range %}<p class="time-range"><strong>{{ time_range }}</strong></p>{% endif %}
+{% if let Some(empty_frame_slots) = empty_frame_slots %}<p class="empty-frame-slots">{{ empty_frame_slots }}</p>{% endif %}
+{% if let Some(unstated_length) = unstated_length %}<p class="unstated-length">{{ unstated_length }}</p>{% endif %}
+<p class="not-covered">{% if let Some(not_checked) = not_covered.not_checked %}{{ not_checked }} The page <a href="{{ not_covered.url }}">what a pass does not cover</a> lists every known one.{% else %}The page <a href="{{ not_covered.url }}">what a pass does not cover</a> lists every known case a pass does not cover.{% endif %}</p>
+</header>
+<main>
+{% if viewing.warning %}
+<section class="viewing-warning" aria-label="Viewing condition">
+<p><strong>Viewing condition not given.</strong> {{ viewing.text }}</p>
+</section>
+{% endif %}
+<section aria-labelledby="summary-heading">
+<h2 id="summary-heading" class="note">Verdicts</h2>
+<ul class="summary">
+{% for row in summary %}
+<li>
+<p><span class="verdict {{ row.verdict.class }}">{{ row.verdict.word }}</span> <a class="name" href="#{{ row.anchor }}">{{ row.name }}</a></p>
+<p>{{ row.reason }}</p>
+{% for note in row.notes %}<p class="note">{{ note }}</p>{% endfor %}
+</li>
+{% endfor %}
+</ul>
+</section>
+{% if !viewing.warning %}<p>{{ viewing.text }}</p>{% endif %}
+<section aria-labelledby="disagree-heading">
+<h2 id="disagree-heading">Why rule sets can disagree</h2>
+<p>Each rule set has its own limits and measures flash area its own way. WCAG and the Trace proposal measure it within a small part of the viewer's vision, so a small flash area can fail them. Broadcast standards measure it against the whole frame. A video can pass one rule set and fail another, and seizurecheck gives no verdict across rule sets. A pass means the video meets that rule set's limits as seizurecheck measures them, nothing more.</p>
+<p>Two transitions, one up and one down in luminance or into and out of saturated red, make one flash. This report never plays the video and nothing in it moves; it shows still frames only.</p>
+</section>
+{% for rule_set in rule_sets %}
+<section class="rule-set" id="{{ rule_set.anchor }}" aria-labelledby="{{ rule_set.anchor }}-heading">
+<header>
+<h2 id="{{ rule_set.anchor }}-heading">{{ rule_set.name }}</h2>
+<p><span class="verdict {{ rule_set.verdict.class }}">{{ rule_set.verdict.word }}</span> <span class="note">analysis version {{ rule_set.analysis_version }}</span></p>
+{% for note in rule_set.notes %}<p class="note">{{ note }}</p>{% endfor %}
+{% if let Some(window) = rule_set.window %}<p>{{ window }}</p>{% endif %}
+<p>{{ rule_set.photometric_model }}</p>
+</header>
+{% if !rule_set.failures.is_empty() %}
+<h3>Failures</h3>
+<div class="failures">
+{% for failure in rule_set.failures %}
+<article class="card failure">
+<h3>{{ failure.heading }}</h3>
+<p>{{ failure.clause }}</p>
+{%- if let Some(recommendation) = failure.recommendation %}
+<p>{{ recommendation }}</p>
+{%- endif %}
+{%- if let Some(limit) = failure.limit %}
+<p>{{ limit }}</p>
+{%- endif %}
+<ul class="measurements">
+{% for measurement in failure.measurements %}<li>{{ measurement }}</li>{% endfor %}
+<li>{{ failure.area }}</li>
+{% for found in failure.found %}<li>{{ found }}</li>{% endfor %}
+</ul>
+<p class="rests-on">{{ failure.lenient }}</p>
+{% if let Some(relies_on) = failure.relies_on %}<p class="relies-on">{{ relies_on }}</p>{% endif %}
+{% if !failure.stills.is_empty() %}
+<div class="stills">
+{% for still in failure.stills %}
+<figure>
+<svg viewBox="0 0 {{ still.width }} {{ still.height }}" role="img" aria-label="{{ still.caption }}">
+<image href="{{ still.data_uri }}" x="0" y="0" width="{{ still.width }}" height="{{ still.height }}"/>
+{% if let Some(outline) = still.outline %}<rect class="outline-outer" x="{{ outline.x }}" y="{{ outline.y }}" width="{{ outline.width }}" height="{{ outline.height }}"/>
+<rect class="outline-inner" x="{{ outline.x }}" y="{{ outline.y }}" width="{{ outline.width }}" height="{{ outline.height }}"/>{% endif %}
+</svg>
+<figcaption>{{ still.caption }}</figcaption>
+</figure>
+{% endfor %}
+</div>
+{% endif %}
+</article>
+{% endfor %}
+</div>
+{% endif %}
+{% if !rule_set.warnings.is_empty() %}
+<h3>Warnings</h3>
+<ul class="entries">
+{% for warning in rule_set.warnings %}<li><span class="warning-text">Warning.</span> {{ warning }}</li>{% endfor %}
+</ul>
+{% endif %}
+<div class="drawing">
+<h3>Timeline</h3>
+<svg class="timeline" viewBox="0 0 {{ drawing_width }} 40" preserveAspectRatio="none" role="img" aria-label="Failures and warnings over the video">
+<rect class="track" x="0" y="19" width="{{ drawing_width }}" height="2"/>
+{% for bar in rule_set.timeline.failures %}<rect class="bar-fail" x="{{ bar.x }}" y="2" width="{{ bar.width }}" height="16"/>{% endfor %}
+{% for bar in rule_set.timeline.warnings %}<rect class="bar-warning" x="{{ bar.x }}" y="22" width="{{ bar.width }}" height="16"/>{% endfor %}
+</svg>
+<div class="axis"><span>{{ start_label }}</span><span>{{ rule_set.timeline.end_label }}</span></div>
+<ul class="legend"><li><span class="swatch-fail"></span>Failures, top row</li><li><span class="swatch-warning"></span>Warnings, bottom row</li></ul>
+{% if rule_set.timeline.entries.is_empty() %}<p>No failures or warnings.</p>{% else %}
+<ul class="entries">{% for entry in rule_set.timeline.entries %}<li>{{ entry }}</li>{% endfor %}</ul>
+{% endif %}
+</div>
+<div class="drawing">
+<h3>{{ rule_set.chart.title }}</h3>
+<p>{{ rule_set.chart.summary }}</p>
+<svg class="count-chart" viewBox="0 0 {{ drawing_width }} {{ chart_height }}" preserveAspectRatio="none" role="img" aria-label="{{ rule_set.chart.label }}">
+{% for limit in rule_set.chart.limits %}<line class="limit {{ limit.class }}" x1="0" y1="{{ limit.y }}" x2="{{ drawing_width }}" y2="{{ limit.y }}"/>{% endfor %}
+{% for series in rule_set.chart.series %}<polyline class="{{ series.class }}" points="{{ series.points }}"/>{% endfor %}
+</svg>
+<div class="axis"><span>{{ start_label }}</span><span>{{ rule_set.chart.end_label }}</span></div>
+{% if let Some(scope_note) = rule_set.chart.scope_note %}<p>{{ scope_note }}</p>{% endif %}
+<p class="note">Vertical scale: 0 to {{ rule_set.chart.y_max }} in one second.{% if !rule_set.chart.limits.is_empty() %} The rule set fails above its limit line when the flash area is large enough.{% endif %}</p>
+<ul class="legend">
+{% for series in rule_set.chart.series %}<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="{{ series.class }}" x1="0" y1="6" x2="32" y2="6"/></svg>{{ series.label }}</li>{% endfor %}
+{% for limit in rule_set.chart.limits %}<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit {{ limit.class }}" x1="0" y1="6" x2="32" y2="6"/></svg>{{ limit.label }}</li>{% endfor %}
+</ul>
+</div>
+<h3>Interpretations this verdict relies on</h3>
+{% if rule_set.interpretations.is_empty() %}<p>None.</p>{% else %}
+<ul class="entries">
+{% for interpretation in rule_set.interpretations %}<li><a href="{{ interpretation.url }}">{{ interpretation.title }}</a> <span class="note">({{ interpretation.id }})</span></li>{% endfor %}
+</ul>
+{% endif %}
+{% if !rule_set.evidence_notes.is_empty() %}
+<h3>Evidence behind the limits</h3>
+<ul class="entries">
+{% for note in rule_set.evidence_notes %}<li>{{ note.title }} <a href="{{ note.url }}">Sources</a> <span class="note">({{ note.id }})</span></li>{% endfor %}
+</ul>
+{% endif %}
+</section>
+{% endfor %}
+<section class="rule-set" aria-labelledby="about-heading">
+<h2 id="about-heading">About this report</h2>
+<dl class="about">
+{% for fact in about %}<dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>
+{% endfor %}
+</dl>
+</section>
+</main>
+</body>
+</html>

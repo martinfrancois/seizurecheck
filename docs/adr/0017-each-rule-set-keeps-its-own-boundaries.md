@@ -24,7 +24,7 @@ The boundaries differ only at exact values, but a test video built just at a thr
 them. During the interview the agent showed the 416 x 416 rectangle only as a comparison (18:44:37
 UTC) and reported the "more than" and "0.2 or greater" wordings without a decision on them.
 
-Should psecheck harmonise these boundaries, or keep each text's own?
+Should seizurecheck harmonise these boundaries, or keep each text's own?
 
 ## Decision Drivers
 

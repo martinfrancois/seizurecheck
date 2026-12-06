@@ -14,7 +14,7 @@ informed: [martinfrancois]
 allows GStreamer's long metadata string when its AMF0 object reads whole and its file
 size matches. [ADR 0222](0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md)
 checks that size for other FLV files.
-[Issue 250](https://github.com/martinfrancois/psecheck/issues/250) replaces 236 bytes
+[Issue 250](https://github.com/martinfrancois/seizurecheck/issues/250) replaces 236 bytes
 starting at byte 3225 of the 3461-byte GStreamer fixture. Its stated size still matches.
 FFmpeg 9.0.2 yields two of its three frames without an error; the CLI exits 0.
 The same overwrite at byte 1341 of the 1623-byte FFmpeg fixture also decodes without
@@ -61,7 +61,7 @@ exact structural error for both writers. `same_length_flv_damage_leaves_no_json_
 asserts CLI exit 2, empty verdict output and no report at a fresh JSON path.
 `both_flv_writers_keep_their_three_intact_frames` holds the controls. Existing shortened
 FLV and unindexed NUT tests retain their refusals. Regenerate with
-`crates/psecheck-decode/tests/fixtures/generate.sh` and run the decoder digest test.
+`crates/seizurecheck-decode/tests/fixtures/generate.sh` and run the decoder digest test.
 
 ## Pros and Cons of the Options
 

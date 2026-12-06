@@ -1,0 +1,628 @@
+//! What an analysis says: the verdict, the failures, the warnings and the counts of each rule
+//! set, and the errors that stop an analysis.
+
+use crate::flash::balance::BalancedTransitions;
+use crate::flash::counting::Bounds;
+use crate::frame::{FrameError, FrameFormat, Timestamp};
+use crate::pattern::PatternResult;
+use crate::photometry::PhotometricModel;
+use crate::rule_set::{
+    Findings, FlashKind, Interpretation, Lenient, LenientReading, MOTION_COUNTS_AS_FLASHING,
+    Numbers, Readings, RuleSet, RuleSetId,
+};
+use crate::viewing_condition::{ViewingCondition, Window};
+use core::fmt;
+
+use super::spans::OverTheLimit;
+
+/// A flash on an object that moves: the analysis compares each pixel with
+/// itself and follows no object, so a patch that flashes while it crosses
+/// the frame fast enough gives no pixel more transitions than the limit.
+/// Why the report names it:
+/// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`.
+const MOVING_FLASHES: &str = "flashes on a moving object";
+
+/// A flash between the two fields of an interlaced frame: the analysis
+/// measures the frame as decoded, both fields woven into one picture at the
+/// frame's time, so a change from one field to the other is never a
+/// transition. Why the report names it: the record of [`MOVING_FLASHES`].
+const FLASHES_BETWEEN_FIELDS: &str = "flashes between the two fields of an interlaced frame";
+
+/// What seizurecheck does not check yet in a video, in words a report prints next
+/// to the verdicts. A pass means the video stays within the limits the rule
+/// set checks today, and these are not among them. `interlaced` says whether
+/// any frame of the video holds two fields. Remove an entry in the change
+/// that starts checking it.
+#[must_use]
+pub fn not_checked(interlaced: bool) -> Vec<&'static str> {
+    let mut items = vec![MOVING_FLASHES];
+    if interlaced {
+        items.push(FLASHES_BETWEEN_FIELDS);
+    }
+    items
+}
+
+/// A pass or a fail of one video against one rule set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The video stays within every limit the rule set checks.
+    Pass,
+    /// The video breaks a limit of the rule set.
+    Fail,
+}
+
+/// A frame of the analysed video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameTime {
+    /// The frame's position in the video, from 0.
+    pub frame: u64,
+    /// When the frame is shown.
+    pub timestamp: Timestamp,
+}
+
+/// Which limit of a rule set a failure breaks.
+///
+/// The limits of a relaxed tier and of scene changes are decided in
+/// `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// More flashes within one second than the flash limit, on more than the
+    /// area limit.
+    Flashes,
+    /// Under a relaxed tier: more flashes within one second than the tier
+    /// allows, on more than the area limit.
+    RelaxedFlashes,
+    /// Under a relaxed tier: flashes with a stronger luminance change than
+    /// the tier allows, on more than the area limit.
+    RelaxedStrength,
+    /// Under a relaxed tier: flashing above the flash limit that went on for
+    /// longer than the tier allows.
+    RelaxedDuration {
+        /// The first transition of the flashing: the oldest within one
+        /// second of the frame at which the flashing first needed the tier.
+        since: FrameTime,
+        /// The latest transition of the flashing up to the end of the
+        /// failure.
+        until: FrameTime,
+    },
+    /// More scene changes within one second than the rule allows.
+    SceneChanges,
+}
+
+/// One unbroken span of frames in which a limit of a rule set is broken.
+///
+/// What a failure reports is decided in
+/// `docs/adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Failure {
+    /// The kind of flash. A failure for scene changes is a luminance flash.
+    pub kind: FlashKind,
+    /// The clause of the standard that the video breaks.
+    pub clause: &'static str,
+    /// The limit of that clause that the video breaks.
+    pub limit: Limit,
+    /// The first frame at which the limit is broken.
+    pub start: FrameTime,
+    /// The last frame of the span.
+    pub end: FrameTime,
+    /// The transitions within one second that every pixel of the flash area
+    /// saw: one more than the limit allows. This failure measurement is a
+    /// lower bound; the count timeline also records below-limit counts.
+    /// For scene changes, the runs of scene changes
+    /// within one second, counted the same way.
+    pub transitions: u32,
+    /// The largest flash area of the span, in pixels. Where the area limit
+    /// is measured in a window, these are the pixels of the flash area
+    /// inside the one window that holds the most of them. For scene changes,
+    /// the most pixels that took part in one scene change of the span.
+    pub area_pixels: u64,
+    /// The pixels of the region the area limit is a share of: the whole
+    /// frame, or one window. A window can be larger than the frame, see
+    /// [`RuleSetResult::window`]. Where the area limit applies to each
+    /// transition, as under the Trace Center 2024 proposal, the flash area
+    /// was not compared with it, and `area_pixels` can be any share of this
+    /// number.
+    pub region_pixels: u64,
+    /// The smallest rectangle around the flash area of every frame of the
+    /// span. For scene changes, the whole frame.
+    pub bounds: Bounds,
+    /// The window that held the most pixels of the flash area, at the frame
+    /// with the largest `area_pixels`: the first such window in row order,
+    /// clipped to the frame. `None` where the flash area is measured on the
+    /// whole frame, and where the area limit applies to each transition.
+    pub window: Option<Bounds>,
+    /// A display focus for a Trace failure at its first reported frame: the
+    /// window containing the most pixels over the transition-count limit,
+    /// with ties resolved in row order and its size clipped to the frame.
+    /// It changes no measured area or verdict. `None` for other rule sets.
+    pub focus: Option<Bounds>,
+    /// How many of the transitions of the flash area are balanced, added up
+    /// over the frames of the span. Under a relaxed tier the flash area is
+    /// the pixels over the flash limit, for each limit of the tier. `None`
+    /// for a red flash, for scene changes, and where the flash area has fewer
+    /// transitions over the span than one box has pixels. It changes nothing else
+    /// of the failure, see
+    /// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`.
+    pub balanced_transitions: Option<BalancedTransitions>,
+    /// What the lenient readings the rule set evaluates do to the failure.
+    pub lenient: LenientOutcome,
+    /// At least one reported frame has a synchronized red-flash witness.
+    pub synchronized_red: bool,
+}
+
+/// What the lenient readings a rule set evaluates do to one failure. A
+/// reading removes a failure when no frame of the failure breaks its limit
+/// under that reading. Decided in
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LenientOutcome {
+    /// The readings that each remove the failure when read leniently alone.
+    /// [`RuleSetResult::rests_on`] names their interpretations.
+    pub rests_on: Readings,
+    /// Whether the failure is removed when the readings the rule set
+    /// evaluates, of the interpretations the verdict relied on, are read
+    /// leniently together.
+    pub removed_together: bool,
+}
+
+impl LenientOutcome {
+    /// The outcome of a frame that breaks its limit under every reading.
+    pub(crate) const REMAINS: Self = Self {
+        rests_on: Readings::NONE,
+        removed_together: false,
+    };
+
+    /// The outcome of a span that holds the frames of both: a reading
+    /// removes it only when it removes every frame.
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self {
+            rests_on: self.rests_on.intersection(other.rests_on),
+            removed_together: self.removed_together && other.removed_together,
+        }
+    }
+
+    /// The outcome of one frame of a failure: under each reading of
+    /// `evaluated` alone and under all of them together, whether the frame
+    /// still breaks its limit, as `breaks` says for a set of readings.
+    pub(crate) fn of_frame(
+        evaluated: &[LenientReading],
+        mut breaks: impl FnMut(Readings) -> bool,
+    ) -> Self {
+        let all = evaluated
+            .iter()
+            .fold(Readings::NONE, |all, &reading| all.with(reading));
+        let rests_on = evaluated.iter().fold(Readings::NONE, |rests_on, &reading| {
+            if breaks(Readings::NONE.with(reading)) {
+                rests_on
+            } else {
+                rests_on.with(reading)
+            }
+        });
+        Self {
+            rests_on,
+            removed_together: !breaks(all),
+        }
+    }
+}
+
+impl Failure {
+    pub(super) fn with_synchronized_area(mut self, sampled: Option<Self>) -> Self {
+        self.synchronized_red = true;
+        if let Some(other) = sampled {
+            let measure = |failure: Self| OverTheLimit {
+                area_pixels: failure.area_pixels,
+                bounds: failure.bounds,
+                window: failure.window,
+            };
+            let both = measure(self).combine(measure(other));
+            self.area_pixels = both.area_pixels;
+            self.bounds = both.bounds;
+            self.window = both.window;
+            self.lenient = self.lenient.and(other.lenient);
+        }
+        self
+    }
+
+    /// The kind of finding the failure is.
+    #[must_use]
+    pub fn findings(&self) -> Findings {
+        match (self.limit, self.kind) {
+            (Limit::SceneChanges, _) => Findings::SCENE_CHANGES,
+            (_, FlashKind::Luminance) => Findings::LUMINANCE_FLASHES,
+            (_, FlashKind::Red) => Findings::RED_FLASHES,
+        }
+    }
+
+    /// The interpretations the failure names besides those its rule set
+    /// relies on for every failure: that motion counts as flashing, when
+    /// enough of its transitions are balanced, as
+    /// [`BalancedTransitions::name_the_interpretation`] decides. The failure
+    /// does not rest on it. Whether the video would pass under a reading
+    /// without motion is not known.
+    pub fn interpretations(&self) -> impl Iterator<Item = Interpretation> + use<> {
+        self.balanced_transitions
+            .filter(|balanced| balanced.name_the_interpretation())
+            .map(|_| MOTION_COUNTS_AS_FLASHING)
+            .into_iter()
+    }
+
+    /// Takes in `other`, a failure of the same limit under another reading
+    /// of the same flashes, whose frames begin no earlier and overlap or
+    /// follow the span's: the span then holds the frames of both. Its
+    /// balanced transitions are left to the caller, which knows the failures
+    /// joined before.
+    pub(super) fn join(&mut self, other: Self) {
+        let later =
+            |one: FrameTime, other: FrameTime| if other.frame > one.frame { other } else { one };
+        let earlier =
+            |one: FrameTime, other: FrameTime| if other.frame < one.frame { other } else { one };
+        let limit = match (self.limit, other.limit) {
+            (
+                Limit::RelaxedDuration { since, until },
+                Limit::RelaxedDuration {
+                    since: other_since,
+                    until: other_until,
+                },
+            ) => Limit::RelaxedDuration {
+                since: earlier(since, other_since),
+                until: later(until, other_until),
+            },
+            (limit, _) => limit,
+        };
+        let end = later(self.end, other.end);
+        self.extend_by(other);
+        self.end = end;
+        self.limit = limit;
+    }
+
+    /// Makes the span one frame longer, by what `newest` holds for that
+    /// frame.
+    pub(super) fn extend_by(&mut self, newest: Self) {
+        self.synchronized_red |= newest.synchronized_red;
+        self.lenient = self.lenient.and(newest.lenient);
+        self.end = newest.end;
+        self.limit = newest.limit;
+        self.bounds = self.bounds.union(newest.bounds);
+        self.balanced_transitions =
+            BalancedTransitions::sum(self.balanced_transitions, newest.balanced_transitions);
+        if newest.area_pixels > self.area_pixels {
+            self.area_pixels = newest.area_pixels;
+            self.window = newest.window;
+        }
+    }
+}
+
+/// What a warning is about.
+///
+/// Not `#[non_exhaustive]`: the command's report names every variant, so a new one must stop
+/// its build, see `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WarningKind {
+    /// Flashing above the flash limit that the rule set does not fail,
+    /// because it stayed within every limit of the relaxed tier.
+    RelaxedTier,
+    /// Frames near the limit that fill at least 80% of a five-second span.
+    /// The text names flashing for more than five seconds as a possible risk
+    /// without a limit.
+    ExtendedFlashing,
+}
+
+/// One unbroken span of frames with a finding that does not change the
+/// verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Warning {
+    /// What the warning is about.
+    pub kind: WarningKind,
+    /// The clause of the standard the warning rests on.
+    pub clause: &'static str,
+    /// The first frame of the span.
+    pub start: FrameTime,
+    /// The last frame of the span.
+    pub end: FrameTime,
+    /// The largest flash area of the span, in pixels.
+    pub area_pixels: u64,
+    /// The pixels of the region the area limit is a share of: the whole
+    /// frame.
+    pub region_pixels: u64,
+    /// The smallest rectangle around the flash area of every frame of the
+    /// span.
+    pub bounds: Bounds,
+}
+
+/// What a whole-video count measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CountKind {
+    /// Area-qualified luminance transitions.
+    Luminance,
+    /// Area-qualified red transitions.
+    Red,
+    /// Admitted scene changes.
+    SceneChange,
+}
+
+/// A nonzero count over consecutive analysed frames. The end is exclusive
+/// when later than the start. Equal endpoints record a sample without a
+/// known display duration, including a frame at a requested range's end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CountStretch {
+    /// What was counted.
+    pub kind: CountKind,
+    /// The first frame with this count.
+    pub start: Timestamp,
+    /// The next frame's start, or the stated video end. Without a stated
+    /// end, the final stretch ends at the last frame's start. A time range
+    /// clips it to its end, rounded up to a frame-time-base tick.
+    pub end: Timestamp,
+    /// Runs in the trailing second supported by the required area.
+    pub count: u32,
+    /// The retained history is full, so the actual count is at least this value.
+    pub lower_bound: bool,
+}
+
+/// The result of one rule set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RuleSetResult {
+    /// The rule set, with its limits, its analysis version and whether its
+    /// verdicts are provisional.
+    pub rule_set: RuleSet,
+    /// Fail when the result holds any failure or pattern failure, else pass.
+    pub verdict: Verdict,
+    /// The verdict with the lenient readings seizurecheck evaluates for the rule
+    /// set, of the interpretations the verdict relied on, read together: Pass
+    /// when each failure and pattern failure is gone then. Readings seizurecheck
+    /// does not evaluate stay as applied, so a pass here is a pass under the
+    /// evaluated readings only,
+    /// see `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+    pub verdict_under_lenient_readings: Verdict,
+    /// The flash and scene change failures in the order they began. Where
+    /// several begin at the same frame, the flash limit of luminance flashes
+    /// comes first, then the limits of a relaxed tier in the order flashes,
+    /// strength, duration, then red flashes, then scene changes.
+    pub failures: Vec<Failure>,
+    /// Nonzero, area-qualified transition and scene-change counts throughout
+    /// the reported frames, including passing frames.
+    pub transition_counts: Vec<CountStretch>,
+    /// The warnings of the flash check in the order they began. A warning
+    /// never changes the verdict.
+    pub warnings: Vec<Warning>,
+    /// The failures and warnings of the pattern check, or `None` when the
+    /// rule set's text has no pattern rule.
+    pub pattern: Option<PatternResult>,
+    /// The photometric model the verdict measured the video with. The
+    /// content's transfer function and the rule set's display for SDR video
+    /// decide it.
+    pub photometric_model: PhotometricModel,
+    /// The rule set's numbers the verdict measured the video with: those
+    /// for HDR content on PQ and HLG content, unless the rule set holds
+    /// content that stays at or below a level of light to those for SDR
+    /// content, see [`RuleSet::hdr_numbers_above_cd_m2`].
+    pub numbers: Numbers,
+    /// The interpretations this verdict relied on.
+    pub interpretations: Vec<Interpretation>,
+    /// The window the area limit was measured in, in pixels of the frame,
+    /// under the viewing condition of the analysis. `None` for a rule set
+    /// that measures the whole frame.
+    pub window: Option<Window>,
+}
+
+/// What the analysis found, per rule set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Analysis {
+    /// The size, bit depth and colour description the video was measured
+    /// with.
+    pub format: FrameFormat,
+    /// The number of frames analysed.
+    pub frames: u64,
+    /// The viewing condition the windows of the area limits were sized for.
+    pub viewing_condition: ViewingCondition,
+    /// One result per selected rule set, in the order they were selected.
+    pub results: Vec<RuleSetResult>,
+}
+
+impl RuleSetResult {
+    /// The interpretations of the rule set whose lenient reading alone
+    /// removes the finding with the outcome `lenient`.
+    pub fn rests_on(
+        &self,
+        lenient: LenientOutcome,
+    ) -> impl Iterator<Item = &'static Interpretation> + use<> {
+        self.rule_set
+            .evaluated()
+            .filter(move |&(_, reading)| lenient.rests_on.contains(reading))
+            .map(|(interpretation, _)| interpretation)
+    }
+
+    /// The interpretations the verdict relied on that can decide a finding
+    /// of `kind` and whose lenient reading seizurecheck evaluates.
+    pub fn evaluated_for(&self, kind: Findings) -> impl Iterator<Item = &Interpretation> {
+        self.relied_on_for(kind).filter(|interpretation| {
+            matches!(
+                self.rule_set.lenient_of(interpretation),
+                Lenient::Evaluated(_)
+            )
+        })
+    }
+
+    /// The interpretations the verdict relied on that can decide a finding
+    /// of `kind` and have a lenient reading that seizurecheck does not evaluate,
+    /// because it needs a second stage.
+    pub fn not_evaluated_for(&self, kind: Findings) -> impl Iterator<Item = &Interpretation> {
+        self.relied_on_for(kind).filter(|interpretation| {
+            matches!(
+                self.rule_set.lenient_of(interpretation),
+                Lenient::NeedsASecondStage(_)
+            )
+        })
+    }
+
+    /// The readings evaluated on the evidence for this failure. Synchronized
+    /// red has its own entry for the unevaluated leading-edge allowance.
+    pub fn evaluated_for_flash(&self, failure: &Failure) -> impl Iterator<Item = &Interpretation> {
+        let synchronized = failure.synchronized_red;
+        self.evaluated_for(failure.findings())
+            .filter(move |reading| {
+                !synchronized
+                    || !matches!(
+                        self.rule_set.lenient_of(reading),
+                        Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart { .. })
+                    )
+            })
+    }
+
+    /// The readings requiring an additional analysis for this failure.
+    pub fn not_evaluated_for_flash(
+        &self,
+        failure: &Failure,
+    ) -> impl Iterator<Item = &Interpretation> {
+        let synchronized = failure.synchronized_red;
+        self.not_evaluated_for(failure.findings())
+            .filter(move |reading| {
+                if synchronized {
+                    !reading.is_sampled_flash_area()
+                } else {
+                    reading.id != crate::rule_set::SYNCHRONIZED_RED_PACING.id
+                }
+            })
+    }
+
+    /// The interpretations the verdict relied on that can decide a finding
+    /// of `kind`.
+    fn relied_on_for(&self, kind: Findings) -> impl Iterator<Item = &Interpretation> {
+        self.interpretations
+            .iter()
+            .filter(move |interpretation| interpretation.applies_to.contains(kind))
+    }
+}
+
+impl Analysis {
+    /// The result of the rule set `id`, when it was selected.
+    #[must_use]
+    pub fn result(&self, id: RuleSetId) -> Option<&RuleSetResult> {
+        self.results.iter().find(|result| result.rule_set.id == id)
+    }
+}
+
+/// How many stages an analysis runs per frame. Rule sets with equal limits
+/// share a stage, so the numbers say how much work the selection costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stages {
+    /// Photometry runs once per photometric model.
+    pub luminance: usize,
+    /// Detection of luminance transitions runs once per photometric model,
+    /// critical difference and lookback.
+    pub detection: usize,
+    /// Counting of luminance transitions runs once per detection stage,
+    /// transition limit, ring size, merge interval and admission rule.
+    pub counting: usize,
+    /// Detection of red transitions runs once per photometric model,
+    /// chromaticity distance and lookback.
+    pub red_detection: usize,
+    /// Counting of red transitions runs once per red detection stage,
+    /// transition limit, ring size, merge interval and admission rule.
+    pub red_counting: usize,
+}
+
+/// Why a video can't be analysed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AnalysisError {
+    /// The format has no pixels, or more than this platform can address.
+    Format(FrameError),
+    /// Cinema-white P3 with HLG has no adopted display rendering model.
+    HlgWithCinemaWhite,
+    /// The format has 2^32 pixels or more, and a selected rule set measures
+    /// windows, whose pixels are counted in 32 bits.
+    TooManyPixels,
+    /// A selected rule set has a relaxed tier or a rule for scene changes
+    /// together with an area limit in a window or an admission rule. The
+    /// analysis measures a tier and scene changes on the whole frame, from
+    /// every transition.
+    TierOrSceneChangesNotOnTheWholeFrame(RuleSetId),
+    /// A frame's size, bit depth, colour description or field order differs
+    /// from the format the analysis was started with.
+    FormatChanged {
+        /// The position of the refused frame, from 0.
+        frame: u64,
+    },
+    /// A frame's time base differs from the first frame's.
+    TimeBaseChanged {
+        /// The position of the refused frame, from 0.
+        frame: u64,
+    },
+    /// A frame's timestamp is not after the timestamp of the frame before.
+    TimestampNotIncreasing {
+        /// The position of the refused frame, from 0.
+        frame: u64,
+    },
+    /// The video has more frames than the analysis can number.
+    TooManyFrames,
+    /// No frame was given. A video without frames gets no verdict.
+    NoFrames,
+    /// The analysis was limited to a time range after a frame was given.
+    TimeRangeAfterTheFirstFrame,
+    /// No frame of the video starts inside the time range the analysis was
+    /// limited to.
+    NoFrameInTheTimeRange,
+    /// The system did not start the threads the analysis was asked to use.
+    ThreadsNotStarted,
+}
+
+impl fmt::Display for AnalysisError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Format(error) => write!(formatter, "the format can't be analysed: {error}"),
+            Self::HlgWithCinemaWhite => formatter.write_str(
+                "cannot analyse colour combination \"smpte431/arib-std-b67\": a supported display model is required",
+            ),
+            Self::TooManyPixels => write!(
+                formatter,
+                "the frame has more than {} pixels, the most a rule set that measures windows can count",
+                u32::MAX
+            ),
+            Self::TierOrSceneChangesNotOnTheWholeFrame(rule_set) => write!(
+                formatter,
+                "the rule set {} has a relaxed tier or a rule for scene changes together with an area limit in a window or an admission rule, which the analysis can't combine",
+                rule_set.as_str()
+            ),
+            Self::FormatChanged { frame } => write!(
+                formatter,
+                "frame {frame} has another size, bit depth, colour description or field order than the video started with"
+            ),
+            Self::TimeBaseChanged { frame } => write!(
+                formatter,
+                "frame {frame} has another time base than the first frame"
+            ),
+            Self::TimestampNotIncreasing { frame } => write!(
+                formatter,
+                "the timestamp of frame {frame} is not after the timestamp of the frame before it"
+            ),
+            Self::TooManyFrames => write!(
+                formatter,
+                "the video has more than {} frames",
+                crate::flash::clock::LAST_FRAME_NUMBER
+            ),
+            Self::NoFrames => formatter
+                .write_str("the video has no frames, so there is nothing to give a verdict on"),
+            Self::TimeRangeAfterTheFirstFrame => formatter.write_str(
+                "a time range must be set before the first frame of the video is given",
+            ),
+            Self::NoFrameInTheTimeRange => formatter.write_str(
+                "no frame of the video starts inside the time range, so there is nothing to give a verdict on",
+            ),
+            Self::ThreadsNotStarted => {
+                formatter.write_str("the system did not start the threads for the analysis")
+            }
+        }
+    }
+}
+
+impl core::error::Error for AnalysisError {}

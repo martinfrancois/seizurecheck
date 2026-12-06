@@ -1,0 +1,396 @@
+//! Runs the built `seizurecheck` binary with `--from` and `--to` and checks that a time range
+//! reports the failures in it, says in every output that it covers the range only, and gives no
+//! verdict for a range the file does not have.
+//!
+//! The core's own tests show at several frame rates that a range gets exactly what the frames it
+//! read get as a video of their own. These show that the options reach the core and the reports.
+
+#[path = "../../seizurecheck-report/tests/schema_check/mod.rs"]
+mod schema_check;
+mod support;
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use support::{
+    BLACK, GREY, Picture, WHITE, alternating, fixture, json, rule_set, scratch, seizurecheck,
+    stderr, stdout, write_apng,
+};
+
+/// Frames per second of the test video.
+const FRAME_RATE: usize = 20;
+
+/// Grey for 3 s, then the whole frame switches between black and white on every frame for 1 s,
+/// then grey for 2 s: a failure under every rule set from 3 s to 4 s. The image is analysed as a
+/// loop, so the flashing comes again from 9 s to 10 s
+/// (`docs/adr/0078-animated-images-are-analysed-as-loops.md`).
+fn video(directory: &Path) -> PathBuf {
+    let path = directory.join("burst.apng");
+    let grey = Picture::filled(64, 36, GREY);
+    let frames: Vec<Picture> = std::iter::repeat_n(grey.clone(), 3 * FRAME_RATE)
+        .chain(alternating(
+            &Picture::filled(64, 36, BLACK),
+            &Picture::filled(64, 36, WHITE),
+            FRAME_RATE,
+        ))
+        .chain(std::iter::repeat_n(grey, 2 * FRAME_RATE))
+        .collect();
+    write_apng(
+        &path,
+        u16::try_from(FRAME_RATE).expect("small"),
+        frames.iter(),
+    );
+    path
+}
+
+fn json_of(video: &Path, options: &[&str]) -> (Option<i32>, Value) {
+    let mut arguments: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
+    arguments.extend([OsStr::new("--json"), OsStr::new("-"), video.as_os_str()]);
+    let output = seizurecheck(arguments);
+    assert_eq!(stderr(&output), "");
+    (output.status.code(), json(&output))
+}
+
+fn schema_errors(report: &Value) -> Vec<String> {
+    let schema: Value =
+        serde_json::from_str(&seizurecheck_report::json_schema()).expect("the schema is JSON");
+    let mut errors = Vec::new();
+    schema_check::check(&schema, &schema, report, "", &mut errors);
+    errors
+}
+
+/// The failures of each rule set that start by `seconds`.
+fn failures_by(report: &Value, seconds: f64) -> Vec<(String, Vec<Value>)> {
+    report["rule_sets"]
+        .as_array()
+        .expect("a list of rule sets")
+        .iter()
+        .map(|entry| {
+            let failures = entry["failures"]
+                .as_array()
+                .expect("a list of failures")
+                .iter()
+                .filter(|failure| failure["start"]["seconds"].as_f64() <= Some(seconds))
+                .cloned()
+                .collect();
+            (
+                entry["id"].as_str().expect("an identifier").to_owned(),
+                failures,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_time_range_around_a_failure_reports_it_as_the_whole_file_does() {
+    let directory = scratch("a_time_range_around_a_failure_reports_it_as_the_whole_file_does");
+    let video = video(&directory);
+
+    let (whole_code, whole) = json_of(&video, &[]);
+    let (code, range) = json_of(&video, &["--from", "2", "--to", "0:05"]);
+
+    assert_eq!(whole_code, Some(1));
+    assert_eq!(code, Some(1));
+    assert_eq!(failures_by(&range, 5.0), failures_by(&whole, 5.0));
+    assert_eq!(failures_by(&range, 5.0), failures_by(&range, f64::MAX));
+    assert_eq!(schema_errors(&range), Vec::<String>::new());
+    assert_eq!(whole["time_range"], Value::Null);
+    assert_eq!(range["time_range"]["from"]["seconds"], 2);
+    assert_eq!(range["time_range"]["to"]["seconds"], 5);
+    // ISO 9241-391 looks back furthest: the 5 s span of its warning for extended flashing, two
+    // counting windows, its lookback and its merge interval, about 7.081 s. That reaches back past
+    // the start of the file, so reading starts at 0 s. The synchrony gate of the Trace Center
+    // proposal reads 20 ms on.
+    assert_eq!(range["time_range"]["margin_before"]["seconds"], 2);
+    assert_eq!(range["time_range"]["margin_after"]["seconds"], 0.02);
+    // Decoding stopped after the margin, so the file's length was not measured.
+    assert_eq!(range["video"]["duration"], Value::Null);
+}
+
+#[test]
+fn a_failure_that_starts_before_the_range_is_reported_from_where_the_range_starts() {
+    let directory = scratch("a_failure_that_starts_before_the_range_is_reported_from_where");
+    let video = video(&directory);
+
+    let (code, range) = json_of(
+        &video,
+        &[
+            "--standard",
+            "itu-r-bt1702-3",
+            "--from",
+            "3.5",
+            "--to",
+            "4.5",
+        ],
+    );
+
+    assert_eq!(code, Some(1));
+    let failures = rule_set(&range, "itu-r-bt1702-3")["failures"]
+        .as_array()
+        .expect("a list of failures");
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0]["start"]["seconds"], 3.5);
+}
+
+#[test]
+fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_scene_changes() {
+    let directory = scratch("a_scene_change_failure_that_starts_before_the_range_keeps");
+    let video = video(&directory);
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+
+    // NHK/JBA fails the scene changes of the flashing from 0:03.15 to 0:04.80, and the frames
+    // from 0:04.70 on are grey: the range holds the end of the failure and none of its scene
+    // changes.
+    let output = seizurecheck([
+        OsStr::new("--standard"),
+        OsStr::new("nhk-jba-2020"),
+        OsStr::new("--from"),
+        OsStr::new("4.7"),
+        OsStr::new("--to"),
+        OsStr::new("8"),
+        OsStr::new("--json"),
+        json.as_os_str(),
+        OsStr::new("--html"),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report: Value =
+        serde_json::from_str(&std::fs::read_to_string(&json).expect("the JSON report is written"))
+            .expect("the report is JSON");
+    let failures = rule_set(&report, "nhk-jba-2020")["failures"]
+        .as_array()
+        .expect("a list of failures");
+    let [failure] = failures.as_slice() else {
+        panic!("one failure: {failures:?}");
+    };
+    assert_eq!(failure["kind"], "scene_change");
+    assert_eq!(failure["start"]["seconds"], 4.7);
+    assert_eq!(failure["area"]["share"], 1);
+    let largest = "Largest scene change: 100% of the frame";
+    let page = std::fs::read_to_string(&html).expect("the HTML report is written");
+    assert!(page.contains(largest), "{page}");
+    let summary = stdout(&output);
+    assert!(summary.contains(largest), "{summary}");
+}
+
+#[test]
+fn a_time_range_before_the_flashing_passes_and_says_first_that_it_covers_the_range_only() {
+    let directory = scratch("a_time_range_before_the_flashing_passes_and_says_first");
+    let video = video(&directory);
+
+    let output = seizurecheck([OsStr::new("--to"), OsStr::new("2.5"), video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert_eq!(
+        summary.lines().next(),
+        Some(
+            "Only part of the file was checked: from 0:00.00 to 0:02.50, as if the file began at \
+             0:00.00. Each verdict covers this time range only. It says nothing about the rest \
+             of the file, and a check of the whole file can give another result in this time \
+             range."
+        ),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_time_range_after_the_flashing_passes() {
+    let directory = scratch("a_time_range_after_the_flashing_passes");
+    let video = video(&directory);
+
+    // The scene changes of NHK/JBA fail up to 0:04.80.
+    let (code, range) = json_of(&video, &["--from", "4.85", "--to", "8"]);
+
+    assert_eq!(code, Some(0));
+    assert_eq!(schema_errors(&range), Vec::<String>::new());
+}
+
+#[test]
+fn a_time_range_that_ends_on_the_frame_before_the_flashing_passes() {
+    let directory = scratch("a_time_range_that_ends_on_the_frame_before_the_flashing_passes");
+    let video = video(&directory);
+
+    let (_, whole) = json_of(&video, &[]);
+    // The first failing frame, in hundredths of a second: frames start every 5.
+    let first = failures_by(&whole, 5.0)
+        .iter()
+        .flat_map(|(_, failures)| failures)
+        .map(|failure| {
+            let start = &failure["start"];
+            start["numerator"].as_u64().expect("a numerator") * 100
+                / start["denominator"].as_u64().expect("a denominator")
+        })
+        .min()
+        .expect("the flashing fails");
+    let time = |hundredths: u64| format!("{}.{:02}", hundredths / 100, hundredths % 100);
+
+    let (before, _) = json_of(&video, &["--from", "2", "--to", &time(first - 5)]);
+    let (on, _) = json_of(&video, &["--from", "2", "--to", &time(first)]);
+
+    assert_eq!(before, Some(0), "the frame before {}", time(first));
+    assert_eq!(on, Some(1));
+}
+
+#[test]
+fn a_time_range_that_ends_where_the_file_ends_gets_a_verdict() {
+    let directory = scratch("a_time_range_that_ends_where_the_file_ends_gets_a_verdict");
+    let video = video(&directory);
+
+    let (code, range) = json_of(&video, &["--from", "4.7", "--to", "11"]);
+
+    // The loop flashes again from 9 s.
+    assert_eq!(code, Some(1));
+    assert_eq!(range["time_range"]["to"]["seconds"], 11);
+}
+
+#[test]
+fn a_time_range_without_an_end_runs_to_the_end_of_the_file() {
+    let directory = scratch("a_time_range_without_an_end_runs_to_the_end_of_the_file");
+    let video = video(&directory);
+
+    let (code, range) = json_of(&video, &["--from", "4.7"]);
+
+    // The loop flashes again from 9 s.
+    assert_eq!(code, Some(1));
+    assert_eq!(schema_errors(&range), Vec::<String>::new());
+    assert_eq!(range["time_range"]["to"], range["video"]["duration"]);
+    assert_eq!(range["video"]["duration"]["seconds"], 11);
+}
+
+#[test]
+fn the_html_report_of_a_time_range_says_so() {
+    let directory = scratch("the_html_report_of_a_time_range_says_so");
+    let video = video(&directory);
+    let html = directory.join("report.html");
+
+    let output = seizurecheck([
+        OsStr::new("--from"),
+        OsStr::new("9"),
+        OsStr::new("--to"),
+        OsStr::new("11"),
+        OsStr::new("--html"),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let page = std::fs::read_to_string(&html).expect("the report is written");
+    // The default selection includes WCAG, whose luminance turning points need
+    // context from the beginning of the input.
+    assert!(
+        page.contains(
+            "Only part of the file was checked: from 0:09.00 to 0:11.00, as if the file began at \
+             0:00.00."
+        ),
+        "{page}"
+    );
+}
+
+/// The run gives no verdict, says why, and writes no report.
+fn assert_refused(directory: &Path, video: &Path, options: &[&str], reason: &str) {
+    let report = directory.join("report.json");
+    let mut arguments: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
+    arguments.extend([OsStr::new("--json"), report.as_os_str(), video.as_os_str()]);
+
+    let output = seizurecheck(arguments);
+
+    assert_eq!(output.status.code(), Some(2), "{options:?}");
+    assert_eq!(stdout(&output), "", "{options:?}");
+    assert!(
+        stderr(&output).contains(reason),
+        "{options:?}: {}",
+        stderr(&output)
+    );
+    assert!(!report.exists(), "{options:?}");
+}
+
+#[test]
+fn a_time_range_the_file_does_not_have_gets_no_verdict() {
+    let directory = scratch("a_time_range_the_file_does_not_have_gets_no_verdict");
+    let video = video(&directory);
+    let (_, whole) = json_of(&video, &[]);
+    let end = whole["video"]["duration"]["seconds"]
+        .as_f64()
+        .expect("the length of the file");
+    let after = format!("{}", end + 1.0);
+
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", &after],
+        "the time range starts at",
+    );
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", "1", "--to", &after],
+        "the time range ends at",
+    );
+    // Frames start at 1.00 s and 1.05 s, so none starts in between.
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", "1.01", "--to", "1.04"],
+        "no frame of the video starts inside the time range",
+    );
+}
+
+#[test]
+fn an_empty_reversed_or_unreadable_time_range_is_refused() {
+    let directory = scratch("an_empty_reversed_or_unreadable_time_range_is_refused");
+    let video = video(&directory);
+
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", "3", "--to", "0:03.0"],
+        "ends where it starts",
+    );
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", "3", "--to", "2.9"],
+        "ends before it starts",
+    );
+    assert_refused(&directory, &video, &["--from", "1:5"], "is not a time");
+    assert_refused(&directory, &video, &["--to=-1"], "is not a time");
+}
+
+#[test]
+fn damage_after_the_time_range_does_not_take_the_verdict_away() {
+    let directory = scratch("damage_after_the_time_range_does_not_take_the_verdict_away");
+    let video = video(&directory);
+    // The checksum of the last frame's data, the 4 bytes before the 12 of the closing chunk.
+    let mut bytes = std::fs::read(&video).expect("the test video");
+    let checksum = bytes.len() - 13;
+    bytes[checksum] ^= 0xff;
+    std::fs::write(&video, bytes).expect("the damaged video is written");
+
+    let whole = seizurecheck([video.as_os_str()]);
+    let range = seizurecheck([OsStr::new("--to"), OsStr::new("2"), video.as_os_str()]);
+
+    assert_eq!(whole.status.code(), Some(2), "{}", stderr(&whole));
+    assert_eq!(range.status.code(), Some(0), "{}", stderr(&range));
+}
+
+#[test]
+fn damage_after_the_time_range_gets_the_same_verdict_in_every_run() {
+    // Fifty FFV1 frames at 25 per second, with the data of the 21st, 0.8 s in, damaged. The
+    // range and the margin after it end before that frame.
+    const RUNS: usize = 11;
+    let video = fixture("damaged-data-ffv1-at-frame-21.mkv");
+    let check = || seizurecheck([OsStr::new("--to"), OsStr::new("0.7"), video.as_os_str()]);
+    let first = check();
+    assert_eq!(first.status.code(), Some(1), "{}", stderr(&first));
+    for _ in 1..RUNS {
+        let again = check();
+        assert_eq!(again.status.code(), Some(1), "{}", stderr(&again));
+        assert_eq!(stdout(&again), stdout(&first));
+    }
+}

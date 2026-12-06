@@ -1,6 +1,6 @@
 # Sources
 
-Every standard, paper, manual and repository the design of psecheck rests on, gathered between
+Every standard, paper, manual and repository the design of seizurecheck rests on, gathered between
 2026-11-13 17:13 and 19:24 UTC during the design interview and its research runs. Each entry gives
 where to get it, the edition or date read, and what it was used for. Pages that could not be read
 are marked. The research notes cite these sources row by row with VERIFIED and UNVERIFIED marks.
@@ -106,7 +106,7 @@ The 2024 paper contradicts itself in eight places: the ITU pacing exception (334
 "more than 20" against "≥ 20" cd/m2; BT.1702-2 against BT.1702-3; the Japanese scene-change limit
 (1.5 per second against 3 per second); linear values against "after gamma correction"; Harding
 excluding orange and purple in the text while Table 5 lists reddish orange and magenta as
-qualifying; the 160 cd/m2 boundary; and an Appendix coefficient of 0.21. Rule logic in psecheck
+qualifying; the 160 cd/m2 boundary; and an Appendix coefficient of 0.21. Rule logic in seizurecheck
 therefore comes from the primary texts and the test definitions, never from the paper's tables.
 
 ## Tools: manuals, pages and source code

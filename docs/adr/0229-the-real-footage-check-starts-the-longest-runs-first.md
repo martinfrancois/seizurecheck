@@ -14,7 +14,7 @@ Narrowed by [ADR 0316](0316-the-real-footage-runs-beside-the-tests-of-the-comple
 
 ## Context and Problem Statement
 
-The full check runs `cargo xtask real-footage --offline harmless` whenever `PSECHECK_FOOTAGE` names
+The full check runs `cargo xtask real-footage --offline harmless` whenever `SEIZURECHECK_FOOTAGE` names
 the footage directory, and every pull request runs it under the merge lock. On `main` at 8369605
 the step took 546 s of a full check of 1,323 s on the shared 24-processor machine, more than the
 `pattern` test program. The task checks four files side by side and a file with frames larger
@@ -57,7 +57,7 @@ harmless clip.
 ### Consequences
 
 * Good, because the step took a median of 8% less in six measured pairs, see More Information.
-  Where `PSECHECK_FOOTAGE` names the footage directory, `ci/check.sh` runs the step after the
+  Where `SEIZURECHECK_FOOTAGE` names the footage directory, `ci/check.sh` runs the step after the
   tests, one after the other, so the full check saves the same time. The GitHub jobs do not run
   it.
 * Good, because a record run of the files that flash starts the runs checked alone first too.

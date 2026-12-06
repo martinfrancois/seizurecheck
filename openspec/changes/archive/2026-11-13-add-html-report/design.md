@@ -24,7 +24,7 @@ caller passes the frames in.
 
 ## Decisions
 
-- **A compile-time `askama` template** in `crates/psecheck-report/templates/report.html`, with a
+- **A compile-time `askama` template** in `crates/seizurecheck-report/templates/report.html`, with a
   `view` module that turns the model into strings and coordinates. Considered: `format!` calls
   (escaping by hand) and a runtime engine (errors show only when a report is written). Recorded in
   `docs/adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md`.
@@ -45,7 +45,7 @@ caller passes the frames in.
   round half up to one decimal, and sizes get thousands separators, so every platform writes the
   same digits.
 - **A checked-in example page**, `tests/data/example-report.html`, written from the test fixtures
-  and compared byte for byte. Setting `PSECHECK_WRITE_EXAMPLE_HTML=1` while running the test
+  and compared byte for byte. Setting `SEIZURECHECK_WRITE_EXAMPLE_HTML=1` while running the test
   rewrites it.
 
 ## Risks / Trade-offs

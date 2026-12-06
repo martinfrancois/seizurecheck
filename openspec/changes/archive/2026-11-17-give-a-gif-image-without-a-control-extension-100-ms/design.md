@@ -14,5 +14,5 @@
 
 ## Why not change FFmpeg's parser
 
-The parser keeps its delay across frames on purpose, and psecheck builds FFmpeg without patches.
+The parser keeps its delay across frames on purpose, and seizurecheck builds FFmpeg without patches.
 ADR 0227 has the browser code.

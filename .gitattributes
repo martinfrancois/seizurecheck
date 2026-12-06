@@ -4,4 +4,4 @@
 * text=auto eol=lf
 
 # Decoder fixtures are compared byte for byte, the two text files among them too.
-crates/psecheck-decode/tests/fixtures/media/** binary
+crates/seizurecheck-decode/tests/fixtures/media/** binary

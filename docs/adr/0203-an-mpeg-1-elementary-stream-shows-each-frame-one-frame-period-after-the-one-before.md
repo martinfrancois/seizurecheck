@@ -17,11 +17,11 @@ length, or whose index lists other chunks than it stores, is not read.
 ## Context and Problem Statement
 
 An MPEG-1 or MPEG-2 elementary stream stores no frame times. FFmpeg makes them up while it reads
-the packets, in `compute_pkt_fields` of `libavformat/demux.c`, and psecheck took each frame's time
+the packets, in `compute_pkt_fields` of `libavformat/demux.c`, and seizurecheck took each frame's time
 as FFmpeg gave it ([ADR 0077](0077-frame-times-are-exact-also-when-the-container-rounds-them.md)).
 For MPEG-1 video those times hold one frame for two frame periods or more
 ([issue 189, an MPEG-1 elementary stream gets one frame period too many near its
-start](https://github.com/martinfrancois/psecheck/issues/189)):
+start](https://github.com/martinfrancois/seizurecheck/issues/189)):
 
 | Stream, at 25 frames per second | FFmpeg's times of the first frames, in frame periods |
 | --- | --- |
@@ -56,13 +56,13 @@ Which times does the decoder give the frames of an MPEG-1 elementary stream?
 
 * The analysis must never see less flashing than a player shows
   ([ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md)).
-* psecheck reads the headers of every MPEG picture itself
-  ([ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md)), so it
+* seizurecheck reads the headers of every MPEG picture itself
+  ([ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md)), so it
   knows the stream's rate and which version of the standard it is before it yields the first
   frame.
 * A frame time is exact integer arithmetic
   ([ADR 0077](0077-frame-times-are-exact-also-when-the-container-rounds-them.md)).
-* A frame whose time psecheck works out itself is counted, and the report says how many
+* A frame whose time seizurecheck works out itself is counted, and the report says how many
   ([ADR 0111](0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md)).
 * Every pinned fixture and the real footage keep their frames.
 
@@ -70,7 +70,7 @@ Which times does the decoder give the frames of an MPEG-1 elementary stream?
 
 * Each frame one frame period after the one before, at the rate of the sequence header
 * FFmpeg's times, as ffplay and mpv show them
-* FFmpeg's times without the extra period, where psecheck finds it
+* FFmpeg's times without the extra period, where seizurecheck finds it
 
 ## Decision Outcome
 
@@ -86,14 +86,14 @@ state, and in any span of frames it holds every transition FFmpeg's times hold.
 * The frames of an MPEG-1 elementary stream, one whose first sequence header has no sequence
   extension, get no stored time. The clock places the first at 0 and each next one period of
   the rate of that sequence header after the one before, as ADR 0077 places a frame without a
-  stored time. psecheck reads that header before the first frame, so a cut recording gets its
+  stored time. seizurecheck reads that header before the first frame, so a cut recording gets its
   own rate too. The last frame ends one period after it starts. `Notes::estimated_timestamps` counts
   every frame, and each verdict lists the interpretation `frames-without-a-stored-time`.
 * MPEG-2 elementary streams keep FFmpeg's times, which are one period apart, and so does MPEG-1
   video in a container that stores times, such as a program or transport stream.
 * MPEG-1 video in AVI keeps FFmpeg's times too
   ([issue 195, MPEG-1 video in an AVI file gets one frame period too many at its
-  start](https://github.com/martinfrancois/psecheck/issues/195)). An AVI file's time base
+  start](https://github.com/martinfrancois/seizurecheck/issues/195)). An AVI file's time base
   need not be one frame: an MPEG-1 clip copied to AVI by the ffmpeg program states 600 frames per
   second, so one stated frame duration after the frame before would show it 20 times too fast.
 
@@ -112,7 +112,7 @@ another verdict ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
   No file of the real footage is an elementary stream, so no result moves there. A copy of its
   one MPEG-1 clip as an elementary stream now gets the times that the clip's program stream
   stores.
-* Bad, because psecheck shows the frames one frame period earlier than ffplay and mpv from the
+* Bad, because seizurecheck shows the frames one frame period earlier than ffplay and mpv from the
   frame FFmpeg holds on. A pattern, a flashing sequence or a run of flashing whose length is just
   over a limit in a player, such as the 0.5 s of a pattern rule, the 2 s of the NHK/JBA relaxed
   tier or the 5 s of extended flashing, can be one frame period shorter here and stay under it.
@@ -124,7 +124,7 @@ another verdict ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.
 ### Confirmation
 
 `an_mpeg_1_elementary_stream_shows_each_frame_one_frame_period_after_the_one_before` in
-`crates/psecheck-decode/tests/decode/times.rs` decodes `mpeg1.m1v`,
+`crates/seizurecheck-decode/tests/decode/times.rs` decodes `mpeg1.m1v`,
 `mpeg1-without-b-pictures.m1v`, `mpeg1-starting-with-an-open-group.m1v` and
 `mpeg1-at-24000-over-1001.m1v` and checks every time, the end and the count.
 `a_cut_mpeg_1_elementary_stream_takes_the_rate_of_its_first_sequence_header` does the same for
@@ -137,7 +137,7 @@ streams. `tests/fixtures/generate.sh` writes the seven new fixtures, and
 `tests/fixtures/digests.txt` pins them. The unit tests
 `each_frame_rate_code_has_the_rate_of_the_tables` and
 `a_stream_states_the_frame_rate_of_its_first_sequence_header_and_whether_it_is_mpeg_1` in
-`crates/psecheck-decode/src/mpeg_video.rs` hold the table.
+`crates/seizurecheck-decode/src/mpeg_video.rs` hold the table.
 
 ## Pros and Cons of the Options
 
@@ -145,7 +145,7 @@ streams. `tests/fixtures/generate.sh` writes the seven new fixtures, and
 
 The decoder drops FFmpeg's made-up times and lets the clock place every frame.
 
-* Good, because the times follow the stream's own rate, read by psecheck.
+* Good, because the times follow the stream's own rate, read by seizurecheck.
 * Good, because the clock already places frames this way, so no new kind of time enters the
   analysis.
 * Bad, because the times differ from what ffplay and mpv show, by one frame period after the
@@ -153,7 +153,7 @@ The decoder drops FFmpeg's made-up times and lets the clock place every frame.
 
 ### FFmpeg's times, as ffplay and mpv show them
 
-psecheck would keep the times it had and give the stream the rate of its sequence header only.
+seizurecheck would keep the times it had and give the stream the rate of its sequence header only.
 
 * Good, because the analysis sees the frames when the two players show them.
 * Bad, because the two sides of the held frame are 40 ms further apart at 25 frames per second
@@ -162,9 +162,9 @@ psecheck would keep the times it had and give the stream the rate of its sequenc
 * Bad, because which frame FFmpeg holds depends on how many packets it reads before it meets a B
   picture or runs its decoder, which no file states.
 
-### FFmpeg's times without the extra period, where psecheck finds it
+### FFmpeg's times without the extra period, where seizurecheck finds it
 
-psecheck would look for the place where FFmpeg's times jump by two periods and move every frame
+seizurecheck would look for the place where FFmpeg's times jump by two periods and move every frame
 after it one period earlier.
 
 * Good, because a stream that FFmpeg times right keeps its times.
@@ -174,7 +174,7 @@ after it one period earlier.
 
 ## More Information
 
-The FFmpeg source read is tag `n9.0.2`, the version psecheck links. The times in the table come
+The FFmpeg source read is tag `n9.0.2`, the version seizurecheck links. The times in the table come
 from streams that FFmpeg 8.1.3 encoded, read through FFmpeg 9.0.2. The players are the Alpine
 3.24.4 packages `ffplay` 8.1.3 and `mpv` 0.41.0, with FFmpeg's `showinfo` filter and mpv's verbose
 log printing the time of each frame. Without B pictures FFmpeg holds the fourth frame at 24, 25

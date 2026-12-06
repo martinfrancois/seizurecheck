@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-psecheck analyses the chunks of an AVI file that FFmpeg reads from the file. The header `RIFF`
+seizurecheck analyses the chunks of an AVI file that FFmpeg reads from the file. The header `RIFF`
 of an AVI file gives the size of the file. FFmpeg holds each chunk it reads in the order they
 are stored against a length (`avi_sync` in `libavformat/avidec.c`, line 1275 at FFmpeg 9.0.2):
 a chunk it takes must end within that length, and where a chunk does not, FFmpeg looks for the
@@ -25,7 +25,7 @@ takes it whole from the file and, from a pipe, searches it for chunks stored ins
 covers the reading in stored order where the file has an index, and refuses a file whose
 stored chunks need a search there; a file without an index it does not check
 ([issue 222, FFmpeg reading an AVI file from a pipe finds chunks inside a chunk longer than the
-RIFF size](https://github.com/martinfrancois/psecheck/issues/222)).
+RIFF size](https://github.com/martinfrancois/seizurecheck/issues/222)).
 
 A file of nine frames of raw video without an index whose fifth chunk holds 24 alternating
 white and black frames, with a size of 40,000 in the header `RIFF`, passed on `main` at
@@ -41,7 +41,7 @@ Which AVI files get a verdict, given that FFmpeg reads chunks longer than the si
 
 * The analysis must never see less flashing than a player shows
   ([ADR 0169](0169-a-frame-time-that-does-not-rise-takes-its-decoding-time-one-frame-on.md)).
-* psecheck refuses a file whose pictures it cannot be sure of rather than guess
+* seizurecheck refuses a file whose pictures it cannot be sure of rather than guess
   ([ADR 0015](0015-four-step-procedure-for-interpretations.md)).
 * AVI files that FFmpeg writes, and the OpenDML file of two `RIFF` chunks, keep their verdict.
 
@@ -55,9 +55,9 @@ Which AVI files get a verdict, given that FFmpeg reads chunks longer than the si
 
 Chosen option: "No verdict where a stored chunk is longer than the size the header `RIFF`
 gives", because a writer gives the size of the file there, so no chunk of a whole file is
-longer, and where one is, psecheck cannot say which chunks a player reading from a pipe shows.
+longer, and where one is, seizurecheck cannot say which chunks a player reading from a pipe shows.
 
-* When it opens an AVI file with or without an index, psecheck finds the list `movi` as FFmpeg
+* When it opens an AVI file with or without an index, seizurecheck finds the list `movi` as FFmpeg
   does, inside any list but `INFO` and `ncdt`, and walks the chunks stored from it on as
   ADR 0221 reads them in stored order: into the lists `movi` and `rec ` and
   the `RIFF` chunks `AVIX`, past every chunk FFmpeg passes over by its length, and past a whole
@@ -67,19 +67,19 @@ longer, and where one is, psecheck cannot say which chunks a player reading from
   holds it against the size before it looks at its name, and searches a longer one by rules
   that can leave out chunks in it (lines 1275, 1291 and 1356 to 1358). A `RIFF` chunk `AVIX`
   FFmpeg searches byte by byte from the file and from a pipe, and the windows of 8 bytes that
-  start in its header mix its length with the names `AVIX` and `LIST`. psecheck walks into it
+  start in its header mix its length with the names `AVIX` and `LIST`. seizurecheck walks into it
   whatever its length where FFmpeg acts on none of those windows in either reading: a window
   whose name it passes over, reads into or takes for one of its streams, and whose length passes
   that reading's test. Where FFmpeg acts on one, the file gets no verdict where a chunk longer
   than the size still fits after it, as at any search.
 * Where both readings search byte by byte, at a chunk of a name FFmpeg does not take, a list of
-  another type, a chunk `##wc` or a change of palette FFmpeg does not read whole, psecheck does
+  another type, a chunk `##wc` or a change of palette FFmpeg does not read whole, seizurecheck does
   not follow FFmpeg's search. The file then gets no verdict where a chunk longer than that size
   still fits in the file after that point.
 * A chunk longer than that size that the file ends inside FFmpeg searches from the file as
   well, so it counts as a search. A shorter one ends the walk: FFmpeg reads it as a packet from
-  a pipe and searches it from the file, which belongs to how psecheck reads a cut file
-  ([issue 190, a cut file's last packet](https://github.com/martinfrancois/psecheck/issues/190)).
+  a pipe and searches it from the file, which belongs to how seizurecheck reads a cut file
+  ([issue 190, a cut file's last packet](https://github.com/martinfrancois/seizurecheck/issues/190)).
 * The check runs after those of ADR 0221, so a file they refuse keeps their message.
 
 The analysis versions stay: the change only refuses files, and every file that keeps a verdict
@@ -114,13 +114,13 @@ keeps its frames ([ADR 0032](0032-tool-version-and-analysis-version-per-standard
 ### Confirmation
 
 `an_avi_file_with_a_chunk_longer_than_its_riff_size_is_not_read` in
-`crates/psecheck-decode/tests/decode/avi_indexes.rs` checks the refusal of
+`crates/seizurecheck-decode/tests/decode/avi_indexes.rs` checks the refusal of
 `raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-9-bytes.avi` and
 `raw-in-avi-without-an-index-whose-fifth-chunk-holds-the-sixth.avi` before their first frame.
 `raw_video_in_avi_whose_indexes_list_the_chunks_ffmpeg_reads_decodes_to_the_source` in `lossless.rs`
 checks every sample of `raw-in-avi-without-an-index-whose-riff-size-is-0.avi` and
 `raw-in-avi-without-an-index-whose-riff-size-is-a-chunk-less-8-bytes.avi`. The unit tests in
-`crates/psecheck-decode/src/avi_indexes.rs` check the limit at the size plus 8 bytes, the size 0, a
+`crates/seizurecheck-decode/src/avi_indexes.rs` check the limit at the size plus 8 bytes, the size 0, a
 chunk FFmpeg passes over, a list `rec ` held against the size, a `RIFF` chunk walked into, a window
 in its header FFmpeg acts on, each search at the size where a longer chunk still fits, a chunk the
 file ends inside, and a list `movi` inside another list. `tests/fixtures/generate.sh` writes the
@@ -130,7 +130,7 @@ four fixtures, and `tests/fixtures/digests.txt` pins them.
 
 ### No verdict where a stored chunk is longer than the size the header `RIFF` gives
 
-psecheck would walk the stored chunks and refuse the file at a chunk longer than the size.
+seizurecheck would walk the stored chunks and refuse the file at a chunk longer than the size.
 
 * Good, because one comparison per chunk covers every codec.
 * Good, because files a writer finished keep their verdict.
@@ -138,15 +138,15 @@ psecheck would walk the stored chunks and refuse the file at a chunk longer than
 
 ### A verdict for each reading, and the worse one counts
 
-psecheck would also decode the chunks FFmpeg finds from a pipe.
+seizurecheck would also decode the chunks FFmpeg finds from a pipe.
 
 * Good, because such a file would still get a verdict.
-* Bad, because psecheck would have to feed FFmpeg the file as from a pipe and follow its search
+* Bad, because seizurecheck would have to feed FFmpeg the file as from a pipe and follow its search
   byte by byte, a second decoding of the file.
 
 ### FFmpeg's reading of the file alone, as before
 
-psecheck would keep analysing the chunks FFmpeg reads from the file.
+seizurecheck would keep analysing the chunks FFmpeg reads from the file.
 
 * Good, because no file loses its verdict.
 * Bad, because the verdict does not hold for a player that reads the file from a pipe, as the
@@ -154,9 +154,9 @@ psecheck would keep analysing the chunks FFmpeg reads from the file.
 
 ## More Information
 
-The FFmpeg source read is tag `n9.0.2`, the version psecheck links. The fixtures come from
+The FFmpeg source read is tag `n9.0.2`, the version seizurecheck links. The fixtures come from
 FFmpeg 8.1.3 in the image `tests/fixtures/generate.sh` names, and the frames from a pipe were
 counted with that FFmpeg reading the fixture from standard input.
 
 Look at this again when FFmpeg's pinned version changes how `avi_sync` holds a chunk against the
-length, or when psecheck reads cut files otherwise (issue 190).
+length, or when seizurecheck reads cut files otherwise (issue 190).

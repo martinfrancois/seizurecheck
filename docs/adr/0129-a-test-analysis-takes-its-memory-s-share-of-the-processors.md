@@ -104,7 +104,7 @@ Every analysis works on the calling thread, as `Analyzer::new` does.
 
 ## More Information
 
-Both binaries, `cargo test -p psecheck-core --test flash` and `--test pattern` in the CI
+Both binaries, `cargo test -p seizurecheck-core --test flash` and `--test pattern` in the CI
 container, one run of each build in turn on the shared 24-processor machine of
 [docs/performance.md](../performance.md), with the pattern check on bands of ADR 0126 in both
 builds. Without this change the flash binary took 530 s, at a one-minute load average of 1.2 at

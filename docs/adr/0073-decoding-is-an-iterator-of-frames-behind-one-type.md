@@ -14,7 +14,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 interface, so that the binding can be replaced and so that its unsafe code stays in one place. The
 analysis core takes frames one at a time, needs the frame format before the first frame, and
 refuses a frame whose format differs or whose timestamp does not rise. The command and the report
-also need what the file says about itself. Which interface does `psecheck-decode` offer?
+also need what the file says about itself. Which interface does `seizurecheck-decode` offer?
 
 ## Decision Drivers
 
@@ -67,10 +67,10 @@ no type of FFmpeg in it.
 
 ### Confirmation
 
-`crates/psecheck-decode/src/lib.rs` re-exports the whole interface, and no item in it names a type
-of `ffmpeg-next`. `grep -rlE "unsafe (fn|extern|\{)" crates/psecheck-decode/src` lists only files
+`crates/seizurecheck-decode/src/lib.rs` re-exports the whole interface, and no item in it names a type
+of `ffmpeg-next`. `grep -rlE "unsafe (fn|extern|\{)" crates/seizurecheck-decode/src` lists only files
 under `src/ffi/`. The tests `an_mp4_file_reports_its_container_stream_and_frame_format` and
-`every_frame_carries_the_format_of_the_info` in `crates/psecheck-decode/tests/decode/facts.rs`
+`every_frame_carries_the_format_of_the_info` in `crates/seizurecheck-decode/tests/decode/facts.rs`
 use the interface as the command will.
 
 ## Pros and Cons of the Options

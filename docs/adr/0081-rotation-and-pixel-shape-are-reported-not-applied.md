@@ -66,7 +66,7 @@ could only add resampling error.
 ### Confirmation
 
 `rotation_and_pixel_shape_are_reported_and_the_frames_keep_their_size` in
-`crates/psecheck-decode/tests/decode/facts.rs` and
+`crates/seizurecheck-decode/tests/decode/facts.rs` and
 `the_timing_and_geometry_fixtures_decode_to_the_source` in `tests/decode/lossless.rs`.
 
 ## Pros and Cons of the Options

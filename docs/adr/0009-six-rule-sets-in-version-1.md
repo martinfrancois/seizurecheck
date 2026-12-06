@@ -72,13 +72,13 @@ The six rule sets, in the form the report names them:
 * Bad, because every ISO verdict is a provisional verdict: built from the 2014 draft and public
   summaries, not checked against the published 2016 text. The report says so. The label can come off
   if someone buys the 2016 edition and checks the rule set against it.
-* Bad, because NHK/JBA has no published test videos, so its verdicts rest on psecheck's own
+* Bad, because NHK/JBA has no published test videos, so its verdicts rest on seizurecheck's own
   generated threshold tests ([ADR 0019](0019-go-public-bar.md)).
 * Bad, because it is more work before version 1 than either recommendation.
 
 ### Confirmation
 
-`psecheck` with no `--standard` option reports six verdicts
+`seizurecheck` with no `--standard` option reports six verdicts
 ([ADR 0027](0027-command-defaults-exit-codes-and-report.md)). Every ISO verdict carries the provisional label in
 the JSON result and the HTML report. Each rule set has its own spec area in `openspec/specs/`.
 

@@ -39,7 +39,7 @@ the packet. Why:
 - **WHEN** a picture in the middle of a group of an MPEG-1 or an MPEG-2 stream, the first or
   last picture of a group, the last picture of the stream, a whole group or two pictures are
   overwritten with zeros
-- **THEN** decoding ends with an error that says psecheck does not read the layout and that the
+- **THEN** decoding ends with an error that says seizurecheck does not read the layout and that the
   stream does not show the zero bytes to be stuffing
 
 #### Scenario: A sequence without group headers
@@ -150,7 +150,7 @@ data has a set bit after 23 or more zero bits in a row. Why:
 
 The decoder SHALL read zero bytes between two slices of an MPEG-1 or MPEG-2 picture as stuffing
 while they are fewer than the headers of a picture take: 17 bytes in MPEG-2 and 8 in MPEG-1.
-For that many or more it SHALL end with an error that says psecheck does not read the layout.
+For that many or more it SHALL end with an error that says seizurecheck does not read the layout.
 Why: `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 
 #### Scenario: 16 and 17 zero bytes in MPEG-2
@@ -174,7 +174,7 @@ Why: `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-
 
 The decoder SHALL read fewer than 4 zero bytes after a header, an extension or user data of an
 MPEG-1 or MPEG-2 video stream as stuffing. For 4 or more it SHALL end with an error that says
-psecheck does not read the layout and names the element they follow. Why:
+seizurecheck does not read the layout and names the element they follow. Why:
 `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
 
 #### Scenario: 3 and 4 zero bytes
@@ -185,7 +185,7 @@ psecheck does not read the layout and names the element they follow. Why:
 #### Scenario: Zeros in place of the first slice of a picture
 
 - **WHEN** zeros stand in place of the first slice of an MPEG-1 picture
-- **THEN** the error reads "4 or more zero bytes follow a picture header, where psecheck cannot
+- **THEN** the error reads "4 or more zero bytes follow a picture header, where seizurecheck cannot
   tell stuffing from a part of the stream overwritten with zeros"
 
 #### Scenario: Zeros in place of the last slice of a picture
@@ -199,16 +199,16 @@ psecheck does not read the layout and names the element they follow. Why:
 
 ### Requirement: A refusal says whether the file is damaged or its layout is not read
 
-For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that psecheck
+For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that seizurecheck
 does not read the layout of the video and what the stream has. It SHALL say that the file is
 damaged only for a sequence error code, an element that ends before its last field, a picture
 with a part that no slice codes, and what FFmpeg reports. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
 
 - **WHEN** a picture of an MPEG-2 stream is coded as a field picture
-- **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
+- **THEN** the error reads "seizurecheck does not read the layout of the video at frame 1, at or
   shortly before the packet at byte 290: a picture coded as one field of a frame (a field
   picture)"
 

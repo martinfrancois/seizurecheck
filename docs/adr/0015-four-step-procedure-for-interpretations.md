@@ -59,7 +59,7 @@ The procedure:
    the Trace authors, once the repository is public and the owner agrees.
 
 The reference set has three parts: the test videos with a known expected result (Trace's and
-psecheck's own), real broadcasts known to have failed, and ordinary footage known to be harmless
+seizurecheck's own), real broadcasts known to have failed, and ordinary footage known to be harmless
 (camera pans, film grain, distant fireworks, scrolling credits). Where each part is stored:
 [ADR 0031](0031-reference-set-storage.md).
 

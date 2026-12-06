@@ -10,7 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-psecheck's value is that its verdicts can be traced: each one to a requirement, each requirement
+seizurecheck's value is that its verdicts can be traced: each one to a requirement, each requirement
 to a clause of a standard or to a named interpretation. Coding agents will write most of the code,
 and an agent builds what the text in front of it says. The project therefore needs a place where
 behaviour is written down before it is built, a way to change that text in reviewable steps, and a
@@ -64,7 +64,7 @@ step no change can skip, without taking on another project's skills and folder l
 
 ### Confirmation
 
-`openspec/config.yaml` names the schema `psecheck`. `openspec schema validate psecheck` passes.
+`openspec/config.yaml` names the schema `seizurecheck`. `openspec schema validate seizurecheck` passes.
 `openspec status --change <name>` on any new change lists five artifacts with `adr` between
 `design` and `tasks`. `mise.toml` pins `npm:@fission-ai/openspec` to an exact version and sets
 `OPENSPEC_TELEMETRY=0`, as do `ci/Containerfile` and `ci/check.sh`.
@@ -73,8 +73,8 @@ step no change can skip, without taking on another project's skills and folder l
 
 ### OpenSpec 2.0.0 with a project schema that adds an `adr` step
 
-The built-in `spec-driven` schema, copied into `openspec/schemas/psecheck/` with
-`openspec schema fork spec-driven psecheck`, plus one artifact: `adr.md`, written after `design.md`
+The built-in `spec-driven` schema, copied into `openspec/schemas/seizurecheck/` with
+`openspec schema fork spec-driven seizurecheck`, plus one artifact: `adr.md`, written after `design.md`
 and required by `tasks.md`. Its instruction, in the project's own words, makes every change answer
 whether it makes a lasting decision, turns each such decision into a MADR 4 record under
 `docs/adr/`, and has accepted records superseded instead of rewritten.

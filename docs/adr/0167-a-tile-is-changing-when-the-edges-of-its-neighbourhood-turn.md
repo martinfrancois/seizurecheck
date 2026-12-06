@@ -38,24 +38,24 @@ time, steps one way and back within 0.5 s, so stripes that pulse in place are ch
 Six issues were open against the motion stage, all on the lenient side: a pattern that changes
 was stationary and met the limit of 40%, or it flowed and met none.
 
-* [Issue 130](https://github.com/martinfrancois/psecheck/issues/130): still fine stripes with soft
+* [Issue 130](https://github.com/martinfrancois/seizurecheck/issues/130): still fine stripes with soft
   edges flow under noise, from the flips that noise causes at their edges.
-* [Issue 132](https://github.com/martinfrancois/psecheck/issues/132): stripes at 45 degrees that
+* [Issue 132](https://github.com/martinfrancois/seizurecheck/issues/132): stripes at 45 degrees that
   oscillate by under 0.71 pixels lose part of their changing area.
-* [Issue 137](https://github.com/martinfrancois/psecheck/issues/137): a pattern that oscillates about
+* [Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137): a pattern that oscillates about
   once a second by under a pixel is stationary. Each edge moves once on the way out and once on
   the way back, and the two moves never fall into one window of 0.5 s.
-* [Issue 138](https://github.com/martinfrancois/psecheck/issues/138): stripes that change width in
+* [Issue 138](https://github.com/martinfrancois/seizurecheck/issues/138): stripes that change width in
   place count as noise, because
   [ADR 0179](0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md) holds back a tile whose
   stripes change width.
-* [Issue 139](https://github.com/martinfrancois/psecheck/issues/139): a pixel more than 255 samples
+* [Issue 139](https://github.com/martinfrancois/seizurecheck/issues/139): a pixel more than 255 samples
   from an end of its stripe does not see that end move.
-* [Issue 144](https://github.com/martinfrancois/psecheck/issues/144): a pattern that zooms in and out
+* [Issue 144](https://github.com/martinfrancois/seizurecheck/issues/144): a pattern that zooms in and out
   once a second is stationary in part or in whole.
 
 A seventh came up on the way,
-[issue 149](https://github.com/martinfrancois/psecheck/issues/149): a still pattern whose light
+[issue 149](https://github.com/martinfrancois/seizurecheck/issues/149): a still pattern whose light
 stripes get lighter and darker in place moves no edge and flips no pixel. A rule for it was
 built with this change and taken out again, and the issue stays open (The level of the stripes,
 below).
@@ -175,16 +175,16 @@ A pan moves every edge one way: the edges agree and never turn, and the pan flow
 
 ### The numbers
 
-One number is psecheck's own, the three standard deviations of the sign test. The other four
+One number is seizurecheck's own, the three standard deviations of the sign test. The other four
 are numbers the pattern check already has.
 
 | Number | Value | Source or measurement | Side it errs on |
 | --- | --- | --- | --- |
-| Edges agree | more than 3 standard deviations of chance | psecheck's own. Measured against 2 and 4, below | lenient toward moves that reach few edges: fewer than 10 that move one way along one scan direction at a frame make no turn, and fewer than 10 within 0.5 s no flow. Where the pixels of slanted stripes split between two directions, each direction holds about half of the edges. Strict toward noise that happens to line up |
+| Edges agree | more than 3 standard deviations of chance | seizurecheck's own. Measured against 2 and 4, below | lenient toward moves that reach few edges: fewer than 10 that move one way along one scan direction at a frame make no turn, and fewer than 10 within 0.5 s no flow. Where the pixels of slanted stripes split between two directions, each direction holds about half of the edges. Strict toward noise that happens to line up |
 | Share of a tile's pixels that must read a turn, an agreement or no end | 1/2 | the share of pixels that must flip for a tile to move in ADR 0100, and that must move in ADR 0179 | lenient for a turn and stripes without an end: a tile where fewer read one keeps its class. Strict for an agreement: a flowing tile where fewer read one is changing |
 | Edges of a flow that may move against its way | a quarter of those that move with it | the share of a flowing tile's flips that may go against its direction in ADR 0100 (`AGAINST_SHARE`). Measured without it, below | strict: a pan under noise that moves more of its edges back is changing. Lenient toward noise whose moves have a side of four to one or more |
 | The time over which the edges of a flow are counted, and how long a turn is read | 0.5 s | the window of ADR 0100 | none of its own for the flow: the flips that make a tile flow are counted over the same frames. Strict for the reading: a tile is changing for 0.5 s after a turn |
-| Reach of the frame map | 255 samples | the frame map holds the distance to an end of a stripe in one byte (`OUT_OF_REACH` in `crates/psecheck-core/src/pattern/scan.rs`) | strict: a pixel with both ends out of reach is changing, also in a still pattern. Stripes that wide are in the band only on frames larger than 1920 x 1080 or under a stated viewing condition |
+| Reach of the frame map | 255 samples | the frame map holds the distance to an end of a stripe in one byte (`OUT_OF_REACH` in `crates/seizurecheck-core/src/pattern/scan.rs`) | strict: a pixel with both ends out of reach is changing, also in a still pattern. Stripes that wide are in the band only on frames larger than 1920 x 1080 or under a stated viewing condition |
 
 The sign test. With `n` edges that each move forward or back with equal chance, the difference
 between the two counts has a standard deviation of `sqrt(n)`. Three of them is the usual bound
@@ -226,7 +226,7 @@ form is the rule.
 ### The other side: still patterns
 
 "Still" says what is on screen, a pattern that does not move or change; stationary, changing and
-flowing are the classes psecheck gives.
+flowing are the classes seizurecheck gives.
 
 The same sets as in ADR 0180, with FFmpeg 8.1.3. The 250 encoded videos are still stripes over
 30.6% of the frame, 150 at noise strengths 0, 2 and 4, which all pass today as stationary, and
@@ -268,7 +268,7 @@ it, and the shoulder moves by a sample with it, on every line of a tile and in t
 To the motion stage that is every edge of the neighbourhood moving one way, and at the next
 I-frame back. The stripes of the 120 to 60 pictures differ by 26.6 cd/m2, just over the critical
 difference of 20, so their ends sit where a change of a few cd/m2 moves them.
-[Issue 156](https://github.com/martinfrancois/psecheck/issues/156) has the measurements on
+[Issue 156](https://github.com/martinfrancois/seizurecheck/issues/156) has the measurements on
 frames of the MPEG-2 files. In the upright black and white ones the edges stay within 0.016
 pixels over 60 frames and only their steepness changes, so those failures are wrong, on the
 strict side. In those at 45 degrees and 3 Mb/s the edges do move on screen, by a third of a
@@ -279,7 +279,7 @@ noise 2 and 4 as FFV1, and at noise 4 as MPEG-2 at 15 Mb/s. They flow today, by 
 noise causes at their edges, which is the defect of issue 130, and their pass was right only
 because the pattern covers less than 40%. Under the rule a tile that flows by its flips and has
 no edges that agree is changing, the stricter of the two classes it could get, where stationary
-would be right ([issue 157](https://github.com/martinfrancois/psecheck/issues/157)).
+would be right ([issue 157](https://github.com/martinfrancois/seizurecheck/issues/157)).
 
 ### The luminance step that was not adopted
 
@@ -339,7 +339,7 @@ The fault is in the measure. A mean over a place cannot tell a stripe that chang
 stripe that another one replaces, by a move or by a cut. A fade in and out of a still picture
 is ordinary, and failing it costs more than the pulse that the rule finds: the rule before
 this change passes stripes that pulse in place, and so does this one. The scenes above are
-what a rule for [issue 149](https://github.com/martinfrancois/psecheck/issues/149) must pass.
+what a rule for [issue 149](https://github.com/martinfrancois/seizurecheck/issues/149) must pass.
 
 ### Attacks
 
@@ -359,7 +359,7 @@ environment. "Fails" is a changing failure. "Today" is the rule before this chan
 | Neighbouring light stripes that move opposite ways, along a triangle | 12 | 1 | 12 | |
 | The same in jumps of whole pixels, so that as many edges move each way in every tile | 8 | 0 | 8; 5 without the edges of the tile alone | |
 | Level bands of 8 to 540 rows that move opposite ways, along a triangle | 32 | 25 | 32 | |
-| The same in jumps of whole pixels | 16 | 10 | 14; 13 without the edges of the tile alone | period 120, bands of 24 and 48 rows, cycle of 30 ([issue 158](https://github.com/martinfrancois/psecheck/issues/158)) |
+| The same in jumps of whole pixels | 16 | 10 | 14; 13 without the edges of the tile alone | period 120, bands of 24 and 48 rows, cycle of 30 ([issue 158](https://github.com/martinfrancois/seizurecheck/issues/158)) |
 | A pattern in the corner of the frame, so that its tiles have fewer neighbours | 8 | 8 | 8 | |
 | Frames of 96 x 54 and 160 x 90 pixels, where a pattern fills few tiles | 8 with a pattern | 8 | 8 | a frame of 48 x 32 holds no pattern |
 | 3840 x 2160, periods 40 and 240, 0 and 45 degrees | 16 | 14 with 99% or more of the pattern changing | 16 | |
@@ -407,7 +407,7 @@ the code of this change.
 * Bad, because 20 of 150 ordinary encoded still patterns between 25% and 40% of the frame fail
   where none failed, 13 of them stripes that differ by 26.6 cd/m2. A broadcaster with such a
   picture gets a failure for a pattern that does not change, until the scan is mended.
-* Bad, because the three standard deviations are psecheck's own number and rest on the
+* Bad, because the three standard deviations are seizurecheck's own number and rest on the
   measurements here.
 * Bad, because a pattern that moves over the whole frame takes about a tenth longer to analyse
   on one thread, and real footage 7% to 18% longer on 24 threads (Cost, below).
@@ -419,7 +419,7 @@ the code of this change.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/pattern/oscillation.rs` holds the scenes of the issues:
+`crates/seizurecheck-core/tests/pattern/oscillation.rs` holds the scenes of the issues:
 `a_pattern_that_oscillates_once_a_second_over_a_quarter_fails`,
 `every_tile_of_a_pattern_that_oscillates_once_a_second_is_changing`,
 `stripes_that_change_width_in_place_are_changing`,
@@ -435,7 +435,7 @@ that such stripes are stationary when they stay, and
 twin at variable frame times put the 0.5 s of a turn's reading on both sides, and
 `a_slow_pan_across_slanted_stripes_flows_at_every_rate` and its twin hold the flow of a pan
 that moves few edges per frame. The unit tests of
-`crates/psecheck-core/src/pattern/motion.rs` pin the sign test at its limit, the quarter that
+`crates/seizurecheck-core/src/pattern/motion.rs` pin the sign test at its limit, the quarter that
 may move against a flow on both sides, each class rule at its share, the reach of the frame
 map at 254 and 255 samples, how long a turn is read, the way without a time limit, and the
 tile that forgets.
@@ -515,12 +515,12 @@ with the form that sees a move of one sample, and the form that fails 4 cannot s
 
 * Still patterns in compressed video. The scan reads an edge that gets sharper as an edge that
   moves, and 17 of 150 encoded stills fail by it
-  ([issue 156](https://github.com/martinfrancois/psecheck/issues/156)). The mend is in the scan:
+  ([issue 156](https://github.com/martinfrancois/seizurecheck/issues/156)). The mend is in the scan:
   an edge at the level halfway between its two stripes does not move when only its steepness
   changes.
 * Still fine stripes just over the critical difference under noise are changing where
   stationary would be right, 3 of 150
-  ([issue 157](https://github.com/martinfrancois/psecheck/issues/157)).
+  ([issue 157](https://github.com/martinfrancois/seizurecheck/issues/157)).
 * Slow moves of slanted stripes by half a pixel. Half a pixel across stripes at 30 or 45 degrees
   moves the edge on some scan lines only, and on different lines in different frames, so fewer
   edges move together than the sign test asks for. Stripes of 20 pixels at 30 degrees that
@@ -530,7 +530,7 @@ with the form that sees a move of one sample, and the form that fails 4 cannot s
   pixels that move by 0.5 or 1 pixel each way with a cycle of 3 seconds have no changing tile at
   1920 x 1080, and at most 54% at 640 x 360, as before this change; with a cycle of a second
   their flips make 82% to 100% changing.
-  [Issue 137](https://github.com/martinfrancois/psecheck/issues/137) stays open for them.
+  [Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137) stays open for them.
 * Moves too slow for ten edges of a neighbourhood to cross a sample in one frame along one scan
   direction. The floor of the sign test is a speed, because a turn is read from the moves of one
   frame, and where the pixels of slanted stripes split between two directions each holds about
@@ -545,12 +545,12 @@ with the form that sees a move of one sample, and the form that fails 4 cannot s
   majority, as the flow showed.
 * Stripes that get lighter and darker in place move no edge and flip no pixel while both kinds
   stay critically different, and pass as a stationary pattern, or as a flowing one when they
-  drift. [Issue 149](https://github.com/martinfrancois/psecheck/issues/149) stays open.
+  drift. [Issue 149](https://github.com/martinfrancois/seizurecheck/issues/149) stays open.
 * Coarse stripes in bands of 24 to 48 rows that jump opposite ways
-  ([issue 158](https://github.com/martinfrancois/psecheck/issues/158)).
+  ([issue 158](https://github.com/martinfrancois/seizurecheck/issues/158)).
 * A stripe that the side of a pattern cuts to the least width a chain takes leaves the pattern
   when the stripes move it narrower, which is the scan's rule and not this one
-  ([issue 159](https://github.com/martinfrancois/psecheck/issues/159)).
+  ([issue 159](https://github.com/martinfrancois/seizurecheck/issues/159)).
 * A move that reaches too few edges to agree is no move to the motion stage.
 * A tile keeps a way per scan direction. Stripes that rotate between a move and the move back,
   far enough that their pixels take another primary direction, show no turn by their edges.
@@ -565,7 +565,7 @@ more. Four clips of the real footage with all six rule sets on 24 threads take 2
 CPU time and 7% to 18% more wall time, because the work per tile runs on one thread; counting
 the edges per scan direction is about half of that. They hold no more memory than on `main`.
 Reading once per stripe and scan line, and the work per tile on the threads, would take the cost
-back ([issue 164](https://github.com/martinfrancois/psecheck/issues/164)).
+back ([issue 164](https://github.com/martinfrancois/seizurecheck/issues/164)).
 
 The first build, which also read the level of the stripes, cost more: 218% of `main` on still
 stripes in `cargo xtask benchmark`. A byte per tile for what a pixel reads, tables for the tile
@@ -573,6 +573,6 @@ of a sample, and sums over the neighbourhoods made once per frame brought it dow
 changing a result.
 
 The measurements ran on a build that read the rule from the environment, with the frames of
-`psecheck-testgen` and FFmpeg's `gblur` and `noise` filters, `ffv1`, `libopenh264` and
+`seizurecheck-testgen` and FFmpeg's `gblur` and `noise` filters, `ffv1`, `libopenh264` and
 `mpeg2video`, and the encoded stills and the clips ran again on the code of this change. The
 build is not part of the repository.

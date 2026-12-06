@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-[Issue 102](https://github.com/martinfrancois/psecheck/issues/102) found that an oscillating
+[Issue 102](https://github.com/martinfrancois/seizurecheck/issues/102) found that an oscillating
 pattern of coarse stripes between 25% and 40% of the frame passes. The motion stage sorts each
 tile by the flips of its pixels
 ([ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md)), and a pixel flips only when an
@@ -159,22 +159,22 @@ the stationary limit counts by at most 0.56% of the frame up to a strength of 4,
 What is left (step 4). An oscillation by less than half a sample each way leaves the ends of some
 lines where they are: stripes at 45 degrees moving by 0.5 pixels each way lost up to 15.8% of a
 1920 x 1080 frame, 37.5% of the pattern
-([issue 132](https://github.com/martinfrancois/psecheck/issues/132)). An oscillation with a cycle of
+([issue 132](https://github.com/martinfrancois/seizurecheck/issues/132)). An oscillation with a cycle of
 about a second by less than one sample each way moves each end once forward and once back about 15
 frames later, never both in one window of 0.5 s, so its tiles look like a slow drift and stay
 stationary, as they did before: with a cycle of 28 or 30 frames, upright stripes moving by 0.71
 pixels each way and stripes at 45 degrees moving by 1 pixel lost the whole pattern
-([issue 137](https://github.com/martinfrancois/psecheck/issues/137)). A still pattern of fine
+([issue 137](https://github.com/martinfrancois/seizurecheck/issues/137)). A still pattern of fine
 stripes with soft edges can flow under noise, before and after, because the flips noise causes at
 the edges have a side more often at one end of a stripe than at the other:
-[issue 130](https://github.com/martinfrancois/psecheck/issues/130). Stripes that get wider and
+[issue 130](https://github.com/martinfrancois/seizurecheck/issues/130). Stripes that get wider and
 narrower in place, each edge moving against its neighbour, change their width and never move, so the
 tiles between their edges stay stationary, as they did before
-([issue 138](https://github.com/martinfrancois/psecheck/issues/138)). A pixel stores the distance to
+([issue 138](https://github.com/martinfrancois/seizurecheck/issues/138)). A pixel stores the distance to
 each end of its stripe up to 255 samples, so in stripes wider than that some pixels never see an end
-move ([issue 139](https://github.com/martinfrancois/psecheck/issues/139)). Stripes of 120 pixels
+move ([issue 139](https://github.com/martinfrancois/seizurecheck/issues/139)). Stripes of 120 pixels
 that zoom in and out by 10 pixels at their sides with a cycle of 30 frames are not changing, though
-the same with 5 pixels are ([issue 144](https://github.com/martinfrancois/psecheck/issues/144)).
+the same with 5 pixels are ([issue 144](https://github.com/martinfrancois/seizurecheck/issues/144)).
 Coarse stripes that drift slowly stay part stationary, as the known limit "Motion per tile" says,
 which errs on the strict side.
 
@@ -212,8 +212,8 @@ the 49 clips of the real footage no verdict moved. No verdict of the reference s
 `a_stationary_tile_whose_stripes_move_to_and_fro_is_changing`,
 `a_flowing_tile_whose_stripes_move_to_and_fro_is_changing`,
 `stripes_that_change_width_as_often_as_they_move_are_noise` and
-`stripe_moves_never_make_a_tile_flow` in `crates/psecheck-core/src/pattern/motion.rs` test the
-rule, and `crates/psecheck-core/tests/pattern/oscillation.rs` tests both sides through the
+`stripe_moves_never_make_a_tile_flow` in `crates/seizurecheck-core/src/pattern/motion.rs` test the
+rule, and `crates/seizurecheck-core/tests/pattern/oscillation.rs` tests both sides through the
 analysis: the coarse stripes of the issue, stripes that move by 1 pixel and by the floor over
 just over 25%, the same under 25%, every orientation over half of the frame, and a still and an
 oscillating pattern under noise. The drift tests of the synthetic set and
@@ -295,12 +295,12 @@ passes.
 The same change gives the reading of
 [ADR 0175](0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md) its
 entry, `an-edge-tile-counts-toward-the-pattern-next-to-it`. The texts give the area of a pattern,
-but the tiles and their coherence test are psecheck's own, and without the edge rule a pattern
+but the tiles and their coherence test are seizurecheck's own, and without the edge rule a pattern
 loses its last lines and fails less often. Like every reading on the strict side of an open
 choice, it belongs in the list a failure names. It had no entry because ADR 0175 came before the
 list did, and it joins here because both entries move the analysis versions together.
 
-The measurements above come from generated videos: the stripes of `psecheck-testgen` with its
+The measurements above come from generated videos: the stripes of `seizurecheck-testgen` with its
 oscillating motion, or stripes drawn with linear ramps at their edges and noise from a hash of
 frame, row and column, and for the encoded cases FFmpeg's `noise` filter with `libx264` and
 `mpeg2video`. Each case ran with the rule and without it on the same frames, and the comparison

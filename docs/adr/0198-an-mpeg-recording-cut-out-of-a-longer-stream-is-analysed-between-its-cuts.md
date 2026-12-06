@@ -14,18 +14,18 @@ A capture of a broadcast starts and stops where the recorder did. Its MPEG-1 or 
 starts inside a picture or with pictures that predict from ones before the cut, and it stops
 inside its last picture. A file that a recorder split by size is cut the same way.
 
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md) reads a
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md) reads a
 stream from a sequence header that an I picture follows and wants one whole picture in each
-packet, so psecheck refused every such file.
+packet, so seizurecheck refused every such file.
 [ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md) also refused a
 recording at a constant bit rate that stops between two pictures of its last group: the picture
 missing at the end leaves a gap in the numbers of the pictures, and the zero bytes at the end of
 the file could stand where that picture was.
 [Issue 133, MPEG recordings cut out of a longer stream get no
-verdict](https://github.com/martinfrancois/psecheck/issues/133) has the files and the messages.
+verdict](https://github.com/martinfrancois/seizurecheck/issues/133) has the files and the messages.
 Of the 23 files with MPEG-2 video in FFmpeg's test suite, 5 were refused for a cut alone.
 
-Does psecheck analyse the whole pictures of such a recording, and if it does, where does it
+Does seizurecheck analyse the whole pictures of such a recording, and if it does, where does it
 start and stop, and what does the report say about the rest?
 
 ## Decision Drivers
@@ -33,7 +33,7 @@ start and stop, and what does the report say about the rest?
 * A verdict on pictures a decoder that follows the standards would show differently is the error
   to avoid. A refusal of a legal stream is the lesser one.
 * What an ordinary capture holds gets a verdict.
-* psecheck analyses no picture that was decoded from a picture or a table the file does not
+* seizurecheck analyses no picture that was decoded from a picture or a table the file does not
   hold.
 * A report names what was not analysed, because a flash there is not checked.
 * Damage inside a stream still gets no verdict.
@@ -49,13 +49,13 @@ start and stop, and what does the report say about the rest?
 ## Decision Outcome
 
 Chosen option: "Leave out the packets before the first sequence header and a last picture that
-stops before its last row, and say so in the report", because every picture psecheck then
+stops before its last row, and say so in the report", because every picture seizurecheck then
 analyses is decoded from data the file holds, by the same reading as in a whole stream, and the
 report says which parts of the file the verdict does not cover.
 
 ### The start
 
-A stream starts inside a sequence when its first packet holds no sequence header and psecheck
+A stream starts inside a sequence when its first packet holds no sequence header and seizurecheck
 refuses it for one of these reasons of ADR 0186:
 
 * it does not start with a start code, so it starts inside a picture or a header;
@@ -63,18 +63,18 @@ refuses it for one of these reasons of ADR 0186:
 * it has no sequence header, and the container stores none for the stream;
 * its picture is not an I picture.
 
-psecheck then leaves out that packet and every packet after it up to the first one that holds a
+seizurecheck then leaves out that packet and every packet after it up to the first one that holds a
 sequence header, and reads that packet as the first of the stream. If that packet is outside
 the set, the file is refused for that reason. That holds also when the packet starts inside a
 sequence itself: a P picture follows its header, or the header is not at its start. The decoder
-psecheck opens never gets a packet that was left out. A file in which no packet holds a sequence
+seizurecheck opens never gets a packet that was left out. A file in which no packet holds a sequence
 header is refused with the reason of its first packet, where FFmpeg takes it for MPEG video at all:
 it does not open an elementary stream without a sequence header.
 
 Only a packet without a sequence header is left out, because FFmpeg reads the packets of a file
-while it opens it, the ones psecheck leaves out among them. From the first sequence header it
+while it opens it, the ones seizurecheck leaves out among them. From the first sequence header it
 finds, FFmpeg takes the decoder configuration, `low_delay` and the colour description with it,
-and the frame rate that times a stream without stored times. The decoder psecheck opens starts
+and the frame rate that times a stream without stored times. The decoder seizurecheck opens starts
 from them. With a first sequence header before a P picture and a second one before an I
 picture, a file would be read from the second header with values of the first. So the first
 sequence header of the file has to be the one the stream is read from.
@@ -95,9 +95,9 @@ before FFmpeg reads any packet, as a Matroska track can. For every other stream,
 program or transport stream among them, FFmpeg makes the configuration from the first packet
 that holds a sequence header: the bytes of that packet up to the first start code after the
 header and its extensions. In a cut recording that packet is not the first. ADR 0186 read a
-first packet without a sequence header with whatever configuration FFmpeg gave. psecheck now
+first packet without a sequence header with whatever configuration FFmpeg gave. seizurecheck now
 does that only when the container stores the configuration (`open_input` in
-`crates/psecheck-decode/src/ffi/mod.rs`). Otherwise it leaves out every packet before the first
+`crates/seizurecheck-decode/src/ffi/mod.rs`). Otherwise it leaves out every packet before the first
 that holds a sequence header, also one that would read as a start with the header that comes
 after it. It reads the configuration FFmpeg made as ADR 0186 says, so the packet the
 configuration came from has to start with the same sequence header.
@@ -111,7 +111,7 @@ matrices never change.
 
 The B pictures that follow the first I picture in the stream and are shown before it predict
 from the last picture of the group before, unless their group is marked `closed_gop`. FFmpeg
-leaves them out, as ADR 0186 describes. psecheck now counts them, for any stream that starts
+leaves them out, as ADR 0186 describes. seizurecheck now counts them, for any stream that starts
 with an open group, cut or not.
 
 Only the start of the stream is read this way. A sequence after a sequence end code that starts
@@ -120,38 +120,38 @@ with a P picture stays outside the set.
 FFmpeg decodes the first pictures of a stream while it opens the file, to learn the size of the
 video, and logs "Invalid frame dimensions 0x0" for each picture before the first sequence
 header. An error in the log ends the decoding
-([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)). psecheck now lets the errors of that
+([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)). seizurecheck now lets the errors of that
 read-ahead pass when FFmpeg's own video decoders logged all of them and the stream starts inside
-a sequence. psecheck's decoder reads every packet that is not left out again, with every error
+a sequence. seizurecheck's decoder reads every packet that is not left out again, with every error
 FFmpeg has for it. An error of the container while the file opens still ends the decoding.
 
 ### The end
 
-psecheck leaves out the last packet of an MPEG-2 stream when its picture has no slice for its last
+seizurecheck leaves out the last packet of an MPEG-2 stream when its picture has no slice for its last
 macroblock row and no sequence end code follows the slices it has. That is what a recording that
-stops inside a picture looks like, in all but the last row. The decoder psecheck opens never gets
+stops inside a picture looks like, in all but the last row. The decoder seizurecheck opens never gets
 the packet. With it, FFmpeg would fill the missing rows from the picture before, and for a picture
 with an odd number of rows that lacks only the last one it reports no error at all.
 
 The picture left out is the last the stream stores, which need not be the last shown. When it is
-a B picture, the I or P picture stored before it is shown after it, and psecheck analyses that
+a B picture, the I or P picture stored before it is shown after it, and seizurecheck analyses that
 picture as the frame after the last B picture that is whole. Where the container times the
 frames, the frame before the gap lasts one frame longer.
 
-psecheck holds such a packet back until the next packet or the end of the stream shows whether
+seizurecheck holds such a packet back until the next packet or the end of the stream shows whether
 it is the last. When a packet follows it, or a sequence end code stands after its slices, the
 picture is damage, as before.
 
 Three cuts at the end stay refused, each with the reason it had:
 
-* a cut inside the slice of the last row, which psecheck cannot see without reading macroblocks.
+* a cut inside the slice of the last row, which seizurecheck cannot see without reading macroblocks.
   FFmpeg reports it;
 * a cut inside the headers of the last picture;
 * any cut inside an MPEG-1 picture, whose slices may run on into the next rows, so that no row
   shows where the picture stops.
 
 [Issue 175, an MPEG recording that stops inside the last slice or the headers of a picture gets
-no verdict](https://github.com/martinfrancois/psecheck/issues/175) is about them, and about a
+no verdict](https://github.com/martinfrancois/seizurecheck/issues/175) is about them, and about a
 transport stream that stops inside a packet which states its length: FFmpeg's reader marks the
 picture before the cut one as corrupt.
 
@@ -159,14 +159,14 @@ picture before the cut one as corrupt.
 
 ADR 0183 takes 4 or more zero bytes after the last slice of a picture for stuffing when the
 pictures shown after them are numbered without a gap, and decided the zero bytes of the last
-packet the same way: when the pictures left at the end of the stream do not count on, psecheck
+packet the same way: when the pictures left at the end of the stream do not count on, seizurecheck
 refused the file. A recording at a constant bit rate that stops between two pictures of a group
 was refused for that.
 
 The zero bytes of the stream's last packet now end the stream whatever the pictures left show.
 The stream holds no picture after them, and without them it is a stream that stops one picture
 earlier, which is in the set and always was. The gap in the numbers says that the stream once
-went on, which is as true of a cut without zero bytes. psecheck sends such zero bytes to FFmpeg
+went on, which is as true of a cut without zero bytes. seizurecheck sends such zero bytes to FFmpeg
 and does not count them as stuffing, because nothing shows that they are.
 
 Zero bytes before the last packet are decided as before, and so are zero bytes before a sequence
@@ -174,7 +174,7 @@ end code, where the stream itself says that it is whole.
 
 When the last picture is left out because it is cut short, the packet before it is the last one
 analysed, and the cut picture comes after its zero bytes. The file holds the headers of that
-picture whole, and psecheck decides the zero bytes with them as with those of any picture. A B
+picture whole, and seizurecheck decides the zero bytes with them as with those of any picture. A B
 picture whose temporal reference does not follow the picture shown before it shows that a picture is
 missing before it, and so does an I or P picture when the I or P picture stored before it does not
 follow. The file is refused then. The picture missing is one among the pictures analysed in every
@@ -183,7 +183,7 @@ be shown last, and the numbers do not tell that case from the others. The cut pi
 never shown. Zero bytes that are still not decided stand right before a cut I or P picture. A
 picture missing in them would be shown after every picture analysed, so they end the stream as
 the zero bytes of a last packet do. `Shown::end_stream` and `Shown::end_inside_a_picture` in
-`crates/psecheck-decode/src/stuffing.rs` have the rules.
+`crates/seizurecheck-decode/src/stuffing.rs` have the rules.
 
 ### What the reports say
 
@@ -199,7 +199,7 @@ Each thing left out is an interpretation of the verdict, with a count:
 Each says that a player may show pictures from what was left out.
 `docs/what-a-pass-does-not-cover.md` has a row for the three.
 
-The start is counted in packets, where issue 133 asked for pictures. psecheck does not read a
+The start is counted in packets, where issue 133 asked for pictures. seizurecheck does not read a
 packet it leaves out, and the first one may hold only the end of a picture. In an elementary,
 program or transport stream each packet after that one holds one picture.
 
@@ -219,7 +219,7 @@ the report counts from the first frame analysed, as for every other file, and sa
   the end of a stream, where FFmpeg decodes it without an error.
 * Good, because a stream that starts with an open group now says how many B pictures were not
   analysed, which no report said before.
-* Bad, because a player may show what psecheck left out, and a flash there is not checked. A
+* Bad, because a player may show what seizurecheck left out, and a flash there is not checked. A
   player that starts decoding at the first picture shows the pictures before the first I
   picture predicted from nothing, as grey or broken pictures that change from one to the next.
   The interpretations and the page say so. Nothing but a remux that drops those pictures
@@ -233,11 +233,11 @@ the report counts from the first frame analysed, as for every other file, and sa
 * Bad, because an MPEG-2 recording that starts inside its first sequence header or between
   that header and its extensions stays refused, and so does a recording that starts inside the
   last slice before the header. FFmpeg joins what is left of that slice to the packet with the
-  header, and psecheck reads no packet that starts inside a picture. Issue 175 has the counts.
+  header, and seizurecheck reads no packet that starts inside a picture. Issue 175 has the counts.
 * Bad, because the frame times of an MPEG-1 elementary stream have one frame period too many
   near its start
   ([issue 189, an MPEG-1 elementary stream gets one frame period too many near its
-  start](https://github.com/martinfrancois/psecheck/issues/189)). A recording cut right before
+  start](https://github.com/martinfrancois/seizurecheck/issues/189)). A recording cut right before
   its first sequence header has them: it starts with an open group, where the first frame lasts
   four periods, and `main` times a whole stream that starts that way the same. A recording whose
   packets left out hold a B picture does not: FFmpeg sees that picture while it opens the file
@@ -255,7 +255,7 @@ the report counts from the first frame analysed, as for every other file, and sa
 
 ### Confirmation
 
-`crates/psecheck-decode/src/stuffing.rs` tests `HeldPackets`: the packets left out for each way a
+`crates/seizurecheck-decode/src/stuffing.rs` tests `HeldPackets`: the packets left out for each way a
 stream starts inside a sequence, a first sequence header before a P picture or inside a packet, a
 packet before the first sequence header with and without a stored configuration, a stream with no
 sequence header at all, a sequence extension or a sequence display extension before the first
@@ -263,10 +263,10 @@ sequence header, a P picture after a sequence end code, the B pictures of an ope
 closed first group, a last picture without its last row at the end of the stream, before another
 packet and before a sequence end code, zero bytes at the end of a stream that stops inside a group,
 and zero bytes before a cut B, I or P picture with and without a picture missing in them.
-`crates/psecheck-decode/src/ffi/log.rs` tests that a sink tells the messages of FFmpeg's read-ahead
+`crates/seizurecheck-decode/src/ffi/log.rs` tests that a sink tells the messages of FFmpeg's read-ahead
 decoders from the others.
 
-`crates/psecheck-decode/tests/decode/cut_recordings.rs` decodes the fixtures of `generate.sh`:
+`crates/seizurecheck-decode/tests/decode/cut_recordings.rs` decodes the fixtures of `generate.sh`:
 `cut-at-the-start.m2v`, `cut-in-the-last-picture.m2v`, `cut-at-both-ends.m2v` and
 `cut-in-the-last-picture-at-a-constant-bit-rate.m2v` give the frames of the file they were cut
 from, `cut-at-both-ends.ts` gives 4 frames at the container's times, `cut-before-the-last-row.m2v`
@@ -290,11 +290,11 @@ goes on with one that states BT.709: decoding ends where FFmpeg's tags change. I
 
 ### Leave out the packets before the first sequence header and a last picture that stops before its last row, and say so in the report
 
-psecheck starts at the first packet that holds a sequence header, which has to start with it,
+seizurecheck starts at the first packet that holds a sequence header, which has to start with it,
 stops before a last picture without its last row, and lists what it left out as
 interpretations of the verdict.
 
-* Good, because FFmpeg decodes only packets that psecheck read whole and found inside the set.
+* Good, because FFmpeg decodes only packets that seizurecheck read whole and found inside the set.
 * Good, because the start is a point where a decoder needs nothing from before it.
 * Bad, because a part of the file is not analysed, and the user has to read the report to know.
 
@@ -310,7 +310,7 @@ decoder can start at an I picture that comes before that header.
 
 ### Send the cut pictures to FFmpeg and analyse what it makes of them
 
-FFmpeg gets every packet of the file, and psecheck analyses the frames it returns.
+FFmpeg gets every packet of the file, and seizurecheck analyses the frames it returns.
 
 * Good, because the report covers every picture of the file.
 * Bad, because FFmpeg predicts the first pictures from nothing and fills the rows a cut picture
@@ -332,7 +332,7 @@ ADR 0186.
 Measured on 2026-11-16 with FFmpeg 9.0.2, against `main` at 85cde20.
 
 `docs/research/mpeg-samples-of-ffmpegs-test-suite.md` has the samples of FFmpeg's test suite,
-with the reason for each one that still has no verdict. The frames psecheck analyses of the 6
+with the reason for each one that still has no verdict. The frames seizurecheck analyses of the 6
 sample streams that gained a verdict were compared with those of libmpeg2 0.5.1, which starts
 at the first sequence header too: 310 frame pairs differ by 0.075 of 255 at most, in the mean
 absolute difference of the luma of a pair. That is the rounding of two inverse transforms.

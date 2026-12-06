@@ -2,14 +2,14 @@
 
 ## Why
 
-Every limit psecheck checks is a luminance, a red share or a distance between two colours, and a
-video file stores code values. `psecheck-core` holds no analysis yet. Transition detection,
+Every limit seizurecheck checks is a luminance, a red share or a distance between two colours, and a
+video file stores code values. `seizurecheck-core` holds no analysis yet. Transition detection,
 counting and every rule set need one agreed input type and one photometry stage that gives the
 same numbers on every platform, so this stage comes first.
 
 ## What Changes
 
-- Add the `Frame` type to `psecheck-core`: size, bit depth from 8 to 16, an integer presentation
+- Add the `Frame` type to `seizurecheck-core`: size, bit depth from 8 to 16, an integer presentation
   timestamp with a rational time base, packed R'G'B' or planar Y'CbCr samples with 4:4:4, 4:2:2 or
   4:2:0 chroma, a colour description (primaries, transfer function, matrix, range) and the field
   order. A frame that contradicts itself is rejected when it is built.
@@ -38,8 +38,8 @@ None.
 
 ## Impact
 
-- New modules in `crates/psecheck-core`: `colour`, `frame`, `conversion`, `photometry`.
-- New dependency of `psecheck-core`: `libm`, for the power function that builds the lookup
+- New modules in `crates/seizurecheck-core`: `colour`, `frame`, `conversion`, `photometry`.
+- New dependency of `seizurecheck-core`: `libm`, for the power function that builds the lookup
   tables. New development dependency: `sha3`, for the table digests in the tests.
 - No rule set exists yet, so no analysis version changes.
 - Later changes build on this one: transition detection and counting read the photometry planes,

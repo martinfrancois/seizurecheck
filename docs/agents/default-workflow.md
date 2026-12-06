@@ -113,7 +113,7 @@ After the merge, or when you stop before the issue is done, bring the issue up t
 
 ## Before the first release
 
-psecheck has no release yet, and nobody else uses it. The owner's rule, in his words
+seizurecheck has no release yet, and nobody else uses it. The owner's rule, in his words
 (copyedited):
 
 > Since we are not public yet, we should aim to make the code clean. If something is not needed
@@ -128,18 +128,22 @@ So, until the first release:
   earlier layout and no "old name still accepted" code.
 - Name a test, a fixture or a comment after what it checks, never after an earlier behaviour,
   such as "legacy", "old" or "previously refused".
-- Docs and specs say what psecheck does now. They do not tell readers about a former name, or
+- Docs and specs say what seizurecheck does now. They do not tell readers about a former name, or
   what an earlier analysis version or schema version covered. The commit history keeps that.
+- `schema_version` stays 1.0, every analysis version 1 and the release results format 1. A change
+  that alters a verdict or the report updates the pinned digests, the schema and the recorded
+  results and keeps those numbers
+  ([ADR 0329](../adr/0329-the-version-numbers-restart-at-the-first-release.md)).
 
-The rule covers earlier states of psecheck only. Formats, codecs, containers and standards of other
+The rule covers earlier states of seizurecheck only. Formats, codecs, containers and standards of other
 tools are the product's job. After the first release, the usual care for released software
 applies.
-[ADR 0318](../adr/0318-no-compatibility-with-an-earlier-psecheck-before-the-first-release.md) has
+[ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md) has
 the decision.
 
 ## While the repository is private
 
-Nothing public names psecheck before the owner publishes it. That covers issues and comments in
+Nothing public names seizurecheck before the owner publishes it. That covers issues and comments in
 other repositories, package registries, and any other repository's code or docs.
 
 ### One complete check for several pull requests

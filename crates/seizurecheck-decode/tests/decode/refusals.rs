@@ -1,0 +1,428 @@
+//! Files that must not give frames to the end: damaged ones, and ones the analysis has no
+//! reading for. A caller turns each of these errors into "no verdict", never into a pass.
+
+use std::fs;
+
+use seizurecheck_decode::{ColourProperty, DecodeError, TimestampProblem, VideoFile};
+
+use crate::{error_of, fixture, frames, once};
+
+fn damage(name: &str) -> String {
+    match error_of(name).1 {
+        DecodeError::Damaged { position, message } => {
+            let text = DecodeError::Damaged {
+                position,
+                message: message.clone(),
+            }
+            .to_string();
+            assert!(
+                text.contains(" at frame "),
+                "the message for {name} does not say where: {text}"
+            );
+            message
+        }
+        other => panic!("{name} gives {other:?}"),
+    }
+}
+
+#[test]
+fn a_file_cut_off_at_or_inside_a_frame_is_damaged() {
+    // The index of an MP4 file knows where every frame is. A cut right before the last frame
+    // leaves a file that reads to its end without any other sign.
+    for name in [
+        "damaged-truncated-before-last-frame.mp4",
+        "damaged-truncated-in-last-frame.mp4",
+        "damaged-truncated-in-first-frame.mp4",
+    ] {
+        let (decoded, error) = error_of(name);
+        let length = fs::metadata(fixture(name)).unwrap().len();
+        let DecodeError::Damaged { position, message } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!(decoded, 0, "{name}");
+        assert!(
+            message.starts_with("the index places a frame of "),
+            "{name}: {message}"
+        );
+        assert!(
+            message.ends_with(&format!("and the file ends at byte {length}")),
+            "{name}: {message}"
+        );
+        assert!(position.byte.is_some_and(|byte| byte <= length), "{name}");
+    }
+    assert!(damage("damaged-truncated.mkv").contains("Truncating packet"));
+}
+
+#[test]
+fn damaged_container_structure_is_reported() {
+    assert!(damage("damaged-block-header.mkv").contains("Invalid track number"));
+    assert!(damage("damaged-lost-packet.ts").contains("marks the packet as corrupt"));
+}
+
+#[test]
+fn damaged_frame_data_is_reported_also_when_ffmpeg_only_logs_it() {
+    assert!(damage("damaged-frame-length.mp4").contains("Invalid NAL unit size"));
+    assert!(damage("damaged-data-apng.apng").contains("CRC mismatch"));
+    // FFmpeg returns these two frames as if nothing had happened.
+    assert!(damage("damaged-data-ffv1.mkv").contains("slice CRC mismatch"));
+    assert!(damage("damaged-data-gif.gif").contains("LZW decode failed"));
+    assert!(damage("damaged-data-webp.webp").contains("invalid symbol"));
+}
+
+#[test]
+fn damaged_av1_data_is_found_by_the_bits_after_the_last_symbol_of_a_tile() {
+    // dav1d decodes the damaged frame to another picture and finds the damage only in the
+    // trailing bits of the tile, which it checks in strict mode.
+    let (decoded, error) = error_of("damaged-data-av1.ivf");
+    assert_eq!(decoded, 1);
+    let DecodeError::Damaged { message, .. } = error else {
+        panic!("damaged-data-av1.ivf gives {error:?}");
+    };
+    assert!(message.contains("Invalid data found"), "{message}");
+}
+
+#[test]
+fn a_file_that_is_no_video_does_not_open() {
+    for name in [
+        "damaged-empty.mp4",
+        "damaged-not-a-video.mp4",
+        "no-such-file.mp4",
+    ] {
+        match VideoFile::open(fixture(name)) {
+            Err(DecodeError::Open { path, message }) => {
+                assert_eq!(path, fixture(name));
+                assert!(!message.is_empty(), "{name}");
+            }
+            other => panic!("{name} gives {:?}", other.err()),
+        }
+    }
+}
+
+#[test]
+fn a_list_of_other_files_is_not_opened() {
+    match VideoFile::open(fixture("playlist.ffconcat")) {
+        Err(DecodeError::Open { message, .. }) => {
+            assert!(message.contains("concat"), "{message}");
+        }
+        other => panic!("the playlist gives {:?}", other.err()),
+    }
+}
+
+#[test]
+fn a_picture_attached_to_a_file_is_not_a_video() {
+    assert_eq!(
+        VideoFile::open(fixture("attached-picture-only.m4a")).err(),
+        Some(DecodeError::NoVideoStream {
+            reason: "its only picture is attached to the file, as cover art is".to_owned()
+        })
+    );
+}
+
+#[test]
+fn pixel_formats_without_a_frame_are_refused_by_name() {
+    let cases = [
+        ("rgb565le", "components of different bit depths"),
+        ("gbrpf32le", "floating-point samples"),
+        ("monob", "samples that are not whole bytes"),
+    ];
+    for (format, reason) in cases {
+        let error = VideoFile::open(fixture(&format!("unsupported-{format}.nut"))).err();
+        assert_eq!(
+            error,
+            Some(DecodeError::UnsupportedPixelFormat {
+                format: format.to_owned(),
+                reason,
+            })
+        );
+        assert!(error.unwrap().to_string().contains(format));
+    }
+}
+
+#[test]
+fn colour_tags_without_a_description_are_refused_by_name() {
+    let cases = [
+        (
+            "transfer",
+            ColourProperty::TransferFunction,
+            "linear",
+            "transfer function",
+        ),
+        ("ictcp", ColourProperty::Matrix, "ictcp", "matrix"),
+    ];
+    for (file, property, tag, words) in cases {
+        let error = VideoFile::open(fixture(&format!("ffv1-unsupported-{file}.mkv"))).err();
+        assert_eq!(
+            error,
+            Some(DecodeError::UnsupportedColour {
+                property,
+                tag: tag.to_owned(),
+            })
+        );
+        assert_eq!(
+            error.expect("refused").to_string(),
+            format!("unsupported {words} {tag}")
+        );
+    }
+}
+
+#[test]
+fn a_colour_tag_number_without_a_name_is_refused_as_that_number() {
+    assert_eq!(
+        VideoFile::open(fixture("mpeg2-primaries-number-200.m2v")).err(),
+        Some(DecodeError::UnsupportedColour {
+            property: ColourProperty::Primaries,
+            tag: "number 200".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_pixel_format_that_changes_ends_the_decoding() {
+    let (decoded, error) = error_of("pixel-format-changes.h264");
+    assert_eq!(decoded, 3);
+    let DecodeError::Changed {
+        property, from, to, ..
+    } = error
+    else {
+        panic!("the change of pixel format gives {error:?}");
+    };
+    assert_eq!(
+        (property, from.as_str(), to.as_str()),
+        ("the pixel format", "yuv420p", "yuv422p")
+    );
+}
+
+#[test]
+fn colour_tags_that_change_end_the_decoding() {
+    let (decoded, error) = error_of("colour-changes.mov");
+    assert_eq!(decoded, 3);
+    let DecodeError::Changed {
+        property, from, to, ..
+    } = error
+    else {
+        panic!("the change of colour tags gives {error:?}");
+    };
+    assert_eq!(
+        (property, from.as_str(), to.as_str()),
+        (
+            "the colour tags",
+            "primaries bt709, transfer function bt709, matrix bt709, range narrow",
+            "primaries smpte170m, transfer function smpte170m, matrix smpte170m, range narrow"
+        )
+    );
+}
+
+#[test]
+fn a_picture_size_that_changes_ends_the_decoding() {
+    let (decoded, error) = error_of("size-changes.h264");
+    assert_eq!(decoded, 3);
+    let DecodeError::Changed {
+        position,
+        property,
+        from,
+        to,
+    } = error
+    else {
+        panic!("the size change gives {error:?}");
+    };
+    assert_eq!(position.frame, 3);
+    assert_eq!(
+        (property, from.as_str(), to.as_str()),
+        ("the picture size", "64 by 32", "16 by 8")
+    );
+}
+
+#[test]
+fn a_frame_missing_from_an_h264_stream_is_damage() {
+    // The fifth of nine frames, each of which depends on the one before, was never written.
+    // FFmpeg decodes on with a copy of an earlier frame and reports no error.
+    for name in ["damaged-missing-frame.mp4", "damaged-missing-frame.h264"] {
+        let message = damage(name);
+        assert!(
+            message.contains("from frame number 3 to 5"),
+            "{name}: {message}"
+        );
+    }
+}
+
+#[test]
+fn an_unused_picture_set_does_not_hide_a_missing_h264_frame() {
+    let (decoded, error) = error_of("damaged-missing-frame-after-unused-pps.h264");
+    let DecodeError::Damaged { position, message } = error else {
+        panic!("expected missing-frame damage, got {error:?}");
+    };
+    assert_eq!(decoded, 4);
+    assert_eq!(position.frame, 4);
+    assert_eq!(position.byte, Some(2060));
+    assert_eq!(
+        message,
+        "the H.264 stream goes from frame number 3 to 5, so at least one frame is missing"
+    );
+}
+
+#[test]
+fn an_unused_picture_set_preserves_every_frame_of_a_complete_h264_file() {
+    let original = frames("h264-no-timestamps.h264", &once());
+    let with_unused_set = frames("h264-unused-pps.h264", &once());
+    assert_eq!(original.len(), 9);
+    assert_eq!(with_unused_set, original);
+}
+
+#[test]
+fn a_frame_missing_between_frames_nothing_depends_on_is_damage() {
+    // I P b b P b b P b without the second P. The b frames around the hole carry the numbers
+    // 2 and 3, which follow each other, and the last frame others depend on had the number 1.
+    let message = damage("damaged-missing-frame-after-b-frames.h264");
+    assert!(message.contains("from frame number 1 to 3"), "{message}");
+}
+
+#[test]
+fn an_h264_stream_that_starts_without_an_idr_picture_is_followed_too() {
+    // The last five frames of a longer stream, and the same without the third of them.
+    assert_eq!(frames("h264-starts-without-idr.h264", &once()).len(), 5);
+    let message = damage("damaged-missing-frame-without-idr.h264");
+    assert!(message.contains("from frame number 5 to 7"), "{message}");
+}
+
+#[test]
+fn a_frame_missing_after_the_parameter_sets_changed_is_damage() {
+    // An FLV file states new parameter sets in the middle, for frame numbers of four bits
+    // where they had five. The third frame after the change was never written.
+    let message = damage("damaged-missing-frame-after-new-parameter-sets.flv");
+    assert!(message.contains("from frame number 1 to 3"), "{message}");
+}
+
+#[test]
+fn a_packet_without_data_is_damage_outside_theora() {
+    // The third frame of a raw video in NUT is stored with a size of 0.
+    let message = damage("damaged-empty-packet.nut");
+    assert_eq!(message, "the container gives a packet without data");
+}
+
+// Some damage leaves no sign. The two tests below pin what happens today, so that a change in
+// FFmpeg or in this crate shows up. Why:
+// `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
+
+#[test]
+fn a_missing_frame_that_nothing_depends_on_is_not_noticed() {
+    // I P b b P b b P b without the first b.
+    let name = "unnoticed-missing-frame-nothing-depends-on.h264";
+    assert_eq!(frames(name, &once()).len(), 8);
+}
+
+#[test]
+fn a_bare_stream_cut_at_a_frame_boundary_reads_as_a_shorter_video() {
+    // The whole stream has nine frames, see `h264-no-timestamps.h264`.
+    assert_eq!(
+        frames("unnoticed-cut-at-a-frame-boundary.h264", &once()).len(),
+        8
+    );
+}
+
+#[test]
+fn frame_times_out_of_the_decoders_order_are_refused() {
+    // Two frames nothing depends on swap their times. The decoder shows them in its order, and
+    // the second's decoding time would place it one frame on, but the frame after it does not
+    // follow one frame later.
+    let (decoded, error) = error_of("times-out-of-order.mp4");
+    assert_eq!(decoded, 3);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 3);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotOneFrameAfterAPlacedFrame {
+            placed: 10_800,
+            current: 10_800,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("is not one frame after that, so when the frames are shown is unclear"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn an_early_frame_after_a_near_repeat_at_the_end_is_refused() {
+    // The key frame after the placed near repeat is the last frame. FFmpeg has no later packet to
+    // take its decoding time from, so nothing places it one frame after the repeated frame.
+    let (decoded, error) = error_of("times-early-frame-after-a-near-repeat-at-the-end.mp4");
+    assert_eq!(decoded, 9);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 9);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotOneFrameAfterAPlacedFrame {
+            placed: 28_800,
+            current: 28_800,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("is not one frame after that, so when the frames are shown is unclear"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn a_time_that_steps_back_at_a_join_is_refused() {
+    // From frame 9 on every time is one frame early, as when two segments that overlap by one
+    // frame are joined. Matroska stores no decoding times, so nothing gives frame 9 another place.
+    let (decoded, error) = error_of("times-step-back-at-a-join.mkv");
+    assert_eq!(decoded, 9);
+    let DecodeError::Timestamp { position, problem } = error else {
+        panic!("gives {error:?}");
+    };
+    assert_eq!(position.frame, 9);
+    assert_eq!(
+        problem,
+        TimestampProblem::NotIncreasing {
+            previous: 320,
+            current: 320,
+        }
+    );
+    assert!(
+        problem
+            .to_string()
+            .contains("when the frame is shown is unclear"),
+        "{problem}"
+    );
+}
+
+#[test]
+fn fcc_without_primaries_is_refused() {
+    let error = VideoFile::open_with(fixture("ffv1-fcc-no-primaries.mkv"), &once())
+        .err()
+        .expect("absent primaries cannot be inferred for FCC");
+    assert_eq!(
+        error,
+        DecodeError::UnsupportedColour {
+            property: ColourProperty::Primaries,
+            tag: "not stated for the FCC matrix".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn ycgco_without_primaries_is_refused() {
+    let error = VideoFile::open_with(fixture("ffv1-ycgco-no-primaries.mkv"), &once())
+        .err()
+        .expect("absent primaries cannot be inferred for YCgCo");
+    assert_eq!(
+        error,
+        DecodeError::UnsupportedColour {
+            property: ColourProperty::Primaries,
+            tag: "not stated for the YCgCo matrix".to_owned(),
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "unsupported primaries not stated for the YCgCo matrix"
+    );
+}

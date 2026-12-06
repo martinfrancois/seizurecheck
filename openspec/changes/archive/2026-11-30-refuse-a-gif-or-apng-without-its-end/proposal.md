@@ -3,8 +3,8 @@
 A GIF file cut before its trailer, and an APNG file cut before its `IEND` chunk, got a verdict on
 the frames up to the cut and no note, because FFmpeg reads both formats to the end of the file
 without the mark. An APNG file cut between two data chunks of its last frame got a verdict on a
-part of that frame. [Issue 13](https://github.com/martinfrancois/psecheck/issues/13) keeps these
-two formats as the last cut files psecheck does not see.
+part of that frame. [Issue 13](https://github.com/martinfrancois/seizurecheck/issues/13) keeps these
+two formats as the last cut files seizurecheck does not see.
 
 ## What Changes
 
@@ -26,6 +26,6 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/plays.rs`, `apng.rs` and `stated_length.rs`, new decoder fixtures cut
+`crates/seizurecheck-decode/src/plays.rs`, `apng.rs` and `stated_length.rs`, new decoder fixtures cut
 from a new and an existing one, and the documentation of cut files. No analysis rule, analysis
 version or reference verdict changes.

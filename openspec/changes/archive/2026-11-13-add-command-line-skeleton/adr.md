@@ -19,7 +19,7 @@ dependencies. None of those choices can be read off the files they produced.
 - Added docs/adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md: Renovate
   proposes updates after a seven-day wait, in two weekly bundles.
 - Added docs/adr/0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md: the
-  workspace starts with `psecheck-core`, `psecheck-cli` and `xtask`, the command reads its
+  workspace starts with `seizurecheck-core`, `seizurecheck-cli` and `xtask`, the command reads its
   arguments by hand until it has a real option, and it exits with code 2 until analysis exists.
 
 The meaning of the exit codes 0, 1 and 2 is the owner's product decision. The record for it is

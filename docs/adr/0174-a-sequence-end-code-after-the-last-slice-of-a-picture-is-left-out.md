@@ -12,8 +12,8 @@ Narrowed by
 [ADR 0185](0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md),
 which refuses a file where the stream goes on after a code this record leaves to FFmpeg, or where
 a sequence header changes its values without a code, and by
-[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md),
-which refuses every field picture and says of a layout this record refuses that psecheck does
+[ADR 0186](0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md),
+which refuses every field picture and says of a layout this record refuses that seizurecheck does
 not read it, not that the file is damaged, and by
 [ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md),
 which keeps zero bytes before a code in the packet and judges them, in MPEG-2 too, by the order
@@ -29,7 +29,7 @@ ISO/IEC 11172-2 ends every MPEG-1 video sequence with the sequence end code `00 
 6.2.2). A stream that follows either standard to the letter therefore ends with the code, and a
 stream joined from two sequences may carry it between them.
 [Issue 99, streams that end with their sequence end code get no
-verdict](https://github.com/martinfrancois/psecheck/issues/99) found that psecheck refuses such
+verdict](https://github.com/martinfrancois/seizurecheck/issues/99) found that seizurecheck refuses such
 streams with exit code 2.
 
 The cause, read in FFmpeg 9.0.2:
@@ -42,7 +42,7 @@ The cause, read in FFmpeg 9.0.2:
   picture, `mpeg_decode_slice` counts the bits left in that rest. Without the code, they are the
   0 to 7 zero bits that pad the slice to a whole byte. With it, they are those bits plus the
   32 bits of the code: 38 in the fixture of the issue. The first 23 of them are zero, so FFmpeg
-  without error detection accepts them, but with `bitstream`, which psecheck sets
+  without error detection accepts them, but with `bitstream`, which seizurecheck sets
   ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)), more than 8 bits left is an
   error: `end mismatch`, and the slice is concealed.
 * A packet that holds only the 4 bytes of the code is read by FFmpeg as the end of the stream,
@@ -70,7 +70,7 @@ without letting damage near the code through?
 * A damaged file never gets a verdict
   ([ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)).
   Here a file is damaged when a decoder that follows the standard could show other pictures
-  than the ones psecheck analysed.
+  than the ones seizurecheck analysed.
 * A stream whose syntax the standard allows as it stands gets a verdict.
 * `bitstream` stays on, so FFmpeg's check keeps covering every bit of every slice.
 * One mechanism for what is left out at the end of an MPEG packet: the held packets of ADR 0172.
@@ -98,7 +98,7 @@ The decoder checks the code in one place only: where it ends a packet right afte
 of a picture, which is where FFmpeg's parser puts it. A code anywhere else goes to FFmpeg
 unchecked, and FFmpeg reads past it: after user data or a `sequence_error_code`, at the start of
 a packet or alone in a packet, as a Matroska file can store it.
-[Issue 112](https://github.com/martinfrancois/psecheck/issues/112) covers those codes and what
+[Issue 112](https://github.com/martinfrancois/seizurecheck/issues/112) covers those codes and what
 follows them.
 
 The decoder holds back a packet of an MPEG-1 or MPEG-2 video stream that ends in the 4 bytes of a
@@ -125,7 +125,7 @@ In every other case the file gets no verdict, and the message says why:
   that the code was written into or a group of pictures whose sequence header is gone show
   damage or a stream outside the standards. Zero bytes there are refused too: stuffing before a
   new sequence is allowed, but zeros that nothing follows are not, and they are the shape in
-  which [a missing last row passes FFmpeg](https://github.com/martinfrancois/psecheck/issues/106).
+  which [a missing last row passes FFmpeg](https://github.com/martinfrancois/seizurecheck/issues/106).
 * A new sequence whose first picture is not an I picture. It predicts from a picture that the
   new sequence does not have.
 * A first I picture that codes one field of a frame. Its frame takes two pictures, which a
@@ -145,7 +145,7 @@ The decoder refuses these itself instead of sending the packet to FFmpeg whole. 
 code would let the slice before a missing last row end cleanly, and FFmpeg's error concealment
 lets the last row of an MPEG-2 picture with an odd number of rows go missing without an error
 ([issue 106, a missing last row of an MPEG-2
-picture](https://github.com/martinfrancois/psecheck/issues/106)).
+picture](https://github.com/martinfrancois/seizurecheck/issues/106)).
 
 When the code is left out, the decoder sends the packet without its last 4 bytes and turns those
 bytes into zero bytes, the padding FFmpeg asks for after a packet's data. FFmpeg then reads the
@@ -199,21 +199,21 @@ the shape ADR 0172 accepts for zeros in place of a joined clip.
   shows it the same when the flag is right.
 * Bad, because a stream that joins sequences of other sizes, rates or other parameters with the
   code is refused, although the standards allow it. FFmpeg cannot be made to start afresh at the
-  code, so psecheck cannot show that it reads such a sequence as every decoder does.
+  code, so seizurecheck cannot show that it reads such a sequence as every decoder does.
 * Bad, because the decoder holds back the packet with the code until the next one or two packets
   are read.
 * Bad, because a code that does not end a packet after a slice is not checked yet, and a file
   that joins an MPEG-2 sequence and an MPEG-1 sequence with such a code still gets a verdict on
   pictures FFmpeg decodes wrongly
-  ([issue 112](https://github.com/martinfrancois/psecheck/issues/112)).
+  ([issue 112](https://github.com/martinfrancois/seizurecheck/issues/112)).
 * Bad, because a new sequence after the code whose first I picture is coded as two fields is
   refused, although the standards allow it. MPEG-2 field pictures in an elementary, program or
   transport stream get no verdict anyway, as FFmpeg reports an error at their first field
-  ([issue 104](https://github.com/martinfrancois/psecheck/issues/104)).
+  ([issue 104](https://github.com/martinfrancois/seizurecheck/issues/104)).
 
 ### Confirmation
 
-`crates/psecheck-decode/src/stuffing.rs` holds the rule and its unit tests: a code at the end of
+`crates/seizurecheck-decode/src/stuffing.rs` holds the rule and its unit tests: a code at the end of
 the stream, one that waits for the picture after the first I picture, a closed and an open group
 with an I, a P, a B or no picture after its I picture, in the same packet or the next, an I
 picture coded as a frame or as fields, a sequence without a group header, a new
@@ -224,7 +224,7 @@ slice, a bare group header or zero bytes after the code, a code after headers on
 and a code that bytes follow, and zero stuffing before the code in a group that the next group
 confirms and in the last group.
 
-`crates/psecheck-decode/tests/decode/end_codes.rs` decodes the fixtures from `generate.sh`:
+`crates/seizurecheck-decode/tests/decode/end_codes.rs` decodes the fixtures from `generate.sh`:
 
 * `mpeg1.m1v`, `mpeg2.m2v`, `mpeg1-joined.m1v` and `mpeg2-joined.m2v` with the code at the end
   or between the joined sequences decode to the pictures and times of the files without it, and
@@ -290,7 +290,7 @@ The decoder would stay as it was, and FFmpeg's `end mismatch` would refuse the f
 
 Measured on 2026-11-15 with FFmpeg 8.1.3 (the Alpine package `generate.sh` uses) on copies of
 `mpeg1.m1v` and `mpeg2.m2v` with the code appended: `-err_detect bitstream` reports
-`end mismatch left=39` and `left=36` on the last picture, and psecheck built from `main` at
+`end mismatch left=39` and `left=36` on the last picture, and seizurecheck built from `main` at
 7cdee68 refuses both at frame 7. The two left counts are the 32 bits of the code plus the bits
 that pad the last slice to a byte. None of the three MPEG clips of the real footage ends with the
 code.
@@ -301,7 +301,7 @@ when FFmpeg read on, and an MPEG-1 sequence of flashing frames after an MPEG-2 s
 all white after a drain and a flush. All three are refused now. A stream that starts a group
 without its I picture, or changes its parameters in a repeated sequence header without the code,
 gets a verdict on `main` with or without this rule: [issue 107, MPEG streams that break header
-rules FFmpeg does not check](https://github.com/martinfrancois/psecheck/issues/107).
+rules FFmpeg does not check](https://github.com/martinfrancois/seizurecheck/issues/107).
 
 The clause numbers of ISO/IEC 11172-2 come from the text of its Draft International Standard, as
 in ADR 0172. Those of ISO/IEC 13818-2 are the ones decoders cite for its syntax tables; no

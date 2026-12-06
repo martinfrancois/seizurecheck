@@ -22,12 +22,12 @@ scores above 25. For a PNG file two readers answer:
   as a chunk other than `IDAT` ends past the bytes it was given.
 
 So an animated PNG with a large chunk before its first frame, such as a text or ICC profile chunk
-after `IHDR` or after `acTL`, is read by `png_pipe`. psecheck then refused it as a still image,
+after `IHDR` or after `acTL`, is read by `png_pipe`. seizurecheck then refused it as a still image,
 and the same file written twice, one copy after the `IEND` chunk of the other, got a verdict on the
 two default images only: a pass under every rule set where the animation fails
-([issue 329](https://github.com/martinfrancois/psecheck/issues/329)).
+([issue 329](https://github.com/martinfrancois/seizurecheck/issues/329)).
 
-Measured with psecheck's decoder and the pinned FFmpeg 9.0.2. Each file is `apng-rgba-8.apng`
+Measured with seizurecheck's decoder and the pinned FFmpeg 9.0.2. Each file is `apng-rgba-8.apng`
 (3 frames 100 ms apart, playing for ever) with the change in the first column, under the names
 `.apng` and `.png`:
 
@@ -44,13 +44,13 @@ With the APNG reader, every complete file in the table gives the 3 frames of `ap
 the same pixels at the same times, and the play count. The FFmpeg 8.1.3 command line gives the same
 readers and frames with `-probesize` and `-formatprobesize` of 5,000,000 and with `-f apng`.
 
-How should psecheck open an animated PNG whose chunks before its first frame do not fit FFmpeg's
+How should seizurecheck open an animated PNG whose chunks before its first frame do not fit FFmpeg's
 first probe?
 
 ## Decision Drivers
 
 * A frame left out can be the one that flashes: missing a hazard is worse than a false rejection.
-* The frames psecheck analyses are those FFmpeg's APNG reader reads from an animated PNG that fits
+* The frames seizurecheck analyses are those FFmpeg's APNG reader reads from an animated PNG that fits
   the probe.
 * Every other file keeps the reader FFmpeg chooses.
 
@@ -90,12 +90,12 @@ such a file, every rule set's analysis version goes up by one.
 ### Confirmation
 
 `an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_is_read_as_an_animation` in
-`crates/psecheck-decode/tests/decode/images.rs` and `images_decode_to_the_source_on_a_white_backdrop`
+`crates/seizurecheck-decode/tests/decode/images.rs` and `images_decode_to_the_source_on_a_white_backdrop`
 in `lossless.rs` run the fixtures `apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng` and
 `apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng`, which `generate.sh` writes.
 `an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_verdict_of_its_frames`
-in `crates/psecheck-cli/tests/cli.rs` checks that both fail under every rule set. The unit tests in
-`crates/psecheck-decode/src/apng.rs` cover the signature, the order and lengths of `IHDR` and
+in `crates/seizurecheck-cli/tests/cli.rs` checks that both fail under every rule set. The unit tests in
+`crates/seizurecheck-decode/src/apng.rs` cover the signature, the order and lengths of `IHDR` and
 `acTL`, a frame count of 0, the largest picture size, a chunk cut short and a length above
 2^31 - 1.
 
@@ -103,10 +103,10 @@ in `crates/psecheck-cli/tests/cli.rs` checks that both fail under every rule set
 
 ### Run the test of FFmpeg's APNG probe on the whole file, and open a file that passes with the APNG reader
 
-psecheck reads the chunks up to the first `IDAT` chunk as `apng_probe` does, without its limit of
+seizurecheck reads the chunks up to the first `IDAT` chunk as `apng_probe` does, without its limit of
 bytes, and names FFmpeg's `apng` reader when it opens a file that passes.
 
-* Good, because FFmpeg's own APNG reader reads the file, with every check psecheck already has for
+* Good, because FFmpeg's own APNG reader reads the file, with every check seizurecheck already has for
   it.
 * Good, because it changes nothing for a file the probe already decides, since `apng` scores above
   `png_pipe` where both answer.
@@ -114,7 +114,7 @@ bytes, and names FFmpeg's `apng` reader when it opens a file that passes.
 
 ### Raise FFmpeg's probe size
 
-psecheck sets FFmpeg's `probesize` and `formatprobesize` options high enough for the chunks before
+seizurecheck sets FFmpeg's `probesize` and `formatprobesize` options high enough for the chunks before
 the first frame.
 
 * Bad, because it changes nothing: `png_pipe` scores 99 on the first 2,048 bytes, so FFmpeg keeps
@@ -122,7 +122,7 @@ the first frame.
 
 ### Refuse a PNG file that holds an `acTL` chunk but is read as a still picture
 
-psecheck refuses such a file with a reason that names the chunk FFmpeg's probe did not reach.
+seizurecheck refuses such a file with a reason that names the chunk FFmpeg's probe did not reach.
 
 * Good, because no wrong verdict is given.
 * Bad, because a complete animation that FFmpeg reads well gets no verdict.
@@ -132,4 +132,4 @@ psecheck refuses such a file with a reason that names the chunk FFmpeg's probe d
 A PNG file whose `acTL` chunk comes after its first `IDAT` chunk is no animation under the APNG
 format, and FFmpeg's probe does not take it either; it keeps the reader FFmpeg chooses. A default
 image that is not part of the animation is
-[issue 333](https://github.com/martinfrancois/psecheck/issues/333) and does not change here.
+[issue 333](https://github.com/martinfrancois/seizurecheck/issues/333) and does not change here.

@@ -15,7 +15,7 @@ Both reported phases still produce no stationary failure. The frame map compares
 with a neighbour perpendicular to its chosen scan direction. Between scan directions this
 neighbour crosses the fine rows, so coherent rows lose their connected area.
 How should a verified lattice supply the neighbour for its coherence test?
-[Issue 246](https://github.com/martinfrancois/psecheck/issues/246)
+[Issue 246](https://github.com/martinfrancois/seizurecheck/issues/246)
 
 ## Decision Drivers
 
@@ -72,7 +72,7 @@ to the fitted row.
 
 * Bad, because both reported phases still gave zero stationary failures in this experiment.
   Even an ideal continuous grating at the same angle and pitch failed the coherence check.
-  [Issue 255](https://github.com/martinfrancois/psecheck/issues/255) tracks that ordinary-scan limit.
+  [Issue 255](https://github.com/martinfrancois/seizurecheck/issues/255) tracks that ordinary-scan limit.
 
 ### Lower the coherence threshold
 

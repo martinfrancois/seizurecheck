@@ -43,7 +43,7 @@ This was the agent's recommendation.
 
 ### Consequences
 
-* Good, because psecheck can run in scripts, batch jobs and CI, and its exit code can gate a build
+* Good, because seizurecheck can run in scripts, batch jobs and CI, and its exit code can gate a build
   ([ADR 0027](0027-command-defaults-exit-codes-and-report.md)).
 * Good, because the analysis lives in a library with no user interface, which a desktop or web front
   end can call later.
@@ -52,7 +52,7 @@ This was the agent's recommendation.
 
 ### Confirmation
 
-The workspace has a library crate for the analysis and a crate that builds the `psecheck` binary
+The workspace has a library crate for the analysis and a crate that builds the `seizurecheck` binary
 ([ADR 0006](0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md)). The
 command's behaviour is specified in `openspec/specs/` and covered by its tests.
 
@@ -60,7 +60,7 @@ command's behaviour is specified in `openspec/specs/` and covered by its tests.
 
 ### Command-line program with a reusable library inside
 
-A `psecheck` command that takes a file and writes a JSON result and an HTML report, built on a
+A `seizurecheck` command that takes a file and writes a JSON result and an HTML report, built on a
 library that holds all the analysis.
 
 * Good, because it fits unattended runs and gives the same verdict on every platform.

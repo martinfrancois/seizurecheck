@@ -4,7 +4,7 @@
 
 The NHK/JBA guideline gives a reading for HDR video "containing bright regions above 200 cd/m2".
 ADR 0050 applied it to every PQ and HLG file, whatever its brightest region
-([issue 56](https://github.com/martinfrancois/psecheck/issues/56)). The two readings differ for a
+([issue 56](https://github.com/martinfrancois/seizurecheck/issues/56)). The two readings differ for a
 darker state of 160 cd/m2 or more: the numbers for SDR content count a change of 20 cd/m2, the
 reading for HDR content needs more than 1/8 of the darker state, 20 to 25 cd/m2 there. A change
 from 178.61 to 199.30 cd/m2 in a PQ file that never goes above 200 cd/m2 passed where the SDR
@@ -40,10 +40,10 @@ None.
 
 ## Impact
 
-- `psecheck-core`: `rule_set.rs` (`Numbers`, the level), `rule_set/nhk_jba.rs`,
+- `seizurecheck-core`: `rule_set.rs` (`Numbers`, the level), `rule_set/nhk_jba.rs`,
   `rule_set/interpretation.rs`, `analysis.rs` (the level per photometry stage, the second states
   and stages, which result is kept), the analysis version of NHK/JBA.
-- `psecheck-cli`: `mapping.rs` reads the numbers from the result.
+- `seizurecheck-cli`: `mapping.rs` reads the numbers from the result.
 - Verdicts: NHK/JBA on PQ and HLG content with no pixel above 200 cd/m2.
 - Docs: ADR 0211, notes in ADR 0050 and ADR 0165, `CONTEXT.md`, the restated guideline, the
   analysis model, the page of what a pass does not cover.

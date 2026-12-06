@@ -8,7 +8,7 @@ index at the end. A file cut at a packet boundary falls short of that statement,
 without an error and got verdicts for the frames it kept.
 
 Issue: [Notice a stream without an index that ends
-early](https://github.com/martinfrancois/psecheck/issues/13).
+early](https://github.com/martinfrancois/seizurecheck/issues/13).
 
 ## What Changes
 
@@ -32,8 +32,8 @@ None.
 
 ## Impact
 
-- `crates/psecheck-decode/src/stated_length.rs`, `ffi/mod.rs`, `info.rs`
-- `crates/psecheck-report/src/model.rs`, `html/view.rs` and the schema
+- `crates/seizurecheck-decode/src/stated_length.rs`, `ffi/mod.rs`, `info.rs`
+- `crates/seizurecheck-report/src/model.rs`, `html/view.rs` and the schema
 - Fixtures `damaged-cut-at-a-frame-boundary.*`, `unstated-length-written-to-a-pipe.*` and
   `wmv2-small-packets.asf`
 - ADR 0222, `CONTEXT.md`, `docs/reading-the-output.md`, `docs/what-a-pass-does-not-cover.md`

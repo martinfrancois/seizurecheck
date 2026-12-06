@@ -8,7 +8,7 @@ with its identifier, and the words of the motion note change. Both narrow earlie
 ## Decision records of this change
 
 - Added docs/adr/0166-report-sentences-name-an-interpretation-by-its-reading.md: a report sentence
-  names an interpretation by the reading psecheck applies, with its identifier in parentheses, and
+  names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and
   the motion note names areas that flash in opposite directions.
 - Narrowed docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md by
   ADR 0166: the words of the motion note.

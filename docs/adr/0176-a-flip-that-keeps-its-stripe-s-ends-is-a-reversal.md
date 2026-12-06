@@ -18,7 +18,7 @@ pixels at one end of each stripe, all on one side. A reversal of contrast flips 
 its deep flips and its flips on both sides make the tile changing.
 
 That holds only where a tile sees whole stripes.
-[Issue 92](https://github.com/martinfrancois/psecheck/issues/92) found the case where it does
+[Issue 92](https://github.com/martinfrancois/seizurecheck/issues/92) found the case where it does
 not: upright stripes with a period of 20 pixels over `rect(110, 110, 804, 645)` at 1920 x 1080,
 reversing every 8 frames, 25.009% of the frame, pass under all four rule sets with a pattern
 rule. Column 110 starts a stripe 10 pixels wide, and the tile column from column 96 holds only
@@ -127,8 +127,8 @@ changes, so step 3 does not apply, and the stricter reading stands.
 ### Confirmation
 
 `a_flip_that_keeps_both_ends_of_its_stripe_is_deep` in
-`crates/psecheck-core/src/pattern/motion.rs` tests the rule on one pixel.
-`crates/psecheck-core/tests/pattern/tile_edges.rs` tests the two cases of issue 92, reversing
+`crates/seizurecheck-core/src/pattern/motion.rs` tests the rule on one pixel.
+`crates/seizurecheck-core/tests/pattern/tile_edges.rs` tests the two cases of issue 92, reversing
 patterns of 25.009% at unaligned positions in all four orientations, one whose first tile column
 starts at ten positions across a tile, and a drift whose end tiles hold 2 lines of its stripes.
 `every_test_of_the_set_gives_its_expected_verdicts_and_warnings` holds the drift tests of the

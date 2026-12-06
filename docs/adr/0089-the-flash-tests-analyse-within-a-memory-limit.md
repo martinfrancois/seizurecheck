@@ -13,7 +13,7 @@ replaces this decision with flash-only analyses and a limit of 1.8 GB.
 
 ## Context and Problem Statement
 
-The flash tests of `psecheck-core` are one test binary with 340 tests. Most analyse frames of a
+The flash tests of `seizurecheck-core` are one test binary with 340 tests. Most analyse frames of a
 few pixels. Some analyse frames of 1920 by 1080 and 3840 by 2160 pixels, because the windows of
 WCAG 2.3.1 and the Trace Center 2024 proposal scale with the frame
 ([ADR 0049](0049-flash-area-windows-scale-with-the-frame.md)). An analysis of sRGB content holds
@@ -31,7 +31,7 @@ tests keep their frame sizes without their memory growing with the number of cor
 * The tests at 1920 by 1080 and 3840 by 2160 prove limits that depend on the frame size, so they
   keep their frames.
 * `cargo test` behaves the same inside and outside `ci/run`.
-* An installed `psecheck` behaves as before.
+* An installed `seizurecheck` behaves as before.
 
 ## Considered Options
 
@@ -47,7 +47,7 @@ Chosen option: "A limit on the analyses that run at once, and glibc's mmap thres
 because it is the only one measured that brings the binary from 9.7 GB to 2.2 GB wherever
 `cargo test` runs, and it changes no test.
 
-* `analyse_frames` in `crates/psecheck-core/tests/flash/support.rs` waits until its analysis
+* `analyse_frames` in `crates/seizurecheck-core/tests/flash/support.rs` waits until its analysis
   fits next to the running ones. It estimates 70 bytes per pixel, plus 60 bytes per pixel for
   each rule set and 50 for each pattern detector, and lets 1.3 GB run at once. An analysis
   above 1.3 GB runs alone. Every test that analyses a large frame goes through it. The tests
@@ -80,8 +80,8 @@ because it is the only one measured that brings the binary from 9.7 GB to 2.2 GB
 ### Confirmation
 
 The comments at `MALLOC_MMAP_THRESHOLD_` in `.cargo/config.toml` and at `ANALYSIS_BYTES_AT_ONCE`
-in `crates/psecheck-core/tests/flash/support.rs` name this record. To measure again, run
-`cargo test --locked -p psecheck-core --test flash` and read `VmHWM` in `/proc/<pid>/status` of
+in `crates/seizurecheck-core/tests/flash/support.rs` name this record. To measure again, run
+`cargo test --locked -p seizurecheck-core --test flash` and read `VmHWM` in `/proc/<pid>/status` of
 the test process before it ends.
 
 ## Pros and Cons of the Options

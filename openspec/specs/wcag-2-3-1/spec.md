@@ -1,7 +1,7 @@
 # wcag-2-3-1 Specification
 
 ## Purpose
-The limits of WCAG Success Criterion 2.3.1, "Three Flashes or Below Threshold", that psecheck checks
+The limits of WCAG Success Criterion 2.3.1, "Three Flashes or Below Threshold", that seizurecheck checks
 a video against. The criterion reads the same in WCAG 2.0, 2.1 and 2.2, so one rule set covers the
 three. Today these are the limits for luminance flashes and red flashes on SDR and HDR content.
 
@@ -12,31 +12,20 @@ three. Today these are the limits for luminance flashes and red flashes on SDR a
 The rule set SHALL name its standard as "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1" and SHALL
 say that it follows the text of WCAG 2.2 with the current definition of a red flash. Its verdicts
 SHALL not be provisional. Its analysis version SHALL go up with every change that could alter a
-verdict against this criterion, as ADR 0032 records, and `crates/psecheck-core/tests/rule_set.rs`
+verdict against this criterion, as ADR 0032 and ADR 0329 record, and `crates/seizurecheck-core/tests/rule_set.rs`
 pins the current number. The single choice is recorded in ADR 0010.
 
 #### Scenario: The label of the rule set
 
 - **WHEN** a video is analysed against WCAG 2.3.1
 - **THEN** the result names WCAG 2.0, 2.1 and 2.2, the analysis version that
-  `crates/psecheck-core/tests/rule_set.rs` pins, and is not provisional
-
-#### Scenario: The first analysis version
-
-- **WHEN** a result names analysis version 1
-- **THEN** it covers SDR content only
-
-#### Scenario: The second analysis version
-
-- **WHEN** a result names analysis version 2
-- **THEN** a transition in the direction of the pixel's last one continued that run however long
-  ago the last one was
+  `crates/seizurecheck-core/tests/rule_set.rs` pins, and is not provisional
 
 ### Requirement: A luminance transition is a change of 10% of white or more below 80% of white
 
 Under WCAG 2.2, in the definition of general flash and red flash thresholds, a change in relative
 luminance SHALL count as a transition when the brighter state exceeds the darker one by 10% or
-more of the maximum relative luminance and the darker state is below 0.80. psecheck measures SDR
+more of the maximum relative luminance and the darker state is below 0.80. seizurecheck measures SDR
 content on a screen with white at 200 cd/m2, so the limits are 20 cd/m2 and 160 cd/m2, compared
 in units of 1/65,536 cd/m2.
 
@@ -119,7 +108,7 @@ the window is 341 by 256 CSS pixels, scaled to the frame. The failure SHALL name
 
 ### Requirement: Fine, balanced patterns do not count
 
-WCAG 2.2 excepts fine, balanced patterns with squares smaller than 0.1 degree. psecheck SHALL drop
+WCAG 2.2 excepts fine, balanced patterns with squares smaller than 0.1 degree. seizurecheck SHALL drop
 a transition under this rule set when no square of 0.1 degree around its pixel changes in one
 direction at that frame, and the rising and falling transitions in a box of 0.2 degree around it
 differ by a quarter of their number or less. A verdict SHALL list this interpretation only when a

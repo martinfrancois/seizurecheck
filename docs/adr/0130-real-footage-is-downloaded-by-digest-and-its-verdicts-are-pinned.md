@@ -14,12 +14,12 @@ also pins the digest of its report.
 ## Context and Problem Statement
 
 [ADR 0031](0031-reference-set-storage.md) puts the harmless real footage in a public media
-repository and says that psecheck downloads clips by checksum. Step 2 of the four-step procedure
+repository and says that seizurecheck downloads clips by checksum. Step 2 of the four-step procedure
 ([ADR 0015](0015-four-step-procedure-for-interpretations.md)) needs that footage run through the
 command, and [ADR 0032](0032-tool-version-and-analysis-version-per-standard.md) asks that a
 change to the analysis shows which reference videos changed verdict. Openly licensed footage that
 flashes also exists, but at its original sources only, some of it hundreds of megabytes. How does
-the repository name the clips, fetch them, run them and keep what psecheck said about them, without
+the repository name the clips, fetch them, run them and keep what seizurecheck said about them, without
 storing any video and without a large download on every check?
 
 ## Decision Drivers
@@ -30,13 +30,13 @@ storing any video and without a large download on every check?
 * The run works offline once the clips are there, and says what it skipped.
 * A full run is slow (about 10 frames per second at 1920 by 1080 today) and needs up to 3.7 GiB at
   4K, so it can't be part of every check unasked.
-* What a clip is expected to get comes from a source or written reasoning, never from psecheck's
+* What a clip is expected to get comes from a source or written reasoning, never from seizurecheck's
   own output, and a difference between the two stays visible.
 
 ## Considered Options
 
 * A list and a pinned results file in `docs/reference-set/`, run by an xtask
-* Rust tests in `psecheck-cli` that download the clips
+* Rust tests in `seizurecheck-cli` that download the clips
 * A copy of the clip list with its digests in this repository
 
 ## Decision Outcome
@@ -55,19 +55,19 @@ results file can be compared, recorded again and reviewed like any other text.
   verdict. A difference is written down as a `[[finding]]`. A run fails on a difference without a
   finding and on a finding that no longer matches, so the findings stay true. Footage that flashes
   has no outside verdict; its results are observations.
-* `cargo xtask real-footage` keeps the files in the directory that `PSECHECK_FOOTAGE` names,
+* `cargo xtask real-footage` keeps the files in the directory that `SEIZURECHECK_FOOTAGE` names,
   outside the checkout. It downloads a missing file with `curl`, refuses a file whose SHA3-256
-  digest differs, builds the command in the release profile and runs `psecheck --json -` on one
+  digest differs, builds the command in the release profile and runs `seizurecheck --json -` on one
   clip at a time. `--offline` skips a missing file and says so; `--record` writes the results.
 * `docs/reference-set/real-footage-results.toml` pins the verdict and the analysis version of
   every rule set per clip, or the reason for no verdict. A run that gets anything else fails and
   lists each change. The reason is pinned word for word, FFmpeg's message included: the FFmpeg
   libraries are pinned by digest, so the text changes only with a deliberate FFmpeg update, and
   that is when a changed refusal should show.
-* `ci/run` mounts the directory when `PSECHECK_FOOTAGE` is set, and `ci/check.sh` then runs the
+* `ci/run` mounts the directory when `SEIZURECHECK_FOOTAGE` is set, and `ci/check.sh` then runs the
   harmless clips with `--offline`. Without the variable, the check does nothing. The footage that
   flashes runs on demand only.
-* The mount is writable, unlike the read-only mount of `PSECHECK_BROADCASTS`, so that the same
+* The mount is writable, unlike the read-only mount of `SEIZURECHECK_BROADCASTS`, so that the same
   `ci/run cargo xtask real-footage` fills the directory. A read-only mount would protect the files
   from change, and the task already checks each file's digest before every use and refuses one
   that changed.
@@ -78,7 +78,7 @@ results file can be compared, recorded again and reviewed like any other text.
   anyone who has the clips, and the results file shows the change in review.
 * Good, because a clip that can't be downloaded or that changed is named, never passed over in
   silence.
-* Bad, because the check covers real footage only where someone set `PSECHECK_FOOTAGE` and
+* Bad, because the check covers real footage only where someone set `SEIZURECHECK_FOOTAGE` and
   filled the directory once (about 75 MB for the harmless clips, 600 MB for the footage that
   flashes).
 * Bad, because the harmless clips take about 8 minutes per check today, most of it in the two
@@ -105,7 +105,7 @@ As described above.
 * Bad, because a run outside the container needs a C toolchain to build the command, like every
   other build.
 
-### Rust tests in `psecheck-cli` that download the clips
+### Rust tests in `seizurecheck-cli` that download the clips
 
 Integration tests that fetch each clip and assert its verdict.
 

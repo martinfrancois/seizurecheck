@@ -35,7 +35,7 @@ None.
 
 ## Impact
 
-- `crates/psecheck-report` gains the HTML writer, a template and a colour palette.
+- `crates/seizurecheck-report` gains the HTML writer, a template and a colour palette.
 - New dependencies `askama` (compile-time templates) and `base64`; `png` is already in the
   workspace.
 - The JSON schema goes to `1.1`; readers of `1.0` keep working because the change only adds a

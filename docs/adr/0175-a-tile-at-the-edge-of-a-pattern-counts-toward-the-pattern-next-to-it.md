@@ -20,7 +20,7 @@ not count toward the pattern's area
 ([ADR 0099](0099-pattern-area-is-the-pixels-of-one-connected-pattern.md)). Every pixel in such a
 tile continues the pattern; the tile fails only because the pattern ends inside it.
 
-[Issue 90](https://github.com/martinfrancois/psecheck/issues/90) found it with upright stripes
+[Issue 90](https://github.com/martinfrancois/seizurecheck/issues/90) found it with upright stripes
 over `rect(100, 100, 650, 798)` at 1920 x 1080, reversing every 8 frames: 25.01% of the frame,
 over the 25% limit for a changing pattern, and a pass under all four rule sets with a pattern
 rule. The tile row from row 896 holds rows 896 and 897 and is dropped, and the 1,300 pixels it
@@ -149,7 +149,7 @@ pattern is a pattern of its own, because the edge tiles between it and the rest 
 Letting them join is the option that joins noise. Reversing patterns lose area at a second place
 that this record does not touch: a tile at the start or the end of the scan lines that holds
 only the pixels nearest one end of their stripes is sorted as flowing
-([issue 92](https://github.com/martinfrancois/psecheck/issues/92)).
+([issue 92](https://github.com/martinfrancois/seizurecheck/issues/92)).
 
 ### Consequences
 
@@ -181,15 +181,15 @@ only the pixels nearest one end of their stripes is sorted as flowing
 
 ### Confirmation
 
-`crates/psecheck-core/tests/pattern/tile_edges.rs` tests the pattern of issue 90; still
+`crates/seizurecheck-core/tests/pattern/tile_edges.rs` tests the pattern of issue 90; still
 patterns of 40.011% and 39.996% at unaligned positions and at the limit on tile edges, upright,
 level and at 45 and 30 degrees; changing ones of 25.009% unaligned in upright and level
 stripes, of 24.992% unaligned and at the limit on tile edges in all four orientations; and a
 changing pattern whose bottom moves across a whole tile.
 `an_edge_belongs_to_the_tile_its_lines_continue_not_to_the_first_beside_it` in
-`crates/psecheck-core/src/pattern/frame_map.rs` tests the owner. The frame-rate tests in
+`crates/seizurecheck-core/src/pattern/frame_map.rs` tests the owner. The frame-rate tests in
 `frame_rates.rs` end their pattern 2 rows after a tile edge. `a_tile_that_holds_the_last_two_lines_of_a_pattern_is_its_edge`
-in `crates/psecheck-core/src/pattern/frame_map.rs` and
+in `crates/seizurecheck-core/src/pattern/frame_map.rs` and
 `an_edge_tile_counts_toward_the_one_pattern_it_is_the_edge_of` in `area.rs` test the rule, and
 `every_test_of_the_set_gives_its_expected_verdicts_and_warnings` the negatives.
 

@@ -34,20 +34,20 @@ The owner's brief: "initially private on GitHub, as soon as it works well I'll m
 
 ## Considered Options
 
-* Every published test passes, plus psecheck's own tests for what nobody has published
+* Every published test passes, plus seizurecheck's own tests for what nobody has published
 * Trace test videos only
 * The first option plus agreement with Harding FPA or PEAT on a sample
 
 ## Decision Outcome
 
-Chosen option: "Every published test passes, plus psecheck's own tests for what nobody has
+Chosen option: "Every published test passes, plus seizurecheck's own tests for what nobody has
 published", because every rule then has a test at its threshold, and real broadcasts guard against a
 tool that passes synthetic tests and fails on real footage.
 
 The bar has four parts. The first three are from Q9, the fourth from Q18:
 
-1. psecheck matches the expected result on all Trace test videos for the rule sets they cover.
-2. psecheck's own generated threshold tests cover what nobody has published: regular patterns, HDR,
+1. seizurecheck matches the expected result on all Trace test videos for the rule sets they cover.
+2. seizurecheck's own generated threshold tests cover what nobody has published: regular patterns, HDR,
    the NHK/JBA guideline and frame rates other than 30. Each is built just above or just below a
    threshold.
 3. A small set of real broadcasts with a documented outcome gets the expected verdict. Those files
@@ -71,7 +71,7 @@ Both were the agent's recommendations.
 ### Consequences
 
 * Good, because the public release comes with evidence for every rule it claims to check.
-* Good, because psecheck's pattern tests will be the first public ones.
+* Good, because seizurecheck's pattern tests will be the first public ones.
 * Bad, because going public waits on pattern, HDR and NHK/JBA work, on a reference set of real
   broadcasts, and on macOS and Windows runs that a private repository cannot run routinely
   ([ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)).
@@ -87,7 +87,7 @@ reading them.
 
 ## Pros and Cons of the Options
 
-### Every published test passes, plus psecheck's own tests for what nobody has published
+### Every published test passes, plus seizurecheck's own tests for what nobody has published
 
 The four-part bar described above: Trace tests, own threshold tests, known real broadcasts and three
 green platforms.
@@ -97,15 +97,15 @@ green platforms.
 
 ### Trace test videos only
 
-Go public once psecheck matches the expected result on every Trace test video.
+Go public once seizurecheck matches the expected result on every Trace test video.
 
 * Good, because it is faster to reach.
-* Bad, because patterns, HDR and the Japanese guideline, about half of what sets psecheck apart from
+* Bad, because patterns, HDR and the Japanese guideline, about half of what sets seizurecheck apart from
   IRIS, would go public untested.
 
 ### The first option plus agreement with Harding FPA or PEAT on a sample
 
-The four-part bar plus a run of Harding FPA or PEAT on a sample of videos, with psecheck agreeing on
+The four-part bar plus a run of Harding FPA or PEAT on a sample of videos, with seizurecheck agreeing on
 each.
 
 * Good, because it is the strongest evidence.

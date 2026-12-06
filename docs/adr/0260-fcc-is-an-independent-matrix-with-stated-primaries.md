@@ -10,7 +10,7 @@ informed: [martinfrancois]
 
 ## Context and Problem Statement
 
-[Issue 15](https://github.com/martinfrancois/psecheck/issues/15) includes files refused for
+[Issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) includes files refused for
 matrix code 4, FCC. ITU-T H.273 V4, July 2024, section 8.3, Table 4 and equations 45 to 47
 fully define this conversion. Its luma weights are 0.30, 0.59 and 0.11. BT.601 uses
 0.299, 0.587 and 0.114. The matrix alone does not state primaries or a transfer function.

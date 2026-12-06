@@ -28,7 +28,7 @@ Facts on the table when the question was asked (17:16:54 UTC):
 - Every open-source licence disclaims warranty, so a "guarantee" in the legal sense is off the table
   for any open tool.
 
-What should psecheck claim about a video?
+What should seizurecheck claim about a video?
 
 ## Decision Drivers
 
@@ -76,7 +76,7 @@ beside Harding, with no effort to get it listed anywhere and no 'safe' claim".
   cases, even where Harding and a standard's text disagree. The agent named this cost when it
   offered level 2. [ADR 0008](0008-standards-text-decides-over-harding.md) settles which one wins.
 * Bad, because without a listing, UK broadcasters still need a certificate from a listed device;
-  psecheck does not replace one.
+  seizurecheck does not replace one.
 * Neutral, because the report says "passes" or "fails" a standard and never "safe", and there is no
   overall verdict across standards.
 
@@ -104,7 +104,7 @@ Trace videos are published per release. This was the agent's recommendation.
 Level 1 plus the goal that broadcasters accept the report in place of a Harding certificate. That
 needs an outside body such as the UK DPP to list the tool.
 
-* Good, because it would let UK broadcasters use psecheck for delivery.
+* Good, because it would let UK broadcasters use seizurecheck for delivery.
 * Bad, because the listing depends on an outside body, its process and its timeline.
 * Bad, because it pushes the design toward Harding's verdicts on borderline cases.
 
@@ -129,7 +129,7 @@ Level 2's rigor without its defining element, the listing. The owner proposed th
 
 - Correction made during the interview (17:23:14 UTC): the Jordan 2025 paper on evaluating tools
   does not score existing tools; it describes how the Trace test videos are built. No published
-  per-tool score was found, so publishing psecheck's would be new.
+  per-tool score was found, so publishing seizurecheck's would be new.
 - The Trace project, the IRIS disclaimer and Harding's status: [existing
   tools](../research/existing-tools.md).
 - Related: [ADR 0014](0014-fill-gaps-with-named-interpretations.md) keeps the verdict definite where a standard

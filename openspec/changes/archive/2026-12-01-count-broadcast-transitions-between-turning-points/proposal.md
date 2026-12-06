@@ -25,4 +25,4 @@ None.
 
 ## Impact
 
-Flash and red-flash analysis in `psecheck-core` (`rule_set.rs` and the four rule set files, `analysis/setup.rs`, `analysis/red_cohorts.rs`, `analysis/rule_state.rs`, `analysis/finish.rs`, `analysis/join.rs`), three new interpretations in place of `transition-within-66-ms` for the four, the real-footage recordings and report digests of the four, and the pages that describe the transition reading.
+Flash and red-flash analysis in `seizurecheck-core` (`rule_set.rs` and the four rule set files, `analysis/setup.rs`, `analysis/red_cohorts.rs`, `analysis/rule_state.rs`, `analysis/finish.rs`, `analysis/join.rs`), three new interpretations in place of `transition-within-66-ms` for the four, the real-footage recordings and report digests of the four, and the pages that describe the transition reading.

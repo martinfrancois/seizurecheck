@@ -21,7 +21,7 @@ How does a frame hold its samples?
 
 ## Decision Drivers
 
-* `psecheck-core` forbids `unsafe` and knows nothing about FFmpeg's buffers.
+* `seizurecheck-core` forbids `unsafe` and knows nothing about FFmpeg's buffers.
 * Stages after the frame must not need to check plane sizes or sample values again.
 * One code path to test, for every bit depth.
 * The copy a decoder makes per frame must be small next to the analysis of that frame.
@@ -56,7 +56,7 @@ the samples of an 8-bit 4:2:0 frame of that size are 6 MB as 16-bit values.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/frame.rs` has one test per refusal. The timings come from a release
+`crates/seizurecheck-core/tests/frame.rs` has one test per refusal. The timings come from a release
 build on one core of an x86-64 machine shared with other work, 20 runs each on a frame of random
 samples: 12.3 ms for packed sRGB and 29.4 ms for 4:2:0 BT.709 video.
 

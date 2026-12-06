@@ -1,0 +1,3013 @@
+//! Every call into FFmpeg, and all the unsafe code of the crate.
+//!
+//! The rest of the crate sees plain Rust values: [`Source`] opens a file and hands out
+//! [`Picture`]s, a picture gives its rows as byte slices, and what FFmpeg knows about the
+//! container, the stream and each frame arrives in [`StreamFacts`] and [`FrameFacts`].
+//!
+//! Where `ffmpeg-next` has a safe function, this module uses it. The unsafe blocks read fields
+//! and call functions that crate does not wrap.
+
+#![expect(
+    unsafe_code,
+    reason = "FFmpeg is a C library. This module and its children are the only places in the \
+              workspace that call it."
+)]
+
+#[cfg(test)]
+pub(crate) mod h264_oracle;
+mod log;
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::ffi::{CStr, CString, c_int};
+use std::fs::File;
+use std::io::{self, BufReader, Seek as _, SeekFrom};
+use std::mem::offset_of;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once};
+use std::{ptr, slice};
+
+use ffmpeg_next as ffmpeg;
+use ffmpeg_sys_next as sys;
+
+use ffmpeg::packet::{Mut as _, Ref as _};
+use ffmpeg::util::frame::video::Video;
+use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, frame, media, picture};
+use seizurecheck_core::frame::FieldOrder;
+use seizurecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
+
+use crate::asf;
+use crate::colour::{Tag, Tags};
+use crate::edit_list::{EditedFrames, Edits, Shown, Time};
+use crate::flv_metadata;
+use crate::h264::FrameNumbers;
+use crate::info::{Crop, Rational, ZeroStuffing};
+use crate::mjpeg::RangeComments;
+use crate::mpeg_start_codes::{self, NotFound, Sent};
+use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
+use crate::png::ColourChunks;
+use crate::stated_length::{self, Opened, Reached, Statement};
+use crate::stated_rates::Unstated;
+use crate::stuffing::{HeldPackets, LeftOut};
+use crate::video_file::AVIF_SEQUENCE_BRAND;
+use crate::{av1, avi_indexes, hevc, mp4, mpeg4, mxf};
+use log::Sink;
+
+// FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
+// not name it for a static build.
+#[cfg(windows)]
+#[link(name = "bcrypt")]
+unsafe extern "C" {}
+
+/// The containers this crate opens, by FFmpeg's demuxer names.
+///
+/// FFmpeg also has demuxers that read a list of other files and open those: playlists, a
+/// concatenation script, numbered picture files. An untrusted file must not make seizurecheck open
+/// files nobody named, so the list holds only containers that carry their video themselves.
+/// Why: `docs/adr/0079-only-listed-containers-are-opened.md`.
+pub(crate) const CONTAINERS: [&str; 23] = [
+    "mov",
+    "matroska",
+    "webm",
+    AVI,
+    "mpegts",
+    "mpeg",
+    MPEG_ELEMENTARY_STREAM,
+    "m4v",
+    "h264",
+    "hevc",
+    "obu",
+    "ivf",
+    "nut",
+    "flv",
+    "asf",
+    "mxf",
+    "ogg",
+    "gif",
+    "apng",
+    "webp_anim",
+    "webp_pipe",
+    "png_pipe",
+    "jpeg_pipe",
+];
+
+/// FFmpeg's names for the readers of H.264, HEVC and AV1 elementary streams, which store no
+/// frame times. FFmpeg's parser times each frame by the frame rate the stream's parameter sets
+/// or sequence headers state (`compute_frame_duration` in `libavformat/demux.c`).
+const TIMED_BY_THE_FRAME_RATE: [&str; 3] = ["h264", "hevc", "obu"];
+
+/// FFmpeg's names for the readers of formats that state neither the length of the video nor its
+/// number of frames: elementary streams, and MPEG transport and program streams. A file of
+/// these cut at a frame boundary reads as a complete, shorter video. Why:
+/// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+const LENGTH_UNSTATED: [&str; 7] = [
+    "h264",
+    "hevc",
+    "obu",
+    MPEG_ELEMENTARY_STREAM,
+    MPEG4_ELEMENTARY_STREAM,
+    "mpegts",
+    "mpeg",
+];
+
+/// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
+/// own times.
+const MPEG4_ELEMENTARY_STREAM: &str = "m4v";
+
+/// FFmpeg's name for the reader of MPEG-1 and MPEG-2 elementary streams, which store no frame
+/// times.
+const MPEG_ELEMENTARY_STREAM: &str = "mpegvideo";
+
+/// FFmpeg's name for the reader of AVI files, which store the order of the frames and no
+/// presentation times.
+const AVI: &str = "avi";
+
+/// FFmpeg's name for the reader of MXF files.
+const MXF: &str = "mxf";
+
+/// Decoder options that make every platform produce the same samples from the same file. Why:
+/// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
+/// `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+const DECODER_OPTIONS: [(&str, &str); 2] = [("idct", "simple"), ("flags", "+bitexact")];
+
+/// The option that says what a decoder checks, and fails on, while it decodes.
+const ERROR_DETECTION_OPTION: &str = "err_detect";
+
+/// The error detection of every decoder: what its format lets a decoder check. `explode` is
+/// left out, but for MPEG-1 and MPEG-2 video ([`MPEG_VIDEO_ERROR_DETECTION`]): it turns only
+/// some findings into errors, and the log messages cover those and the rest. Why:
+/// `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
+const ERROR_DETECTION: &str = "+crccheck+bitstream+buffer";
+
+/// What the MPEG-1 and MPEG-2 video decoder checks in another way than [`ERROR_DETECTION`]. It
+/// is added to that string: `-bitstream` takes the check out again.
+///
+/// With `explode` the decoder fails a packet whose picture has a macroblock that no
+/// slice decoded (`decode_chunks` in `libavcodec/mpeg12dec.c`). Without it the decoder fills
+/// such macroblocks in, and it does so without an error in its log where the last macroblock
+/// row of an MPEG-2 picture with an odd number of rows is missing, in a field picture, and
+/// where a slice written twice hides a missing one from its count (`ff_er_frame_end` and
+/// `ff_er_add_slice` in `libavcodec/error_resilience.c`). seizurecheck refuses these layouts before
+/// FFmpeg reads them, so the switch is a second check behind its own. Why:
+/// `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
+///
+/// For a field picture the switch is the only check of the macroblocks inside a slice: the
+/// linked FFmpeg build follows them from the first of each field picture to its last. Why:
+/// `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
+///
+/// `compliant` stands where the other decoders have `bitstream`. This decoder reads `bitstream`
+/// in five places, and in four of them `compliant` does the same: an `f_code` of 0 in a picture
+/// header and a size or an aspect ratio of 0 in a sequence header. The fifth fails a picture
+/// with more than 8 bits after its last macroblock, which the zero stuffing of a stream at a
+/// constant bit rate always has. FFmpeg still fails a picture whose next 23 bits are not zero,
+/// and seizurecheck reads the bytes after them itself. Why:
+/// `docs/adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md`.
+const MPEG_VIDEO_ERROR_DETECTION: &str = "-bitstream+compliant+explode";
+
+/// The option that makes the MPEG-1 and MPEG-2 video decoder attach to the frames it returns while
+/// decoding the motion vectors of their macroblocks, and its value. seizurecheck reads them for the B
+/// pictures FFmpeg decodes with a grey frame in place of the picture before their group
+/// ([`LeadingB`]). Without it no such picture has vectors, and each is refused. Why:
+/// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+const MOTION_VECTOR_EXPORT: (&str, &str) = ("export_side_data", "mvs");
+
+/// Why a B picture that FFmpeg decoded with a grey frame in place of its forward reference is
+/// refused.
+const PREDICTS_FROM_BEFORE_A_CLOSED_GROUP: &str = "a B picture at the start of the stream \
+    predicts from a picture before its group of pictures, which was not decoded, \
+    although the group is marked closed";
+
+/// Why a B picture that FFmpeg decoded with a grey frame in place of its forward reference, and
+/// for which it gave no motion vectors, is not read.
+const NO_VECTORS_FOR_A_CLOSED_GROUP: &str = "FFmpeg gave no motion vectors seizurecheck can read \
+    for a B picture at the start of the stream in a group marked closed, so seizurecheck cannot show that the picture \
+    does not predict from a picture before its group";
+
+/// Why a B picture that FFmpeg decodes with a grey frame in place of its forward reference is not
+/// read when the next frame FFmpeg returns is not that picture.
+const GREY_B_NOT_RETURNED: &str = "FFmpeg did not return a B picture at the start of the stream \
+    in a group marked closed as the next frame, so seizurecheck cannot check that the picture does \
+    not predict from a picture before its group";
+
+/// The option that makes the AV1 decoder hold a file to the format's rules where FFmpeg's error
+/// detection does not reach. FFmpeg hands it on to dav1d, which then checks at the end of each
+/// tile that the bits after the last symbol are a 1 followed by zeros
+/// (`check_trailing_bits_after_symbol_coder` in dav1d's `src/decode.c`). Without the check a
+/// damaged tile can decode to another picture without any sign. Why:
+/// `docs/adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md`.
+const AV1_STRICT_OPTION: (&str, &str) = ("strict", "strict");
+
+/// Bits of [`Layout::flags`], as FFmpeg defines them.
+pub(crate) mod flag {
+    use ffmpeg_sys_next as sys;
+
+    const fn bit(flag: std::ffi::c_int) -> u64 {
+        flag.unsigned_abs() as u64
+    }
+
+    /// The samples are stored high byte first.
+    pub(crate) const BIG_ENDIAN: u64 = bit(sys::AV_PIX_FMT_FLAG_BE);
+    /// The samples are indices into a palette.
+    pub(crate) const PALETTE: u64 = bit(sys::AV_PIX_FMT_FLAG_PAL);
+    /// The samples are not whole bytes.
+    pub(crate) const BITSTREAM: u64 = bit(sys::AV_PIX_FMT_FLAG_BITSTREAM);
+    /// The picture is in the memory of a graphics device.
+    pub(crate) const HARDWARE: u64 = bit(sys::AV_PIX_FMT_FLAG_HWACCEL);
+    /// The components are R', G' and B'.
+    pub(crate) const RGB: u64 = bit(sys::AV_PIX_FMT_FLAG_RGB);
+    /// The last component is opacity.
+    pub(crate) const ALPHA: u64 = bit(sys::AV_PIX_FMT_FLAG_ALPHA);
+    /// One colour per pixel in a Bayer mosaic.
+    pub(crate) const BAYER: u64 = bit(sys::AV_PIX_FMT_FLAG_BAYER);
+    /// The samples are floating-point numbers.
+    pub(crate) const FLOAT: u64 = bit(sys::AV_PIX_FMT_FLAG_FLOAT);
+    /// The components are CIE X, Y and Z.
+    pub(crate) const XYZ: u64 = bit(sys::AV_PIX_FMT_FLAG_XYZ);
+}
+
+/// Where one component of a pixel format sits, as FFmpeg describes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Component {
+    /// Which plane holds the component.
+    pub(crate) plane: usize,
+    /// The bytes from one sample to the next in a row.
+    pub(crate) step: usize,
+    /// The bytes before the first sample of a row.
+    pub(crate) offset: usize,
+    /// The unused low bits below the sample in its word.
+    pub(crate) shift: u32,
+    /// The bits per sample.
+    pub(crate) depth: u32,
+}
+
+/// FFmpeg's description of a pixel format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Layout {
+    /// FFmpeg's name for the format.
+    pub(crate) name: String,
+    /// The bits of [`flag`].
+    pub(crate) flags: u64,
+    /// How often the width and the height halve to give the chroma size.
+    pub(crate) chroma_shift: (u32, u32),
+    /// The components in FFmpeg's order: Y', Cb, Cr or R', G', B', then opacity.
+    pub(crate) components: Vec<Component>,
+}
+
+/// What FFmpeg says about the container and the chosen video stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StreamFacts {
+    /// FFmpeg's name for the container format.
+    pub(crate) container: String,
+    /// FFmpeg's name for the codec.
+    pub(crate) codec: String,
+    /// The index of the chosen stream in the file.
+    pub(crate) stream: usize,
+    /// How many video streams the file has, attached pictures left out.
+    pub(crate) video_streams: usize,
+    /// The seconds per timestamp tick, when both parts are above zero.
+    pub(crate) time_base: Option<Rational>,
+    /// The stated frames per second, when the file states them.
+    pub(crate) frame_rate: Option<Rational>,
+    /// FFmpeg's `r_frame_rate`: the rate the container or the codec states for the stream, or
+    /// one FFmpeg guesses from the first timestamps, on whose grid every frame time lies. For an
+    /// H.264, HEVC or MPEG-4 Part 2 elementary stream whose headers state a rate, that rate.
+    pub(crate) base_frame_rate: Option<Rational>,
+    /// Whether FFmpeg's reader is `h264` or `hevc`: the stream stores no frame times, and
+    /// FFmpeg times every frame by the frame rate the parameter sets state.
+    pub(crate) timed_by_the_frame_rate: bool,
+    /// Whether the length and frame count of the selected video stream are unverified.
+    pub(crate) length_unstated: bool,
+    /// The stated number of frames, 0 when the file states none.
+    pub(crate) frames: i64,
+    /// The stated duration of the file in microseconds.
+    pub(crate) duration: Option<i64>,
+    /// Whether the stream says its frames are interlaced, and which field is first, when it
+    /// says.
+    pub(crate) field_order: Option<FieldOrder>,
+    /// The angle in whole degrees, counter-clockwise, by which the stream's display matrix turns
+    /// the picture.
+    pub(crate) rotation: Option<i32>,
+    /// The crop the container asks a player to make.
+    pub(crate) container_crop: Option<Crop>,
+    /// The brand of an ISO base media file, for example `avis` for an AVIF image sequence.
+    pub(crate) major_brand: Option<String>,
+}
+
+/// What FFmpeg says about one decoded frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameFacts {
+    /// The width in pixels.
+    pub(crate) width: u32,
+    /// The height in pixels.
+    pub(crate) height: u32,
+    /// The presentation timestamp in ticks of the stream's time base.
+    pub(crate) pts: Option<i64>,
+    /// The timestamp FFmpeg works out from the decoding order when the frame has none.
+    pub(crate) best_effort: Option<i64>,
+    /// The duration in ticks, 0 when unknown.
+    pub(crate) duration: i64,
+    /// The four colour tags.
+    pub(crate) tags: Tags,
+    /// Whether the frame holds two fields.
+    pub(crate) interlaced: bool,
+    /// Whether the top field of an interlaced frame is first in time.
+    pub(crate) top_field_first: bool,
+    /// Extra field periods reported by `AVFrame.repeat_pict`.
+    pub(crate) repeated_fields: i32,
+    /// The width of a pixel over its height, when the file states it.
+    pub(crate) sample_aspect_ratio: Option<Rational>,
+    /// Whether the colour components are already multiplied by the opacity.
+    pub(crate) premultiplied: bool,
+}
+
+/// The primaries the bindings have an enumerator for. FFmpeg knows a few more, which the
+/// bindings lack and which therefore stay numbers.
+const PRIMARIES: [color::Primaries; 14] = [
+    color::Primaries::Reserved0,
+    color::Primaries::BT709,
+    color::Primaries::Unspecified,
+    color::Primaries::Reserved,
+    color::Primaries::BT470M,
+    color::Primaries::BT470BG,
+    color::Primaries::SMPTE170M,
+    color::Primaries::SMPTE240M,
+    color::Primaries::Film,
+    color::Primaries::BT2020,
+    color::Primaries::SMPTE428,
+    color::Primaries::SMPTE431,
+    color::Primaries::SMPTE432,
+    color::Primaries::EBU3213,
+];
+
+/// The transfer functions the bindings have an enumerator for.
+const TRANSFERS: [color::TransferCharacteristic; 19] = [
+    color::TransferCharacteristic::Reserved0,
+    color::TransferCharacteristic::BT709,
+    color::TransferCharacteristic::Unspecified,
+    color::TransferCharacteristic::Reserved,
+    color::TransferCharacteristic::GAMMA22,
+    color::TransferCharacteristic::GAMMA28,
+    color::TransferCharacteristic::SMPTE170M,
+    color::TransferCharacteristic::SMPTE240M,
+    color::TransferCharacteristic::Linear,
+    color::TransferCharacteristic::Log,
+    color::TransferCharacteristic::LogSqrt,
+    color::TransferCharacteristic::IEC61966_2_4,
+    color::TransferCharacteristic::BT1361_ECG,
+    color::TransferCharacteristic::IEC61966_2_1,
+    color::TransferCharacteristic::BT2020_10,
+    color::TransferCharacteristic::BT2020_12,
+    color::TransferCharacteristic::SMPTE2084,
+    color::TransferCharacteristic::SMPTE428,
+    color::TransferCharacteristic::ARIB_STD_B67,
+];
+
+/// The matrices the bindings have an enumerator for.
+const SPACES: [color::Space; 18] = [
+    color::Space::RGB,
+    color::Space::BT709,
+    color::Space::Unspecified,
+    color::Space::Reserved,
+    color::Space::FCC,
+    color::Space::BT470BG,
+    color::Space::SMPTE170M,
+    color::Space::SMPTE240M,
+    color::Space::YCGCO,
+    color::Space::BT2020NCL,
+    color::Space::BT2020CL,
+    color::Space::SMPTE2085,
+    color::Space::ChromaDerivedNCL,
+    color::Space::ChromaDerivedCL,
+    color::Space::ICTCP,
+    color::Space::IPT_C2,
+    color::Space::YCGCO_RE,
+    color::Space::YCGCO_RO,
+];
+
+/// The ranges the bindings have an enumerator for.
+const RANGES: [color::Range; 3] = [
+    color::Range::Unspecified,
+    color::Range::MPEG,
+    color::Range::JPEG,
+];
+
+/// The decoder configuration a stream carries, for example the parameter sets of H.264.
+fn extradata(parameters: &codec::Parameters) -> Vec<u8> {
+    // SAFETY: the parameters are valid while `parameters` lives. `extradata` is null or points
+    // to `extradata_size` readable bytes, which are copied before the next call into FFmpeg.
+    unsafe {
+        let raw = parameters.as_ptr();
+        let Ok(size) = usize::try_from((*raw).extradata_size) else {
+            return Vec::new();
+        };
+        if (*raw).extradata.is_null() {
+            return Vec::new();
+        }
+        slice::from_raw_parts((*raw).extradata, size).to_vec()
+    }
+}
+
+/// The codec tag the container gives a stream, which a decoder gets with the stream's other
+/// parameters. 0 when the container gives none.
+fn codec_tag(parameters: &codec::Parameters) -> u32 {
+    // SAFETY: the parameters are valid while `parameters` lives.
+    unsafe { (*parameters.as_ptr()).codec_tag }
+}
+
+/// The decoder configuration a packet brings along to replace the one of its stream. FLV and
+/// MP4 files do that when the parameter sets of an H.264 stream change.
+fn new_extradata(packet: &Packet) -> Option<&[u8]> {
+    let mut size = 0_usize;
+    // SAFETY: the packet is valid while `packet` lives. FFmpeg returns null or a pointer to
+    // `size` readable bytes that the packet owns, so they live as long as its borrow.
+    unsafe {
+        let data = sys::av_packet_get_side_data(
+            packet.as_ptr(),
+            sys::AVPacketSideDataType::AV_PKT_DATA_NEW_EXTRADATA,
+            &raw mut size,
+        );
+        (!data.is_null()).then(|| slice::from_raw_parts(data, size))
+    }
+}
+
+/// The enumerator a stored colour tag stands for, looked up by its number. An enumerator a
+/// list above lacks makes its tag a number, which is refused, so a gap fails closed.
+fn tag<T: Copy>(stored: c_int, enumerators: &[T], number: impl Fn(T) -> c_int) -> Tag<T> {
+    enumerators
+        .iter()
+        .copied()
+        .find(|&enumerator| number(enumerator) == stored)
+        .map_or(Tag::Number(stored), Tag::Named)
+}
+
+/// What stopped FFmpeg.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fault {
+    /// What FFmpeg reported, or what seizurecheck read.
+    pub(crate) message: String,
+    /// The byte offset of the last packet read, when the container knows it.
+    pub(crate) byte: Option<u64>,
+    /// Whether the file is written in a layout seizurecheck does not read, rather than damaged.
+    pub(crate) not_read: bool,
+}
+
+/// Why a file did not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OpenFault {
+    /// The file cannot be read as one of the listed containers.
+    Unreadable(String),
+    /// The file has no video stream to decode. The text says what it has.
+    NoVideo(String),
+    /// The build has no decoder for the codec with this name.
+    NoDecoder(String),
+    /// The file opened, and it is damaged or written in a layout seizurecheck does not read.
+    Stopped(Fault),
+}
+
+fn initialise() {
+    static INITIALISED: Once = Once::new();
+    INITIALISED.call_once(|| {
+        // `init` registers nothing in a build without devices and filters and cannot fail.
+        let _ = ffmpeg::init();
+        log::install();
+    });
+}
+
+/// Source declarations corroborated by the selected chunk and decoded picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourcePresentationProof {
+    /// Seconds per picture, without rate or duration fallbacks.
+    pub(crate) period: Rational,
+    /// The expected picture time in the source stream's time base.
+    pub(crate) timestamp: i64,
+    /// The declaration that establishes the period.
+    pub(crate) origin: IntervalOrigin,
+    /// Whether output row zero is the uncropped source row zero.
+    pub(crate) known_row_parity: bool,
+    /// Source-parsed order, when available independently of decoder output flags.
+    pub(crate) source_field_order: Option<FieldOrder>,
+    /// Source-parsed assignment of vertically subsampled chroma rows.
+    pub(crate) chroma_field_layout: ChromaFieldLayout,
+}
+
+/// Joins source declarations to decoded pictures by unfilled PES-derived PTS.
+#[derive(Default)]
+struct MpegTimestamps {
+    invalid: bool,
+    pending: Vec<(i64, MpegPresentation)>,
+    next_output: u64,
+    previous: Option<i64>,
+    latest: Option<(u64, FrameFacts, SourcePresentationProof)>,
+}
+
+impl MpegTimestamps {
+    fn invalidate(&mut self) {
+        self.invalid = true;
+        self.pending.clear();
+        self.latest = None;
+    }
+
+    fn sent(&mut self, pts: Option<i64>, presentation: Option<MpegPresentation>) {
+        // This is a bound on supported delayed output, not a guessed timing interval.
+        // Exceeding it removes presentation proof and leaves raw decoding unchanged.
+        const MAX_PENDING: usize = 16;
+        let (Some(pts), Some(presentation)) = (pts, presentation) else {
+            self.invalidate();
+            return;
+        };
+        if self.invalid
+            || self.pending.len() == MAX_PENDING
+            || self.pending.iter().any(|(known, _)| *known == pts)
+            || self.previous.is_some_and(|previous| pts <= previous)
+        {
+            self.invalidate();
+            return;
+        }
+        self.pending.push((pts, presentation));
+    }
+
+    fn output(&mut self, facts: FrameFacts) {
+        let index = self.next_output;
+        self.next_output += 1;
+        self.latest = None;
+        let Some((pts, position)) = facts.pts.and_then(|pts| {
+            self.pending
+                .iter()
+                .position(|(known, _)| *known == pts)
+                .map(|position| (pts, position))
+        }) else {
+            self.invalidate();
+            return;
+        };
+        let (_, presentation) = self.pending.remove(position);
+        let order = if !facts.interlaced {
+            FieldOrder::Progressive
+        } else if facts.top_field_first {
+            FieldOrder::TopFieldFirst
+        } else {
+            FieldOrder::BottomFieldFirst
+        };
+        if self.invalid
+            || (facts.width, facts.height) != presentation.raster
+            || facts.repeated_fields != 0
+            || order != presentation.field_order
+            || self.previous.is_some_and(|previous| pts <= previous)
+        {
+            self.invalidate();
+            return;
+        }
+        self.previous = Some(pts);
+        self.latest = Some((
+            index,
+            facts,
+            SourcePresentationProof {
+                period: presentation.period,
+                timestamp: pts,
+                origin: IntervalOrigin::Mpeg2Sequence,
+                known_row_parity: true,
+                source_field_order: Some(presentation.field_order),
+                chroma_field_layout: presentation.chroma_field_layout,
+            },
+        ));
+    }
+}
+
+/// An open file with a decoder for one of its video streams.
+pub(crate) struct Source {
+    // The decoder is declared first so that it is dropped first: its context and the contexts of
+    // its worker threads hold a pointer to `sink`.
+    decoder: decoder::Video,
+    input: format::context::Input,
+    sink: Box<Sink>,
+    stream: usize,
+    facts: StreamFacts,
+    /// The pixel format of the last picture with its description.
+    layout: Option<(format::Pixel, Arc<Layout>)>,
+    /// How many stray log messages there were at the last check.
+    strays: Cell<u64>,
+    /// The start codes of the packets sent to the MPEG-1 and MPEG-2 video decoder, until FFmpeg
+    /// has logged that it found the same. `None` for any other codec.
+    start_codes: RefCell<Option<Sent>>,
+    end_sent: bool,
+    byte: Option<u64>,
+    packets_without_data: u64,
+    /// The decoding time of the packet sent last, for MPEG-1 video in an AVI file.
+    decoding_times: DecodingTimes,
+    /// The index of the stream of an AVI file, as FFmpeg read it before it read a packet, and
+    /// how far the packets sent have followed it. `None` for a file without one.
+    index: Option<Index>,
+    /// How the packets of this codec are read beyond FFmpeg's own checks.
+    packet_rule: PacketRule,
+    /// Packets read and not yet sent, which in an MPEG-1 or MPEG-2 stream wait until the
+    /// pictures after them show whether zero bytes at their end are stuffing.
+    held: HeldPackets<Held>,
+    /// The pictures read with zero bytes after their last slice that seizurecheck took for stuffing.
+    zero_stuffing: Option<ZeroStuffing>,
+    /// Whether the decoder still exports motion vectors: from the start of an MPEG-1 or MPEG-2
+    /// stream until FFmpeg returns its first frame that is not a B picture.
+    exporting_motion_vectors: bool,
+    /// The B picture sent last that FFmpeg decodes with a grey frame in place of the picture
+    /// before its group, until FFmpeg returns it.
+    awaited_grey_b: Option<GreyB>,
+    /// What the container states about the length of the video, and how far the packets read
+    /// reach towards it.
+    stated: Statement,
+    reached: Reached,
+    /// How many frames of the video the data packets of an ASF file hold, `None` for another
+    /// container or an ASF file whose packets seizurecheck cannot count.
+    asf_frames: Option<asf::Frames>,
+    /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
+    avi_presentation: Option<stated_length::AviPresentation>,
+    mpeg_timestamps: Option<MpegTimestamps>,
+    /// Where the file contradicts the lengths and names its container gives, past what FFmpeg
+    /// read without an error.
+    tail: Tail,
+    /// The edit list of an MP4 video track, which seizurecheck applies to the frames FFmpeg returns.
+    edited: Option<EditedFrames<Picture>>,
+    /// Frames the edit list shows that wait to be handed out.
+    shown: VecDeque<Picture>,
+    /// A fault that waits until the frames the edit list held when it came are handed out.
+    fault: Option<Fault>,
+}
+
+/// Where a file contradicts the lengths and names its container gives, which FFmpeg reads past
+/// without an error. seizurecheck says so when the reading ends, and, where the file ends inside the
+/// chunk or item of a packet the container marks as corrupt, at that packet in place of the
+/// mark. Why: `docs/adr/0319-lengths-and-names-that-contradict-the-file-are-refused.md`.
+enum Tail {
+    /// An AVI file, and what its chunks show, read when the file opens.
+    Avi {
+        path: PathBuf,
+        found: Option<String>,
+    },
+    /// An MXF file, whose items are read from the furthest one FFmpeg read a packet from. `None`
+    /// until FFmpeg gives the position of a packet: the walk does not start at the header.
+    Mxf {
+        path: PathBuf,
+        furthest: Option<u64>,
+    },
+    /// Another container.
+    Unchecked,
+}
+
+impl Tail {
+    /// Takes in where FFmpeg read a packet of any stream.
+    fn read(&mut self, position: isize) {
+        if let (Self::Mxf { furthest, .. }, Ok(position)) = (self, u64::try_from(position)) {
+            *furthest = Some(furthest.map_or(position, |furthest| furthest.max(position)));
+        }
+    }
+
+    /// Where the file contradicts its container, in words, or `None`.
+    fn contradiction(&self) -> Option<String> {
+        match self {
+            Self::Avi { found, .. } => found.clone(),
+            Self::Mxf {
+                path,
+                furthest: Some(furthest),
+            } => or_unreadable(with_mxf(path, |file, length| {
+                mxf::contradiction(file, length, *furthest)
+            })),
+            Self::Mxf { furthest: None, .. } | Self::Unchecked => None,
+        }
+    }
+
+    /// That the file ends inside the chunk or item of the packet at `position`, which the
+    /// container marks as corrupt, in words, or `None`. A failure to read the file leaves the
+    /// mark as the reason.
+    fn ends_inside_the_packet_at(&self, position: isize) -> Option<String> {
+        let position = u64::try_from(position).ok()?;
+        match self {
+            Self::Avi { path, .. } => avi_indexes::ends_inside_the_chunk_of(path, position),
+            Self::Mxf { path, .. } => with_mxf(path, |file, length| {
+                mxf::ends_inside_the_item_at(file, length, position)
+            }),
+            Self::Unchecked => return None,
+        }
+        .ok()
+        .flatten()
+    }
+}
+
+/// What `read` finds in the MXF file at `path`, given the file and its length.
+fn with_mxf(
+    path: &Path,
+    read: impl FnOnce(&mut BufReader<File>, u64) -> io::Result<Option<String>>,
+) -> io::Result<Option<String>> {
+    let mut file = BufReader::new(File::open(path)?);
+    let length = file.seek(SeekFrom::End(0))?;
+    read(&mut file, length)
+}
+
+/// A finding, with a failure to read the file as one.
+fn or_unreadable(found: io::Result<Option<String>>) -> Option<String> {
+    found.unwrap_or_else(|error| Some(format!("reading the file failed: {error}")))
+}
+
+/// How the packets of one codec are read beyond FFmpeg's own checks.
+enum PacketRule {
+    /// A Theora packet without data repeats the frame before, and a header among the packets of
+    /// the frames is not read.
+    Theora,
+    /// The frame numbers of an H.264 stream show a frame that is missing, its sequence
+    /// parameter sets must describe the colours alike, and every coded video sequence must carry
+    /// the same alternative transfer characteristics message or none.
+    H264(FrameNumbers),
+    /// The sequence parameter sets of an HEVC stream must describe the colours alike, and every
+    /// coded video sequence must carry the same alternative transfer characteristics message or
+    /// none.
+    Hevc(hevc::ColourDescriptions),
+    /// The sequence headers of an AV1 stream must describe the colours alike.
+    Av1(av1::ColourDescriptions),
+    /// The visual object headers of an MPEG-4 Part 2 stream must describe the colours alike.
+    Mpeg4(mpeg4::ColourDescriptions),
+    /// The pictures of a PNG stream must have the same colour chunks.
+    Png(ColourChunks),
+    /// The pictures of a Motion JPEG stream must all have the comment of the narrow range, or
+    /// none.
+    Mjpeg(RangeComments),
+    /// No rule of its own.
+    Plain,
+}
+
+impl Source {
+    /// Opens with source timestamp provenance required for explicit MPEG-TS presentation.
+    pub(crate) fn open_for_presentation(
+        path: &Path,
+        wanted: Option<usize>,
+    ) -> Result<Self, OpenFault> {
+        Self::open_mode(path, wanted, true)
+    }
+
+    /// Opens `path` and a decoder for the video stream `wanted`, or for the one FFmpeg picks.
+    pub(crate) fn open(path: &Path, wanted: Option<usize>) -> Result<Self, OpenFault> {
+        Self::open_mode(path, wanted, false)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps stream selection, decoder setup and source-proof setup in opening order"
+    )]
+    fn open_mode(
+        path: &Path,
+        wanted: Option<usize>,
+        presentation: bool,
+    ) -> Result<Self, OpenFault> {
+        initialise();
+        let metadata =
+            std::fs::metadata(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+        let length = metadata.len();
+        // A regular file, unlike a pipe, seizurecheck can open again at a corrupt packet or when the
+        // reading ends without waiting for a writer.
+        let opens_again = metadata.is_file();
+        let sink = Box::new(Sink::default());
+        let strays = log::strays();
+        let (mut input, decoder, facts, configured_by_the_container, indexed, stated, edits) = {
+            let _entered = sink.enter();
+            let (input, mut header) = open_input(path, &sink, presentation)?;
+            let stream = pick_stream(&input, wanted)?;
+            let mut facts = stream_facts(&input, &stream);
+            if let Some((start, size)) = packet_beyond(&stream, length) {
+                return Err(OpenFault::Stopped(Fault {
+                    message: format!(
+                        "the index places a frame of {size} bytes at byte {start}, and the file \
+                         ends at byte {length}"
+                    ),
+                    byte: Some(start),
+                    not_read: false,
+                }));
+            }
+            let indexed = header
+                .indexed
+                .get_mut(stream.index())
+                .map(std::mem::take)
+                .unwrap_or_default();
+            let stated = stated(path, &input, &stream, !indexed.is_empty());
+            facts.length_unstated |= stated.unstated();
+            let edits = edits_of(path, length, &stream, &facts, &stated)?;
+            // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
+            // before the sink, so the sink outlives the decoder and never moves.
+            let decoder = unsafe { open_decoder(&stream, &sink) }?;
+            let configured = header.configured.contains(&stream.index());
+            (input, decoder, facts, configured, indexed, stated, edits)
+        };
+        // Why: `docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
+        discard_all_but(&mut input, facts.stream);
+        let codec = decoder.id();
+        let mpeg_video = is_mpeg_video(codec);
+        let (configuration, tag) = input
+            .stream(facts.stream)
+            .map(|stream| {
+                let parameters = stream.parameters();
+                (extradata(&parameters), codec_tag(&parameters))
+            })
+            .unwrap_or_default();
+        let packet_rule = match codec {
+            codec::Id::THEORA => PacketRule::Theora,
+            codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),
+            codec::Id::HEVC => PacketRule::Hevc(hevc::ColourDescriptions::new(&configuration)),
+            codec::Id::AV1 => PacketRule::Av1(av1::ColourDescriptions::new(&configuration)),
+            codec::Id::MPEG4 => PacketRule::Mpeg4(mpeg4::ColourDescriptions::new(&configuration)),
+            codec::Id::PNG => PacketRule::Png(ColourChunks::default()),
+            codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
+            _ => PacketRule::Plain,
+        };
+        let avi_presentation = (facts.container == AVI && codec == codec::Id::FFV1)
+            .then(|| stated_length::avi_presentation(path, facts.stream))
+            .flatten();
+        let mpeg_timestamps = (presentation
+            && facts.container == "mpegts"
+            && codec == codec::Id::MPEG2VIDEO
+            && tag == 2)
+            .then(MpegTimestamps::default);
+        let mut source = Self {
+            mpeg_timestamps,
+            edited: edits.map(EditedFrames::new),
+            shown: VecDeque::new(),
+            fault: None,
+            avi_presentation,
+            tail: if facts.container == MXF && opens_again {
+                Tail::Mxf {
+                    path: path.to_owned(),
+                    furthest: None,
+                }
+            } else {
+                Tail::Unchecked
+            },
+            asf_frames: asf_frames_of(path, &input, facts.stream, codec),
+            decoder,
+            input,
+            sink,
+            stream: facts.stream,
+            facts,
+            layout: None,
+            strays: Cell::new(strays),
+            start_codes: RefCell::new(mpeg_video.then(|| Sent::opened_with(&configuration))),
+            end_sent: false,
+            byte: None,
+            packets_without_data: 0,
+            decoding_times: DecodingTimes::default(),
+            index: None,
+            packet_rule,
+            zero_stuffing: None,
+            exporting_motion_vectors: mpeg_video,
+            awaited_grey_b: None,
+            stated,
+            reached: Reached::default(),
+            held: if mpeg_video && configured_by_the_container {
+                HeldPackets::mpeg(&configuration)
+            } else if mpeg_video {
+                // FFmpeg took the configuration from the first packet with a sequence header,
+                // which need not be the stream's first. A packet before it starts inside a
+                // sequence and is left out. Why:
+                // `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+                HeldPackets::mpeg_configured_by_a_packet(&configuration)
+            } else {
+                HeldPackets::passing()
+            },
+        };
+        if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
+            return Err(OpenFault::Stopped(source.outside(outside)));
+        }
+        source.check_avi_index(path, indexed, opens_again)?;
+        // FFmpeg's reader of elementary streams states 25 frames per second for every stream
+        // (`ff_raw_video_read_header` in `libavformat/rawdec.c`), and the first sequence header
+        // states the stream's own rate. Why:
+        // `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`.
+        if source.facts.container == MPEG_ELEMENTARY_STREAM
+            && let Some(rate) = source.held.frame_rate()
+        {
+            source.facts.frame_rate = Some(rate);
+        }
+        source.check_the_opening().map_err(OpenFault::Stopped)?;
+        Ok(source)
+    }
+
+    fn check_avi_index(
+        &mut self,
+        path: &Path,
+        indexed: Vec<Listed>,
+        opens_again: bool,
+    ) -> Result<(), OpenFault> {
+        if self.facts.container == AVI {
+            // A reader that goes by an index of the file takes the chunks it lists for the
+            // video, which can be other chunks than FFmpeg takes. Why:
+            // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
+            let chunks: Vec<i64> = indexed.iter().map(|listed| listed.chunk).collect();
+            avi_indexes::read(path, self.stream)
+                .map_err(|error| OpenFault::Unreadable(error.to_string()))?
+                .check(&chunks)
+                .map_err(|disagreement| {
+                    OpenFault::Stopped(self.not_read(disagreement.to_string()))
+                })?;
+            self.index = Index::of(indexed);
+            if opens_again {
+                self.tail = Tail::Avi {
+                    path: path.to_owned(),
+                    found: avi_indexes::contradiction(path)
+                        .map_err(|error| OpenFault::Unreadable(error.to_string()))?,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    /// Fails when FFmpeg logged an error while it opened the file. seizurecheck then reads the first
+    /// packet itself and gives its own reason when it has one, which says what it does not read
+    /// and does not call the file damaged.
+    ///
+    /// FFmpeg decodes the first pictures of a stream to learn its size, and logs errors where
+    /// an MPEG-1 or MPEG-2 stream starts inside a sequence, as a recording cut out of a longer
+    /// stream does. Those errors do not fail: seizurecheck leaves out the packets before the first
+    /// sequence header, and its own decoder reads every packet after them again, with every
+    /// error FFmpeg has for it. Why:
+    /// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+    fn check_the_opening(&mut self) -> Result<(), Fault> {
+        let from_reading_ahead = self.sink.holds_only_reading_ahead();
+        let Err(logged) = self.check() else {
+            return Ok(());
+        };
+        let read = self.hold_next();
+        if from_reading_ahead && self.held.waits_for_a_sequence_header() {
+            return read.map(drop);
+        }
+        // The file is refused either way, so an error of this read changes nothing.
+        self.sink.take();
+        let outside = self.held.first_outside();
+        Err(outside.map_or(logged, |outside| self.outside(outside)))
+    }
+
+    /// What FFmpeg says about the container and the stream.
+    pub(crate) fn facts(&self) -> &StreamFacts {
+        &self.facts
+    }
+
+    /// Independent timing and raster evidence for the last delivered source picture.
+    pub(crate) fn presentation_proof(
+        &self,
+        facts: &FrameFacts,
+        index: u64,
+    ) -> Option<SourcePresentationProof> {
+        if let Some(timestamps) = &self.mpeg_timestamps {
+            let (output, recorded, proof) = timestamps.latest?;
+            return (output == index && recorded == *facts).then_some(proof);
+        }
+        let declaration = self.avi_presentation?;
+        let base = self.facts.time_base?;
+        let listed = self.index.as_ref()?;
+        let index = usize::try_from(index).ok()?;
+        // FFV1 emits one picture per packet without reordering (FFmpeg 9.0.2,
+        // libavcodec/ffv1dec.c, decode_frame). Require that correspondence here as well.
+        if listed.next != index.checked_add(1)?
+            || self.packets_without_data != 0
+            || facts.repeated_fields != 0
+            || (facts.width, facts.height) != declaration.raster
+            || u64::from(base.numerator) * u64::from(declaration.period.denominator)
+                != u64::from(base.denominator) * u64::from(declaration.period.numerator)
+        {
+            return None;
+        }
+        let timestamp = i64::from(declaration.start).checked_add(i64::try_from(index).ok()?)?;
+        // send_next has already matched this index entry to the packet's file position and
+        // DTS. AVI's raw start and chunk ordinal establish time independently of best effort.
+        if listed.entries.get(index)?.time != timestamp
+            || facts.pts.or(facts.best_effort) != Some(timestamp)
+        {
+            return None;
+        }
+        let stream = self.input.stream(self.stream)?;
+        if has_display_transform(&stream.parameters()) {
+            return None;
+        }
+        Some(SourcePresentationProof {
+            period: declaration.period,
+            timestamp,
+            origin: IntervalOrigin::AviStreamHeader,
+            known_row_parity: true,
+            source_field_order: None,
+            chroma_field_layout: ChromaFieldLayout::Unknown,
+        })
+    }
+
+    /// The byte offset of the last packet read.
+    pub(crate) fn byte(&self) -> Option<u64> {
+        self.byte
+    }
+
+    /// How many packets of the video held no data and were left out so far.
+    pub(crate) fn packets_without_data(&self) -> u64 {
+        self.packets_without_data
+    }
+
+    /// The pictures read so far with zero bytes after their last slice taken for stuffing.
+    pub(crate) fn zero_stuffing(&self) -> Option<ZeroStuffing> {
+        self.zero_stuffing
+    }
+
+    /// What was left out so far at the two ends of an MPEG recording cut out of a longer stream.
+    pub(crate) fn left_out(&self) -> LeftOut {
+        self.held.left_out()
+    }
+
+    /// How many pictures are missing from a hole in display order near the end of the packets
+    /// read so far, for H.264, HEVC and MPEG-1 and MPEG-2 video. `None` when there is none, the
+    /// order cannot tell, or the codec is another. Why:
+    /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+    pub(crate) fn missing_at_the_end(&self) -> Option<u64> {
+        match &self.packet_rule {
+            PacketRule::H264(numbers) => numbers.missing_at_the_end(),
+            PacketRule::Hevc(descriptions) => descriptions.missing_at_the_end(),
+            _ => self.held.missing_at_the_end(),
+        }
+    }
+
+    /// The frame duration, in ticks of the stream, to give each frame in place of the time
+    /// FFmpeg made up for it. FFmpeg learns that MPEG-1 video shows its I and P pictures one
+    /// picture late only after it has worked out the times of the first packets
+    /// (`compute_pkt_fields` in `libavformat/demux.c`), so those times hold one frame for two
+    /// frame periods or more.
+    ///
+    /// For MPEG-1 video in an elementary stream or an AVI file: one period of the rate of the
+    /// stream's first sequence header, known once seizurecheck has read that header. In an
+    /// elementary stream cut out of a longer recording that header can come after FFmpeg opened
+    /// the stream at its rate of 25. `None` for other streams, and for a period that is not a
+    /// whole number of ticks. A period of every rate of the sequence header is a whole number of
+    /// FFmpeg's ticks of 1/1,200,000 s in an elementary stream, but not of every AVI file's. Why:
+    /// `docs/adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md`
+    /// and
+    /// `docs/adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md`.
+    pub(crate) fn frame_duration_in_place_of_made_up_times(&self) -> Option<i64> {
+        let untimed = [MPEG_ELEMENTARY_STREAM, AVI].contains(&self.facts.container.as_str());
+        if !untimed || !self.held.is_mpeg1() {
+            return None;
+        }
+        let rate = self.held.frame_rate()?;
+        let base = self.facts.time_base?;
+        // A period is rate.denominator / rate.numerator s, and a tick base.numerator /
+        // base.denominator s.
+        let span = u64::from(rate.denominator) * u64::from(base.denominator);
+        let tick = u64::from(rate.numerator) * u64::from(base.numerator);
+        if tick == 0 || !span.is_multiple_of(tick) {
+            return None;
+        }
+        i64::try_from(span / tick).ok()
+    }
+
+    /// Whether the stream is MPEG-1 video in an AVI file, which stores only the decoding order,
+    /// and whose decoding times have to step by one frame period for seizurecheck to place the
+    /// frames.
+    fn timed_by_the_decoding_order(&self) -> bool {
+        self.facts.container == AVI && self.held.is_mpeg1()
+    }
+
+    /// The B picture to check in the next frame FFmpeg returns, for a packet about to be sent:
+    /// one that FFmpeg decodes with a grey frame in place of the picture before its group.
+    /// FFmpeg returns a B picture as soon as it has decoded it, so a packet sent before that
+    /// frame came is not read. A picture before the start of an MP4 edit list is checked too:
+    /// FFmpeg returns every frame of the track, and the edit list leaves it out later, in
+    /// `next_picture`. Why:
+    /// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`
+    /// and `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+    fn grey_b_to_await(
+        &self,
+        grey_forward_reference: bool,
+        packet: &Packet,
+    ) -> Result<Option<GreyB>, Fault> {
+        if self.awaited_grey_b.is_some() {
+            return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+        }
+        if !grey_forward_reference {
+            return Ok(None);
+        }
+        Ok(Some(GreyB { pts: packet.pts() }))
+    }
+
+    /// Checks the frame FFmpeg returned after the packet of a B picture that it decoded with a
+    /// grey frame in place of the picture before its group.
+    fn check_grey_b(&self, frame: &Video, grey_b: GreyB) -> Result<(), Fault> {
+        if frame.kind() != picture::Type::B || frame.pts() != grey_b.pts {
+            return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+        }
+        // The vectors of a damaged frame show nothing.
+        if marked_damaged(frame) {
+            return Err(self.fault(MARKED_DAMAGED.to_owned()));
+        }
+        let vectors = frame.side_data(frame::side_data::Type::MotionVectors);
+        // SAFETY: the side data holds `size` bytes at `data`, and FFmpeg writes `source` of each
+        // vector it stores (`add_mb` in `libavcodec/mpegutils.c`).
+        let leading_b = unsafe { LeadingB::of(vectors.as_ref().map(raw_bytes)) };
+        match leading_b {
+            LeadingB::FromItsGroup => Ok(()),
+            LeadingB::FromBefore => Err(self.fault(PREDICTS_FROM_BEFORE_A_CLOSED_GROUP.to_owned())),
+            LeadingB::WithoutVectors => {
+                Err(self.not_read(NO_VECTORS_FOR_A_CLOSED_GROUP.to_owned()))
+            }
+        }
+    }
+
+    fn fault(&self, message: String) -> Fault {
+        Fault {
+            message,
+            byte: self.byte,
+            not_read: false,
+        }
+    }
+
+    /// Something the video has that seizurecheck does not read.
+    fn not_read(&self, message: String) -> Fault {
+        Fault {
+            message,
+            byte: self.byte,
+            not_read: true,
+        }
+    }
+
+    /// Why an MPEG-1 or MPEG-2 video stream is outside the set seizurecheck gives a verdict for.
+    fn outside(&self, outside: Outside) -> Fault {
+        Fault {
+            message: outside.to_string(),
+            byte: self.byte,
+            not_read: !outside.damaged(),
+        }
+    }
+
+    /// Fails when FFmpeg has logged an error for this file since the last check, or has not
+    /// found the start codes seizurecheck read in every packet of MPEG video sent.
+    fn check(&self) -> Result<(), Fault> {
+        if let Some(message) = self.sink.take() {
+            return Err(self.fault(message));
+        }
+        if self.strays.replace(log::strays()) != self.strays.get() {
+            return Err(self.fault(format!(
+                "FFmpeg reported an error that names no file: {}",
+                log::last_stray()
+            )));
+        }
+        self.check_start_codes()
+    }
+
+    /// Fails when FFmpeg did not log, for each packet of MPEG video sent, the start codes
+    /// seizurecheck read in it. FFmpeg's decoder reads a packet to its end before it returns a
+    /// picture or asks for the next packet, so the check covers every packet sent.
+    fn check_start_codes(&self) -> Result<(), Fault> {
+        let mut start_codes = self.start_codes.borrow_mut();
+        let Some(sent) = start_codes.as_mut() else {
+            return Ok(());
+        };
+        self.sink
+            .take_start_codes()
+            .iter()
+            .try_for_each(|logged| sent.found(logged))
+            .and_then(|()| sent.all_found())
+            .map_err(|NotFound(byte)| Fault {
+                byte,
+                ..self.outside(Outside::StartCodeReadAsData)
+            })
+    }
+
+    /// A failed call, in the words of the log when it has some.
+    fn failed(&self, error: ffmpeg::Error) -> Fault {
+        let message = what_failed(&self.sink, error);
+        // An unimplemented decoding operation does not make a legal stream damaged.
+        // Keep the typed distinction even when FFmpeg supplies a more specific log.
+        if error == ffmpeg::Error::PatchWelcome {
+            self.not_read(message)
+        } else {
+            self.fault(message)
+        }
+    }
+
+    /// Decodes the next picture in presentation order. `None` is the end of the file.
+    pub(crate) fn next_picture(&mut self) -> Result<Option<Picture>, Fault> {
+        loop {
+            if let Some(picture) = self.shown.pop_front() {
+                return Ok(Some(picture));
+            }
+            if let Some(fault) = self.fault.take() {
+                return Err(fault);
+            }
+            let decoded = match self.decoded_picture() {
+                Ok(decoded) => decoded,
+                Err(fault) => {
+                    // The frames decoded before the fault come first, so that the fault names the
+                    // frame it comes at. The file gets no verdict, so how long the last of them
+                    // is shown does not matter.
+                    if let Some(edited) = self.edited.as_mut() {
+                        let held = edited.before_a_fault();
+                        self.shown.extend(held.into_iter().map(Picture::edited));
+                    }
+                    self.fault = Some(fault);
+                    continue;
+                }
+            };
+            let Some(edited) = self.edited.as_mut() else {
+                return Ok(decoded);
+            };
+            let Some(picture) = decoded else {
+                let last = edited.end().map_err(|message| self.not_read(message))?;
+                self.shown.extend(last.into_iter().map(Picture::edited));
+                return Ok(self.shown.pop_front());
+            };
+            let Some(pts) = picture.facts.pts else {
+                return Err(self.not_read(
+                    "a frame of the video track has no time, so seizurecheck cannot apply the \
+                     track's edit list"
+                        .to_owned(),
+                ));
+            };
+            let time = Time {
+                pts,
+                best_effort: picture.facts.best_effort,
+                duration: picture.facts.duration,
+            };
+            let shown = edited
+                .frame(picture, time)
+                .map_err(|message| self.not_read(message))?;
+            self.shown.extend(shown.into_iter().map(Picture::edited));
+        }
+    }
+
+    /// The next frame FFmpeg returns, before an edit list is applied.
+    fn decoded_picture(&mut self) -> Result<Option<Picture>, Fault> {
+        loop {
+            let mut frame = Video::empty();
+            let received = {
+                let _entered = self.sink.enter();
+                self.decoder.receive_frame(&mut frame)
+            };
+            match received {
+                Ok(()) => {
+                    self.check()?;
+                    if let Some(grey_b) = self.awaited_grey_b.take() {
+                        self.check_grey_b(&frame, grey_b)?;
+                    }
+                    return self.picture(frame).map(Some);
+                }
+                Err(ffmpeg::Error::Eof) => {
+                    self.check()?;
+                    if self.awaited_grey_b.is_some() {
+                        return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+                    }
+                    if let Some((pts, _)) = self
+                        .mpeg_timestamps
+                        .as_ref()
+                        .and_then(|times| times.pending.first())
+                    {
+                        return Err(self.not_read(format!(
+                            "cannot present MPEG-2 timestamp \"{pts}\": expected a corresponding decoded picture before end of stream"
+                        )));
+                    }
+                    return Ok(None);
+                }
+                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
+                    self.check()?;
+                }
+                Err(error) => return Err(self.failed(error)),
+            }
+            self.feed()?;
+        }
+    }
+
+    /// Gives the decoder the stream's next packet, or tells it that the file has ended.
+    fn feed(&mut self) -> Result<(), Fault> {
+        loop {
+            if let Some((mut held, sending)) = self.held.release() {
+                let _entered = self.sink.enter();
+                self.byte = held.byte;
+                let sending = sending.map_err(|outside| self.outside(outside))?;
+                if let Some(length) = sending.length {
+                    shorten(&mut held.packet, length).map_err(|error| self.failed(error))?;
+                }
+                if sending.read_as_stuffing {
+                    let stuffing = self.zero_stuffing.get_or_insert(ZeroStuffing {
+                        pictures: 0,
+                        first_byte: held.byte,
+                    });
+                    stuffing.pictures += 1;
+                }
+                if let Some(start_codes) = self.start_codes.get_mut() {
+                    start_codes.send(held.as_ref(), held.byte);
+                }
+                // Where the decoding times step otherwise, the file leaves a frame out, or a
+                // player shows the frames at another rate than the sequence header states.
+                if self.timed_by_the_decoding_order() {
+                    let period = self.frame_duration_in_place_of_made_up_times();
+                    if !self.decoding_times.follows(held.packet.dts(), period) {
+                        return Err(self.not_read(
+                            "MPEG-1 video in an AVI file whose decoding times do not step by one \
+                             frame period of its sequence header, which seizurecheck cannot place"
+                                .to_owned(),
+                        ));
+                    }
+                }
+                // Where the index lists other chunks, a reader that goes by it shows other
+                // pictures than FFmpeg, or the same ones at other times. Why:
+                // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
+                let listed = match (&mut self.index, held.packet.dts()) {
+                    (None, _) => true,
+                    (Some(index), Some(time)) => {
+                        index.lists_next(time, chunk_of(held.packet.position()))
+                    }
+                    (Some(_), None) => false,
+                };
+                if !listed {
+                    return Err(self.not_read(
+                        "an AVI file whose index, as FFmpeg reads it, does not list each chunk of \
+                         the video FFmpeg reads at the decoding time FFmpeg gives it, so a reader \
+                         that goes by the index shows other pictures or the same ones at other \
+                         times"
+                            .to_owned(),
+                    ));
+                }
+                if let Some(timestamps) = &mut self.mpeg_timestamps {
+                    timestamps.sent(held.packet.pts(), self.held.released_presentation());
+                }
+                self.awaited_grey_b =
+                    self.grey_b_to_await(sending.grey_forward_reference, &held.packet)?;
+                let sent = self.decoder.send_packet(&held.packet);
+                return sent
+                    .map_err(|error| self.failed(error))
+                    .and_then(|()| self.check());
+            }
+            if self.hold_next()? {
+                continue;
+            }
+            if let Some(code) = self.read_error() {
+                return Err(self.fault(format!(
+                    "reading the file failed: {}",
+                    ffmpeg::Error::from(code)
+                )));
+            }
+            if !self.held.is_empty() {
+                self.held.end();
+                continue;
+            }
+            if self.end_sent {
+                return Ok(());
+            }
+            if self.index.as_ref().is_some_and(|index| !index.all_read()) {
+                return Err(self.not_read(
+                    "an AVI file whose index lists more chunks of the video than FFmpeg reads, so \
+                     a reader that goes by the index shows other pictures"
+                        .to_owned(),
+                ));
+            }
+            if let Some(short) = self.stated.falls_short(&self.reached) {
+                return Err(self.fault(short));
+            }
+            if let Some(found) = self.tail.contradiction() {
+                return Err(self.fault(found));
+            }
+            if let Some((held, read)) = self
+                .asf_frames
+                .as_ref()
+                .and_then(|frames| frames.missing(self.reached.packets()))
+            {
+                // Why: `docs/adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md`.
+                return Err(self.not_read(format!(
+                    "an ASF file whose data packets hold {held} frames of the video, of which \
+                     FFmpeg reads {read}, so a verdict would leave the others out"
+                )));
+            }
+            self.end_sent = true;
+            let _entered = self.sink.enter();
+            let sent = self.decoder.send_eof();
+            return sent
+                .map_err(|error| self.failed(error))
+                .and_then(|()| self.check());
+        }
+    }
+
+    /// Reads the next packet of the video stream and holds it. `false` is the end of the file.
+    fn hold_next(&mut self) -> Result<bool, Fault> {
+        let _entered = self.sink.enter();
+        loop {
+            let mut packet = Packet::empty();
+            match packet.read(&mut self.input) {
+                Ok(()) => {
+                    self.check()?;
+                    self.tail.read(packet.position());
+                    if packet.stream() != self.stream {
+                        // Packets FFmpeg read before the pick, packets of a demuxer that ignores
+                        // the mark, and those of a stream the container adds after the pick, as
+                        // a program stream does, which is marked here.
+                        discard(&mut self.input, &[packet.stream()]);
+                        continue;
+                    }
+                    self.byte = u64::try_from(packet.position()).ok();
+                    self.reached.packet(packet.dts(), packet.pts());
+                    if let Some(frames) = &mut self.asf_frames {
+                        frames.packet(packet.data().unwrap_or_default());
+                    }
+                    if packet.is_corrupt() {
+                        let found = self
+                            .tail
+                            .ends_inside_the_packet_at(packet.position())
+                            .unwrap_or_else(|| {
+                                "the container marks the packet as corrupt".to_owned()
+                            });
+                        return Err(self.fault(found));
+                    }
+                    if packet.size() == 0 {
+                        // Theora stores a frame that repeats the one before as a packet
+                        // without data. FFmpeg's decoder takes no such packet, so it is left
+                        // out: the frame before stays on screen until the next one.
+                        if matches!(self.packet_rule, PacketRule::Theora) {
+                            self.packets_without_data += 1;
+                            continue;
+                        }
+                        // In any other format nothing gives an empty packet a meaning, and
+                        // FFmpeg would take it for the end of the stream.
+                        return Err(
+                            self.fault("the container gives a packet without data".to_owned())
+                        );
+                    }
+                    let colours = match &mut self.packet_rule {
+                        PacketRule::H264(numbers) => {
+                            if let Some(configuration) = new_extradata(&packet) {
+                                numbers.configure(configuration);
+                            }
+                            if let Err(gap) = numbers.packet(packet.data().unwrap_or_default()) {
+                                // FFmpeg would decode on with a copy of an earlier frame.
+                                return Err(self.fault(gap.to_string()));
+                            }
+                            numbers
+                                .colours()
+                                .map_err(|mixed| mixed.to_string())
+                                .and_then(|()| {
+                                    numbers.transfers().map_err(|mixed| mixed.to_string())
+                                })
+                        }
+                        PacketRule::Hevc(descriptions) => {
+                            if let Some(configuration) = new_extradata(&packet) {
+                                descriptions.configure(configuration);
+                            }
+                            descriptions
+                                .packet(packet.data().unwrap_or_default())
+                                .map_err(|mixed| mixed.to_string())
+                                .and_then(|()| {
+                                    descriptions.transfers().map_err(|mixed| mixed.to_string())
+                                })
+                        }
+                        PacketRule::Av1(descriptions) => descriptions
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Mpeg4(descriptions) => descriptions
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Png(chunks) => chunks
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Mjpeg(comments) => comments
+                            .packet(packet.data().unwrap_or_default())
+                            .map_err(|mixed| mixed.to_string()),
+                        PacketRule::Theora => {
+                            theora_frame_packet(packet.data().unwrap_or_default())
+                        }
+                        PacketRule::Plain => Ok(()),
+                    };
+                    if let Err(message) = colours {
+                        return Err(self.not_read(message));
+                    }
+                    if let Err(unstated) = self.stated_rates() {
+                        return Err(self.not_read(unstated.to_string()));
+                    }
+                    self.held.hold(Held {
+                        packet,
+                        byte: self.byte,
+                    });
+                    return Ok(true);
+                }
+                Err(ffmpeg::Error::Eof) => {
+                    self.check()?;
+                    return Ok(false);
+                }
+                Err(error) => return Err(self.failed(error)),
+            }
+        }
+    }
+
+    /// An error once a header of an elementary stream that FFmpeg times by the frame rate,
+    /// in the packets read so far, states no frame rate. Why:
+    /// `docs/adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md`.
+    fn stated_rates(&self) -> Result<(), Unstated> {
+        if !self.facts.timed_by_the_frame_rate {
+            return Ok(());
+        }
+        match &self.packet_rule {
+            PacketRule::H264(numbers) => numbers.rates(),
+            PacketRule::Hevc(descriptions) => descriptions.rates(),
+            PacketRule::Av1(descriptions) => descriptions.rates(),
+            _ => Ok(()),
+        }
+    }
+
+    /// The error of the file reader, which FFmpeg reports as the end of the file.
+    fn read_error(&self) -> Option<c_int> {
+        // SAFETY: the format context is valid while `self.input` lives. `pb` is the reader
+        // FFmpeg opened for the file, or null for a format that reads without one.
+        let error = unsafe {
+            (*self.input.as_ptr())
+                .pb
+                .as_ref()
+                .map(|reader| reader.error)
+        };
+        error.filter(|&code| code < 0)
+    }
+
+    /// Checks a decoded frame and wraps it for reading.
+    fn picture(&mut self, frame: Video) -> Result<Picture, Fault> {
+        // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid.
+        // `decode_error_flags`, `duration` and `repeat_pict` are plain integers. `alpha_mode` and the four
+        // colour tags are C enums that the bindings declare as Rust enums. Several decoders
+        // and demuxers copy a colour tag from the file without a check, and a number that is
+        // no enumerator must never be read as the Rust enum. A C enum with these values is
+        // stored as an `int` or an `unsigned int` on every platform the bindings are built
+        // for, so each field is read as the `c_int` it has the size of.
+        let (duration, repeated_fields, alpha_mode, primaries, transfer, space, range) = unsafe {
+            let raw = frame.as_ptr();
+            (
+                (*raw).duration,
+                (*raw).repeat_pict,
+                (&raw const (*raw).alpha_mode).cast::<c_int>().read(),
+                (&raw const (*raw).color_primaries).cast::<c_int>().read(),
+                (&raw const (*raw).color_trc).cast::<c_int>().read(),
+                (&raw const (*raw).colorspace).cast::<c_int>().read(),
+                (&raw const (*raw).color_range).cast::<c_int>().read(),
+            )
+        };
+        let tags = Tags {
+            primaries: tag(primaries, &PRIMARIES, |primaries| {
+                sys::AVColorPrimaries::from(primaries) as c_int
+            }),
+            transfer: tag(transfer, &TRANSFERS, |transfer| {
+                sys::AVColorTransferCharacteristic::from(transfer) as c_int
+            }),
+            space: tag(space, &SPACES, |space| {
+                sys::AVColorSpace::from(space) as c_int
+            }),
+            range: tag(range, &RANGES, |range| {
+                sys::AVColorRange::from(range) as c_int
+            }),
+        };
+        if marked_damaged(&frame) {
+            return Err(self.fault(MARKED_DAMAGED.to_owned()));
+        }
+        if self.exporting_motion_vectors && frame.kind() != picture::Type::B {
+            self.exporting_motion_vectors = false;
+            // FFmpeg returns the first I or P picture after every B picture before the stream's
+            // second I or P picture, so no B picture with a grey frame in place of its forward
+            // reference follows. The export slowed the decoding of the MPEG footage of the
+            // reference set by about 5 %. FFmpeg reads the flag again for each frame it returns
+            // while decoding (`ff_print_debug_info2` in `libavcodec/mpegutils.c`).
+            // SAFETY: the context is valid and open, and `export_side_data` is a plain integer
+            // that no other thread reads.
+            unsafe {
+                (*self.decoder.as_mut_ptr()).export_side_data &=
+                    !(sys::AV_CODEC_EXPORT_DATA_MVS as c_int);
+            }
+        }
+        let pixel_format = frame.format();
+        let layout = match &self.layout {
+            Some((known, layout)) if *known == pixel_format => Arc::clone(layout),
+            _ => {
+                let layout = Arc::new(layout_of(pixel_format).ok_or_else(|| {
+                    self.fault("the decoder gave a frame without a pixel format".to_owned())
+                })?);
+                self.layout = Some((pixel_format, Arc::clone(&layout)));
+                layout
+            }
+        };
+        let facts = FrameFacts {
+            width: frame.width(),
+            height: frame.height(),
+            pts: frame.pts(),
+            best_effort: frame.timestamp(),
+            duration,
+            tags,
+            interlaced: frame.is_interlaced(),
+            top_field_first: frame.is_top_first(),
+            repeated_fields,
+            sample_aspect_ratio: Rational::new((
+                frame.aspect_ratio().numerator(),
+                frame.aspect_ratio().denominator(),
+            )),
+            premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
+        };
+        if let Some(timestamps) = &mut self.mpeg_timestamps {
+            let transformed = self
+                .input
+                .stream(self.stream)
+                .is_none_or(|stream| has_display_transform(&stream.parameters()));
+            if transformed {
+                timestamps.invalidate();
+            }
+            timestamps.output(facts);
+        }
+        Picture::new(frame, facts, layout).map_err(|message| self.fault(message))
+    }
+}
+
+/// Refuses a Theora header among the packets of the frames, as the second of two Theora streams
+/// chained in an Ogg file brings it. On one thread FFmpeg reads a new identification header there
+/// and keeps the colours of the header before where the new one states none
+/// (`vp3_decode_frame` and `theora_decode_header` in `libavcodec/vp3.c`). Why:
+/// `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+fn theora_frame_packet(data: &[u8]) -> Result<(), String> {
+    /// The first bit of a Theora packet, set in a header and clear in a frame.
+    const HEADER: u8 = 0x80;
+    match data.first() {
+        Some(first) if first & HEADER != 0 => Err("the Theora stream has a header among the \
+                                                   packets of its frames, and FFmpeg can give \
+                                                   the frames after it the colour tags of the \
+                                                   header before"
+            .to_owned()),
+        _ => Ok(()),
+    }
+}
+
+/// What the container says about its streams before FFmpeg reads ahead into the packets.
+struct Header {
+    /// The streams whose decoder configuration the container stores. For every other stream
+    /// FFmpeg takes the configuration from the first packet that holds one.
+    configured: Vec<usize>,
+    /// The entries of the index of each stream of an AVI file, by stream number. Reading ahead,
+    /// FFmpeg's reader adds and moves entries for the chunks it reads past the last one listed.
+    indexed: Vec<Vec<Listed>>,
+}
+
+/// Opens the container at `path` and reads what it says about its streams, and what it said
+/// before FFmpeg read ahead into the packets.
+fn open_input(
+    path: &Path,
+    sink: &Sink,
+    presentation: bool,
+) -> Result<(format::context::Input, Header), OpenFault> {
+    let Some(path) = path.to_str() else {
+        return Err(OpenFault::Unreadable(
+            "the path is not valid UTF-8, which FFmpeg needs".to_owned(),
+        ));
+    };
+    let mut options = Dictionary::new();
+    options.set("format_whitelist", &CONTAINERS.join(","));
+    options.set("protocol_whitelist", "file");
+    // FFmpeg's FLV reader keeps the `filesize` of the metadata only with this option. Without
+    // it a cut FLV file passes with a note. Why:
+    // `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`.
+    options.set("flv_full_metadata", "1");
+    // FFmpeg's APNG reader gives a delay of 0 one frame at 15 frames per second; a browser shows
+    // it for 100 ms. Why:
+    // `docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md`.
+    options.set(
+        "default_fps",
+        &crate::apng::FRAMES_PER_SECOND_OF_A_ZERO_DELAY.to_string(),
+    );
+    // FFmpeg's WebP reader lengthens every delay of 10 ms or less to 100 ms on its own. With this
+    // it lengthens only a delay of 0, and `shown_delays` lengthens and counts the others, as for
+    // every animated image. FFmpeg's GIF reader has the option too and does not use it.
+    options.set("min_delay", "0");
+    // FFmpeg's MP4 reader leaves out a frame that an edit list enters partway. seizurecheck applies
+    // the edit list of the video track itself (`edits_of`). Why:
+    // `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+    options.set("ignore_editlist", "1");
+    // The `file:` prefix makes FFmpeg take the rest as a file name, whatever it looks like.
+    // Without it, a name such as `concat:a|b` selects another input protocol.
+    let url = CString::new(format!("file:{path}"))
+        .map_err(|_| OpenFault::Unreadable("the path holds a zero byte".to_owned()))?;
+    let unreadable =
+        |code: c_int| OpenFault::Unreadable(what_failed(sink, ffmpeg::Error::from(code)));
+    // FFmpeg chooses the reader from the first 2,048 bytes and reads an animated PNG whose chunks
+    // before its first frame do not fit them as a still picture. Why:
+    // `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
+    let reader = if crate::apng::is_animated(Path::new(path)) {
+        // SAFETY: the name is a C string with static lifetime, and FFmpeg's readers are static.
+        unsafe { sys::av_find_input_format(c"apng".as_ptr()) }
+    } else {
+        ptr::null()
+    };
+    // SAFETY: `url` is a C string that outlives the call. FFmpeg takes the options, frees the
+    // ones it uses and hands back the rest, which `Dictionary::own` frees. On success the
+    // context is valid, and `Input` owns it from `wrap` on and closes it when dropped, also
+    // when reading the stream information fails.
+    unsafe {
+        let mut context = ptr::null_mut();
+        let mut left = options.disown();
+        let opened =
+            sys::avformat_open_input(&raw mut context, url.as_ptr(), reader, &raw mut left);
+        drop(Dictionary::own(left));
+        if opened < 0 {
+            return Err(unreadable(opened));
+        }
+        let mut input = format::context::Input::wrap(context);
+        if presentation && input.format().name() == "mpegts" {
+            // Set before find_stream_info: its buffered packets must use the same timestamp
+            // policy as later reads. NOFILLIN keeps parser-associated PES PTS; GENPTS would
+            // synthesize missing values. Raw/default opening keeps FFmpeg's defaults.
+            (*context).flags =
+                ((*context).flags | sys::AVFMT_FLAG_NOFILLIN) & !sys::AVFMT_FLAG_GENPTS;
+            (*context).correct_ts_overflow = 0;
+            (*context).use_wallclock_as_timestamps = 0;
+        }
+        let configured = input
+            .streams()
+            .filter(|stream| !extradata(&stream.parameters()).is_empty())
+            .map(|stream| stream.index())
+            .collect();
+        let indexed = if input.format().name() == AVI {
+            let streams = input.streams().count();
+            (0..streams)
+                .map(|stream| index_entries(&mut input, stream))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
+        if found < 0 {
+            return Err(unreadable(found));
+        }
+        // Why: `docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md`.
+        if input.format().name() == flv_metadata::NAME {
+            sink.forgive(flv_metadata::STRING_TOO_LONG, || {
+                flv_metadata::whole_with_a_string_too_long(Path::new(path))
+            });
+        }
+        Ok((
+            input,
+            Header {
+                configured,
+                indexed,
+            },
+        ))
+    }
+}
+
+/// The entries of the index FFmpeg holds for a stream, in the order of their decoding times.
+fn index_entries(input: &mut format::context::Input, stream: usize) -> Vec<Listed> {
+    let Some(mut stream) = input.stream_mut(stream) else {
+        return Vec::new();
+    };
+    // SAFETY: the stream is valid while its format context lives, which `stream` borrows, and
+    // these two functions only read its index. Each entry is copied before the next call of
+    // FFmpeg, and an entry past the end is a null pointer, which `as_ref` makes `None`.
+    unsafe {
+        let stream = stream.as_mut_ptr();
+        (0..sys::avformat_index_get_entries_count(stream))
+            .filter_map(|entry| sys::avformat_index_get_entry(stream, entry).as_ref())
+            .map(|entry| Listed {
+                time: entry.timestamp,
+                chunk: entry.pos,
+            })
+            .collect()
+    }
+}
+
+/// An entry of an AVI file's index: the decoding time it gives a chunk, and where the chunk
+/// starts, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Listed {
+    time: i64,
+    chunk: i64,
+}
+
+/// The index of an AVI file's stream as FFmpeg read it from the file. While it reads the packets,
+/// FFmpeg's reader adds an entry for each chunk past the last one listed, or moves the entry with
+/// that decoding time to the chunk (`libavformat/avidec.c` lines 1388 to 1394 and
+/// `libavformat/seek.c` lines 94 to 115 at FFmpeg 9.0.2), so only the entries it had before it
+/// read a packet are the file's.
+#[derive(Debug)]
+struct Index {
+    /// The entries, in the order of their decoding times.
+    entries: Vec<Listed>,
+    /// How many entries the packets sent have followed.
+    next: usize,
+}
+
+impl Index {
+    /// The index of a stream with these entries, `None` when it has none.
+    fn of(entries: Vec<Listed>) -> Option<Self> {
+        (!entries.is_empty()).then_some(Self { entries, next: 0 })
+    }
+
+    /// Whether the next entry gives the chunk that starts at byte `chunk` the decoding time
+    /// `time`. When it does, the entry after it is the next one.
+    fn lists_next(&mut self, time: i64, chunk: Option<i64>) -> bool {
+        let listed =
+            chunk.is_some_and(|chunk| self.entries.get(self.next) == Some(&Listed { time, chunk }));
+        if listed {
+            self.next += 1;
+        }
+        listed
+    }
+
+    /// Whether the packets sent have followed every entry.
+    fn all_read(&self) -> bool {
+        self.next == self.entries.len()
+    }
+}
+
+/// Where the chunk of an AVI file starts whose data starts at `data`, in bytes: 8 bytes before,
+/// at its tag and length.
+fn chunk_of(data: isize) -> Option<i64> {
+    i64::try_from(data)
+        .ok()?
+        .checked_sub(8)
+        .filter(|&start| start >= 0)
+}
+
+/// Tells the demuxer to leave out the packets of these streams. Most of FFmpeg's demuxers then
+/// skip them unread, and FFmpeg parses none of them.
+fn discard(input: &mut format::context::Input, streams: &[usize]) {
+    for &index in streams {
+        if let Some(mut stream) = input.stream_mut(index) {
+            // SAFETY: the stream is valid while its format context lives, which `stream`
+            // borrows, and `discard` is a field the caller of FFmpeg sets.
+            unsafe { (*stream.as_mut_ptr()).discard = sys::AVDiscard::AVDISCARD_ALL };
+        }
+    }
+}
+
+/// Leaves out the packets of every stream but `kept`, so that the demuxer reads only the
+/// video the decoder decodes.
+fn discard_all_but(input: &mut format::context::Input, kept: usize) {
+    let others: Vec<usize> = (0..input.nb_streams())
+        .filter_map(|index| usize::try_from(index).ok())
+        .filter(|&index| index != kept)
+        .collect();
+    discard(input, &others);
+}
+
+/// What went wrong in a failed call: the messages FFmpeg logged for the file, or the text of
+/// its error code when it logged none.
+fn what_failed(sink: &Sink, error: ffmpeg::Error) -> String {
+    sink.take().unwrap_or_else(|| error.to_string())
+}
+
+/// The video stream to decode: `wanted`, or the one the ffmpeg and ffplay programs pick. A
+/// picture attached to the file, such as cover art, is never the video.
+fn pick_stream(
+    input: &format::context::Input,
+    wanted: Option<usize>,
+) -> Result<format::stream::Stream<'_>, OpenFault> {
+    let Some(index) = wanted else {
+        return default_stream(input);
+    };
+    input
+        .stream(index)
+        .filter(is_real_video)
+        .ok_or_else(|| OpenFault::NoVideo(format!("stream {index} is not a video stream")))
+}
+
+fn default_stream(input: &format::context::Input) -> Result<format::stream::Stream<'_>, OpenFault> {
+    let best = input.streams().best(media::Type::Video);
+    let real: Vec<usize> = input
+        .streams()
+        .filter(is_real_video)
+        .map(|stream| stream.index())
+        .collect();
+    unattached(best.map(|stream| stream.index()), &real)
+        .and_then(|index| input.stream(index))
+        .ok_or_else(|| {
+            OpenFault::NoVideo(if input.streams().any(|stream| is_video(&stream)) {
+                "its only picture is attached to the file, as cover art is".to_owned()
+            } else {
+                "the file has no video stream".to_owned()
+            })
+        })
+}
+
+/// FFmpeg's pick when it is one of the `real` video streams, else the first of those. FFmpeg
+/// ranks attached pictures with the videos, so its pick can be cover art while the file has a
+/// video.
+fn unattached(best: Option<usize>, real: &[usize]) -> Option<usize> {
+    best.filter(|index| real.contains(index))
+        .or_else(|| real.first().copied())
+}
+
+fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream) -> StreamFacts {
+    let parameters = stream.parameters();
+    let container = input.format().name().to_owned();
+    let average = Rational::new((
+        stream.avg_frame_rate().numerator(),
+        stream.avg_frame_rate().denominator(),
+    ));
+    let base = Rational::new((stream.rate().numerator(), stream.rate().denominator()));
+    let timed_by_the_frame_rate = TIMED_BY_THE_FRAME_RATE.contains(&container.as_str());
+    let length_unstated = LENGTH_UNSTATED.contains(&container.as_str());
+    // FFmpeg's readers of elementary streams state 25 frames per second for every stream
+    // (`ff_raw_video_read_header` in `libavformat/rawdec.c`, `av1_read_header` in
+    // `libavformat/av1dec.c`). Why:
+    // `docs/adr/0208-an-elementary-stream-has-the-frame-rate-its-headers-state.md`, as narrowed
+    // by `docs/adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md`.
+    let (frame_rate, base_frame_rate) = if timed_by_the_frame_rate {
+        let stated = codec_frame_rate(&parameters);
+        (stated, stated)
+    } else if container == MPEG4_ELEMENTARY_STREAM {
+        let stated = mpeg4::fixed_frame_rate(&extradata(&parameters));
+        (stated, stated.or(base))
+    } else {
+        (average, base)
+    };
+    StreamFacts {
+        container,
+        codec: parameters.id().name().to_owned(),
+        stream: stream.index(),
+        video_streams: input.streams().filter(is_real_video).count(),
+        time_base: Rational::new((
+            stream.time_base().numerator(),
+            stream.time_base().denominator(),
+        )),
+        frame_rate,
+        base_frame_rate,
+        timed_by_the_frame_rate,
+        length_unstated,
+        frames: stream.frames(),
+        duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
+        field_order: stated_field_order(&parameters),
+        rotation: rotation(&parameters),
+        container_crop: container_crop(&parameters),
+        major_brand: input.metadata().get("major_brand").map(str::to_owned),
+    }
+}
+
+/// How many frames of the video stream, the `stream`th, the data packets of an ASF file hold,
+/// counting picture starts for codecs whose parser joins header-only objects to pictures.
+fn asf_frames_of(
+    path: &Path,
+    input: &format::context::Input,
+    stream: usize,
+    codec: codec::Id,
+) -> Option<asf::Frames> {
+    let picture_codec = match codec {
+        codec::Id::H264 => Some(asf::PictureCodec::H264),
+        codec::Id::HEVC => Some(asf::PictureCodec::Hevc),
+        codec::Id::MPEG4 => Some(asf::PictureCodec::Mpeg4),
+        codec::Id::MPEG2VIDEO => Some(asf::PictureCodec::Mpeg2),
+        _ => None,
+    };
+    let id = input.stream(stream)?.id();
+    let held = asf::held_frames(path, input.format().name(), id, picture_codec)?;
+    Some(asf::Frames::new(held, picture_codec))
+}
+
+/// The edits of the video track `stream` of an MP4 or MOV file that seizurecheck applies,
+/// `None` for another container or a track without an edit list. A list seizurecheck does not apply
+/// stops the opening. A box that does not fit is damage, which `stated` reports once every frame
+/// is read when it found it too. Why:
+/// `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+fn edits_of(
+    path: &Path,
+    length: u64,
+    stream: &format::stream::Stream,
+    facts: &StreamFacts,
+    stated: &Statement,
+) -> Result<Option<Edits>, OpenFault> {
+    if facts.container.split(',').next() != Some("mov") {
+        return Ok(None);
+    }
+    let not_read = |message: String| {
+        OpenFault::Stopped(Fault {
+            message,
+            byte: None,
+            not_read: true,
+        })
+    };
+    // FFmpeg numbers the stream of a track with the number its `tkhd` box states.
+    let track = u32::try_from(stream.id())
+        .map_err(|_| not_read("FFmpeg gives the video track no number".to_owned()))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+    let mut file = BufReader::new(file);
+    let Some(Some(stored)) = read_for_the_edits(mp4::edit_list(&mut file, length, track), stated)?
+    else {
+        return Ok(None);
+    };
+    let avif = facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND);
+    let edits = Edits::of(&stored, facts.time_base, avif).map_err(not_read)?;
+    if edits.is_some()
+        && read_for_the_edits(
+            mp4::negative_composition_offset(&mut file, length, track),
+            stated,
+        )? == Some(true)
+    {
+        return Err(not_read(
+            "the fragments of the video track give a sample a negative composition offset, so \
+             FFmpeg moves the times of the frames by an amount seizurecheck does not know and \
+             seizurecheck cannot apply the track's edit list"
+                .to_owned(),
+        ));
+    }
+    Ok(edits)
+}
+
+/// What seizurecheck's reading of the MP4 boxes for the edit list gave. A file whose container
+/// states it is cut gives nothing and keeps the fault FFmpeg finds while decoding.
+fn read_for_the_edits<T>(
+    result: std::io::Result<T>,
+    stated: &Statement,
+) -> Result<Option<T>, OpenFault> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(_) if matches!(stated, Statement::Short(_)) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            Err(OpenFault::Stopped(Fault {
+                message: error.to_string(),
+                byte: None,
+                not_read: true,
+            }))
+        }
+        Err(error) => Err(OpenFault::Unreadable(error.to_string())),
+    }
+}
+
+/// What the container of the file at `path` states about the length of `stream`.
+/// `index_found` is whether FFmpeg found the index of an AVI file.
+fn stated(
+    path: &Path,
+    input: &format::context::Input,
+    stream: &format::stream::Stream,
+    index_found: bool,
+) -> Statement {
+    let metadata = input.metadata();
+    let format = input.format();
+    let opened = Opened {
+        container: format.name(),
+        stream: stream.index(),
+        filesize: metadata.get("filesize"),
+        index_found,
+    };
+    stated_length::statement(path, opened)
+}
+
+/// Opens a decoder for a stream whose error messages go to `sink`.
+///
+/// # Safety
+///
+/// `sink` must stay at its address for as long as the decoder lives: the decoder's context and
+/// the contexts of its worker threads hold a pointer to it.
+unsafe fn open_decoder(
+    stream: &format::stream::Stream,
+    sink: &Sink,
+) -> Result<decoder::Video, OpenFault> {
+    let parameters = stream.parameters();
+    let codec_id = parameters.id();
+    let codec =
+        decoder::find(codec_id).ok_or_else(|| OpenFault::NoDecoder(codec_id.name().to_owned()))?;
+    let unreadable = |error: ffmpeg::Error| OpenFault::Unreadable(what_failed(sink, error));
+    let mut context = codec::context::Context::from_parameters(parameters)
+        .map_err(unreadable)?
+        .decoder();
+    context.set_packet_time_base(stream.time_base());
+    // One thread, so that FFmpeg logs damage while it decodes the packet the damage is in, never
+    // on a thread of its own at a time of its own, and so that H.264 frames get the alternative
+    // transfer message of their own coded video sequence. Why:
+    // `docs/adr/0200-the-decoder-runs-on-one-thread.md`,
+    // `docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
+    context.set_threading(codec::threading::Config {
+        kind: codec::threading::Type::None,
+        count: 1,
+    });
+    // FFmpeg applies the crop a stream states after it decodes each frame. Without this flag it
+    // moves the left edge of the crop left until every plane starts on 32 bytes, and keeps up to
+    // 63 columns of 8-bit 4:2:0 video that the stream crops off (`av_frame_apply_cropping` in
+    // `libavutil/frame.c`). The flag changes nothing else in decoding. Why:
+    // `docs/adr/0212-the-crop-a-stream-states-is-applied-exactly.md`.
+    let mut flags = codec::Flags::UNALIGNED;
+    // FFmpeg's VVC decoder keeps one frame in decoding per processor, up to 16, whatever the
+    // thread count (`vvc_decode_init` in `libavcodec/vvc/dec.c`). Without low delay, which keeps
+    // one, the frame a refusal names, and whether a time range gets a verdict, depend on the number
+    // of processors. Why: `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+    if codec_id == codec::Id::VVC {
+        flags |= codec::Flags::LOW_DELAY;
+    }
+    context.set_flags(flags);
+    // SAFETY: the context is valid and not open yet. `opaque` is the caller's field, which
+    // FFmpeg only copies to the contexts of its worker threads. The caller keeps the sink where
+    // it is for as long as the decoder lives.
+    unsafe { (*context.as_mut_ptr()).opaque = sink.as_opaque() };
+    let mut options = Dictionary::new();
+    for (name, value) in DECODER_OPTIONS {
+        options.set(name, value);
+    }
+    let mut error_detection = ERROR_DETECTION.to_owned();
+    if is_mpeg_video(codec_id) {
+        error_detection.push_str(MPEG_VIDEO_ERROR_DETECTION);
+        let (debug, start_codes) = mpeg_start_codes::DEBUG_OPTION;
+        options.set(debug, start_codes);
+        let (export, motion_vectors) = MOTION_VECTOR_EXPORT;
+        options.set(export, motion_vectors);
+    }
+    if codec_id == codec::Id::AV1 {
+        let (strict, level) = AV1_STRICT_OPTION;
+        options.set(strict, level);
+    }
+    options.set(ERROR_DETECTION_OPTION, &error_detection);
+    context
+        .open_as_with(codec, options)
+        .and_then(decoder::Opened::video)
+        .map_err(unreadable)
+}
+
+/// A B picture sent to FFmpeg that it decodes with a grey frame in place of the picture before
+/// its group.
+#[derive(Clone, Copy)]
+struct GreyB {
+    /// The presentation time of its packet, which FFmpeg gives the frame.
+    pts: Option<i64>,
+}
+
+/// What the motion vectors FFmpeg exported for a B picture at the start of an MPEG-1 or MPEG-2
+/// stream show. FFmpeg attaches one motion vector for each prediction of a macroblock, two for
+/// field prediction, with `source` below 0 for a prediction from the picture shown before, and none
+/// for an intra macroblock (`ff_print_debug_info2` and `add_mb` in `libavcodec/mpegutils.c`). It
+/// takes each macroblock's directions from the table that a skipped macroblock copies the
+/// macroblock before into, so a skipped macroblock has its vector too (`mpeg_decode_mb` in
+/// `libavcodec/mpeg12dec.c`). Why:
+/// `docs/adr/0299-the-closed-mark-of-an-mpeg-group-is-checked-through-ffmpegs-motion-vectors.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeadingB {
+    /// Every vector predicts from the picture after, in the group.
+    FromItsGroup,
+    /// A vector predicts from the picture before, which was not decoded.
+    FromBefore,
+    /// FFmpeg attached no vectors seizurecheck can read. It attaches none for a picture of intra
+    /// macroblocks only, and when it cannot allocate them, and the two look the same. Bytes that
+    /// do not divide into whole vectors are not read either.
+    WithoutVectors,
+}
+
+impl LeadingB {
+    /// Reads the frame's `AV_FRAME_DATA_MOTION_VECTORS` side data, an array of `AVMotionVector`
+    /// given as its first byte and its length, when the frame has it. Only the `source` field of
+    /// each vector is read: FFmpeg writes the fields one by one, so the padding between them may
+    /// be uninitialised, and the array is never read as a slice of bytes.
+    ///
+    /// # Safety
+    ///
+    /// Where given, the pointer must point at that many readable bytes in which the `source` field
+    /// of every whole vector is initialised.
+    unsafe fn of(vectors: Option<(*const u8, usize)>) -> Self {
+        let size = size_of::<sys::AVMotionVector>();
+        let Some((first, length)) =
+            vectors.filter(|&(first, length)| !first.is_null() && length > 0 && length % size == 0)
+        else {
+            return Self::WithoutVectors;
+        };
+        // `source` is an `int32_t` in `libavutil/motion_vector.h`.
+        let source_offset = offset_of!(sys::AVMotionVector, source);
+        let from_before = (0..length / size).any(|index| {
+            // SAFETY: the field lies inside the vector `index`, inside the bytes the caller
+            // vouches for, and it is initialised; it may be unaligned.
+            let source = unsafe {
+                first
+                    .add(index * size + source_offset)
+                    .cast::<i32>()
+                    .read_unaligned()
+            };
+            source < 0
+        });
+        if from_before {
+            Self::FromBefore
+        } else {
+            Self::FromItsGroup
+        }
+    }
+}
+
+/// The first byte and the length of the data of a frame's side data.
+fn raw_bytes(side: &frame::SideData) -> (*const u8, usize) {
+    // SAFETY: the side data is valid while the frame it belongs to lives.
+    let raw = unsafe { &*side.as_ptr() };
+    (raw.data.cast_const(), raw.size)
+}
+
+/// Why a frame that the decoder marks as damaged is refused.
+const MARKED_DAMAGED: &str = "the decoder marks the frame as damaged or as partly made up";
+
+/// Whether the decoder marks the frame as damaged, or as partly made up by its error concealment.
+fn marked_damaged(frame: &Video) -> bool {
+    // SAFETY: the frame is valid, and `decode_error_flags` is a plain integer.
+    let error_flags = unsafe { (*frame.as_ptr()).decode_error_flags };
+    frame.is_corrupt() || error_flags != 0
+}
+
+/// Whether the codec is MPEG-1 or MPEG-2 video. FFmpeg decodes both with one decoder, which
+/// follows the stream's sequence headers and not the codec the container names.
+fn is_mpeg_video(codec: codec::Id) -> bool {
+    matches!(codec, codec::Id::MPEG1VIDEO | codec::Id::MPEG2VIDEO)
+}
+
+/// The decoding times of the packets of MPEG-1 video in an AVI file. FFmpeg's reader moves the
+/// decoding time on for every chunk, and also for an empty chunk, which leaves a frame out and
+/// gives no packet (`libavformat/avidec.c` lines 1371 to 1378 and 1692 to 1697 at FFmpeg 9.0.2).
+#[derive(Debug, Default)]
+struct DecodingTimes {
+    /// The decoding time of the packet sent last.
+    last: Option<i64>,
+}
+
+impl DecodingTimes {
+    /// Whether `time`, the decoding time of the next packet sent, is known and one `period` of
+    /// ticks after the one before, or is the first. It is the one before for the next packet.
+    fn follows(&mut self, time: Option<i64>, period: Option<i64>) -> bool {
+        let (Some(time), Some(period)) = (time, period) else {
+            return false;
+        };
+        let first = self.last.is_none();
+        let follows = first || self.last.and_then(|last| last.checked_add(period)) == Some(time);
+        self.last = Some(time);
+        follows
+    }
+}
+
+/// A packet read from the file and not yet sent to the decoder.
+struct Held {
+    packet: Packet,
+    /// Where the packet starts in the file, when the container says.
+    byte: Option<u64>,
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        self.packet.data().unwrap_or_default()
+    }
+}
+
+/// Lets FFmpeg read only the first `length` bytes of a packet: `HeldPackets::release` gives that
+/// length when the bytes after it carry no picture. They become zero bytes, as FFmpeg asks of
+/// the padding after a packet's data, so that a slice read past its end reads the same as at the
+/// end of any other packet.
+fn shorten(packet: &mut Packet, length: usize) -> Result<(), ffmpeg::Error> {
+    if length < packet.size() {
+        let size = c_int::try_from(length).expect("a length below a packet's size fits its type");
+        // SAFETY: the packet is valid. FFmpeg copies its data when another packet shares it, so
+        // the bytes written below belong to this packet alone.
+        let made_writable = unsafe { sys::av_packet_make_writable(packet.as_mut_ptr()) };
+        if made_writable < 0 {
+            return Err(ffmpeg::Error::from(made_writable));
+        }
+        if let Some(data) = packet.data_mut() {
+            data[length..].fill(0);
+        }
+        // SAFETY: the packet holds `packet.size()` bytes of data followed by FFmpeg's padding of
+        // zero bytes. Its data stays where it is, and a shorter size leaves only zero bytes
+        // after it: the ones left out and the padding.
+        unsafe { (*packet.as_mut_ptr()).size = size };
+    }
+    Ok(())
+}
+
+fn is_video(stream: &format::stream::Stream) -> bool {
+    stream.parameters().medium() == media::Type::Video
+}
+
+fn is_attached_picture(stream: &format::stream::Stream) -> bool {
+    stream
+        .disposition()
+        .contains(format::stream::Disposition::ATTACHED_PIC)
+}
+
+/// Whether a stream is a video and no picture attached to the file.
+fn is_real_video(stream: &format::stream::Stream) -> bool {
+    is_video(stream) && !is_attached_picture(stream)
+}
+
+/// The frame rate FFmpeg's decoder read from the headers of the stream while FFmpeg opened the
+/// file: for H.264 and HEVC the one the timing information of the last parameter set it read
+/// states, when one states a rate.
+fn codec_frame_rate(parameters: &codec::Parameters) -> Option<Rational> {
+    // SAFETY: the parameters are valid while `parameters` lives, and `framerate` is a plain
+    // fraction.
+    let rate = unsafe { (*parameters.as_ptr()).framerate };
+    Rational::new((rate.num, rate.den))
+}
+
+/// What a stream's parameters say about interlacing, when they say anything.
+fn stated_field_order(parameters: &codec::Parameters) -> Option<FieldOrder> {
+    // SAFETY: the parameters are valid while `parameters` lives. `field_order` is a C enum that
+    // the bindings declare as a Rust enum, so it is read as the integer it is stored as.
+    let order = unsafe {
+        (&raw const (*parameters.as_ptr()).field_order)
+            .cast::<c_int>()
+            .read()
+    };
+    // In FFmpeg's names the first letter is the field coded first and the second the field
+    // shown first. Only the second matters for what a viewer sees.
+    if order == sys::AVFieldOrder::AV_FIELD_PROGRESSIVE as c_int {
+        Some(FieldOrder::Progressive)
+    } else if order == sys::AVFieldOrder::AV_FIELD_TT as c_int
+        || order == sys::AVFieldOrder::AV_FIELD_BT as c_int
+    {
+        Some(FieldOrder::TopFieldFirst)
+    } else if order == sys::AVFieldOrder::AV_FIELD_BB as c_int
+        || order == sys::AVFieldOrder::AV_FIELD_TB as c_int
+    {
+        Some(FieldOrder::BottomFieldFirst)
+    } else {
+        None
+    }
+}
+
+/// The bytes of one kind of side data the container states for the whole stream, when it states
+/// that kind with `size` bytes.
+fn stream_side_data(
+    parameters: &codec::Parameters,
+    kind: sys::AVPacketSideDataType,
+    size: usize,
+) -> Option<Vec<u8>> {
+    // SAFETY: the parameters are valid while `parameters` lives, and `coded_side_data` holds
+    // `nb_coded_side_data` entries. An entry points to `size` readable bytes, which are copied
+    // before the next call into FFmpeg.
+    unsafe {
+        let raw = parameters.as_ptr();
+        let entry =
+            sys::av_packet_side_data_get((*raw).coded_side_data, (*raw).nb_coded_side_data, kind)
+                .as_ref()?;
+        if entry.data.is_null() || entry.size != size {
+            return None;
+        }
+        Some(slice::from_raw_parts(entry.data, entry.size).to_vec())
+    }
+}
+
+/// Presence is distinct from a transform whose angle or crop cannot be represented.
+fn has_display_transform(parameters: &codec::Parameters) -> bool {
+    // SAFETY: parameters owns the side-data array for this call; only the returned pointer's
+    // nullness is inspected, so its contents and size need not be interpreted.
+    unsafe {
+        let raw = parameters.as_ptr();
+        [
+            sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
+            sys::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING,
+        ]
+        .into_iter()
+        .any(|kind| {
+            !sys::av_packet_side_data_get((*raw).coded_side_data, (*raw).nb_coded_side_data, kind)
+                .is_null()
+        })
+    }
+}
+
+/// The angle of the stream's display matrix, when it has one that is a rotation.
+fn rotation(parameters: &codec::Parameters) -> Option<i32> {
+    /// A display matrix is nine 32-bit numbers.
+    const NUMBERS: usize = 9;
+    const NUMBER_BYTES: usize = size_of::<i32>();
+    let bytes = stream_side_data(
+        parameters,
+        sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
+        NUMBERS * NUMBER_BYTES,
+    )?;
+    let mut matrix = [0_i32; NUMBERS];
+    for (number, bytes) in matrix.iter_mut().zip(bytes.as_chunks::<NUMBER_BYTES>().0) {
+        *number = i32::from_ne_bytes(*bytes);
+    }
+    // SAFETY: the function reads nine numbers, which `matrix` holds.
+    let angle = unsafe { sys::av_display_rotation_get(matrix.as_ptr()) };
+    if !angle.is_finite() {
+        return None;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "FFmpeg returns an angle from -180 to 180"
+    )]
+    Some(angle.round() as i32)
+}
+
+/// The crop the container states for the stream: Matroska's `PixelCrop` elements or an MP4
+/// clean aperture (`clap`), which FFmpeg's demuxers hand on as `AV_PKT_DATA_FRAME_CROPPING`, four
+/// little-endian 32-bit numbers for the top, the bottom, the left and the right
+/// (`libavcodec/packet.h`). FFmpeg states no crop when all four are 0.
+fn container_crop(parameters: &codec::Parameters) -> Option<Crop> {
+    /// The top, the bottom, the left and the right.
+    const EDGES: usize = 4;
+    const EDGE_BYTES: usize = size_of::<u32>();
+    let bytes = stream_side_data(
+        parameters,
+        sys::AVPacketSideDataType::AV_PKT_DATA_FRAME_CROPPING,
+        EDGES * EDGE_BYTES,
+    )?;
+    let mut edges = [0_u32; EDGES];
+    for (edge, bytes) in edges.iter_mut().zip(bytes.as_chunks::<EDGE_BYTES>().0) {
+        *edge = u32::from_le_bytes(*bytes);
+    }
+    let [top, bottom, left, right] = edges;
+    Some(Crop {
+        top,
+        bottom,
+        left,
+        right,
+    })
+}
+
+/// The first entry of the stream's index that reaches past the end of the file, as its offset
+/// and size. A file cut off at a frame boundary reads without an error, and only the index still
+/// knows about the frames that are gone.
+fn packet_beyond(stream: &format::stream::Stream, length: u64) -> Option<(u64, u64)> {
+    // SAFETY: the stream is valid while its format context lives, which `stream` borrows. The
+    // two functions only read the stream's index, and an entry pointer is valid until the next
+    // call that takes the stream, which is after the entry was copied.
+    unsafe {
+        let raw = stream.as_ptr().cast_mut();
+        (0..sys::avformat_index_get_entries_count(raw))
+            .filter_map(|entry| sys::avformat_index_get_entry(raw, entry).as_ref())
+            .filter_map(|entry| {
+                Some((
+                    u64::try_from(entry.pos).ok()?,
+                    u64::try_from(entry.size()).ok()?,
+                ))
+            })
+            .find(|(start, size)| start.saturating_add(*size) > length)
+    }
+}
+
+/// FFmpeg's description of a pixel format, copied into plain values.
+fn layout_of(pixel_format: format::Pixel) -> Option<Layout> {
+    let descriptor = pixel_format.descriptor()?;
+    // SAFETY: a descriptor points into FFmpeg's static table of pixel formats. `comp` has four
+    // entries, of which the first `nb_components` are filled in.
+    let (flags, components) = unsafe {
+        let raw = &*descriptor.as_ptr();
+        let components: Option<Vec<Component>> = raw
+            .comp
+            .iter()
+            .take(usize::from(raw.nb_components))
+            .map(|component| {
+                Some(Component {
+                    plane: usize::try_from(component.plane).ok()?,
+                    step: usize::try_from(component.step).ok()?,
+                    offset: usize::try_from(component.offset).ok()?,
+                    shift: u32::try_from(component.shift).ok()?,
+                    depth: u32::try_from(component.depth).ok()?,
+                })
+            })
+            .collect();
+        (raw.flags, components?)
+    };
+    Some(Layout {
+        name: descriptor.name().to_owned(),
+        flags,
+        chroma_shift: (
+            u32::from(descriptor.log2_chroma_w()),
+            u32::from(descriptor.log2_chroma_h()),
+        ),
+        components,
+    })
+}
+
+/// The most planes a frame has.
+const PLANES: usize = 4;
+
+/// One decoded frame, as FFmpeg stores it.
+pub(crate) struct Picture {
+    frame: Video,
+    facts: FrameFacts,
+    layout: Arc<Layout>,
+    /// The bytes of a row that hold samples, per plane. 0 for a plane the format does not use.
+    row_bytes: [usize; PLANES],
+    /// The rows per plane.
+    rows: [usize; PLANES],
+    /// Whether the frame starts an edit of an MP4 edit list or follows a frame that such an edit
+    /// shows in part, so that the step to it is no step of the frame rate.
+    after_an_edit_boundary: bool,
+}
+
+impl Picture {
+    /// Works out which bytes of the frame hold samples and checks that the frame has them.
+    fn new(frame: Video, facts: FrameFacts, layout: Arc<Layout>) -> Result<Self, String> {
+        let unusable = || {
+            format!(
+                "the decoder gave a {} frame it has no rows for",
+                layout.name
+            )
+        };
+        let width = c_int::try_from(facts.width).map_err(|_| unusable())?;
+        let height = usize::try_from(facts.height).map_err(|_| unusable())?;
+        let chroma_height = height.div_ceil(1 << layout.chroma_shift.1);
+        let palette = layout.flags & flag::PALETTE != 0;
+        let mut row_bytes = [0; PLANES];
+        let mut rows = [0; PLANES];
+        for plane in layout.components.iter().map(|component| component.plane) {
+            if plane >= PLANES {
+                return Err(unusable());
+            }
+            // SAFETY: the function reads only FFmpeg's static table of pixel formats.
+            let bytes = unsafe {
+                sys::av_image_get_linesize(
+                    frame.format().into(),
+                    width,
+                    c_int::try_from(plane).map_err(|_| unusable())?,
+                )
+            };
+            row_bytes[plane] = usize::try_from(bytes).map_err(|_| unusable())?;
+            // FFmpeg's rule: the second and third plane have the chroma height.
+            rows[plane] = if plane == 1 || plane == 2 {
+                chroma_height
+            } else {
+                height
+            };
+        }
+        if palette {
+            // The second plane of a palette format is the palette: 256 colours of four bytes.
+            row_bytes[1] = usize::try_from(sys::AVPALETTE_SIZE).map_err(|_| unusable())?;
+            rows[1] = 1;
+        }
+        // SAFETY: `frame` holds a frame the decoder filled, so the pointer is valid, and `data`
+        // and `linesize` have eight entries, more than `PLANES`.
+        let (data, line_sizes) = unsafe {
+            let raw = frame.as_ptr();
+            ((*raw).data, (*raw).linesize)
+        };
+        for plane in 0..PLANES {
+            let stored =
+                usize::try_from(line_sizes[plane].unsigned_abs()).map_err(|_| unusable())?;
+            // FFmpeg gives the palette no line size. Its buffer always holds 256 colours.
+            let long_enough = stored >= row_bytes[plane] || (palette && plane == 1);
+            if rows[plane] > 0 && (data[plane].is_null() || !long_enough) {
+                return Err(unusable());
+            }
+        }
+        Ok(Self {
+            frame,
+            facts,
+            layout,
+            row_bytes,
+            rows,
+            after_an_edit_boundary: false,
+        })
+    }
+
+    /// What FFmpeg says about the frame.
+    pub(crate) fn facts(&self) -> &FrameFacts {
+        &self.facts
+    }
+
+    /// The frame at the time the edit list shows it.
+    fn edited(shown: Shown<Self>) -> Self {
+        let Shown {
+            frame: mut picture,
+            time,
+            after_an_edit_boundary,
+        } = shown;
+        picture.facts.pts = Some(time.pts);
+        picture.facts.best_effort = time.best_effort;
+        picture.facts.duration = time.duration;
+        picture.after_an_edit_boundary = after_an_edit_boundary;
+        picture
+    }
+
+    /// Whether the frame starts an edit of an MP4 edit list or follows a frame that such an edit
+    /// shows in part.
+    pub(crate) fn after_an_edit_boundary(&self) -> bool {
+        self.after_an_edit_boundary
+    }
+
+    /// The description of the frame's pixel format.
+    pub(crate) fn layout(&self) -> &Arc<Layout> {
+        &self.layout
+    }
+
+    /// The bytes of row `y` of a plane that hold samples, without the padding after them.
+    ///
+    /// # Panics
+    ///
+    /// When the plane has no such row.
+    pub(crate) fn row(&self, plane: usize, y: usize) -> &[u8] {
+        assert!(
+            plane < PLANES && y < self.rows[plane],
+            "plane {plane} of a {} frame has no row {y}",
+            self.layout.name
+        );
+        // A row index is below the frame height, which came from a C int.
+        let y = isize::try_from(y).expect("a row index fits a pointer offset");
+        // SAFETY: `new` checked that the plane has a buffer and that a row of it is at least
+        // `row_bytes[plane]` bytes long. An FFmpeg frame owns `rows[plane]` rows per plane, each
+        // `linesize` bytes after the one before, and `linesize` is negative for a frame stored
+        // bottom row first. The buffer lives as long as `self.frame`, which the slice borrows.
+        unsafe {
+            let raw = self.frame.as_ptr();
+            let line_size =
+                isize::try_from((*raw).linesize[plane]).expect("a C int fits a pointer offset");
+            let start = (*raw).data[plane].offset(y * line_size);
+            slice::from_raw_parts(start, self.row_bytes[plane])
+        }
+    }
+
+    /// The colours of a palette format: 256 times four bytes.
+    pub(crate) fn palette(&self) -> &[u8] {
+        self.row(1, 0)
+    }
+}
+
+/// FFmpeg's version text, for reports.
+pub(crate) fn version() -> String {
+    // SAFETY: the function returns a pointer to a static C string.
+    unsafe { CStr::from_ptr(sys::av_version_info()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The side data of motion vectors whose `source` fields hold `sources`, all else zero.
+    fn motion_vectors(sources: &[i32]) -> Vec<u8> {
+        let size = size_of::<sys::AVMotionVector>();
+        let source_offset = offset_of!(sys::AVMotionVector, source);
+        let mut bytes = vec![0; size * sources.len()];
+        for (vector, source) in bytes.chunks_exact_mut(size).zip(sources) {
+            vector[source_offset..source_offset + size_of::<i32>()]
+                .copy_from_slice(&source.to_ne_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_frame_is_marked_damaged_by_its_flag_or_its_error_flags() {
+        let mut frame = Video::new(format::Pixel::YUV420P, 16, 16);
+        assert!(!marked_damaged(&frame));
+        // SAFETY: the frame is valid, and the field is a plain integer.
+        unsafe {
+            (*frame.as_mut_ptr()).decode_error_flags =
+                sys::FF_DECODE_ERROR_CONCEALMENT_ACTIVE as c_int;
+        }
+        assert!(marked_damaged(&frame));
+        // SAFETY: as above.
+        unsafe {
+            (*frame.as_mut_ptr()).decode_error_flags = 0;
+            (*frame.as_mut_ptr()).flags |= sys::AV_FRAME_FLAG_CORRUPT as c_int;
+        }
+        assert!(marked_damaged(&frame));
+    }
+
+    fn judged(bytes: &[u8]) -> LeadingB {
+        // SAFETY: every byte of the slice is initialised.
+        unsafe { LeadingB::of(Some((bytes.as_ptr(), bytes.len()))) }
+    }
+
+    #[test]
+    fn a_leading_b_picture_is_judged_by_the_sources_of_its_vectors() {
+        assert_eq!(judged(&motion_vectors(&[1, 1, 1])), LeadingB::FromItsGroup);
+        assert_eq!(judged(&motion_vectors(&[1, -1, 1])), LeadingB::FromBefore);
+        // A picture of intra macroblocks only and an allocation that failed look the same.
+        // SAFETY: no bytes are given.
+        assert_eq!(unsafe { LeadingB::of(None) }, LeadingB::WithoutVectors);
+        assert_eq!(judged(&[]), LeadingB::WithoutVectors);
+        // Bytes that are not whole vectors are not read as vectors from the group.
+        let mut cut = motion_vectors(&[1]);
+        cut.push(0);
+        assert_eq!(judged(&cut), LeadingB::WithoutVectors);
+        assert_eq!(judged(&[0]), LeadingB::WithoutVectors);
+    }
+
+    fn mpeg_test_facts() -> FrameFacts {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/mpeg2-interlaced-tff.ts");
+        let mut source = Source::open(&path, None).unwrap();
+        *source.next_picture().unwrap().unwrap().facts()
+    }
+
+    fn mpeg_test_declaration() -> MpegPresentation {
+        MpegPresentation {
+            raster: (64, 32),
+            period: Rational {
+                numerator: 1,
+                denominator: 25,
+            },
+            field_order: FieldOrder::TopFieldFirst,
+            chroma_field_layout: ChromaFieldLayout::Mpeg2Interlaced420,
+        }
+    }
+
+    #[test]
+    fn mpeg_presentation_matches_reordered_output_to_its_own_packet() {
+        let facts = mpeg_test_facts();
+        let top = mpeg_test_declaration();
+        let bottom = MpegPresentation {
+            field_order: FieldOrder::BottomFieldFirst,
+            ..top
+        };
+        let mut times = MpegTimestamps::default();
+        times.sent(Some(129_600), Some(top));
+        times.sent(Some(140_400), Some(bottom));
+        times.output(FrameFacts {
+            pts: Some(129_600),
+            ..facts
+        });
+        assert_eq!(
+            times.latest.unwrap().2.source_field_order,
+            Some(FieldOrder::TopFieldFirst)
+        );
+        times.sent(Some(133_200), Some(top));
+        times.output(FrameFacts {
+            pts: Some(133_200),
+            ..facts
+        });
+        assert_eq!(times.latest.unwrap().2.timestamp, 133_200);
+        times.sent(Some(136_800), Some(top));
+        times.output(FrameFacts {
+            pts: Some(136_800),
+            ..facts
+        });
+        assert_eq!(times.latest.unwrap().2.timestamp, 136_800);
+        times.output(FrameFacts {
+            pts: Some(140_400),
+            top_field_first: false,
+            ..facts
+        });
+        let (index, _, last) = times.latest.unwrap();
+        assert_eq!(index, 3);
+        assert_eq!(last.timestamp, 140_400);
+        assert_eq!(last.source_field_order, Some(FieldOrder::BottomFieldFirst));
+        assert_eq!(times.pending, []);
+    }
+
+    #[test]
+    fn mpeg_presentation_does_not_replace_missing_or_ambiguous_source_pts() {
+        let facts = mpeg_test_facts();
+        let declaration = mpeg_test_declaration();
+        for (first, duplicate) in [(None, false), (Some(129_600), true)] {
+            let mut times = MpegTimestamps::default();
+            times.sent(first, Some(declaration));
+            if duplicate {
+                times.sent(first, Some(declaration));
+            }
+            times.output(facts);
+            assert!(times.latest.is_none());
+            assert!(times.invalid);
+        }
+        for changed in [
+            FrameFacts {
+                pts: None,
+                best_effort: Some(129_600),
+                ..facts
+            },
+            FrameFacts {
+                pts: Some(133_200),
+                ..facts
+            },
+            FrameFacts { width: 63, ..facts },
+            FrameFacts {
+                repeated_fields: 1,
+                ..facts
+            },
+            FrameFacts {
+                top_field_first: false,
+                ..facts
+            },
+        ] {
+            let mut times = MpegTimestamps::default();
+            times.sent(Some(129_600), Some(declaration));
+            times.output(changed);
+            assert!(times.latest.is_none());
+        }
+        let mut times = MpegTimestamps::default();
+        times.sent(Some(129_600), Some(declaration));
+        times.output(facts);
+        times.sent(Some(129_600), Some(declaration));
+        assert!(times.invalid);
+        assert!(times.latest.is_none());
+    }
+
+    #[test]
+    fn mpeg_ts_presentation_has_pes_times_and_sequence_intervals_through_flush() {
+        for (name, order) in [
+            ("mpeg2-interlaced-tff.ts", FieldOrder::TopFieldFirst),
+            ("mpeg2-interlaced-bff.ts", FieldOrder::BottomFieldFirst),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let mut source = Source::open_for_presentation(&path, None).unwrap();
+            let mut count = 0;
+            for expected in [
+                129_600, 133_200, 136_800, 140_400, 144_000, 147_600, 151_200, 154_800, 158_400,
+            ] {
+                let picture = source.next_picture().unwrap().unwrap();
+                assert_eq!(picture.facts().pts, Some(expected));
+                let proof = source
+                    .presentation_proof(picture.facts(), count)
+                    .expect("source proof");
+                assert_eq!(proof.timestamp, expected);
+                assert_eq!(
+                    proof.period,
+                    Rational {
+                        numerator: 1,
+                        denominator: 25
+                    }
+                );
+                assert_eq!(proof.origin, IntervalOrigin::Mpeg2Sequence);
+                assert_eq!(proof.source_field_order, Some(order));
+                assert_eq!(
+                    proof.chroma_field_layout,
+                    ChromaFieldLayout::Mpeg2Interlaced420
+                );
+                assert!(proof.known_row_parity);
+                count += 1;
+            }
+            assert_eq!(count, 9);
+            assert!(source.next_picture().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn avi_source_proof_requires_the_current_picture_time_and_full_raster() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/ffv1-field-patch-tff.avi");
+        let mut source = Source::open(&path, None).unwrap();
+        let mut count = 0;
+        while let Some(picture) = source.next_picture().unwrap() {
+            let facts = picture.facts();
+            let proof = source.presentation_proof(facts, count).unwrap();
+            assert_eq!(
+                proof.period,
+                Rational {
+                    numerator: 1,
+                    denominator: 25
+                }
+            );
+            assert_eq!(proof.origin, IntervalOrigin::AviStreamHeader);
+            assert!(proof.known_row_parity);
+            if count == 0 {
+                assert_eq!(proof.timestamp, 0);
+            }
+            if count == 24 {
+                assert_eq!(proof.timestamp, 24);
+            }
+            assert_eq!(source.presentation_proof(facts, count + 1), None);
+            for changed in [
+                FrameFacts {
+                    pts: Some(99),
+                    ..*facts
+                },
+                FrameFacts {
+                    pts: None,
+                    best_effort: None,
+                    ..*facts
+                },
+                FrameFacts {
+                    width: 99,
+                    ..*facts
+                },
+                FrameFacts {
+                    height: 63,
+                    ..*facts
+                },
+                FrameFacts {
+                    repeated_fields: 1,
+                    ..*facts
+                },
+            ] {
+                assert_eq!(source.presentation_proof(&changed, count), None);
+            }
+            count += 1;
+        }
+        assert_eq!(count, 25);
+    }
+
+    #[test]
+    fn ffmpegs_pick_is_taken_when_it_is_a_real_video_stream() {
+        assert_eq!(unattached(Some(2), &[0, 2]), Some(2));
+    }
+
+    #[test]
+    fn the_first_real_video_stream_replaces_a_pick_that_is_an_attached_picture() {
+        assert_eq!(unattached(Some(1), &[0, 2]), Some(0));
+    }
+
+    #[test]
+    fn a_file_whose_only_pictures_are_attached_has_no_stream_to_decode() {
+        assert_eq!(unattached(Some(1), &[]), None);
+        assert_eq!(unattached(None, &[]), None);
+    }
+
+    #[test]
+    fn a_stored_colour_tag_is_the_enumerator_with_its_number() {
+        let number = |primaries| sys::AVColorPrimaries::from(primaries) as c_int;
+        // FFmpeg numbers BT.709 as 1 and BT.2020 as 9 (`libavutil/pixfmt.h`).
+        assert_eq!(
+            tag(1, &PRIMARIES, number),
+            Tag::Named(color::Primaries::BT709)
+        );
+        assert_eq!(
+            tag(9, &PRIMARIES, number),
+            Tag::Named(color::Primaries::BT2020)
+        );
+    }
+
+    #[test]
+    fn a_stored_colour_tag_without_an_enumerator_stays_a_number() {
+        let number = |primaries| sys::AVColorPrimaries::from(primaries) as c_int;
+        // FFmpeg has no enumerator numbered 13, and 200 fits the byte MPEG-2 stores.
+        assert_eq!(tag(13, &PRIMARIES, number), Tag::Number(13));
+        assert_eq!(tag(200, &PRIMARIES, number), Tag::Number(200));
+        assert_eq!(tag(-1, &PRIMARIES, number), Tag::Number(-1));
+    }
+
+    /// Whether each of `times` in turn follows the one before by one `period`.
+    fn followed(period: Option<i64>, times: &[Option<i64>]) -> Vec<bool> {
+        let mut decoding = DecodingTimes::default();
+        times
+            .iter()
+            .map(|&time| decoding.follows(time, period))
+            .collect()
+    }
+
+    #[test]
+    fn decoding_times_one_period_apart_follow_each_other() {
+        let times = [Some(0), Some(24), Some(48), Some(72)];
+        assert_eq!(followed(Some(24), &times), vec![true; 4]);
+        assert_eq!(followed(Some(1), &[Some(7)]), vec![true]);
+    }
+
+    #[test]
+    fn a_decoding_time_that_skips_a_period_or_steps_by_another_does_not_follow() {
+        let skipped = [Some(0), Some(1), Some(3)];
+        assert_eq!(followed(Some(1), &skipped), vec![true, true, false]);
+        // Steps of 20 ticks of 1/600 s and then one of 21.
+        let rounded = [Some(0), Some(20), Some(40), Some(61)];
+        assert_eq!(followed(Some(20), &rounded), vec![true, true, true, false]);
+        assert_eq!(followed(Some(20), &[Some(0), Some(24)]), vec![true, false]);
+    }
+
+    #[test]
+    fn a_missing_time_or_period_does_not_follow() {
+        assert_eq!(followed(Some(1), &[None]), vec![false]);
+        assert_eq!(followed(Some(1), &[Some(0), None]), vec![true, false]);
+        assert_eq!(followed(None, &[Some(0)]), vec![false]);
+        assert_eq!(
+            followed(Some(1), &[Some(i64::MAX), Some(i64::MAX)]),
+            vec![true, false]
+        );
+    }
+
+    #[test]
+    fn the_mxf_walk_starts_only_at_a_packet_ffmpeg_gave_the_position_of() {
+        // From the header on, the walk would reach the key the file ends inside, at byte 8192.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/damaged-cut-inside-a-key.mxf");
+        let mut tail = Tail::Mxf {
+            path,
+            furthest: None,
+        };
+        tail.read(-1);
+        assert_eq!(tail.contradiction(), None);
+        tail.read(7168);
+        tail.read(6144);
+        assert!(
+            matches!(
+                tail,
+                Tail::Mxf {
+                    furthest: Some(7168),
+                    ..
+                }
+            ),
+            "the furthest packet is kept"
+        );
+        assert_eq!(
+            tail.contradiction().as_deref(),
+            Some(
+                "the file ends inside the header of the MXF item at byte 8192, after 7 bytes of \
+                 its key and length"
+            )
+        );
+    }
+
+    #[test]
+    fn a_corrupt_packet_keeps_its_mark_where_the_file_cannot_be_read_again() {
+        let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media");
+        let missing = media.join("no-such-file");
+        let avi = Tail::Avi {
+            path: missing.clone(),
+            found: None,
+        };
+        let mxf = Tail::Mxf {
+            path: missing,
+            furthest: Some(0),
+        };
+        assert_eq!(avi.ends_inside_the_packet_at(1888), None);
+        assert_eq!(mxf.ends_inside_the_packet_at(8192), None);
+        // The same packets of the files that are there.
+        let avi = Tail::Avi {
+            path: media.join("damaged-cut-inside-a-packet.avi"),
+            found: None,
+        };
+        let mxf = Tail::Mxf {
+            path: media.join("damaged-cut-inside-a-packet.mxf"),
+            furthest: Some(0),
+        };
+        assert_eq!(
+            avi.ends_inside_the_packet_at(1888).as_deref(),
+            Some(
+                "the file ends inside the AVI chunk at byte 1880, which states 301 bytes and has \
+                 150"
+            )
+        );
+        assert_eq!(
+            mxf.ends_inside_the_packet_at(8192).as_deref(),
+            Some(
+                "the file ends inside the MXF item at byte 8192, which states 223 bytes and has 111"
+            )
+        );
+    }
+}

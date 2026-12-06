@@ -9,7 +9,7 @@ verdict. The decoder runs on one thread since ADR 0200, and on one thread FFmpeg
 the transfer function of the last message before it, as for HEVC.
 
 Issue: [Read H.264 streams that carry the alternative transfer message with key frames
-alone](https://github.com/martinfrancois/psecheck/issues/185).
+alone](https://github.com/martinfrancois/seizurecheck/issues/185).
 
 ## What Changes
 
@@ -40,7 +40,7 @@ None.
 
 ## Impact
 
-`crates/psecheck-decode/src/alternative_transfer.rs`, `crates/psecheck-decode/src/h264.rs`,
-`crates/psecheck-decode/src/hevc.rs`, seven new fixtures and one renamed from `generate.sh`, ADR
+`crates/seizurecheck-decode/src/alternative_transfer.rs`, `crates/seizurecheck-decode/src/h264.rs`,
+`crates/seizurecheck-decode/src/hevc.rs`, seven new fixtures and one renamed from `generate.sh`, ADR
 0201, notes in ADRs 0075 and 0197, `docs/README.md`, `docs/reading-the-output.md`,
 `docs/what-a-pass-does-not-cover.md`, the fixtures' README.

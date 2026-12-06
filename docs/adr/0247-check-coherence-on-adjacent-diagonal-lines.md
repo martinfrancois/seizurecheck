@@ -13,7 +13,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 At 71fcb9ed and after the dot-row correction, full-frame equal-width black and white
 gratings at pitch 3 and -23 degrees give no stationary failure at the two reported phases.
 Their pattern pixels fail coherence or split into small connected areas.
-[Issue 255](https://github.com/martinfrancois/psecheck/issues/255)
+[Issue 255](https://github.com/martinfrancois/seizurecheck/issues/255)
 
 For a diagonal scan, the perpendicular neighbour is two scan lines away. At this angle,
 its displacement crosses 543/1024 of a pixel across the stripes, so only about 65% of

@@ -1,4 +1,4 @@
-//! Fetches the FFmpeg libraries that `psecheck-decode` links.
+//! Fetches the FFmpeg libraries that `seizurecheck-decode` links.
 //!
 //! The libraries come from a release of a decode-only FFmpeg build, one archive per platform.
 //! [`PIN_FILE`] names the release and the SHA3-256 digest of each archive. This task downloads
@@ -20,14 +20,14 @@ use serde::Deserialize;
 use sha3::{Digest, Sha3_256};
 
 /// The file that names the release and the digests, from the repository root.
-pub const PIN_FILE: &str = "crates/psecheck-decode/ffmpeg-pin.toml";
+pub const PIN_FILE: &str = "crates/seizurecheck-decode/ffmpeg-pin.toml";
 
 /// The environment variable that names the directory of the libraries. The build of the FFmpeg
 /// bindings reads the same variable, and `.cargo/config.toml` sets it for both.
 pub const DIRECTORY_VARIABLE: &str = "FFMPEG_DIR";
 
 /// The file in the directory that says which archive was unpacked there.
-const STAMP_FILE: &str = ".psecheck-ffmpeg-pin";
+const STAMP_FILE: &str = ".seizurecheck-ffmpeg-pin";
 
 /// What the stamp file holds while a download is under way.
 const INCOMPLETE: &str = "incomplete\n";
@@ -422,7 +422,7 @@ mod tests {
     impl Scratch {
         fn new(test: &str) -> Self {
             let path =
-                env::temp_dir().join(format!("psecheck-xtask-{}-{test}", std::process::id()));
+                env::temp_dir().join(format!("seizurecheck-xtask-{}-{test}", std::process::id()));
             fs::create_dir_all(&path).expect("the temporary directory can be written");
             Self(path)
         }

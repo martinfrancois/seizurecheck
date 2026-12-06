@@ -14,11 +14,11 @@ readings.
 - The core evaluates, exactly, the lenient readings of eight interpretations, such as Ofcom's nine
   frames read as nine frames of the video in place of 360 ms. Each failure says which of them
   remove it alone and whether they remove it together. Each rule set gets a verdict under the
-  lenient readings psecheck evaluates. The verdict itself stays the one of the applied readings.
+  lenient readings seizurecheck evaluates. The verdict itself stays the one of the applied readings.
 - Each interpretation has a class: evaluated, applied reading is the lenient one, not evaluated
   (it needs a second run of a stage), or no reading to test. ADR 0165 lists all of them.
 - A failure that remains under every evaluated reading names the interpretations of its kind
-  whose lenient readings psecheck does not evaluate.
+  whose lenient readings seizurecheck does not evaluate.
 - Frame numbers are limited to 2^30 - 1. A later frame ends the analysis with no verdict.
 - The JSON report goes to schema version 2.3 with the new fields; the HTML report and the summary
   say what the lenient readings do. No verdict, failure, count, area or analysis version changes.
@@ -38,9 +38,9 @@ None.
 
 ## Impact
 
-- `psecheck-core`: the interpretation classes, the counting stage, the relaxed tier, the pattern
+- `seizurecheck-core`: the interpretation classes, the counting stage, the relaxed tier, the pattern
   rule and the frame clock.
-- `psecheck-report`: schema 2.3, two new report errors, the HTML report.
-- `psecheck-cli`: the mapping and the summary.
+- `seizurecheck-report`: schema 2.3, two new report errors, the HTML report.
+- `seizurecheck-cli`: the mapping and the summary.
 - ADR 0165, ADR 0110 narrowed, `CONTEXT.md`, `docs/reading-the-output.md`,
   `docs/performance.md`.

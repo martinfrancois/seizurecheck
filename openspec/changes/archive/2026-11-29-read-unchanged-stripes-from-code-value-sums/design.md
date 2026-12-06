@@ -1,6 +1,6 @@
 # Design
 
-Add a stage between the motion window and the tile classes, in `crates/psecheck-core/src/pattern/still.rs`. The detector hands it the frame map, the frame at which each pixel last was a pattern pixel, the luminance plane and the two frame numbers that bound the gap and the turn memory. The stage gives two flags per tile, and `MotionWindow::classes` reads them.
+Add a stage between the motion window and the tile classes, in `crates/seizurecheck-core/src/pattern/still.rs`. The detector hands it the frame map, the frame at which each pixel last was a pattern pixel, the luminance plane and the two frame numbers that bound the gap and the turn memory. The stage gives two flags per tile, and `MotionWindow::classes` reads them.
 
 The photometer lists the luminance of the grey of every code value once per detector. The stage turns a luminance into the largest code value whose grey is no brighter, through a table of 4,096 buckets and a search inside one bucket.
 

@@ -4,7 +4,7 @@
 
 The real-footage check analyses whole files: the whole of Tears of Steel took 595 s for 2.5 s of
 flashing, and every change to the analysis records those results again
-([issue 40](https://github.com/martinfrancois/psecheck/issues/40)). A user with a long file has
+([issue 40](https://github.com/martinfrancois/seizurecheck/issues/40)). A user with a long file has
 the same problem. Cutting files would need an encoder and derived files; a time range in the
 command checks the original file, whose fingerprint stays the same.
 
@@ -22,7 +22,7 @@ command checks the original file, whose fingerprint stays the same.
   `video.duration` is null when decoding stopped after the range.
 - A range that is empty, reversed, or starts or ends after the end of the file gets no verdict
   and exit code 2.
-- `psecheck-core` gains `TimeRange`, `Margins::for_rule_sets` and `Analyzer::offer`.
+- `seizurecheck-core` gains `TimeRange`, `Margins::for_rule_sets` and `Analyzer::offer`.
 - `cargo xtask real-footage` checks the time ranges the list names for each long file, checks
   several files side by side with `--jobs`, and checks every file whole with `--whole-file`.
 
@@ -41,10 +41,10 @@ None.
 
 ## Impact
 
-- `crates/psecheck-core`: a new module `time_range` and the gate in `analysis.rs`. No verdict of
+- `crates/seizurecheck-core`: a new module `time_range` and the gate in `analysis.rs`. No verdict of
   a whole-file analysis changes.
-- `crates/psecheck-cli`: a new module `time_range` and the decoding loop in `run.rs`.
-- `crates/psecheck-report`: the model, schema, template and example files.
+- `crates/seizurecheck-cli`: a new module `time_range` and the decoding loop in `run.rs`.
+- `crates/seizurecheck-report`: the model, schema, template and example files.
 - `xtask` and `docs/reference-set/`: time ranges, `--jobs` and `--whole-file`, and the results
   recorded again.
 - `docs/reading-the-output.md`, `README.md` and `CONTEXT.md`.

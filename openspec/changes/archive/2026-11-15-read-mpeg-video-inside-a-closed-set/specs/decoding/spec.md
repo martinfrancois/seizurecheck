@@ -5,7 +5,7 @@
 The decoder SHALL yield the frames of an MPEG-1 or MPEG-2 video stream only when it has read
 every start code of the stream, every header and extension, and the start of every slice, and
 has found each inside the set that
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` states. For
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md` states. For
 any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: A stream of FFmpeg's encoders
@@ -158,13 +158,13 @@ The decoder SHALL compare the start codes it read in each packet of an MPEG-1 or
 stream with the ones FFmpeg's decoder reports for that packet, before it yields the next frame.
 It SHALL end with an error when they differ or FFmpeg reports none, and the error SHALL name the
 packet's place in the file when the container gives one. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A start code in the data of a slice
 
 - **WHEN** the first slice of a picture holds a coefficient escape with the level 0 whose bits
   form the start code of a second slice, which FFmpeg reads as coefficients
-- **THEN** decoding ends with an error that says FFmpeg did not find the start codes psecheck
+- **THEN** decoding ends with an error that says FFmpeg did not find the start codes seizurecheck
   read in a packet, at the byte of that packet and before a frame of it is yielded
 
 #### Scenario: A stream FFmpeg and the decoder read alike
@@ -174,16 +174,16 @@ packet's place in the file when the container gives one. Why:
 
 ### Requirement: A refusal says whether the file is damaged or its layout is not read
 
-For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that psecheck
+For an MPEG-1 or MPEG-2 video stream outside the set, the decoder's error SHALL say that seizurecheck
 does not read the layout of the video and what the stream has. It SHALL say that the file is
 damaged only for a sequence error code, an element that ends before its last field, a picture
 with a part that no slice codes, and what FFmpeg reports. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
 
 - **WHEN** a picture of an MPEG-2 stream is coded as a field picture
-- **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
+- **THEN** the error reads "seizurecheck does not read the layout of the video at frame 1, at or
   shortly before the packet at byte 290: a picture coded as one field of a frame (a field
   picture)"
 
@@ -215,7 +215,7 @@ with a part that no slice codes, and what FFmpeg reports. Why:
 The decoder SHALL yield B pictures that stand before the second I or P picture of an MPEG-1 or
 MPEG-2 stream, and count them in its notes, when the last group of pictures header marks its
 group closed, and SHALL leave them out when the group is open. This is an interpretation, settled
-in `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+in `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: An open group at the start
 
@@ -237,7 +237,7 @@ in `docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-its
 The decoder SHALL itself refuse an MPEG-1 or MPEG-2 video stream that has 3 or more zero bytes
 after the last slice of a picture and does not show them to be stuffing, with an error that says
 so, and SHALL not leave that to FFmpeg. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: Zero bytes in an MPEG-2 stream
 

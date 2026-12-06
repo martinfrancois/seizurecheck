@@ -137,9 +137,9 @@ measured in, and no window for a rule set that measures the whole frame.
 - **WHEN** a report holds an ITU-R BT.1702-3 entry
 - **THEN** the entry gives no window
 
-### Requirement: What psecheck does not check yet
+### Requirement: What seizurecheck does not check yet
 
-The report SHALL list what psecheck does not check yet, such as regular patterns while psecheck
+The report SHALL list what seizurecheck does not check yet, such as regular patterns while seizurecheck
 does not check them, and the HTML report SHALL say so next to the verdicts.
 
 #### Scenario: Patterns not checked

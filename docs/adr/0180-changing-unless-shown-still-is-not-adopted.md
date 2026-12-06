@@ -11,13 +11,13 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 Six issues were open against the motion stage, all on the lenient side:
-[still stripes that flow under noise](https://github.com/martinfrancois/psecheck/issues/130),
-[stripes at 45 degrees that oscillate by under 0.71 pixels](https://github.com/martinfrancois/psecheck/issues/132),
-[oscillations of about a second by under a pixel](https://github.com/martinfrancois/psecheck/issues/137),
-[stripes that change width in place](https://github.com/martinfrancois/psecheck/issues/138),
-[stripes whose ends are more than 255 samples away](https://github.com/martinfrancois/psecheck/issues/139)
-and [slow zooms of coarse stripes](https://github.com/martinfrancois/psecheck/issues/144). They
-share one shape. A tile is changing only when psecheck finds evidence of change: flips
+[still stripes that flow under noise](https://github.com/martinfrancois/seizurecheck/issues/130),
+[stripes at 45 degrees that oscillate by under 0.71 pixels](https://github.com/martinfrancois/seizurecheck/issues/132),
+[oscillations of about a second by under a pixel](https://github.com/martinfrancois/seizurecheck/issues/137),
+[stripes that change width in place](https://github.com/martinfrancois/seizurecheck/issues/138),
+[stripes whose ends are more than 255 samples away](https://github.com/martinfrancois/seizurecheck/issues/139)
+and [slow zooms of coarse stripes](https://github.com/martinfrancois/seizurecheck/issues/144). They
+share one shape. A tile is changing only when seizurecheck finds evidence of change: flips
 ([ADR 0100](0100-pattern-motion-classes-from-polarity-flips.md)) or stripe moves both ways
 within 0.5 s ([ADR 0179](0179-a-tile-whose-stripes-move-to-and-fro-is-changing.md)). Where the
 evidence is too weak, the tile is stationary and meets the limit of 40%, or it flows and meets
@@ -27,7 +27,7 @@ The texts give a changing pattern the limit of 25% (Ofcom Annex 1, paragraph 5.1
 BT.1702-3, Attachment 1 to Annex 1; ISO 9241-391, 5.3.1), and the
 [four-step procedure](0015-four-step-procedure-for-interpretations.md) takes the stricter reading
 where a class cannot be told. Should the test be turned around, so that a tile is changing unless
-psecheck can show that it is still?
+seizurecheck can show that it is still?
 
 ## Decision Drivers
 
@@ -88,7 +88,7 @@ these.
 
 Why "no end moved" fails. The scan puts an end of a stripe at the first sample that differs from
 the stripe's extreme by the critical difference (`find_edges` in
-`crates/psecheck-core/src/pattern/scan.rs`). On a soft edge that sample lies on the shoulder of
+`crates/seizurecheck-core/src/pattern/scan.rs`). On a soft edge that sample lies on the shoulder of
 the edge, and one code value of noise moves it by a sample. Compression does the same without any
 noise: at each I-frame of an MPEG-2 stream the edges get sharper, and the frames after it soften
 them again, so the ends of every stripe of a tile move one sample out and back together. A still
@@ -101,18 +101,18 @@ would close none of the three.
 
 ### Consequences
 
-* Good, because a still pattern between 25% and 40% keeps passing wherever psecheck finds no
+* Good, because a still pattern between 25% and 40% keeps passing wherever seizurecheck finds no
   evidence of change, which is the reading the texts give a stationary pattern. The evidence of
   ADR 0167 is not free of error: it fails 20 of the 150 encoded stills, against 33.
 * Good, because the next maintainer does not have to measure the turned test again: the two ways
   of showing a tile still that the frame map offers are both here with their counts.
-* Bad, because the default stays on the lenient side. A change that psecheck has no evidence for
+* Bad, because the default stays on the lenient side. A change that seizurecheck has no evidence for
   is a stationary pattern. ADR 0167 lists what that still leaves.
 
 ### Confirmation
 
 `a_still_pattern_under_noise_stays_stationary` in
-`crates/psecheck-core/tests/pattern/oscillation.rs` holds still stripes with soft edges under
+`crates/seizurecheck-core/tests/pattern/oscillation.rs` holds still stripes with soft edges under
 noise stationary. A change that makes a tile changing for want of evidence fails it.
 
 ## Pros and Cons of the Options
@@ -148,7 +148,7 @@ pixel's last such event.
 ## More Information
 
 The measurements ran on a build that read the rule from the environment, with the frames of
-`psecheck-testgen` and FFmpeg's `gblur` and `noise` filters, `ffv1`, `libopenh264` and
+`seizurecheck-testgen` and FFmpeg's `gblur` and `noise` filters, `ffv1`, `libopenh264` and
 `mpeg2video`. Each video ran under today's rule and under each option, and the comparison is of
 the stationary, changing and flowing areas the analysis reports. The build is not part of the
 repository.

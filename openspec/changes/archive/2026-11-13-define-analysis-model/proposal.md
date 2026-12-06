@@ -4,7 +4,7 @@
 
 The six texts say what must not be shown and leave open how to measure it: how fast a change must
 be to count as a transition, how transitions are counted in a second, which pixels add up to a
-flash area, how stored colour values become cd/m2. The analysis code in `psecheck-core` can't be
+flash area, how stored colour values become cd/m2. The analysis code in `seizurecheck-core` can't be
 written or reviewed until each of those gaps has one answer with its source. Settling them inside
 the first implementation changes would hide the reasons in code.
 
@@ -37,6 +37,6 @@ that implement each rule set write the requirements, and cite this design.
 ## Impact
 
 - `docs/`, `CONTEXT.md`, `README.md` and this change. No crate changes.
-- Every later change to `psecheck-core`, the test generator and the reference set builds on the
-  model and on the list of tests psecheck must generate.
+- Every later change to `seizurecheck-core`, the test generator and the reference set builds on the
+  model and on the list of tests seizurecheck must generate.
 - No analysis version changes: no rule set has one yet.

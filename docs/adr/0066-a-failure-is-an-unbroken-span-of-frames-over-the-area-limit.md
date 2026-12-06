@@ -58,7 +58,7 @@ stage does not have.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/analyzer.rs` has `a_failure_says_when_where_and_how_much`,
+`crates/seizurecheck-core/tests/flash/analyzer.rs` has `a_failure_says_when_where_and_how_much`,
 `flashing_that_stops_and_starts_again_is_two_failures` and
 `a_failure_that_lasts_to_the_end_of_the_video_is_reported`.
 

@@ -12,7 +12,7 @@ frame and 0.832% of a 640 x 360 frame that way, coarse ones up to 26.1% of their
 oscillating patterns up to 1.391% and 4.709%.
 
 Issue:
-[A reversing pattern just over 25% passes when an end tile holds only the first or last pixels of its stripes](https://github.com/martinfrancois/psecheck/issues/92).
+[A reversing pattern just over 25% passes when an end tile holds only the first or last pixels of its stripes](https://github.com/martinfrancois/seizurecheck/issues/92).
 
 ## What Changes
 
@@ -40,8 +40,8 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/motion.rs`, `frame_map.rs` and `scan.rs`, the analysis versions
+`crates/seizurecheck-core/src/pattern/motion.rs`, `frame_map.rs` and `scan.rs`, the analysis versions
 of the four rule sets with a pattern rule and the results pinned with them, the two
-interpretations in `crates/psecheck-core/src/rule_set/interpretation.rs` and the table of ADR
+interpretations in `crates/seizurecheck-core/src/rule_set/interpretation.rs` and the table of ADR
 0165, which every pattern failure of those rule sets now names, ADRs 0176 and 0177, and
 `docs/architecture/pattern-model.md`.

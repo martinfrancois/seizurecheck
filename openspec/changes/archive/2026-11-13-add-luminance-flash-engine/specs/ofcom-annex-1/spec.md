@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The limits of Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017) that psecheck
+The limits of Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017) that seizurecheck
 checks a video against, and the display the rule set assumes. Today these are the limits for
 luminance flashes on SDR content.
 
@@ -74,7 +74,7 @@ frame. An area of exactly one quarter passes.
 ### Requirement: The nine-frame allowance follows from the count
 
 Ofcom's Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), paragraph 3.1.1 accepts
-flashes whose leading edges are 9 frames or more apart. psecheck SHALL read this as 9 frames at
+flashes whose leading edges are 9 frames or more apart. seizurecheck SHALL read this as 9 frames at
 the 25 frames per second of the United Kingdom, 360 ms, and SHALL have no separate test for it:
 such flashes never put seven transitions within one second. This is an interpretation, recorded
 in ADR 0044.

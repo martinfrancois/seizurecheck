@@ -15,11 +15,11 @@ saturated red the colour (139, 50, 50). The dispositions stand.
 
 ## Context and Problem Statement
 
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) and
-[issue 245](https://github.com/martinfrancois/psecheck/issues/245) left eight of the Trace Center's
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) and
+[issue 245](https://github.com/martinfrancois/seizurecheck/issues/245) left eight of the Trace Center's
 30 fps videos for the broadcast rule sets without a reviewed disposition. The lists pass six of
-them, and psecheck fails those six under ITU-R BT.1702-3, Ofcom Annex 1 and the provisional
-ISO 9241-391. The lists fail the other two for luminance flashes only, and psecheck adds a red
+them, and seizurecheck fails those six under ITU-R BT.1702-3, Ofcom Annex 1 and the provisional
+ISO 9241-391. The lists fail the other two for luminance flashes only, and seizurecheck adds a red
 flash failure. That is 24 comparisons.
 
 [ADR 0266](0266-resolve-six-trace-timing-disagreements-from-source-evidence.md) and
@@ -136,7 +136,7 @@ on the project has read the published text.
 Under Ofcom the luminance failures of the four luminance videos, and the listed luminance
 failures of the two `fl` videos, rest on `nine-frames-are-360-ms` alone: they would go if the
 allowance for leading edges "separated by 9 frames or more" meant nine
-frames of a 30 fps video. psecheck reads the nine frames as 360 ms
+frames of a 30 fps video. seizurecheck reads the nine frames as 360 ms
 ([ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md)). Three facts
 support a reading as a time. The first edition of the ITU-R text, BT.1702-0 of 2005, has the same
 sentence with "nine frames or more" for a 50 Hz environment and "ten frames or more" for a 60 Hz
@@ -156,7 +156,7 @@ In four of the videos two saturated reds follow each other, next to a colour tha
 the CIE 1976 u'v' diagram.
 
 ITU-R and Ofcom say that a transition to or from a saturated red is potentially harmful. They
-define neither the saturated red nor a distance. psecheck takes both from ISO
+define neither the saturated red nor a distance. seizurecheck takes both from ISO
 ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)), and a report says on each
 of these failures that it rests on `red-flash-by-the-iso-definition`: without the borrowed
 definition these two rule sets have no red check. With it, the question is the one ISO leaves
@@ -171,7 +171,7 @@ whether a change of colour through a second red acts like one step. The distance
 has little evidence behind it. The margins are small: the reds have a red share of 0.802 or
 0.803 against the 0.8 of the definition, and the distance is 0.2014 against 0.2 in `001fl`. The
 upstream README states the intent, "delta u'v' just less than 0.2 for at least one flash". So
-for red the owner's priority decides: psecheck keeps one reading of a transition for luminance
+for red the owner's priority decides: seizurecheck keeps one reading of a transition for luminance
 and red ([ADR 0043](0043-a-transition-reaches-the-critical-difference-within-66-ms.md)) and does
 not pass a sequence that reaches a colour more than 0.2 from a saturated red within two frames.
 This is the part of the record the owner is most likely to want to look at again.
@@ -179,13 +179,13 @@ This is the part of the record the owner is most likely to want to look at again
 ### What a report says
 
 Each of the 24 failing results lists `transition-within-66-ms` among the interpretations whose
-lenient reading psecheck does not evaluate, with the sentence that the failure can still rest on
+lenient reading seizurecheck does not evaluate, with the sentence that the failure can still rest on
 one of them. Every flash failure carries that sentence. The Ofcom luminance failures say that
 they rest on `nine-frames-are-360-ms` alone, and the ITU-R and Ofcom red failures that they rest
 on `red-flash-by-the-iso-definition`. So a user sees every reading this record discusses, by
 name. The report does not state that one of these failures would go under the reading of
-neighbouring frames, because psecheck does not run that reading.
-[Issue 94](https://github.com/martinfrancois/psecheck/issues/94) holds that second run. The
+neighbouring frames, because seizurecheck does not run that reading.
+[Issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) holds that second run. The
 disclosure is not what this record rests on. The sections above are.
 
 This is a project decision by the implementing agent under the owner's delegation, not a ruling
@@ -198,7 +198,7 @@ and leaves the original lists and the literal agreement totals as they are.
   when the same luminance changes within one frame.
 * Good, because every disagreement of the reference gate has a decision record with source
   evidence and a regression test.
-* Bad, because 24 published expectations still disagree with psecheck, and a reader has to follow
+* Bad, because 24 published expectations still disagree with seizurecheck, and a reader has to follow
   the evidence to see why.
 * Bad, because the twelve red comparisons rest on thinner evidence than the twelve luminance
   comparisons, and on the owner's priority.
@@ -208,13 +208,13 @@ and leaves the original lists and the literal agreement totals as they are.
 ### Confirmation
 
 `the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_measured_failures` in
-`crates/psecheck-core/tests/flash/trace.rs` checks, for each video under the three rule sets, the
+`crates/seizurecheck-core/tests/flash/trace.rs` checks, for each video under the three rule sets, the
 listed result, the measured failure with its kind, first frame and seven transitions, the
 interpretations the failure rests on, and that it names `transition-within-66-ms` among the
-readings psecheck does not evaluate.
+readings seizurecheck does not evaluate.
 `the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two_frame_change`
 changes one source row of each video in memory. Without that one change over two frames the
-disputed kind of flash stays within the limit of six transitions under both readings, and psecheck
+disputed kind of flash stays within the limit of six transitions under both readings, and seizurecheck
 gives the listed result: no flash failure for the six videos, and the listed luminance flash
 failure alone for the two `fl` videos. The luminance controls slow a fall to 67 ms, so they rest on
 the 66 ms of the applied reading. A decision of issue 181 that counts slower changes under these
@@ -240,7 +240,7 @@ videos as accepted disagreements with their evidence.
 * Good, because a change of about twice the critical difference over two frames counts whether
   or not one of its steps reaches 20 cd/m2 alone.
 * Good, because it agrees with what the paper reports of PEAT.
-* Bad, because the lists keep 24 answers psecheck does not give.
+* Bad, because the lists keep 24 answers seizurecheck does not give.
 
 ### Compare neighbouring frames only under the three broadcast rule sets
 

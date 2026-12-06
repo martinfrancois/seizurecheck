@@ -4,13 +4,13 @@
 
 - [x] 1.1 Add the workspace `Cargo.toml` with shared package fields and lints, the pinned
       toolchain and `rustfmt.toml`
-- [x] 1.2 Add `crates/psecheck-core` with its crate documentation and `#![forbid(unsafe_code)]`
+- [x] 1.2 Add `crates/seizurecheck-core` with its crate documentation and `#![forbid(unsafe_code)]`
 
 ## 2. Command
 
-- [x] 2.1 Write tests in `crates/psecheck-cli/tests/cli.rs` that run the built binary, one per
+- [x] 2.1 Write tests in `crates/seizurecheck-cli/tests/cli.rs` that run the built binary, one per
       scenario of the `command-line` spec, and see them fail
-- [x] 2.2 Implement `--version` and the exit with code 2 in `crates/psecheck-cli/src/main.rs`
+- [x] 2.2 Implement `--version` and the exit with code 2 in `crates/seizurecheck-cli/src/main.rs`
       until the tests pass
 
 ## 3. Decision records

@@ -16,7 +16,7 @@ edges of a tile's neighbourhood must move one way along one scan direction in th
 later the other way. Over the window of 0.5 s it only reads whether the edges went one way, for
 a tile that flows.
 
-[Issue 137](https://github.com/martinfrancois/psecheck/issues/137): a pattern that moves to and
+[Issue 137](https://github.com/martinfrancois/seizurecheck/issues/137): a pattern that moves to and
 fro by less than a sample, or slowly, moves too few edges in any one frame for that test, so its
 tiles never turn. Stripes over 1,440 x 720 pixels of a 1920 x 1080 frame, 50% of it, at 30
 frames per second, on `main` before this record:
@@ -90,9 +90,9 @@ changing in 98% to 100% of their area.
 ### Confirmation
 
 `edges_that_move_too_few_at_a_frame_turn_over_the_window` in
-`crates/psecheck-core/src/pattern/motion.rs` and
+`crates/seizurecheck-core/src/pattern/motion.rs` and
 `slanted_stripes_that_move_too_few_edges_in_a_frame_are_changing` in
-`crates/psecheck-core/tests/pattern/oscillation.rs`. `mark_edges` in `motion.rs` points here.
+`crates/seizurecheck-core/tests/pattern/oscillation.rs`. `mark_edges` in `motion.rs` points here.
 
 ## Pros and Cons of the Options
 

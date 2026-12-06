@@ -84,7 +84,7 @@ exact or really variable.
 
 `a_millisecond_time_base_at_30000_over_1001_gives_exact_frame_times`,
 `the_same_video_in_mp4_has_the_same_times` and `variable_frame_times_are_kept_as_stored` in
-`crates/psecheck-decode/tests/decode/times.rs`, and the unit tests in `src/timing.rs`, among them
+`crates/seizurecheck-decode/tests/decode/times.rs`, and the unit tests in `src/timing.rs`, among them
 `a_time_exactly_one_stream_tick_off_the_grid_stays_as_stored`,
 `the_second_of_two_stored_times_at_one_grid_point_stays_as_stored` and
 `a_stored_time_that_does_not_increase_is_still_refused_at_a_taken_grid_point`.

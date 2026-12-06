@@ -11,7 +11,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 WCAG limits the flash area to 25% of any 10 degree field and estimates the field as 341 x 256
-pixels. The owner decided that psecheck applies this rectangle to a 1920 x 1080 frame and scales
+pixels. The owner decided that seizurecheck applies this rectangle to a 1920 x 1080 frame and scales
 it to the file's resolution, and that a user can state a real screen size and viewing distance
 instead ([ADR 0021](0021-viewing-condition-default-with-override.md)). The Trace 2024 proposal
 names three area limits: 25% of a 10 degree field for a known screen and distance, 25% of the

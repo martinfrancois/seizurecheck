@@ -13,7 +13,7 @@ keeps the meaning of a time range and widens the margin before it by one countin
 
 ## Context and Problem Statement
 
-[Issue 40](https://github.com/martinfrancois/psecheck/issues/40) asks for an analysis of a part of a
+[Issue 40](https://github.com/martinfrancois/seizurecheck/issues/40) asks for an analysis of a part of a
 file: the real-footage check spent 595 s on the whole of Tears of Steel for 2.5 s of flashing. The
 owner asked to cut long clips to the part that flashes, "a little bit before and after", because
 that "has the same effect". A frame's result depends on frames before it: a count of transitions
@@ -79,7 +79,7 @@ when they change.
   Trace Center proposal and 4.066 s for NHK/JBA.
 * The margin after is the largest synchrony interval: 20 ms with the Trace Center proposal, else
   none. Nothing else waits for later frames.
-* `Margins::for_rule_sets` in `crates/psecheck-core/src/time_range.rs` computes both margins. A
+* `Margins::for_rule_sets` in `crates/seizurecheck-core/src/time_range.rs` computes both margins. A
   rule set or warning that looks back further, such as the five seconds of the extended-flashing
   warning of [ADR 0051](0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)
   once it exists, adds its interval there.
@@ -107,7 +107,7 @@ when they change.
   starts with no direction, so it can only count a run where the whole file continues one. That
   is an observation about the analysis of today, not a promise: a change to the analysis can
   break it.
-  [Issue 66](https://github.com/martinfrancois/psecheck/issues/66) asks whether the direction
+  [Issue 66](https://github.com/martinfrancois/seizurecheck/issues/66) asks whether the direction
   should expire, which would make every verdict depend on a bounded stretch of video and a range
   give exactly the whole file's result.
 * Bad, because a use of the relaxed tier of NHK/JBA that goes on past the range ends at the range's
@@ -124,7 +124,7 @@ when they change.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/flash/time_range.rs`:
+`crates/seizurecheck-core/tests/flash/time_range.rs`:
 `a_range_of_bursts_gets_what_its_frames_get_as_a_video_of_their_own` and
 `a_range_of_long_flashing_gets_what_its_frames_get_as_a_video_of_their_own` cut the frames each
 range read out as a video of their own, starting at time 0, and compare the complete results:
@@ -165,7 +165,7 @@ The analysis reads every frame and the report leaves out what lies outside the r
 * Good, because the findings in the range are exactly those of the whole file.
 * Bad, because the result in the range then depends on every frame before it, as the whole
   file's does.
-* Bad, because it saves no time, which is what [issue 40](https://github.com/martinfrancois/psecheck/issues/40)
+* Bad, because it saves no time, which is what [issue 40](https://github.com/martinfrancois/seizurecheck/issues/40)
   asks for.
 
 ## More Information

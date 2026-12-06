@@ -102,12 +102,12 @@ that at every frame rate is this one.
 
 ### Confirmation
 
-In `crates/psecheck-core/tests/flash/synchrony.rs`, two areas that reach a quarter of the window
+In `crates/seizurecheck-core/tests/flash/synchrony.rs`, two areas that reach a quarter of the window
 only together fail one frame apart at 50 and 60 frames per second, 20 ms and 16.7 ms, and pass at
 20.4 ms and at 33.3 ms, at 49, 30 and 60 frames per second. At 240 frames per second four frames
 apart are in step and five are not. In `red_windows.rs`, two red areas pass two frames apart at
 60 frames per second and fail one frame apart.
-`crates/psecheck-core/tests/flash/result_digest.rs` pins the results of the three released rule
+`crates/seizurecheck-core/tests/flash/result_digest.rs` pins the results of the three released rule
 sets on Trace's videos, and the tests of `frame_rates.rs`, `fast_flashes.rs` and `red.rs` hold
 their counts at 50 to 240 frames per second.
 

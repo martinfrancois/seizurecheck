@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers]
 
 ## Context and Problem Statement
 
-[Issue 69](https://github.com/martinfrancois/psecheck/issues/69) identifies relaxed-tier strength
+[Issue 69](https://github.com/martinfrancois/seizurecheck/issues/69) identifies relaxed-tier strength
 recording as a serial pass over the frame. At `798e2e03ca7c6894726890e74c1bace13b8e0cc9`,
 `RunStrengths::record` writes three per-pixel planes after counting finishes. Each pixel reads
 only its own transition, origin, luminance and completed run ring. Can this pass use the
@@ -91,7 +91,7 @@ No builds or tests overlapped the measurements. The sampled one-minute host load
 | 1 | flashing | 82.3 / 84.9 | 85.1 / 85.2 |
 | 1 | noise | 288.6 / 292.0 | 289.7 / 290.4 |
 
-Build each revision with `ci/run cargo build --release --locked -p psecheck-core --example analysis_speed`.
+Build each revision with `ci/run cargo build --release --locked -p seizurecheck-core --example analysis_speed`.
 Preserve each executable outside the Cargo target directory, then run each three times:
 
 ```sh

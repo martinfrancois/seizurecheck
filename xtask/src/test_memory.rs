@@ -14,7 +14,7 @@ use std::thread;
     dead_code,
     reason = "the flash and pattern tests use the functions, this task the constants"
 )]
-#[path = "../../crates/psecheck-core/tests/memory_limit/mod.rs"]
+#[path = "../../crates/seizurecheck-core/tests/memory_limit/mod.rs"]
 mod memory_limit;
 
 pub use memory_limit::VARIABLE;

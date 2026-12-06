@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-Where `PSECHECK_FOOTAGE` names the directory of the real footage, the complete check runs
+Where `SEIZURECHECK_FOOTAGE` names the directory of the real footage, the complete check runs
 `cargo xtask real-footage --offline harmless` after every other platform check. On the eight
 processors the development machine gives one complete check, two such checks on 1 December 2026
 took 2,614 s and 2,800 s, and the footage step 712 s and 795 s of that. In the second, sampled
@@ -25,7 +25,7 @@ every 2 s, the eight processors were busy for these shares of each step:
 The footage step checks its 2160p and 4K files one at a time first, and their decoding does not
 keep every processor busy. The last tests of the `pattern` program run on fewer threads than
 there are processors
-([issue 323](https://github.com/martinfrancois/psecheck/issues/323)). How can the complete
+([issue 323](https://github.com/martinfrancois/seizurecheck/issues/323)). How can the complete
 check use those processors without leaving out any test?
 
 ## Decision Drivers
@@ -69,7 +69,7 @@ idle processors, and no test changes how it runs.
 * The step runs in a process group of its own. When the script ends before the step, through a
   failing step or an interrupt, it stops the group, waits for it and removes the temporary file,
   so no footage process outlives the check.
-* Only machines that set `PSECHECK_FOOTAGE` change. In hosted CI the footage is a step of its own
+* Only machines that set `SEIZURECHECK_FOOTAGE` change. In hosted CI the footage is a step of its own
   after `ci/check.sh`, and stays so.
 
 ### Consequences
@@ -91,7 +91,7 @@ idle processors, and no test changes how it runs.
 ### Confirmation
 
 The unit tests of `room_beside` in `xtask/src/test_memory.rs` check when the footage fits beside
-the tests. A complete check with `PSECHECK_FOOTAGE` set prints which way the footage runs and the
+the tests. A complete check with `SEIZURECHECK_FOOTAGE` set prints which way the footage runs and the
 memory it compared, `==> cargo xtask real-footage --offline harmless` where the step starts, and
 ends with `All checks passed.` only when the footage passed. The times of the first complete
 checks on the lane with this decision go to issue 323 beside the two above.
@@ -165,7 +165,7 @@ The footage step runs after the smoke test, as before.
 ## More Information
 
 The table comes from the complete check of 1 December 2026 logged as `check-997b376b79e1`, run
-with `PSECHECK_TEST_MEMORY_MB=7200 CARGO_BUILD_JOBS=8 ci/run taskset -c 16-23 ci/check.sh` and
+with `SEIZURECHECK_TEST_MEMORY_MB=7200 CARGO_BUILD_JOBS=8 ci/run taskset -c 16-23 ci/check.sh` and
 the footage directory set, with the busy share of processors 16 to 23 read from `/proc/stat`
 every 2 s. The `flash` program had run for its first part before the sampling started.
 

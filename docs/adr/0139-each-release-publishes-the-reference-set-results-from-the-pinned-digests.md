@@ -17,7 +17,7 @@ and comparisons from the checked-in reference set.
 verdict and why" ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)). The
 repository already pins, per rule set, the analysis version and the SHA3-256 digest of every
 verdict, failure, window and interpretation on the Trace Center's test videos, in the table
-`PINNED` of `crates/psecheck-core/tests/flash/result_digest.rs`. A change that alters those
+`PINNED` of `crates/seizurecheck-core/tests/flash/result_digest.rs`. A change that alters those
 results without a new analysis version fails that test. Real footage gets recorded results in
 work that is not on `main` yet. What does a release publish, and where does it come from?
 
@@ -42,7 +42,7 @@ the tests enforce on every commit, so copying it publishes exactly the results t
 checked with.
 
 `cargo xtask reference-results [--previous <file>] <out>` reads `PINNED` from the test file and
-writes, per rule set of `psecheck_core::rule_set::RULE_SETS`, its identifier, standard, edition,
+writes, per rule set of `seizurecheck_core::rule_set::RULE_SETS`, its identifier, standard, edition,
 analysis version and results digest. A rule set without a pinned digest gets `null`. It refuses
 a table whose rows it cannot all read, an analysis version that differs from the rule set's, and
 a row for a rule set that does not exist, so a change of the file's layout stops the release
@@ -82,7 +82,7 @@ The maintenance crate would render and analyse the 334 Trace videos that apply t
 sets and write each verdict.
 
 * Good, because it gives verdicts per video and so the list of changed videos.
-* Bad, because it repeats the harness of `crates/psecheck-core/tests/flash/trace.rs`, the sets,
+* Bad, because it repeats the harness of `crates/seizurecheck-core/tests/flash/trace.rs`, the sets,
   the mapping of Trace's rule set names and the conversion of frames, in a second place that
   could drift from the tests.
 

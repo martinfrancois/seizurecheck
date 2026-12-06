@@ -16,7 +16,7 @@ messages, pull request text, and the messages the tool prints.
 ## Words of the glossary
 
 Use the terms in `CONTEXT.md` exactly, and none of the words it lists under "Avoid". A verdict is
-a pass or a fail of one video against one standard. psecheck never calls a video "safe" or
+a pass or a fail of one video against one standard. seizurecheck never calls a video "safe" or
 "unsafe", in a doc, a message or a test name. The Trace Center 2024 text is a proposal, and the
 ISO 9241-391 verdict is provisional; say so wherever either is named to a user.
 
@@ -35,14 +35,14 @@ machine without a C compiler", never as "here" or "this host".
   either.
 - When you fix a wording pattern, search the docs for its other occurrences and fix them in the
   same change.
-- An issue that finds a case where psecheck can pass what a standard's text may fail, or judges
+- An issue that finds a case where seizurecheck can pass what a standard's text may fail, or judges
   other pictures than a player shows, gets its row in `docs/what-a-pass-does-not-cover.md` in the
   pull request that files or finds it. If you file it outside a pull request, add the row in a
   pull request of its own. The pull request that fixes the case removes the row; a case whose
   issue is closed as not planned keeps it.
-- A change that makes psecheck handle something differently from the tools before it adds or
-  updates its row in [What makes psecheck different](../what-makes-psecheck-different.md) in the
-  same pull request, with a source for psecheck's side and for the other tools', or "Not
+- A change that makes seizurecheck handle something differently from the tools before it adds or
+  updates its row in [What makes seizurecheck different](../what-makes-seizurecheck-different.md) in the
+  same pull request, with a source for seizurecheck's side and for the other tools', or "Not
   compared" where the sources do not cover them. Keep the words modest: no "best" or "only", no
   claim about a tool that the sources do not cover, and "publishes no method" where a tool's
   method is not public. A decision still in an open pull request appears there only as planned.

@@ -41,7 +41,7 @@ that was not selected can't reach any output.
 ### Confirmation
 
 `a_rule_set_that_was_not_selected_does_not_change_the_exit_code` in
-`crates/psecheck-cli/tests/cli.rs`.
+`crates/seizurecheck-cli/tests/cli.rs`.
 
 ## Pros and Cons of the Options
 

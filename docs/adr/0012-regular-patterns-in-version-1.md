@@ -57,9 +57,9 @@ published test results, and for patterns that evidence does not exist yet".
 
 * Good, because ITU-R, Ofcom, ISO and NHK/JBA verdicts cover the pattern rule from the first
   release.
-* Good, because psecheck's generated pattern tests will be the first public ones; Trace has none,
+* Good, because seizurecheck's generated pattern tests will be the first public ones; Trace has none,
   and IRIS ships two still images and has its pattern check switched off by default.
-* Bad, because the pattern half ships with test evidence psecheck had to create alone.
+* Bad, because the pattern half ships with test evidence seizurecheck had to create alone.
 * Bad, because several pattern measures have no published value: how regular a pattern must be to
   count, how its area is measured, and the viewing distance that turns stripes on screen into
   stripes per degree. Those go to step 2 of [ADR 0015](0015-four-step-procedure-for-interpretations.md); the
@@ -86,7 +86,7 @@ release, together with self-generated test videos. The agent's recommendation.
 
 ### Flashes and patterns in version 1
 
-Full verdicts from the start, with the pattern half resting on test evidence psecheck generates.
+Full verdicts from the start, with the pattern half resting on test evidence seizurecheck generates.
 
 * Good, because verdicts are complete.
 * Bad, because more work happens before version 1, and the pattern rules have more open points than

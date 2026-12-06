@@ -1,4 +1,4 @@
-//! Runs a `psecheck` program on a video this task generates and compares its JSON report with a
+//! Runs a `seizurecheck` program on a video this task generates and compares its JSON report with a
 //! pinned digest.
 //!
 //! The release workflow runs it on the program of every archive, on the platform the archive is
@@ -22,13 +22,13 @@ use crate::ffmpeg::{self, cannot, hex};
 
 /// The SHA3-256 digest of the JSON report on the generated video, without `tool_version`.
 ///
-/// It changes when a result changes, which also raises an analysis version, or when the report
+/// It changes when a result changes, which also changes a pinned Trace digest, or when the report
 /// gains a field or changes its words. When `cargo xtask smoke-test` reports another digest, find
 /// out which of these happened and why (the run prints the report), then put the new digest here
 /// in the same change.
-const REPORT_DIGEST: &str = "fc7ca21f2b81b58d54394a1683ea1d6311971001c720cf714c9906612fd8ce0d";
+const REPORT_DIGEST: &str = "af0667cb09783ec446f2cd4b6a7ea3482630add4b57e9c80e6ae22325cf703dd";
 
-/// The exit code `psecheck` gives when a rule set fails, which the video makes every rule set
+/// The exit code `seizurecheck` gives when a rule set fails, which the video makes every rule set
 /// do.
 const EXIT_FAIL: i32 = 1;
 
@@ -94,7 +94,7 @@ pub fn write_video(path: &Path) -> Result<(), String> {
     encode().map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
-/// The digest of a JSON report without the field that names the version of psecheck, which
+/// The digest of a JSON report without the field that names the version of seizurecheck, which
 /// changes with every release and says nothing about the analysis.
 pub fn report_digest(report: &str) -> Result<String, String> {
     let mut value: Value =
@@ -165,7 +165,8 @@ fn built_program(repository: &Path) -> Result<PathBuf, String> {
 
 /// Runs the check and returns what to print on success.
 pub fn check(repository: &Path, program: Program) -> Result<String, String> {
-    let scratch = Scratch(env::temp_dir().join(format!("psecheck-smoke-{}", std::process::id())));
+    let scratch =
+        Scratch(env::temp_dir().join(format!("seizurecheck-smoke-{}", std::process::id())));
     let _ = fs::remove_dir_all(&scratch.0);
     fs::create_dir_all(&scratch.0).map_err(|error| cannot("create", &scratch.0, &error))?;
     let program = match program {

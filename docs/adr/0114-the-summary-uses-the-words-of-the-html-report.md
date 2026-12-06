@@ -34,7 +34,7 @@ because the values are worded once and the layout, colour and command options st
 command.
 
 `Measurement::in_words`, `Area::in_words`, `Time::in_words`, `ViewingCondition::in_words` and
-`FailureKind::in_words` in `psecheck-report` return the strings the HTML report prints. The
+`FailureKind::in_words` in `seizurecheck-report` return the strings the HTML report prints. The
 command's `summary` module arranges them, colours the verdict words on a terminal, and adds what
 only the command knows, such as the options to state a screen.
 
@@ -46,9 +46,9 @@ only the command knows, such as the options to state a screen.
 ### Confirmation
 
 `a_summary_can_print_values_in_the_words_of_the_report` in
-`crates/psecheck-report/tests/html.rs`, and
+`crates/seizurecheck-report/tests/html.rs`, and
 `a_flashing_video_fails_and_the_summary_names_the_failure` in
-`crates/psecheck-cli/tests/cli.rs`.
+`crates/seizurecheck-cli/tests/cli.rs`.
 
 ## Pros and Cons of the Options
 

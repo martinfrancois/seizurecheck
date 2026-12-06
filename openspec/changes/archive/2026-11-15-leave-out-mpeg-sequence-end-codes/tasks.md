@@ -16,7 +16,7 @@
 ## 2. Implementation
 
 - [x] 2.1 `SequenceEnds` and the endings of `HeldPackets` in
-      `crates/psecheck-decode/src/stuffing.rs`
+      `crates/seizurecheck-decode/src/stuffing.rs`
 - [x] 2.2 MPEG-2 streams get held packets, the decoder zeroes the bytes it leaves out, and it
       refuses a file whose code stays
 

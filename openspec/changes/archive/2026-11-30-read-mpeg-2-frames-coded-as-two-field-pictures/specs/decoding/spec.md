@@ -193,7 +193,7 @@ It SHALL refuse the file, saying why, for any other such code. Why:
 The decoder SHALL yield the frames of an MPEG-1 or MPEG-2 video stream only when it has read
 every start code of the stream, every header and extension, and the start of every slice, and
 has found each inside the set that
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md` states. For
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md` states. For
 any other stream it SHALL end with an error that names what it found.
 
 #### Scenario: A stream of FFmpeg's encoders
@@ -348,12 +348,12 @@ For MPEG-1/2 outside the supported set, the error SHALL name the layout not read
 report damage for a sequence error code, an incomplete element, missing coded picture area,
 or a decoding error other than typed unsupported decoding. Typed unsupported decoding SHALL
 be not read, not damage. Why:
-`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-psecheck-reads-itself.md`.
+`docs/adr/0186-mpeg-video-gets-a-verdict-only-inside-a-set-seizurecheck-reads-itself.md`.
 
 #### Scenario: A layout that is not read
 
 - **WHEN** a picture of a progressive MPEG-2 sequence is marked as a field picture
-- **THEN** the error reads "psecheck does not read the layout of the video at frame 1, at or
+- **THEN** the error reads "seizurecheck does not read the layout of the video at frame 1, at or
   shortly before the packet at byte 290: a field picture whose picture coding extension sets
   top_field_first, repeat_first_field or progressive_frame, or that stands in a progressive
   sequence"

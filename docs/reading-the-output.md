@@ -1,6 +1,6 @@
-# Reading the output of psecheck
+# Reading the output of seizurecheck
 
-What `psecheck <file>` tells you, and what it does not.
+What `seizurecheck <file>` tells you, and what it does not.
 
 ## Exit codes
 
@@ -13,59 +13,59 @@ What `psecheck <file>` tells you, and what it does not.
 Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
 that is not a video, a file damaged at any frame, a recording in Matroska, AVI, MXF, NUT or
 fragmented MP4 that [stops inside a packet](#a-file-without-errors-is-no-proof-that-it-is-complete),
-a codec, pixel format or colour description psecheck has no reading for, an MPEG-1 or MPEG-2
-video written in a layout psecheck does not read,
+a codec, pixel format or colour description seizurecheck has no reading for, an MPEG-1 or MPEG-2
+video written in a layout seizurecheck does not read,
 an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
 way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
 comment of the narrow range in some pictures but not all,
 an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with
 every coded video sequence,
 a still image or a file with fewer than two frames, a report that can't be written, a file that
-changed while psecheck read it, a mistake in the arguments, a time range the file does not have,
+changed while seizurecheck read it, a mistake in the arguments, a time range the file does not have,
 and an internal error of the program. Standard error says what was wrong. Standard output is
 empty, and no report of that run is left on disk. A report an earlier run wrote to the same path
 stays, so read the exit code rather than checking whether the report file exists.
 
 An error that FFmpeg's decoder for the audio or the subtitles of a file reports gives no code 2,
 for example audio that starts in the middle of an audio frame in a recording cut out of a
-broadcast. psecheck analyses the pictures alone. An error the container reports still gives
-code 2, also when it is about the audio, because psecheck cannot tell which stream it is about.
+broadcast. seizurecheck analyses the pictures alone. An error the container reports still gives
+code 2, also when it is about the audio, because seizurecheck cannot tell which stream it is about.
 
 A rule set you did not select with `--standard` never changes the exit code.
 
 ## What a verdict means
 
-psecheck gives one verdict per rule set and no verdict across them. A pass means the video stays
-within the limits that rule set sets, as psecheck measures them. It does not mean the video is
+seizurecheck gives one verdict per rule set and no verdict across them. A pass means the video stays
+within the limits that rule set sets, as seizurecheck measures them. It does not mean the video is
 harmless to everyone who watches it. Some people react to video that passes every standard.
 
 A verdict judges the pictures alone. Ofcom's guidance notes to Rule 2.12 of the Broadcasting Code
 (Issue Twelve, 2017) let an editorially justified viewer warning, a notice to the audience before
 the video, stand in for the guidelines. Clause 5.2.5 of the 2014 draft of ISO 9241-391, which the
 provisional rule set is built from, asks for one before images that can't be changed to meet its
-limits. psecheck can't see a viewer warning, and one changes no verdict.
+limits. seizurecheck can't see a viewer warning, and one changes no verdict.
 
-A verdict covers only what psecheck checks today, under the readings it applies, on the pictures
+A verdict covers only what seizurecheck checks today, under the readings it applies, on the pictures
 FFmpeg decodes. [What a pass does not cover](what-a-pass-does-not-cover.md) lists every known case
 where that falls short of a standard's text or of what a player shows, and every report links it.
 Where some kind of hazard is not checked yet, the summary and both reports name it as well:
 
-- Flashes on a moving object, in every report. psecheck compares each pixel with itself from one
+- Flashes on a moving object, in every report. seizurecheck compares each pixel with itself from one
   frame to the next and follows no object. A patch that flashes while it moves is found where
   each pixel it crosses sees enough of its flashes. One that crosses the frame fast enough can
   pass, though it flashes over more than the area limit.
 - Flashes between the two fields of an interlaced frame, when a frame of the file or its stream
   says it is interlaced.
-  psecheck measures such a frame as decoded, both fields woven into one picture at the frame's
+  seizurecheck measures such a frame as decoded, both fields woven into one picture at the frame's
   time. It sees how each field changes from one frame to the next, and never a change from one
   field to the other.
 
 A verdict rests on interpretations: where a standard does not say how to measure something,
-psecheck makes a documented choice. Each verdict lists them, and each links to the decision record
+seizurecheck makes a documented choice. Each verdict lists them, and each links to the decision record
 that explains it. What the decoder had to decide for your file, such as the colour of a file
 without colour tags or the loop of an animated image, is listed the same way.
 
-Each verdict also names its photometric model: how psecheck turned the stored colour values into
+Each verdict also names its photometric model: how seizurecheck turned the stored colour values into
 light, such as "a BT.1886 display, white at 200 cd/m2" for SDR video under ITU-R BT.1702-3. The
 same file can get a different model under another rule set, because each standard assumes its own
 screen.
@@ -77,14 +77,14 @@ flashes, red flashes, scene changes, a stationary or a changing pattern), when, 
 measured value next to its limit, and the area. Where a failure breaks a limit other than the
 flash limit, the line names it, such as "Limit: the strength of the relaxed tier, a run of more
 than 40 cd/m2" under the NHK/JBA guideline. A failure of ISO 9241-391 5.3.1 says that the clause
-is a recommendation: psecheck reports a pattern over its limits there as a failure all the same.
+is a recommendation: seizurecheck reports a pattern over its limits there as a failure all the same.
 A pattern failure also gives the period of its stripes and when the pattern came on screen.
 
 A warning never changes a verdict. It marks something a reader should look at: extended flashing
 under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
 five-second span), flashing under the NHK/JBA guideline that stays within the limits only under
 its relaxed tier, patterns that
-are each within the limit but together over it, stripes psecheck did not count, a flowing pattern
+are each within the limit but together over it, stripes seizurecheck did not count, a flowing pattern
 the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
 its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
 time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
@@ -92,50 +92,50 @@ time span only: the video can still fail on flashing elsewhere, and the verdict 
 ## Which interpretations a failure rests on
 
 An interpretation has a lenient reading: the reading of the text under which the fewest videos
-fail. The verdict is always the one of the readings psecheck applies. For eight interpretations
-psecheck also works out, exactly, what their lenient readings would do to each failure, such as
-`nine-frames-are-360-ms`: psecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
+fail. The verdict is always the one of the readings seizurecheck applies. For eight interpretations
+seizurecheck also works out, exactly, what their lenient readings would do to each failure, such as
+`nine-frames-are-360-ms`: seizurecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
 is nine frames of the video. Under each failure the summary and the HTML report say one of these
 things:
 
-- The failure rests on an interpretation alone: under its lenient reading psecheck would not
+- The failure rests on an interpretation alone: under its lenient reading seizurecheck would not
   report it. For example, "This failure rests on one interpretation alone, and under its lenient
-  reading psecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
+  reading seizurecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
   (nine-frames-are-360-ms)." When several readings each remove it alone, the report names them
   all.
-- No lenient reading alone removes the failure, but all those psecheck evaluates for it remove it
+- No lenient reading alone removes the failure, but all those seizurecheck evaluates for it remove it
   together.
-- The failure remains under every lenient reading psecheck evaluates for it, or psecheck evaluates
+- The failure remains under every lenient reading seizurecheck evaluates for it, or seizurecheck evaluates
   no lenient reading for that kind of failure. The report then names the interpretations whose
-  lenient readings psecheck does not evaluate, because they would need a stage of the analysis to
+  lenient readings seizurecheck does not evaluate, because they would need a stage of the analysis to
   run a second time or the file decoded again, and the failure can still rest on one of them.
 
-Each of these sentences names an interpretation by the reading psecheck applies, with its
+Each of these sentences names an interpretation by the reading seizurecheck applies, with its
 identifier in parentheses, so that a reader can look it up in the list of interpretations under the
 rule set or in the JSON report. The JSON report gives that reading in `applied_reading`.
 
 For a rule set the video fails, the report says whether it "would pass under the lenient readings
-psecheck evaluates", or would still fail. That covers the evaluated readings only, never every
+seizurecheck evaluates", or would still fail. That covers the evaluated readings only, never every
 reading of the text. Each interpretation in the JSON report says in `lenient_reading` whether
-psecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
+seizurecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
 whether it does not evaluate it, or whether there is no other reading to test.
 [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) lists every
 interpretation with its lenient reading and its class.
 
 ## When a failure may come from motion
 
-psecheck counts the transitions of every pixel. When an edge moves across the picture, the pixels
+seizurecheck counts the transitions of every pixel. When an edge moves across the picture, the pixels
 it crosses turn brighter and darker just as they would in a flash, so a fast pan, a credits crawl
 or a moving object can fail a rule set without anything flashing. Such a failure is a false alarm.
-psecheck can't tell which failures come from motion.
+seizurecheck can't tell which failures come from motion.
 [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md) says why it counts them all. Seven attempts
 to keep motion out of the count were measured, and none was adopted, because each could let
 flashing content pass. The fourth has the latest decision record,
 [ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md), and
-[issue 37](https://github.com/martinfrancois/psecheck/issues/37) holds the measurements of the
+[issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) holds the measurements of the
 fifth to the seventh.
 
-What psecheck measures is a sign. Where a picture moves, about as many pixels turn brighter as turn
+What seizurecheck measures is a sign. Where a picture moves, about as many pixels turn brighter as turn
 darker in the same frame, close to each other. Where an area flashes, its pixels turn the same way
 at once. For each failure for luminance flashes the JSON report gives, in `balanced_transitions`,
 how many transitions of the flash area the failure has and how many of them lie in a box of the
@@ -147,7 +147,7 @@ failure, for example:
 > many pixels turned brighter as darker in the same frame. Motion makes such transitions: a pan,
 > scrolling text or a moving object. So do areas that flash in opposite directions, such as words
 > that turn from black to white while their background turns from white to black, or lights that
-> are lit in turn, and so does noise. psecheck cannot tell them apart and counts all of them as
+> are lit in turn, and so does noise. seizurecheck cannot tell them apart and counts all of them as
 > flashing, so the verdict is a fail either way. Where motion alone made them, the failure may be
 > a false alarm. Where an area lights up and goes dark in place, the flashing is real. The still
 > frames of this report show which it is.
@@ -156,13 +156,13 @@ The summary and the JSON report end the note with "The still frames of the HTML 
 it is."
 
 The summary gives the share on the failure's line, with "so the failure may be a false alarm if
-motion alone made them and is real if an area flashes, and psecheck counts them as flashing
+motion alone made them and is real if an area flashes, and seizurecheck counts them as flashing
 whatever makes them", and the rest with the other interpretations under the rule sets.
 
 To judge such a failure, open the HTML report and look at the still frames of the failure. If the
 picture only moves between them, as a pan or scrolling text does, and no part of it turns bright
 and dark again, the failure may be the false alarm this section describes. The verdict stays a
-fail, and psecheck has no option that turns it into a pass. If an area lights up and goes dark in
+fail, and seizurecheck has no option that turns it into a pass. If an area lights up and goes dark in
 place, treat the failure as real, whatever the share says.
 
 The note never changes a verdict, and it does not say that a failure is motion. Real flashes carry
@@ -180,7 +180,7 @@ the measurements behind the box, the share of one eighth and the floor.
 
 ## Provisional verdicts and proposals
 
-A provisional verdict is one against a standard whose published text psecheck has not read. The
+A provisional verdict is one against a standard whose published text seizurecheck has not read. The
 verdict under ISO 9241-391 is provisional: its limits come from the 2014 draft and from secondary
 sources. The Trace Center 2024 proposal is a proposal, not a standard.
 
@@ -189,12 +189,12 @@ sources. The Trace Center 2024 proposal is a proposal, not a standard.
 WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the viewer's field of
 view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
 verdicts depend on how large the picture is and how far away the viewer sits. A
-file says neither. Without `--screen-mm` and `--viewing-distance-mm`, psecheck assumes the video
+file says neither. Without `--screen-mm` and `--viewing-distance-mm`, seizurecheck assumes the video
 fills a display of 1920 by 1080 CSS pixels, and the summary says which verdicts rest on that. To
 get verdicts for your screen, state its picture size and your distance from it in millimetres:
 
 ```sh
-psecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
+seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
 ```
 
 ## Checking a time range
@@ -206,7 +206,7 @@ left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30
 counts as inside the range by the time it starts, the time the reports give it.
 
 ```sh
-psecheck --from 5:00 --to 5:20 film.mov
+seizurecheck --from 5:00 --to 5:20 film.mov
 ```
 
 A verdict then covers that time range only. It is not the file's verdict and says nothing about
@@ -214,7 +214,7 @@ the rest of the file: a file whose range passes can fail elsewhere. The summary 
 first line, the HTML report near its top, and the JSON report in its `time_range`, which is null
 for a check of the whole file.
 
-psecheck reads a little more than the range: a margin before it, so that the flashes and patterns
+seizurecheck reads a little more than the range: a margin before it, so that the flashes and patterns
 just before the range count, and for the Trace Center proposal 20 ms after it. The margin before is
 the longest that one of the rule sets you check looks back. Each looks back over the second in which
 it counts transitions, the second for which a pixel keeps the direction of its last transition, and
@@ -225,14 +225,14 @@ BT.1702-3, Ofcom and ISO 9241-391 add the five seconds their extended-flashing w
 over, which makes theirs the longest. The JSON report gives both margins in its `time_range`, and
 the summary and the HTML report say where the reading began. Nothing found in a margin is reported.
 A failure or a warning that goes on across an edge of the range is reported for the part inside it.
-psecheck decides whether a pattern draws a warning over every frame it read. A pattern that began in
+seizurecheck decides whether a pattern draws a warning over every frame it read. A pattern that began in
 the margin can therefore draw a warning for its part inside the range.
 
-The verdict for a range is the verdict a video would get that holds only the frames psecheck read,
+The verdict for a range is the verdict a video would get that holds only the frames seizurecheck read,
 from the start of the margin before to the end of the margin after. The margin before is long
 enough for a flash in the range to count as it does in a check of the whole file. A count looks
 back one second, and each change in that second looks back one more second, to see whether it
-continues a change in the same direction. psecheck forgets a pixel's last change after that
+continues a change in the same direction. seizurecheck forgets a pixel's last change after that
 second, so nothing older than the margin decides a flash. A flash failure in the range is then
 the one a check of the whole file reports on the same frames.
 
@@ -240,11 +240,11 @@ A check of the whole file can still give another result at an edge of the range.
 goes on across an edge is reported for the part inside, with its area taken over those frames. A
 warning of extended flashing needs five seconds of flashing, so one whose five seconds end after
 the range is not in the range's report. A
-pattern that appears less than 0.5 s before the end of the frames psecheck read can get a
+pattern that appears less than 0.5 s before the end of the frames seizurecheck read can get a
 short-pattern warning in the range, where the whole file shows it for longer and fails it after
 the range. An uncounted pattern that appears there gets no warning in the range, where the whole
 file warns once it has lasted 0.5 s. The margin before is the widest any rule set you check needs,
-so psecheck reads more when you check other rule sets with it, and a pattern warning at the start
+so seizurecheck reads more when you check other rule sets with it, and a pattern warning at the start
 of the range can change with that.
 
 On the real footage, each of 26 ranges reports the failures and warnings the whole file has on
@@ -253,13 +253,13 @@ file.
 
 The frames before the range are decoded and skipped, so a check of a range near the end of a long
 file still takes the time to decode the file up to there. Decoding stops after the margin and the
-few frames the decoder reads ahead, so psecheck does not see damage later in the file, and the
+few frames the decoder reads ahead, so seizurecheck does not see damage later in the file, and the
 JSON report gives no duration for the file. A range that ends where it starts or before, or that
 starts or ends after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
 
-psecheck decodes on one thread and analyses each frame on one thread per processor
+seizurecheck decodes on one thread and analyses each frame on one thread per processor
 ([ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md)). `--threads N` holds the analysis to N
 threads, for example to leave the machine free for other work. The verdicts and the reports are
 the same for every N, in every run and on any number of processors.
@@ -272,9 +272,9 @@ has the figures per rule set.
 
 ## A file without errors is no proof that it is complete
 
-psecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still
+seizurecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still
 well formed, for example a stream that was cut at a frame boundary or lost a frame that no other
-frame depends on. Such a file decodes without an error, and psecheck analyses the frames it has.
+frame depends on. Such a file decodes without an error, and seizurecheck analyses the frames it has.
 Check the duration and frame count in the report against what you expect.
 
 Where the frames sit on the grid of the stream's frame rate and leave a slot of that grid empty, the
@@ -283,7 +283,7 @@ and the JSON report gives them in `video.empty_frame_slots`. The verdicts
 stay as they are. A lost frame can be one that flashes, so a pass says nothing about these slots.
 Each such slot either lost its frame or shows the frame before it for longer, as in a screen
 recording whose encoder leaves out a frame that repeats the one before: the times alone do not
-tell the two apart. With `--from` or `--to`, the note covers the frames psecheck read around the
+tell the two apart. With `--from` or `--to`, the note covers the frames seizurecheck read around the
 range too, and its times say where each slot is. Frames that step by other lengths than whole
 frames of the rate, or as often by two frames or more as by one, get no note, and neither does an
 animated image. Why:
@@ -301,35 +301,35 @@ as they are: they are those of the frames a player shows. Why:
 
 AVI, IVF, FLV, ASF, Ogg and NUT files state how long the whole file is: an index and a frame
 count, a file size, a count of data packets, a flag on the last page of the video stream or an
-index at the end. psecheck refuses a file that falls short of it as damaged, the same way as a
+index at the end. seizurecheck refuses a file that falls short of it as damaged, the same way as a
 file cut inside a frame. A writer that writes to a pipe cannot go back to fill in the length of
 an AVI, IVF, FLV or ASF file and leaves it out, and such a file gets the same note as an
 elementary stream. Why:
 [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md).
-A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and psecheck refuses one
+A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and seizurecheck refuses one
 that ends without it as damaged. Why:
 [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
 
 A Matroska, AVI, MXF, NUT or fragmented MP4 recording that stops inside a packet, as a recorder
-leaves it when a crash or a full disk stops it, gets no verdict. psecheck refuses it as damaged
+leaves it when a crash or a full disk stops it, gets no verdict. seizurecheck refuses it as damaged
 and analyses none of the whole frames before the cut: it would have to know which packets the
 file holds whole, and it cannot tell such a cut from damage earlier in the file. Such a file has
-to be repaired or written again before psecheck can check it. Why:
+to be repaired or written again before seizurecheck can check it. Why:
 [ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md).
 
-FFmpeg logs an error for some complete files, which psecheck then refuses as damaged. Two of
+FFmpeg logs an error for some complete files, which seizurecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its
 end, and an FLV file that FFmpeg's writer wrote to a pipe with `-flvflags add_keyframe_index`,
 whose metadata has no end. To check such a file, write it again with the index, or without the
 flag. An FLV file of GStreamer's `flvmux` pads its metadata with a string longer than FFmpeg's
-reader takes; psecheck reads such a file where its metadata states the size the file has. Why:
+reader takes; seizurecheck reads such a file where its metadata states the size the file has. Why:
 [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md).
 
 ## Frame times that repeat or step back
 
 The analysis needs to know when each frame is shown. In some files a frame carries a time that is
 not later than the frame before it, for example in MP4 files made from HLS segments, where the
-frame after a key frame often carries the key frame's time. psecheck then places that frame one
+frame after a key frame often carries the key frame's time. seizurecheck then places that frame one
 frame after the frame before, when the file's decoding times put it exactly there and the next
 frame follows one frame later. A frame that repeats the time of the frame before is placed there
 too when its decoding time is less than one frame after the frame before and the next frame comes
@@ -340,7 +340,7 @@ many frames got their time this way and where the first and the last are. Any ot
 that does not rise gets no verdict, and standard error says at which frame the time is unclear.
 
 Players do not all agree on such a frame. Some show the frame before it for no time, or for a
-moment, and hold it for two frames. psecheck analyses every frame for one frame duration, so it
+moment, and hold it for two frames. seizurecheck analyses every frame for one frame duration, so it
 sees every frame those players show, and the one they skip or show for a moment too. At each such
 frame, from the first to the last that the verdict names, the frame times can differ from such a
 player's by one frame, so a count that sits exactly on a limit there can come out on the other
@@ -349,9 +349,8 @@ side in that player. Look there when a verdict is close.
 ## The reports
 
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
-summary. Its schema is `crates/psecheck-report/schema/report.schema.json` in the psecheck
-repository, and `schema_version` says which version a report follows. The schema says for each
-field the version that added it.
+summary. Its schema is `crates/seizurecheck-report/schema/report.schema.json` in the seizurecheck
+repository, and `schema_version` says which version a report follows.
 
 `--html PATH` writes the HTML report: one file that loads nothing, never plays the video and
 never animates. Each failure shows a still frame, the first frame of the failure, with the flash

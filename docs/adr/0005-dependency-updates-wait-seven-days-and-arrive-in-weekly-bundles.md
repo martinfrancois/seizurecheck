@@ -15,7 +15,7 @@ tests the build.
 
 ## Context and Problem Statement
 
-psecheck pins everything it builds with: crates, the Rust toolchain, Node and OpenSpec, cargo-deny
+seizurecheck pins everything it builds with: crates, the Rust toolchain, Node and OpenSpec, cargo-deny
 and the linters, the container base image, rustup, mise and the GitHub actions. Pins that nobody
 updates turn into known vulnerabilities, and the project is meant to stay usable for years. A
 release that is installed the hour it appears is the other risk: a compromised or broken release

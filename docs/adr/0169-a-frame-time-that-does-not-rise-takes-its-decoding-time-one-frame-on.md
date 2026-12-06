@@ -21,7 +21,7 @@ the frame before. The analysis needs, for every frame, when it is shown and for 
 file whose times do not say that gets no verdict and exit code 2
 ([ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)).
 [Issue 63, files whose frame times repeat or step back get no
-verdict](https://github.com/martinfrancois/psecheck/issues/63) reports that ordinary MP4 files
+verdict](https://github.com/martinfrancois/seizurecheck/issues/63) reports that ordinary MP4 files
 made from HLS segments end this way, although FFmpeg decodes every frame of them. HLS is how a
 large share of online video is delivered, so a common kind of file could not be checked at all.
 
@@ -72,7 +72,7 @@ gives `TimestampProblem::NotOneFrameAfterAPlacedFrame`. A frame after a placed f
 timestamp of its own gives `TimestampProblem::NoTimestampAfterAPlacedFrame`: a time worked out
 from the frame before would confirm the place by construction. `Notes::placed_frames` counts the
 placed frames and gives the times of the first and the last.
-`crates/psecheck-cli/src/decoder.rs` turns them into the interpretation
+`crates/seizurecheck-cli/src/decoder.rs` turns them into the interpretation
 `frame-times-from-the-decoding-times`, with the count and the times, in every rule set's list.
 
 What stays as it was:
@@ -88,23 +88,23 @@ What stays as it was:
   one tick and the repeated frame for two frame durations, and nothing in the file says whether
   the repeated frame belongs one frame on.
   [Issue 86, a repeated frame time whose decoding time is one tick later gets no
-  verdict](https://github.com/martinfrancois/psecheck/issues/86) holds the question.
+  verdict](https://github.com/martinfrancois/seizurecheck/issues/86) holds the question.
 * No analysis version goes up. Every file whose times this rule places got no verdict before, so
   no verdict that existed changes
   ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)).
 
 ### Where the players differ: a time that repeats exactly
 
-For a time that repeats exactly, ffplay and mpv do not agree, and psecheck cannot match both.
-ffplay shows the repeated frame one frame on, as psecheck places it. mpv, in the fixtures where no
+For a time that repeats exactly, ffplay and mpv do not agree, and seizurecheck cannot match both.
+ffplay shows the repeated frame one frame on, as seizurecheck places it. mpv, in the fixtures where no
 time steps back before the repeat, gives the frame the repeated time: it shows the frame before
-the repeat for no time and holds the repeated frame for two frame durations. psecheck takes the
+the repeat for no time and holds the repeated frame for two frame durations. seizurecheck takes the
 first reading. It analyses every frame the decoder returns, in the decoding order, each for one
 frame duration, which is what FFmpeg's own player shows. Every frame mpv shows is analysed too,
-and the frame it leaves off the screen is analysed in addition. So psecheck can count a flash
+and the frame it leaves off the screen is analysed in addition. So seizurecheck can count a flash
 that an mpv viewer does not see, and no frame that mpv shows goes unanalysed:
 `times-flash-before-a-repeat.mp4` makes the frame before the repeat the only black frame between
-white ones. psecheck counts 7 transitions in one second and fails the file under ITU-R
+white ones. seizurecheck counts 7 transitions in one second and fails the file under ITU-R
 BT.1702-3, whose limit is 6. mpv leaves that frame off the screen, and without its two
 transitions the second holds 5.
 
@@ -135,7 +135,7 @@ times were placed, how many frames and where, so a user can look at those places
 
 ### Confirmation
 
-In `crates/psecheck-decode/src/timing.rs`, the unit tests
+In `crates/seizurecheck-decode/src/timing.rs`, the unit tests
 `a_repeated_time_takes_a_decoding_time_one_frame_later`,
 `a_time_that_steps_back_takes_a_decoding_time_one_frame_later`,
 `a_decoding_time_one_tick_off_one_frame_later_places_nothing`,
@@ -145,14 +145,14 @@ In `crates/psecheck-decode/src/timing.rs`, the unit tests
 `a_repeated_time_without_a_stated_frame_rate_stays_an_error`,
 `a_repeated_time_without_a_decoding_time_stays_an_error`,
 `a_frame_placed_on_the_finer_grid_of_a_coarse_time_base` and `a_placed_last_frame_keeps_its_place`
-hold the edges. The fixtures `times-*` in `crates/psecheck-decode/tests/fixtures/media/`, made
+hold the edges. The fixtures `times-*` in `crates/seizurecheck-decode/tests/fixtures/media/`, made
 by `tests/fixtures/generate.sh`, hold the shapes, tested in `tests/decode/times.rs` and
 `tests/decode/refusals.rs`. `times-step-back-after-key-frames.mp4` and
 `times-repeat-at-a-key-frame.mp4` pin the same digest in `tests/fixtures/digests.txt`: two files
 with different faults give the same frames at the same times. The command's tests
 `what_the_decoder_decided_is_listed_as_an_interpretation`,
 `a_flash_on_the_frame_before_a_repeated_time_is_counted` and
-`a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict` in `crates/psecheck-cli/tests/`
+`a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict` in `crates/seizurecheck-cli/tests/`
 check the report, the flash on the frame before a repeat and the exit code.
 
 ## Pros and Cons of the Options
@@ -175,7 +175,7 @@ one frame after the frame before, and the next frame confirms it.
 A time that repeats exactly would be placed only once an earlier frame of the file has a stored
 time that steps back, and refused before that.
 
-* Good, because in every fixture both players then show the placed frames where psecheck places
+* Good, because in every fixture both players then show the placed frames where seizurecheck places
   them: mpv gave the repeated time to the repeat in `times-repeat-at-a-key-frame.mp4`, which has
   no step back before it, and placed the frames of `times-step-back-after-key-frames.mp4` and of
   `times-near-repeat-before-a-key-frame.mp4`, where a step back comes first, by their decoding

@@ -9,8 +9,8 @@
 
 ## 2. Implementation
 
-- [x] 2.1 The title of `motion-counts-as-flashing` in `psecheck-core`
-- [x] 2.2 The clause on the summary's line in `psecheck-cli`
+- [x] 2.1 The title of `motion-counts-as-flashing` in `seizurecheck-core`
+- [x] 2.2 The clause on the summary's line in `seizurecheck-cli`
 
 ## 3. Records and docs
 

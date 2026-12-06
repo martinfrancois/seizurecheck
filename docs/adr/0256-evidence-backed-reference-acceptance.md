@@ -106,7 +106,7 @@ does not adjudicate its disputed applicability. The reference gate is therefore 
 Use the [case ledger](../reference-set/trace-disagreements.md) to reproduce the source conflicts.
 `every_trace_expectation_is_met_or_listed_as_not_met` rejects missing and stale overall
 exceptions; `the_combined_sets_fail_for_the_kinds_their_lists_name` checks the kind exceptions
-in `crates/psecheck-core/tests/flash/trace.rs`. The result digests preserve actual outcomes.
+in `crates/seizurecheck-core/tests/flash/trace.rs`. The result digests preserve actual outcomes.
 Before release, review those tests together with the case decisions and the four-gate checklist
 in [Releasing](../releasing.md). Passing ledger tests alone does not settle the timing cases.
 

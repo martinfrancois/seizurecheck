@@ -9,18 +9,18 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # The decode crate is built as one codegen unit in release builds
 
 Narrowed by [ADR 0311](0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md):
-`psecheck-core` is built as one codegen unit too, so the other crates no longer all keep the
+`seizurecheck-core` is built as one codegen unit too, so the other crates no longer all keep the
 default.
 
 ## Context and Problem Statement
 
-`psecheck-decode` copies every sample of every frame FFmpeg decodes into the frame the core
+`seizurecheck-decode` copies every sample of every frame FFmpeg decodes into the frame the core
 analyses. Outside FFmpeg, that loop is most of the time the crate spends on a frame.
 
 Cargo's release profile splits a crate into 16 codegen units. The compiler inlines and lays
 out code within a unit, and which unit a function lands in depends on everything else in the
 crate. The change that judges zero stuffing by the order the pictures are shown in
-([pull request 160](https://github.com/martinfrancois/psecheck/pull/160)) added code to the
+([pull request 160](https://github.com/martinfrancois/seizurecheck/pull/160)) added code to the
 reading of MPEG video packets and none to the frame path. Its release build still decoded 3,000
 MPEG-2 frames of 720 by 576 in 2.40 s where the build before it took 1.93 s, and an H.264 file,
 for which none of the new code runs, was slower by the same amount. Built as one unit, the two
@@ -37,17 +37,17 @@ How does a change to one part of the decoder stop moving the time of another?
 
 ## Considered Options
 
-* Build `psecheck-decode` as one codegen unit in release builds
+* Build `seizurecheck-decode` as one codegen unit in release builds
 * Mark the functions of the frame path for inlining
 * Keep the default of 16 units
 
 ## Decision Outcome
 
-Chosen option: "Build `psecheck-decode` as one codegen unit in release builds", because one
+Chosen option: "Build `seizurecheck-decode` as one codegen unit in release builds", because one
 setting takes the split out of the decoding time for the whole crate, whatever is added to it
 later.
 
-`Cargo.toml` sets `codegen-units = 1` under `[profile.release.package.psecheck-decode]`. The
+`Cargo.toml` sets `codegen-units = 1` under `[profile.release.package.seizurecheck-decode]`. The
 other crates keep the default, and so does the dev profile, which the tests build with.
 
 ### Consequences
@@ -64,12 +64,12 @@ other crates keep the default, and so does the dev profile, which the tests buil
 ### Confirmation
 
 `Cargo.toml` holds the setting, with a comment that names this record.
-`cargo run --release --package psecheck-decode --example decode_speed -- <video file>` measures
+`cargo run --release --package seizurecheck-decode --example decode_speed -- <video file>` measures
 the decoding time. Run it on the same file before and after a change, in turns.
 
 ## Pros and Cons of the Options
 
-### Build `psecheck-decode` as one codegen unit in release builds
+### Build `seizurecheck-decode` as one codegen unit in release builds
 
 The crate's release profile gets `codegen-units = 1`, so the compiler sees the whole crate when
 it inlines and lays out the frame path.
@@ -98,7 +98,7 @@ Nothing changes, and a timing that moves is explained each time.
 
 ## More Information
 
-Measured on 2026-11-16 with `crates/psecheck-decode/examples/decode_speed.rs` on a
+Measured on 2026-11-16 with `crates/seizurecheck-decode/examples/decode_speed.rs` on a
 constant-bit-rate program stream of 3,000 frames of 720 by 576 and on an H.264 file of 1,500
 frames of the same size, processor time, lowest of 6 runs each, in turns, on 24 processors at a
 load of 8 to 13:
@@ -111,7 +111,7 @@ load of 8 to 13:
 | pull request 160, one unit | 1.88 s | 1.82 s |
 
 The builds named "one unit" in this table set one unit for every crate of the workspace. With
-the setting of this record, which is for `psecheck-decode` alone, pull request 160 as first
+the setting of this record, which is for `seizurecheck-decode` alone, pull request 160 as first
 reviewed decodes the MPEG-2 file in 2.09 s against 2.10 s for 237da41 with 16 units (lowest of
 10 runs each, at a load of 12 to 15). Decoding is under 1 % of an analysis, which takes about
 143 ms of processor time a frame on the MPEG-2 file.

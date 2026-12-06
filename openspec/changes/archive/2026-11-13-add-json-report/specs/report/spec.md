@@ -160,7 +160,7 @@ transitions within the last second that the rule set's flash area reached.
 
 ### Requirement: Viewing condition recorded
 
-The report SHALL record the viewing condition and whether the user stated it or psecheck used its
+The report SHALL record the viewing condition and whether the user stated it or seizurecheck used its
 default. A default condition SHALL carry the values it assumes: the display size in CSS pixels
 and the viewing distance for patterns in picture heights. A stated condition SHALL carry the
 screen's width and height and the viewing distance in millimetres.
@@ -184,7 +184,7 @@ ADR 0032 (`docs/adr/0032-tool-version-and-analysis-version-per-standard.md`).
 
 #### Scenario: Versions in a report
 
-- **WHEN** psecheck 0.1.0 writes a report with the ITU-R BT.1702-3 rule set at analysis version 3
+- **WHEN** seizurecheck 0.1.0 writes a report with the ITU-R BT.1702-3 rule set at analysis version 3
 - **THEN** the report gives the tool version `0.1.0` and that entry gives analysis version 3
 
 ### Requirement: Input file identified without its location

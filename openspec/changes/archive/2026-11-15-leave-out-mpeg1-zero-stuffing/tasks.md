@@ -23,7 +23,7 @@
 
 ## 2. Implementation
 
-- [x] 2.1 `Groups` and `HeldPackets` in `crates/psecheck-decode/src/stuffing.rs`, and the
+- [x] 2.1 `Groups` and `HeldPackets` in `crates/seizurecheck-decode/src/stuffing.rs`, and the
       shortened packets in the decoder's packet loop
 - [x] 2.2 `LeftOutStuffing` in the decoder's notes and the `zero-stuffing-left-out`
       interpretation

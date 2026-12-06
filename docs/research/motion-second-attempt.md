@@ -1,6 +1,6 @@
 # Motion, second attempt: a shift test with a return test
 
-Measured on 2026-11-14 for [issue 37](https://github.com/martinfrancois/psecheck/issues/37), after
+Measured on 2026-11-14 for [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37), after
 the first candidate of the [motion prototype](motion-prototype.md), called the first page below, was
 not adopted ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md)). This page holds a second
 reading, every number it was measured with, the values that lost and the generated scenes a later
@@ -8,7 +8,7 @@ reading has to keep failing. The reading was not adopted either: [ADR
 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md). It keeps every flash
 failing that was measured, and it changes too little for what it adds.
 
-"Today" on this page is psecheck as it is, and "the reading" is the second candidate with the
+"Today" on this page is seizurecheck as it is, and "the reading" is the second candidate with the
 values it ended on. The words and the footage are those of the first page: the 24 harmless clips
 and the five flashing files of [the real-footage page](../reference-set/real-footage.md), areas
 as the largest flash area of luminance flashes, as a share of the frame for ITU-R, Ofcom and ISO
@@ -18,7 +18,7 @@ playback.
 
 How it was run. The reading lived in two throwaway builds, and neither is in the repository.
 
-- A build of `psecheck` on top of `56331e0` (the build of the first page) with the reading
+- A build of `seizurecheck` on top of `56331e0` (the build of the first page) with the reading
   behind an environment variable that carries its numbers. Every number on real footage and on
   the generated scenes comes from it.
 - The same change on top of `e7929cb`, to run the test suites of `main` with the reading
@@ -27,7 +27,7 @@ How it was run. The reading lived in two throwaway builds, and neither is in the
 So every figure on this page was measured on a build that no longer exists, and none of them can
 be run again. The first five scenes under
 [the scenes a later reading has to keep failing](#the-scenes-a-later-reading-has-to-keep-failing)
-are tests, which hold their verdicts today. The verdicts psecheck gives the same footage
+are tests, which hold their verdicts today. The verdicts seizurecheck gives the same footage
 today are pinned in [real-footage-results.toml](../reference-set/real-footage-results.toml), and
 `cargo xtask real-footage` checks them.
 
@@ -290,7 +290,7 @@ Read by class:
 
 Each of these fails today, and each satisfies some condition under which a test for motion
 drops transitions. The first five are tests in
-`crates/psecheck-core/tests/flash/motion_acceptance.rs`, on frames of 480 x 270, where the
+`crates/seizurecheck-core/tests/flash/motion_acceptance.rs`, on frames of 480 x 270, where the
 squares named here have a quarter of the side. With the shift test alone switched on in the
 throwaway build all five tests fail, each at its first case, where all six rule sets pass the
 scene. The second case of tests 2 and 4 has squares wider than the radius, which that shift
@@ -408,9 +408,9 @@ house fronts of the street pan clip, judged from a contact sheet: motion, and st
 Under WCAG four short spans of the film that fail today with 25.4% to 28.8% of the window pass
 (at 160.3, 452.2, 571.6 and 713.3 s). They were not judged from frames.
 
-## Trace's test media and psecheck's own tests
+## Trace's test media and seizurecheck's own tests
 
-With the reading switched on in the build on top of `e7929cb`, `cargo test -p psecheck-core`
+With the reading switched on in the build on top of `e7929cb`, `cargo test -p seizurecheck-core`
 passes for the three test programs that analyse video: `flash` (347 tests, with the two
 acceptance tests of ADR 0140, the agreement with Trace's lists of 137 of 138, 48 of 52 and 172
 of 176, and both digest tests), `documented_cases` (13) and `pattern` (31). No digest moves, so
@@ -461,4 +461,4 @@ not adopted either
   turn at some size, step 1 of the
   [four-step procedure](../adr/0015-four-step-procedure-for-interpretations.md) has a source
   for a size, and the cases change. Until then a failure that looks like motion gets a note in
-  the report ([issue 72](https://github.com/martinfrancois/psecheck/issues/72)).
+  the report ([issue 72](https://github.com/martinfrancois/seizurecheck/issues/72)).

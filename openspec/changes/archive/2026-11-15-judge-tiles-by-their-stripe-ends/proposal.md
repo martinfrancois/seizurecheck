@@ -11,7 +11,7 @@ the tiles. Fine stripes that move by 1 pixel left up to a fifth of their area ou
 area. The texts give an oscillating pattern the 25% limit.
 
 Issue:
-[An oscillating pattern of coarse stripes over 25% passes, because the tiles between its stripe edges are stationary](https://github.com/martinfrancois/psecheck/issues/102).
+[An oscillating pattern of coarse stripes over 25% passes, because the tiles between its stripe edges are stationary](https://github.com/martinfrancois/seizurecheck/issues/102).
 
 ## What Changes
 
@@ -44,8 +44,8 @@ None.
 
 ## Impact
 
-`crates/psecheck-core/src/pattern/motion.rs` and `detector.rs`, the analysis versions of the four
+`crates/seizurecheck-core/src/pattern/motion.rs` and `detector.rs`, the analysis versions of the four
 rule sets with a pattern rule and the results pinned with them, the two interpretations in
-`crates/psecheck-core/src/rule_set/interpretation.rs` and the table of ADR 0165, ADR 0179,
+`crates/seizurecheck-core/src/rule_set/interpretation.rs` and the table of ADR 0165, ADR 0179,
 `docs/architecture/pattern-model.md`, the smoke report digest, and the analysis versions in the
 real-footage results.

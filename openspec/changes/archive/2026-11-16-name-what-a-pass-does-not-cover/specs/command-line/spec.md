@@ -12,7 +12,7 @@ verdicts. Refer to ADR 0193
 #### Scenario: A pass and a fail
 
 - **WHEN** a video that passes and one that fails are each checked by a development build
-- **THEN** both summaries end with "psecheck does not check flashes on a moving object yet, so a
+- **THEN** both summaries end with "seizurecheck does not check flashes on a moving object yet, so a
   pass says nothing about them. These are not the only cases a pass does not cover. The page at
-  https://github.com/martinfrancois/psecheck/blob/main/docs/what-a-pass-does-not-cover.md lists
+  https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md lists
   every known one."

@@ -8,7 +8,7 @@ disposition preserves the original answers and does not claim publisher adjudica
 
 ## Source identity and applicable rule
 
-Source paths below are relative to `crates/psecheck-testgen/vendor/pse-test-media/`, upstream
+Source paths below are relative to `crates/seizurecheck-testgen/vendor/pse-test-media/`, upstream
 `ef78542aad496827f25064f57aaf13d6a741ba75`. The original definitions are
 `video_creation/trace24_30fps_combo01/f005_001fl.json` and `f012_002fl.json`, with expectations
 from that directory's `trace24_30fps_combo01.csv`. They use
@@ -80,7 +80,7 @@ peak remains seven in both controls. The API regression asserts kind presence/ab
 these uncapped source peak counts.
 
 `the_two_trace_kind_only_cases_keep_luminance_when_the_red_endpoint_is_removed` in
-`crates/psecheck-core/tests/flash/trace.rs` checks all four analyses, both original CSV kind
+`crates/seizurecheck-core/tests/flash/trace.rs` checks all four analyses, both original CSV kind
 expectations and the exact replaced colors. Its focused execution analyzes only these cases,
 without initializing the full Trace catalog. The original-versus-control test passed on the
 existing detector; no detector change was needed. Existing overall and kind ledgers and

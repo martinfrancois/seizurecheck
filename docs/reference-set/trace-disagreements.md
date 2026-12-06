@@ -4,7 +4,7 @@
 conflicts without changing original expectations. It does not accept an unresolved interpretation
 merely because a test lists it. This page records the case decisions for the vendored Trace media
 at upstream commit `ef78542aad496827f25064f57aaf13d6a741ba75` and the recorded results on
-psecheck `bcf49975`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
+seizurecheck `bcf49975`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
 the vendor inputs, flash ledger and recorded Trace outcomes are unchanged between those revisions.
 The later timing audit in [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md)
 and the broadcast audit in [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md)
@@ -46,7 +46,7 @@ totals. ADR0268 separately accepts two Trace kind-only cases without changing th
 B means each of ITU-R BT.1702-3, Ofcom Annex 1 and provisional ISO 9241-391. T means the
 Trace Center 2024 proposal; W means WCAG 2.3.1. The direction is original CSV expectation to
 recorded flash verdict. All source paths below are relative to
-`crates/psecheck-testgen/vendor/pse-test-media/`. Each row's definition is
+`crates/seizurecheck-testgen/vendor/pse-test-media/`. Each row's definition is
 `video_creation/<set>/<video>.json`, and its list is `video_creation/<set>/<set>.csv`.
 
 | Set/video | Rules | Expected → recorded | Evidence group |
@@ -174,7 +174,7 @@ patterns the rise and fall the lists leave out holds 92 to 95% of the luminance 
 background of the one before it, which they count. In `l034` all four have the same peak. Ofcom's
 nine frames are frames of 50 Hz television: the first edition of the ITU-R text says ten frames for
 60 Hz, and the lists fail eight videos that a nine-frame allowance at 30 fps would pass. For red,
-ITU-R and Ofcom define neither the saturated red nor a distance, and psecheck takes both from ISO,
+ITU-R and Ofcom define neither the saturated red nor a distance, and seizurecheck takes both from ISO,
 whose provisional text leaves the sampling open. The owner's priority decides the twelve red
 comparisons. The [broadcast evidence](../research/trace-broadcast-evidence.md) has the sources, the
 numbers and the event traces. The decision rejects the reading of neighbouring frames. Since
@@ -204,9 +204,9 @@ competing reading; external adjudication is not required. An unresolved source a
 open. If the trace exposes an implementation defect, correct it without replacing the original
 expectation. The questions a publisher could still answer are in the
 [broadcast evidence](../research/trace-broadcast-evidence.md#what-would-change-the-decision).
-[Issue 181](https://github.com/martinfrancois/psecheck/issues/181) stays open for the upper bound
+[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) stays open for the upper bound
 of a transition's duration outside WCAG luminance and for WCAG red, and
-[release acceptance issue 245](https://github.com/martinfrancois/psecheck/issues/245) for the
+[release acceptance issue 245](https://github.com/martinfrancois/seizurecheck/issues/245) for the
 four gates.
 
 ## Reproduction and regression protection
@@ -217,17 +217,17 @@ The D1 formula, D2 mask count, D3 row/window procedure and D4 layer comparison a
 source checks; none needs the analyzer's verdict as its premise. This page records their measured
 results, not a new rendering of the whole catalog.
 
-`crates/psecheck-core/tests/flash/trace.rs` analyses each original definition through the public
+`crates/seizurecheck-core/tests/flash/trace.rs` analyses each original definition through the public
 analysis API. `every_trace_expectation_is_met_or_listed_as_not_met` requires exact equality
 between actual overall disagreements and `NOT_MET`, rejecting both unlisted and stale entries.
 `every_expectation_that_is_not_met_has_a_reason_and_names_a_test` checks their identity and reason.
 `the_combined_sets_fail_for_the_kinds_their_lists_name` checks the exact red-kind exceptions.
 `agreement_per_set` protects the literal totals. Result-digest tests pin actual per-video outcomes,
-and `crates/psecheck-core/tests/flash/trace-reference-results.tsv` records them separately from
+and `crates/seizurecheck-core/tests/flash/trace-reference-results.tsv` records them separately from
 original expectations. A change in any accepted case needs review of its evidence, not a silent
 update to the ledger or digest.
 
-Run the ledger checks with `CARGO_BUILD_JOBS=4 ci/run cargo test -p psecheck-core --test flash trace::`.
+Run the ledger checks with `CARGO_BUILD_JOBS=4 ci/run cargo test -p seizurecheck-core --test flash trace::`.
 The full `ci/run` includes them, so a separate catalog run is unnecessary when full validation is
 already required. Passing these checks verifies recorded behavior; release acceptance also needs
 the case decisions and the other three gates of ADR 0256.

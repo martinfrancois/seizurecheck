@@ -1,23 +1,23 @@
 # Real footage
 
-Until this page, psecheck had seen only generated frames and small decoder fixtures. This page
-runs real video through the `psecheck` command: the 24 harmless clips of the public media
-repository and five openly licensed files that flash. It lists what psecheck said, compares that
+Until this page, seizurecheck had seen only generated frames and small decoder fixtures. This page
+runs real video through the `seizurecheck` command: the 24 harmless clips of the public media
+repository and five openly licensed files that flash. It lists what seizurecheck said, compares that
 with what each clip is expected to get, and says what the footage shows about the analysis.
 
 [real-footage.toml](real-footage.toml) lists the footage and the findings.
-[real-footage-results.toml](real-footage-results.toml) pins what psecheck said about each clip.
+[real-footage-results.toml](real-footage-results.toml) pins what seizurecheck said about each clip.
 [ADR 0130](../adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md)
 records why it works this way.
 
 ## Running it
 
-`cargo xtask real-footage` keeps the files in the directory that `PSECHECK_FOOTAGE` names. Pick a
+`cargo xtask real-footage` keeps the files in the directory that `SEIZURECHECK_FOOTAGE` names. Pick a
 directory outside the checkout; the files take about 75 MB for the harmless clips and 600 MB for
 the footage that flashes. Run it through `ci/run`, which mounts that directory in the container:
 
 ```sh
-export PSECHECK_FOOTAGE=/path/to/footage
+export SEIZURECHECK_FOOTAGE=/path/to/footage
 ci/run cargo xtask real-footage harmless            # the harmless clips, downloaded if missing
 ci/run cargo xtask real-footage flashing            # the footage that flashes
 ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
@@ -28,7 +28,7 @@ ci/run cargo xtask real-footage --program PATH      # a program built before, in
 
 The task downloads the media repository's `manifest.json` at the pinned commit and takes each
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
-differs, builds the command in the release profile and runs `psecheck --json -` on up to four
+differs, builds the command in the release profile and runs `seizurecheck --json -` on up to four
 files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
 alone, so that memory stays under about 6 GB. `--jobs N` changes the four, and on fewer than four
 processors the default is one file per processor. The command without `--threads` analyses on one
@@ -56,7 +56,7 @@ that differs from its whole file, or `finding` for a difference from the expecta
 finding explains. It ends with a count of the results, the skipped clips and the errors, and
 fails when anything changed, failed or is unexplained.
 
-`ci/run` with `PSECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
+`ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
 checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine
 shared with other work, at a load average of 15 to 20, one clip at a time. Checking all 29 files
 whole and the one range with a run of its own took 4,225 s of analysis, one run at a time on 4
@@ -66,7 +66,7 @@ processors of that machine
 ### Time ranges
 
 A long file that flashes names in `real-footage.toml` the spans that get a result of their own,
-as `time_ranges` with times as `psecheck --from` and `--to` take them. The results pin each
+as `time_ranges` with times as `seizurecheck --from` and `--to` take them. The results pin each
 under the file's name followed by the range, such as `tears_of_steel_720p.mov from 5:05 to 5:13`,
 beside the result of the whole file under the file's name alone. The ranges were selected from
 the measured whole-file failures and the spans this page discusses, with at least 3 s on both
@@ -79,13 +79,13 @@ otherwise, at the rule set's analysis version. A failure's start and end are the
 first and last frame, and a range reports the frames shown from `--from` to `--to`, both
 included, so a failure reaches in when it starts by the end of the range and ends at or after its
 start. The JSON report lists at least one failure for a fail and none for a pass. This costs no
-analysis. A range that psecheck would refuse for the file, because it is empty or reversed, or
+analysis. A range that seizurecheck would refuse for the file, because it is empty or reversed, or
 starts or ends after the file, is an error and gets no verdicts.
 [ADR 0324](../adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md)
 records why, with the measurement behind it.
 
 One range, Tears of Steel from 0:08 to 0:17, has `own_run = true`. The task also checks it with
-`psecheck --from 0:08 --to 0:17`, so the command's time-range option keeps a check on real
+`seizurecheck --from 0:08 --to 0:17`, so the command's time-range option keeps a check on real
 footage. That run must give the verdicts, or the lack of one, that the whole file gives the
 range, and it is compared with its pinned verdicts like every other result. A difference from the
 whole file is an error of the run. Its failures and warnings are not compared with the whole
@@ -94,7 +94,7 @@ counts, and give a warning at an edge that the whole file lacks, as the core's t
 allow. Those tests check the details on generated video. When a range run differs from the whole
 file, find out why. Don't widen the range to make it agree. The historical flash comparison is in [Results in time ranges](#results-in-time-ranges).
 
-A range run is the result of a video holding only the frames psecheck read for it, from its
+A range run is the result of a video holding only the frames seizurecheck read for it, from its
 margin before to its margin after
 ([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)). The
 footage task selects all six rule sets, including WCAG. Its luminance analysis retains turning
@@ -107,7 +107,7 @@ has a run of its own.
 
 A change to the analysis can move a verdict on real footage. The task then fails and prints each
 change. Find out why the verdict moved, looking at the stills of the HTML report
-(`psecheck --html report.html <file>`). If the change is right, record the new results and say in
+(`seizurecheck --html report.html <file>`). If the change is right, record the new results and say in
 the pull request which clips changed and why:
 
 ```sh
@@ -151,9 +151,9 @@ Every ISO verdict on this page is provisional, and Trace 2024 is a proposal, not
 
 **Footage that flashes: no outside verdict.** Nobody has published a verdict for these files. The
 results are observations, checked against the stills of the HTML report and against contact sheets
-of the failing seconds: does psecheck report flashing where and when the frames show it?
+of the failing seconds: does seizurecheck report flashing where and when the frames show it?
 
-**Every clip: a verdict.** A file that psecheck refuses is a finding.
+**Every clip: a verdict.** A file that seizurecheck refuses is a finding.
 
 Every difference is a `[[finding]]` in `real-footage.toml`. No threshold, interpretation or
 expectation was changed to make a difference go away.
@@ -173,8 +173,8 @@ ranges and the 29 whole files, with `cargo xtask real-footage --offline --record
 with `--whole-file`, one file group at a time. Every run ended with no skips or errors. Of the
 330 rule-set results, 275 changed analysis version and every verdict matched the previous
 recording. ITU-R, Ofcom and provisional ISO then used version 34, NHK/JBA 33, WCAG 16 and
-Trace 12. The versions rose with [PR 308](https://github.com/martinfrancois/psecheck/pull/308)
-for the pattern check and [PR 309](https://github.com/martinfrancois/psecheck/pull/309) for WCAG
+Trace 12. The versions rose with [PR 308](https://github.com/martinfrancois/seizurecheck/pull/308)
+for the pattern check and [PR 309](https://github.com/martinfrancois/seizurecheck/pull/309) for WCAG
 red flashes.
 
 All 29 report digests changed. Every report names the analysis versions and lists the
@@ -182,7 +182,7 @@ interpretations. PR 308 reworded the two on the pattern check and PR 309 the one
 flashes.
 
 The whole-file reports of the previous recording are older than
-[PR 306](https://github.com/martinfrancois/psecheck/pull/306), which reworded the interpretation
+[PR 306](https://github.com/martinfrancois/seizurecheck/pull/306), which reworded the interpretation
 on balanced transitions. Compared with them, 173 of the 174 rule-set results are equal in
 everything but the analysis version and the interpretations: the same failures, warnings,
 transition counts and evidence notes. The one that differs is the WCAG result of the DOD
@@ -232,12 +232,12 @@ version fields across 31 records, without changing a verdict or an original expe
 `real-footage.toml`.
 
 Together with the 24 harmless records refreshed for
-[PR 274](https://github.com/martinfrancois/psecheck/pull/274), the combined recording in `5208e44c` listed
+[PR 274](https://github.com/martinfrancois/seizurecheck/pull/274), the combined recording in `5208e44c` listed
 ITU-R, Ofcom and ISO analysis version 28, NHK/JBA version 27, WCAG version 13 and Trace version 12.
 The refresh checks recorded verdicts. It is not a new comparison of every failure span between
 ranges and whole files, and does not show that the selected ranges cover every current failure.
 
-The two recording commands, with `PSECHECK_FOOTAGE` set as above, were:
+The two recording commands, with `SEIZURECHECK_FOOTAGE` set as above, were:
 
 ```sh
 ci/run cargo xtask real-footage --offline --record --jobs 4 flashing
@@ -301,7 +301,7 @@ Every fail comes from motion, not from a flash (finding 1).
 
 ### Footage that flashes
 
-| File | ITU-R | Ofcom | ISO | WCAG | Trace 2024 | Where psecheck reports it |
+| File | ITU-R | Ofcom | ISO | WCAG | Trace 2024 | Where seizurecheck reports it |
 | --- | --- | --- | --- | --- | --- | --- |
 | `Lightningblackout1.webm` | fail | fail | fail | fail | fail | 1.12 to 1.68 s, 74% to 78% of the frame under ITU-R, Ofcom and ISO |
 | `Arm-Stroboscope_RaumZeitPiraten.mp4` | fail | fail | fail | fail | fail | 6.43 to 12.40 s, 79% to 82% of the frame under ITU-R, Ofcom and ISO; WCAG and Trace also earlier and later |
@@ -312,7 +312,7 @@ Every fail comes from motion, not from a flash (finding 1).
 What is on screen, from the stills and contact sheets:
 
 - `Lightningblackout1.webm`: four lightning flashes light the whole sky between 0.6 and 1.2 s.
-  psecheck fails every rule set when the seventh transition arrives at 1.12 s, which matches the
+  seizurecheck fails every rule set when the seventh transition arrives at 1.12 s, which matches the
   research's frame-average measurement (flashes at 0.64, 0.78, 0.99 and 1.13 s). The second burst at
   9.8 to 10.4 s has three flashes, six transitions, which no rule set counts as a flash failure;
   NHK/JBA fails a scene change from 10.25 to 11.16 s.
@@ -353,7 +353,7 @@ What is on screen, from the stills and contact sheets:
   WCAG and the Trace proposal fail. WCAG fails in 77 spans and the Trace proposal in 41, many of
   them in the same scenes.
 
-In every file, psecheck reports flashing where the frames show it, at the time they show it. Where
+In every file, seizurecheck reports flashing where the frames show it, at the time they show it. Where
 it reports more, the cause is motion (finding 1), or, for six to eight spans of Tears of Steel,
 something the stills can't settle.
 
@@ -384,7 +384,7 @@ ranges of that time found more than the whole file: a larger area, a failure one
 earlier, or one more failure. The largest was the Trace failure on the hologram at 308.42 s of
 Tears of Steel, 151,056 pixels in the range 5:05 to 5:13 and 105,885 in the whole file. In DOD 3:04
 to 3:11 WCAG failed at 187.05 s, where the whole file passed it ([issue
-66](https://github.com/martinfrancois/psecheck/issues/66)). The whole files then gave the ranges'
+66](https://github.com/martinfrancois/seizurecheck/issues/66)). The whole files then gave the ranges'
 numbers: 151,056 pixels for the hologram, and the WCAG failure at 187.05 to 187.42 s on 4,975
 pixels. Both are 212,181 and 7,315 pixels since a change over two frames counts, in the ranges and
 in the whole files.
@@ -442,7 +442,7 @@ it. `Lightningstorm01.webm` failed in the same spans as before. No verdict of a 
 
 Measured around each run: the wall time of the command and the peak resident memory of its
 process, read with `getrusage`. "Frames per second" is the clip's frame count divided by the
-time. For the animated images psecheck also analyses the loop for 5 s past the end
+time. For the animated images seizurecheck also analyses the loop for 5 s past the end
 ([ADR 0078](../adr/0078-animated-images-are-analysed-as-loops.md)), so it handles more frames than
 the count says.
 
@@ -513,7 +513,7 @@ fails. The cause is the per-pixel reading of
 [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): an edge that moves
 back and forth across a pixel, or a line of text that passes it, gives that pixel opposing
 changes over the critical difference, the same as a flash would. ITU-R BT.1702-3 Annex 3 names
-motion estimation and compensation as a step of the measurement; psecheck has none. The research
+motion estimation and compensation as a step of the measurement; seizurecheck has none. The research
 listed motion as a gap with no published method, to be settled by step 2 of the four-step
 procedure ([ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md)) with harmless
 footage. These clips are the first of that footage.
@@ -524,26 +524,26 @@ What each fail is, judged from the frames and the numbers above:
 | --- | --- | --- |
 | `tears-of-steel-credits-crawl.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm. Text that scrolls is not a flash, and ITU-R BT.1702-3 puts motion compensation in the measurement to stop exactly this. |
 | `tears-of-steel-street-pan.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm, for the same reason, from a tracking shot. |
-| `tears-of-steel-credits-crawl.mov`, `tears-of-steel-street-pan.mov` | WCAG, and Trace for the pan | The rule working as written, as psecheck reads it. |
-| The seven clips that fail only WCAG or Trace | WCAG, Trace | The rule working as written, as psecheck reads it. |
+| `tears-of-steel-credits-crawl.mov`, `tears-of-steel-street-pan.mov` | WCAG, and Trace for the pan | The rule working as written, as seizurecheck reads it. |
+| The seven clips that fail only WCAG or Trace | WCAG, Trace | The rule working as written, as seizurecheck reads it. |
 
 "As written" means this. WCAG 2.3.1 defines a flash by opposing changes in relative luminance over
 an area and says nothing about motion. The paper that publishes the Trace proposal states that "no
 specific, actionable guidance" exists on motion compensation; it quotes Binnie on motion such as
 "running feet, trains passing, … fast pans", but sets no rule for it, so the proposal as written
-counts a fast pan like any other change. In each of these clips the pixels psecheck counts do go
+counts a fast pan like any other change. In each of these clips the pixels seizurecheck counts do go
 lighter and darker by more than the limits, more than three times in a second, over more than the
 area the rule set allows. Nothing in the counting is wrong. Whether a beating wing or a passing car
 should count is a question for the interpretation, not a bug in the code. None of these clips looks
 like a flash to a viewer, so the expectation stays a pass, and each fail stays a footage finding.
 The first release keeps motion in the count; telling motion from flashing is open research (issue
 397). A fix changes verdicts, so nothing here changes the analysis; the
-question is [issue 37](https://github.com/martinfrancois/psecheck/issues/37).
+question is [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37).
 
 ### 2. Zero stuffing in an MPEG-1 clip was read as damage
 
-psecheck used to give no verdict for `dog-cart-1947-4x3.mpg` and said the file was damaged at
-frame 56. With `-err_detect bitstream`, which psecheck sets
+seizurecheck used to give no verdict for `dog-cart-1947-4x3.mpg` and said the file was damaged at
+frame 56. With `-err_detect bitstream`, which seizurecheck sets
 ([ADR 0080](../adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md)), FFmpeg's MPEG-1 decoder
 found 2598 bits left over after the last macroblock of the picture's last slice. It then conceals
 that slice and marks the frame corrupt. The media repository's FFmpeg 8.1.2 decodes all 127 frames
@@ -562,7 +562,7 @@ the zero bytes stay in the packet, and the same count shows them to be stuffing.
 the broadcast rule sets and NHK/JBA, and
 fails WCAG and the Trace proposal on the turning wheel of the cart (finding 1). Its row of the
 time table was measured on 2026-11-15 with that change, at a load average of 11 to 15, and not
-with the other rows. [Issue 38](https://github.com/martinfrancois/psecheck/issues/38) has the
+with the other rows. [Issue 38](https://github.com/martinfrancois/seizurecheck/issues/38) has the
 analysis.
 
 Every other file decoded, including the animated WebP that the media repository's own FFmpeg
@@ -575,19 +575,19 @@ A failure under the Trace proposal names the whole frame as its region, and the 
 outlines the whole frame, although the pixels over the limit can be 0.007% of it (143 pixels on
 the fade-to-black clip). WCAG failures outline their window. A reader of a Trace failure can't
 find the flashing part from the still:
-[issue 39](https://github.com/martinfrancois/psecheck/issues/39).
+[issue 39](https://github.com/martinfrancois/seizurecheck/issues/39).
 
 ### 4. The count in a failure is a lower bound
 
 Every failure on real footage reads "at least 7 transitions in one second". On the strobe, the
 research counted 18 to 25 transitions per second in the frame average. The JSON marks the value
 as a lower bound, so this is the report doing what it says, but a reader learns nothing about how
-far over the limit a video went. [Issue #33](https://github.com/martinfrancois/psecheck/issues/33)
+far over the limit a video went. [Issue #33](https://github.com/martinfrancois/seizurecheck/issues/33)
 covers the counts below the limit; the counts above it are part of the same question.
 
 ### 5. Speed and memory
 
-At 1920 by 1080, in either orientation, psecheck handles 9 to 14 frames per second; at 1280 by
+At 1920 by 1080, in either orientation, seizurecheck handles 9 to 14 frames per second; at 1280 by
 534 about 20 to 39; at 4K about 2. Peak memory follows the frame size: about 300 MiB at 1280 by
 534, 814 to 942 MiB at 1920 by 1080, and 3.6 to 3.7 GiB at 4K. A 10-minute 4K film at 24 frames
 per second would take about two hours today. These numbers are the baseline for work on speed.
@@ -596,7 +596,7 @@ per second would take about two hours today. These numbers are the baseline for 
 
 The command analysed the whole file. `tears_of_steel_720p.mov` took 595 s for 734 s of film, of
 which 2.5 s are the ranges the research found. The DVIDS clip took 112.6 s for 359 s of video
-where 1.2 s matter. [Issue 40](https://github.com/martinfrancois/psecheck/issues/40) asked for an
+where 1.2 s matter. [Issue 40](https://github.com/martinfrancois/seizurecheck/issues/40) asked for an
 option, and `--from` and `--to` now give it. With the three long files in their ranges, four files
 side by side, the whole run took 11 min 40 s on the branch that added them, against 34 min 0 s for
 whole files one at a time on `main` at 613346f, though the machine was less loaded in the second

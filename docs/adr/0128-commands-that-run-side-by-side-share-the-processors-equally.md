@@ -45,9 +45,9 @@ runs at the moment.
 * Its default of four jobs drops to one per processor on fewer than four processors, so that each
   command has a processor. This changes the default of
   [ADR 0155](0155-the-real-footage-check-reads-time-ranges-side-by-side.md) on such machines only.
-* `support::psecheck` in the command's tests gives each command the processors divided by the
+* `support::seizurecheck` in the command's tests gives each command the processors divided by the
   tests that run at once, `RUST_TEST_THREADS` or one per processor, at least 1.
-  `support::psecheck_as_given` passes the arguments as they are, for a test that needs its exact
+  `support::seizurecheck_as_given` passes the arguments as they are, for a test that needs its exact
   arguments or a command that runs alone, such as the Trace sample test, the only test of its
   file.
 
@@ -67,7 +67,7 @@ runs at the moment.
 
 `the_commands_side_by_side_start_no_more_threads_than_there_are_processors` in
 `xtask/src/footage.rs` checks the default jobs and the threads per command.
-`the_number_of_threads_changes_no_result` in `crates/psecheck-cli/tests/cli.rs` checks that the
+`the_number_of_threads_changes_no_result` in `crates/seizurecheck-cli/tests/cli.rs` checks that the
 thread count changes no report.
 
 ## Pros and Cons of the Options

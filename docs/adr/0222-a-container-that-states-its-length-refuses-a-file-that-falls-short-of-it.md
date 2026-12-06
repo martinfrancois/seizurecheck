@@ -15,8 +15,8 @@ chunk are refused the same way.
 
 ## Context and Problem Statement
 
-A file cut at a packet boundary decodes without an error, and psecheck analyses the frames it has
-([issue 13](https://github.com/martinfrancois/psecheck/issues/13)). For a format that states no
+A file cut at a packet boundary decodes without an error, and seizurecheck analyses the frames it has
+([issue 13](https://github.com/martinfrancois/seizurecheck/issues/13)). For a format that states no
 length, the report says so
 ([ADR 0217](0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md)). AVI,
 IVF, FLV, ASF, Ogg and NUT files do state how long the whole file is, once their writer has
@@ -53,7 +53,7 @@ and writes a guess for `dwLength`, GStreamer leaves both counts at 0, an IVF wri
 FFmpeg's 0xFFFFFFFF, an FLV writer leaves out the size or writes 0, and an ASF writer flags a
 broadcast. Ogg and NUT writers set their end marks either way.
 
-How should psecheck use what these containers state?
+How should seizurecheck use what these containers state?
 
 ## Decision Drivers
 
@@ -62,7 +62,7 @@ How should psecheck use what these containers state?
 * No complete file may be refused, whichever writer made it.
 * A statement a writer often gets wrong must not refuse a file.
 * Each container's reading stays apart from the others, and from the MPEG-1 work on the last
-  packet of a recording ([issue 190](https://github.com/martinfrancois/psecheck/issues/190)).
+  packet of a recording ([issue 190](https://github.com/martinfrancois/seizurecheck/issues/190)).
 
 ## Considered Options
 
@@ -76,7 +76,7 @@ Chosen option: "Hold the file against each container's statement, and note a fil
 left it out", because each statement used here is exact, both writers of every container in the
 trial below fill it in, and a cut falls short of it whatever frames it keeps.
 
-`crates/psecheck-decode/src/stated_length.rs` reads each container in a function of its own,
+`crates/seizurecheck-decode/src/stated_length.rs` reads each container in a function of its own,
 before FFmpeg reads the first packet:
 
 * AVI: the main header, the optional `OpenDML` header, and the stream header and the super index
@@ -96,7 +96,7 @@ before FFmpeg reads the first packet:
   largest step between two frames is taken as one of theirs. Where a tick is a frame and the frames
   leave no gap, that count is the number of frames read, so it holds no cut back. VP8 frames that
   are not shown are packets of their own, which the count includes.
-* FLV: the file must be at least as long as `filesize`, which FFmpeg's reader keeps once psecheck
+* FLV: the file must be at least as long as `filesize`, which FFmpeg's reader keeps once seizurecheck
   sets `flv_full_metadata`. The `duration` of the same tag is not used: FFmpeg's writer states
   the length asked for with `-t` when it writes to a pipe, and GStreamer's states the time of the
   last frame.
@@ -110,9 +110,9 @@ before FFmpeg reads the first packet:
 * NUT: FFmpeg's reader already logs an error where the index is missing, which ADR 0080 refuses.
 
 Two statements have no second reader that holds a file against them. No FLV reader found
-compares `filesize` with the file: psecheck holds the file against it anyway, because FFmpeg's and
+compares `filesize` with the file: seizurecheck holds the file against it anyway, because FFmpeg's and
 GStreamer's writers both fill it in exactly, and leave it out or at 0 where they cannot. No NUT
-reader in use other than FFmpeg's was found, and psecheck adds no reading of NUT: the refusal is
+reader in use other than FFmpeg's was found, and seizurecheck adds no reading of NUT: the refusal is
 FFmpeg's own error, so its message, `read_timestamp failed.`, does not name the index.
 
 A file that falls short gets the "damaged" error after the last frame it has, read and decoded as
@@ -126,7 +126,7 @@ verdict of a complete file and no analysis version changes.
 
 * Good, because every cut of the trial that lost a frame is refused, and no complete file is. The
   trial cut files at every packet boundary with FFmpeg 8.1.3, GStreamer 1.28.3 and vpxenc of
-  libvpx 1.15.2 and read each cut through psecheck:
+  libvpx 1.15.2 and read each cut through seizurecheck:
   * AVI of FFmpeg, of FFmpeg with empty chunks for dropped frames, and of GStreamer's `avimux`:
     each of the 49 cuts that kept 1 to 49 of 50 frames is refused; the cut that keeps every frame
     and loses only the index passes. 50 cuts each of both writers' output to a pipe pass with the
@@ -147,20 +147,20 @@ verdict of a complete file and no analysis version changes.
     the second list after its third frame is refused after 176 frames.
   * IVF files of FFmpeg 6.0, VP8 encoded or copied from Matroska and WebM, with even, uneven and
     variable frame times, whose headers state durations: all 7 pass.
-* Good, because a file whose statement psecheck cannot read, such as an AVI file with a type 1
+* Good, because a file whose statement seizurecheck cannot read, such as an AVI file with a type 1
   DV stream or an Ogg file with bytes between pages, keeps FFmpeg's reading alone.
-* Bad, because psecheck reads the header of every page of an Ogg file a second time when it
+* Bad, because seizurecheck reads the header of every page of an Ogg file a second time when it
   opens. Next to decoding every frame, this costs little.
 * Bad, because three cases the trial showed stay as they were: FFmpeg refuses a complete FLV file
   of GStreamer that pads its metadata with a string longer than FFmpeg reads, and a complete NUT
   file written without an index, and it reads 41 of the 50 frames of GStreamer's ASF files
   without an error. Each needs its own fix
-  ([issue 218](https://github.com/martinfrancois/psecheck/issues/218),
-  [issue 219](https://github.com/martinfrancois/psecheck/issues/219),
-  [issue 220](https://github.com/martinfrancois/psecheck/issues/220)).
+  ([issue 218](https://github.com/martinfrancois/seizurecheck/issues/218),
+  [issue 219](https://github.com/martinfrancois/seizurecheck/issues/219),
+  [issue 220](https://github.com/martinfrancois/seizurecheck/issues/220)).
 * Bad, because some cuts still pass: an IVF file whose time base ticks once a frame, with a gap
   in its frame times, cut where the span with the gap reaches the count; the later streams of a
-  chained Ogg file; and an AVI or Ogg file psecheck leaves to FFmpeg's reading, such as an AVI
+  chained Ogg file; and an AVI or Ogg file seizurecheck leaves to FFmpeg's reading, such as an AVI
   file whose counts disagree or an Ogg file with bytes between pages.
 * Bad, because an AVI file cut right after its last frame loses its index alone, and it passes.
   It has every frame.
@@ -171,24 +171,24 @@ verdict of a complete file and no analysis version changes.
 
 ### Confirmation
 
-`crates/psecheck-decode/src/stated_length.rs` has unit tests of each reading. In
-`crates/psecheck-decode/tests/decode/stated_length.rs`,
+`crates/seizurecheck-decode/src/stated_length.rs` has unit tests of each reading. In
+`crates/seizurecheck-decode/tests/decode/stated_length.rs`,
 `a_file_that_falls_short_of_what_its_container_states_is_damaged` reads the six
 `damaged-cut-at-a-frame-boundary` fixtures,
 `a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_without_a_note` the
 complete files they come from, and `a_file_written_to_a_pipe_states_no_length` the four
-`unstated-length-written-to-a-pipe` fixtures. Where `PSECHECK_FOOTAGE` is set, `ci/run` also
+`unstated-length-written-to-a-pipe` fixtures. Where `SEIZURECHECK_FOOTAGE` is set, `ci/run` also
 reads every harmless clip of the real footage.
 
 ## Pros and Cons of the Options
 
 ### Hold the file against each container's statement, and note a file whose writer left it out
 
-psecheck would read each container's statement itself and end with an error where the file falls
+seizurecheck would read each container's statement itself and end with an error where the file falls
 short of it.
 
 * Good, because the statements are exact counts, a size and flags, which no rounding blurs.
-* Good, because a writer that cannot fill them in leaves a mark psecheck reads, and that file
+* Good, because a writer that cannot fill them in leaves a mark seizurecheck reads, and that file
   gets the note in place of a refusal.
 * Bad, because each container needs a reading of its own.
 
@@ -203,7 +203,7 @@ FLV, ASF and Ogg readers in FFmpeg give a duration.
 
 ### Note a shortfall and keep the verdicts
 
-psecheck would read the same statements and name a shortfall in the report, as ADR 0217 names a
+seizurecheck would read the same statements and name a shortfall in the report, as ADR 0217 names a
 hole in display order.
 
 * Good, because the frames that are there keep a verdict.

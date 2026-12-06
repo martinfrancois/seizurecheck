@@ -79,7 +79,7 @@ changes and the warning. A record that supersedes this one then says how.
 ### Confirmation
 
 `the_command_offers_every_rule_set_but_the_nhk_jba_guideline` and
-`a_result_under_the_nhk_jba_guideline_gets_no_report_yet` in `crates/psecheck-cli/src/mapping.rs`.
+`a_result_under_the_nhk_jba_guideline_gets_no_report_yet` in `crates/seizurecheck-cli/src/mapping.rs`.
 The second fails once the mapping gives a report for such a result, and its comment says what to
 remove then.
 

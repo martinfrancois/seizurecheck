@@ -2,7 +2,7 @@
 
 ## Context
 
-`docs/architecture/analysis-model.md` is the design of the whole analysis. `psecheck-core` has
+`docs/architecture/analysis-model.md` is the design of the whole analysis. `seizurecheck-core` has
 its stages for luminance flashes and red flashes under ITU-R BT.1702-3, Ofcom and ISO 9241-391:
 photometry, detection and counting per kind, the flash area on the whole frame, failures. This
 change adds the two rule sets that limit flashes to a quarter of a 10 degree field of view,

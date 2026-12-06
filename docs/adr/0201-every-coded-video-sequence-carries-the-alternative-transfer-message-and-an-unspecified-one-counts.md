@@ -15,7 +15,7 @@ reads an H.264 stream with an alternative transfer characteristics message only 
 packet with a picture carries the message, because FFmpeg's frame threads of H.264 each kept the
 message of the last packet they decoded. x264 writes the message with key frames alone
 (`alternative-transfer=arib-std-b67`), so such a stream got no verdict
-([issue 185](https://github.com/martinfrancois/psecheck/issues/185)). Since
+([issue 185](https://github.com/martinfrancois/seizurecheck/issues/185)). Since
 [ADR 0200](0200-the-decoder-runs-on-one-thread.md) the decoder runs on one thread.
 
 On one thread FFmpeg's H.264 decoder sets the transfer function at the first slice of every
@@ -55,7 +55,7 @@ Chosen option: "Every coded video sequence, and every message counts", because o
 FFmpeg gives a frame the transfer function of the last message before it, so a message before
 every IDR picture reaches every frame of its sequence and no frame of another, and because a
 message of an unspecified transfer function can give frames the set's transfer function in both
-codecs. H.264 and HEVC follow one rule in `crates/psecheck-decode/src/alternative_transfer.rs`:
+codecs. H.264 and HEVC follow one rule in `crates/seizurecheck-decode/src/alternative_transfer.rs`:
 every picture that starts a coded video sequence, and every picture before the first message,
 needs a message before it, and all messages name one transfer function, unspecified and unknown
 ones included. In H.264 an IDR picture starts a coded video sequence.
@@ -92,7 +92,7 @@ ones, and the real footage, ends as before.
 ### Confirmation
 
 `hlg_streams_with_the_message_in_every_sequence_are_read_as_hlg` in
-`crates/psecheck-decode/tests/decode/alternative_transfer.rs` reads
+`crates/seizurecheck-decode/tests/decode/alternative_transfer.rs` reads
 `h264-hlg-message-in-key-frames.mkv` (x264, a key frame every third of nine frames),
 `h264-hlg-message-in-key-frames-of-two-slices.mkv` (the same with two slices to a picture) and
 `h264-transfer-message-twice.h264` as HLG and requires HLG on every frame.
@@ -101,7 +101,7 @@ the message and one without, in both orders, of HLG and PQ, and of HLG and a cop
 says unspecified, and `unproven-unspecified-transfer-message-after-hlg.hevc`, the HEVC join of
 HLG and unspecified.
 `a_picture_of_several_slices_needs_the_message_once_and_only_at_an_idr_picture` in
-`crates/psecheck-decode/src/h264.rs` holds the rule on built slices. `every_run.rs` decodes these
+`crates/seizurecheck-decode/src/h264.rs` holds the rule on built slices. `every_run.rs` decodes these
 fixtures five times each, as every fixture, and requires the same outcome.
 
 ## Pros and Cons of the Options

@@ -53,7 +53,7 @@ Chosen option: "An environment variable in megabytes, read by both limiters", be
 nothing unless set, and a person who knows how much memory a machine can spare states it in the
 unit they think in.
 
-* `crates/psecheck-core/tests/memory_limit/mod.rs` reads `PSECHECK_TEST_MEMORY_MB`, a whole
+* `crates/seizurecheck-core/tests/memory_limit/mod.rs` reads `SEIZURECHECK_TEST_MEMORY_MB`, a whole
   number of megabytes of 1,000,000 bytes, once per test program. Unset, the limit is 1.8 GB. A
   smaller value lowers it, for a machine with less memory. Any
   other value, such as `5.4`, `5400MB`, `0` or an empty string, panics with the value it read,
@@ -91,8 +91,8 @@ unit they think in.
 
 ### Confirmation
 
-The tests in `crates/psecheck-core/tests/memory_limit/mod.rs` check that an unset variable keeps
-1.8 GB and which values fail. `PSECHECK_TEST_MEMORY_MB=5.4 ci/run cargo test -p psecheck-core
+The tests in `crates/seizurecheck-core/tests/memory_limit/mod.rs` check that an unset variable keeps
+1.8 GB and which values fail. `SEIZURECHECK_TEST_MEMORY_MB=5.4 ci/run cargo test -p seizurecheck-core
 --test pattern rule_sets` fails with the message that names the value. The digest tests and
 `every_number_of_threads_gives_the_same_analysis` in `tests/flash/generated_digest.rs` and
 `every_number_of_threads_gives_the_same_analysis_of_patterns` in `tests/pattern/synthetic.rs` pin
@@ -102,7 +102,7 @@ the results at any limit.
 
 ### An environment variable in megabytes, read by both limiters
 
-`PSECHECK_TEST_MEMORY_MB` sets the limit of both test programs; unset, it is 1.8 GB.
+`SEIZURECHECK_TEST_MEMORY_MB` sets the limit of both test programs; unset, it is 1.8 GB.
 
 * Good, because the default stays as it is, on hosted CI and everywhere else.
 * Good, because a whole number of megabytes needs no decimal parsing and no unit suffix.
@@ -111,7 +111,7 @@ the results at any limit.
 
 ### A factor on the present limits
 
-A variable such as `PSECHECK_TEST_MEMORY_FACTOR=3` multiplies both limits.
+A variable such as `SEIZURECHECK_TEST_MEMORY_FACTOR=3` multiplies both limits.
 
 * Good, because both limiters scale by the same factor without a unit.
 * Bad, because the person setting it has to know the default to know what memory a factor means.
@@ -137,7 +137,7 @@ Both limits stay fixed at 1.8 GB.
 ## More Information
 
 Measured on 15 November 2026 in the CI container on an x86-64 Linux machine with 24 processors and
-30 GB, shared with other work. Each run is `cargo test -q --locked -p psecheck-core --test
+30 GB, shared with other work. Each run is `cargo test -q --locked -p seizurecheck-core --test
 pattern` or `--test flash` after a build, so no run includes a build. Wall time is the run's;
 CPU time is user plus system time of cargo and the test program; peak memory is the highest
 `VmHWM` of the test program, sampled every half second. The load is the one-minute load average
@@ -145,7 +145,7 @@ at the start and the end of the run. `main` is af3665b. Every run passed all its
 configuration but 9,000 MB ran twice, in two rounds that each went through `main` and the
 limits in turn. Peak memory is in decimal gigabytes.
 
-The pattern program, `cargo test -p psecheck-core --test pattern`:
+The pattern program, `cargo test -p seizurecheck-core --test pattern`:
 
 | Limit (MB) | Round | Wall (s) | CPU (s) | Peak (GB) | Load at start, end |
 | --- | --- | --- | --- | --- | --- |
@@ -159,7 +159,7 @@ The pattern program, `cargo test -p psecheck-core --test pattern`:
 | 7,200 | 2 | 240 | 2,804 | 4.00 | 28.74, 25.70 |
 | 9,000 | 1 | 257 | 2,830 | 4.89 | 14.65, 19.93 |
 
-The flash program, `cargo test -p psecheck-core --test flash`:
+The flash program, `cargo test -p seizurecheck-core --test flash`:
 
 | Limit (MB) | Round | Wall (s) | CPU (s) | Peak (GB) | Load at start, end |
 | --- | --- | --- | --- | --- | --- |

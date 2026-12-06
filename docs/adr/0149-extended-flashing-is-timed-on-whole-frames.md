@@ -69,12 +69,12 @@ the result digests and the analysis versions stay as they were
 
 ### Confirmation
 
-Generated tests in `crates/psecheck-core/tests/flash/extended.rs` sit on both sides of 4 s near
+Generated tests in `crates/seizurecheck-core/tests/flash/extended.rs` sit on both sides of 4 s near
 the limit, of the five seconds of video, of the four runs and of the area limit, and check a
 warning's span and area, spans more than five seconds apart and two separate warnings. Tests in
-`crates/psecheck-core/tests/flash/time_range.rs` check the margins and a range that starts inside
-the flashing and one after it. The digests in `crates/psecheck-core/tests/flash/result_digest.rs`
-and `crates/psecheck-core/tests/flash/generated_digest.rs` are the same as before this change.
+`crates/seizurecheck-core/tests/flash/time_range.rs` check the margins and a range that starts inside
+the flashing and one after it. The digests in `crates/seizurecheck-core/tests/flash/result_digest.rs`
+and `crates/seizurecheck-core/tests/flash/generated_digest.rs` are the same as before this change.
 
 ## Pros and Cons of the Options
 

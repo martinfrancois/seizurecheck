@@ -2,8 +2,8 @@
 
 ## Context
 
-The report's input model (`psecheck-report`, ADR 0061) and the core's result (`psecheck-core`)
-are two models, and `crates/psecheck-cli/src/mapping.rs` turns one into the other. Today the
+The report's input model (`seizurecheck-report`, ADR 0061) and the core's result (`seizurecheck-core`)
+are two models, and `crates/seizurecheck-cli/src/mapping.rs` turns one into the other. Today the
 mapping refuses three things the core gives: a failure of another limit than the flash limit, a
 warning, and a pattern finding. ADR 0088 kept the NHK/JBA guideline out of the command for the
 first two, and the third ends a run on a striped video with exit code 2.
@@ -106,7 +106,7 @@ Recorded in ADR 0148.
   "Limit: the duration of the relaxed tier, flashing from 0:00.50 to 0:02.75", "Limit: scene
   changes". The flash limit and the pattern area need no line: the measurements say it.
 - Area label: "Flash area", "Area with a stronger run", "Largest scene change", "Pattern area".
-- A recommendation: "The clause is a recommendation; psecheck reports a pattern over its limits
+- A recommendation: "The clause is a recommendation; seizurecheck reports a pattern over its limits
   as a failure."
 - Chart: one line per count. Where the tier's start and a limit that fails have one count, as 6
   has under the NHK/JBA guideline, the line says both: "Relaxed tier for luminance flashes above

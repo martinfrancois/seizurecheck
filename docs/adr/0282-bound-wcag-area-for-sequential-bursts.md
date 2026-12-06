@@ -14,7 +14,7 @@ At 120 fps, two adjacent 12 by 12 patches each make seven qualifying changes. Th
 56 still frames before the second starts. WCAG analysis version 13 reports a red-flash failure
 covering 288 of 850 field pixels when the second patch finishes. During each burst only 144
 pixels change. When should the per-pixel count exclude a failure for this reason?
-[Issue 293 and standalone reproduction](https://github.com/martinfrancois/psecheck/issues/293)
+[Issue 293 and standalone reproduction](https://github.com/martinfrancois/seizurecheck/issues/293)
 
 ## Decision Drivers
 
@@ -40,7 +40,7 @@ in the picture. If both rectangles fit the area limit, the flash kind being meas
 exceed it in that field.
 
 Step 1 of [ADR 0015](0015-four-step-procedure-for-interpretations.md) decides that the area
-must flash concurrently. The rectangle check is psecheck’s sufficient test. The source
+must flash concurrently. The rectangle check is seizurecheck’s sufficient test. The source
 gives neither a synchrony tolerance nor a method for separating bursts.
 
 A sampled transition can need an earlier picture. Include motion back to the earliest

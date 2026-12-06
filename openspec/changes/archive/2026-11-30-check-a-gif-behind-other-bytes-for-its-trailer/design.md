@@ -11,7 +11,7 @@ passes over ID3v2 tags, so FFmpeg plays a GIF behind a tag, and behind other byt
 **Goals:** refuse a cut GIF that FFmpeg reads after other bytes, as one without them is refused.
 
 **Non-Goals:** the times and the play count of such a file, which Chromium does not show
-([issue 347](https://github.com/martinfrancois/psecheck/issues/347)); the other image formats,
+([issue 347](https://github.com/martinfrancois/seizurecheck/issues/347)); the other image formats,
 whose FFmpeg readers refuse a file with bytes before its signature.
 
 ## Decisions

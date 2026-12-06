@@ -11,7 +11,7 @@ fetching or analysing footage.
 
 - **WHEN** a release writes its reference results
 - **THEN** the `trace` object MUST list each video covered by the Trace digests by its set and test name
-- **AND** it MUST give psecheck's verdict for each rule set checked on that video and name the broken limits for a fail
+- **AND** it MUST give seizurecheck's verdict for each rule set checked on that video and name the broken limits for a fail
 - **AND** this MUST include the NHK/JBA results for Trace's scene-change set
 
 #### Scenario: Recorded real footage and checked expectations

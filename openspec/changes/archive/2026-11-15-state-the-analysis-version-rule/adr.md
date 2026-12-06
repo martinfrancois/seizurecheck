@@ -3,7 +3,7 @@
 ## Does this change make a lasting decision?
 
 No. ADR 0032 already holds the rule the specs now state, and `docs/agents/testing.md` already
-leaves the number to `crates/psecheck-core/tests/rule_set.rs` for every other test; the specs now
+leaves the number to `crates/seizurecheck-core/tests/rule_set.rs` for every other test; the specs now
 follow it.
 
 ## Decision records of this change

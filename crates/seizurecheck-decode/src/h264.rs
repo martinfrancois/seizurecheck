@@ -1,0 +1,1915 @@
+//! Follows the frame numbers of an H.264 stream, to find a frame that is missing from it.
+//!
+//! H.264 numbers the frames that other frames depend on. A frame that is not the first of its
+//! sequence carries the number of the last such frame before it or the next number, so a
+//! number further on means that a frame was never written or got lost. FFmpeg's decoder puts
+//! a copy of an earlier frame in the place of the missing one and reports no error, so the
+//! check is done here, on the packets, before the decoder gets them. Why:
+//! `docs/adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md`.
+//!
+//! The reader must hold the parameter sets FFmpeg holds, or it reads a frame number with the
+//! wrong width. So it takes them where FFmpeg takes them, and it forgets a set it cannot read
+//! as FFmpeg reads it. A slice without its sets is passed over: no gap is reported for it, and
+//! FFmpeg reports what is wrong with the stream, if anything is.
+//!
+//! The same reader follows how the sequence parameter sets describe the colours, see
+//! [`crate::colour_descriptions`], whether they state a frame rate, see [`crate::stated_rates`],
+//! and the alternative transfer characteristics messages, see [`crate::alternative_transfer`].
+//! It also follows the picture order count of each picture, to find a hole in display order
+//! near the end of the stream, see [`crate::display_order`].
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::iter;
+
+use crate::alternative_transfer::{self, Transfers};
+use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
+use crate::display_order::{DisplayOrder, MOST_PICTURES_BUFFERED, Unwrapped};
+use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
+
+/// A frame number that does not follow the one before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Gap {
+    /// The number of the last frame that others depend on.
+    previous: u32,
+    /// The number found where `previous` or the number after it had to stand.
+    found: u32,
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the H.264 stream goes from frame number {} to {}, so at least one frame is missing",
+            self.previous, self.found
+        )
+    }
+}
+
+/// What a slice header needs from its sequence parameter set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sequence {
+    /// How many bits a frame number has.
+    frame_number_bits: u32,
+    /// Whether the stream says that it may skip frame numbers on purpose.
+    gaps_allowed: bool,
+    /// How the slices state where their picture is shown.
+    order: OrderCount,
+    /// Whether every picture is a frame, `frame_mbs_only_flag`, or `None` when the set is cut
+    /// short before it.
+    frames_only: Option<bool>,
+}
+
+/// How the slices of a sequence parameter set state where their picture is shown,
+/// `pic_order_cnt_type` in the words of H.264 (8.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrderCount {
+    /// The low bits of the picture order count, `pic_order_cnt_lsb`, of this many bits.
+    LowBits(u32),
+    /// Offsets from a cycle the set states, which seizurecheck does not follow.
+    Cycle,
+    /// The pictures are shown in the order they are decoded in.
+    DecodingOrder,
+}
+
+/// The unit types this module reads, `nal_unit_type` in the words of H.264.
+mod unit_type {
+    pub(super) const SLICE: u8 = 1;
+    pub(super) const SLICE_DATA_PARTITION_A: u8 = 2;
+    pub(super) const IDR_SLICE: u8 = 5;
+    pub(super) const SEI: u8 = 6;
+    pub(super) const SEQUENCE_PARAMETER_SET: u8 = 7;
+    pub(super) const PICTURE_PARAMETER_SET: u8 = 8;
+}
+
+/// The low five bits of a unit's header byte are its type.
+const TYPE_BITS: u8 = 0b1_1111;
+
+/// The two kinds of parameter set a configuration record of MP4 counts, in its order, each with
+/// the bits of its count.
+const COUNTED_SETS: [(u8, u8); 2] = [
+    (0b1_1111, unit_type::SEQUENCE_PARAMETER_SET),
+    (0xff, unit_type::PICTURE_PARAMETER_SET),
+];
+/// The highest number of a picture parameter set, `pic_parameter_set_id` in the words of
+/// H.264. FFmpeg refuses a higher one (`MAX_PPS_COUNT` in `libavcodec/h264_ps.h`).
+const MAX_PICTURE_SET_NUMBER: u32 = 255;
+
+/// The frame numbers of one H.264 stream, packet after packet.
+#[derive(Debug)]
+pub(crate) struct FrameNumbers {
+    /// Whether a length stands before each unit of a packet. Otherwise the units follow start
+    /// codes. FFmpeg decides this again for every packet, see [`Self::follow_framing`].
+    lengths: bool,
+    /// The size of that length in bytes, 0 until a configuration record states it. FFmpeg
+    /// keeps the two apart (`is_avc` and `nal_length_size`), and so does this reader.
+    length_size: usize,
+    sequences: BTreeMap<u32, Sequence>,
+    /// The description each picture parameter set bound when it was read.
+    /// Replacing an SPS must not change an existing PPS: FFmpeg retains its SPS object.
+    /// See docs/adr/0258-h264-picture-sets-retain-their-sequence-description.md.
+    pictures: BTreeMap<u32, Sequence>,
+    /// The last reference-frame number and the description used to read it.
+    previous: Option<(u32, Sequence)>,
+    /// How the sequence parameter sets describe the colours.
+    colours: Descriptions,
+    /// Whether every sequence parameter set states a frame rate.
+    rates: StatedRates,
+    /// Where each picture is shown.
+    display_order: DisplayOrder,
+    /// The picture order count of the pictures before, for its highest bits.
+    order_count: Unwrapped,
+    /// How many pictures were decoded since the last IDR picture, which places the pictures
+    /// of a set whose pictures are shown in decoding order.
+    decoded: i64,
+    transfers: Transfers,
+    #[cfg(test)]
+    read: Vec<Option<u32>>,
+}
+
+impl Default for FrameNumbers {
+    fn default() -> Self {
+        Self {
+            lengths: false,
+            length_size: 0,
+            sequences: BTreeMap::new(),
+            pictures: BTreeMap::new(),
+            previous: None,
+            colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
+            rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
+            display_order: DisplayOrder::default(),
+            order_count: Unwrapped::default(),
+            decoded: 0,
+            transfers: Transfers::new("H.264"),
+            #[cfg(test)]
+            read: Vec::new(),
+        }
+    }
+}
+
+impl FrameNumbers {
+    /// Starts with the decoder configuration the stream carries.
+    pub(crate) fn new(configuration: &[u8]) -> Self {
+        let mut numbers = Self::default();
+        numbers.configure(configuration);
+        numbers
+    }
+
+    /// Takes a decoder configuration: the one a stream starts with, or one that a packet brings
+    /// along to replace it, as FLV and MP4 files do when their parameter sets change. It is
+    /// the configuration record of MP4 when it starts with a 1 and a piece of a stream with
+    /// start codes otherwise (`ff_h264_decode_extradata` in FFmpeg's `libavcodec/h264_parse.c`).
+    pub(crate) fn configure(&mut self, configuration: &[u8]) {
+        /// FFmpeg refuses a shorter record.
+        const SHORTEST_RECORD: usize = 7;
+        match configuration {
+            [] => {}
+            [1, ..] => {
+                self.lengths = true;
+                if let [_, _, _, _, sizes, sets @ ..] = configuration
+                    && configuration.len() >= SHORTEST_RECORD
+                    && self.read_record(sets).is_some()
+                {
+                    self.length_size = usize::from(sizes & 0b11) + 1;
+                }
+            }
+            _ => {
+                self.lengths = false;
+                units(configuration, split_at_start_codes)
+                    .for_each(|unit| self.parameter_set(unit));
+            }
+        }
+    }
+
+    /// Reads the parameter sets of a configuration record: a count in the low five bits of a
+    /// byte and then the sequence parameter sets, a count byte and then the picture parameter
+    /// sets, each set behind a length of two bytes. `None` when a length goes beyond the
+    /// record, in which case FFmpeg does not take the size of the lengths from the record.
+    fn read_record(&mut self, sets: &[u8]) -> Option<()> {
+        let mut rest = sets;
+        for (count_bits, _) in COUNTED_SETS {
+            // FFmpeg reads a count that is missing at the end as 0.
+            let Some((&count, after)) = rest.split_first() else {
+                break;
+            };
+            rest = after;
+            for _ in 0..count & count_bits {
+                let (unit, after) = split_length(rest, 2)?;
+                self.parameter_set(unit);
+                rest = after;
+            }
+        }
+        Some(())
+    }
+
+    /// An error once two sequence parameter sets read so far describe the colours in two ways.
+    pub(crate) fn colours(&self) -> Result<(), Mixed> {
+        self.colours.check()
+    }
+
+    /// An error once a sequence parameter set read so far states no frame rate.
+    pub(crate) fn rates(&self) -> Result<(), Unstated> {
+        self.rates.check()
+    }
+
+    /// An error once the alternative transfer characteristics messages read so far can give a
+    /// frame the transfer function of another coded video sequence.
+    pub(crate) fn transfers(&self) -> Result<(), alternative_transfer::Mixed> {
+        self.transfers.check()
+    }
+
+    /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
+    pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Gap> {
+        if self.lengths && is_configuration_record(data) {
+            self.configure(data);
+            return Ok(());
+        }
+        self.follow_framing(data);
+        if !self.lengths {
+            return units(data, split_at_start_codes).try_for_each(|unit| self.unit(unit));
+        }
+        let size = self.length_size;
+        if size == 0 {
+            // No record stated the size. FFmpeg refuses the packet.
+            return Ok(());
+        }
+        units(data, |rest| split_length(rest, size)).try_for_each(|unit| self.unit(unit))
+    }
+
+    /// Follows FFmpeg's H.264 decoder, which reads a packet with start codes although the
+    /// configuration record promises lengths of four bytes, and back, by these two tests
+    /// (`decode_nal_units` in `libavcodec/h264dec.c`). Files that mix the two exist. Read by
+    /// the wrong rule, the bytes of such a packet could look like a slice with any number.
+    fn follow_framing(&mut self, data: &[u8]) {
+        if self.length_size != 4 {
+            return;
+        }
+        let word = |at: usize| {
+            data.get(at..at + 4)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_be_bytes)
+        };
+        let length = u32::try_from(data.len()).unwrap_or(u32::MAX);
+        match (word(0), word(5)) {
+            (Some(1), Some(after)) if after > length => self.lengths = false,
+            (Some(first), _) if first > 1 && first <= length => self.lengths = true,
+            _ => {}
+        }
+    }
+
+    /// Reads one unit of a packet: a parameter set, an SEI unit or a slice.
+    fn unit(&mut self, unit: &[u8]) -> Result<(), Gap> {
+        self.parameter_set(unit);
+        if let Some((&header, payload)) = unit.split_first() {
+            match header & TYPE_BITS {
+                unit_type::SEI => self.transfers.unit(&without_emulation_prevention(payload)),
+                kind @ (unit_type::SLICE
+                | unit_type::SLICE_DATA_PARTITION_A
+                | unit_type::IDR_SLICE)
+                    if starts_picture(payload) =>
+                {
+                    // Once per picture, or the second slice of an IDR picture counts as a picture
+                    // without the message; an IDR picture starts a coded video sequence. Why:
+                    // `docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
+                    self.transfers.picture(kind == unit_type::IDR_SLICE);
+                }
+                _ => {}
+            }
+        }
+        self.slice(unit)
+    }
+
+    /// Takes a unit that is a parameter set. Any other unit changes nothing.
+    ///
+    /// A set this reader cannot read as FFmpeg reads it is forgotten, with any older set of
+    /// the same number. FFmpeg may hold another set than the reader then, and a slice read
+    /// with the wrong set could show a gap where none is.
+    ///
+    /// Receiving a set does not change the preceding frame number: it can be unused. The
+    /// slice reader restarts the count when the active number properties change. Why:
+    /// `docs/adr/0265-h264-counts-follow-the-active-sequence.md`.
+    fn parameter_set(&mut self, unit: &[u8]) {
+        let Some((&header, payload)) = unit.split_first() else {
+            return;
+        };
+        match header & TYPE_BITS {
+            unit_type::SEQUENCE_PARAMETER_SET => {
+                let payload = without_emulation_prevention(payload);
+                let Some((id, sequence, Usability { colours, rate })) = sequence(&payload) else {
+                    self.colours.take(Description::Unread);
+                    self.rates.take(false);
+                    return;
+                };
+                self.colours.take(colours);
+                self.rates.take(rate);
+                replace(&mut self.sequences, id, sequence);
+            }
+            unit_type::PICTURE_PARAMETER_SET => {
+                let payload = without_emulation_prevention(payload);
+                let mut bits = Bits::new(&payload);
+                let id = bits.unsigned().filter(|&id| id <= MAX_PICTURE_SET_NUMBER);
+                let Some(id) = id else {
+                    return;
+                };
+                let sequence = bits.small().and_then(|id| self.sequences.get(&id).copied());
+                replace(&mut self.pictures, id, sequence);
+            }
+            _ => {}
+        }
+    }
+
+    /// Checks the frame number of a unit that is a slice. Any other unit passes.
+    fn slice(&mut self, unit: &[u8]) -> Result<(), Gap> {
+        /// The two bits above the type are zero for a picture that no other picture depends
+        /// on.
+        const REFERENCE_BITS: u8 = 0b110_0000;
+        /// The frame number of a slice lies within its first bytes: three numbers of at most
+        /// eight bytes each and at most sixteen bits, and room for the bytes that keep start
+        /// codes out.
+        const SLICE_HEADER_BYTES: usize = 40;
+
+        let Some((&header, payload)) = unit.split_first() else {
+            return Ok(());
+        };
+        let kind = header & TYPE_BITS;
+        let is_idr = kind == unit_type::IDR_SLICE;
+        if !is_idr && kind != unit_type::SLICE && kind != unit_type::SLICE_DATA_PARTITION_A {
+            return Ok(());
+        }
+        let head = &payload[..payload.len().min(SLICE_HEADER_BYTES)];
+        let head = without_emulation_prevention(head);
+        let reference = is_idr || header & REFERENCE_BITS != 0;
+        let read = self.frame_number(&head);
+        #[cfg(test)]
+        if kind != unit_type::SLICE_DATA_PARTITION_A {
+            self.read.push(read.map(|(number, _)| number));
+        }
+        let Some((number, sequence)) = read else {
+            // The count starts again at the next picture others depend on.
+            self.previous = None;
+            if starts_picture(&head) {
+                self.display_order.take_unknown();
+            }
+            return Ok(());
+        };
+        if starts_picture(&head) {
+            self.take_place(&head, sequence, is_idr, reference);
+        }
+        if self.previous.is_some_and(|(_, previous)| {
+            previous.frame_number_bits != sequence.frame_number_bits
+                || previous.gaps_allowed != sequence.gaps_allowed
+        }) {
+            self.previous = None;
+        }
+        let gap = self.gap(number, sequence).filter(|_| !is_idr);
+        if reference {
+            self.previous = Some((number, sequence));
+        }
+        gap.map_or(Ok(()), Err)
+    }
+
+    /// How many pictures are missing from a hole in display order near the end of the stream
+    /// read so far, or `None` when there is none or the order cannot tell. Why:
+    /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
+    pub(crate) fn missing_at_the_end(&self) -> Option<u64> {
+        self.display_order.missing_at_the_end()
+    }
+
+    /// Takes where the picture that a slice starts is shown, from its picture order count as
+    /// 8.2.1.1 of H.264 derives it for a set of `pic_order_cnt_type` 0. An IDR picture starts
+    /// the count again, and only a picture others depend on is the one the next count is held
+    /// against. A picture of a field, or of a set whose count seizurecheck does not follow, leaves
+    /// the order unknown. A picture after a unit that marks every earlier picture as unused also
+    /// starts the count again, and that mark lies deep in the slice header, where this module
+    /// does not read: the order then has uneven steps, which tell nothing.
+    fn take_place(&mut self, head: &[u8], sequence: Sequence, is_idr: bool, reference: bool) {
+        if is_idr {
+            self.display_order.start_sequence(None);
+            self.decoded = 0;
+        }
+        let place = shown_at(head, sequence, is_idr).map(|shown| match shown {
+            ShownAt::OrderCount { low, .. } if is_idr => self.order_count.start_at(low),
+            ShownAt::OrderCount { low, bits } => self.order_count.value(low, bits, reference),
+            ShownAt::DecodingOrder => self.decoded,
+        });
+        self.decoded += 1;
+        match place {
+            Some(place) => self.display_order.take(place),
+            None => self.display_order.take_unknown(),
+        }
+    }
+
+    /// The frame number in a slice header, with the sequence parameter set the slice uses.
+    fn frame_number(&self, head: &[u8]) -> Option<(u32, Sequence)> {
+        let mut bits = Bits::new(head);
+        let _first_macroblock = bits.unsigned()?;
+        let _slice_type = bits.small()?;
+        let picture = bits.unsigned()?;
+        let sequence = *self.pictures.get(&picture)?;
+        Some((bits.take(sequence.frame_number_bits)?, sequence))
+    }
+
+    /// Whether `number` skips a frame after the last frame that others depend on.
+    ///
+    /// A picture carries the number of that frame when it belongs to the same frame, and the
+    /// next number otherwise. The numbers 0 and 1 are never taken as a gap: after a frame that
+    /// marks every earlier frame as unused the count starts again, and that mark lies deep in
+    /// the slice header, where this module does not read.
+    fn gap(&self, number: u32, sequence: Sequence) -> Option<Gap> {
+        let (previous, _) = self.previous?;
+        let after = (previous + 1) % (1 << sequence.frame_number_bits);
+        let follows = number == previous || number == after || number <= 1;
+        (!follows && !sequence.gaps_allowed).then_some(Gap {
+            previous,
+            found: number,
+        })
+    }
+}
+
+/// Puts a parameter set in the place of the one with its number, or forgets it when unreadable.
+fn replace<Set>(sets: &mut BTreeMap<u32, Set>, id: u32, set: Option<Set>) {
+    match set {
+        Some(set) => sets.insert(id, set),
+        None => sets.remove(&id),
+    };
+}
+
+/// The units of a packet, which `split` finds one after the other.
+pub(crate) fn units<'data>(
+    data: &'data [u8],
+    split: impl Fn(&'data [u8]) -> Option<(&'data [u8], &'data [u8])>,
+) -> impl Iterator<Item = &'data [u8]> {
+    let mut rest = data;
+    iter::from_fn(move || {
+        let (unit, after) = split(rest)?;
+        rest = after;
+        Some(unit)
+    })
+}
+
+/// Splits the first unit off a packet whose units each follow a length of `size` bytes.
+pub(crate) fn split_length(data: &[u8], size: usize) -> Option<(&[u8], &[u8])> {
+    let (length, rest) = data.split_at_checked(size)?;
+    let length = length
+        .iter()
+        .fold(0_usize, |length, &byte| (length << 8) | usize::from(byte));
+    rest.split_at_checked(length)
+}
+
+/// Splits the first unit off a packet whose units each follow the bytes 0, 0, 1. The unit ends
+/// before the next such bytes or at the end of the packet.
+pub(crate) fn split_at_start_codes(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    const START_CODE: [u8; 3] = [0, 0, 1];
+    let start = |data: &[u8]| {
+        data.windows(START_CODE.len())
+            .position(|window| window == START_CODE)
+    };
+    let unit = &data[start(data)? + START_CODE.len()..];
+    Some(unit.split_at(start(unit).unwrap_or(unit.len())))
+}
+
+/// Whether a packet is itself a configuration record of MP4 that holds at least one sequence
+/// and one picture parameter set. FFmpeg takes such a packet of a stream with lengths as a new
+/// configuration, by this test (`h264_decode_frame` and `is_avcc_extradata` in
+/// `libavcodec/h264dec.c`).
+///
+/// FFmpeg also tests that the packet has at least 9 bytes. A packet that passes the test below
+/// has at least 13: 5 before the counts, the two counts, and for each kind of set a length of
+/// two bytes and a header byte. A sequence set of length 0 lends the header byte it is tested
+/// by to what follows. The last one lends it to the picture set count, and as a sequence set's
+/// header it counts at least 7 picture sets; an earlier one makes the next length at least
+/// 0x0700 bytes.
+fn is_configuration_record(data: &[u8]) -> bool {
+    /// A unit's header byte without the two bits that say whether others depend on it.
+    const WITHOUT_REFERENCE_BITS: u8 = 0b1001_1111;
+    let [1, _, 0, _, sizes, counted @ ..] = data else {
+        return false;
+    };
+    if sizes & 0b1111_1100 != 0b1111_1100 {
+        return false;
+    }
+    let mut rest = counted;
+    for (count_bits, kind) in COUNTED_SETS {
+        let Some((&count, after)) = rest.split_first() else {
+            return false;
+        };
+        if count & count_bits == 0 {
+            return false;
+        }
+        rest = after;
+        for _ in 0..count & count_bits {
+            // FFmpeg looks at the byte after the length also when the length is 0.
+            let header = rest.get(2).copied();
+            let Some((_, after)) = split_length(rest, 2) else {
+                return false;
+            };
+            if header.map(|header| header & WITHOUT_REFERENCE_BITS) != Some(kind) {
+                return false;
+            }
+            rest = after;
+        }
+    }
+    true
+}
+
+/// Whether a slice is the first of its picture: its first macroblock, `first_mb_in_slice` (7.3.3
+/// of ITU-T H.264), is 0. A picture's slices come in any order only in the profiles that allow
+/// it, and one of them still starts at 0.
+fn starts_picture(payload: &[u8]) -> bool {
+    Bits::new(payload).unsigned() == Some(0)
+}
+
+/// A unit's payload without the bytes that keep it from containing a start code: a 3 after
+/// two zeros is such a byte.
+pub(crate) fn without_emulation_prevention(payload: &[u8]) -> Vec<u8> {
+    let mut zeros = 0;
+    let mut plain = Vec::with_capacity(payload.len());
+    for &byte in payload {
+        if zeros >= 2 && byte == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        plain.push(byte);
+    }
+    plain
+}
+
+/// The profiles for which FFmpeg reads the chroma format, the bit depths and the scaling
+/// lists of a sequence parameter set. The list is FFmpeg's, because FFmpeg decodes the stream.
+const PROFILES_WITH_CHROMA_FORMAT: [u32; 11] = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 144];
+
+/// What a sequence parameter set says about showing its frames: how it describes the colours and
+/// whether it states a frame rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Usability {
+    colours: Description,
+    rate: bool,
+}
+
+/// Reads a sequence parameter set: its number, what a slice header needs from it when the rest
+/// of the set can be read, and what it says about showing its frames. A set that cannot be read
+/// as far as the colours has them `Description::Unread`, and one that cannot be read as far as
+/// its rate states none. `None` when not even the number can be read.
+fn sequence(payload: &[u8]) -> Option<(u32, Option<Sequence>, Usability)> {
+    let mut bits = Bits::new(payload);
+    let profile = bits.take(8)?;
+    let _constraints_and_level = bits.take(16)?;
+    let id = bits.small()?;
+    let sequence = sequence_fields(profile, &mut bits);
+    let usability = sequence
+        .and_then(|_| usability(&mut bits))
+        .unwrap_or(Usability {
+            colours: Description::Unread,
+            rate: false,
+        });
+    Some((id, sequence, usability))
+}
+
+/// Whether the video usability information states a frame rate, from the fields after the
+/// colour description: `chroma_loc_info_present_flag` and its two fields, then
+/// `timing_info_present_flag`, `num_units_in_tick` and `time_scale`, as
+/// `decode_vui_parameters` in FFmpeg's `libavcodec/h264_ps.c` reads them. `None` when the set is
+/// cut short.
+fn stated_rate(bits: &mut Bits) -> Option<bool> {
+    if bits.take(1)? == 1 {
+        let _top_field_chroma_location = bits.unsigned()?;
+        let _bottom_field_chroma_location = bits.unsigned()?;
+    }
+    Some(TimingInformation::read(bits)?.states_a_rate(Ticks::state_an_h264_rate))
+}
+
+/// What a sequence parameter set says about showing its frames, from the fields after
+/// `gaps_in_frame_num_value_allowed_flag`, as `ff_h264_decode_seq_parameter_set` in FFmpeg's
+/// `libavcodec/h264_ps.c` reads them. A set without video usability information describes no
+/// colours and states no rate. `None` when the set is cut short before the end of its colour
+/// description.
+fn usability(bits: &mut Bits) -> Option<Usability> {
+    let _width = bits.unsigned()?;
+    let _height = bits.unsigned()?;
+    let frames_only = bits.take(1)? == 1;
+    if !frames_only {
+        let _adaptive_frame_field = bits.take(1)?;
+    }
+    let _direct_8x8_inference = bits.take(1)?;
+    if bits.take(1)? == 1 {
+        for _cropping in 0..4 {
+            bits.unsigned()?;
+        }
+    }
+    if bits.take(1)? == 0 {
+        return Some(Usability {
+            colours: Description::None,
+            rate: false,
+        });
+    }
+    let colours = colour_descriptions::signal_type(bits)?;
+    Some(Usability {
+        colours,
+        rate: stated_rate(bits).unwrap_or(false),
+    })
+}
+
+/// What a slice header needs from a sequence parameter set, from the fields after the set's
+/// number: `seq_parameter_set_data` in H.264 up to `gaps_in_frame_num_value_allowed_flag`,
+/// read as `ff_h264_decode_seq_parameter_set` in FFmpeg's `libavcodec/h264_ps.c` reads them.
+///
+/// `None` when the set is cut short, or when FFmpeg refuses it at one of these fields. FFmpeg
+/// reports most such sets as an error, which ends the decoding. For a chroma format it does
+/// not know and for luma and chroma of different bit depths it only warns and keeps the set
+/// it had.
+fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
+    /// The chroma format without subsampling, 4:4:4, which is the highest there is.
+    const CHROMA_444: u32 = 3;
+    /// The highest bit depth FFmpeg decodes, counted from 8 bits.
+    const MAX_DEPTH_ABOVE_8: u32 = 6;
+    /// The widest frame number and the widest picture order count, counted from 4 bits.
+    const MAX_BITS_ABOVE_4: u32 = 12;
+    /// The longest cycle of picture order counts.
+    const MAX_ORDER_COUNT_CYCLE: u32 = 255;
+
+    if PROFILES_WITH_CHROMA_FORMAT.contains(&profile) {
+        let chroma_format = bits.small().filter(|&format| format <= CHROMA_444)?;
+        // FFmpeg decodes no stream that stores its colour planes apart.
+        if chroma_format == CHROMA_444 && bits.take(1)? == 1 {
+            return None;
+        }
+        let luma_depth = bits.small().filter(|&depth| depth <= MAX_DEPTH_ABOVE_8)?;
+        let _chroma_depth = bits.small().filter(|&depth| depth == luma_depth)?;
+        let _transform_bypass = bits.take(1)?;
+        if bits.take(1)? == 1 {
+            let lists = if chroma_format == CHROMA_444 { 12 } else { 8 };
+            for list in 0..lists {
+                if bits.take(1)? == 1 {
+                    skip_scaling_list(bits, if list < 6 { 16 } else { 64 })?;
+                }
+            }
+        }
+    }
+    let frame_number_bits = bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4;
+    let order = match bits.small()? {
+        0 => OrderCount::LowBits(bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4),
+        1 => {
+            let _always_zero = bits.take(1)?;
+            // Two offsets and then one per frame of the cycle. They are signed numbers, and
+            // only their length matters here.
+            let _offset_for_non_reference = bits.unsigned()?;
+            let _offset_top_to_bottom = bits.unsigned()?;
+            let cycle = bits
+                .unsigned()
+                .filter(|&cycle| cycle <= MAX_ORDER_COUNT_CYCLE)?;
+            for _ in 0..cycle {
+                let _offset = bits.unsigned()?;
+            }
+            OrderCount::Cycle
+        }
+        2 => OrderCount::DecodingOrder,
+        _ => return None,
+    };
+    let _reference_frames = bits
+        .small()
+        .filter(|&frames| frames <= MOST_PICTURES_BUFFERED)?;
+    let gaps_allowed = bits.take(1)? == 1;
+    let mut ahead = *bits;
+    let frames_only = (|| {
+        let _width = ahead.unsigned()?;
+        let _height = ahead.unsigned()?;
+        Some(ahead.take(1)? == 1)
+    })();
+    Some(Sequence {
+        frame_number_bits,
+        gaps_allowed,
+        order,
+        frames_only,
+    })
+}
+
+/// Where a slice header that starts a picture says the picture is shown.
+enum ShownAt {
+    /// At the picture order count whose low `bits` bits are `low`.
+    OrderCount { low: u32, bits: u32 },
+    /// In decoding order.
+    DecodingOrder,
+}
+
+/// Where a slice header that starts a picture says it is shown, from the fields after its frame
+/// number. `None` for a field, a set whose count seizurecheck does not follow, or a header cut
+/// short.
+fn shown_at(head: &[u8], sequence: Sequence, is_idr: bool) -> Option<ShownAt> {
+    let mut bits = Bits::new(head);
+    let _first_macroblock = bits.unsigned()?;
+    let _slice_type = bits.small()?;
+    let _picture = bits.unsigned()?;
+    bits.skip(sequence.frame_number_bits)?;
+    if !sequence.frames_only? && bits.take(1)? == 1 {
+        return None;
+    }
+    if is_idr {
+        let _idr_picture = bits.unsigned()?;
+    }
+    match sequence.order {
+        OrderCount::LowBits(count) => Some(ShownAt::OrderCount {
+            low: bits.take(count)?,
+            bits: count,
+        }),
+        OrderCount::Cycle => None,
+        OrderCount::DecodingOrder => Some(ShownAt::DecodingOrder),
+    }
+}
+
+/// Passes over a scaling list of `size` entries, `scaling_list` in the words of H.264 and
+/// `decode_scaling_list` in the same file of FFmpeg. `None` for a step outside -128 to 127,
+/// which FFmpeg refuses there.
+fn skip_scaling_list(bits: &mut Bits, size: u32) -> Option<()> {
+    let mut last = 8;
+    let mut next = 8;
+    for _ in 0..size {
+        if next != 0 {
+            let step = bits.signed().filter(|step| (-128..=127).contains(step))?;
+            next = (last + step).rem_euclid(256);
+        }
+        if next != 0 {
+            last = next;
+        }
+    }
+    Some(())
+}
+
+/// Reads bits from the front of some bytes, the highest bit of each byte first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bits<'data> {
+    data: &'data [u8],
+    /// How many bits were read.
+    position: usize,
+}
+
+impl<'data> Bits<'data> {
+    pub(crate) fn new(data: &'data [u8]) -> Self {
+        Self { data, position: 0 }
+    }
+
+    /// How many bits are left before the stop bit, the last one bit of the data, as FFmpeg counts
+    /// the bits of a unit (`get_bit_length` in `libavcodec/h2645_parse.h`).
+    pub(crate) fn left_before_stop_bit(&self) -> usize {
+        let stop_bit = self
+            .data
+            .iter()
+            .rposition(|&byte| byte != 0)
+            .map_or(0, |index| {
+                index * 8 + 7 - usize::try_from(self.data[index].trailing_zeros()).unwrap_or(0)
+            });
+        stop_bit.saturating_sub(self.position)
+    }
+
+    /// The next `count` bits as a number, without passing over them.
+    pub(crate) fn peek(&self, count: u32) -> Option<u32> {
+        let mut ahead = *self;
+        ahead.take(count)
+    }
+
+    /// Passes over the next `count` bits.
+    pub(crate) fn skip(&mut self, count: u32) -> Option<()> {
+        let end = self.position.checked_add(usize::try_from(count).ok()?)?;
+        (end <= self.data.len() * 8).then(|| self.position = end)
+    }
+
+    /// The next `count` bits as a number, at most 32 of them.
+    pub(crate) fn take(&mut self, count: u32) -> Option<u32> {
+        let mut value = 0_u32;
+        for _ in 0..count {
+            let byte = *self.data.get(self.position / 8)?;
+            let bit = (byte >> (7 - self.position % 8)) & 1;
+            value = (value << 1) | u32::from(bit);
+            self.position += 1;
+        }
+        Some(value)
+    }
+
+    /// The next number in the Exp-Golomb code H.264 writes most header fields in, `ue(v)` in
+    /// its words: some zero bits, a one, and as many more bits as there were zeros.
+    pub(crate) fn unsigned(&mut self) -> Option<u32> {
+        let mut zeros = 0;
+        while self.take(1)? == 0 {
+            zeros += 1;
+            if zeros > 31 {
+                return None;
+            }
+        }
+        Some((1_u32 << zeros) - 1 + self.take(zeros)?)
+    }
+
+    /// The next number in that code where FFmpeg reads it with `get_ue_golomb_31`, which is
+    /// exact up to 30 and gives 31 for the numbers 31 to 34 and 32 for every higher one. `None`
+    /// for a number above 31, so the two differ for 32, 33 and 34: FFmpeg goes on with 31.
+    /// H.264 allows none of the three where this is used.
+    fn small(&mut self) -> Option<u32> {
+        self.unsigned().filter(|&number| number <= 31)
+    }
+
+    /// The next signed number in that code, `se(v)`: the unsigned numbers 1, 2, 3, 4 stand
+    /// for 1, -1, 2, -2.
+    pub(crate) fn signed(&mut self) -> Option<i32> {
+        let code = i32::try_from(self.unsigned()?).ok()?;
+        Some(if code % 2 == 0 {
+            -(code / 2)
+        } else {
+            code / 2 + 1
+        })
+    }
+}
+
+#[cfg(test)]
+mod differential;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes header fields bit by bit, for the units the tests build.
+    #[derive(Default)]
+    struct Writer {
+        bits: Vec<bool>,
+    }
+
+    impl Writer {
+        fn put(mut self, value: u32, count: u32) -> Self {
+            self.bits
+                .extend((0..count).rev().map(|bit| (value >> bit) & 1 == 1));
+            self
+        }
+
+        /// The Exp-Golomb code of `value`: for 0 a single one, for 1 and 2 the bits 010 and
+        /// 011, and so on.
+        fn unsigned(self, value: u32) -> Self {
+            let width = 32 - (value + 1).leading_zeros();
+            self.put(0, width - 1).put(value + 1, width)
+        }
+
+        fn bytes(mut self) -> Vec<u8> {
+            // The bit that ends a unit's payload, and zeros up to the end of the byte.
+            self.bits.push(true);
+            self.bits
+                .chunks(8)
+                .map(|chunk| {
+                    chunk.iter().enumerate().fold(0, |byte, (index, &bit)| {
+                        byte | (u8::from(bit) << (7 - index))
+                    })
+                })
+                .collect()
+        }
+    }
+
+    /// The message of the error a check gives, or an empty text when it gives none.
+    fn message(check: Result<(), Mixed>) -> String {
+        check
+            .err()
+            .map(|mixed| mixed.to_string())
+            .unwrap_or_default()
+    }
+
+    /// What a slice header needs from a sequence parameter set, without the colours.
+    fn frame_fields(payload: &[u8]) -> Option<(u32, Option<Sequence>)> {
+        sequence(payload).map(|(id, sequence, _)| (id, sequence))
+    }
+
+    const BASELINE: u32 = 66;
+    const HIGH: u32 = 100;
+
+    /// A sequence parameter set with the number 0 and frame numbers of `bits` bits.
+    fn sequence_set(profile: u32, bits: u32, gaps_allowed: bool) -> Vec<u8> {
+        sequence_set_named(0, profile, bits, gaps_allowed)
+    }
+
+    fn sequence_set_named(id: u32, profile: u32, bits: u32, gaps_allowed: bool) -> Vec<u8> {
+        let mut set = Writer::default().put(profile, 8).put(0, 16).unsigned(id);
+        if profile == HIGH {
+            // 4:2:0, 8 bits, no transform bypass, no scaling lists.
+            set = set.unsigned(1).unsigned(0).unsigned(0).put(0, 1).put(0, 1);
+        }
+        let set = set
+            .unsigned(bits - 4)
+            // Picture order count type 2, one reference frame.
+            .unsigned(2)
+            .unsigned(1)
+            .put(u32::from(gaps_allowed), 1);
+        [vec![0x67], set.bytes()].concat()
+    }
+
+    /// A picture parameter set with the number 0 that names the sequence parameter set 0.
+    fn picture_set() -> Vec<u8> {
+        picture_set_naming(0, 0)
+    }
+
+    fn picture_set_naming(id: u32, sequence: u32) -> Vec<u8> {
+        [
+            vec![0x68],
+            Writer::default().unsigned(id).unsigned(sequence).bytes(),
+        ]
+        .concat()
+    }
+
+    fn slice_naming(header: u8, picture: u32, number: u32, bits: u32) -> Vec<u8> {
+        let head = Writer::default()
+            .unsigned(0)
+            .unsigned(5)
+            .unsigned(picture)
+            .put(number, bits);
+        [vec![header], head.bytes()].concat()
+    }
+
+    /// A slice with a frame number of `bits` bits. `header` is the unit's header byte: 0x65
+    /// for a slice of an IDR picture, 0x41 for one of another picture that others depend on,
+    /// 0x01 for one of a picture nothing depends on.
+    fn slice(header: u8, number: u32, bits: u32) -> Vec<u8> {
+        slice_starting_at(header, 0, number, bits)
+    }
+
+    /// A slice as [`slice`] gives it, whose first macroblock is `first_macroblock`.
+    fn slice_starting_at(header: u8, first_macroblock: u32, number: u32, bits: u32) -> Vec<u8> {
+        let head = Writer::default()
+            .unsigned(first_macroblock)
+            .unsigned(5)
+            .unsigned(0)
+            .put(number, bits);
+        [vec![header], head.bytes()].concat()
+    }
+
+    const IDR: u8 = 0x65;
+    const REFERENCE: u8 = 0x41;
+    const NOT_A_REFERENCE: u8 = 0x01;
+
+    fn with_start_codes(units: &[Vec<u8>]) -> Vec<u8> {
+        units
+            .iter()
+            .flat_map(|unit| [&[0, 0, 0, 1][..], unit.as_slice()].concat())
+            .collect()
+    }
+
+    fn with_lengths(units: &[Vec<u8>], size: usize) -> Vec<u8> {
+        units
+            .iter()
+            .flat_map(|unit| {
+                let length = u32::try_from(unit.len()).unwrap().to_be_bytes();
+                [&length[4 - size..], unit.as_slice()].concat()
+            })
+            .collect()
+    }
+
+    /// A stream of start codes that has seen its parameter sets, with 4-bit frame numbers.
+    fn started(profile: u32, gaps_allowed: bool) -> FrameNumbers {
+        let mut numbers = FrameNumbers::new(&[]);
+        let sets = [sequence_set(profile, 4, gaps_allowed), picture_set()];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        numbers
+    }
+
+    /// Feeds one slice per packet and gives the first gap.
+    fn feed(numbers: &mut FrameNumbers, slices: &[(u8, u32)]) -> Result<(), Gap> {
+        slices.iter().try_for_each(|&(header, number)| {
+            numbers.packet(&with_start_codes(&[slice(header, number, 4)]))
+        })
+    }
+
+    #[test]
+    fn an_existing_picture_set_keeps_its_sequence_when_that_number_is_replaced() {
+        let mut numbers = started(BASELINE, false);
+        let replacement = sequence_set(BASELINE, 8, false);
+        assert_eq!(numbers.packet(&with_start_codes(&[replacement])), Ok(()));
+        // PPS 0 still names the earlier SPS object with four-bit frame numbers.
+        assert_eq!(
+            feed(&mut numbers, &[(IDR, 0), (REFERENCE, 1), (REFERENCE, 2)]),
+            Ok(())
+        );
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
+    }
+
+    #[test]
+    fn a_replaced_picture_set_binds_the_new_eight_bit_sequence() {
+        let mut numbers = started(BASELINE, false);
+        let replacement = [sequence_set(BASELINE, 8, false), picture_set()];
+        assert_eq!(numbers.packet(&with_start_codes(&replacement)), Ok(()));
+        for number in [17, 18, 19] {
+            assert_eq!(
+                numbers.packet(&with_start_codes(&[slice(REFERENCE, number, 8)])),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[slice(REFERENCE, 21, 8)])),
+            Err(Gap {
+                previous: 19,
+                found: 21
+            })
+        );
+    }
+
+    #[test]
+    fn picture_set_ids_keep_their_own_sequence_bindings() {
+        let mut numbers = started(BASELINE, false);
+        let sets = [
+            sequence_set_named(1, BASELINE, 6, false),
+            picture_set_naming(1, 1),
+            sequence_set(BASELINE, 8, false),
+            picture_set_naming(2, 0),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        // Old PPS 0 retains four bits; PPS 1 has its own SPS; new PPS 2 binds eight bits.
+        for (picture, bits) in [(0, 4), (1, 6), (2, 8)] {
+            for (header, number) in [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2)] {
+                assert_eq!(
+                    numbers.packet(&with_start_codes(&[slice_naming(
+                        header, picture, number, bits
+                    )])),
+                    Ok(())
+                );
+            }
+            assert_eq!(
+                numbers.packet(&with_start_codes(&[slice_naming(
+                    REFERENCE, picture, 4, bits
+                )])),
+                Err(Gap {
+                    previous: 2,
+                    found: 4
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn changing_the_named_sequence_keeps_the_count_with_equal_number_fields() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[sequence_set_named(
+                1, BASELINE, 4, false
+            )])),
+            Ok(())
+        );
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Ok(()));
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[picture_set_naming(0, 1)])),
+            Ok(())
+        );
+        // The active frame-number width and gaps flag have not changed.
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 5)]), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 7)]),
+            Err(Gap {
+                previous: 5,
+                found: 7
+            })
+        );
+    }
+
+    #[test]
+    fn unused_sets_keep_the_count_until_a_slice_changes_number_properties() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Ok(()));
+        let sets = [
+            sequence_set_named(1, BASELINE, 8, false),
+            picture_set_naming(1, 1),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
+        // Selecting the eight-bit PPS starts a new count only at this slice.
+        for number in [17, 18] {
+            assert_eq!(
+                numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, number, 8)])),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, 20, 8)])),
+            Err(Gap {
+                previous: 18,
+                found: 20
+            })
+        );
+    }
+
+    #[test]
+    fn switching_the_active_gaps_flag_starts_a_new_count() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Ok(()));
+        let sets = [
+            sequence_set_named(1, BASELINE, 4, true),
+            picture_set_naming(1, 1),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        assert_eq!(
+            numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, 9, 4)])),
+            Ok(())
+        );
+        // Returning to gaps-forbidden numbers starts there, then detects a later hole.
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 5), (REFERENCE, 6)]),
+            Ok(())
+        );
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 8)]),
+            Err(Gap {
+                previous: 6,
+                found: 8
+            })
+        );
+    }
+
+    #[test]
+    fn a_picture_set_without_its_sequence_does_not_bind_a_later_sequence() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let sets = [picture_set(), sequence_set(BASELINE, 4, false)];
+        assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 2), (REFERENCE, 4)]),
+            Ok(())
+        );
+        assert_eq!(numbers.packet(&with_start_codes(&[picture_set()])), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 2), (REFERENCE, 4)]),
+            Err(Gap {
+                previous: 2,
+                found: 4
+            })
+        );
+    }
+
+    #[test]
+    fn a_picture_of_several_slices_needs_the_message_once_and_only_at_an_idr_picture() {
+        // An SEI unit with one alternative transfer characteristics message (type 147) of HLG.
+        let hlg_message = vec![unit_type::SEI, 147, 1, 18, 0x80];
+        let mut numbers = started(HIGH, false);
+        for _ in 0..2 {
+            let picture = [
+                hlg_message.clone(),
+                slice_starting_at(IDR, 0, 0, 4),
+                slice_starting_at(IDR, 1, 0, 4),
+            ];
+            assert_eq!(numbers.packet(&with_start_codes(&picture)), Ok(()));
+            assert_eq!(numbers.transfers(), Ok(()));
+        }
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 1)]), Ok(()));
+        assert_eq!(numbers.transfers(), Ok(()));
+        assert_eq!(feed(&mut numbers, &[(IDR, 0)]), Ok(()));
+        assert_eq!(
+            numbers.transfers(),
+            Err(alternative_transfer::Mixed::Missing {
+                codec: "H.264",
+                value: 18
+            })
+        );
+    }
+
+    #[test]
+    fn numbers_that_follow_each_other_are_no_gap() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 3)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+    }
+
+    #[test]
+    fn a_number_that_skips_one_is_a_gap() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 4)];
+        let gap = Gap {
+            previous: 2,
+            found: 4,
+        };
+        assert_eq!(feed(&mut numbers, &slices), Err(gap));
+    }
+
+    #[test]
+    fn the_high_profile_set_is_read_too() {
+        let mut numbers = started(HIGH, false);
+        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 3)];
+        let gap = Gap {
+            previous: 1,
+            found: 3,
+        };
+        assert_eq!(feed(&mut numbers, &slices), Err(gap));
+    }
+
+    #[test]
+    fn pictures_nothing_depends_on_carry_the_next_number_and_do_not_move_the_count() {
+        // I P b b P b b P in the order of the stream.
+        let mut numbers = started(BASELINE, false);
+        let slices = [
+            (IDR, 0),
+            (REFERENCE, 1),
+            (NOT_A_REFERENCE, 2),
+            (NOT_A_REFERENCE, 2),
+            (REFERENCE, 2),
+            (NOT_A_REFERENCE, 3),
+            (NOT_A_REFERENCE, 3),
+            (REFERENCE, 3),
+        ];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+    }
+
+    #[test]
+    fn a_frame_missing_between_pictures_nothing_depends_on_is_a_gap() {
+        // The same stream without its second P picture. Each number is the one before it or
+        // one more, and still a frame is missing.
+        let mut numbers = started(BASELINE, false);
+        let slices = [
+            (IDR, 0),
+            (REFERENCE, 1),
+            (NOT_A_REFERENCE, 2),
+            (NOT_A_REFERENCE, 2),
+            (NOT_A_REFERENCE, 3),
+        ];
+        let gap = Gap {
+            previous: 1,
+            found: 3,
+        };
+        assert_eq!(feed(&mut numbers, &slices), Err(gap));
+    }
+
+    #[test]
+    fn the_two_fields_of_a_frame_share_a_number() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (IDR, 0), (REFERENCE, 1), (REFERENCE, 1)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+    }
+
+    #[test]
+    fn the_numbers_wrap_around() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (REFERENCE, 14), (REFERENCE, 15), (REFERENCE, 0)];
+        // 14 after 0 is a gap, and the count goes on from what was found.
+        let gap = Gap {
+            previous: 0,
+            found: 14,
+        };
+        assert_eq!(feed(&mut numbers, &slices[..2]), Err(gap));
+        assert_eq!(feed(&mut numbers, &slices[2..]), Ok(()));
+    }
+
+    #[test]
+    fn a_stream_that_starts_without_an_idr_picture_is_followed_from_its_first_reference() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(NOT_A_REFERENCE, 7), (REFERENCE, 9), (REFERENCE, 10)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+        let gap = Gap {
+            previous: 10,
+            found: 12,
+        };
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 12)]), Err(gap));
+    }
+
+    #[test]
+    fn an_idr_picture_starts_the_count_again() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (REFERENCE, 1), (IDR, 0), (REFERENCE, 1)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+    }
+
+    #[test]
+    fn the_numbers_0_and_1_are_never_a_gap() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 3)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 1), (REFERENCE, 2)]),
+            Ok(())
+        );
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 3), (REFERENCE, 0)]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_number_2_is_the_lowest_gap() {
+        let mut numbers = started(BASELINE, false);
+        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 3)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+        let gap = Gap {
+            previous: 3,
+            found: 2,
+        };
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Err(gap));
+    }
+
+    #[test]
+    fn a_stream_that_allows_gaps_has_none() {
+        let mut numbers = started(BASELINE, true);
+        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 5), (REFERENCE, 9)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+    }
+
+    #[test]
+    fn a_slice_without_its_parameter_sets_is_passed_over() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let slices = [(IDR, 0), (REFERENCE, 5)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+    }
+
+    #[test]
+    fn the_configuration_record_of_mp4_gives_the_parameter_sets_and_the_length_size() {
+        let sequence = sequence_set(BASELINE, 4, false);
+        let picture = picture_set();
+        // Version, profile, compatibility, level, a length size of four bytes, and a count of
+        // one sequence parameter set.
+        let mut record = vec![1, 66, 0, 30, 0xff, 0xe1];
+        record.extend(with_lengths(&[sequence], 2));
+        // One picture parameter set.
+        record.push(1);
+        record.extend(with_lengths(&[picture], 2));
+        let mut numbers = FrameNumbers::new(&record);
+        let packet = |header, number| with_lengths(&[slice(header, number, 4)], 4);
+        assert_eq!(numbers.packet(&packet(IDR, 0)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 1)), Ok(()));
+        let gap = Gap {
+            previous: 1,
+            found: 3,
+        };
+        assert_eq!(numbers.packet(&packet(REFERENCE, 3)), Err(gap));
+    }
+
+    #[test]
+    fn a_packet_with_start_codes_is_read_although_the_record_promises_lengths() {
+        // The record promises lengths of four bytes and holds no parameter set.
+        let mut numbers = FrameNumbers::new(&[1, 66, 0, 30, 0xff, 0xe0, 0]);
+        // A unit of filler data stands first, so that the packet is longer than eight bytes
+        // and the four bytes from the sixth on read as a length beyond its end.
+        let filler = vec![0x0c, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80];
+        let packet = |units: &[Vec<u8>]| with_start_codes(&[&[filler.clone()][..], units].concat());
+        let sets = [sequence_set(BASELINE, 4, false), picture_set()];
+        assert_eq!(numbers.packet(&packet(&sets)), Ok(()));
+        assert_eq!(numbers.packet(&packet(&[slice(IDR, 0, 4)])), Ok(()));
+        let gap = Gap {
+            previous: 0,
+            found: 2,
+        };
+        assert_eq!(numbers.packet(&packet(&[slice(REFERENCE, 2, 4)])), Err(gap));
+    }
+
+    #[test]
+    fn units_without_a_byte_and_packets_cut_short_are_passed_over() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(numbers.packet(&[]), Ok(()));
+        assert_eq!(numbers.packet(&[0, 0, 1]), Ok(()));
+        assert_eq!(numbers.packet(&[0, 0, 1, IDR]), Ok(()));
+        // A record that holds no parameter set and promises lengths of two bytes.
+        let mut lengths = FrameNumbers::new(&[1, 66, 0, 30, 0xfd, 0xe0, 0]);
+        // A length of zero, then a length beyond the end of the packet.
+        assert_eq!(lengths.packet(&[0, 0, 0, 9, IDR]), Ok(()));
+        assert_eq!(lengths.packet(&[0, 0]), Ok(()));
+    }
+
+    #[test]
+    fn emulation_prevention_bytes_are_taken_out() {
+        assert_eq!(
+            without_emulation_prevention(&[1, 0, 0, 3, 1, 0, 0, 3, 0, 0, 3]),
+            [1, 0, 0, 1, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            without_emulation_prevention(&[0, 3, 0, 0, 0]),
+            [0, 3, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn exp_golomb_numbers_are_read() {
+        // 1, 010, 011, 00100 and 00111, then the signed 00101 (-2) and 00100 (2).
+        let data = [0b1010_0110, 0b0100_0011, 0b1001_0100, 0b1000_0000];
+        let mut bits = Bits::new(&data);
+        let unsigned: Vec<u32> = (0..5).map(|_| bits.unsigned().unwrap()).collect();
+        assert_eq!(unsigned, [0, 1, 2, 3, 6]);
+        assert_eq!(bits.signed(), Some(-2));
+        assert_eq!(bits.signed(), Some(2));
+        assert_eq!(Bits::new(&[0, 0, 0, 0, 0]).unsigned(), None);
+    }
+
+    #[test]
+    fn scaling_lists_are_passed_over() {
+        // High profile, 4:2:0, with a scaling matrix: the first list is present and ends at
+        // once with a delta of -8, the other seven are absent.
+        let set = Writer::default()
+            .put(HIGH, 8)
+            .put(0, 16)
+            .unsigned(0)
+            .unsigned(1)
+            .unsigned(0)
+            .unsigned(0)
+            .put(0, 1)
+            .put(1, 1)
+            .put(1, 1)
+            // The signed number -8 has the unsigned code 16.
+            .unsigned(16)
+            .put(0, 7)
+            // Frame numbers of 9 bits, picture order count type 2, one reference frame.
+            .unsigned(5)
+            .unsigned(2)
+            .unsigned(1)
+            .put(1, 1);
+        let expected = Sequence {
+            frame_number_bits: 9,
+            gaps_allowed: true,
+            order: OrderCount::DecodingOrder,
+            frames_only: None,
+        };
+        assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
+    }
+
+    /// The start of a set of the High 4:4:4 Predictive profile, up to the chroma format.
+    fn set_444() -> Writer {
+        Writer::default()
+            .put(244, 8)
+            .put(0, 16)
+            .unsigned(0)
+            .unsigned(3)
+    }
+
+    /// The rest of a set after the colour plane bit: 8 bits, no transform bypass, no scaling
+    /// lists, frame numbers of 4 bits, the picture order count type, one reference frame.
+    fn rest_of_set(set: Writer, order_count_type: u32) -> Vec<u8> {
+        set.unsigned(0)
+            .unsigned(0)
+            .put(0, 1)
+            .put(0, 1)
+            .unsigned(0)
+            .unsigned(order_count_type)
+            .unsigned(1)
+            .put(0, 1)
+            .bytes()
+    }
+
+    #[test]
+    fn a_set_ffmpeg_refuses_is_not_taken() {
+        let expected = Sequence {
+            frame_number_bits: 4,
+            gaps_allowed: false,
+            order: OrderCount::DecodingOrder,
+            frames_only: None,
+        };
+        let taken = rest_of_set(set_444().put(0, 1), 2);
+        assert_eq!(frame_fields(&taken), Some((0, Some(expected))));
+        // Colour planes stored apart.
+        let planes_apart = rest_of_set(set_444().put(1, 1), 2);
+        assert_eq!(frame_fields(&planes_apart), Some((0, None)));
+        // A picture order count type that does not exist.
+        let no_such_type = rest_of_set(set_444().put(0, 1), 3);
+        assert_eq!(frame_fields(&no_such_type), Some((0, None)));
+        // Frame numbers of more than 16 bits.
+        let start = || Writer::default().put(BASELINE, 8).put(0, 16).unsigned(0);
+        let too_wide = start().unsigned(13).unsigned(2).unsigned(1).put(0, 1);
+        assert_eq!(frame_fields(&too_wide.bytes()), Some((0, None)));
+        // A chroma format beyond 4:4:4.
+        let high = || Writer::default().put(HIGH, 8).put(0, 16).unsigned(0);
+        let no_such_format = rest_of_set(high().unsigned(4), 2);
+        assert_eq!(frame_fields(&no_such_format), Some((0, None)));
+        // Luma of 8 bits and chroma of 10.
+        let depths_differ = high().unsigned(1).unsigned(0).unsigned(2).put(0, 2);
+        let depths_differ = depths_differ.unsigned(0).unsigned(2).unsigned(1).put(0, 1);
+        assert_eq!(frame_fields(&depths_differ.bytes()), Some((0, None)));
+        // A set whose number is beyond the 32 sets a stream can have. FFmpeg reads the numbers
+        // 32 to 34 as 31, so 35 is the lowest one it refuses.
+        let no_such_number = Writer::default().put(BASELINE, 8).put(0, 16).unsigned(35);
+        assert_eq!(frame_fields(&no_such_number.bytes()), None);
+    }
+
+    #[test]
+    fn offsets_of_any_size_are_passed_over() {
+        // Picture order count type 1 with the offset -1,073,741,824, whose code has 31 zero
+        // bits in front, then the offset 0, a cycle of one frame and its offset.
+        let set = Writer::default()
+            .put(BASELINE, 8)
+            .put(0, 16)
+            .unsigned(0)
+            .unsigned(1)
+            .unsigned(1)
+            .put(0, 1)
+            .unsigned(1 << 31)
+            .unsigned(0)
+            .unsigned(1)
+            .unsigned(7)
+            .unsigned(1)
+            .put(1, 1);
+        let expected = Sequence {
+            frame_number_bits: 5,
+            gaps_allowed: true,
+            order: OrderCount::Cycle,
+            frames_only: None,
+        };
+        assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
+    }
+
+    #[test]
+    fn an_unreadable_sequence_replacement_leaves_existing_picture_bindings_intact() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(feed(&mut numbers, &[(IDR, 0), (REFERENCE, 1)]), Ok(()));
+        // The same number, with a picture order count type that does not exist.
+        let unreadable = Writer::default()
+            .put(BASELINE, 8)
+            .put(0, 16)
+            .unsigned(0)
+            .unsigned(0)
+            .unsigned(3)
+            .unsigned(1)
+            .put(0, 1);
+        let unreadable = [vec![0x67], unreadable.bytes()].concat();
+        assert_eq!(numbers.packet(&with_start_codes(&[unreadable])), Ok(()));
+        // The existing PPS keeps the readable description, even though the SPS map forgets it.
+        assert_eq!(
+            feed(&mut numbers, &[(REFERENCE, 5)]),
+            Err(Gap {
+                previous: 1,
+                found: 5
+            })
+        );
+        // Restoring the SPS map leaves the retained binding and its count unchanged.
+        let readable = sequence_set(BASELINE, 4, false);
+        assert_eq!(numbers.packet(&with_start_codes(&[readable])), Ok(()));
+        let slices = [(REFERENCE, 6), (REFERENCE, 7)];
+        assert_eq!(feed(&mut numbers, &slices), Ok(()));
+        let gap = Gap {
+            previous: 7,
+            found: 9,
+        };
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 9)]), Err(gap));
+    }
+
+    #[test]
+    fn selecting_a_new_number_width_starts_the_count_again_and_repeated_sets_do_not() {
+        let mut numbers = started(BASELINE, false);
+        assert_eq!(feed(&mut numbers, &[(IDR, 0), (REFERENCE, 1)]), Ok(()));
+        // Streams repeat their sets before key frames.
+        let repeated = [sequence_set(BASELINE, 4, false), picture_set()];
+        assert_eq!(numbers.packet(&with_start_codes(&repeated)), Ok(()));
+        let gap = Gap {
+            previous: 1,
+            found: 3,
+        };
+        assert_eq!(feed(&mut numbers, &[(REFERENCE, 3)]), Err(gap));
+        // A new PPS binds the replacement SPS with five-bit frame numbers.
+        let changed = [sequence_set(BASELINE, 5, false), picture_set()];
+        assert_eq!(numbers.packet(&with_start_codes(&changed)), Ok(()));
+        let packet = |number| with_start_codes(&[slice(REFERENCE, number, 5)]);
+        assert_eq!(numbers.packet(&packet(20)), Ok(()));
+        assert_eq!(numbers.packet(&packet(21)), Ok(()));
+        let gap = Gap {
+            previous: 21,
+            found: 23,
+        };
+        assert_eq!(numbers.packet(&packet(23)), Err(gap));
+    }
+
+    /// A configuration record of MP4 with lengths of four bytes and one parameter set of
+    /// each kind, for frame numbers of `bits` bits.
+    fn record(bits: u32) -> Vec<u8> {
+        // Version, profile, compatibility, level, the size of the lengths, and a count of
+        // one sequence parameter set.
+        let mut record = vec![1, 66, 0, 30, 0xff, 0xe1];
+        record.extend(with_lengths(&[sequence_set(BASELINE, bits, false)], 2));
+        // One picture parameter set.
+        record.push(1);
+        record.extend(with_lengths(&[picture_set()], 2));
+        record
+    }
+
+    #[test]
+    fn a_new_configuration_replaces_the_parameter_sets() {
+        let packet = |header, number, bits| with_lengths(&[slice(header, number, bits)], 4);
+        let mut numbers = FrameNumbers::new(&record(5));
+        assert_eq!(numbers.packet(&packet(IDR, 0, 5)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 1, 5)), Ok(()));
+        // From here on the frame numbers have four bits. Read as five bits, the numbers 1 and
+        // 2 would be 2 and 4 or more.
+        numbers.configure(&record(4));
+        assert_eq!(numbers.packet(&packet(IDR, 0, 4)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 1, 4)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 2, 4)), Ok(()));
+        let gap = Gap {
+            previous: 2,
+            found: 4,
+        };
+        assert_eq!(numbers.packet(&packet(REFERENCE, 4, 4)), Err(gap));
+    }
+
+    #[test]
+    fn a_packet_that_is_a_configuration_record_is_a_new_configuration() {
+        let packet = |header, number, bits| with_lengths(&[slice(header, number, bits)], 4);
+        let mut numbers = FrameNumbers::new(&record(5));
+        assert_eq!(numbers.packet(&packet(IDR, 0, 5)), Ok(()));
+        assert_eq!(numbers.packet(&record(4)), Ok(()));
+        assert_eq!(numbers.packet(&packet(IDR, 0, 4)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 1, 4)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 2, 4)), Ok(()));
+    }
+
+    #[test]
+    fn a_configuration_record_is_told_from_other_packets() {
+        assert!(is_configuration_record(&record(4)));
+        // No picture parameter set.
+        let mut without_picture_set = vec![1, 66, 0, 30, 0xff, 0xe1];
+        without_picture_set.extend(with_lengths(&[sequence_set(BASELINE, 4, false)], 2));
+        without_picture_set.push(0);
+        assert!(!is_configuration_record(&without_picture_set));
+        // A picture parameter set where the sequence parameter set has to stand.
+        let mut wrong_kind = vec![1, 66, 0, 30, 0xff, 0xe1];
+        wrong_kind.extend(with_lengths(&[picture_set()], 2));
+        wrong_kind.push(1);
+        wrong_kind.extend(with_lengths(&[picture_set()], 2));
+        assert!(!is_configuration_record(&wrong_kind));
+        // A length that goes beyond the packet.
+        let cut = &record(4)[..12];
+        assert!(!is_configuration_record(cut));
+        // A packet of a slice behind a length of four bytes.
+        assert!(!is_configuration_record(&with_lengths(
+            &[slice(IDR, 0, 4)],
+            4
+        )));
+    }
+
+    #[test]
+    fn a_record_that_is_cut_short_states_no_length_size() {
+        // The record ends inside its sequence parameter set, so FFmpeg takes no size from it
+        // and refuses every packet. Nothing is read.
+        let mut numbers = FrameNumbers::new(&record(4)[..12]);
+        let packet = |header, number| with_lengths(&[slice(header, number, 4)], 4);
+        assert_eq!(numbers.packet(&packet(IDR, 0)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 5)), Ok(()));
+    }
+
+    #[test]
+    fn a_record_of_fewer_than_seven_bytes_states_no_length_size() {
+        // Lengths of four bytes and no parameter set. The sets come in a packet.
+        let shortest = [1, 66, 0, 30, 0xff, 0xe0, 0];
+        let sets = with_lengths(&[sequence_set(BASELINE, 4, false), picture_set()], 4);
+        let packet = |header, number| with_lengths(&[slice(header, number, 4)], 4);
+        let mut numbers = FrameNumbers::new(&shortest);
+        assert_eq!(numbers.packet(&sets), Ok(()));
+        assert_eq!(numbers.packet(&packet(IDR, 0)), Ok(()));
+        let gap = Gap {
+            previous: 0,
+            found: 5,
+        };
+        assert_eq!(numbers.packet(&packet(REFERENCE, 5)), Err(gap));
+        // FFmpeg refuses a record of six bytes, and with it every packet. Nothing is read.
+        let mut numbers = FrameNumbers::new(&shortest[..6]);
+        assert_eq!(numbers.packet(&sets), Ok(()));
+        assert_eq!(numbers.packet(&packet(IDR, 0)), Ok(()));
+        assert_eq!(numbers.packet(&packet(REFERENCE, 5)), Ok(()));
+    }
+
+    #[test]
+    fn the_error_names_both_numbers() {
+        let gap = Gap {
+            previous: 3,
+            found: 5,
+        };
+        assert_eq!(
+            gap.to_string(),
+            "the H.264 stream goes from frame number 3 to 5, so at least one frame is missing"
+        );
+    }
+
+    /// A sequence parameter set of the baseline profile with the number `id`, 4-bit frame
+    /// numbers, and the fields after them up to the video usability information that `vui`
+    /// writes, or none.
+    fn described_set(id: u32, vui: Option<fn(Writer) -> Writer>) -> Vec<u8> {
+        let set = Writer::default()
+            .put(BASELINE, 8)
+            .put(0, 16)
+            .unsigned(id)
+            .unsigned(0)
+            .unsigned(2)
+            .unsigned(1)
+            .put(0, 1)
+            // 1 by 1 macroblocks, frames only, direct 8x8 inference, cropping of 0, 1, 2, 3.
+            .unsigned(0)
+            .unsigned(0)
+            .put(1, 1)
+            .put(1, 1)
+            .put(1, 1)
+            .unsigned(0)
+            .unsigned(1)
+            .unsigned(2)
+            .unsigned(3);
+        let set = match vui {
+            None => set.put(0, 1),
+            Some(write) => write(set.put(1, 1)),
+        };
+        [vec![0x67], set.bytes()].concat()
+    }
+
+    /// The fields of the video usability information before the colours: an extended aspect
+    /// ratio of 16 by 11, and overscan.
+    fn before_colours(vui: Writer) -> Writer {
+        vui.put(1, 1)
+            .put(255, 8)
+            .put(16, 16)
+            .put(11, 16)
+            .put(1, 1)
+            .put(1, 1)
+    }
+
+    fn without_signal_type(vui: Writer) -> Writer {
+        before_colours(vui).put(0, 1)
+    }
+
+    fn full_range_only(vui: Writer) -> Writer {
+        before_colours(vui).put(1, 1).put(5, 3).put(1, 1).put(0, 1)
+    }
+
+    fn bt709(vui: Writer) -> Writer {
+        before_colours(vui)
+            .put(1, 1)
+            .put(5, 3)
+            .put(0, 1)
+            .put(1, 1)
+            .put(1, 8)
+            .put(1, 8)
+            .put(1, 8)
+    }
+
+    fn colours_of(set: &[u8]) -> Description {
+        let payload = without_emulation_prevention(&set[1..]);
+        sequence(&payload)
+            .expect("the number can be read")
+            .2
+            .colours
+    }
+
+    #[test]
+    fn the_colour_description_of_a_set_is_read() {
+        assert_eq!(colours_of(&described_set(0, None)), Description::None);
+        assert_eq!(
+            colours_of(&described_set(0, Some(without_signal_type))),
+            Description::None
+        );
+        assert_eq!(
+            colours_of(&described_set(0, Some(full_range_only))),
+            Description::SignalType {
+                full_range: true,
+                colours: None
+            }
+        );
+        assert_eq!(
+            colours_of(&described_set(0, Some(bt709))),
+            Description::SignalType {
+                full_range: false,
+                colours: Some([1, 1, 1])
+            }
+        );
+        // Cut inside the colours.
+        let set = described_set(0, Some(bt709));
+        assert_eq!(colours_of(&set[..set.len() - 2]), Description::Unread);
+    }
+
+    #[test]
+    fn sets_that_describe_the_colours_differently_are_found_wherever_they_stand() {
+        let mut numbers = FrameNumbers::new(&with_start_codes(&[described_set(0, None)]));
+        assert_eq!(numbers.colours(), Ok(()));
+        // The same set again, and a set with another number that describes the colours alike.
+        let alike = with_start_codes(&[described_set(0, None), described_set(1, None)]);
+        assert_eq!(numbers.packet(&alike), Ok(()));
+        assert_eq!(numbers.colours(), Ok(()));
+        let other = with_start_codes(&[described_set(1, Some(bt709))]);
+        assert_eq!(numbers.packet(&other), Ok(()));
+        let mixed = "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then narrow range, primaries 1, transfer function 1, matrix 1), and FFmpeg can give a frame the colour tags of another set than its own";
+        assert_eq!(message(numbers.colours()), mixed);
+        // It stays an error, also when the next set describes the colours as the first did.
+        assert_eq!(numbers.packet(&alike), Ok(()));
+        assert_eq!(message(numbers.colours()), mixed);
+    }
+
+    #[test]
+    fn a_configuration_record_with_sets_that_differ_is_found() {
+        let record = [
+            vec![1, 66, 0, 30, 0xff, 0xe2],
+            with_lengths(&[described_set(0, None), described_set(1, Some(bt709))], 2),
+            vec![0],
+        ]
+        .concat();
+        assert_eq!(
+            message(FrameNumbers::new(&record).colours()),
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then narrow range, primaries 1, transfer function 1, matrix 1), and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    #[test]
+    fn a_set_that_cannot_be_read_differs_from_one_that_can() {
+        let mut numbers = FrameNumbers::new(&with_start_codes(&[described_set(0, None)]));
+        let cut = described_set(0, Some(bt709));
+        let cut = with_start_codes(&[cut[..cut.len() - 2].to_vec()]);
+        assert_eq!(numbers.packet(&cut), Ok(()));
+        assert_eq!(
+            message(numbers.colours()),
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways (none, then one seizurecheck cannot read), and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    #[test]
+    fn a_first_set_that_cannot_be_read_refuses_the_stream() {
+        let cut = described_set(0, Some(bt709));
+        let cut = with_start_codes(&[cut[..cut.len() - 2].to_vec()]);
+        let numbers = FrameNumbers::new(&cut);
+        assert_eq!(
+            message(numbers.colours()),
+            "seizurecheck cannot read the colour description of a sequence parameter set of the H.264 stream, and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    #[test]
+    fn two_sets_that_cannot_be_read_differ() {
+        let cut = described_set(0, Some(bt709));
+        let cut = with_start_codes(&[cut[..cut.len() - 2].to_vec()]);
+        let mut numbers = FrameNumbers::default();
+        assert_eq!(numbers.packet(&cut), Ok(()));
+        assert_eq!(numbers.packet(&cut), Ok(()));
+        assert_eq!(
+            message(numbers.colours()),
+            "seizurecheck cannot read the colour description of a sequence parameter set of the H.264 stream, and FFmpeg can give a frame the colour tags of another set than its own"
+        );
+    }
+
+    /// Video usability information with the BT.709 colours, chroma locations of 1 and 2, and
+    /// timing information of `units` and `scale`.
+    fn timed(vui: Writer, units: u32, scale: u32) -> Writer {
+        bt709(vui)
+            .put(1, 1)
+            .unsigned(1)
+            .unsigned(2)
+            .put(1, 1)
+            .put(units, 32)
+            .put(scale, 32)
+            .put(1, 1)
+    }
+
+    /// A tick and a time scale with no long run of zeros, which a stream would have to break up
+    /// with emulation prevention bytes: 30 frames per second.
+    const UNITS_IN_TICK: u32 = 0x0101_0101;
+    const TIME_SCALE: u32 = 60 * UNITS_IN_TICK;
+
+    fn at_30(vui: Writer) -> Writer {
+        timed(vui, UNITS_IN_TICK, TIME_SCALE)
+    }
+
+    fn zero_ticks(vui: Writer) -> Writer {
+        timed(vui, 0, TIME_SCALE)
+    }
+
+    fn without_timing(vui: Writer) -> Writer {
+        bt709(vui).put(0, 1).put(0, 1)
+    }
+
+    fn timing_without_signal_type(vui: Writer) -> Writer {
+        before_colours(vui)
+            .put(0, 1)
+            .put(0, 1)
+            .put(1, 1)
+            .put(UNITS_IN_TICK, 32)
+            .put(TIME_SCALE, 32)
+            .put(1, 1)
+    }
+
+    fn rate_of(set: &[u8]) -> bool {
+        let payload = without_emulation_prevention(&set[1..]);
+        sequence(&payload).expect("the number can be read").2.rate
+    }
+
+    #[test]
+    fn whether_a_set_states_a_frame_rate_is_read() {
+        assert!(rate_of(&described_set(0, Some(at_30))));
+        assert!(rate_of(&described_set(0, Some(timing_without_signal_type))));
+        assert!(!rate_of(&described_set(0, Some(without_timing))));
+        // FFmpeg takes no rate from a tick of 0.
+        assert!(!rate_of(&described_set(0, Some(zero_ticks))));
+        assert!(!rate_of(&described_set(0, None)));
+        // Cut inside the timing information.
+        let set = described_set(0, Some(at_30));
+        assert!(!rate_of(&set[..set.len() - 5]));
+    }
+
+    #[test]
+    fn a_set_without_a_frame_rate_after_one_with_it_is_refused() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let start = [0, 0, 0, 1];
+        let timed_set = [&start[..], &described_set(0, Some(at_30))].concat();
+        assert_eq!(numbers.packet(&timed_set), Ok(()));
+        assert_eq!(numbers.rates(), Ok(()));
+        let untimed_set = [&start[..], &described_set(0, Some(without_timing))].concat();
+        assert_eq!(numbers.packet(&untimed_set), Ok(()));
+        assert!(numbers.rates().is_err());
+    }
+}

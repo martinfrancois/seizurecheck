@@ -73,11 +73,11 @@ flashes, and a field that exists once can't disagree with itself.
 
 ### Confirmation
 
-`crates/psecheck-core/tests/rule_set.rs` has
+`crates/seizurecheck-core/tests/rule_set.rs` has
 `a_red_transition_needs_a_distance_of_more_than_0_2`,
 `a_distance_of_0_2_or_more_selects_the_same_pairs_as_more_than_0_2` and
 `the_two_comparisons_differ_at_a_distance_that_points_can_have`.
-`crates/psecheck-core/tests/flash/red.rs` has a full frame at the nearest reachable squared
+`crates/seizurecheck-core/tests/flash/red.rs` has a full frame at the nearest reachable squared
 distances on both sides, 171,798,688 and 171,798,692.
 
 ## Pros and Cons of the Options
