@@ -356,11 +356,29 @@ fn fetch_with(
 }
 
 /// Removes the build output of the FFmpeg bindings, which Cargo would otherwise reuse although
-/// the libraries changed.
+/// the libraries changed. `cargo clean --package` leaves the release profile alone, in which
+/// `cargo xtask real-footage` builds the program.
 pub fn forget_bindings(repository: &Path) -> Result<(), String> {
+    forget_bindings_with(repository, &cargo)
+}
+
+/// [`forget_bindings`] with the Cargo commands `cargo` makes, which a test points at a target
+/// directory of its own.
+fn forget_bindings_with(repository: &Path, cargo: &dyn Fn() -> Command) -> Result<(), String> {
+    // The archive is already in place, so the next fetch does not clean again.
+    let by_hand = |error: String| {
+        format!(
+            "{error}. Run `cargo clean --package {BINDINGS_CRATE}` and `cargo clean --release --package {BINDINGS_CRATE}` by hand: the next `cargo xtask fetch-ffmpeg` finds the archive in place and does not clean again."
+        )
+    };
     run(cargo()
         .args(["clean", "--package", BINDINGS_CRATE])
         .current_dir(repository))
+    .map_err(by_hand)?;
+    run(cargo()
+        .args(["clean", "--release", "--package", BINDINGS_CRATE])
+        .current_dir(repository))
+    .map_err(by_hand)
 }
 
 /// [`forget_bindings`] for the release build of `target`, which Cargo keeps apart from the build
@@ -433,6 +451,56 @@ mod tests {
             // A directory that stays behind does not make a test wrong.
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The names of the build output of the bindings in `profile` of `target`.
+    fn bindings_output(target: &Path, profile: &str) -> Vec<String> {
+        let prefix = format!("{BINDINGS_CRATE}-");
+        fs::read_dir(target.join(profile).join(".fingerprint"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.expect("the directory can be read").file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with(&prefix))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn forgets_the_bindings_in_the_dev_and_the_release_profile() {
+        let scratch = Scratch::new("forget-bindings");
+        let package = scratch.0.join("package");
+        fs::create_dir_all(package.join("src")).expect("the scratch directory can be written");
+        fs::write(
+            package.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{BINDINGS_CRATE}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n"
+            ),
+        )
+        .expect("the scratch directory can be written");
+        fs::write(package.join("src").join("lib.rs"), "")
+            .expect("the scratch directory can be written");
+        let target = scratch.0.join("target");
+        let cargo_here = || {
+            let mut command = cargo();
+            command
+                .env("CARGO_TARGET_DIR", &target)
+                .env("CARGO_NET_OFFLINE", "true");
+            command
+        };
+        run(cargo_here().arg("build").current_dir(&package)).expect("the package builds");
+        run(cargo_here()
+            .args(["build", "--release"])
+            .current_dir(&package))
+        .expect("the package builds");
+        assert_ne!(bindings_output(&target, "debug"), Vec::<String>::new());
+        assert_ne!(bindings_output(&target, "release"), Vec::<String>::new());
+
+        forget_bindings_with(&package, &cargo_here).expect("cargo clean runs");
+
+        assert_eq!(bindings_output(&target, "debug"), Vec::<String>::new());
+        assert_eq!(bindings_output(&target, "release"), Vec::<String>::new());
     }
 
     #[test]

@@ -56,8 +56,9 @@ platform, runs only when asked, and keeps the release and the digests in a singl
 * The task writes a stamp file with the address and the digest into the directory. A directory
   whose stamp matches the pin is left alone without any network access. A directory without a
   stamp was not written by the task and is never removed.
-* After a fetch the task runs `cargo clean --package ffmpeg-sys-next`, because Cargo does not see
-  that the libraries changed and would reuse the old bindings.
+* After a fetch the task runs `cargo clean --package ffmpeg-sys-next`, for the dev profile and
+  again with `--release`, because Cargo does not see that the libraries changed and would reuse
+  the old bindings. `cargo xtask real-footage` builds the program in the release profile.
 * `ci/check.sh` runs the task before Clippy and the tests, so `ci/run` and the hosted jobs need no
   step of their own.
 * A custom manager in `renovate.json` reads the tag from the pin file. Its updates are never
