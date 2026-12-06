@@ -313,7 +313,12 @@ Platform, language and decoding:
   private
 - [ADR 0321](adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md):
   a release of the own FFmpeg build may be pinned without the seven-day wait when the pinning pull
-  request tests it, and every patch of the build has an issue that tracks its upstream state
+  request tests it, and every patch of the build has an issue that tracks its upstream state,
+  narrowed by ADR 0330
+- [ADR 0330](adr/0330-an-ffmpeg-point-release-with-a-memory-fix-skips-the-wait-and-renovate-opens-it-at-once.md):
+  a point release of FFmpeg that fixes a memory error in a part the build enables is a security
+  fix and skips the wait; the helper repository's Renovate is set to open every FFmpeg point
+  release at once so it can be checked
 - [ADR 0020](adr/0020-apache-2-0-licence.md): Apache-2.0
 - [ADR 0072](adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md): the pinned
   FFmpeg build is fetched and checked by `cargo xtask fetch-ffmpeg`

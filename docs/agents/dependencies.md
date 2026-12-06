@@ -68,7 +68,9 @@ A release of anything is used only once it is seven days old. Most bad releases 
 pulled within that time. Two kinds of release are exempt.
 
 **Security fixes.** Apply a security fix at once, and say in the pull request which advisory it
-fixes.
+fixes. A point release of FFmpeg can fix memory errors without any advisory; a pull request that
+pins it early then names the fixing commits, see
+[Security fixes in FFmpeg point releases](#security-fixes-in-ffmpeg-point-releases).
 
 **Releases of seizurecheck's own FFmpeg build.** A release of
 [ffmpeg-decode-static](#the-ffmpeg-libraries) may be pinned before it is seven days old, when the
@@ -92,11 +94,15 @@ The exemption removes only the wait. The steps in
 Say in the pull request what ran and where the results are. If any of the three tests fails, the
 exemption does not apply. The exemption covers what the helper repository adds, its patches and
 build scripts. The FFmpeg version, dav1d, zlib and the build images inside a release wait seven
-days in the helper repository, whose `renovate.json` sets the same wait. The reasons are in
-[ADR 0321](../adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md).
+days in the helper repository. Its `renovate.json` sets that wait, except for FFmpeg point
+releases, which it opens at once; for those the person who handles the pull request keeps the
+wait unless the release is a security fix. The reasons are in
+[ADR 0321](../adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md)
+and, for FFmpeg point releases,
+[ADR 0330](../adr/0330-an-ffmpeg-point-release-with-a-memory-fix-skips-the-wait-and-renovate-opens-it-at-once.md).
 
-Renovate applies the wait on its own (`minimumReleaseAge` in `renovate.json`). When you update
-something by hand, check the release date yourself.
+In this repository Renovate applies the wait on its own (`minimumReleaseAge` in `renovate.json`).
+When you update something by hand, check the release date yourself.
 
 ## Renovate pull requests
 
@@ -171,6 +177,41 @@ reviews. The pull request changes only the tag, and the download fails until the
 
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
 release notes of the build say which crate version it was tested with.
+
+### Security fixes in FFmpeg point releases
+
+FFmpeg backports fixes for memory errors to its release branches and ships them in point
+releases. In 9.0.3 such fixes came without a CVE, without an entry on
+[FFmpeg's security page](https://ffmpeg.org/security.html) and without an advisory that Renovate
+reads. Among them were out of bounds writes in the MP4 reader and in the VVC and VP9 decoders
+([issue 398, the move to FFmpeg 9.0.3](https://github.com/martinfrancois/seizurecheck/issues/398)).
+
+The helper repository's `renovate.json` opens the pull request for a point release of the pinned
+FFmpeg line on Renovate's first run after the tag, without the seven-day wait. Whoever handles the
+helper's Renovate pull requests, the owner or an agent working for him, checks the release the way
+the helper's `AGENTS.md` says, section "Security fixes in FFmpeg point releases": list the commits
+between the two tags whose message points at a memory error, read each, and decide whether it
+fixes a memory error in a part the build enables. The filter only shortens the list, so a fix
+whose message names no memory error can slip through.
+
+- A memory fix in a part the build enables makes the release a security fix. The helper builds
+  it and releases it once its patches, checksum and CI pass. The same person then opens the pull
+  request here that pins that release, without waiting for Renovate, and follows the steps of
+  [Moving to another FFmpeg build](#moving-to-another-ffmpeg-build) with the three tests of
+  [New releases wait seven days](#new-releases-wait-seven-days). While the FFmpeg version is
+  younger than seven days and no advisory covers it, the pull request names the fixing commits
+  where the advisory would go.
+- A release that fixes what a published advisory describes is a security fix as any other.
+- Without either, the release waits seven days like any other. The helper's
+  Renovate does not hold it back, so the person handling the pull request does not merge it
+  before then.
+
+Renovate has not run on the helper repository yet: it has no Dependency Dashboard. Until the owner
+turns it on there, nothing opens these pull requests. In the meantime the owner, or an agent
+working on the FFmpeg build for him, looks for new tags of the pinned FFmpeg line whenever he
+works on the build, and checks a new one as above.
+
+The reasons are in [ADR 0330](../adr/0330-an-ffmpeg-point-release-with-a-memory-fix-skips-the-wait-and-renovate-opens-it-at-once.md).
 
 ### Patches to FFmpeg
 

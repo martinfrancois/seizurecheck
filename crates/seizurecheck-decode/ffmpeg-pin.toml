@@ -11,15 +11,15 @@
 # `cargo xtask dist` takes the musl archives for Linux and the static C runtime for Windows, for
 # the release archives (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md).
 
-release = "v9.0.2-5"
+release = "v9.0.3-1"
 url = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/{release}/ffmpeg-decode-static-{target}.tar.xz"
 
 [sha3-256]
-aarch64-apple-darwin = "a854c4cf845f0ba285aae40c513a56c0f951ee47b0a4a930aefc316eb914dd09"
-aarch64-unknown-linux-gnu = "8604b9507368a33d37e9476a1fdf842960d6278dfcd1289dbe9a051dcb35ddf7"
-aarch64-unknown-linux-musl = "2c9065967190bd19c8c857102356c24de62d1b6b446f8a9bbebfa16bd66a671e"
-x86_64-apple-darwin = "7dfb0d954a9ffae539578b71675a5abebe747593e7fb3479b4e9c90003c31cc7"
-x86_64-pc-windows-msvc = "1e8bf0a798d00f4efe908b31af421166f57b1d72be39cf63410df500824c7885"
-x86_64-pc-windows-msvc-crt-static = "ad4e54f66ff731c52d01a4dd092e94402ce2a51dddca4bf1374e261074cb87ba"
-x86_64-unknown-linux-gnu = "9b4e84291a04e21b948b45054e8f85c3c075caa8af612f855b02fd3a17c0201b"
-x86_64-unknown-linux-musl = "5ba4542e4edbe2c9d392fd7f5052e3e4c44db77d7410ff0bf6b6fe03234a76eb"
+aarch64-apple-darwin = "edf22d4433cf4726ed1ccd0565cd71775410f659759f1ea50fc8010819ae4a80"
+aarch64-unknown-linux-gnu = "ca6221d06cbb1ead3fe272f6327027bba96a0ab37fa3de1ad98bbb0cbf029cff"
+aarch64-unknown-linux-musl = "cee2a98662b1970adeb27bfbafd16cd68135588f6762d7ebcc04f77a16c076a4"
+x86_64-apple-darwin = "caa071790fc4018b47dcd7e38a170ffed17195a47a43a78ef6ee87e4c4ca06da"
+x86_64-pc-windows-msvc = "302b474d2e490a9bbdf85e20dcb0cabf8b8eec3345caf85e006319127bdf92ec"
+x86_64-pc-windows-msvc-crt-static = "43abc993777d316498df96bbea1d7ffe0e236e815dfc8db42f9b98a5e5ff4361"
+x86_64-unknown-linux-gnu = "33d025ce536052a435007e22332daeace2f61edd9287725761971b82a9e1e434"
+x86_64-unknown-linux-musl = "1324f3a7d7dd9b47d792849e7b3a94193f41c89220d4539edd4095b7fb04dad3"

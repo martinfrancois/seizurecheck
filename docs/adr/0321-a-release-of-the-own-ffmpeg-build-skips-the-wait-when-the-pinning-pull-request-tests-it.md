@@ -8,6 +8,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A release of the own FFmpeg build skips the seven-day wait when the pinning pull request tests it
 
+Narrowed by
+[ADR 0330](0330-an-ffmpeg-point-release-with-a-memory-fix-skips-the-wait-and-renovate-opens-it-at-once.md),
+which lets a point release of FFmpeg that fixes a memory error in a part the build enables skip
+the wait in the helper repository too.
+
 ## Context and Problem Statement
 
 seizurecheck links a decode-only FFmpeg that the owner's public repository
