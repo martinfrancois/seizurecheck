@@ -13,7 +13,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Old televisions hid a border of the picture, called overscan. Ofcom Annex 1 footnote 3 assumes
 overscan "in the range 3.5% ± 1%" (EBU R95-2000); ITU-R BT.1702-3 Annex 1 Note 4 prints "3.5% to
 ±1%", which looks like a typo for the same figure. Neither says whether the 3.5% is per edge or in
-total. Both measure flash area as a share of the "displayed" screen. Modern screens and players
+total. Their source does: the 2001 ITC guidance, as Binnie et al. 2002 print it
+([doi 10.5594/J15330](https://doi.org/10.5594/J15330), p. 327), gives the overscan per picture
+edge, as a share of the picture's width or height (fact added 2026-12-07; the decision stands).
+Both measure flash area as a share of the "displayed" screen. Modern screens and players
 usually show the whole frame. Tools: IRIS, Luma and PEAT analyse the whole frame; Harding's "Active
 Area" options are aspect-ratio crops, not overscan. No tool was found that trims an overscan border.
 Tektronix Cerify, found on 2026-12-03, lets the user crop an even number of lines before the
@@ -69,7 +72,7 @@ Drop a border of the frame before measuring, for the two rule sets that assume o
 
 * Good, because it follows the texts' assumption.
 * Bad, because the texts do not say whether 3.5% applies per edge or in total, so the trim itself
-  would be an interpretation.
+  would be an interpretation. Only their 2001 source gives it per edge (see the context).
 * Bad, because flashes near the edge would be ignored for viewers who see them.
 
 ### Trim a border only when the user asks

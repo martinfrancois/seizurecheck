@@ -42,15 +42,17 @@ Short names used in the tables:
 | IRIS `VideoAnalyser.cpp` | File mode assumes a constant rate (`1000*numFrames/fps`). The time-based frame manager is used only in real-time mode | VERIFIED |
 | Fisher 2005, PMID 16146439 (Europe PMC abstract) | "Frequencies of 15-25 Hz are most provocative, but the range is 1-65 Hz" | VERIFIED |
 | Fisher 2022, Epilepsia ([Essex repository copy](https://repository.essex.ac.uk/34275/)) | "3-60 (particularly 15-20) Hz" | VERIFIED |
-| Trace paper, citing Harding and Jeavons 1994 | Response rate peaks near "16 Hz"; "At 65 Hz, only 4% of people responded" | VERIFIED as a citation; the book itself UNVERIFIED |
+| Trace paper, citing Harding and Jeavons 1994 | Response rate peaks near "16 Hz"; "At 65 Hz, only 4% of people responded" | VERIFIED, and checked against the book (next row) |
+| Harding and Jeavons 1994, ISBN 1 898683 02 6, p. 87, Figs 4.16 and 4.17 | Share of 170 patients with a photoparoxysmal response at each flash rate: 3% at 3, 11% at 5, 65% at 10, 89% at 16, 84% at 20, 75% at 25, 72% at 30, 49% at 50, 15% at 60, 4% at 65 per second. No rate between 30 and 50 was tested. The upper limits of single patients reach about 80 per second; the testing started at 80 and went down (p. 42). The authors put 100 Hz above every known limit (p. 90). These are the numbers behind Binnie et al. 2002 Fig. 1 | VERIFIED (book read 2026-12-07) |
+| Harding and Jeavons 1994, p. 88, Table 4.2 | Of 116 patients with seizures from television, 85% responded at 25, 79% at 30, 61% at 50 and 22% at 60 flashes a second | VERIFIED |
 | ISO draft, clause 5.2.1 | Counts more than 3 and fewer than 65 flashes in any one second. It gives no derivation for 65 | VERIFIED |
-| Sine versus square flicker | Two searches found no study comparing the two for flicker. One review covers gratings only | UNVERIFIED |
+| Sine versus square flicker | No study found compares the two for flicker at equal energy. Both provoke: flicker need not come in brief flashes, and light that varies as a sine wave or a square wave between equal bright and dim periods can provoke (Wilkins 1995, *Visual Stress*, ISBN 0 19 852174 X, p. 9). Takahashi and Tsukahara 1976 ([doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7)) provoked all 14 of their patients with flicker that was close to a sine wave (pp. 125 to 128) | VERIFIED (read 2026-12-07) |
 
 - Best-supported reading: a transition is an accumulated monotonic change that reaches the threshold
   within 66 ms (Trace). The ISO bound of 65 most likely comes from the Harding and Jeavons data
   echoed in Fisher 2005's "1-65 Hz"; no source states this outright.
 - No published value for: how slow a ramp may be in Harding, ITU, WCAG or ISO; variable frame rate
-  handling; sine versus square risk.
+  handling; sine versus square risk at equal energy.
 
 ## 2. Accumulating luminance into a transition
 
@@ -90,7 +92,7 @@ Short names used in the tables:
 | ITU-R BT.1702-3 Annex 3 | "Motion estimation" and "Motion compensation: Reduce spurious detection due to panning and object motion" | VERIFIED |
 | [Harding data sheet (V3.4), archived copy of 2024-08-10](https://web.archive.org/web/20240810221633/https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | "robust to motion, image noise and other non-flash activity" | VERIFIED |
 | Harding manual | A "camera pan or zoom etc can steadily increase the number of transitions" | VERIFIED |
-| Trace paper | "no specific, actionable guidance available on motion compensation thresholds"; quotes Binnie: "running feet, trains passing, … fast pans" | VERIFIED; Binnie 2002 itself UNVERIFIED |
+| Trace paper | "no specific, actionable guidance available on motion compensation thresholds"; quotes Binnie: "running feet, trains passing, … fast pans" | VERIFIED; Binnie et al. 2002 ([doi 10.5594/J15330](https://doi.org/10.5594/J15330)) lists these as false alarms of its broadcast survey (p. 327) |
 | IRIS, Vidcheck patent | No motion handling. The patent text has zero hits for "motion" | VERIFIED |
 
 - Best-supported reading: compensate for motion before measuring, as ITU Annex 3 sketches, without
@@ -120,6 +122,9 @@ Short names used in the tables:
 | [PEAT user guide](https://trace.umd.edu/?p=719) | "at least one third of that required for ITC/Ofcom failure in at least 80% of the images" over any 5 s | VERIFIED |
 | IRIS config and README | Frames with 4 to 6 transitions per second must fill at least 4 s of a 5 s window | VERIFIED |
 | Trace paper | The three standards "mention extended flashing … but none give any thresholds" | VERIFIED |
+| Takahashi and Tsukahara 1976, [doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7), Tables I to III | Responses to red flicker of 15 c/s began 0.4 to 4.2 s after the flicker started, on average 1.4 to 1.6 s | VERIFIED (read 2026-12-07) |
+| Harding and Jeavons 1994, ISBN 1 898683 02 6, pp. 86, 91, 94 | At 58 flashes a second one response began in the second second. Long stimulation was one of three causes of tonic-clonic seizures during testing. In 36 patients every response longer than 3 s came with clinical signs | VERIFIED (read 2026-12-07) |
+| Wilkins 1995, ISBN 0 19 852174 X, p. 9 | The longer the stimulation, the greater the chance of a seizure; for safety reasons no study measured how much | VERIFIED (read 2026-12-07) |
 
 - Best-supported reading: near-limit activity in at least 80% of a 5 s window.
 - No published value for: Harding's warning band in physical units.
@@ -154,6 +159,7 @@ Short names used in the tables:
 | Source | Says | Status |
 |---|---|---|
 | Ofcom Annex 1, note 3 | "3.5% ± 1%". ITU-R BT.1702-3 Note 4 prints "3.5% to ±1%", which looks like a typo | VERIFIED |
+| 2001 ITC guidance, as printed by Binnie et al. 2002, [doi 10.5594/J15330](https://doi.org/10.5594/J15330), p. 327 | The overscan applies per picture edge, as a share of the picture's width or height, citing EBU R95 | VERIFIED (read 2026-12-07) |
 | Harding | Active Area options "Full, 43, 149, 149lb, 169" are aspect-ratio crops, not overscan | VERIFIED |
 | IRIS, Luma, PEAT | Analyse the whole frame | VERIFIED |
 

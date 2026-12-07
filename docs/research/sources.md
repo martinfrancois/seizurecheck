@@ -25,8 +25,10 @@ are marked. The research notes cite these sources row by row with VERIFIED and U
   addresses answered HTTP 404. The list links a web.archive.org copy where one was found.
 - **Hodgetts, IBC 2014** ([doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021)) is
   paywalled; it is cited only second-hand, through the Trace paper.
-- **Wilkins, *Visual Stress* (1995)** and **Harding and Jeavons, *Photosensitive Epilepsy* (1994)**
-  are books no copy of which was reached; they are cited only through other papers.
+- **Wilkins, *Visual Stress* (1995, ISBN 0 19 852174 X)** and **Harding and Jeavons,
+  *Photosensitive Epilepsy* (1994, ISBN 1 898683 02 6)** are books that are not free to read. Their
+  chapters on flicker, patterns and television were read on 2026-12-07; the docs cite them by
+  printed page.
 
 No standards PDF, and no text extract of one, is committed to this repository
 ([ADR 0011](../adr/0011-standards-texts-stay-out-of-the-repository.md)).
@@ -87,14 +89,19 @@ These are secondary pages, used only for Q20 context.
 
 | Source | Used for |
 | --- | --- |
-| Wilkins, Darby, Binnie 1979, Brain 102:1 ([PubMed 106922](https://pubmed.ncbi.nlm.nih.gov/106922)) | Spatial frequency, contrast, isoluminant red/green, orientation (abstract) |
-| Binnie et al. 1985 ([PubMed 2408857](https://pubmed.ncbi.nlm.nih.gov/2408857)) | Oscillating versus drifting gratings (abstract) |
+| Wilkins, Darby, Binnie 1979, Brain 102:1 ([doi 10.1093/brain/102.1.1](https://doi.org/10.1093/brain/102.1.1), [PubMed 106922](https://pubmed.ncbi.nlm.nih.gov/106922)) | Spatial frequency, contrast, isoluminant red/green, orientation, pattern size and the share of visual cortex (full text, read 2026-12-07) |
+| Binnie, Findlay, Wilkins 1985 ([doi 10.1016/0013-4694(85)91065-x](https://doi.org/10.1016/0013-4694(85)91065-x), [PubMed 2408857](https://pubmed.ncbi.nlm.nih.gov/2408857)) | Oscillating, phase-reversing and drifting gratings, with the probability per patient (full text, read 2026-12-07) |
 | Wilkins, Emmett, Harding 2005, Epilepsia 46(8) ([DOI](https://doi.org/10.1111/j.1528-1167.2005.01405.x)) | Pattern risk curve, area, luminance, duration, motion (full text) |
 | Harding et al. 2005 consensus guidelines ([DOI](https://doi.org/10.1111/j.1528-1167.2005.31305.x)) | Consensus flash and pattern wording; 0.006 sr |
 | Fisher et al. 2005 review ([DOI](https://doi.org/10.1111/j.1528-1167.2005.31405.x)) | Frequency range 1 to 65 Hz; pattern facts |
 | Fisher et al. 2022 ([DOI](https://doi.org/10.1111/epi.17175), [Essex repository](https://repository.essex.ac.uk/34275/)) | Frequency range 3 to 60 Hz; a misattribution of the Wilkins proposal to UK and Japanese rules |
 | Penacchio and Wilkins 2015 (St Andrews repository copy) | Visual discomfort model (discomfort, not seizures) |
-| Binnie et al. 2002, SMPTE Journal 111 | Motion examples; abstract only |
+| Binnie et al. 2002, SMPTE Journal 111(6-7) ([doi 10.5594/J15330](https://doi.org/10.5594/J15330)) | Risk model behind the 2001 ITC rules: frequency, modulation, luminance and area; the 2001 rule text with its overscan note (full text, read 2026-12-07) |
+| Takahashi, Tsukahara 1976, EEG Clin Neurophysiol 41(2) ([doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7)) | Red flicker against other colours, blue light that stops the response, latencies (full text, read 2026-12-07) |
+| Shirakawa et al. 2001, Epilepsia 42(7) ([doi 10.1046/j.1528-1157.2001.042007922.x](https://doi.org/10.1046/j.1528-1157.2001.042007922.x)) | Red/cyan and red/black flicker on a CRT (full text, read 2026-12-07) |
+| Haigh, Cooper, Wilkins 2018, Neuropsychologia 108 ([doi 10.1016/j.neuropsychologia.2017.11.020](https://doi.org/10.1016/j.neuropsychologia.2017.11.020)) | Parra et al. 2007 replotted against u'v' separation (full text, read 2026-12-07) |
+| Harding, Jeavons 1994, *Photosensitive Epilepsy* (ISBN 1 898683 02 6) | Response by flash rate in 170 patients, television viewing, colour with matched luminance (chapters 2 to 5 and 8) |
+| Wilkins 1995, *Visual Stress* (ISBN 0 19 852174 X) | Duty cycle, profile, contrast, luminance, size and motion of patterns (chapters 2 and 7) |
 | [Epilepsy Action on online content](https://www.epilepsy.org.uk/press/photosensitive-epilepsy-and-online-content) | "Avoids fully saturated reds", no number |
 
 ## Trace Center papers
