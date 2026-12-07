@@ -411,8 +411,8 @@ fn sdr_video_lists_the_display_each_rule_set_assumes() {
 }
 
 /// The interpretations of an HDR verdict: the PQ or HLG display under every
-/// rule set, Ofcom's and ISO's SDR limits for lack of an HDR rule, and the
-/// HDR limits WCAG's Understanding page gives.
+/// rule set, the HDR limits Ofcom and ISO take from ITU-R for lack of a rule
+/// of their own, and the HDR limits WCAG's Understanding page gives.
 #[test]
 fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
     for (encoding, display) in [
@@ -438,7 +438,7 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
                 ids(rule_set)[..3],
                 [
                     display,
-                    "no-hdr-rule-so-the-sdr-limits-apply",
+                    "hdr-limits-from-itu-r",
                     "transitions-within-66-ms-or-between-turning-points"
                 ]
             );
@@ -698,17 +698,18 @@ fn hdr_format(transfer: Transfer) -> FrameFormat {
 #[test]
 fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
     // Every rule set measures PQ and HLG with the same model. ITU-R needs
-    // more than 1/17 between bright states, WCAG and the Trace proposal 1/17
-    // or more, Ofcom and ISO have no rule there. WCAG adds a separate extrema stage.
-    // ITU-R, Ofcom and ISO detect within 66 ms as well, each contrast rule
-    // once. Counting splits as for SDR video. Red detection does not depend
+    // more than 1/17 between bright states, and Ofcom and ISO take its rule,
+    // so the three share one detection between turning points and one
+    // within 66 ms, and a count for each. WCAG and the Trace proposal need
+    // 1/17 or more: WCAG detects between turning points and the proposal
+    // within 66 ms, each with its own count. Red detection does not depend
     // on the critical difference.
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         assert_eq!(
             stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (1, 6, 6)
+            (1, 4, 4)
         );
-        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 4, 4));
+        assert_eq!(stage_counts(&BROADCAST, hdr_format(transfer)), (1, 2, 2));
         assert_eq!(
             stage_counts(&[WCAG_2_3_1, TRACE_2024], hdr_format(transfer)),
             (1, 2, 2)

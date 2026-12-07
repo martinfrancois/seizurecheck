@@ -412,7 +412,7 @@ impl Layered {
     }
 
     /// Its analysis against `rule_sets` under `viewing_condition`.
-    fn analysis_under(
+    pub fn analysis_under(
         self,
         viewing_condition: ViewingCondition,
         rule_sets: &[RuleSet],

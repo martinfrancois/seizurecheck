@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Stripes count when they differ by the rule set's flash critical difference
 
+Narrowed by [ADR 0333](0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md): on PQ
+and HLG content Ofcom and ISO count a pair of stripes whose darker stripe is at 160 cd/m2 or more
+when their Michelson contrast is more than 1/17, where the table of this record gives them the
+SDR limit alone.
+
 ## Context and Problem Statement
 
 Ofcom and ITU-R speak of "clearly discernible" stripes, ISO 5.3.1 has the same condition in

@@ -363,14 +363,14 @@ pub(super) const HLG_ON_A_1000_CD_M2_DISPLAY: Interpretation = Interpretation {
     applies_to: Findings::EVERY_FAILURE,
 };
 
-pub(super) const NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY: Interpretation = Interpretation {
-    id: "no-hdr-rule-so-the-sdr-limits-apply",
-    summary: "The text has no rule for HDR content, so its SDR limits apply to the displayed luminance: a change of 20 cd/m2 or more with the darker state below 160 cd/m2, and no transition between two brighter states.",
-    applied_reading: "the SDR limits apply to the displayed luminance of HDR content",
-    record: "docs/adr/0042-photometric-model-per-standard-and-content-type.md",
+pub(super) const HDR_LIMITS_FROM_ITU_R: Interpretation = Interpretation {
+    id: "hdr-limits-from-itu-r",
+    summary: "The text has no rule for HDR content and states its limits for a screen of 200 cd/m2, so PQ and HLG content gets the limits ITU-R BT.1702-3 Annex 1 Guideline 1 gives HDR programmes: a change of 20 cd/m2 or more with the darker state below 160 cd/m2, and from 160 cd/m2 on a Michelson contrast of more than 1/17.",
+    applied_reading: "the HDR limits of ITU-R BT.1702-3: from 160 cd/m2 on, a Michelson contrast of more than 1/17",
+    record: "docs/adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md",
     relied_on: ReliedOn::HdrContent,
-    lenient: Lenient::NoLenientReading,
-    applies_to: Findings::FLASHES.union(Findings::PATTERNS),
+    lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::LUMINANCE_FLASHES.union(Findings::PATTERNS),
 };
 
 pub(super) const HDR_LIMITS_OF_THE_UNDERSTANDING_PAGE: Interpretation = Interpretation {

@@ -39,7 +39,8 @@ const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
 /// than 160 cd/m2", a flash is a pair of opposing changes with a Michelson
 /// contrast of "more than 1/17". A contrast of exactly 1/17 is not one, see
 /// `docs/adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md`.
-const HDR_BRIGHT_STATE_CONTRAST: MichelsonContrast = MichelsonContrast {
+/// The rule sets whose texts have no rule for HDR content use this constant.
+pub(super) const HDR_BRIGHT_STATE_CONTRAST: MichelsonContrast = MichelsonContrast {
     numerator: 1,
     denominator: 17,
     comparison: Comparison::MoreThan,

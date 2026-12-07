@@ -510,8 +510,15 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
             let stages = super::results::stage_counts_after(&rule_sets, &still.definition(), 2);
             assert_eq!(stages, [1, 4, 4, 3, 3]);
         }
+        // With all six, Ofcom and ISO detect with the contrast rule of ITU-R
+        // too: two detections for the four, one for WCAG and one for the
+        // Trace proposal. Counting keeps six stages. Two serve ITU-R, Ofcom
+        // and NHK/JBA, with rings of seven and of eleven places. ISO merges
+        // fast flashes and counts through another stage only while that
+        // stage has the same rings, so it keeps its two. WCAG and the Trace
+        // proposal have one each.
         let stages = super::results::stage_counts_after(&RULE_SETS, &lit, 1);
-        assert_eq!(stages, [1, 6, 6, 4, 9]);
+        assert_eq!(stages, [1, 4, 6, 4, 9]);
     }
 }
 

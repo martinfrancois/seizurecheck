@@ -56,8 +56,7 @@ viewing condition and colour description.
 - **THEN** each of the five rule sets other than the NHK/JBA guideline passes, because on a
   BT.1886 display the two are 54.09 and 58.80 cd/m2
 - **AND** the analysis names the colour description of SDR video and each result the BT.1886 or
-  the Ofcom table model, where the same frames tagged as PQ fail ITU-R BT.1702-3, WCAG 2.3.1 and
-  the Trace Center 2024 proposal
+  the Ofcom table model, where the same frames tagged as PQ fail each of the five
 
 ### Requirement: A rule set gets the same result alone and together with others
 
@@ -125,8 +124,10 @@ Relaxed tiers and scene changes have individual state.
 
 - **WHEN** PQ or HLG content at 30 frames per second is analysed against the five rule sets other
   than the NHK/JBA guideline
-- **THEN** one photometry stage runs. Luminance uses six detection and six counting stages.
-  Red uses four detection and nine counting stages.
+- **THEN** one photometry stage runs. Luminance uses four detection and four counting stages:
+  ITU-R BT.1702-3, Ofcom and ISO 9241-391 have one critical difference for HDR content and share
+  one of each under each reading, and WCAG 2.3.1 and the Trace Center 2024 proposal have one of
+  each. Red uses four detection and nine counting stages.
 
 #### Scenario: ITU-R BT.1702-3 and the NHK/JBA guideline on SDR content
 
@@ -151,9 +152,12 @@ Relaxed tiers and scene changes have individual state.
 
 - **WHEN** content at 30 frames per second is analysed against all six rule sets
 - **THEN** on sRGB content and SDR video the NHK/JBA guideline adds two detection stages and two
-  counting stages for luminance transitions to the stages of the five others, on PQ and HLG
-  content none once a pixel went above 200 cd/m2, and on any content no stage for photometry or
-  for red transitions
+  counting stages for luminance transitions to the stages of the five others, and on any content
+  no stage for photometry or for red transitions
+- **AND** on PQ and HLG content, once a pixel went above 200 cd/m2, it adds no detection stage
+  and two counting stages for luminance transitions: ISO 9241-391, which merges fast flashes,
+  counts through the stage of ITU-R BT.1702-3 and Ofcom only while that stage has the same
+  rings, and with the NHK/JBA guideline that stage has rings of eleven places as well
 
 ### Requirement: The numbers for SDR content on bright HDR content stop
 

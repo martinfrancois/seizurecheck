@@ -84,7 +84,7 @@ Two neighbouring stripes with luminance `lo` and `hi` differ critically when:
 | Rule set | SDR content | HDR content (PQ, HLG) |
 | --- | --- | --- |
 | ITU-R | `lo < 160` and `hi - lo >= 20` | the same, or `lo >= 160` and `17 * (hi - lo) > hi + lo` |
-| Ofcom, ISO | `lo < 160` and `hi - lo >= 20` | the same |
+| Ofcom, ISO | `lo < 160` and `hi - lo >= 20` | the same, or `lo >= 160` and `17 * (hi - lo) > hi + lo`, the limit taken from ITU-R ([ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md)) |
 | NHK/JBA | `hi - lo >= 20` | `lo < 160` and `hi - lo >= 20`, or `lo >= 160` and `8 * (hi - lo) > lo` |
 
 These are the flash critical differences of the
@@ -139,7 +139,7 @@ detector.
 | --- | --- |
 | sRGB | ITU-R, Ofcom and ISO share one; NHK/JBA has its own |
 | SDR video | ITU-R (BT.1886); Ofcom and ISO (table model); NHK/JBA (BT.1886, its own difference) |
-| PQ and HLG | ITU-R and NHK/JBA share one; Ofcom and ISO share one |
+| PQ and HLG | ITU-R, Ofcom, ISO and NHK/JBA share one; until a pixel goes above 200 cd/m2, NHK/JBA also counts with its numbers for SDR content, in a detector of its own |
 
 NHK/JBA's SDR difference finds an edge that ITU-R's does not only where the darker stripe is at
 160 cd/m2 or above, so the lighter one is at 180 or above. On a frame whose largest luminance is
@@ -1352,8 +1352,8 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 15. SDR video under ITU-R (BT.1886) and under Ofcom (table model) with code values on both sides
     of 20 and 160 cd/m2 between the stripes.
 16. PQ and HLG content: stripes with the darker stripe at 160 cd/m2 or above on both sides of a
-    Michelson contrast of 1/17, failing under ITU-R and NHK/JBA and passing under Ofcom and ISO,
-    and stripes below 160 cd/m2 on both sides of 20 cd/m2.
+    Michelson contrast of 1/17, under ITU-R, Ofcom, ISO and NHK/JBA, and stripes below
+    160 cd/m2 on both sides of 20 cd/m2.
 17. A 4:3 and a portrait file, for the scaling of band and tile.
 18. A pattern that turns about its centre, a pattern under camera shake of 1 and of 5 pixels,
     and a pan across a fence-like pattern at one period per second.

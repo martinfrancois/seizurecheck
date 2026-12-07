@@ -77,7 +77,7 @@ How gaps in the standards are filled:
 How flashes are measured, summed up in the [analysis model](architecture/analysis-model.md):
 
 - [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content;
-  narrowed by ADR 0332
+  narrowed by ADR 0332 and ADR 0333
 - [ADR 0332](adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md):
   content that states a display gamma of 2.2, as a PNG with a `gAMA` chunk of 1 / 2.2 does, is
   measured with a 2.2 power where SDR video gets BT.1886; a stated gamma of 2.8 stays SDR video
@@ -137,6 +137,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
+- [ADR 0333](adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md): Ofcom and ISO 9241-391 take ITU-R's limit for flashes and stripes between bright images of HDR content
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
 - [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing, narrowed by ADR 0158
 - [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
@@ -192,7 +193,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 How regular patterns are measured, summed up in the [pattern model](architecture/pattern-model.md):
 
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
-- [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference
+- [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference, narrowed by ADR 0333
 - [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
 - [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219, ADR 0237, ADR 0245, ADR 0247 and ADR 0283
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209

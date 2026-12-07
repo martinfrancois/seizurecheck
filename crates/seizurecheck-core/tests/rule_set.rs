@@ -10,10 +10,10 @@ use seizurecheck_core::photometry::{
 };
 use seizurecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
-    Comparison, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, Lenient,
-    MichelsonContrast, NHK_JBA_2020, Numbers, OFCOM_ANNEX_1, RULE_SETS, Region, RuleSet, RuleSetId,
-    ShareOfTheDarkerState, Stage, StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK, VisualAngle,
-    WCAG_2_3_1,
+    Comparison, Findings, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, Lenient,
+    MichelsonContrast, NHK_JBA_2020, Numbers, OFCOM_ANNEX_1, RULE_SETS, Region, ReliedOn, RuleSet,
+    RuleSetId, ShareOfTheDarkerState, Stage, StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK,
+    VisualAngle, WCAG_2_3_1,
 };
 
 /// The three rule sets with the limits of ITU-R BT.1702 on the whole frame:
@@ -573,10 +573,9 @@ fn every_red_rule_says_that_its_distance_rests_on_thin_evidence() {
 /// The rule for HDR content, per rule set: ITU-R BT.1702-3 Guideline 1 has a
 /// contrast rule of "more than 1/17" for bright HDR images (ADR 0052), WCAG's
 /// Understanding page "1/17 or greater", the Trace proposal its own rule with
-/// a reference of 200 cd/m2, and Ofcom and ISO 9241-391 no HDR rule, so their
-/// SDR limits apply to the displayed luminance (ADR 0042). The NHK/JBA
-/// reading for HDR content says "more than 1/8 of the dark part", which is a
-/// contrast of more than 1/17.
+/// a reference of 200 cd/m2, and Ofcom and ISO 9241-391 no HDR rule, so they
+/// take Guideline 1's (ADR 0333). The NHK/JBA reading for HDR content says
+/// "more than 1/8 of the dark part", which is a contrast of more than 1/17.
 #[test]
 fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
     let more_than = Some(MichelsonContrast {
@@ -599,8 +598,8 @@ fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
     assert_eq!(contrast(NHK_JBA_2020), more_than);
     assert_eq!(contrast(WCAG_2_3_1), or_more);
     assert_eq!(contrast(TRACE_2024), or_more);
-    assert_eq!(contrast(OFCOM_ANNEX_1), None);
-    assert_eq!(contrast(ISO_9241_391), None);
+    assert_eq!(contrast(OFCOM_ANNEX_1), more_than);
+    assert_eq!(contrast(ISO_9241_391), more_than);
     for rule_set in RULE_SETS {
         let hdr = rule_set.luminance_flash.hdr_critical_difference;
         assert_eq!(hdr.least_change_cd_m2, 20, "{}", rule_set.standard);
@@ -617,6 +616,35 @@ fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
 #[test]
 fn content_that_states_a_display_gamma_of_2_2_gets_the_numbers_for_sdr_content() {
     assert_eq!(Numbers::of(Transfer::Gamma22), Numbers::Sdr);
+}
+
+/// Ofcom and ISO 9241-391 list the interpretation that gives them ITU-R's
+/// limit for bright HDR states, for the findings the critical difference
+/// decides: luminance flashes and regular patterns, not red flashes. The
+/// other rule sets state a limit of their own and do not list it.
+#[test]
+fn ofcom_and_iso_list_the_hdr_limit_they_take_from_itu_r() {
+    let taken = |rule_set: RuleSet| {
+        rule_set
+            .interpretations
+            .iter()
+            .find(|interpretation| interpretation.id == "hdr-limits-from-itu-r")
+    };
+    for rule_set in [OFCOM_ANNEX_1, ISO_9241_391] {
+        let interpretation = taken(rule_set).expect("the rule set lists the interpretation");
+        assert_eq!(interpretation.relied_on, ReliedOn::HdrContent);
+        assert_eq!(
+            interpretation.applies_to,
+            Findings::LUMINANCE_FLASHES.union(Findings::PATTERNS)
+        );
+        assert_eq!(
+            interpretation.record,
+            "docs/adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md"
+        );
+    }
+    for rule_set in [ITU_R_BT1702_3, WCAG_2_3_1, TRACE_2024, NHK_JBA_2020] {
+        assert_eq!(taken(rule_set), None, "{}", rule_set.standard);
+    }
 }
 
 #[test]
@@ -643,23 +671,20 @@ fn the_content_picks_the_critical_difference() {
 }
 
 /// 160 and 180 cd/m2 are exactly 1/17 apart, the one point where ITU-R and
-/// WCAG differ: ITU-R and NHK/JBA need more than 1/17, WCAG and the Trace
-/// proposal 1/17 or more. One unit below 160 cd/m2 the rule of 20 cd/m2
-/// applies.
+/// WCAG differ: ITU-R and NHK/JBA need more than 1/17, and so do Ofcom and
+/// ISO 9241-391, which take ITU-R's rule (ADR 0333). WCAG and the Trace
+/// proposal need 1/17 or more. One unit below 160 cd/m2 the rule of
+/// 20 cd/m2 applies.
 #[test]
 fn bright_hdr_states_need_a_michelson_contrast_compared_as_each_text_words_it() {
     let hdr = |rule_set: RuleSet| rule_set.luminance_flash.hdr_critical_difference;
-    for rule_set in [ITU_R_BT1702_3, NHK_JBA_2020] {
+    for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391, NHK_JBA_2020] {
         assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180));
         assert!(hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 + 1));
     }
     for rule_set in [WCAG_2_3_1, TRACE_2024] {
         assert!(hdr(rule_set).is_reached(CD_M2_160, CD_M2_180));
         assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 - 1));
-    }
-    for rule_set in [OFCOM_ANNEX_1, ISO_9241_391] {
-        assert!(!hdr(rule_set).is_reached(CD_M2_160, CD_M2_180 + 1));
-        assert!(!hdr(rule_set).is_reached(CD_M2_160, 655_360_000));
     }
     for rule_set in RULE_SETS {
         assert!(hdr(rule_set).is_reached(CD_M2_160 - 1, CD_M2_180 - 1));

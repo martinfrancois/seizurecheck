@@ -113,8 +113,8 @@ and, for content that states a display gamma of 2.2,
 | sRGB, and RGB without a tag | sRGB, white at 200 cd/m2 | sRGB, 200 | sRGB, 200 | sRGB relative luminance | sRGB relative luminance | sRGB, 200 |
 | SDR video (BT.709, BT.601, BT.2020 SDR) | BT.1886, gamma 2.4, white 200, black 0 | Ofcom table model | Ofcom table model | BT.1886 as ITU-R | BT.1886 as ITU-R | BT.1886 as ITU-R |
 | Content that states a display gamma of 2.2 (H.273 transfer code 4) | 2.2 power, white 200, black 0 | Ofcom table model | Ofcom table model | 2.2 power as ITU-R | 2.2 power as ITU-R | 2.2 power as ITU-R |
-| PQ (SMPTE ST 2084) | absolute, up to 10,000 cd/m2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
-| HLG (BT.2100) | display with peak 1,000 cd/m2, system gamma 1.2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
+| PQ (SMPTE ST 2084) | absolute, up to 10,000 cd/m2 | as ITU-R, with its HDR limits | as ITU-R, with its HDR limits | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
+| HLG (BT.2100) | display with peak 1,000 cd/m2, system gamma 1.2 | as ITU-R, with its HDR limits | as ITU-R, with its HDR limits | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
 
 Cinema-white P3 uses its native white x = 0.314, y = 0.351 with the existing SDR assumptions
 and PQ absolute scale. The HLG row excludes cinema-white P3: analysis setup refuses that
@@ -161,10 +161,13 @@ Where the numbers come from:
   2.3.1 sends content outside sRGB to the ITU-R limits. The Trace proposal names BT.1886 at
   200 cd/m2 for SDR television. NHK/JBA note 1 sets the same nominal peaks as ITU-R: 200 cd/m2 for
   SDR, 1,000 for HLG and 10,000 for PQ.
-- Ofcom and ISO have no rule for HDR. Their limits are written in cd/m2, so seizurecheck applies
-  them to the displayed luminance of HDR content as written: a transition needs a darker state
-  below 160 cd/m2. No source says how these two apply to HDR, and the other reading is no verdict
-  at all, so this is the stricter reading. The report states that the standard has no HDR rule.
+- Ofcom and ISO have no rule for HDR, and both state their limits for a screen of 200 cd/m2.
+  Their limits are written in cd/m2, so seizurecheck applies them to the displayed luminance of
+  HDR content, and where the darker state is at 160 cd/m2 or more it takes the limit ITU-R
+  BT.1702-3 gives HDR programmes, a Michelson contrast of more than 1/17. Decided by step 1a:
+  ITU-R has the same 20 and 160 cd/m2 and is the text that extends them to HDR
+  ([ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md)). The
+  report says that the limit comes from ITU-R.
 - A file without colour tags is read as sRGB when it stores RGB, and as SDR video when it
   stores Y'CbCr: BT.709 matrix above 576 lines, BT.601 otherwise, narrow range. This is what
   FFmpeg-based players do with such files (step 1c). The report lists this as an interpretation
@@ -712,6 +715,7 @@ content has no transition between two images that are both at 160 cd/m2 or more.
 | Item | Value | Clause |
 | --- | --- | --- |
 | Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | paragraph 3 |
+| Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17, the limit of ITU-R BT.1702-3 | none in the text; [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
 | Count | more than 6 transitions within any one second | paragraph 3.1.1 |
 | Area | more than one quarter of the frame | paragraph 3.1.1 |
 | Red | transition to or from a saturated red | paragraph 3; owner's decision on the definition |
@@ -723,6 +727,7 @@ content has no transition between two images that are both at 160 cd/m2 or more.
 | Item | Value | Clause of the 2014 draft |
 | --- | --- | --- |
 | Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | 5.2.1 i |
+| Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17, the limit of ITU-R BT.1702-3 | none in the draft; [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
 | Area | more than one quarter of the frame | 5.2.1 ii |
 | Count | more than 6 transitions within any one second; flashes at 65 per second or faster merge | 5.2.1 iii |
 | Red | saturated red (share at least 0.8) against a colour more than 0.2 away | 5.2.3, Annex C |
@@ -838,6 +843,7 @@ the squared chromaticity distance as an exact fraction.
 | ITU-R BT.1702-3, Guideline 1 | "more than 25%", "more than three flashes" | `4 * area > total`, more than 6 runs |
 | Ofcom Annex 1, paragraphs 3 and 3.1.1 | 20 cd/m2 "or more", darker "below 160", "more than one quarter", "more than three" | the same forms |
 | ISO 9241-391, 5.2.1 and 5.2.3 | at least 20 cd/m2, darker below 160, more than a quarter, more than 3 and fewer than 65, more than 0.2 | the same forms; `25 * dist2 > 1` |
+| Ofcom and ISO 9241-391, no wording of their own | HDR, darker state at 160 cd/m2 or more: ITU-R's "more than 1/17" ([ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md)) | `lo >= 160` and `17 * (hi - lo) > hi + lo` |
 | WCAG 2.2, 2.3.1 | "10% or more", darker "below 0.80", "no more than" 25% passes, "more than 0.2" | `>=`, `<`, fail on `>`, `>` |
 | WCAG 2.2, Understanding 2.3.1 | HDR: Michelson contrast "1/17 or greater" | `17 * (hi - lo) >= hi + lo` |
 | Trace 2024 proposal | 1/17 "or greater", area "equals or exceeds", red "0.2 or greater" | `>=` in all three |
@@ -1196,8 +1202,8 @@ The test generator needs definitions for each, on both sides of the limit:
 2. Chromaticity distance on both sides of 0.2 by the smallest step 8-bit colours allow, for both
    boundaries. A saturated red against black, and against the darkest grey.
 3. Darker state on both sides of 160 cd/m2, and Michelson contrast on both sides of 1/17, under
-   ITU-R for HDR content, WCAG and the Trace proposal. SDR content with both states above
-   160 cd/m2 under ITU-R, Ofcom and ISO.
+   ITU-R, Ofcom and ISO for HDR content, WCAG and the Trace proposal. SDR content with both
+   states above 160 cd/m2 under ITU-R, Ofcom and ISO.
 4. Frame rates other than 30: 24, 24,000/1,001, 25, 30,000/1,001, 50, 60,000/1,001, 60, 120 and
    variable frame times for every limit that counts or times, as the table in the
    [reference set](../reference-set/README.md#synthetic-threshold-tests) shows. Two decoder
@@ -1248,5 +1254,6 @@ The test generator needs definitions for each, on both sides of the limit:
 | The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |
+| Ofcom and ISO take that boundary for bright images of HDR content | step 1a (ITU-R BT.1702-3) | [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
 | WCAG fine balanced patterns are dropped by a block test and a balance test | WCAG's text for the size; balance limit open for step 2 | [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) |
 | Motion counts as flashing; a luminance flash failure names it from an eighth of its transitions balanced | step 4, the gap between flashes on a still picture and failures on a moving one | [ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) |

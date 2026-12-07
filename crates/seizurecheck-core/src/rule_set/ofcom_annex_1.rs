@@ -3,19 +3,18 @@
 
 use super::interpretation::PATTERN_INTERPRETATIONS;
 use super::interpretation::{
-    FLASH_AREA_IS_COUNTED_PER_PIXEL, GAMMA_2_2_CONTENT_ON_THE_OFCOM_TABLE,
+    FLASH_AREA_IS_COUNTED_PER_PIXEL, GAMMA_2_2_CONTENT_ON_THE_OFCOM_TABLE, HDR_LIMITS_FROM_ITU_R,
     HLG_ON_A_1000_CD_M2_DISPLAY, MOTION_COUNTS_AS_FLASHING, NINE_FRAMES_ARE_360_MS,
-    NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY, PACING_FOLLOWS_FROM_THE_COUNT,
-    PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
-    RED_FLASH_BY_THE_ISO_DEFINITION, RED_ON_LINEAR_LIGHT_COUNTED_APART,
-    RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS, RUNS_IN_A_HALF_OPEN_SECOND,
-    SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN, THE_WHOLE_FRAME_IS_ANALYSED,
-    TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
+    PACING_FOLLOWS_FROM_THE_COUNT, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
+    RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION,
+    RED_ON_LINEAR_LIGHT_COUNTED_APART, RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS,
+    RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_THE_OFCOM_TABLE, SRGB_CONTENT_ON_A_200_CD_M2_SCREEN,
+    THE_WHOLE_FRAME_IS_ANALYSED, TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, ExtendedFlashing,
     FlashRule, PATTERN_TIME_ON_SCREEN, PatternRule, RedFlashRule, Region, RuleSet, RuleSetId,
-    TRANSITION_LOOKBACK, iso_9241_391,
+    TRANSITION_LOOKBACK, iso_9241_391, itu_r_bt1702,
 };
 use crate::photometry::SdrVideoDisplay;
 
@@ -96,10 +95,14 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         bound_concurrent_area: false,
         clause: "Annex 1, paragraph 3.1.1",
         critical_difference: CRITICAL_DIFFERENCE,
-        // The text has no rule for HDR content. Its SDR limits apply to the
-        // displayed luminance, the stricter of the two readings, see
-        // `docs/adr/0042-photometric-model-per-standard-and-content-type.md`.
-        hdr_critical_difference: CRITICAL_DIFFERENCE,
+        // The text has no rule for HDR content and ends at a screen of
+        // 200 cd/m2. Without the contrast rule no change between two states
+        // of 160 cd/m2 or more would count, however large, see
+        // `docs/adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md`.
+        hdr_critical_difference: CriticalDifference {
+            bright_state_contrast: Some(itu_r_bt1702::HDR_BRIGHT_STATE_CONTRAST),
+            ..CRITICAL_DIFFERENCE
+        },
         lookback: TRANSITION_LOOKBACK,
         // The text names no time for a transition, see
         // docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md.
@@ -147,7 +150,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         GAMMA_2_2_CONTENT_ON_THE_OFCOM_TABLE,
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,
-        NO_HDR_RULE_SO_THE_SDR_LIMITS_APPLY,
+        HDR_LIMITS_FROM_ITU_R,
         TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
         RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS,
         RUNS_IN_A_HALF_OPEN_SECOND,
