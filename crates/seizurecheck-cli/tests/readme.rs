@@ -102,6 +102,80 @@ fn the_readme_holds_the_text_of_the_recorded_demo() {
     );
 }
 
+/// The first line of each block that comes right after a table, outside fenced code. A line that
+/// starts with a superscript digit that table uses begins one of its footnotes, which is skipped
+/// with the lines that continue it; a footnote that table does not use counts as loose text.
+fn lines_after_tables(readme: &str) -> Vec<String> {
+    const FOOTNOTE: [char; 9] = ['¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    let mut found = Vec::new();
+    let mut in_code = false;
+    let mut table = String::new();
+    let mut after_table = false;
+    let mut in_footnotes = false;
+    let mut in_table = false;
+    for line in readme.lines() {
+        if line.starts_with("```") {
+            in_code = !in_code;
+        }
+        if in_code {
+            after_table = false;
+            in_table = false;
+            continue;
+        }
+        let row = line.starts_with('|');
+        if row {
+            if !in_table {
+                table.clear();
+            }
+            table.push_str(line);
+            after_table = true;
+        } else if line.trim().is_empty() {
+            in_footnotes = false;
+        } else if after_table {
+            match line.chars().next().filter(|mark| FOOTNOTE.contains(mark)) {
+                Some(mark) if table.contains(mark) => in_footnotes = true,
+                None if in_footnotes => {}
+                _ => {
+                    found.push(line.to_owned());
+                    after_table = false;
+                }
+            }
+        }
+        in_table = row;
+    }
+    found
+}
+
+/// Whether a line is a Markdown heading: one to six `#` and a space.
+fn is_heading(line: &str) -> bool {
+    let level = line.chars().take_while(|&c| c == '#').count();
+    (1..=6).contains(&level) && line[level..].starts_with(' ')
+}
+
+#[test]
+fn no_paragraph_follows_a_table_apart_from_its_footnotes() {
+    let loose: Vec<String> = lines_after_tables(&repository_file("README.md"))
+        .into_iter()
+        .filter(|line| !is_heading(line))
+        .collect();
+
+    assert!(
+        loose.is_empty(),
+        "a table of the README is followed by text other than a heading or its footnotes; put \
+         the text in a cell, in the lead-in above the table or on the linked page \
+         (docs/agents/readme.md, Form before words): {loose:?}"
+    );
+}
+
+#[test]
+fn a_footnote_its_own_table_does_not_use_and_a_hashtag_count_as_loose_text() {
+    let readme = "| Cell¹ |\n| --- |\n\n¹ First,\ncontinued<br>\n² Second\n\n| Cell |\n| --- |\n\n¹ Unused\n\n| Cell |\n| --- |\n#hashtag\n";
+    let loose = lines_after_tables(readme);
+
+    assert_eq!(loose, ["² Second", "¹ Unused", "#hashtag"]);
+    assert!(!is_heading(&loose[2]));
+}
+
 /// The kinds of failure in each rule set of a report, by rule set identifier.
 fn failure_kinds(report: &Value) -> Vec<(String, BTreeSet<String>)> {
     let text = |value: &Value| value.as_str().expect("a string").to_owned();

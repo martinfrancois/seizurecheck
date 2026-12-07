@@ -62,7 +62,10 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - [Documentation and writing](docs/agents/documentation-and-writing.md): read before writing
   prose, including comments, commit messages and pull request text.
 - [The README](docs/agents/readme.md): read before changing `README.md` or `docs/demo/`, or an
-  option, an exit code, a rule set or a limit that the README names.
+  option, an exit code, a rule set or a limit that the README names. The README is for users of the
+  program; anything only for people who work on the code or the repository goes in
+  `CONTRIBUTING.md` or `docs/`, and the README's last section links `CONTRIBUTING.md`
+  (martinfrancois's request of 2026-12-07).
 - [Local CI and platforms](docs/agents/local-ci.md): read when a check fails, when you change
   `ci/` or `.github/workflows/`, or when a change needs macOS or Windows evidence.
 - [Releasing](docs/releasing.md): read before cutting a release, or when you change

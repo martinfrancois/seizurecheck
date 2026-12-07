@@ -14,6 +14,14 @@ Please follow the [code of conduct](CODE_OF_CONDUCT.md). If AI helped with a cha
 [AI disclosure](#ai-disclosure). For a suspected vulnerability, don't open a public issue; use the
 private path in the [security policy](SECURITY.md).
 
+## Reporting a wrong verdict
+
+Say which standard, which verdict you expected and why, with the clause of the standard, and
+attach the JSON report (`seizurecheck --json report.json <file>`). Attach the video only if its
+licence lets you share it. Broadcast footage, clips from streaming services and files of unknown
+origin can't enter the repository or its issues; describe them instead, with where the public
+finding about them is. Don't embed a flashing video or GIF where it plays without a click.
+
 ## Three ways to contribute
 
 I want your time to go into pull requests that don't collide with someone else's work and that I
@@ -27,8 +35,7 @@ can accept. So every contribution takes one of these paths:
 - **New feature**: start a thread in the
   [Ideas discussions](https://github.com/martinfrancois/seizurecheck/discussions/categories/ideas).
   Once I approve the feature there, I open an issue for it, and you claim that issue with `/take`.
-  Please don't open a pull request for a feature without an approved issue that is assigned to
-  you.
+  Open a pull request for a feature only once its issue is approved and assigned to you.
 
 ## Solve an issue
 
@@ -59,14 +66,6 @@ take it.
 A contributor's pull request that closes an issue its author doesn't hold, or an issue that another
 open pull request already closes, gets a comment and the `claim conflict` label.
 
-## Reporting a wrong verdict
-
-Say which standard, which verdict you expected and why, with the clause of the standard, and
-attach the JSON report (`seizurecheck --json report.json <file>`). Attach the video only if its
-licence lets you share it. Broadcast footage, clips from streaming services and files of unknown
-origin can't enter the repository or its issues; describe them instead, with where the public
-finding about them is. Don't embed a flashing video or GIF where it plays without a click.
-
 ## How changes are made
 
 [AGENTS.md](AGENTS.md) and the pages under [docs/agents/](docs/agents/) are the working rules,
@@ -84,6 +83,31 @@ for people and coding agents alike. In short:
 
 Each pull request from before the repository was published has an entry under its number that
 names the commit it became on `main`.
+
+## Run the checks
+
+`ci/run` runs every check CI runs, inside a container, and needs only `podman` or `docker`:
+
+```sh
+ci/run
+```
+
+CI runs the same checks on Linux, and builds and tests on macOS and Windows as well.
+[Local CI and platforms](docs/agents/local-ci.md) has the details, including how to run one
+command and how to work without a container.
+
+## Where things are
+
+| You look for | Where |
+| --- | --- |
+| The working rules, for people and coding agents | [AGENTS.md](AGENTS.md), [docs/agents/](docs/agents/) |
+| The words to use | [CONTEXT.md](CONTEXT.md) |
+| Every decision and its reason | [docs/adr/](docs/adr/), indexed in [docs/README.md](docs/README.md#decision-records) |
+| The specifications | [openspec/](openspec/) |
+| The crates and what each does | [The crates](docs/README.md#the-crates) |
+| How the Trace Center's test videos are rendered and checked | [Testing](docs/agents/testing.md), [the reference set](docs/reference-set/README.md) |
+| How the README's demo is recorded | [docs/demo/README.md](docs/demo/README.md) |
+| How a release is made | [Releasing](docs/releasing.md) |
 
 ## AI disclosure
 
@@ -109,8 +133,8 @@ statement, whether or not AI helped. Tick it only after you've read every change
 request and understand what it does. An AI agent may tick it for you only after it asked you
 whether you read the changes and understand them, you said yes explicitly in that conversation,
 and you told it that it may tick the box. Silence, "looks good", or approving a plan isn't that
-yes. Without all three, the agent leaves the box unticked and asks you to review the change and
-tick it.
+yes. Only with all three may the agent tick it; otherwise it asks you to review the change and
+tick it yourself.
 
 I don't review, change or merge a pull request until its author has ticked this box. Once it's
 ticked, I may push fixes to your branch and merge without asking you to review my changes again,
@@ -119,15 +143,3 @@ so please allow edits by maintainers when you open a pull request from a fork.
 The same holds for `I understand and reviewed this report` and
 `I understand and reviewed this request` in the issue forms. Each is required whenever the AI box
 above it is ticked. No check can tell who ticked a box; my review is the check.
-
-## Run the checks
-
-`ci/run` runs every check CI runs, inside a container, and needs only `podman` or `docker`:
-
-```sh
-ci/run
-```
-
-CI runs the same checks on Linux, and builds and tests on macOS and Windows as well.
-[Local CI and platforms](docs/agents/local-ci.md) has the details, including how to run one
-command and how to work without a container.

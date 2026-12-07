@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The README serves six goals for the person with a video, with a recorded demo that passes every rule set
 
+Narrowed by [ADR 0360](0360-each-part-of-the-readme-takes-the-form-that-fits-it.md): each part of the README takes the form that fits it, in the reader's order, for users of the program only, and the README's last section is Contributing.
+
 ## Context and Problem Statement
 
 Before the repository went public, the README opened with what seizurecheck measures and then
