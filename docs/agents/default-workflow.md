@@ -117,6 +117,22 @@ the smallest change, decline a nit in one line, and answer a wrong finding with 
 that have a `code-review-loop` skill use it. The default is 3 rounds, and up to 5 for changes that
 touch security, data loss or concurrency.
 
+For a pull request with an OpenSpec change, the reviewer against the change also:
+
+1. lists the requirements elsewhere in `openspec/specs/` that the change makes untrue, and asks
+   for a MODIFIED or REMOVED block for each;
+2. checks for each scenario that its test would fail if the code path it covers were removed,
+   fallbacks included;
+3. checks what the records and docs that the change adds or relies on say about outside code,
+   such as FFmpeg or a library, against that code's source.
+
+OpenSpec's verify step found problems of these three kinds that both reviewers had missed. Run once
+on the merged version of 8 of those pull requests, a Codex Spec reviewer with these checks named 3
+of the 8 findings there that neither reviewer had raised, and 1 more in part, with at most 1 false
+finding per run
+([ADR 0354](../adr/0354-openspec-verify-is-not-used-and-the-spec-reviewer-stays-the-gate.md),
+[OpenSpec in this project](../research/openspec-experiments/README.md), section 7).
+
 A reviewer of a decoder or input change judges it against files that real tools write and the
 damage real faults cause, such as a cut, lost frames, or zeroed or flipped bytes. A finding about
 bytes no real tool writes is answered one of two ways: where a refusal of the contradiction is
