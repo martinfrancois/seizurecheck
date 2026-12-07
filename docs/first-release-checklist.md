@@ -230,3 +230,5 @@ changes. The third is issue 37 above.
 6. The release of [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43), as
    [Releasing](releasing.md#cut-a-release) describes. Issue 43 asks for a dry run of the
    release build first and lists what both must confirm.
+7. The README changes from building from source to installing a release, as
+   [Releasing](releasing.md#the-readme-at-the-first-release) lists.

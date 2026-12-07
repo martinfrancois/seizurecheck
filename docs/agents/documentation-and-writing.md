@@ -30,7 +30,8 @@ machine without a C compiler", never as "here" or "this host".
 ## Keep the docs true
 
 - The README describes what exists. It states the status plainly, promises nothing with a date,
-  and changes in the pull request that changes what it describes.
+  and changes in the pull request that changes what it describes. [The README](readme.md) has
+  the rest of its rules.
 - When a doc promises something the code does not do, decide which one is wrong before editing
   either.
 - When you fix a wording pattern, search the docs for its other occurrences and fix them in the

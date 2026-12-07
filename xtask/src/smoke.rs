@@ -40,15 +40,23 @@ const BLACK: [u8; 3] = [0, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
 const RED: [u8; 3] = [255, 0, 0];
 
+/// The smoke test's video changes state every second frame, 12.5 times a second, and fails every
+/// rule set.
+pub const FAST: u32 = 2;
+
+/// The README's demo shows the same picture changing state once a second, which passes every
+/// rule set, beside the smoke test's video (`docs/demo/record.sh`).
+pub const SLOW: u32 = FRAMES_PER_SECOND as u32;
+
 /// What the video shows, one second after another: a grey frame for 1 s; then for 2 s the left
-/// half turns black and white every second frame, a luminance flash over half the screen; then
-/// for 2 s a square of 24 by 24 pixels turns saturated red and black every second frame, a red
-/// flash over 6.25% of the screen. The broadcast rule sets limit the area to a quarter of the
-/// screen and the others to a quarter of a much smaller window, so the rule sets fail on
-/// different parts.
-fn picture(frame: u32) -> Vec<u8> {
-    // Frames 0 and 1 of each group of four show one state, frames 2 and 3 the other.
-    let even_pair = (frame / 2).is_multiple_of(2);
+/// half turns black and white every `frames_per_state` frames, a luminance flash over half the
+/// screen at [`FAST`]; then for 2 s a square of 24 by 24 pixels turns saturated red and black at
+/// the same pace, a red flash over 6.25% of the screen at [`FAST`]. The broadcast rule sets limit
+/// the area to a quarter of the screen and the others to a quarter of a much smaller window, so
+/// the rule sets fail on different parts.
+fn picture(frame: u32, frames_per_state: u32) -> Vec<u8> {
+    // At FAST, frames 0 and 1 of each group of four show one state, frames 2 and 3 the other.
+    let even_state = (frame / frames_per_state).is_multiple_of(2);
     let mut rgb = GREY.repeat(usize::try_from(WIDTH * HEIGHT).expect("a small picture"));
     let mut paint = |columns: std::ops::Range<u32>, rows: std::ops::Range<u32>, colour: [u8; 3]| {
         for row in rows {
@@ -64,9 +72,9 @@ fn picture(frame: u32) -> Vec<u8> {
         1 | 2 => paint(
             0..WIDTH / 2,
             0..HEIGHT,
-            if even_pair { BLACK } else { WHITE },
+            if even_state { BLACK } else { WHITE },
         ),
-        _ => paint(88..112, 24..48, if even_pair { RED } else { BLACK }),
+        _ => paint(88..112, 24..48, if even_state { RED } else { BLACK }),
     }
     rgb
 }
@@ -74,9 +82,10 @@ fn picture(frame: u32) -> Vec<u8> {
 /// The number of frames of the video: five seconds.
 const FRAMES: u32 = 5 * FRAMES_PER_SECOND as u32;
 
-/// Writes the video as an animated PNG. PNG is lossless, and at 25 frames per second every
-/// frame lasts exactly 4 hundredths of a second, which FFmpeg reads without rounding.
-pub fn write_video(path: &Path) -> Result<(), String> {
+/// Writes the video as an animated PNG, changing state every `frames_per_state` frames. PNG is
+/// lossless, and at 25 frames per second every frame lasts exactly 4 hundredths of a second,
+/// which FFmpeg reads without rounding.
+pub fn write_video(path: &Path, frames_per_state: u32) -> Result<(), String> {
     let file = File::create(path).map_err(|error| cannot("create", path, &error))?;
     let encode = || -> Result<(), png::EncodingError> {
         let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
@@ -87,7 +96,7 @@ pub fn write_video(path: &Path) -> Result<(), String> {
         encoder.set_frame_delay(1, FRAMES_PER_SECOND)?;
         let mut writer = encoder.write_header()?;
         for frame in 0..FRAMES {
-            writer.write_image_data(&picture(frame))?;
+            writer.write_image_data(&picture(frame, frames_per_state))?;
         }
         writer.finish()
     };
@@ -175,7 +184,7 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
         Program::Archive(archive) => unpack(&archive, &scratch.0.join("archive"))?,
     };
     let video = scratch.0.join("smoke-test.png");
-    write_video(&video)?;
+    write_video(&video, FAST)?;
     let report = scratch.0.join("report.json");
     let output = Command::new(&program)
         .arg("--json")
@@ -230,7 +239,7 @@ mod tests {
     #[test]
     fn the_video_flashes_where_the_description_says() {
         let at = |frame: u32, column: u32, row: u32| {
-            let rgb = picture(frame);
+            let rgb = picture(frame, FAST);
             let index = usize::try_from((row * WIDTH + column) * 3).expect("in the picture");
             [rgb[index], rgb[index + 1], rgb[index + 2]]
         };
@@ -242,5 +251,21 @@ mod tests {
         assert_eq!(at(75, 100, 30), BLACK);
         assert_eq!(at(77, 100, 30), RED);
         assert_eq!(at(77, 10, 10), GREY);
+    }
+
+    #[test]
+    fn the_slow_video_changes_state_once_a_second() {
+        let at = |frame: u32, column: u32, row: u32| {
+            let rgb = picture(frame, SLOW);
+            let index = usize::try_from((row * WIDTH + column) * 3).expect("in the picture");
+            [rgb[index], rgb[index + 1], rgb[index + 2]]
+        };
+        assert_eq!(at(0, 10, 10), GREY);
+        assert_eq!(at(26, 10, 10), WHITE);
+        assert_eq!(at(49, 10, 10), WHITE);
+        assert_eq!(at(50, 10, 10), BLACK);
+        assert_eq!(at(77, 100, 30), BLACK);
+        assert_eq!(at(99, 100, 30), BLACK);
+        assert_eq!(at(100, 100, 30), RED);
     }
 }

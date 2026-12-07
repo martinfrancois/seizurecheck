@@ -9,12 +9,14 @@ FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d054
 # libclang to read the C headers, and pkg-config finds the libraries. curl and
 # xz-utils are what `cargo xtask fetch-ffmpeg` downloads and unpacks those
 # libraries with. cargo-deny calls git to fetch the advisory database. minisign
-# checks the mise download below.
+# checks the mise download below. agg draws the README's demo in DejaVu Sans Mono
+# (docs/demo/record.sh).
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       ca-certificates \
       clang \
       curl \
+      fonts-dejavu-core \
       git \
       libc6-dev \
       libclang-dev \
@@ -83,8 +85,9 @@ RUN set -eu; \
     install -m 755 mise /usr/local/bin/mise; \
     rm mise SHASUMS256.txt SHASUMS256.txt.minisig
 
-# Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck and cargo-fuzz come from
-# mise.toml, the one place their versions are set. /work is where ci/run mounts the repository.
+# Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema and agg
+# come from mise.toml, the one place their versions are set. /work is where ci/run mounts the
+# repository.
 ENV MISE_DATA_DIR=/usr/local/share/mise \
     MISE_TRUSTED_CONFIG_PATHS=/opt/seizurecheck:/work \
     MISE_YES=1 \

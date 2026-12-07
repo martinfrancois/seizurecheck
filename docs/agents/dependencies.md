@@ -12,7 +12,7 @@ which keeps the pins, the seven-day wait and the security exemption of
 | --- | --- |
 | Rust | `rust-toolchain.toml` |
 | Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock`; the fuzz target's own `Cargo.toml` and `Cargo.lock` in `crates/seizurecheck-decode/fuzz`, see [the fuzz target](#the-fuzz-target) |
-| Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz | `mise.toml` |
+| Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema, agg | `mise.toml` |
 | Base image, rustup, mise | `ci/Containerfile` |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
 | FFmpeg libraries | `crates/seizurecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |

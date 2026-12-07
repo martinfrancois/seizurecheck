@@ -63,6 +63,7 @@ portable_checks() {
   step third_party_is_current
   step actionlint
   step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh \
+    docs/demo/record.sh docs/demo/session.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
     crates/seizurecheck-testgen/vendor/update-pse-test-media.sh
 }
@@ -150,6 +151,9 @@ case "${1:-all}" in
   all)
     portable_checks
     platform_checks
+    # The README shows the demo's text; it must be what the program prints now. Once is enough:
+    # the platform jobs compare the verdicts themselves.
+    step docs/demo/record.sh check
     fuzz_target_checks
     ;;
   platform)

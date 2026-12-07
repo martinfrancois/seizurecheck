@@ -26,6 +26,7 @@ fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
         Some("benchmark") => benchmark(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check-adr") => check_adr(),
+        Some("demo-clips") => demo_clips(&env::args().skip(2).collect::<Vec<_>>()),
         Some("fetch-ffmpeg") => fetch_ffmpeg(),
         Some(task) if release::TASKS.contains(&task) => {
             release::run(task, repository(), env::args().skip(2).collect())
@@ -44,6 +45,10 @@ fn main() -> ExitCode {
             eprintln!(
                 "  check-adr     check the shape of every decision record in docs/adr/ and that \
                  docs/README.md links each and states its status"
+            );
+            eprintln!(
+                "  demo-clips DIR  write the two clips of the README's demo into DIR: \
+                 slow.apng, which passes every rule set, and fast.apng, the smoke test's video"
             );
             eprintln!(
                 "  fetch-ffmpeg  download, check and unpack the FFmpeg libraries pinned in {}",
@@ -114,6 +119,23 @@ fn benchmark(arguments: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Writes the clips that `docs/demo/session.sh` checks: the smoke test's video and the same
+/// picture changing once a second.
+fn demo_clips(arguments: &[String]) -> ExitCode {
+    let [directory] = arguments else {
+        eprintln!("usage: cargo xtask demo-clips DIR");
+        return ExitCode::from(EXIT_USAGE);
+    };
+    let directory = Path::new(directory);
+    for (name, frames_per_state) in [("slow.apng", smoke::SLOW), ("fast.apng", smoke::FAST)] {
+        if let Err(problem) = smoke::write_video(&directory.join(name), frames_per_state) {
+            eprintln!("{problem}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn repository() -> &'static Path {
