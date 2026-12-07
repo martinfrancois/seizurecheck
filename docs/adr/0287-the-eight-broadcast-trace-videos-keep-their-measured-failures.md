@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-29
-decision-makers: ["implementing coding agent; the owner delegated the call where the texts leave a choice open and can overrule it"]
+decision-makers: ["implementing coding agent; the owner delegated the call where the texts leave a choice open and can overrule it, and accepted all eight dispositions on 2026-12-01"]
 consulted: []
 informed: [martinfrancois, Future maintainers]
 ---
@@ -191,6 +191,9 @@ disclosure is not what this record rests on. The sections above are.
 This is a project decision by the implementing agent under the owner's delegation, not a ruling
 by the ITU, Ofcom, ISO or the Trace Center. It gives every Trace disagreement a decision record
 and leaves the original lists and the literal agreement totals as they are.
+
+On 2026-12-01 the owner was asked whether to keep the eight measured failures, to keep the
+luminance ones and look at red again, or to follow the lists. He chose to keep all eight.
 
 ### Consequences
 

@@ -6,7 +6,8 @@ not verified yet. The decisions behind it are
 [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md),
 with per-video results in [ADR 0238](adr/0238-release-results-name-each-video.md).
 
-No release exists yet, and none is published before the go-public bar is met
+No release exists yet, and none is published before the four gates of the
+[first-release checklist](first-release-checklist.md) are met
 ([ADR 0256](adr/0256-evidence-backed-reference-acceptance.md)). The release workflow has not run on GitHub: everything
 below was run locally on Linux x86-64, and
 [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first run must
@@ -14,27 +15,19 @@ confirm.
 
 ## Evidence required before the first release
 
-[ADR 0256](adr/0256-evidence-backed-reference-acceptance.md) defines four mandatory gates.
-Keep the evidence against the exact candidate revision:
+[ADR 0256](adr/0256-evidence-backed-reference-acceptance.md) defines four mandatory gates. The
+[first-release checklist](first-release-checklist.md) is the only list of them. It takes each
+gate to its evidence on a named commit, to the work that is still open, or to a change of the
+requirement that is not in force yet, and it keeps required work apart from accepted limits.
 
-| Gate | Required evidence | Current limit |
-| --- | --- | --- |
-| Reference expectations | Original expectations, actual outcomes and a reviewed resolution for every overall or kind disagreement, with reproducible source evidence and regression protection | [Trace dispositions](reference-set/trace-disagreements.md) accept nine source-conflict videos, six Trace timing videos, two Trace kind-only videos, six broadcast timing videos and two broadcast kind-only videos. Every disagreement has a decision record; the owner has not yet reviewed ADR 0287, which the implementing agent decided under the owner's delegation |
-| Own numeric thresholds | Passing generated tests just inside and outside each claimed limit, including patterns, HDR, NHK/JBA and rates other than 30 | The [threshold matrix](reference-set/README.md#synthetic-threshold-tests) records coverage; verify it on the candidate |
-| Documented broadcasts | Expected verdicts on identified real recordings, their independent findings and the evidence linking the recordings to the broadcasts | The owner checked privately held recordings of two documented broadcasts, and both got the expected Ofcom fail of [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668) and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf). Their digests and the evidence linking them to the broadcasts stay with the recordings, outside the repository ([ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)). Neither recording is shown to be an exact broadcast master, and whole-file failures do not verify the regulator's exact timing. These checks ran on Linux only. They do not mark the gate complete and supply no cross-platform evidence. Repeat the check on the candidate |
-| Identical platforms | Green Linux, macOS and Windows runs on the candidate, with identical whole-reference-set verdicts and matching fingerprints and report digests: `gh workflow run ci.yml --ref <candidate> -f footage=all` | Local Linux evidence does not replace missing current macOS and Windows runs; see [platform status](agents/local-ci.md#real-footage-on-every-platform) |
+Refresh its evidence table as it says. A change of what a gate requires needs a new decision
+record, because an accepted record is narrowed or superseded and not rewritten. The pull
+request that adds the record changes the checklist and this page with it.
 
-Every Trace disagreement has a decision record. The last eight are in
-[ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md), which the
-implementing agent decided under the owner's delegation. Its twelve red comparisons rest on
-thinner evidence than its twelve luminance comparisons, and on the owner's priority. The
-reference gate is met when the owner has reviewed that record and the ledger tests pass on the
-candidate. A passing exception-ledger test only establishes that every observed disagreement is
-accounted for. It does not resolve an uncertain interpretation.
-Keep literal agreement totals separate from accepted source-conflict resolutions. The release's
-`reference-results.json` preserves original expectations and actual outcomes; its presence alone
-proves none of the four gates. A run with no verdict or incomplete coverage cannot be recorded
-as a complete pass. Review all four gates before the owner changes repository visibility.
+The release's `reference-results.json` holds the outcomes on the Trace videos and the real
+footage, and the expectations of the pattern tests and the rebuilds. Its presence alone proves
+none of the four gates. A run with no verdict or incomplete coverage cannot be recorded as a
+complete pass. Review all four gates before the owner changes repository visibility.
 
 ## What a release is
 
@@ -82,16 +75,22 @@ numbers, which a release never changes.
    yourself on the pull request's branch:
 
    ```sh
-   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck
+   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck -f footage=all
    ```
 
-   A manual run also starts the macOS and Windows jobs. Or check out the branch and run `ci/run`.
+   A manual run also starts the macOS and Windows jobs, and `footage=all` makes each platform
+   check every real-footage file whole. The
+   [first-release checklist](first-release-checklist.md) says how this run counts for the
+   platform gate. A `ci/run` on a checkout of the branch is one machine's result and does not
+   replace it.
 3. Check the real broadcasts the owner holds, as [the reference set](reference-set/README.md)
    says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
    [real footage](reference-set/real-footage.md#running-it) says:
    `SEIZURECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage`.
-5. Optionally do a dry run of the release build on the branch, see below.
+5. Do a dry run of the release build on the branch, see below. Before the first release it is
+   required, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what
+   it must confirm. After that it is optional.
 6. Merge the release pull request with a rebase merge, but only once the repository is public:
    on a private one the attestation step fails and the version is lost, see below. The push to
    `main` runs release-please, which creates a draft release with its tag and calls

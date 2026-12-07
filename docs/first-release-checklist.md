@@ -1,0 +1,231 @@
+# First-release checklist
+
+What must hold before the first release, 0.1.0, and where each requirement stands. This is the
+only checklist for it. [Releasing](releasing.md) has the steps of a release, and the decision
+records have the reasons.
+
+[ADR 0019](adr/0019-go-public-bar.md) set a bar of four parts.
+[ADR 0256](adr/0256-evidence-backed-reference-acceptance.md) replaced it with four gates that
+must hold on the release candidate, and later records narrowed single gates. ADR 0019 asked
+for its four parts before the repository becomes public, and ADR 0256 still puts that switch
+after the four gates. The first table takes each part of ADR 0019 to the gate in force and
+gives it one or more of three states:
+
+- **Evidence.** A result at the commit named under
+  [Evidence at the last measured commit](#evidence-at-the-last-measured-commit).
+- **Blocker.** Open work, with its issue.
+- **Proposed change.** A change of the requirement that is not in force yet, with its record
+  or pull request. Until it is, the requirement in force is the one in the accepted records on
+  `main`.
+
+## Rules for the evidence
+
+- A result counts for the commit it ran on. The release candidate is the head of the release
+  pull request, and every row of the evidence table is run again there.
+- A green `ci/run` is evidence for gates 1 and 2 on the one machine it ran on. For gate 3 it
+  counts only with the owner's recordings mounted, and only for the entries the broadcast test
+  prints as "checked", because the test also passes when it skips every entry. It is no
+  evidence for gate 4, and it never means by itself that the release may go ahead.
+- "Checked" and "skipped" are counted apart. A skipped file is no evidence.
+- An agreement total counts literal agreement with the published lists. A disagreement with an
+  accepted decision record stays a disagreement in the total.
+- A rebuild of a finding is not a broadcast. It supports the threshold tests of gate 2.
+- The counts and the platform results of this page are in the evidence table and nowhere else
+  on it, so a refresh changes one table.
+
+## The four gates
+
+| Gate | ADR 0019 asked for | In force | State |
+| --- | --- | --- | --- |
+| 1. Reference expectations | The expected result on every Trace video, for the rule sets its list covers | Gate 1 of ADR 0256: each expectation agrees, or its disagreement has an accepted decision record for that case. [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md), [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md) and [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) narrow it | **Evidence**, rows T1 to T5. Every disagreement has an accepted record, see [gate 1](#gate-1-the-trace-disagreements). Run again on the candidate |
+| 2. Own numeric thresholds | Generated tests just above and just below each threshold, for regular patterns, HDR, the NHK/JBA guideline and frame rates other than 30 | Gate 2 of ADR 0256, as ADR 0019 had it | **Evidence**, rows T5 and G1 to G3, for the limits of the [threshold matrix](reference-set/README.md#synthetic-threshold-tests). Some limits still change with the [required work](#required-work-accepted-limits-and-later-work). Run again on the candidate |
+| 3. Documented broadcasts | The expected verdict on a small set of real broadcasts with a documented outcome, whose files stay outside the repository | Gate 3 of ADR 0256, with the identity of each recording kept beside it ([ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)). [ADR 0347](adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md), which the owner decided on 2026-12-07, narrows it: the recordings he holds complete the gate when the broadcast test passes and prints "checked" for each of them and for at least two, with their limits stated beside the result | **Evidence**, rows B1 to B3, see [gate 3](#gate-3-the-broadcast-evidence). Run again on the candidate, on the owner's machine |
+| 4. Identical platforms | Linux, macOS and Windows green, with identical verdicts on the whole reference set | Gate 4 of ADR 0256, with the candidate revision, the analysis versions and matching result digests kept with the runs. [ADR 0345](adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md), which the owner decided on 2026-12-07, narrows it: the comparison covers the files every runner can fetch, and the privately held recordings count on Linux x86-64 only | **Blocker**: [issue 23](https://github.com/martinfrancois/seizurecheck/issues/23), with the runs so far in rows P1 to P3, see [gate 4](#gate-4-the-platform-evidence). **Proposed change**: [pull request 316](https://github.com/martinfrancois/seizurecheck/pull/316) moves the run after the repository is public and before the first release, an order the owner chose on 2026-12-01 and puts in force by merging it |
+
+ADR 0019 and ADR 0256 keep a comparison with PEAT or the Harding FPA optional. It is not part
+of this checklist.
+
+## Evidence at the last measured commit
+
+Every row is for commit `f90ac67fb3c9ec615aea728ff446e71f8edeed0f` of `main`. It is not for
+the head of `main` and not for the release candidate. Fixes that change verdicts merged after
+that commit, and [required work](#required-work-accepted-limits-and-later-work) of that kind is
+still open, so no row counts for a later commit. The rows are run once more on the release
+commit.
+
+The runs were on 2026-12-07 on one Linux x86-64 machine, in the CI container. They used a
+checkout that differs from that commit only in `README.md` and in pages under `docs/` that the
+commands below do not read.
+
+| Row | What | Result at `f90ac67f`, not at the head of `main` | Where it comes from |
+| --- | --- | --- | --- |
+| T1 | Trace videos whose lists state a flash verdict | 334 videos in 17 sets | `the_seventeen_sets_hold_334_tests` in `crates/seizurecheck-core/tests/flash/trace.rs` |
+| T2 | Agreement with the listed flash verdict, per rule set | ITU-R BT.1702-3 131 of 138, Ofcom 131 of 138, provisional ISO 9241-391 131 of 138, WCAG 2.3.1 48 of 52, Trace Center 2024 proposal 166 of 176 | `agreement_per_set` in the same file, summed over the sets |
+| T3 | The same over all five rule sets | 607 of 642 expectations agree. The other 35 are on 21 videos | The sum of T2, and the entries of `NOT_MET` |
+| T4 | Videos whose verdict agrees and whose red flash result differs from the list | 4 | The entries of `RED_NOT_AS_LISTED` that are not in `NOT_MET` |
+| T5 | The flash tests, which hold T1 to T4 and the flash limits of the threshold matrix | 552 passed, 0 failed, 1 ignored. The ignored one writes the pinned Trace results | Command 1 |
+| G1 | The pattern tests | 162 passed, 0 failed | Command 2 |
+| G2 | The tests of the rebuilds | 23 passed, 0 failed | Command 3 |
+| G3 | The report tests of the command, which hold the two decoded files of the threshold matrix | 43 passed, 0 failed | Command 4 |
+| B1 | Broadcasts listed | 26 | [broadcasts.toml](reference-set/broadcasts.toml) |
+| B2 | Broadcast test with the owner's recordings | 2 checked, 24 skipped. Both checked recordings get the verdict their entries expect, and the test passes | Command 5 |
+| B3 | Broadcast test without recordings, as on every other machine | 0 checked, 26 skipped. The test passes | Command 5 without the variable |
+| R1 | Linux x86-64 archive | `seizurecheck-0.0.0-x86_64-unknown-linux-musl.tar.gz` has the SHA3-256 `3006156d0020f174af7d811adc7fb1fec870e1380d01ba3a0b3861a582805e3e`. Its program gives the pinned report of the smoke test. `SOURCE_DATE_EPOCH` was 1796618864, the commit time of the commit above | Command 6 |
+| V1 | Analysis versions | 1 for each of the six rule sets, the value before the first release ([ADR 0329](adr/0329-the-version-numbers-restart-at-the-first-release.md)) | `rule_sets` in the `reference-results.json` of command 6 |
+| F1 | Real footage with the program of that archive | 55 results, 0 skipped, 0 errors: the 29 whole files and the 26 time ranges. Every verdict and analysis version equals the pinned one, and so does the report digest of each whole file | Command 7 |
+| P1 | Linux x86-64 | Rows T5 to F1, on one machine. No hosted run | The commands below |
+| P2 | macOS | No run | None |
+| P3 | Windows | No run | None |
+
+T1 to T4 are constants that the flash tests assert, or sums of them. When a fix moves one, the
+tests fail until the constants change, so the new numbers are in that pull request's change of
+`trace.rs`.
+
+### Run the rows again
+
+Run these on the commit to be judged and replace the commit, in the text and in the heading of
+the third column, the date and the results above.
+Rows T5, G1 to G3, R1, V1 and F1 can change with a pull request that changes a verdict, a
+report or a test, so run them after the last such pull request has merged. A plain `ci/run`
+runs the test targets of commands 1 to 5 inside `cargo test --locked --workspace`, and the
+broadcast test prints its "checked" and "skipped" lines there too.
+
+```sh
+# 1: rows T1 to T5
+ci/run cargo test --locked -p seizurecheck-core --test flash
+# 2: row G1
+ci/run cargo test --locked -p seizurecheck-core --test pattern
+# 3: row G2
+ci/run cargo test --locked -p seizurecheck-core --test documented_cases
+# 4: row G3
+ci/run cargo test --locked -p seizurecheck-cli --test reports
+# 5: rows B2 and B3. The owner's machine only: the directory holds his recordings and pins.toml
+SEIZURECHECK_BROADCASTS=/path/to/recordings ci/run cargo test --locked -p seizurecheck-decode --test broadcasts -- --nocapture
+# 6: rows R1 and V1
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x86_64-unknown-linux-musl
+ci/run cargo xtask smoke-test --archive dist/seizurecheck-<version>-x86_64-unknown-linux-musl.tar.gz
+ci/run cargo xtask reference-results dist/reference-results.json
+# 7: row F1, with the program unpacked from the archive of command 6
+SEIZURECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage --program <unpacked>/seizurecheck
+# Rows P1 to P3, on the public repository: the hosted run on the three platforms
+gh workflow run ci.yml --ref <candidate> -f footage=all
+```
+
+A commit that changes this table changes the head it would describe. So the table in the
+repository names the last commit of `main` it was run on, and the last run, on the head of the
+release pull request, is recorded as a comment on that pull request: the same rows, the commit,
+and the link of the hosted run for P1 to P3.
+
+## Gate 1: the Trace disagreements
+
+[Trace dispositions](reference-set/trace-disagreements.md) lists every video whose verdict or
+kind of flash differs from its list: the rule sets, the listed and the measured verdict, the
+source evidence and the disposition. Each group has an accepted record:
+
+| Group | Record | Who decided |
+| --- | --- | --- |
+| Videos whose list contradicts its own source, D1 to D4 | ADR 0256 | The owner, 2026-11-18 |
+| Timing videos of the Trace Center 2024 proposal | ADR 0266 | The owner, 2026-11-19 |
+| Kind-only videos of the proposal | ADR 0268 | The owner, 2026-11-19 |
+| Timing and kind-only videos of the broadcast rule sets | ADR 0287 | The implementing agent under the owner's delegation, 2026-11-29. The owner accepted them on 2026-12-01 |
+| Videos that pass their list, which tests flashes only, and fail overall for a regular pattern | [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md) | The implementing agent, 2026-12-07, under the owner's rule of 2026-12-03 that evidence decides whether content fails |
+
+Rows T2 to T4 compare flash verdicts, as the lists do. The last group came after the commit
+of the evidence table, with the default pattern band of ADR 0339, and
+[its section of the dispositions page](reference-set/trace-disagreements.md#pattern-failures-on-videos-the-lists-pass)
+names the videos.
+
+The gate holds on a candidate when command 1 passes there. A new difference in a flash verdict
+fails `every_trace_expectation_is_met_or_listed_as_not_met`, and a new difference in the kind
+of flash in the two combined sets fails `the_combined_sets_fail_for_the_kinds_their_lists_name`. The pinned results
+hold the overall outcome of every video, pattern failures included, and a change of one fails
+`the_pinned_verdicts_match_the_results_on_the_trace_media`. Each new difference needs its own
+accepted record before the gate holds again. Adding it to `NOT_MET` or `RED_NOT_AS_LISTED`, or
+recording the pinned results again, is not enough.
+
+## Gate 3: the broadcast evidence
+
+| Kind of evidence | What exists | What it establishes |
+| --- | --- | --- |
+| A broadcaster's own file, or a recording matched to the finding in time | None | Nothing yet |
+| Privately held recordings of listed broadcasts | Row B2. Their findings are Ofcom's [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668) and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf) | Each whole file gets the Ofcom fail its finding expects, on Linux x86-64. Both are failures under one rule set, so no real broadcast checks a pass. The result does not show that a recording is the transmitted version, or that the failure lies where the finding places it |
+| Rebuilds of findings | Row G2 | That frames built from a finding's numbers get the verdict the finding supports. They are not broadcasts and do not count for this gate |
+
+ADR 0347 lets the privately held recordings complete the gate with those limits stated. The
+gate holds on a candidate when command 5 passes there with the owner's directory and prints
+"checked" for every recording he has pinned, and for at least two.
+
+Entries without a recording are skipped and are no evidence. The follow-up is
+[issue 525](https://github.com/martinfrancois/seizurecheck/issues/525), which asks for a check of the other 24 listed broadcasts. It does not hold back
+the first release. The digests of the recordings and what links each to its broadcast stay
+beside the files (ADR 0286).
+
+## Gate 4: the platform evidence
+
+Rows P1 to P3 name the platforms that ran the commit above. Under ADR 0345 the comparison is
+every test of the workspace and the whole real footage on the three platforms. The privately
+held recordings are outside it and count for gate 3 on Linux x86-64. The account's Actions budget stops
+every hosted job of a private repository before its first step, and issue 23 has the record
+of that.
+
+Results from earlier commits don't count for this one. The decoder's tests passed on macOS and
+Windows on an early state of the crate, see
+[the decoder on macOS and Windows](agents/local-ci.md#the-decoder-on-macos-and-windows).
+Issue 23 also records emulated Linux ARM64 and Windows runs of an older commit.
+
+## Required work, accepted limits and later work
+
+**Required before the first release.** The four gates, and every open issue with the label
+`release blocker`, whose description is "Must be done before the first release":
+
+```sh
+gh issue list --label "release blocker" --state open
+```
+
+**Accepted limits.** The release goes out with these. They are no reason to hold it.
+
+- [What a pass does not cover](what-a-pass-does-not-cover.md) lists what the analysis does not
+  look for, where it reads a rule leniently, and the open defects.
+- Open issues with the label `documented limit`. Its description says that the limits page or
+  the report tells users already and that a test pins the behaviour.
+- Motion counts as flashing, so harmless pans and scrolling credits can fail
+  ([ADR 0140](adr/0140-motion-stays-in-the-flash-count.md)). The owner decided on 2026-12-03
+  that the release goes ahead with it, in
+  [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37#issuecomment-7365871318).
+  The README says so at its top.
+
+An issue that has the label `release blocker` is required work, whatever else it has. A row
+on the limits page or the label `documented limit` does not make it an accepted limit.
+
+An earlier comment on
+[issue 245](https://github.com/martinfrancois/seizurecheck/issues/245) named three issues as
+critical for the release. Two are closed as completed:
+[issue 166](https://github.com/martinfrancois/seizurecheck/issues/166), about damaged MPEG
+video, and [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181), about slow
+changes. The third is issue 37 above.
+
+**Later work.** Not needed for the first release:
+
+- the comparison with PEAT or the Harding FPA;
+- [issue 396](https://github.com/martinfrancois/seizurecheck/issues/396) and
+  [issue 397](https://github.com/martinfrancois/seizurecheck/issues/397), a note and a better
+  method for harmless motion;
+- [issue 525](https://github.com/martinfrancois/seizurecheck/issues/525), the check of the other 24 listed broadcasts, which needs recordings of them;
+- [issue 310](https://github.com/martinfrancois/seizurecheck/issues/310), a Homebrew tap;
+- CI jobs for macOS x86-64 and Linux ARM64, which have a pinned FFmpeg archive and a release
+  archive and no job in `ci.yml`.
+
+## The last steps in order
+
+1. The required work is merged, and `gh issue list --label "release blocker" --state open`
+   shows only issue 23 and issue 245, which asked for this checklist.
+2. The evidence table is refreshed on the head of `main`.
+3. The owner reads gates 1 to 3 on that table.
+4. The owner makes the repository public. This comes before the platform run only once pull
+   request 316 is merged. Without it, ADR 0256 puts the switch after all four gates.
+5. The release pull request is open, and the rows are run a last time on its head, with the
+   hosted run of issue 23 green on the three platforms. The result goes into a comment on the
+   release pull request.
+6. The release of [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43), as
+   [Releasing](releasing.md#cut-a-release) describes. Issue 43 asks for a dry run of the
+   release build first and lists what both must confirm.

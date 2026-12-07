@@ -573,7 +573,13 @@ Platform, language and decoding:
 Evidence and publication:
 
 - [ADR 0019](adr/0019-go-public-bar.md): the bar for making the repository public, superseded by ADR 0256
-- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268, ADR 0286 and ADR 0287
+- [ADR 0256](adr/0256-evidence-backed-reference-acceptance.md): evidence-backed reference acceptance within four release gates, narrowed by ADR 0266, ADR 0268, ADR 0286, ADR 0287, ADR 0345 and ADR 0347
+- [ADR 0345](adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md):
+  the platform comparison covers the files every runner can fetch, and the privately held
+  recordings count on Linux x86-64 only
+- [ADR 0347](adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md):
+  the recordings the owner holds complete the broadcast gate for the first release, with what
+  they establish stated beside the result
 - [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements, narrowed by ADR 0287
 - [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls, narrowed by ADR 0287
 - [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md): the eight broadcast Trace videos keep their measured failures, because the broadcast texts do not compare neighbouring frames only, narrowed by ADR 0325
@@ -724,6 +730,9 @@ UNVERIFIED marks.
 
 - [Releasing](releasing.md): what a release holds, how to cut one, how to rebuild an archive and
   compare it with a published one, and what the first release run must still confirm
+- [First-release checklist](first-release-checklist.md): each gate of the first release with its
+  evidence on a named commit, its open work or a change of the requirement that is not in
+  force yet, and the commands that refresh the evidence
 
 ## Agent and contributor guidance
 

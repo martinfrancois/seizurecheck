@@ -24,7 +24,10 @@ six accepted Trace timing videos, two accepted Trace kind-only videos, and the s
 timing videos and two broadcast kind-only videos accepted under
 [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md). Literal
 agreement remains 607 of 642 published expectations, or 313 of 334 videos under all their
-applicable rules. An accepted source conflict does not increase those counts.
+applicable rules. An accepted source conflict does not increase those counts. They compare flash
+verdicts, as the lists do. Two of the 313 videos fail overall for a regular pattern, which no
+list tests, and the ledger names them with their record,
+[ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md).
 
 ## Synthetic threshold tests
 

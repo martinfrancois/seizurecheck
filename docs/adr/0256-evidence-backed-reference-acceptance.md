@@ -20,6 +20,12 @@ which keeps the file identity and linking evidence of privately held recordings 
 Narrowed by [ADR 0287](0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md),
 which records a decision for the eight broadcast dispositions, so that every Trace disagreement has a decision record.
 
+Narrowed by [ADR 0345](0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md),
+which says that the whole reference set of gate 4 is the part every runner can fetch, so the privately held recordings count on Linux x86-64 only.
+
+Narrowed by [ADR 0347](0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md),
+which says that the recordings the owner holds, two today, complete gate 3 for the first release, with the limits of what they show stated beside the result.
+
 ## Context and Problem Statement
 
 [ADR 0019](0019-go-public-bar.md) requires agreement with every published Trace expectation.

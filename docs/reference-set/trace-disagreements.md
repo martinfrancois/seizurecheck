@@ -37,7 +37,7 @@ The union of overall and kind disagreements is 25 videos and 43 video/rule-set p
 `RED_NOT_AS_LISTED` contains eight videos and sixteen red-kind expectations: the four T-R videos
 already included in the overall count plus the four kind-only videos. Every disagreement has a
 decision record. ADR 0287 was decided by the implementing agent under the owner's delegation,
-and the owner reviews it with the four-gate checklist. Accepting D1 through D4, the six Trace
+and the owner accepted its eight dispositions on 2026-12-01. Accepting D1 through D4, the six Trace
 timing dispositions and the eight broadcast dispositions adds nothing to the literal agreement
 totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
 
