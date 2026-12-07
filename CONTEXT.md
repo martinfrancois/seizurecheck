@@ -143,8 +143,16 @@ red and black counts too. A red flash is counted regardless of luminance change.
 _Avoid_: Red saturation flash, colour flash
 
 **Saturated red**:
-A colour whose red share R/(R+G+B), taken from linear light values, is at least 0.8.
+A colour whose red share R/(R+G+B), taken from linear light values, is at least 0.8 under a red
+test.
 _Avoid_: Pure red, vivid red, deep red
+
+**Red test**:
+The primaries a red share is read in: the content's own, or BT.709 primaries for the same light.
+Content in BT.709 primaries and in 525-line primaries has the first alone. The red rule is read
+under each red test apart, so a red transition has one colour that passes a test and one that
+fails the same test.
+_Avoid_: Red check, red region test
 
 **Scene change**:
 A frame in which at least 80% of the pixels have a transition stronger than the NHK/JBA limit for

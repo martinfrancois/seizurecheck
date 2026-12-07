@@ -152,13 +152,23 @@ impl Found {
     }
 }
 
+/// One failure of a state, with what decides between it and a failure of
+/// another state and is no part of a result.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Span {
+    pub(super) failure: Failure,
+    /// The pixels over the transition-count limit that the failure's focus
+    /// holds, 0 without a focus.
+    pub(super) focus_pixels: u32,
+}
+
 /// The failures of one limit: the unbroken spans of frames in which it is
 /// broken.
 #[derive(Debug, Default)]
 pub(super) struct Spans {
     /// The failure that includes the newest judged frame.
-    pub(super) open: Option<Failure>,
-    pub(super) closed: Vec<Failure>,
+    pub(super) open: Option<Span>,
+    pub(super) closed: Vec<Span>,
 }
 
 impl Spans {
@@ -166,10 +176,13 @@ impl Spans {
     /// there, and opens, extends or closes a span.
     pub(super) fn track(&mut self, newest: Option<Failure>) {
         match (&mut self.open, newest) {
-            (Some(open), Some(newest)) => open.extend_by(newest),
+            (Some(open), Some(newest)) => open.failure.extend_by(newest),
             (open, newest) => {
                 self.closed.extend(open.take());
-                *open = newest;
+                *open = newest.map(|failure| Span {
+                    failure,
+                    focus_pixels: 0,
+                });
             }
         }
     }
@@ -177,13 +190,14 @@ impl Spans {
     /// The failures in the order they began, each kept with its balanced
     /// transitions only once all of its frames are added up and they fill a
     /// box.
-    pub(super) fn into_failures(self, boxes: Boxes) -> impl Iterator<Item = Failure> {
+    pub(super) fn into_spans(self, boxes: Boxes) -> impl Iterator<Item = Span> {
         self.closed
             .into_iter()
             .chain(self.open)
-            .map(move |mut failure| {
-                failure.balanced_transitions = boxes.at_least_a_box(failure.balanced_transitions);
-                failure
+            .map(move |mut span| {
+                span.failure.balanced_transitions =
+                    boxes.at_least_a_box(span.failure.balanced_transitions);
+                span
             })
     }
 }

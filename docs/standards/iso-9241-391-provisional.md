@@ -68,3 +68,4 @@ table; the draft says 20 or more. WCAG 2.2, which cites ISO for its red note, al
 | What a checkerboard is (note 2); how slow a drift is stationary and what flows smoothly (note 1) | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) and [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | Viewing distance for patterns | [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md) |
 | Red boundary "more than 0.2" against Trace's "0.2 or greater" | [ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md) |
+| Annex C draws the saturated-red region for NTSC and for PAL and HDTV, and names no wider primaries | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): a share of 0.8 or more in the content's own primaries or in BT.709 primaries, and the red rule read under each of the two tests apart |

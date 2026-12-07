@@ -285,8 +285,8 @@ more above that. A verdict on such content SHALL list `pq-at-its-absolute-lumina
 
 #### Scenario: PQ, a contrast of exactly 1/17 at exactly 160 cd/m2
 
-- **WHEN** 10-bit PQ content flashes between (624, 505, 435), exactly 160 cd/m2, and (516, 576,
-  545), exactly 180 cd/m2
+- **WHEN** 10-bit narrow-range PQ content in BT.2020 primaries flashes between (398, 495, 768),
+  exactly 160 cd/m2, and (516, 576, 545), exactly 180 cd/m2
 - **THEN** each change is a transition
 
 #### Scenario: PQ, 20 cd/m2 above a darker state below 160 cd/m2

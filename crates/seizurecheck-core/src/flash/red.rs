@@ -9,13 +9,14 @@ use core::cmp::Ordering;
 use super::clock::FrameNumber;
 use super::detection::Direction;
 use crate::conversion::CodeValues;
-use crate::photometry::{Photometer, component_changed, is_saturated_red};
+use crate::photometry::{Photometer, RedTest, component_changed, is_saturated_red};
 use crate::rule_set::ChromaticityDistance;
 
 /// What the red test reads of one frame under one photometric model.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RedPlanes<'a, C> {
-    /// Whether each pixel is a saturated red.
+    /// Whether each pixel is a saturated red under the red test the stage
+    /// goes by.
     pub(crate) saturated_red: &'a [bool],
     /// The R'G'B' code values of each pixel, which its chromaticity comes
     /// from.
@@ -342,15 +343,26 @@ impl Excursion for ShareExtrema {
     }
 }
 
-/// How the red shares of two states with light compare. `r / (r + o)`
-/// against `r' / (r' + o')` is `r * o'` against `r' * o`, where `o` is the
-/// green and blue light together. A component is at most `MAX_LIGHT`, 2^30,
-/// so a product stays below 2^61.
+/// How the red shares of two states with light compare, on the light of
+/// [`Photometer::share_light`]. `r / (r + o)` against `r' / (r' + o')` is
+/// `r * o'` against `r' * o`, where `o` is the green and blue light
+/// together: the two sides differ by `r * s' - r' * s` with the sums `s`
+/// and `s'` of the three components, which are above zero for any light,
+/// also where a component of BT.709 light is below zero. A component stays
+/// below 2^49, so a product stays below 2^100.
 fn compare_shares(
-    [red, green, blue]: [u64; 3],
-    [other_red, other_green, other_blue]: [u64; 3],
+    [red, green, blue]: [i64; 3],
+    [other_red, other_green, other_blue]: [i64; 3],
 ) -> Ordering {
-    (red * (other_green + other_blue)).cmp(&(other_red * (green + blue)))
+    let product = |one: i64, other: i64| i128::from(one) * i128::from(other);
+    product(red, other_green + other_blue).cmp(&product(other_red, green + blue))
+}
+
+/// The photometer and the red test that a reading of the red share goes by.
+#[derive(Clone, Copy)]
+pub(crate) struct RedShares<'a> {
+    pub(crate) photometer: &'a Photometer,
+    pub(crate) test: RedTest,
 }
 
 /// One sample of a pixel that differs from the frame before.
@@ -361,10 +373,17 @@ struct Sample<'a> {
     now_red: bool,
     number: FrameNumber,
     photometer: &'a Photometer,
+    /// The red test `now_red` and the red shares go by.
+    test: RedTest,
     distance: ChromaticityDistance,
 }
 
 impl Sample<'_> {
+    /// The light the red share of `state` is taken from.
+    fn light(&self, state: [u16; 3]) -> [i64; 3] {
+        self.photometer.share_light(self.test, state)
+    }
+
     /// Whether the sample is more than the chromaticity distance from
     /// `state`, which has light as the sample does.
     fn is_far_from(&self, state: [u16; 3]) -> bool {
@@ -391,10 +410,9 @@ impl ShareExtrema {
             now,
             now_red,
             number,
-            photometer,
             ..
         } = *sample;
-        let seen = photometer.linear_light(now);
+        let seen = sample.light(now);
         if seen == [0; 3] {
             *self = Self {
                 continuous_from: number,
@@ -406,7 +424,7 @@ impl ShareExtrema {
         // a kept colour is set at the change away from it.
         match self.phase {
             Phase::Dark => {
-                let shown = photometer.linear_light(before);
+                let shown = sample.light(before);
                 if shown == [0; 3] {
                     self.start(now, number, now_red);
                     return None;
@@ -456,17 +474,16 @@ impl ShareExtrema {
     fn first_transition(
         &mut self,
         sample: &Sample<'_>,
-        seen: [u64; 3],
+        seen: [i64; 3],
         red_shown: bool,
     ) -> Option<Direction> {
         let Sample {
             now,
             now_red,
             number,
-            photometer,
             ..
         } = *sample;
-        let lowest = photometer.linear_light(self.turning);
+        let lowest = sample.light(self.turning);
         if now_red {
             if !is_saturated_red(lowest) && sample.is_far_from(self.turning) {
                 // The lowest share so far stays the turning point.
@@ -474,7 +491,7 @@ impl ShareExtrema {
                 self.extreme_frame = number;
                 return Some(self.enter(Direction::Rising));
             }
-            let highest = photometer.linear_light(self.extreme);
+            let highest = sample.light(self.extreme);
             if !red_shown || compare_shares(seen, highest) != Ordering::Less {
                 self.extreme = now;
                 self.extreme_frame = number;
@@ -502,7 +519,7 @@ impl ShareExtrema {
     fn next_transition(
         &mut self,
         sample: &Sample<'_>,
-        seen: [u64; 3],
+        seen: [i64; 3],
         direction: Direction,
         countered: bool,
     ) -> Option<Direction> {
@@ -510,7 +527,6 @@ impl ShareExtrema {
             now,
             now_red,
             number,
-            photometer,
             ..
         } = *sample;
         // `entered` says whether the sample lies on the side of the
@@ -519,7 +535,7 @@ impl ShareExtrema {
             Direction::Rising => (Ordering::Less, now_red, Direction::Falling),
             Direction::Falling => (Ordering::Greater, !now_red, Direction::Rising),
         };
-        if compare_shares(seen, photometer.linear_light(self.extreme)) != back {
+        if compare_shares(seen, sample.light(self.extreme)) != back {
             self.extreme = now;
             self.extreme_frame = number;
             self.enter(direction);
@@ -530,7 +546,7 @@ impl ShareExtrema {
             return Some(self.enter(reversed));
         }
         if countered {
-            let farthest_back = photometer.linear_light(self.turning);
+            let farthest_back = sample.light(self.turning);
             if entered
                 && is_saturated_red(farthest_back) != now_red
                 && sample.is_far_from(self.turning)
@@ -578,13 +594,14 @@ impl ShareExtrema {
 /// Adds the red transitions between the turning points of each pixel's red
 /// share. A transition is dated at the first frame that is on the other
 /// side of the saturated-red test from the turning point and far enough
-/// from it.
+/// from it. `shares` names the red test the planes hold, which the shares
+/// follow.
 pub(crate) fn detect_share_extrema<C: CodeValues>(
     number: FrameNumber,
     states: &mut [ShareExtrema],
     before: RedPlanes<'_, C>,
     now: RedPlanes<'_, C>,
-    photometer: &Photometer,
+    shares: RedShares<'_>,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
 ) -> bool {
@@ -599,7 +616,8 @@ pub(crate) fn detect_share_extrema<C: CodeValues>(
             now: seen.rgb(),
             now_red: now.saturated_red[i],
             number,
-            photometer,
+            photometer: shares.photometer,
+            test: shares.test,
             distance,
         });
         if found.is_some() {

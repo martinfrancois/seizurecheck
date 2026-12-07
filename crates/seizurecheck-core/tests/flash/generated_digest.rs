@@ -226,7 +226,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "2b05f2e99de3a6e976dfcb3a2959c176d50b0ed64ea446610eeb73da4e095316",
+        "41f54a3944fb4f28fa60aa67200e60b9ed49f31e7213cb68ffc53d7419b542e4",
     ),
     (
         Case {
@@ -243,7 +243,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "04e6c5a7278ec41112870c2ed3873480a8ce13162f931223d77d50eebf266af9",
+        "d92762015d1c88e7657919ff7cffa436ea7731b2e4fbd54859818d80a9de14cc",
     ),
     (
         Case {
@@ -260,7 +260,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "2a380392c8f843c89315734ea2cb730d278eaa6192ec9280525c47e27ed86855",
+        "47a265ed2ea2a49a05263ab4fe57199efaabd1f9858dbf3b33739d3cf6108edd",
     ),
 ];
 
@@ -271,9 +271,9 @@ const FLASH_PART: [&str; 7] = [
     "c4584886f94a3757e3c264a965747e64f48f3c2d1b7581e7900740a7f531473c",
     "593d91bbf1c0c8f5515bd8c80dbaab608162c6fc2707fd560eb2b8b5e64017ed",
     "bc90b0cde368fe4461d1018ba2fde3e0d45f85955a6b286569293235236fdb13",
-    "e54878e8380595ac2a2be7953c9f848c45af54e6a8ef4864637d22b75db22e33",
-    "3b63730e28dc4f21066263e2be215b4b4fffb63c606c6792e0d6c2aaebfe0a00",
-    "59b276704739d6a2a3806dcbcf7372b7fea919121d96feceb1b0221dc0ce4300",
+    "6942fef7f397a6892b357214e8ac6e303758d73b36d08abe21319953ab35a1bf",
+    "e8b54f6ee49339662c86ad93abd48cfb887a281185f29f5f5a3fbf122da8e35b",
+    "0e5e16603d5c4e7ed603073f7dc2459aa54b32a581c631a305ec635418f10be6",
 ];
 
 /// The SHA3-256 digest of everything the results of an analysis hold, and of their flash

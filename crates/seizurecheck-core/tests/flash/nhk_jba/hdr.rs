@@ -162,10 +162,10 @@ fn pq_20_cd_m2_between_bright_states_is_no_transition() {
 /// more".
 #[test]
 fn pq_exactly_an_eighth_at_exactly_160_cd_m2() {
-    // (624, 505, 435) is exactly 10,485,760 units and (516, 576, 545)
-    // exactly 11,796,480.
+    // (398, 495, 768) is exactly 10,485,760 units and (516, 576, 545)
+    // exactly 11,796,480. Neither is a saturated red.
     assert_eq!(
-        flashing_colours(PQ, [624, 505, 435], [516, 576, 545]),
+        flashing_colours(PQ, [398, 495, 768], [516, 576, 545]),
         Found::Nothing
     );
     // (451, 578, 348) is 10,485,759 units and (570, 550, 624) 11,796,479.
@@ -492,8 +492,10 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
     // first seven places, so one set of rings serves both, in either order
     // of selection.
     // The same holds within 66 ms, where NHK/JBA also detects its scene
-    // changes. Red takes the three detection stages and three counts of
-    // ITU-R. Until a pixel goes above 200 cd/m2, NHK/JBA also measures with
+    // changes. Red takes the six detection stages and six counts of ITU-R:
+    // the comparison within 66 ms and the two gradual readings, under each
+    // of the two red tests that content in BT.2020 primaries has (ADR
+    // 0334). Until a pixel goes above 200 cd/m2, NHK/JBA also measures with
     // its numbers for SDR content, which adds a detection and a count under
     // each reading. Once one does, they go.
     for encoding in [PQ, HLG] {
@@ -504,11 +506,11 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
             [NHK_JBA_2020, ITU_R_BT1702_3],
         ] {
             let stages = super::results::stage_counts(&rule_sets, &still);
-            assert_eq!(stages, [1, 4, 4, 3, 3]);
+            assert_eq!(stages, [1, 4, 4, 6, 6]);
             let stages = super::results::stage_counts_after(&rule_sets, &lit, 1);
-            assert_eq!(stages, [1, 2, 2, 3, 3]);
+            assert_eq!(stages, [1, 2, 2, 6, 6]);
             let stages = super::results::stage_counts_after(&rule_sets, &still.definition(), 2);
-            assert_eq!(stages, [1, 4, 4, 3, 3]);
+            assert_eq!(stages, [1, 4, 4, 6, 6]);
         }
         // With all six, Ofcom and ISO detect with the contrast rule of ITU-R
         // too: two detections for the four, one for WCAG and one for the
@@ -518,7 +520,9 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
         // stage has the same rings, so it keeps its two. WCAG and the Trace
         // proposal have one each.
         let stages = super::results::stage_counts_after(&RULE_SETS, &lit, 1);
-        assert_eq!(stages, [1, 4, 6, 4, 9]);
+        // The second red test doubles the four detection stages and nine
+        // counts that content in BT.709 primaries has for red.
+        assert_eq!(stages, [1, 4, 6, 8, 18]);
     }
 }
 
@@ -560,6 +564,7 @@ fn a_verdict_on_hdr_content_lists_the_reading_for_hdr_content() {
             "red-flash-by-the-iso-definition",
             "red-has-no-relaxed-tier",
             "red-on-linear-light-counted-apart",
+            "red-share-in-bt709-primaries",
         ]
     );
     let hlg = bright(&video(HLG, 100, (grey(64), grey(64)), &[]));

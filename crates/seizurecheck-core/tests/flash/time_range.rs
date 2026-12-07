@@ -24,7 +24,8 @@ use core::num::{NonZeroU64, NonZeroUsize};
 use std::thread;
 
 use seizurecheck_core::analysis::{
-    Analysis, AnalysisError, Analyzer, Failure, FrameTime, Limit, Offered, Warning, WarningKind,
+    Analysis, AnalysisError, Analyzer, CountKind, Failure, FrameTime, Limit, Offered, Warning,
+    WarningKind,
 };
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -663,6 +664,50 @@ fn the_whole_video_fails_where_the_ranges_look() {
         "{:#?}",
         long.results[0].failures
     );
+}
+
+/// On content in BT.709 primaries the count timelines of a rule set with two
+/// readings of luminance transitions come in the order the readings give
+/// them: the kinds of the reading between turning points, then those the
+/// reading within 66 ms alone has (ADR 0325). The second red test of
+/// ADR 0334 does not run on such content and changes no order.
+///
+/// 8-bit sRGB at 25 frames per second: the greys 0, 65, 90, 91 and 92 from
+/// frames 0, 5, 10, 25 and 40, then (255, 0, 0) from frame 45, and the
+/// result reports from frame 45, at 1.8 s. Between turning points the
+/// luminance rises in one run from frame 10, more than a second before
+/// frame 45, so that reading has a red count alone in the range. Within
+/// 66 ms the change at frame 45 is the first that reaches the critical
+/// difference, from 21.40 to 42.52 cd/m2, so that reading adds a luminance
+/// count.
+#[test]
+fn the_count_kinds_of_two_luminance_readings_come_in_the_order_the_readings_give_them() {
+    let mut colours = Vec::new();
+    for (until, colour) in [
+        (5, grey(0)),
+        (10, grey(65)),
+        (25, grey(90)),
+        (40, grey(91)),
+        (45, grey(92)),
+        (50, RED),
+    ] {
+        colours.resize(until, colour);
+    }
+    let frames = frames(&Video::full_frame((25, 1), colours).definition());
+    let (analysis, _) = analyse_range(
+        &frames,
+        &[ITU_R_BT1702_3],
+        range(1_800, None),
+        Margins::for_rule_sets(&[ITU_R_BT1702_3]),
+    );
+    let analysis = analysis.expect("frames in the range");
+    let mut kinds = Vec::new();
+    for stretch in &analysis.results[0].transition_counts {
+        if !kinds.contains(&stretch.kind) {
+            kinds.push(stretch.kind);
+        }
+    }
+    assert_eq!(kinds, [CountKind::Red, CountKind::Luminance]);
 }
 
 #[test]

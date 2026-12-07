@@ -341,7 +341,8 @@ impl TierState {
         if !self.dated_from_a_full_ring {
             let failures = spans
                 .iter_mut()
-                .flat_map(|spans| spans.closed.iter_mut().chain(spans.open.as_mut()));
+                .flat_map(|spans| spans.closed.iter_mut().chain(spans.open.as_mut()))
+                .map(|span| &mut span.failure);
             for failure in failures {
                 failure.lenient.removed_together = failure
                     .lenient

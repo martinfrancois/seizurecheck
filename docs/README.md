@@ -114,7 +114,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0291](adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md): WCAG red
   transitions also run between turning points of the red share R/(R + G + B), without a limit of
   time and whichever components change, beside the single-channel reading; a colour passed on
-  the way to a turning point is still not compared
+  the way to a turning point is still not compared; narrowed by ADR 0334
 - [ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): ITU-R, Ofcom, ISO and
   NHK/JBA also count luminance and red flash transitions between turning points without a limit
   of time, red per pixel, next to the 66 ms, and a frame fails when either count breaks the
@@ -127,7 +127,12 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0282](adr/0282-bound-wcag-area-for-sequential-bursts.md): bound WCAG flash area for successive bursts
 - [ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): the synchrony gate of the Trace 2024 rule set
 - [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal
-- [ADR 0048](adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): red flashes on linear light, counted apart from luminance
+- [ADR 0048](adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): red flashes on linear light, counted apart from luminance, narrowed by ADR 0334
+- [ADR 0334](adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md):
+  a saturated red has a red share of 0.8 or more in the content's own primaries or in BT.709
+  primaries, and the red rule is read under each of the two tests apart, so that a red that
+  counts in a BT.709 file counts as the same light in a wide-gamut one, apart from rounding at
+  the limits, and no file that failed before passes
 - [ADR 0067](adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md):
   red detection keeps code values and measures chromaticity only where it needs it, narrowed by
   ADR 0323

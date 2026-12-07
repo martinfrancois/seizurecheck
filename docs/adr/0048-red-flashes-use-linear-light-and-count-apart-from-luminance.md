@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Measure red flashes on linear light and count them apart from luminance flashes
 
+Narrowed by [ADR 0334](0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): a colour is a saturated red when its share is 0.8 or more in the content's own primaries or in BT.709 primaries, and the red rule is read under each of the two tests apart.
+
 ## Context and Problem Statement
 
 The owner decided that a red flash is measured with the ISO definition under every standard whose

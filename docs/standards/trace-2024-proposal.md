@@ -92,3 +92,4 @@ seizurecheck applies each rule set's own boundaries ([ADR 0017](../adr/0017-each
 | Which reference luminance applies to SDR files that may play on a computer or a television | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md): the file's transfer function decides, sRGB as relative luminance and BT.709 video through BT.1886 at 200 cd/m2; not discussed in the interview |
 | Extended flashing | The proposal has no rule; [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) |
 | Patterns | The proposal has none |
+| In which primaries the red share is read, which decides whether the same light is a saturated red in a BT.709 file and in a wide-gamut one | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): a share of 0.8 or more in the content's own primaries or in BT.709 primaries, and the red rule read under each of the two tests apart |

@@ -997,7 +997,8 @@ impl RuleSet {
             | LenientReading::ScanChainsAlone
             | LenientReading::TileMotionAlone
             | LenientReading::ChangingTilesApart
-            | LenientReading::DurationFromTheOldestRun => None,
+            | LenientReading::DurationFromTheOldestRun
+            | LenientReading::RedShareInOwnPrimariesAlone => None,
         })
     }
 }

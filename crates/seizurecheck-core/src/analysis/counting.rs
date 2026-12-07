@@ -504,6 +504,7 @@ impl Analyzer {
             return;
         }
         for rule in &mut self.rules {
+            let judges_luminance = rule.judges(FlashKind::Luminance);
             let Some(bursts) = &mut rule.small_bursts else {
                 continue;
             };
@@ -515,6 +516,10 @@ impl Analyzer {
                 self.photometries[detection.photometry].photometer.table(),
             );
             for (kind, bursts) in rule.kinds.iter().zip(bursts) {
+                // A state that judges no luminance flashes reads no bound for them.
+                if kind.kind == FlashKind::Luminance && !judges_luminance {
+                    continue;
+                }
                 let stage = &self.countings[kind.counting];
                 let stage = stage.stand_in.map_or(stage, |index| &self.countings[index]);
                 // A no-transition arrival leaves the preceding admission plane in place.

@@ -9,9 +9,9 @@ use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::Bounds;
 use crate::flash::detection::{Direction, Extrema, detect, detect_with_origins};
 use crate::flash::history::History;
-use crate::flash::red::{self, RedPlanes};
+use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::frame::{BitDepth, Frame};
-use crate::photometry::{Photometer, PhotometricModel};
+use crate::photometry::{Photometer, PhotometricModel, RedTest, reads_the_red_share_in_bt709};
 use crate::rule_set::{ChromaticityDistance, CriticalDifference, Interval, LuminanceTransition};
 
 use super::{Analyzer, oldest_frame_compared};
@@ -99,6 +99,8 @@ pub(super) struct PhotometryStage {
     pub(super) photometer: Photometer,
     pub(super) luminance: History<u32>,
     saturated_red: History<bool>,
+    /// The same flag in BT.709 primaries, for content with that red test.
+    saturated_red_in_bt709: Option<History<bool>>,
     /// The levels of light a rule set asks about: whether some pixel went
     /// above them.
     levels: Vec<Level>,
@@ -118,6 +120,9 @@ impl PhotometryStage {
     fn start_frame(&mut self, number: FrameNumber, keep_from: FrameNumber) {
         self.luminance.start_frame(number, keep_from);
         self.saturated_red.start_frame(number, keep_from);
+        if let Some(in_bt709) = &mut self.saturated_red_in_bt709 {
+            in_bt709.start_frame(number, keep_from);
+        }
     }
 
     /// Measures the luminance and the saturated-red flag of the newest
@@ -132,11 +137,18 @@ impl PhotometryStage {
                 for ((&rgb, luminance), saturated_red) in
                     code_values.iter().zip(luminance).zip(saturated_red)
                 {
-                    (*luminance, *saturated_red) =
-                        photometer.luminance_and_saturated_red(rgb.rgb());
+                    (*luminance, *saturated_red) = photometer.luminance_and_own_red(rgb.rgb());
                 }
             },
         );
+        if let Some(in_bt709) = &mut self.saturated_red_in_bt709 {
+            bands.map(in_bt709.now_mut(), |first, in_bt709| {
+                let code_values = &code_values[first..][..in_bt709.len()];
+                for (&rgb, in_bt709) in code_values.iter().zip(in_bt709) {
+                    *in_bt709 = photometer.is_red_in_bt709(rgb.rgb());
+                }
+            });
+        }
     }
 
     /// Asks whether some pixel goes above `luminance`.
@@ -197,6 +209,8 @@ pub(super) enum GradualRed {
 /// The red transitions of the newest frame for one chromaticity distance.
 #[derive(Debug)]
 pub(super) struct RedDetectionStage {
+    /// The red test the stage goes by.
+    test: RedTest,
     /// The reading the stage applies in place of the sampled comparison.
     pub(super) gradual: Option<GradualRed>,
     /// The index of the photometry stage it reads.
@@ -305,14 +319,13 @@ impl Analyzer {
             return index;
         }
         let colour = &self.format.colour;
+        let photometer =
+            Photometer::new(model, self.format.bit_depth, colour.range, colour.primaries);
         self.photometries.push(PhotometryStage {
             model,
-            photometer: Photometer::new(
-                model,
-                self.format.bit_depth,
-                colour.range,
-                colour.primaries,
-            ),
+            saturated_red_in_bt709: reads_the_red_share_in_bt709(colour.primaries)
+                .then(|| History::new(pixels)),
+            photometer,
             luminance: History::new(pixels),
             saturated_red: History::new(pixels),
             levels: Vec::new(),
@@ -358,6 +371,7 @@ impl Analyzer {
         photometry: usize,
         distance: ChromaticityDistance,
         lookback: Interval,
+        test: RedTest,
         gradual: Option<GradualRed>,
     ) -> usize {
         let reading = gradual.as_ref().map(core::mem::discriminant);
@@ -365,12 +379,14 @@ impl Analyzer {
             stage.photometry == photometry
                 && stage.distance == distance
                 && stage.lookback == lookback
+                && stage.test == test
                 && stage.gradual.as_ref().map(core::mem::discriminant) == reading
         }) {
             return index;
         }
         self.red_detections.push(RedDetectionStage {
             photometry,
+            test,
             gradual,
             distance,
             lookback,
@@ -494,8 +510,15 @@ fn detect_red<C: CodeValues>(
     for stage in red_detections.iter_mut() {
         let from = oldest_frame_compared(clock, stage.lookback);
         let photometry = &photometries[stage.photometry];
-        let earlier: Vec<RedPlanes<'_, C>> = photometry
-            .saturated_red
+        let test = stage.test;
+        let flags = match test {
+            RedTest::Own => &photometry.saturated_red,
+            RedTest::Bt709 => photometry
+                .saturated_red_in_bt709
+                .as_ref()
+                .expect("a stage that goes by BT.709 primaries has that flag"),
+        };
+        let earlier: Vec<RedPlanes<'_, C>> = flags
             .since(from)
             .zip(code_values.since(from))
             .map(|(saturated_red, code_values)| RedPlanes {
@@ -504,12 +527,13 @@ fn detect_red<C: CodeValues>(
             })
             .collect();
         let now = RedPlanes {
-            saturated_red: photometry.saturated_red.now(),
+            saturated_red: flags.now(),
             code_values: code_values.now(),
         };
         let (photometer, distance) = (&photometry.photometer, stage.distance);
         stage.transitions.resize(now.saturated_red.len(), None);
         if let Some(gradual) = &mut stage.gradual {
+            let shares = RedShares { photometer, test };
             stage.any_transition = false;
             stage.transitions.fill(None);
             if let Some(before) = earlier.first() {
@@ -541,7 +565,7 @@ fn detect_red<C: CodeValues>(
                                     states,
                                     before.band(first, pixels),
                                     now.band(first, pixels),
-                                    photometer,
+                                    shares,
                                     distance,
                                     transitions,
                                 )

@@ -8,7 +8,7 @@ use crate::flash::counting::{Bounds, FlashArea, RunReadings};
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::scene::SceneChanges;
 use crate::pattern::PatternRuleState;
-use crate::photometry::PhotometricModel;
+use crate::photometry::{PhotometricModel, RedTest};
 use crate::rule_set::{
     AreaTest, COUNTING_WINDOW, ExtendedFlashing, FlashKind, LenientReading, Numbers, Readings,
     RuleSet, RuleSetId, SceneChangeRule,
@@ -95,7 +95,8 @@ pub(super) struct RuleState {
     /// Whether its findings join those of the state before it in the
     /// analysis's list: it counts the rule set's flashes under a second
     /// reading of luminance transitions, see
-    /// [`crate::rule_set::LuminanceTransition::Either`].
+    /// [`crate::rule_set::LuminanceTransition::Either`], or its red flashes
+    /// under the second red test.
     pub(super) joins_the_state_before: bool,
     /// The place of the rule set in the selection, which orders the results.
     pub(super) selection: usize,
@@ -111,6 +112,11 @@ pub(super) struct RuleState {
     pub(super) detection: usize,
     /// The index of the detection stage of its red transitions.
     pub(super) red_detection: usize,
+    /// The red test its red rule goes by. The state of the second red test
+    /// judges red flashes alone: the luminance flashes are the first
+    /// state's, see
+    /// `docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md`.
+    pub(super) red_test: RedTest,
     /// The window its area limit is measured in, or `None` for the whole
     /// frame.
     pub(super) window: Option<Window>,
@@ -200,7 +206,7 @@ impl RuleState {
         frame: &mut CountedFrame<'_>,
     ) -> LenientOutcome {
         LenientOutcome::of_frame(&self.evaluated, |readings| {
-            if kind == FlashKind::Red && readings.contains(LenientReading::NoRedRule) {
+            if kind == FlashKind::Red && !self.reads_red_under(readings) {
                 return false;
             }
             let pixels = run_readings(readings);
@@ -210,6 +216,15 @@ impl RuleState {
             }
             self.over_under(area, pixels, runs, frame)
         })
+    }
+
+    /// Whether the state has a red flash rule under `readings`: none
+    /// without a red rule, and none for the second red test where the red
+    /// share is read in the content's own primaries alone.
+    fn reads_red_under(&self, readings: Readings) -> bool {
+        let own_primaries_alone = self.red_test == RedTest::Bt709
+            && readings.contains(LenientReading::RedShareInOwnPrimariesAlone);
+        !(readings.contains(LenientReading::NoRedRule) || own_primaries_alone)
     }
 
     /// Whether the pixels of `area` that are over the limit under `pixels`
@@ -295,6 +310,13 @@ impl RuleState {
 /// What a rule set does with a frame that one of its counting stages has
 /// counted.
 impl RuleState {
+    /// Whether the state judges flashes of `kind`. The state of the second
+    /// red test judges red flashes alone: the luminance flashes are those of
+    /// the first state of its rule set.
+    pub(super) fn judges(&self, kind: FlashKind) -> bool {
+        self.red_test == RedTest::Own || kind == FlashKind::Red
+    }
+
     /// Holds `frame` against the limits of every kind of flash whose
     /// counting stage counted it, and takes it into the rule set's failures,
     /// warnings and counts. `reads` says whether a kind reads that stage.
@@ -303,6 +325,10 @@ impl RuleState {
         frame: &mut CountedFrame<'_>,
         reads: impl Fn(&KindState) -> bool,
     ) {
+        let judges_luminance = self.judges(FlashKind::Luminance);
+        let reads = |state: &KindState| {
+            reads(state) && (judges_luminance || state.kind != FlashKind::Luminance)
+        };
         let counts_luminance = self
             .kinds
             .iter()
@@ -401,6 +427,7 @@ impl RuleState {
         frame: &mut CountedFrame<'_>,
     ) {
         let mut failure = frame.gate.pass(self.flash_failure(kind_index, over, frame));
+        let mut focus_pixels = None;
         // Focus belongs to the first reported frame, which the still shows.
         // Why: docs/adr/0253-trace-focus-shows-the-first-reported-failing-frame.md.
         if let Some(failure) = &mut failure
@@ -409,10 +436,16 @@ impl RuleState {
             && let Some(window) = self.window
         {
             let runs = self.runs_over_the_flash_limit();
-            let (_, place) = frame.densest_window(runs, RunReadings::default(), window);
+            let (pixels, place) = frame.densest_window(runs, RunReadings::default(), window);
             failure.focus = Some(place);
+            focus_pixels = Some(pixels);
         }
-        self.kinds[kind_index].spans.track(failure);
+        let spans = &mut self.kinds[kind_index].spans;
+        spans.track(failure);
+        // A focus was measured for the failure that has just opened a span.
+        if let (Some(pixels), Some(open)) = (focus_pixels, &mut spans.open) {
+            open.focus_pixels = pixels;
+        }
     }
 
     /// The failure of the flash limit at `frame` for the kind of flash at
@@ -462,9 +495,7 @@ impl RuleState {
             area,
             region_pixels,
             None,
-            LenientOutcome::of_frame(&self.evaluated, |readings| {
-                !readings.contains(LenientReading::NoRedRule)
-            }),
+            LenientOutcome::of_frame(&self.evaluated, |readings| self.reads_red_under(readings)),
         );
         Some(simultaneous.with_synchronized_area(failure))
     }

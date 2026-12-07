@@ -523,8 +523,9 @@ pub struct Stages {
     /// Counting of luminance transitions runs once per detection stage,
     /// transition limit, ring size, merge interval and admission rule.
     pub counting: usize,
-    /// Detection of red transitions runs once per photometric model,
-    /// chromaticity distance and lookback.
+    /// Detection of red transitions runs once per photometric model, red
+    /// test, chromaticity distance, lookback and reading of a red
+    /// transition: the sampled one, or one of the gradual ones.
     pub red_detection: usize,
     /// Counting of red transitions runs once per red detection stage,
     /// transition limit, ring size, merge interval and admission rule.

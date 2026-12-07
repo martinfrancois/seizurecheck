@@ -43,6 +43,9 @@ pub enum ReliedOn {
     HlgContent,
     /// When the content has the PQ or the HLG transfer function.
     HdrContent,
+    /// When the red share is read in BT.709 primaries too: for every set of
+    /// primaries but BT.709 and those of 525-line systems.
+    RedShareInBt709Primaries,
     /// When the verdict is measured with the rule set's numbers for SDR
     /// content: on SDR content, and on PQ or HLG content that stays at or
     /// below the rule set's level for its other numbers.
@@ -184,6 +187,9 @@ pub enum LenientReading {
     /// in which flashing first needed the tier dates the flashing from the
     /// oldest of those runs, not from the first frame of the second.
     DurationFromTheOldestRun,
+    /// The red share is read in the content's own primaries alone, so the
+    /// second red test finds nothing.
+    RedShareInOwnPrimariesAlone,
 }
 
 impl LenientReading {
@@ -201,6 +207,7 @@ impl LenientReading {
             Self::TileMotionAlone => 8,
             Self::ScanChainsAlone => 9,
             Self::WholeFrameDotProjection => 10,
+            Self::RedShareInOwnPrimariesAlone => 11,
         }
     }
 }
@@ -582,6 +589,16 @@ pub(super) const RED_ON_LINEAR_LIGHT_COUNTED_APART: Interpretation = Interpretat
     record: "docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md",
     relied_on: ReliedOn::Always,
     lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::RED_FLASHES,
+};
+
+pub(super) const RED_SHARE_IN_BT709_PRIMARIES: Interpretation = Interpretation {
+    id: "red-share-in-bt709-primaries",
+    summary: "The red rule is read a second time with the red share of the same light in BT.709 primaries, converted with a matrix in units of 1/65,536, so that light that is a saturated red in a BT.709 file is one in this content too, up to the rounding of the light and of that matrix. The two readings are counted apart, each with one saturated red and one colour that is none in a red transition, and a frame fails when it fails under either. Two colours that are saturated reds in BT.709 primaries only make no red transition between them.",
+    applied_reading: "red share read in BT.709 primaries too",
+    record: "docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md",
+    relied_on: ReliedOn::RedShareInBt709Primaries,
+    lenient: Lenient::Evaluated(LenientReading::RedShareInOwnPrimariesAlone),
     applies_to: Findings::RED_FLASHES,
 };
 

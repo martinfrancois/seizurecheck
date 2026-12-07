@@ -703,7 +703,10 @@ fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
     // within 66 ms, and a count for each. WCAG and the Trace proposal need
     // 1/17 or more: WCAG detects between turning points and the proposal
     // within 66 ms, each with its own count. Red detection does not depend
-    // on the critical difference.
+    // on the critical difference. This content is in BT.2020 primaries, so
+    // the red rule runs under each of its two red tests (ADR 0334): twice
+    // the four detection stages and nine counts of content in BT.709
+    // primaries.
     for transfer in [Transfer::Pq, Transfer::Hlg] {
         assert_eq!(
             stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
@@ -716,7 +719,7 @@ fn hdr_content_is_measured_once_and_detected_per_contrast_rule() {
         );
         assert_eq!(
             red_stage_counts(&WITHOUT_A_TIER, hdr_format(transfer)),
-            (4, 9)
+            (8, 18)
         );
     }
 }

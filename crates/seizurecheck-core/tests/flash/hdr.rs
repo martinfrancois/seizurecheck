@@ -9,16 +9,18 @@
 //! WCAG 2.3.1 and the Trace Center 2024 proposal count 1/17 itself. Below
 //! 160 cd/m2 every rule set needs 20 cd/m2 or more.
 //!
-//! Each video changes seven times within a quarter of a second between two
-//! colours, over the whole frame, which fails every rule set when each change
-//! is a transition. The luminances in the comments are those of the
+//! Each video of `video` changes seven times within a quarter of a second
+//! between two colours, over the whole frame. Seven red transitions fail
+//! every rule set, and seven luminance transitions the five rule sets
+//! without a relaxed tier. The longer sequences further down state their own
+//! timing. The luminances in the comments are those of the
 //! analysis, from the PQ and HLG formulas of ITU-R BT.2100 evaluated outside
 //! this code base with 60-digit decimal arithmetic.
 
-use seizurecheck_core::analysis::Analysis;
+use seizurecheck_core::analysis::{Analysis, CountKind, Verdict};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-use seizurecheck_core::frame::{ChromaSubsampling, Frame, FrameFormat, Pixels};
-use seizurecheck_core::photometry::PhotometricModel;
+use seizurecheck_core::frame::{BitDepth, ChromaSubsampling, Frame, FrameFormat, Pixels};
+use seizurecheck_core::photometry::{Photometer, PhotometricModel};
 use seizurecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet,
 };
@@ -166,9 +168,9 @@ fn an_hlg_flash_between_200_and_1_000_cd_m2_fails_every_rule_set() {
 /// exactly 20 cd/m2 falls under the rule of 20 cd/m2 or more.
 #[test]
 fn pq_exactly_1_17_at_exactly_160_cd_m2() {
-    // (624, 505, 435) is exactly 10,485,760 units and (516, 576, 545)
-    // exactly 11,796,480.
-    assert_eq!(colours(PQ, [624, 505, 435], [516, 576, 545]), EXACTLY_1_17);
+    // (398, 495, 768) is exactly 10,485,760 units and (516, 576, 545)
+    // exactly 11,796,480. Neither is a saturated red.
+    assert_eq!(colours(PQ, [398, 495, 768], [516, 576, 545]), EXACTLY_1_17);
     // (451, 578, 348) is 10,485,759 units and (570, 550, 624) 11,796,479.
     assert_eq!(colours(PQ, [451, 578, 348], [570, 550, 624]), ALL_FAIL);
 }
@@ -298,10 +300,15 @@ fn hlg_12_bit_20_cd_m2_above_black() {
 /// A saturated red of PQ content in BT.2020 primaries, 76.69 cd/m2.
 const PQ_RED: [u16; 3] = [600, 300, 300];
 
-/// The red share and the chromaticity come from the content's own
-/// primaries (ADR 0048). Against `PQ_RED`, (544, 457, 311) is 0.20000012
-/// away on the u'v' diagram and (552, 466, 211) 0.19999989. Both are within
-/// 8 cd/m2 of the red, so no luminance transition happens.
+/// The chromaticity comes from the content's own primaries (ADR 0048).
+/// Against `PQ_RED`, (544, 457, 311) is 0.20000012 away on the u'v' diagram
+/// and (552, 466, 211) 0.19999989. Both are within 8 cd/m2 of the red, so no
+/// luminance transition happens.
+///
+/// The red rule is read under each red test apart (ADR 0334). `PQ_RED` is a
+/// saturated red in its own primaries. The other two are saturated reds in
+/// BT.709 primaries only, with own shares of 0.7030 and 0.7225 and shares of
+/// 0.8288 and 0.8498 there, so the pair counts under the own test alone.
 #[test]
 fn pq_red_flash_on_both_sides_of_a_distance_of_0_2_in_bt2020_primaries() {
     let far = video(PQ, 10, PQ_RED, [544, 457, 311]);
@@ -360,7 +367,8 @@ fn red_flashing(
     (video.verdicts(), video.kinds(), found(&video.definition()))
 }
 
-/// A red transition and no luminance transition under all six rule sets.
+/// A failure for red flashes and none for luminance flashes under all six
+/// rule sets.
 fn red_alone() -> (Verdicts, Kinds, Found) {
     (
         ALL_FAIL,
@@ -369,35 +377,303 @@ fn red_alone() -> (Verdicts, Kinds, Found) {
     )
 }
 
-/// No transition under any rule set.
+/// No failure under any rule set.
 fn nothing() -> (Verdicts, Kinds, Found) {
     (ALL_PASS, Kinds::default(), Found::Nothing)
 }
 
 // The red share and the chromaticity distance compare one pair of states,
-// so the frame rate can't move them. These tests run at 25 frames per
-// second, the tests of 8-bit sRGB in `red.rs` at 30.
+// so the frame rate can't move them. The tests on `video` run at 25 frames
+// per second, the tests of 8-bit sRGB in `red.rs` at 30.
 
-#[test]
-fn pq_red_share_on_both_sides_of_0_8_against_black() {
-    // With green and blue at code 250, 2.954 cd/m2 each, red code 389 is
-    // 23.48 cd/m2 of light, a red share of 0.79897, and code 390 23.79, a
-    // share of 0.80105. Their luminances are 8.35 and 8.43 cd/m2, so black
-    // is no luminance transition away, and black has no place on the u'v'
-    // diagram.
-    let black = grey(64);
-    assert_eq!(red_flashing(PQ, [390, 250, 250], black), red_alone());
-    assert_eq!(red_flashing(PQ, [389, 250, 250], black), nothing());
+// Content in BT.2020 primaries has two red tests: the red share in its own
+// primaries, and the share of the same light in BT.709 primaries, where
+// every red with an own share of 0.8 has one too (ADR 0334). The red rule
+// is read under each test apart, and the flag of a pixel that
+// `Photometer::measure` gives is set when either share is 0.8 or more. The
+// BT.709 shares in the comments were computed outside this code base with
+// the matrix in units of 1/65,536 that the analysis uses, each entry
+// rounded from exact fractions of the chromaticities.
+
+/// The verdicts of all six rule sets on `video`, the NHK/JBA guideline last.
+fn six_verdicts(video: &Video) -> [Verdict; 6] {
+    let analysis = analyse(&video.definition(), &RULE_SETS);
+    core::array::from_fn(|index| analysis.results[index].verdict)
 }
 
 #[test]
-fn hlg_red_share_on_both_sides_of_0_8_against_black() {
-    // HLG measures the red share in scene light (ADR 0090). With green and
-    // blue at code 200, red code 448 is a share of 0.79944 and code 449 one
-    // of 0.80028. Their luminances are 10.68 and 10.72 cd/m2.
+fn pq_red_share_on_both_sides_of_0_8_in_bt709_primaries_against_black() {
+    // With green and blue at code 250, 2.954 cd/m2 each, red code 340 is
+    // 12.12 cd/m2 of light, a share of 0.79803 in BT.709 primaries and of
+    // 0.67230 in the content's own, and code 341 12.29, shares of 0.80139
+    // and 0.67539. Their luminances are 5.36 and 5.41 cd/m2, so black is no
+    // luminance transition away, and black has no place on the u'v'
+    // diagram.
     let black = grey(64);
-    assert_eq!(red_flashing(HLG, [449, 200, 200], black), red_alone());
-    assert_eq!(red_flashing(HLG, [448, 200, 200], black), nothing());
+    assert_eq!(red_flashing(PQ, [341, 250, 250], black), red_alone());
+    assert_eq!(red_flashing(PQ, [340, 250, 250], black), nothing());
+}
+
+#[test]
+fn a_pq_red_against_black_fails_on_both_sides_of_an_own_share_of_0_8() {
+    // Red codes 389 and 390 have shares of 0.79897 and 0.80105 in the
+    // content's own primaries, and of 0.92557 and 0.92751 in BT.709
+    // primaries, at 8.35 and 8.43 cd/m2.
+    let black = grey(64);
+    assert_eq!(red_flashing(PQ, [390, 250, 250], black), red_alone());
+    assert_eq!(red_flashing(PQ, [389, 250, 250], black), red_alone());
+}
+
+#[test]
+fn hlg_red_share_on_both_sides_of_0_8_in_bt709_primaries_against_black() {
+    // HLG measures the red share in scene light (ADR 0090). With green and
+    // blue at code 200, red code 340 is a share of 0.79893 in BT.709
+    // primaries and of 0.67312 in the content's own, and code 341 shares of
+    // 0.80065 and 0.67471. Their luminances are 6.28 and 6.31 cd/m2.
+    let black = grey(64);
+    assert_eq!(red_flashing(HLG, [341, 200, 200], black), red_alone());
+    assert_eq!(red_flashing(HLG, [340, 200, 200], black), nothing());
+}
+
+/// One leg of a gradual flash of PQ content that keeps red at code 460:
+/// from (460, 380, 260), a red with a share of 0.824 in BT.709 primaries and
+/// of 0.699 in the content's own, at 29.22 cd/m2, to (460, 410, 530), 0.2128
+/// away on the u'v' diagram at 43.18 cd/m2. Only the first two steps are
+/// saturated reds. Green rises early and blue late, both at every step, and
+/// two samples on opposite sides of the saturated-red test up to eight
+/// steps apart are at most 0.0505 apart.
+const GRADUAL_PQ_LEG: [[u16; 2]; 17] = [
+    [380, 260],
+    [386, 263],
+    [389, 270],
+    [391, 279],
+    [393, 289],
+    [395, 302],
+    [397, 316],
+    [398, 332],
+    [400, 349],
+    [401, 368],
+    [403, 387],
+    [404, 408],
+    [405, 430],
+    [406, 454],
+    [408, 478],
+    [409, 504],
+    [410, 530],
+];
+
+/// The rule sets that count red transitions between turning points of the
+/// red share (ADR 0291, ADR 0325) read that share in BT.709 primaries too.
+/// Legs of 16 frames at 120 frames per second are 3.75 flashes a second, and
+/// no comparison within 66 ms reaches 0.2, so the Trace Center 2024 proposal
+/// passes.
+#[test]
+fn a_gradual_pq_red_flash_counts_between_turning_points_of_the_bt709_share() {
+    let colours = (0..=16 * 16)
+        .map(|position: usize| {
+            let step = position % 16;
+            let [green, blue] = GRADUAL_PQ_LEG[if (position / 16).is_multiple_of(2) {
+                step
+            } else {
+                16 - step
+            }];
+            [460, green, blue]
+        })
+        .collect();
+    let gradual = Video {
+        frame_rate: (120, 1),
+        colours,
+        ..video(PQ, 10, [460, 380, 260], [460, 380, 260])
+    };
+    assert_eq!(gradual.verdicts(), [Fail, Fail, Fail, Fail, Pass]);
+    assert_eq!(
+        gradual.kinds(),
+        [
+            vec![FlashKind::Red],
+            vec![FlashKind::Red],
+            vec![FlashKind::Red],
+            vec![FlashKind::Red],
+            vec![]
+        ]
+    );
+    assert_eq!(
+        found(&gradual.definition()),
+        Found::Broke(vec![Broken::RedFlashes])
+    );
+}
+
+/// The reading under the content's own primaries stays as it is beside the
+/// one under BT.709 primaries (ADR 0334). Four frames of
+/// the red (400, 64, 64), one of (400, 64, 355) and one of (400, 343, 64),
+/// at 30 frames per second. The shares in the content's own primaries are
+/// 1, 0.6444 and 0.6815, those in BT.709 primaries 1.0940, 0.7751 and
+/// 0.8031, so the third colour is a saturated red in BT.709 primaries only.
+/// The second colour is 0.1885 from the first and 0.2089 from the third,
+/// and the third 0.2605 from the first. Under the own test the third colour
+/// falls from the first, two frames back, and the first rises from the
+/// third: ten transitions a second. Under the BT.709 test alone the third
+/// colour rises from the second and nothing falls, since the first is a
+/// saturated red there too and the second is too close to it: one run. The
+/// luminance stays between 7.1 and 15.7 cd/m2.
+#[test]
+fn a_fall_from_a_red_of_its_own_primaries_counts_before_a_rise_in_bt709_primaries() {
+    let cycle = [
+        [400, 64, 64],
+        [400, 64, 64],
+        [400, 64, 64],
+        [400, 64, 64],
+        [400, 64, 355],
+        [400, 343, 64],
+    ];
+    let flashing = Video {
+        frame_rate: (30, 1),
+        colours: cycle.into_iter().cycle().take(8 * 6 + 1).collect(),
+        ..video(PQ, 10, [400, 64, 64], [400, 64, 64])
+    };
+    assert_eq!(flashing.verdicts(), ALL_FAIL);
+    assert_eq!(flashing.kinds(), all_fail_for(&[FlashKind::Red]));
+    assert_eq!(
+        found(&flashing.definition()),
+        Found::Broke(vec![Broken::RedFlashes])
+    );
+}
+
+/// The transitions of the two red tests are counted apart, so a transition
+/// of the BT.709 test does not join a run of the own test (ADR 0334). At 30
+/// frames per second, five frames of the blue (64, 64, 748), one of
+/// (544, 457, 311), then `PQ_RED` and the blue in turn, with changes at
+/// frames 6, 11, 16, 21, 26, 31 and `last_rise`. (544, 457, 311) is a
+/// saturated red in BT.709 primaries only, with shares of 0.7030 and 0.8288.
+/// The blue is 0.4432 from it and 0.5299 from `PQ_RED`, and the three are at
+/// 77.35, 76.36 and 76.69 cd/m2.
+///
+/// Under the own test the seven changes are seven runs. With the last at
+/// frame 35 the first and the last are 29 frames apart, less than a second,
+/// which fails. With the last at frame 36 they are a second apart, which
+/// passes. Under the BT.709 test the first run starts a frame earlier, at
+/// the change to (544, 457, 311), so that test passes both.
+fn seven_red_runs_after_a_red_of_bt709_primaries_only(last_rise: usize) -> [Verdict; 6] {
+    const BLUE: [u16; 3] = [64, 64, 748];
+    let mut colours = vec![BLUE; 5];
+    colours.push([544, 457, 311]);
+    for change in [11, 16, 21, 26, 31, last_rise] {
+        let colour = if colours.len().is_multiple_of(2) {
+            PQ_RED
+        } else {
+            BLUE
+        };
+        colours.resize(change, colour);
+    }
+    colours.resize(last_rise + 30, PQ_RED);
+    six_verdicts(&Video {
+        frame_rate: (30, 1),
+        colours,
+        ..video(PQ, 10, BLUE, BLUE)
+    })
+}
+
+#[test]
+fn a_red_of_bt709_primaries_only_does_not_join_a_run_of_the_own_test() {
+    assert_eq!(
+        seven_red_runs_after_a_red_of_bt709_primaries_only(35),
+        [Fail; 6]
+    );
+    assert_eq!(
+        seven_red_runs_after_a_red_of_bt709_primaries_only(36),
+        [Pass; 6]
+    );
+}
+
+/// Four runs under each red test are not seven. At 25 frames per second,
+/// three frames each of (544, 457, 311), `PQ_RED`, (544, 457, 311),
+/// `PQ_RED`, (544, 457, 311), the blue (64, 64, 748), (544, 457, 311), the
+/// blue and (544, 457, 311). Under the own test `PQ_RED` rises and falls
+/// twice, four runs. Under the BT.709 test the first two colours are both
+/// saturated reds, and (544, 457, 311) falls to the blue and rises from it
+/// twice, four runs. In one count the eight changes would be seven runs
+/// within 0.84 s. The three colours are within 1 cd/m2 of each other, so no
+/// change is a luminance transition or a scene change, and every rule set
+/// passes.
+///
+/// The last colour stays to frame 36. The runs of the own test begin at
+/// frames 3, 6, 9 and 12 and those of the BT.709 test at frames 15, 18, 21
+/// and 24, so the red count rises to four at frame 12 and stays there: from
+/// frame 28 on, a second after frame 3, the own test has fewer runs within
+/// a second, one at frame 36, and the BT.709 test still its four.
+#[test]
+fn the_runs_of_the_two_red_tests_do_not_add_up() {
+    const RED_IN_BT709: [u16; 3] = [544, 457, 311];
+    const BLUE: [u16; 3] = [64, 64, 748];
+    let states = [
+        RED_IN_BT709,
+        PQ_RED,
+        RED_IN_BT709,
+        PQ_RED,
+        RED_IN_BT709,
+        BLUE,
+        RED_IN_BT709,
+        BLUE,
+        RED_IN_BT709,
+    ];
+    let shown = Video {
+        frame_rate: (25, 1),
+        colours: states
+            .into_iter()
+            .flat_map(|state| [state; 3])
+            .chain([RED_IN_BT709; 10])
+            .collect(),
+        ..video(PQ, 10, RED_IN_BT709, RED_IN_BT709)
+    };
+    let analysis = analyse(&shown.definition(), &RULE_SETS);
+    for result in &analysis.results {
+        assert_eq!(result.verdict, Pass, "{}", result.rule_set.standard);
+        // The red counts, each from its first frame up to the frame it ends at.
+        let red_counts: Vec<(i64, i64, u32)> = result
+            .transition_counts
+            .iter()
+            .filter(|stretch| stretch.kind == CountKind::Red)
+            .map(|stretch| (stretch.start.pts, stretch.end.pts, stretch.count))
+            .collect();
+        assert_eq!(
+            red_counts,
+            [(3, 6, 1), (6, 9, 2), (9, 12, 3), (12, 36, 4)],
+            "{}",
+            result.rule_set.standard
+        );
+    }
+}
+
+/// Two colours that are saturated reds in BT.709 primaries only make no red
+/// transition between them: a red transition has one saturated red and one
+/// colour that is none under the same test (ADR 0334). (514, 447, 64) and (573, 64, 501) have red
+/// shares of 0.8084 and 0.8212 in BT.709 primaries and less than 0.8 in the
+/// content's own, and are 0.2047 apart at 60.6 and 58.9 cd/m2. Such a pair
+/// needs light outside the P3 gamut.
+#[test]
+fn two_reds_of_bt709_primaries_only_make_no_red_transition() {
+    let photometer = Photometer::new(
+        PhotometricModel::Pq,
+        BitDepth::new(10).expect("10 bit is supported"),
+        Range::Narrow,
+        Primaries::Bt2020,
+    );
+    assert!(photometer.measure([514, 447, 64]).saturated_red);
+    assert!(photometer.measure([573, 64, 501]).saturated_red);
+    let shown = video(PQ, 10, [514, 447, 64], [573, 64, 501]);
+    let analysis = analyse(&shown.definition(), &RULE_SETS);
+    assert_eq!(analysis.results.len(), 6);
+    for result in &analysis.results {
+        assert_eq!(result.verdict, Pass, "{}", result.rule_set.standard);
+        // Not one red transition is counted.
+        assert!(
+            result
+                .transition_counts
+                .iter()
+                .all(|stretch| stretch.kind != CountKind::Red),
+            "{}",
+            result.rule_set.standard
+        );
+    }
 }
 
 #[test]

@@ -1,12 +1,55 @@
-//! Joining the findings of the two states of a rule set that counts luminance transitions under
-//! either reading: a frame fails when it fails under either, so the failures, warnings and counts
-//! of both become one result, see
-//! `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+//! Joining the findings of the states of a rule set that counts luminance transitions under
+//! either reading, or the red rule under either red test: a frame fails when it fails under
+//! either, so the failures, warnings and counts of the states become one result, see
+//! `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`
+//! and
+//! `docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md`.
 
 use crate::flash::balance::BalancedTransitions;
+use crate::flash::counting::Bounds;
 use crate::rule_set::FlashKind;
 
 use super::result::{CountKind, CountStretch, Failure, Limit, Warning, WarningKind};
+use super::spans::Span;
+
+/// What the two states differ in whose findings become one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Joining {
+    /// Their reading of luminance transitions (ADR 0325): the first state
+    /// comes first wherever the two tie.
+    LuminanceReadings,
+    /// Their red test (ADR 0334): the state that joins is that of the
+    /// second red test, and neither test comes first.
+    RedTests,
+}
+
+impl Span {
+    /// Takes in `other` as [`Failure::join`] does. Between the two red
+    /// tests, equal areas name the first window in row order, as two areas
+    /// of one frame do, and where both failures begin at one frame the
+    /// focus is the one that holds more pixels, then the first in row order.
+    fn join(&mut self, other: Self, joining: Joining) {
+        let position = |place: Option<Bounds>| place.map(|place| (place.top, place.left));
+        let (first, second) = (&self.failure, &other.failure);
+        let red_tests = joining == Joining::RedTests;
+        let takes_window = red_tests
+            && second.area_pixels == first.area_pixels
+            && position(second.window) < position(first.window);
+        let takes_focus = red_tests
+            && second.start.frame == first.start.frame
+            && (other.focus_pixels > self.focus_pixels
+                || (other.focus_pixels == self.focus_pixels
+                    && position(second.focus) < position(first.focus)));
+        self.failure.join(other.failure);
+        if takes_window {
+            self.failure.window = other.failure.window;
+        }
+        if takes_focus {
+            self.failure.focus = other.failure.focus;
+            self.focus_pixels = other.focus_pixels;
+        }
+    }
+}
 
 /// The place of a failure's limit in a result: luminance flashes, the
 /// limits of a relaxed tier, red flashes, then scene changes. Where two
@@ -28,13 +71,14 @@ fn rank(failure: &Failure) -> u8 {
 /// no frame, chosen to give the most transitions, then the most balanced
 /// ones: two that only follow each other add up, and of two that overlap the
 /// one with more counts.
-pub(super) fn failures(mut failures: Vec<Failure>, other: Vec<Failure>) -> Vec<Failure> {
+pub(super) fn failures(mut failures: Vec<Span>, other: Vec<Span>, joining: Joining) -> Vec<Span> {
     failures.extend(other);
-    failures.sort_by_key(|failure| (rank(failure), failure.start.frame));
-    let mut joined: Vec<Failure> = Vec::with_capacity(failures.len());
+    failures.sort_by_key(|span| (rank(&span.failure), span.failure.start.frame));
+    let mut joined: Vec<Span> = Vec::with_capacity(failures.len());
     // The frames and balanced transitions of the failures each joined one took in.
     let mut members: Vec<Vec<Member>> = Vec::with_capacity(failures.len());
-    for failure in failures {
+    for span in failures {
+        let failure = span.failure;
         let member = Member {
             start: failure.start.frame,
             end: failure.end.frame,
@@ -42,24 +86,24 @@ pub(super) fn failures(mut failures: Vec<Failure>, other: Vec<Failure>) -> Vec<F
         };
         match (joined.last_mut(), members.last_mut()) {
             (Some(last), Some(taken))
-                if rank(last) == rank(&failure)
-                    && failure.start.frame <= last.end.frame.saturating_add(1) =>
+                if rank(&last.failure) == rank(&failure)
+                    && failure.start.frame <= last.failure.end.frame.saturating_add(1) =>
             {
-                last.join(failure);
+                last.join(span, joining);
                 taken.push(member);
             }
             _ => {
-                joined.push(failure);
+                joined.push(span);
                 members.push(vec![member]);
             }
         }
     }
-    for (failure, taken) in joined.iter_mut().zip(&mut members) {
-        failure.balanced_transitions = most_balanced_without_a_shared_frame(taken);
+    for (span, taken) in joined.iter_mut().zip(&mut members) {
+        span.failure.balanced_transitions = most_balanced_without_a_shared_frame(taken);
     }
     // The sort keeps the order of the limits where two failures begin at the
     // same frame.
-    joined.sort_by_key(|failure| failure.start.frame);
+    joined.sort_by_key(|span| span.failure.start.frame);
     joined
 }
 
@@ -146,13 +190,27 @@ pub(super) struct Timelines<'a> {
     pub(super) held_at_the_last_frame: &'a [CountKind],
 }
 
-/// The count timelines of both states, kind by kind in the order of
-/// `counts`: at every moment the larger count of the two.
-pub(super) fn counts(counts: Timelines<'_>, other: Timelines<'_>) -> Vec<CountStretch> {
+/// The count timelines of both states, kind by kind: at every moment the
+/// larger count of the two. Two readings of luminance transitions give the
+/// kinds in the order of `counts`, then those `other` alone has. With the
+/// second red test the kinds come in the order one state gives them,
+/// whichever test has the red count.
+pub(super) fn counts(
+    counts: Timelines<'_>,
+    other: Timelines<'_>,
+    joining: Joining,
+) -> Vec<CountStretch> {
     let mut kinds = Vec::new();
-    for stretch in counts.stretches.iter().chain(other.stretches) {
-        if !kinds.contains(&stretch.kind) {
-            kinds.push(stretch.kind);
+    match joining {
+        Joining::LuminanceReadings => {
+            for stretch in counts.stretches.iter().chain(other.stretches) {
+                if !kinds.contains(&stretch.kind) {
+                    kinds.push(stretch.kind);
+                }
+            }
+        }
+        Joining::RedTests => {
+            kinds.extend([CountKind::Luminance, CountKind::Red, CountKind::SceneChange]);
         }
     }
     let of_kind = |timelines: &Timelines<'_>, kind| -> (Vec<CountStretch>, bool) {
@@ -254,7 +312,7 @@ fn covering_stretch<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{failures, larger_count, warnings};
+    use super::{Joining, Span, larger_count, warnings};
     use crate::analysis::result::{
         CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind,
     };
@@ -307,6 +365,76 @@ mod tests {
             }),
             lenient: LenientOutcome::REMAINS,
         }
+    }
+
+    /// The failures of two readings of luminance transitions as one.
+    fn failures(failures: Vec<Failure>, other: Vec<Failure>) -> Vec<Failure> {
+        let spans = |failures: Vec<Failure>| {
+            failures
+                .into_iter()
+                .map(|failure| Span {
+                    failure,
+                    focus_pixels: 0,
+                })
+                .collect()
+        };
+        super::failures(spans(failures), spans(other), Joining::LuminanceReadings)
+            .into_iter()
+            .map(|span| span.failure)
+            .collect()
+    }
+
+    #[test]
+    fn only_the_two_red_tests_choose_the_window_and_the_focus_by_what_they_hold() {
+        // Two failures of the same frames and the same area, the first at
+        // column 6 and the second at column 0, which comes first in row
+        // order. Each has its place as its window and its focus, and the
+        // focus holds the pixels of `focus_pixels`.
+        let square = |left| Bounds {
+            left,
+            top: 0,
+            right: left + 2,
+            bottom: 2,
+        };
+        let places = |kind, focus_pixels: [u32; 2], joining| {
+            let span = |place, focus_pixels| Span {
+                failure: Failure {
+                    kind,
+                    window: Some(place),
+                    focus: Some(place),
+                    balanced_transitions: None,
+                    ..flashes(5, 9, 0, 0)
+                },
+                focus_pixels,
+            };
+            let joined = super::failures(
+                vec![span(square(6), focus_pixels[0])],
+                vec![span(square(0), focus_pixels[1])],
+                joining,
+            );
+            assert_eq!(joined.len(), 1);
+            (joined[0].failure.window, joined[0].failure.focus)
+        };
+        // Two readings of luminance transitions keep those of the first.
+        assert_eq!(
+            places(FlashKind::Luminance, [3, 4], Joining::LuminanceReadings),
+            (Some(square(6)), Some(square(6)))
+        );
+        // The two red tests name the first window in row order, and the
+        // focus that holds more pixels,
+        assert_eq!(
+            places(FlashKind::Red, [3, 4], Joining::RedTests),
+            (Some(square(0)), Some(square(0)))
+        );
+        assert_eq!(
+            places(FlashKind::Red, [4, 3], Joining::RedTests),
+            (Some(square(0)), Some(square(6)))
+        );
+        // or of two with as many pixels the first in row order.
+        assert_eq!(
+            places(FlashKind::Red, [4, 4], Joining::RedTests),
+            (Some(square(0)), Some(square(0)))
+        );
     }
 
     #[test]

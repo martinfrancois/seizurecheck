@@ -133,3 +133,4 @@ HDR reading uses "160 or above" and "more than 1/8" in the same way
 | Checkerboards; how slow a drift is stationary and what flows smoothly | [ADR 0097](../adr/0097-checkerboards-are-not-counted.md) and [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) |
 | Viewing distance for patterns | [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md) |
 | Who may override: Note 1 allows regional and distributor variations | seizurecheck reports against the Recommendation's text only |
+| In which primaries the red share is read, which decides whether the same light is a saturated red in a BT.709 file and in a wide-gamut one | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): a share of 0.8 or more in the content's own primaries or in BT.709 primaries, and the red rule read under each of the two tests apart |

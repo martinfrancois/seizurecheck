@@ -199,8 +199,8 @@ of exactly 1/17 SHALL be no transition. The boundary is recorded in ADR 0052.
 
 #### Scenario: PQ, a contrast of exactly 1/17 at exactly 160 cd/m2
 
-- **WHEN** 10-bit PQ content flashes between (624, 505, 435), exactly 160 cd/m2, and (516, 576,
-  545), exactly 180 cd/m2
+- **WHEN** 10-bit narrow-range PQ content in BT.2020 primaries flashes between (398, 495, 768),
+  exactly 160 cd/m2, and (516, 576, 545), exactly 180 cd/m2
 - **THEN** no change is a transition
 
 #### Scenario: PQ, one unit below 160 cd/m2

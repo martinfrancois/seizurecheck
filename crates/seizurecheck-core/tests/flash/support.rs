@@ -462,12 +462,24 @@ impl AnalysisMemory {
             .iter()
             .filter(|rule| rule.luminance_flash.luminance_transition == LuminanceTransition::Either)
             .count();
+        // Content with a second red test reads the red rule a second time:
+        // the two readings of gradual red changes again, and one more state
+        // per rule set, taken as large as a second reading of luminance
+        // transitions. This part is an estimate for the videos of these
+        // tests that no run measured.
+        // Every set of primaries but the two that have the own test alone
+        // is taken to have it, so a new set gets the estimate for two tests.
+        let second_red_test = u64::from(!matches!(
+            format.colour.primaries,
+            Primaries::Bt709 | Primaries::Bt601Line525
+        ));
+        let gradual_red = 90 * single_channel + 102 * share_extrema;
         let bytes = pixels
             * (70
                 + 63 * count(rule_sets.len())
-                + 90 * single_channel
-                + 102 * share_extrema
+                + gradual_red
                 + 70 * count(either)
+                + second_red_test * (gradual_red + 70 * count(rule_sets.len()))
                 + 55 * count(pattern_detectors(format, rule_sets)));
         let mut held = ANALYSIS_BYTES_HELD
             .lock()

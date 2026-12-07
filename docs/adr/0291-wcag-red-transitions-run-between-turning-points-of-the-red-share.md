@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers]
 
 # WCAG red transitions run between turning points of the red share
 
+Narrowed by [ADR 0334](0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): content in 625-line, P3 and BT.2020 primaries has a second red test, the share in BT.709 primaries, and the turning points are followed once under each test with the share of that test. Two saturated reds of the second test can be more than 0.2 apart in BT.2020 primaries, and ADR 0334 says what counts then.
+
 ## Context and Problem Statement
 
 [ADR 0280](0280-count-synchronized-single-channel-red-excursions.md) made WCAG count a gradual

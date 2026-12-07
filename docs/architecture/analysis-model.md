@@ -224,7 +224,10 @@ The steps, all in integers ([ADR
    0057](../adr/0057-luminance-weights-as-the-standards-print-them-and-the-chromaticity-matrix-of-wcag.md)).
 4. `black = (R + G + B == 0)` and `red = R > 0 and R >= 4 * (G + B)`, on the linear values of
    step 2. The red test is R/(R+G+B) >= 0.8 without a division. Black has no red share and is
-   not a saturated red.
+   not a saturated red. Content in 625-line, P3 and BT.2020 primaries gets a second flag from
+   the same test on its light in BT.709 primaries, which comes from a 3 by 3 matrix in units of
+   1/65,536 and can be below zero
+   ([ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md)).
 5. A black pixel has no chromaticity, and photometry gives it no `u` and `v`. Otherwise `X`, `Y`,
    `Z` come from the linear values with the integer matrix of the content's primaries, in units of
    1/65,536. For BT.709 and sRGB primaries it is the matrix of WCAG's Understanding page for
@@ -241,6 +244,8 @@ Cinema-white P3 uses the native-white integer XYZ matrix
 65536; the matrix Y row stays independently rounded. The existing five primary sets, transfer
 tables and formulas remain unchanged. ADR 0278 gives the independent saturated-red region
 bound of approximately 0.1762222927, below 0.2, for this matrix and nonnegative linear RGB.
+That bound is for the red share in the content's own primaries. Under the second red test of
+ADR 0334 the region of saturated reds reaches about 0.1997, still below 0.2.
 That geometric bound does not settle other temporal red-flash issues.
 
 For primary sets admitted to HLG analysis, HLG needs one more step because its display light
@@ -380,8 +385,8 @@ transition all the same: the screen changes in one step. A rise that takes two f
 frames per second is none, because its second frame comes 100 ms after its first.
 
 A red transition exists at frame `k` when exactly one of the two states is a saturated red and the
-two states differ by the rule set's chromaticity distance, or the other state is black. Details
-under
+two states differ by the rule set's chromaticity distance, or the other state is black. Content
+with two red tests is read under each apart. Details under
 [Red flashes](#red-flashes).
 
 ## Counting
@@ -632,7 +637,7 @@ function red_transition(samples, k):
     if code values[k] == code values[k-1]:
         return none                                  # the pixel did not change at k, ADR 0071
     for j = k-1 down to oldest_sample(k):            # as for a luminance transition
-        if red[j] != red[k] and far(j, k):
+        if red[j] != red[k] and far(j, k):           # red[] under one red test, ADR 0334
             return INTO_RED if red[k] else OUT_OF_RED
     return none
 
@@ -645,8 +650,27 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
 - Red share on linear values. Trace's lists only come out with the share taken after the
   transfer function: 137 of 138 broadcast expectations, against 117 with the share of the stored
   values. ISO Annex C and the WCAG definition say the same.
-- In the content's own primaries. ISO Annex C notes that the saturated-red region depends on
-  the primaries. The share and the XYZ matrix use the primaries of the colour description.
+- In the content's own primaries or in BT.709 primaries. A colour is a saturated red when its
+  share is 0.8 or more in either, so that light that is a saturated red in a BT.709 file is one
+  in a wide-gamut file too, up to the rounding of the light and of the conversion. These are two red tests. Content in BT.709 and 525-line primaries
+  has the own test alone, because the other finds no further red there. Content in 625-line, P3
+  and BT.2020 primaries has both. WCAG defines the share on linear sRGB values, and ISO Annex C
+  draws one region for PAL and HDTV and one for NTSC. The XYZ matrix uses the primaries of the
+  colour description
+  ([ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md)).
+- The red rule is read under each test apart: a red transition has one colour that passes a
+  test and one that fails the same test. Every reading, the comparison within 66 ms and each
+  gradual one, runs once per test, with the flags and shares of that test and counts of its own.
+  A frame fails when it fails under either test, joined as the two readings of luminance
+  transitions are (ADR 0325). So every transition and every count of the own test stays as it
+  was. The second test adds red findings alone. A red failure that both tests find reports the
+  larger of the two areas, on a tie the first window in row order, and under the Trace proposal
+  the focus of the test that fails first, or of the one that holds more pixels where both begin
+  at one frame. The count timelines of such content come luminance, red, scene changes. The two
+  readings of luminance transitions join as before, so content with one red test keeps its
+  results. A failure that the second test alone finds rests on the interpretation
+  `red-share-in-bt709-primaries`. Two colours that are saturated reds in BT.709 primaries only make no transition between
+  them, which needs BT.2020 light outside the Display P3 gamut to be 0.2 apart (ADR 0334).
 - Red and luminance count separately, each against the same count and area limits (WCAG,
   ISO 5.2.3 and the Trace proposal say so; for ITU-R and Ofcom, step 1b). A video fails when
   either count exceeds the limit. Merging both kinds into one sequence agrees with 131 of 138
@@ -1046,7 +1070,8 @@ What the code has of this today, and where it differs:
   stores its frame number in 30 bits (`AnalysisError::TooManyFrames`). `finish` refuses a video
   without frames, which gets no verdict.
 - The detector is three kinds of stage: photometry per photometric model, detection per
-  photometric model, lookback and critical difference or chromaticity distance, and counting per
+  photometric model, lookback and critical difference or chromaticity distance, for red also per
+  red test and per reading of a red transition, and counting per
   detection, transition limit, merge interval and admission rule. One ring, as long as the
   highest limit needs, serves every limit of every rule set that counts in a stage. Luminance and
   red each have their detection and counting stages.
@@ -1108,7 +1133,7 @@ What the code has of this today, and where it differs:
   of the chromaticity, and stores a run as its frame number shifted left by two, with a bit for
   its direction and one for whether it started after a pause. At 30 frames per second that is 24
   bytes per pixel for the code values, 20 per photometric model for luminance and the
-  saturated-red flag, 1 per detection stage and 32 per counting stage: seven ring places of 4
+  saturated-red flag, or 24 on content with two red tests, which keeps a second flag, 1 per detection stage and 32 per counting stage: seven ring places of 4
   bytes and 4 for the last transition
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
@@ -1255,6 +1280,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
+| Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex C; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
 | Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | owner's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |

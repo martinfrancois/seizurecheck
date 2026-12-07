@@ -75,9 +75,10 @@ const SYSTEM_GAMMA_STEP_BITS: u32 = 8;
 /// flash and red flash thresholds. The same definition applies under ITU-R
 /// BT.1702-3, Ofcom and NHK/JBA, whose texts give no number, see
 /// `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
-const SATURATED_RED_SHARE_NUMERATOR: u64 = 4;
+/// [`RedShareLight`] says in which primaries the share is read.
+const SATURATED_RED_SHARE_NUMERATOR: i64 = 4;
 /// See [`SATURATED_RED_SHARE_NUMERATOR`].
-const SATURATED_RED_SHARE_DENOMINATOR: u64 = 5;
+const SATURATED_RED_SHARE_DENOMINATOR: i64 = 5;
 
 /// The display a rule set assumes for SDR video. sRGB content does not depend
 /// on it. Content that states a display gamma of 2.2 keeps that display under
@@ -353,6 +354,32 @@ struct PrimaryConstants {
     luminance_weights: [u64; 3],
     /// Linear R, G, B to CIE X, Y, Z, in units of 1/65,536.
     xyz: [[u64; 3]; 3],
+    /// Whether the content has a second red test, on BT.709 light.
+    red_share: RedShareLight,
+}
+
+/// The light a red share R/(R+G+B) is taken from.
+///
+/// A colour is a saturated red when its red share is 4/5 or more in the
+/// content's own primaries or in BT.709 primaries, so that light that is a
+/// saturated red in a BT.709 file is one in every file that holds it, up
+/// to the rounding of the light and of the matrix, see
+/// `docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md`.
+/// These are two red tests, [`RedTest`], and the red rule is read under
+/// each apart. For every set of primaries here, one of the two regions
+/// holds the other. `tests/photometry.rs` holds a red on both sides of the
+/// limit for each matrix.
+enum RedShareLight {
+    /// The own test alone: BT.709 itself, and the 525-line primaries, whose
+    /// own region holds the one of BT.709 primaries.
+    Own,
+    /// A second test on the same light in BT.709 primaries, for primaries
+    /// whose reds reach further there than in their own: linear R, G, B to
+    /// linear BT.709 R, G, B in units of 1/65,536, with the white the
+    /// content has. The matrix comes from the chromaticities of the two
+    /// sets of primaries, with exact fractions, each entry rounded to the
+    /// nearest unit. That moves a share near 4/5 by less than 0.00001.
+    Bt709([[i64; 3]; 3]),
 }
 
 impl PrimaryConstants {
@@ -371,11 +398,23 @@ impl PrimaryConstants {
         Self::with_red_and_blue_weights(xyz[1][0], xyz[1][2], xyz)
     }
 
-    /// Green takes what red and blue leave of 65,536.
+    /// Green takes what red and blue leave of 65,536. The red share is read
+    /// in the content's own light unless [`Self::with_the_red_share_in_bt709`]
+    /// follows.
     const fn with_red_and_blue_weights(red: u64, blue: u64, xyz: [[u64; 3]; 3]) -> Self {
         Self {
             luminance_weights: [red, (1 << FRACTION_BITS) - red - blue, blue],
             xyz,
+            red_share: RedShareLight::Own,
+        }
+    }
+
+    /// The same numbers, with the red share read in BT.709 light, which
+    /// `to_bt709` turns the content's own light into.
+    const fn with_the_red_share_in_bt709(self, to_bt709: [[i64; 3]; 3]) -> Self {
+        Self {
+            red_share: RedShareLight::Bt709(to_bt709),
+            ..self
         }
     }
 }
@@ -409,7 +448,9 @@ const BT709: PrimaryConstants = PrimaryConstants::with_printed_weights(
 /// BT.601 primaries of 525-line systems (SMPTE 170M): red 0.630, 0.340, green
 /// 0.310, 0.595, blue 0.155, 0.070, white 0.3127, 0.3290. No standard prints
 /// their luminance weights, so the weights come from the matrix's Y row:
-/// 13,918, 45,945 and 5,673 units.
+/// 13,918, 45,945 and 5,673 units. They have the own red test alone: in
+/// their light the BT.709 test is `r >= 4.34 g + 4.66 b`, inside the own
+/// test `r >= 4 g + 4 b`.
 const BT601_LINE_525: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
     [25_790, 23_938, 12_562],
     [13_918, 45_945, 5_673],
@@ -420,15 +461,23 @@ const BT601_LINE_525: PrimaryConstants = PrimaryConstants::with_weights_of_the_m
 /// green 0.29, 0.60, blue 0.15, 0.06, white 0.3127, 0.3290. The weights come
 /// from the matrix's Y row, whose rounded entries sum to 65,535: 14,549,
 /// 46,312 and 4,675 units.
+///
+/// The second red test reads BT.709 light: in the content's own light it
+/// is `r >= 3.92 g + 3.79 b`, which holds the own test.
 const BT601_LINE_625: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
     [28_217, 22_384, 11_688],
     [14_549, 46_311, 4_675],
     [1_323, 8_490, 61_559],
-]);
+])
+.with_the_red_share_in_bt709([[68_422, -2_886, 0], [0, 65_536, 0], [0, 773, 64_763]]);
 
 /// BT.2020 primaries: red 0.708, 0.292, green 0.170, 0.797, blue 0.131, 0.046,
 /// white 0.3127, 0.3290. Weights: 0.2627, 0.6780 and 0.0593 (ITU-R BT.2020-2,
 /// Table 4), which give 17,216, 44,434 and 3,886 units.
+///
+/// The second red test reads BT.709 light: in the content's own light it
+/// is `r >= 2.11 g + 2.02 b`, which holds the own test. Its reds reach
+/// from the red primary to an orange 0.2620 from it.
 const BT2020: PrimaryConstants = PrimaryConstants::with_printed_weights(
     &BT2020_LUMA_WEIGHTS,
     [
@@ -436,16 +485,29 @@ const BT2020: PrimaryConstants = PrimaryConstants::with_printed_weights(
         [17_216, 44_433, 3_886],
         [0, 1_840, 69_533],
     ],
-);
+)
+.with_the_red_share_in_bt709([
+    [108_822, -38_512, -4_774],
+    [-8_163, 74_246, -547],
+    [-1_190, -6_592, 73_317],
+]);
 
 /// P3 primaries with the D65 white (SMPTE EG 432-1): red 0.680, 0.320,
 /// green 0.265, 0.690, blue 0.150, 0.060, white 0.3127, 0.3290. No standard
 /// prints their luminance weights, so the weights come from the matrix's Y
 /// row: 15,006, 45,334 and 5,196 units.
+///
+/// The second red test reads BT.709 light: in the content's own light it
+/// is `r >= 2.77 g + 2.99 b`, which holds the own test.
 const P3_D65: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
     [31_888, 17_411, 12_990],
     [15_006, 45_334, 5_196],
     [0, 2_957, 68_416],
+])
+.with_the_red_share_in_bt709([
+    [80_278, -14_742, 0],
+    [-2_756, 68_292, 0],
+    [-1_287, -5_153, 71_976],
 ]);
 
 /// H.273 V4, section 8.1, Table 2 code 11: P3 primaries with white
@@ -453,11 +515,42 @@ const P3_D65: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
 /// unit; green's luminance weight is the remainder, 47,291 units.
 /// Retaining this native white avoids silently adapting to D65, see
 /// `docs/adr/0278-cinema-white-p3-keeps-independent-colour-tags.md`.
+///
+/// The second red test reads BT.709 light with the white the content has,
+/// not adapted to D65: in the content's own light it is
+/// `r >= 3.16 g + 2.84 b`, which holds the own test.
 const P3_CINEMA: PrimaryConstants = PrimaryConstants::with_weights_of_the_matrix([
     [29_175, 18_162, 11_291],
     [13_729, 47_290, 4_516],
     [0, 3_084, 59_464],
+])
+.with_the_red_share_in_bt709([
+    [73_447, -15_378, 0],
+    [-2_522, 71_240, 0],
+    [-1_177, -5_376, 62_559],
 ]);
+
+/// The light of a pixel in the content's own primaries, signed as the red
+/// tests take it.
+fn own_share_light(light: [u64; 3]) -> [i64; 3] {
+    light.map(|component| i64::try_from(component).expect("a table entry is at most MAX_LIGHT"))
+}
+
+/// One of the two tests of a saturated red, see [`RedShareLight`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RedTest {
+    /// The red share in the content's own primaries.
+    Own,
+    /// The red share of the same light in BT.709 primaries, for content
+    /// whose saturated reds reach further there.
+    Bt709,
+}
+
+/// Whether content in `primaries` has the second red test, the red share in
+/// BT.709 primaries, beside the one in its own.
+pub(crate) fn reads_the_red_share_in_bt709(primaries: Primaries) -> bool {
+    matches!(constants(primaries).red_share, RedShareLight::Bt709(_))
+}
 
 fn constants(primaries: Primaries) -> &'static PrimaryConstants {
     match primaries {
@@ -544,7 +637,7 @@ impl Photometer {
         let light = rgb.map(|code| self.light(code));
         PixelPhotometry {
             luminance: self.luminance_of(light),
-            saturated_red: is_saturated_red(light),
+            saturated_red: is_saturated_red(self.red_share_light_of(light)),
             chromaticity: self
                 .exact_chromaticity(light)
                 .map(ExactChromaticity::rounded),
@@ -564,7 +657,10 @@ impl Photometer {
     #[must_use]
     pub fn luminance_and_saturated_red(&self, rgb: [u16; 3]) -> (u32, bool) {
         let light = rgb.map(|code| self.light(code));
-        (self.luminance_of(light), is_saturated_red(light))
+        (
+            self.luminance_of(light),
+            is_saturated_red(self.red_share_light_of(light)),
+        )
     }
 
     /// Where the colour of one pixel lies on the CIE 1976 u'v' diagram, or
@@ -622,10 +718,48 @@ impl Photometer {
             .collect()
     }
 
-    /// The linear light of each component of one pixel, in the units of
-    /// [`Self::table`]. All three are zero for a pixel without light.
-    pub(crate) fn linear_light(&self, rgb: [u16; 3]) -> [u64; 3] {
-        rgb.map(|code| self.light(code))
+    /// The light of one pixel that its red share under `test` is taken
+    /// from, see [`RedShareLight`]. All three are zero for a pixel without
+    /// light, and for no other pixel.
+    pub(crate) fn share_light(&self, test: RedTest, rgb: [u16; 3]) -> [i64; 3] {
+        let light = rgb.map(|code| self.light(code));
+        match test {
+            RedTest::Own => own_share_light(light),
+            RedTest::Bt709 => self.red_share_light_of(light),
+        }
+    }
+
+    /// The luminance of one pixel and whether it is a saturated red in the
+    /// content's own primaries.
+    pub(crate) fn luminance_and_own_red(&self, rgb: [u16; 3]) -> (u32, bool) {
+        let light = rgb.map(|code| self.light(code));
+        (
+            self.luminance_of(light),
+            is_saturated_red(own_share_light(light)),
+        )
+    }
+
+    /// Whether one pixel is a saturated red in BT.709 primaries, for
+    /// content that has that test.
+    pub(crate) fn is_red_in_bt709(&self, rgb: [u16; 3]) -> bool {
+        is_saturated_red(self.red_share_light_of(rgb.map(|code| self.light(code))))
+    }
+
+    /// The light the red share of a pixel with this light per component is
+    /// taken from. A component of BT.709 light is below zero for a colour
+    /// outside the BT.709 gamut. An entry of a matrix is below 2^17 and a
+    /// component at most [`MAX_LIGHT`], 2^30, so a component of the result
+    /// stays below 2^49 and the sum of the three below 2^51. Every column
+    /// of a matrix sums to more than zero, so that sum is above zero for any
+    /// light.
+    fn red_share_light_of(&self, light: [u64; 3]) -> [i64; 3] {
+        let light = own_share_light(light);
+        match &constants(self.primaries).red_share {
+            RedShareLight::Own => light,
+            RedShareLight::Bt709(to_bt709) => {
+                to_bt709.map(|row| row[0] * light[0] + row[1] * light[1] + row[2] * light[2])
+            }
+        }
     }
 
     fn light(&self, code: u16) -> u64 {
@@ -677,9 +811,11 @@ fn hlg_display_luminance(system_gamma: &[u32], scene: u32) -> u32 {
     below + u32::try_from(share).expect("no more than one step of a u32 table")
 }
 
-/// `R / (R + G + B) >= 4/5` without a division. A pixel without light has no
-/// red share and is not a saturated red.
-pub(crate) fn is_saturated_red([red, green, blue]: [u64; 3]) -> bool {
+/// `R / (R + G + B) >= 4/5` without a division, on the light of
+/// [`Photometer::share_light`]. A pixel without light has no red share
+/// and is not a saturated red, and neither is one whose red light is below
+/// zero.
+pub(crate) fn is_saturated_red([red, green, blue]: [i64; 3]) -> bool {
     red > 0
         && red * SATURATED_RED_SHARE_DENOMINATOR
             >= (red + green + blue) * SATURATED_RED_SHARE_NUMERATOR

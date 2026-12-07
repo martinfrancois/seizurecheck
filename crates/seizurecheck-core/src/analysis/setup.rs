@@ -12,7 +12,9 @@ use crate::flash::extended::ExtendedFlashingState;
 use crate::flash::scene::SceneChanges;
 use crate::frame::{FrameError, FrameFormat};
 use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, PatternRuleState, Staging};
-use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, PhotometricModel};
+use crate::photometry::{
+    LUMINANCE_UNITS_PER_CD_M2, PhotometricModel, RedTest, reads_the_red_share_in_bt709,
+};
 use crate::rule_set::{
     Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, Interval, LenientReading,
     LuminanceTransition, Numbers, PatternRule, Region, RuleSet, SceneChangeRule,
@@ -32,11 +34,13 @@ use super::spans::{Counts, Gate, Spans};
 use super::stages::{Detection, GradualRed};
 use super::tier::TierState;
 
-/// The reading of luminance transitions one state of a rule set counts, and
-/// whether its findings join those of the state before it.
+/// The reading of luminance transitions one state of a rule set counts, the
+/// red test its red rule goes by, and whether its findings join those of the
+/// state before it.
 #[derive(Clone, Copy, Debug)]
 struct Reading {
-    reading: LuminanceTransition,
+    luminance: LuminanceTransition,
+    red_test: RedTest,
     joins: bool,
 }
 
@@ -166,6 +170,8 @@ impl Analyzer {
     /// per reading: the one between turning points, then the one within the
     /// lookback, which joins its findings to the state before it, see
     /// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+    /// Content with a second red test adds a state that joins in the same
+    /// way.
     fn add_rule_set(
         &mut self,
         rule_set: &RuleSet,
@@ -175,14 +181,29 @@ impl Analyzer {
         band: Band,
         pixels: usize,
     ) {
-        let state = |reading, joins| Reading { reading, joins };
-        let readings = match rule_set.luminance_flash.luminance_transition {
+        let state = |luminance, joins| Reading {
+            luminance,
+            red_test: RedTest::Own,
+            joins,
+        };
+        let mut readings = match rule_set.luminance_flash.luminance_transition {
             LuminanceTransition::Either => vec![
                 state(LuminanceTransition::AdjacentExtrema, false),
                 state(LuminanceTransition::WithinLookback, true),
             ],
             reading => vec![state(reading, false)],
         };
+        // Content with a second red test gets one more state, which reads
+        // the red rule under that test and joins its findings in the same
+        // way, see
+        // docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md
+        if reads_the_red_share_in_bt709(self.format.colour.primaries) {
+            readings.push(Reading {
+                red_test: RedTest::Bt709,
+                joins: true,
+                ..readings[0]
+            });
+        }
         for reading in readings {
             self.add_rule_state(rule_set, reading, selection, numbers, level, band, pixels);
         }
@@ -190,8 +211,11 @@ impl Analyzer {
 
     /// Adds the state of `rule_set` that counts luminance transitions under
     /// `reading`, with the arguments of [`Self::add_rule_set`]. A state that
-    /// joins the one before it counts flashes alone: the state before it
-    /// reads the gradual red changes, the scene changes and the patterns.
+    /// joins counts flashes alone: the first state of the rule set reads the
+    /// scene changes and the patterns, and the first state of each red test
+    /// reads the gradual red changes under that test. The state of the
+    /// second red test judges red flashes alone, so it has no relaxed tier
+    /// and no warning for extended flashing.
     #[expect(
         clippy::too_many_arguments,
         reason = "the arguments of add_rule_set and the reading it chose; a struct would be built for this call alone"
@@ -226,7 +250,7 @@ impl Analyzer {
             photometry,
             critical_difference,
             rule.lookback,
-            reading.reading,
+            reading.luminance,
         );
         // A relaxed tier asks how strong a transition is.
         self.detections[detection].measures_origins |= rule_set.relaxed_tier.is_some();
@@ -234,37 +258,19 @@ impl Analyzer {
             photometry,
             red_rule.chromaticity_distance,
             rule.lookback,
+            reading.red_test,
             None,
         );
         let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format);
-        // Red flashes have no tier and no warning for extended flashing.
-        let mut kinds = [
-            (
-                FlashKind::Luminance,
-                rule.clause,
-                Detection::Luminance(detection),
-                luminance_limits_asked(rule_set),
-            ),
-            (
-                FlashKind::Red,
-                red_rule.clause,
-                Detection::Red(red_detection),
-                [rule.transition_limit(), 0],
-            ),
-        ]
-        .map(|(kind, clause, detection, asked)| {
-            let counting = self.counting_stage(
-                detection,
-                rule,
-                asked,
-                admission,
-                rule_set.leading_edges_frames_apart(),
-                pixels,
-            );
-            KindState::new(kind, clause, counting)
-        });
-        if let Some(cohort_admission) = CohortAdmission::of(admission).filter(|_| !reading.joins) {
-            kinds[1].cohorts = self.gradual_red_cohorts(photometry, rule_set, cohort_admission);
+        let mut kinds = self.kind_states(rule_set, detection, red_detection, admission, pixels);
+        // Each red test has its gradual readings once: the state that joins
+        // for its reading of luminance transitions shares the red test of
+        // the state before it.
+        let reads_gradual_red = !reading.joins || reading.red_test == RedTest::Bt709;
+        if let Some(cohort_admission) = CohortAdmission::of(admission).filter(|_| reads_gradual_red)
+        {
+            kinds[1].cohorts =
+                self.gradual_red_cohorts(photometry, rule_set, cohort_admission, reading.red_test);
         }
         let scene = rule_set
             .scene_change
@@ -287,9 +293,11 @@ impl Analyzer {
         });
         let window = window_of(rule.area.region, self.viewing_condition, &self.format);
         let region = window.map_or(frame_pixels(self.frame), Window::pixels);
+        let judges_luminance = reading.red_test == RedTest::Own;
         self.rules.push(RuleState {
             rule_set: *rule_set,
             joins_the_state_before: reading.joins,
+            red_test: reading.red_test,
             small_bursts: SmallBursts::for_rule(rule, region),
             selection,
             photometric_model: model,
@@ -299,17 +307,61 @@ impl Analyzer {
             red_detection,
             window,
             kinds,
-            tier: rule_set.relaxed_tier.map(|tier| {
-                let strength = tier.strength_for(numbers);
-                TierState::new(tier, strength, pixels, evaluated.clone())
-            }),
+            tier: rule_set
+                .relaxed_tier
+                .filter(|_| judges_luminance)
+                .map(|tier| {
+                    let strength = tier.strength_for(numbers);
+                    TierState::new(tier, strength, pixels, evaluated.clone())
+                }),
             scene,
             pattern,
             extended: rule_set
                 .extended_flashing
+                .filter(|_| judges_luminance)
                 .map(|rule| ExtendedFlashingState::new(rule, region)),
             evaluated,
         });
+    }
+
+    /// The states of the two kinds of flash of one state of `rule_set`,
+    /// luminance flashes then red flashes, each with a counting stage on the
+    /// detection stage given for it.
+    fn kind_states(
+        &mut self,
+        rule_set: &RuleSet,
+        detection: usize,
+        red_detection: usize,
+        admission: AdmissionRule,
+        pixels: usize,
+    ) -> [KindState; 2] {
+        let rule = &rule_set.luminance_flash;
+        // Red flashes have no tier and no warning for extended flashing.
+        [
+            (
+                FlashKind::Luminance,
+                rule.clause,
+                Detection::Luminance(detection),
+                luminance_limits_asked(rule_set),
+            ),
+            (
+                FlashKind::Red,
+                rule_set.red_flash.clause,
+                Detection::Red(red_detection),
+                [rule.transition_limit(), 0],
+            ),
+        ]
+        .map(|(kind, clause, detection, asked)| {
+            let counting = self.counting_stage(
+                detection,
+                rule,
+                asked,
+                admission,
+                rule_set.leading_edges_frames_apart(),
+                pixels,
+            );
+            KindState::new(kind, clause, counting)
+        })
     }
 
     /// Splits the work on each frame over `threads` threads, which the
@@ -416,12 +468,14 @@ impl Analyzer {
     }
 
     /// The counts of the readings of gradual red changes that `rule_set`
-    /// selects, each with a detection stage of its own.
+    /// selects, under the red test `test`, each with a detection stage of
+    /// its own.
     fn gradual_red_cohorts(
         &mut self,
         photometry: usize,
         rule_set: &RuleSet,
         admission: CohortAdmission,
+        test: RedTest,
     ) -> Vec<usize> {
         let region = rule_set.luminance_flash.area.region;
         let window = window_of(region, self.viewing_condition, &self.format).unwrap_or(Window {
@@ -442,7 +496,7 @@ impl Analyzer {
         readings
             .into_iter()
             .flatten()
-            .map(|gradual| self.red_cohort(photometry, rule_set, admission, window, gradual))
+            .map(|gradual| self.red_cohort(photometry, rule_set, admission, window, test, gradual))
             .collect()
     }
 
@@ -452,6 +506,7 @@ impl Analyzer {
         rule_set: &RuleSet,
         admission: CohortAdmission,
         window: Window,
+        test: RedTest,
         gradual: GradualRed,
     ) -> usize {
         let rule = &rule_set.luminance_flash;
@@ -459,6 +514,7 @@ impl Analyzer {
             photometry,
             rule_set.red_flash.chromaticity_distance,
             rule.lookback,
+            test,
             Some(gradual),
         );
         let settings = red_cohorts::Settings {

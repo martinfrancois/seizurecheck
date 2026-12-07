@@ -475,8 +475,8 @@ BT.1702-3 for HDR content.
 
 #### Scenario: PQ, exactly an eighth at exactly 160 cd/m2
 
-- **WHEN** half of a frame of 10-bit PQ content flashes between the colours (624, 505, 435),
-  exactly 160 cd/m2, and (516, 576, 545), exactly 180 cd/m2
+- **WHEN** half of a frame of 10-bit narrow-range PQ content in BT.2020 primaries flashes between
+  the colours (398, 495, 768), exactly 160 cd/m2, and (516, 576, 545), exactly 180 cd/m2
 - **THEN** no change is a transition
 - **AND** between (451, 578, 348) and (570, 550, 624), each one unit of 1/65,536 cd/m2 darker,
   each change is one, because the darker state is below 160 cd/m2 and the change is 20 cd/m2

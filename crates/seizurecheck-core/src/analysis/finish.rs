@@ -5,17 +5,17 @@ use crate::colour::Transfer;
 use crate::flash::extended::ExtendedFlashingState;
 use crate::frame::Timestamp;
 use crate::pattern::{Band, PatternResult, PatternRuleState, Timeline};
-use crate::photometry::PhotometricModel;
+use crate::photometry::{PhotometricModel, RedTest, reads_the_red_share_in_bt709};
 use crate::rule_set::{Interpretation, Lenient, LenientReading, Numbers, ReliedOn, RuleSet};
 use crate::viewing_condition::{ViewingCondition, Window};
 
 use super::counting::CountingStage;
-use super::join;
+use super::join::{self, Joining};
 use super::result::{
     Analysis, AnalysisError, CountKind, CountStretch, Failure, RuleSetResult, Verdict, Warning,
 };
 use super::rule_state::frame_pixels;
-use super::spans::Gate;
+use super::spans::{Gate, Span};
 use super::tier::TierState;
 use super::{Analyzer, measure_patterns};
 
@@ -112,6 +112,7 @@ impl Analyzer {
         let countings = &self.countings;
         let red_detections = &self.red_detections;
         let transfer = self.format.colour.transfer;
+        let red_share_in_bt709 = reads_the_red_share_in_bt709(self.format.colour.primaries);
         let viewing_condition = self.viewing_condition;
         let boxes = self.boxes;
         let photometries = &self.photometries;
@@ -133,6 +134,7 @@ impl Analyzer {
             };
             let seen = Seen {
                 transfer,
+                red_share_in_bt709,
                 numbers: rule.numbers,
                 merged: stages().any(|stage| stage.counter.has_merged())
                     || rule
@@ -173,15 +175,15 @@ impl Analyzer {
                 tier.map_or_else(Default::default, TierState::into_spans);
             let warnings = in_order(tier_warnings, rule.extended, end);
             let scene = rule.scene.map(|scene| scene.spans);
-            let mut failures: Vec<Failure> = core::iter::once(luminance)
+            let mut failures: Vec<Span> = core::iter::once(luminance)
                 .chain(tier_spans)
                 .chain([red])
                 .chain(scene)
-                .flat_map(|spans| spans.into_failures(boxes))
+                .flat_map(|spans| spans.into_spans(boxes))
                 .collect();
             // The sort keeps the order of the kinds and limits where two
             // failures begin at the same frame.
-            failures.sort_by_key(|failure| failure.start.frame);
+            failures.sort_by_key(|span| span.failure.start.frame);
             let state = Found {
                 rule_set: rule.rule_set,
                 photometric_model: rule.photometric_model,
@@ -200,7 +202,11 @@ impl Analyzer {
                 // give the result or neither does.
                 Some(before) if rule.joins_the_state_before => {
                     debug_assert_eq!(before.rule_set.id, state.rule_set.id);
-                    before.join(state);
+                    let joining = match rule.red_test {
+                        RedTest::Own => Joining::LuminanceReadings,
+                        RedTest::Bt709 => Joining::RedTests,
+                    };
+                    before.join(state, joining);
                 }
                 _ => found.push(state),
             }
@@ -266,7 +272,7 @@ struct Found {
     photometric_model: PhotometricModel,
     numbers: Numbers,
     window: Option<Window>,
-    failures: Vec<Failure>,
+    failures: Vec<Span>,
     transition_counts: Vec<CountStretch>,
     /// The kinds of count whose final stretch holds the moment it ends at.
     held_at_the_last_frame: Vec<CountKind>,
@@ -280,9 +286,11 @@ struct Found {
 
 impl Found {
     /// Takes in what the state that joins this one found under its reading
-    /// of luminance transitions, see [`super::join`].
-    fn join(&mut self, other: Self) {
-        self.failures = join::failures(core::mem::take(&mut self.failures), other.failures);
+    /// of luminance transitions or its red test, as `joining` says, see
+    /// [`super::join`].
+    fn join(&mut self, other: Self, joining: Joining) {
+        self.failures =
+            join::failures(core::mem::take(&mut self.failures), other.failures, joining);
         self.broken_tier_uses.extend(other.broken_tier_uses);
         self.warnings = join::warnings(
             core::mem::take(&mut self.warnings),
@@ -298,6 +306,7 @@ impl Found {
                 stretches: &other.transition_counts,
                 held_at_the_last_frame: &other.held_at_the_last_frame,
             },
+            joining,
         );
         for kind in other.held_at_the_last_frame {
             if !self.held_at_the_last_frame.contains(&kind) {
@@ -317,6 +326,7 @@ impl Found {
             mut seen,
             ..
         } = self;
+        let failures: Vec<Failure> = failures.into_iter().map(|span| span.failure).collect();
         seen.many_transitions_balanced = failures
             .iter()
             .any(|failure| failure.interpretations().next().is_some());
@@ -357,6 +367,9 @@ impl Found {
 )]
 struct Seen {
     transfer: Transfer,
+    /// Whether the red share of the content is read in BT.709 primaries
+    /// too, beside its own.
+    red_share_in_bt709: bool,
     /// The rule set's numbers the verdict is measured with.
     numbers: Numbers,
     /// Whether fast flashes merged at some pixel.
@@ -416,6 +429,7 @@ impl ReliedOn {
             Self::PqContent => seen.transfer == Transfer::Pq,
             Self::HlgContent => seen.transfer == Transfer::Hlg,
             Self::HdrContent => matches!(seen.transfer, Transfer::Pq | Transfer::Hlg),
+            Self::RedShareInBt709Primaries => seen.red_share_in_bt709,
             Self::SdrNumbers => seen.numbers == Numbers::Sdr,
             Self::HdrNumbers => seen.numbers == Numbers::Hdr,
             Self::FastFlashesMerged => seen.merged,

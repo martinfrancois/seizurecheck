@@ -988,3 +988,169 @@ fn cinema_white_p3_retains_the_assumed_sdr_display_luminance() {
         }
     }
 }
+
+// A colour is a saturated red when its red share is 0.8 or more in the
+// content's own primaries or in BT.709 primaries
+// (docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md).
+// The shares below were computed outside this code base: the light from the
+// formulas of the photometric models, and its conversion with the matrices
+// in units of 1/65,536, each entry rounded from exact fractions of the
+// chromaticities. "Own" is the share of the content's own light, "BT.709"
+// the share of the same light in BT.709 primaries.
+
+fn saturated_red(
+    model: PhotometricModel,
+    bits: u8,
+    range: Range,
+    primaries: Primaries,
+    rgb: [u16; 3],
+) -> bool {
+    Photometer::new(model, depth(bits), range, primaries)
+        .measure(rgb)
+        .saturated_red
+}
+
+#[test]
+fn a_bt2020_red_is_saturated_from_a_bt709_share_of_0_8() {
+    let red = |rgb| {
+        saturated_red(
+            PhotometricModel::Pq,
+            10,
+            Range::Narrow,
+            Primaries::Bt2020,
+            rgb,
+        )
+    };
+    // Own 0.67230, BT.709 0.79803.
+    assert!(!red([340, 250, 250]));
+    // Own 0.67539, BT.709 0.80139.
+    assert!(red([341, 250, 250]));
+    // With more green than blue: own 0.67446 and 0.67735, BT.709 0.79829
+    // and 0.80153.
+    assert!(!red([377, 300, 250]));
+    assert!(red([378, 300, 250]));
+    // With green light alone beside the red: BT.709 0.79813 and 0.80170.
+    assert!(!red([351, 300, 64]));
+    assert!(red([352, 300, 64]));
+    // With blue light alone: BT.709 0.79894 and 0.80198.
+    assert!(!red([348, 64, 300]));
+    assert!(red([349, 64, 300]));
+    // Closer to the limit, BT.709 0.79997 and 0.80001: the first is a
+    // saturated red with 100 units more in the matrix entry that takes green
+    // or blue light to red, and the second none with 100 units less.
+    assert!(!red([345, 250, 257]));
+    assert!(red([358, 250, 276]));
+}
+
+#[test]
+fn a_display_p3_red_is_saturated_from_a_bt709_share_of_0_8() {
+    let red = |rgb| {
+        saturated_red(
+            PhotometricModel::Srgb,
+            8,
+            Range::Full,
+            Primaries::P3D65,
+            rgb,
+        )
+    };
+    // Own 0.74072, BT.709 0.79852.
+    assert!(!red([139, 60, 60]));
+    // Own 0.74371, BT.709 0.80162.
+    assert!(red([140, 60, 60]));
+    // Own 0.73972 and 0.74234, BT.709 0.79955 and 0.80228.
+    assert!(!red([161, 80, 60]));
+    assert!(red([162, 80, 60]));
+    // With far more green than blue: BT.709 0.79981 and 0.80249.
+    assert!(!red([168, 100, 30]));
+    assert!(red([169, 100, 30]));
+    // With far more blue than green: BT.709 0.79820 and 0.80070.
+    assert!(!red([172, 30, 100]));
+    assert!(red([173, 30, 100]));
+}
+
+/// The BT.709 light of cinema-white P3 keeps the white of the content:
+/// no adaptation to D65, as for its chromaticity (ADR 0278).
+#[test]
+fn a_cinema_white_p3_red_is_saturated_from_a_bt709_share_of_0_8() {
+    let red = |model, bits, range, rgb| saturated_red(model, bits, range, Primaries::P3Cinema, rgb);
+    // Own 0.74957, BT.709 0.79969.
+    assert!(!red(PhotometricModel::Srgb, 8, Range::Full, [142, 60, 60]));
+    // Own 0.75244, BT.709 0.80273.
+    assert!(red(PhotometricModel::Srgb, 8, Range::Full, [143, 60, 60]));
+    // Own 0.74919 and 0.75009, BT.709 0.79928 and 0.80024.
+    let video = PhotometricModel::Bt1886;
+    assert!(!red(video, 10, Range::Narrow, [561, 300, 300]));
+    assert!(red(video, 10, Range::Narrow, [562, 300, 300]));
+    // With far more green than blue: BT.709 0.79749 and 0.80007.
+    assert!(!red(PhotometricModel::Srgb, 8, Range::Full, [176, 100, 30]));
+    assert!(red(PhotometricModel::Srgb, 8, Range::Full, [177, 100, 30]));
+    // With blue alone beside the red: BT.709 0.79834 and 0.80121.
+    assert!(!red(PhotometricModel::Srgb, 8, Range::Full, [146, 0, 90]));
+    assert!(red(PhotometricModel::Srgb, 8, Range::Full, [147, 0, 90]));
+}
+
+/// The 625-line primaries have BT.709's red and blue and a green that is
+/// a little purer, so their reds reach a little further in BT.709 light.
+#[test]
+fn a_625_line_red_is_saturated_from_a_bt709_share_of_0_8() {
+    let red = |model, rgb| saturated_red(model, 8, Range::Narrow, Primaries::Bt601Line625, rgb);
+    // Own 0.79293, BT.709 0.79802.
+    assert!(!red(PhotometricModel::Bt1886, [168, 90, 70]));
+    // Own 0.79550, BT.709 0.80057.
+    assert!(red(PhotometricModel::Bt1886, [169, 90, 70]));
+    // On Ofcom's table: own 0.79362 and 0.79562, BT.709 0.79886 and 0.80083.
+    assert!(!red(PhotometricModel::OfcomTable, [189, 90, 70]));
+    assert!(red(PhotometricModel::OfcomTable, [190, 90, 70]));
+    // With far more green than blue: BT.709 0.79811 and 0.80021.
+    assert!(!red(PhotometricModel::Bt1886, [201, 120, 40]));
+    assert!(red(PhotometricModel::Bt1886, [202, 120, 40]));
+    // With blue light alone beside the red: BT.709 0.79836 and 0.80071.
+    assert!(!red(PhotometricModel::Bt1886, [179, 16, 110]));
+    assert!(red(PhotometricModel::Bt1886, [180, 16, 110]));
+}
+
+/// The comparison is exact: a colour whose converted red is exactly four
+/// times its converted green and blue together is a saturated red, and one
+/// code value less of red is none.
+#[test]
+fn a_converted_red_share_of_exactly_four_fifths_is_a_saturated_red() {
+    let red = |rgb| {
+        saturated_red(
+            PhotometricModel::Pq,
+            16,
+            Range::Full,
+            Primaries::Bt601Line625,
+            rgb,
+        )
+    };
+    // Light 3,472, 858 and 29 in units of 1/65,536 cd/m2. With the matrix
+    // to BT.709 light that is 235,084,996 of red, 56,229,888 of green and
+    // 2,541,361 of blue, and 235,084,996 = 4 x (56,229,888 + 2,541,361).
+    // The own share is 0.7965.
+    assert!(red([3_101, 1_610, 261]));
+    // Light 3,470 of red: 234,948,152, less than 4 x 58,771,249.
+    assert!(!red([3_100, 1_610, 261]));
+}
+
+/// In 525-line light the BT.709 test is r >= 4.3380 g + 4.6625 b, so every
+/// colour that passes it passes the own test r >= 4 g + 4 b already, and the
+/// own share decides.
+#[test]
+fn a_525_line_red_is_saturated_from_an_own_share_of_0_8() {
+    let red = |rgb| {
+        saturated_red(
+            PhotometricModel::Bt1886,
+            8,
+            Range::Narrow,
+            Primaries::Bt601Line525,
+            rgb,
+        )
+    };
+    // Own 0.79803, BT.709 0.78210.
+    assert!(!red([170, 90, 70]));
+    // Own 0.80052, BT.709 0.78454.
+    assert!(red([171, 90, 70]));
+    // Own 0.79760 and 0.80128, BT.709 0.77954 and 0.78319.
+    assert!(!red([120, 60, 60]));
+    assert!(red([121, 60, 60]));
+}
