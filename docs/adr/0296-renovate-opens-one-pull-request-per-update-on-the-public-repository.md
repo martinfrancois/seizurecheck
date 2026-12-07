@@ -13,6 +13,9 @@ Narrowed by
 which exempts a release of the own FFmpeg build from the wait when the pull request that pins it
 tests the build.
 
+Narrowed by [ADR 0348](0348-openspec-2-3-0-is-adopted-before-its-seven-day-wait.md), which adopts
+OpenSpec 2.3.0 five days after its release, as a one-time exception the owner allowed.
+
 ## Context and Problem Statement
 
 [ADR 0005](0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md) set up
