@@ -1069,6 +1069,66 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
 }
 
 #[test]
+fn dolby_vision_whose_base_layer_is_compatible_with_nothing_gets_no_verdict() {
+    // Profile 5, in MP4 and in Matroska. Why:
+    // `docs/adr/0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md`.
+    for file in [
+        "unproven-dolby-vision-profile-5.mp4",
+        "unproven-dolby-vision-profile-5.mkv",
+    ] {
+        let output = seizurecheck([fixture(file).as_os_str()]);
+
+        support::assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains(
+                "seizurecheck does not read the layout of the video at frame 1: the Dolby Vision \
+                 configuration of the video, as FFmpeg reads it, has profile 5 and a base layer \
+                 that is compatible with nothing (`dv_bl_signal_compatibility_id` 0): \
+                 seizurecheck does not apply the processing of Dolby Vision and does not \
+                 measure such a base layer"
+            ),
+            "{file}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn dolby_vision_with_an_hdr10_base_layer_gets_a_verdict_on_that_base_layer() {
+    let hdr10 = serde_json::json!({
+        "primaries": "bt2020",
+        "transfer": "smpte2084",
+        "matrix": "bt2020nc",
+        "range": "limited",
+    });
+    for file in [
+        "dolby-vision-profile-8-hdr10.mp4",
+        "dolby-vision-profile-8-hdr10.mkv",
+    ] {
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
+
+        assert_eq!(output.status.code(), Some(0), "{file}: {}", stderr(&output));
+        let report = json(&output);
+        assert_eq!(report["video"]["colour"], hdr10, "{file}");
+        assert_eq!(
+            rule_set_ids(&report),
+            [
+                "itu-r-bt1702-3",
+                "ofcom-annex-1",
+                "wcag-2-3-1",
+                "iso-9241-391",
+                "trace-2024",
+                "nhk-jba-2020"
+            ],
+            "{file}"
+        );
+        for entry in report["rule_sets"].as_array().expect("a list") {
+            assert_eq!(entry["verdict"], "pass", "{file}: {}", entry["id"]);
+        }
+    }
+}
+
+#[test]
 fn an_animated_image_that_states_it_plays_once_is_still_analysed_as_a_loop() {
     let path = scratch("an_animated_image_that_states_it_plays_once").join("once.apng");
     let mut apng = Apng::create_playing(&path, 16, 8, 2, 10, 1);

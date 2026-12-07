@@ -154,6 +154,15 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
         fixture("h264-444-8.mkv", "yuv444p"),
         fixture("h264-420-10.mkv", "yuv420p10le"),
         sized("hevc-420-10-bt2020-pq.mkv", "yuv420p10le", 64, 32),
+        // The base layer of a Dolby Vision file is decoded as the stream it is.
+        sized("dolby-vision-profile-8-hdr10.mp4", "yuv420p10le", 64, 32),
+        sized("dolby-vision-profile-8-hdr10.mkv", "yuv420p10le", 64, 32),
+        sized(
+            "dolby-vision-profile-7-in-two-tracks.mp4",
+            "yuv420p10le",
+            64,
+            32,
+        ),
         fixture("vp9-420-8.webm", "yuv420p"),
         // Opaque pictures under a track that states transparency, and the colour planes of the
         // source with opacity beside a block addition that is no alpha picture.

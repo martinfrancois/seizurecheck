@@ -17,6 +17,17 @@ The generator states the exact nine inserted bytes. All original bytes remain un
 `mxf-unstated-footer.mxf` clears only the header's footer offset in the three-frame MXF.
 These fixtures check the independent footer bound and the unstated-length note.
 
+`unproven-dolby-vision-profile-5.mp4` and `dolby-vision-profile-8-hdr10.mp4` are lossless streams
+of x265 with a Dolby Vision configuration box put into the sample entry: `dvcC` with profile 5
+and a base layer compatible with nothing, and `dvvC` with profile 8 and a base layer that is
+HDR10. The encoders write no Dolby Vision, so the pictures are the test picture and the streams
+carry no Dolby Vision metadata. The two `.mkv` files are copies by the ffmpeg program, which
+states the configuration in a block addition mapping. Three more MP4 files are refused each for
+another reason: profile 8 with a base layer compatible with nothing, profile 5 with an HDR10
+base layer, and profile 8 without a base layer in the stream.
+`dolby-vision-profile-7-in-two-tracks.mp4` has two video tracks: the first states a base layer
+and holds the test picture, the second states an enhancement layer alone and holds a grey one.
+
 `ffv1-unsupported-primaries.mkv` retains its original name and bytes. It now decodes with
 P3-D65 primaries, SDR video transfer, BT.709 matrix and narrow range. Its literal
 photometry assertions and source-sample comparison check the former refusal.

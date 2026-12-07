@@ -208,6 +208,9 @@ refused  damaged-zeros-for-the-last-picture-of-a-group.m1v
 refused  damaged-zeros-for-the-last-slice-of-a-picture.m1v
 refused  damaged-zeros-for-two-pictures.m1v
 refused  damaged-zeros-from-the-middle-of-a-picture-to-the-middle-of-the-next.m2v
+3cec83ea8b308c44a9ad09af5a836661702e54bd3937bb80c7848e9b70ee94ae  dolby-vision-profile-7-in-two-tracks.mp4
+3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  dolby-vision-profile-8-hdr10.mkv
+3cec83ea8b308c44a9ad09af5a836661702e54bd3937bb80c7848e9b70ee94ae  dolby-vision-profile-8-hdr10.mp4
 refused  edit-list-holding-a-frame-still.mp4
 refused  edit-list-in-a-fragmented-file-with-negative-composition-offsets.mp4
 750e4a56ed553cecf78fa2ac155bec237315a879cc22a0cb514bca5ea783dbf4  edit-list-in-a-fragmented-file.mp4
@@ -514,6 +517,11 @@ refused  unproven-colours-only-in-a-later-sequence-header.mkv
 refused  unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v
 refused  unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v
 refused  unproven-cut-recording-without-an-i-picture.m2v
+refused  unproven-dolby-vision-profile-5-with-hdr10.mp4
+refused  unproven-dolby-vision-profile-5.mkv
+refused  unproven-dolby-vision-profile-5.mp4
+refused  unproven-dolby-vision-profile-8-compatible-with-nothing.mp4
+refused  unproven-dolby-vision-without-a-base-layer.mp4
 refused  unproven-encoder-mark-in-user-data.m1v
 refused  unproven-extension-start-code-in-mpeg-1.m1v
 refused  unproven-field-picture.m2v

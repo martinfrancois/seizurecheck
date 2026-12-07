@@ -12,6 +12,8 @@ Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): c
 
 Narrowed by [ADR 0279](0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): matrix 10 with the shared SDR reconstruction curve is accepted with negative flooring and positive headroom; the HDR clipping and metadata decisions remain unchanged.
 
+Narrowed by [ADR 0342](0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md): a video whose Dolby Vision configuration states a base layer compatible with nothing, profile 5 or no base layer in the stream gets no verdict; the Dolby Vision metadata of any other file changes nothing.
+
 ## Context and Problem Statement
 
 [ADR 0042](0042-photometric-model-per-standard-and-content-type.md) measures PQ content at the

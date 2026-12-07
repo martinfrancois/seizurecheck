@@ -38,6 +38,7 @@ use seizurecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
 use crate::asf;
 use crate::colour::{Tag, Tags};
+use crate::dolby_vision;
 use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
 use crate::h264::FrameNumbers;
@@ -789,6 +790,14 @@ impl Source {
             let _entered = sink.enter();
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
+            let dolby_vision = dolby_vision_configuration(&stream.parameters());
+            if let Some(message) = dolby_vision.and_then(|record| dolby_vision::refusal(&record)) {
+                return Err(OpenFault::Stopped(Fault {
+                    message,
+                    byte: None,
+                    not_read: true,
+                }));
+            }
             let mut facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
@@ -2355,6 +2364,29 @@ fn stream_side_data(
     }
 }
 
+/// The Dolby Vision configuration the container states for a stream, of any size, when it
+/// states one: the `dvcC`, `dvvC` or `dvwC` box of MP4, the block addition mapping of Matroska or
+/// the descriptor of an MPEG transport stream, which FFmpeg's readers hand on as
+/// `AV_PKT_DATA_DOVI_CONF`.
+fn dolby_vision_configuration(parameters: &codec::Parameters) -> Option<Vec<u8>> {
+    // SAFETY: the parameters are valid while `parameters` lives, and `coded_side_data` holds
+    // `nb_coded_side_data` entries. An entry points to `size` readable bytes, which are copied
+    // before the next call into FFmpeg.
+    unsafe {
+        let raw = parameters.as_ptr();
+        let entry = sys::av_packet_side_data_get(
+            (*raw).coded_side_data,
+            (*raw).nb_coded_side_data,
+            sys::AVPacketSideDataType::AV_PKT_DATA_DOVI_CONF,
+        )
+        .as_ref()?;
+        if entry.data.is_null() {
+            return Some(Vec::new());
+        }
+        Some(slice::from_raw_parts(entry.data, entry.size).to_vec())
+    }
+}
+
 /// Presence is distinct from a transform whose angle or crop cannot be represented.
 fn has_display_transform(parameters: &codec::Parameters) -> bool {
     // SAFETY: parameters owns the side-data array for this call; only the returned pointer's
@@ -3108,6 +3140,53 @@ mod tests {
             Some(
                 "the file ends inside the MXF item at byte 8192, which states 223 bytes and has 111"
             )
+        );
+    }
+
+    #[test]
+    fn the_containers_hand_on_the_dolby_vision_configuration_of_a_stream_that_is_read() {
+        // Version 1.0, profile 8, level 1, a reshaping stream, no enhancement layer, a base
+        // layer, the compatibility 1 and no compression. Without the configuration these files
+        // would be read the same way, so this holds the fixtures to what they are for.
+        for name in [
+            "dolby-vision-profile-8-hdr10.mp4",
+            "dolby-vision-profile-8-hdr10.mkv",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let source = Source::open(&path, None).unwrap();
+            let stream = source.input.stream(source.stream).unwrap();
+            assert_eq!(
+                dolby_vision_configuration(&stream.parameters()).as_deref(),
+                Some(&[1, 0, 8, 1, 1, 0, 1, 1, 0][..]),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dolby_vision_configuration_counts_for_the_stream_it_belongs_to() {
+        // The first video track of this file states a base layer and the second an enhancement
+        // layer alone. The record of the first: version 1.0, profile 7, level 1, no reshaping
+        // stream, no enhancement layer, a base layer, the compatibility 6 and no compression.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/dolby-vision-profile-7-in-two-tracks.mp4");
+        let source = Source::open(&path, Some(0)).unwrap();
+        let stream = source.input.stream(source.stream).unwrap();
+        assert_eq!(
+            dolby_vision_configuration(&stream.parameters()).as_deref(),
+            Some(&[1, 0, 7, 1, 0, 0, 1, 6, 0][..])
+        );
+        let Err(OpenFault::Stopped(fault)) = Source::open(&path, Some(1)) else {
+            panic!("the track of the enhancement layer opens");
+        };
+        assert!(fault.not_read);
+        assert_eq!(
+            fault.message,
+            "the Dolby Vision configuration of the video, as FFmpeg reads it, has profile 7 and \
+             no base layer in the stream (`bl_present_flag` 0), so the stream does not hold the \
+             pictures a player shows"
         );
     }
 }

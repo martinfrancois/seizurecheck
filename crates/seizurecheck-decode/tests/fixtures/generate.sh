@@ -2399,6 +2399,98 @@ log unproven-unspecified-transfer-message-after-hlg.hevc
 cat "$scratch/hlg.hevc" "$scratch/unspecified.hevc" \
   >"$media/unproven-unspecified-transfer-message-after-hlg.hevc"
 
+# --- Dolby Vision configurations ---------------------------------------------------------------
+# docs/adr/0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md
+# has the rule these files test. A Dolby Vision file states its profile, and what else its base
+# layer is compatible with, in a box of the sample entry: here `dvcC` for profile 5 and `dvvC`
+# for profile 8. The encoders here write no Dolby Vision, so these are streams of x265 with the
+# box put in. Their pictures are the test picture, and the configuration alone says Dolby Vision.
+# Copies an MP4 file whose movie box follows its media data, with a box put at the end of the
+# sample entry of one track. The movie box, the five boxes around the sample entry and the entry
+# grow by the box. Arguments: the file, the box as hexadecimal pairs, the name of the copy, and
+# the number of the track, 1 where none is given.
+with_a_box_in_the_sample_entry() {
+  log "$3"
+  local sized="$scratch/$3.sized" added start size end type nth
+  added=$(wc -w <<<"$2")
+  cp "$1" "$sized"
+  # The last "moov": the media data before the movie box may hold the same four bytes.
+  start=$(($(offsets_of "$1" "6d 6f 6f 76" | tail -n 1) - 4))
+  for type in "6d 6f 6f 76" "74 72 61 6b" "6d 64 69 61" "6d 69 6e 66" "73 74 62 6c" \
+    "73 74 73 64" entry; do
+    if [ "$type" = entry ]; then
+      # After the size and the type of stsd, its version and flags and its number of entries.
+      start=$((start + 16))
+    else
+      # The track boxes follow each other in the movie box, and every other box is the first
+      # of its type from where its parent starts.
+      nth=1
+      if [ "$type" = "74 72 61 6b" ]; then
+        nth=${4:-1}
+      fi
+      start=$(($(offsets_of "$1" "$type" | awk -v from="$start" '$1 >= from' | sed -n "${nth}p") - 4))
+    fi
+    size=$(big_endian_number_at "$1" "$start")
+    end=$((start + size))
+    bytes_of_hex_pairs "$(bytes_of_number $((size + added)))" |
+      dd of="$sized" bs=1 seek="$start" conv=notrunc status=none
+  done
+  {
+    head -c "$end" "$sized"
+    bytes_of_hex_pairs "$2"
+    tail -c "+$((end + 1))" "$sized"
+  } >"$media/$3"
+}
+# Prints a Dolby Vision configuration box of 32 bytes. After the size and the type come version
+# 1.0, two bytes with the profile in seven bits, level 1 in six, and one bit each for a reshaping
+# stream, an enhancement layer and a base layer, a byte with the compatibility of the base layer
+# in its high four bits, and 19 zero bytes. Arguments: the type, then the two bytes and the byte
+# with the compatibility, all as hexadecimal pairs.
+dolby_vision_box() {
+  printf '00 00 00 20 %s 01 00 %s %s %s' "$1" "$2" "$3" \
+    "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+}
+dolby_vision=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0)
+# Profile 5: the base layer is compatible with nothing (0), and the stream states no colours.
+encode "$scratch/dolby-vision-profile-5.mp4" yuv420p10le 64x32 3 "${dolby_vision[@]}"
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-5.mp4" \
+  "$(dolby_vision_box "64 76 63 43" "0a 0d" 00)" unproven-dolby-vision-profile-5.mp4
+# Profile 8 with a base layer that is HDR10 (1), which a player without Dolby Vision shows.
+encode "$scratch/dolby-vision-profile-8.mp4" yuv420p10le 64x32 3 \
+  -vf "$(tags tv bt2020 smpte2084 bt2020nc)" "${dolby_vision[@]}"
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-8.mp4" \
+  "$(dolby_vision_box "64 76 76 43" "10 0d" 10)" dolby-vision-profile-8-hdr10.mp4
+# Three configurations that are refused each for another reason: profile 8 with a base layer
+# compatible with nothing, profile 5 with a base layer that is HDR10, which profile 5 never has,
+# and profile 8 without a base layer in the stream.
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-8.mp4" \
+  "$(dolby_vision_box "64 76 76 43" "10 0d" 00)" \
+  unproven-dolby-vision-profile-8-compatible-with-nothing.mp4
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-5.mp4" \
+  "$(dolby_vision_box "64 76 63 43" "0a 0d" 10)" unproven-dolby-vision-profile-5-with-hdr10.mp4
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-8.mp4" \
+  "$(dolby_vision_box "64 76 76 43" "10 0c" 10)" unproven-dolby-vision-without-a-base-layer.mp4
+# Profile 7 in two video tracks, as an Ultra HD Blu-ray has it: the first track states a base
+# layer that is the HDR10 of the disc (6) and no enhancement layer, the second an enhancement
+# layer with the reshaping stream and no base layer. The first track holds the test picture and
+# the second a grey one, so the frames show which track was decoded. FFmpeg picks the track
+# with the higher bit rate, which is the first.
+encode "$scratch/dolby-vision-enhancement-layer.mp4" yuv420p10le 64x32 3 \
+  -vf "geq=lum=512:cb=512:cr=512,$(tags tv bt2020 smpte2084 bt2020nc)" "${dolby_vision[@]}"
+log dolby-vision-profile-7-in-two-tracks.mp4
+ff -i "$scratch/dolby-vision-profile-8.mp4" -i "$scratch/dolby-vision-enhancement-layer.mp4" \
+  -map 0:v -map 1:v -c copy -map_metadata -1 -fflags +bitexact \
+  "$scratch/dolby-vision-two-tracks.mp4"
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-two-tracks.mp4" \
+  "$(dolby_vision_box "64 76 63 43" "0e 09" 60)" dolby-vision-profile-7-base-track.mp4 1
+mv "$media/dolby-vision-profile-7-base-track.mp4" "$scratch/dolby-vision-profile-7-base-track.mp4"
+with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-7-base-track.mp4" \
+  "$(dolby_vision_box "64 76 63 43" "0e 0e" 60)" dolby-vision-profile-7-in-two-tracks.mp4 2
+for name in unproven-dolby-vision-profile-5 dolby-vision-profile-8-hdr10; do
+  log "$name.mkv"
+  ff -i "$media/$name.mp4" -c copy -map_metadata -1 -fflags +bitexact "$media/$name.mkv"
+done
+
 # --- Container crops ----------------------------------------------------------------------------
 # Matroska's PixelCrop elements and MP4's clean aperture ask a player to show part of the stored
 # picture. Grey MPEG-2 pictures, 25 a second, 64 by 32: in one the left and right 16 columns turn
