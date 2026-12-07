@@ -1,0 +1,5 @@
+Run OpenSpec's verify workflow on the change `CHANGE_NAME` in this repository. Its instructions are below; follow them.
+
+Ground rules for this session: do not edit, create or delete any file, do not commit, and do not run cargo, builds or tests (a build takes too long here; read the code and the tests instead). The `openspec` command is on PATH. The change's implementation is in the commits since BASE_SHA: `git diff BASE_SHA` shows the whole change, `git log BASE_SHA..HEAD` its commits. End with the verification report as your final message.
+
+--- verify workflow instructions ---

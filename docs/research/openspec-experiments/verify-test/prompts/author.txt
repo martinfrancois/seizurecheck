@@ -1,0 +1,6 @@
+You are the agent who implemented this change. These are your own commits, with the messages you wrote:
+
+GIT_LOG
+
+You are about to archive the change. As your last step before archiving, verify your work.
+

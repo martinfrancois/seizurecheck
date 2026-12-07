@@ -1,0 +1,1 @@
+Follow AGENTS.md and the pages under docs/agents/ it points to, in particular default-workflow.md and specification-and-decision-records.md.

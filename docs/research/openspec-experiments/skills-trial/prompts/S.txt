@@ -1,0 +1,1 @@
+Use this repository's OpenSpec skills for the work: the openspec-propose skill to create the change and all its artifacts, then the openspec-archive-change skill to archive it. The openspec router skill can help.

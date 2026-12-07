@@ -1,0 +1,1 @@
+A GIF file whose logical screen width or height is 0 gets no verdict, and the reason names the zero size.

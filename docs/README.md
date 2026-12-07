@@ -49,7 +49,7 @@ Repository setup, written with the first commit:
 
 - [ADR 0001](adr/0001-record-decisions-as-madr-4.md): decisions are recorded as MADR 4
 - [ADR 0002](adr/0002-openspec-changes-with-a-decision-review-step.md): OpenSpec changes with a
-  decision review step
+  decision review step, narrowed by ADR 0353
 - [ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md): CI checks run in a pinned
   container image
 - [ADR 0004](adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md):
@@ -761,6 +761,10 @@ UNVERIFIED marks.
 - [MPEG video samples of FFmpeg's test suite](research/mpeg-samples-of-ffmpegs-test-suite.md):
   what seizurecheck does with each MPEG-2 sample of FFmpeg's test suite, why each sample without a
   verdict has none, and how far its pictures agree with a second decoder
+- [OpenSpec in this project](research/openspec-experiments/README.md): what OpenSpec costs and
+  gives, a drift check, an overlap check, what the Spec reviewer finds, a trial of the generated
+  skills, the alternatives, and a test of OpenSpec's verify step against the Spec reviewer, with
+  the scripts to repeat them
 - [Sources](research/sources.md): the bibliography
 
 ## Performance
@@ -787,6 +791,12 @@ committed.
   archiving the specification, narrowed by ADR 0303 while the repository was private
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
   checks use CI's warning flags by default so they can reuse build artifacts
+- [ADR 0352](adr/0352-openspec-stays-and-no-other-spec-tool-replaces-it.md): OpenSpec stays, and
+  no other spec tool replaces it
+- [ADR 0353](adr/0353-the-generated-openspec-skills-are-removed.md): the generated OpenSpec skills
+  are removed
+- [ADR 0354](adr/0354-openspec-verify-is-not-used-and-the-spec-reviewer-stays-the-gate.md):
+  OpenSpec's verify step is not used, and the Spec reviewer stays the gate
 
 - [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
   the rule's area and disclose saturated history

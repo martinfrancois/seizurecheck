@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Specify behaviour with OpenSpec changes that include a decision review step
 
+Narrowed by [ADR 0353](0353-the-generated-openspec-skills-are-removed.md): the generated skills
+are removed, and contributors install them for themselves if they want them.
+
 ## Context and Problem Statement
 
 seizurecheck's value is that its verdicts can be traced: each one to a requirement, each requirement
