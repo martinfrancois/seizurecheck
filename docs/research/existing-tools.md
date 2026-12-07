@@ -233,12 +233,15 @@ Prices are those the pages state, without VAT.
   devices](https://www.thedpp.com/downloads) (V3.4.1, last changed 28 February 2020) names it.
 - **Online tests with the Harding analyser.** [HardingTest.com](https://hardingtest.com/pricing),
   run by Vanderquest Limited, takes an upload and tests under Ofcom (ITC), Japan NAB 2006 or
-  ITU-R BT.1702-3 from £30; page 2 of its report gives the "problem timecodes". [OnlineFlashTest.com](https://www.onlineflashtest.com/RateCard.aspx),
+  ITU-R BT.1702-3 from £30, and "automatically emails you your pass or fail certificate"; page 2
+  of its report gives the "problem timecodes". [OnlineFlashTest.com](https://www.onlineflashtest.com/RateCard.aspx),
   by Clearcast and Cambridge Research Systems, takes an upload of up to 4 GB and tests under
   Ofcom's guidance for £50 (under 2 minutes) to £350 (under 240 minutes); its
-  [formats](https://www.onlineflashtest.com/AcceptedFormats.aspx) reach 1920 by 1080, and its
+  [formats](https://www.onlineflashtest.com/AcceptedFormats.aspx) are MXF, QuickTime MOV and other
+  files of at least 5 seconds, up to 1920 by 1080, and its
   certificate gives a [frame by frame analysis](https://www.onlineflashtest.com/HowItWorks.aspx)
-  of a failure.
+  of a failure. Both test the uploaded file on the services' own systems. None of the three
+  Harding pages says whether the analyser's source is available.
 - **PEAT 1.6** (Trace Center). [Free](https://trace.umd.edu/peat/), Windows only, reads AVI, and
   states that it applies WCAG 2.0 Success Criterion 2.3.1. Its [user
   guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/) shows
@@ -248,13 +251,14 @@ Prices are those the pages state, without VAT.
   measured behaviour differs. Its download is dated 2017-02-15, its analysis engine is
   proprietary, and "Use of PEAT to assess material commercially produced for television
   broadcast, film, home entertainment, or gaming industries is prohibited".
-- **EA IRIS.** [Free, BSD-3-Clause](https://github.com/electronicarts/IRIS), a C++ library with an
+- **EA IRIS.** [Free, BSD-3-Clause](https://github.com/electronicarts/IRIS), a C++ library, "The cross-platform library", with an
   example console app, built from source with CMake and vcpkg. Its last tagged release is 1.1.0
   of 2024-04-21; EA merged newer code on 2026-12-02 without a tag (commit 6b901dee). It names no standard, writes per-frame CSV or JSON results, and its README says it
   "is not intended to guarantee, certify or otherwise validate" compliance.
 - **Flash Lint.** [Free, GPL-3.0](https://github.com/rajathtirumangalam/flashlint), runs in the
-  browser with nothing uploaded, applies WCAG 2.3.1 and 2.3.2 on a copy 128 to 256 pixels wide,
-  and gives timestamps and the measured value of each finding. Its README says it "has not been
+  browser with nothing uploaded at its [live tool](https://rajathtirumangalam.github.io/flashlint/), applies WCAG 2.3.1 and 2.3.2 on a copy 128 to 256 pixels wide,
+  and gives timestamps and the measured value of each finding, which "Copy report" saves as
+  text. Its README says it "has not been
   validated against clinical data or the official PEAT or Harding FPA tools".
 - **Video Audit.** Its [free tool](https://video-audit.com/free-tool) runs in the browser:
   "Processing runs locally in your browser. Video data never leaves your device." It needs "No
@@ -264,7 +268,7 @@ Prices are those the pages state, without VAT.
   frame previews with the flashing areas marked, and a log of "precise timecodes, failing
   standards, and hazard sizes". Its [pricing](https://video-audit.com/pricing) offers cloud
   tiers at $29 and $69 a month as an early access pilot, which add ITU-R and ISO, "Moving pattern
-  checks" and PDF reports. Its [terms](https://video-audit.com/terms) call the analysis engine
+  checks" and PDF reports; the $69 Pro tier adds an "Official Compliance Pass Certificate". Its [terms](https://video-audit.com/terms) call the analysis engine
   proprietary and forbid reverse engineering it, and say that a result with "zero detected
   violations does NOT warrant or guarantee" that media will not provoke seizures. Its
   [About page](https://video-audit.com/about) names one independent software engineer as its

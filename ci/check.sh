@@ -63,7 +63,7 @@ portable_checks() {
   step third_party_is_current
   step actionlint
   step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh \
-    docs/demo/record.sh docs/demo/session.sh \
+    docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
     crates/seizurecheck-testgen/vendor/update-pse-test-media.sh
 }
