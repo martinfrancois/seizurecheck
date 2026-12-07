@@ -1101,6 +1101,45 @@ fn a_b_picture_that_predicts_from_before_a_group_marked_closed_gets_no_verdict()
     );
 }
 
+/// `docs/adr/0331-a-video-whose-transparency-is-a-second-coded-picture-is-not-read.md`.
+#[test]
+fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
+    for (name, first_packet) in [("vp9-alpha.webm", 443), ("vp8-alpha.webm", 427)] {
+        let file = fixture(name);
+
+        let output = seizurecheck([file.as_os_str()]);
+
+        assert_no_verdict(&output);
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "seizurecheck: {}: seizurecheck does not read the layout of the video at frame \
+                 1, at or shortly before the packet at byte {first_packet}: a WebM or Matroska \
+                 video with transparency, stored as a second coded picture beside a frame \
+                 (BlockAddID 1), which the decoder leaves out, so a verdict would be about \
+                 pictures without that transparency. There is no verdict.\n",
+                file.display()
+            ),
+            "{name}"
+        );
+    }
+
+    // An opaque VP9 video in WebM keeps its verdict.
+    let opaque = seizurecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        fixture("vp9-420-8.webm").as_os_str(),
+    ]);
+    assert_eq!(opaque.status.code(), Some(0), "{}", stderr(&opaque));
+    let summary = stdout(&opaque);
+    assert!(
+        summary.lines().any(|line| line
+            .starts_with("WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1")
+            && line.ends_with(": pass")),
+        "{summary}"
+    );
+}
+
 #[test]
 fn a_file_whose_container_states_a_crop_gets_no_verdict() {
     for name in [

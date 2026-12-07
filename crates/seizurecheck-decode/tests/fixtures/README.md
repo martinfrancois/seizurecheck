@@ -754,3 +754,22 @@ not implement them.
 
 `damaged-gif-behind-an-id3-tag.gif` is `gif-transparent.gif` behind an empty ID3v2.4 tag of
 10 bytes.
+
+## Transparency as a second coded picture
+
+`vp9-alpha.webm` and `vp8-alpha.webm` are three 16-by-8 pictures of the yuva420p source, coded
+by libvpx. Their track says `AlphaMode` 1, and every block carries the opacity as a second coded
+picture in a block addition with `BlockAddID` 1. FFmpeg's own VP8 and VP9 decoders leave that
+picture out, so both files are refused
+([ADR 0331](../../../../docs/adr/0331-a-video-whose-transparency-is-a-second-coded-picture-is-not-read.md)).
+`vp9-alpha-not-stated.webm` holds the packets of `vp9-alpha.webm`, with their block additions,
+under a track that does not say `AlphaMode`. It is refused too.
+`vp9-alpha-stated-without-alpha.webm` codes the opaque yuv420p source under a track that says
+`AlphaMode` 1, with no block addition, as FFmpeg writes when it encodes a transparent WebM
+again. It decodes to the frames of `vp9-420-8.webm`.
+`vp9-block-addition-2.webm` is `vp9-alpha.webm` with the number 2 in place of 1 in its three
+`BlockAddID` elements, at bytes 607, 849 and 997. Its colour planes are those of the yuv420p
+source, so it decodes to the frames of `vp9-420-8.webm` as well.
+`vp9-alpha-after-opaque-frames.mkv` is the three frames of `vp9-420-8.webm` and then the three
+of `vp9-alpha.webm`, joined by FFmpeg in a Matroska file that is no WebM. Its first three frames
+decode, and the packet of the fourth frame, at byte 848, is refused.

@@ -13,6 +13,7 @@ mod alternative_transfer;
 mod asf_frames;
 mod avi_indexes;
 mod chroma;
+mod coded_alpha;
 mod coefficients;
 mod colour_descriptions;
 mod constant_luminance;

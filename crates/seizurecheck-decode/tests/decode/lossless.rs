@@ -155,6 +155,10 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
         fixture("h264-420-10.mkv", "yuv420p10le"),
         sized("hevc-420-10-bt2020-pq.mkv", "yuv420p10le", 64, 32),
         fixture("vp9-420-8.webm", "yuv420p"),
+        // Opaque pictures under a track that states transparency, and the colour planes of the
+        // source with opacity beside a block addition that is no alpha picture.
+        fixture("vp9-alpha-stated-without-alpha.webm", "yuv420p"),
+        fixture("vp9-block-addition-2.webm", "yuv420p"),
         fixture("vp9-444-10.webm", "yuv444p10le"),
         sized("av1-420-8.mp4", "yuv420p", 64, 32),
         sized("av1-420-10.mp4", "yuv420p10le", 64, 32),

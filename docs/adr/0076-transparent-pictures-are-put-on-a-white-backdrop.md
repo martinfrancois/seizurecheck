@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Transparent pictures are put on a white backdrop
 
+Narrowed by
+[ADR 0331](0331-a-video-whose-transparency-is-a-second-coded-picture-is-not-read.md): a video
+whose opacity is a second coded picture beside each frame, as VP8 and VP9 store it in WebM, is
+refused, because FFmpeg's decoders leave that picture out and no backdrop can be applied.
+
 ## Context and Problem Statement
 
 GIF, APNG, animated WebP, AVIF and some video codecs store an opacity for each pixel. A viewer

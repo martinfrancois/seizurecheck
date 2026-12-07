@@ -430,6 +430,29 @@ fn new_extradata(packet: &Packet) -> Option<&[u8]> {
     }
 }
 
+/// The number Matroska gives the block addition whose meaning the codec sets. For VP8 and VP9
+/// it holds the opacity of the frame as a second coded picture.
+const CODEC_BLOCK_ADDITION: u64 = 1;
+
+/// What a video has whose frames carry their opacity as a second coded picture.
+const CODED_ALPHA_PICTURE: &str = "a WebM or Matroska video with transparency, stored as a second \
+     coded picture beside a frame (BlockAddID 1), which the decoder leaves out, so a verdict \
+     would be about pictures without that transparency";
+
+/// Whether a packet of a VP8 or VP9 stream in a Matroska file brings the block addition of the
+/// codec along. FFmpeg's VP8 and VP9 decoders ignore it and hand out the frame opaque, so
+/// without this check a flash through the transparency gets a verdict on the opaque pictures.
+/// FFmpeg stores the addition's number in the first eight bytes
+/// (`matroska_parse_block_additional` in `libavformat/matroskadec.c`). Why:
+/// `docs/adr/0331-a-video-whose-transparency-is-a-second-coded-picture-is-not-read.md`.
+fn carries_a_coded_alpha_picture(codec: codec::Id, packet: &Packet) -> bool {
+    matches!(codec, codec::Id::VP8 | codec::Id::VP9)
+        && packet.side_data().any(|side| {
+            side.kind() == codec::packet::side_data::Type::MatroskaBlockAdditional
+                && side.data().starts_with(&CODEC_BLOCK_ADDITION.to_be_bytes())
+        })
+}
+
 /// The enumerator a stored colour tag stands for, looked up by its number. An enumerator a
 /// list above lacks makes its tag a number, which is refused, so a gap fails closed.
 fn tag<T: Copy>(stored: c_int, enumerators: &[T], number: impl Fn(T) -> c_int) -> Tag<T> {
@@ -1421,6 +1444,9 @@ impl Source {
                         return Err(
                             self.fault("the container gives a packet without data".to_owned())
                         );
+                    }
+                    if carries_a_coded_alpha_picture(self.decoder.id(), &packet) {
+                        return Err(self.not_read(CODED_ALPHA_PICTURE.to_owned()));
                     }
                     let colours = match &mut self.packet_rule {
                         PacketRule::H264(numbers) => {
@@ -2658,6 +2684,43 @@ mod tests {
         cut.push(0);
         assert_eq!(judged(&cut), LeadingB::WithoutVectors);
         assert_eq!(judged(&[0]), LeadingB::WithoutVectors);
+    }
+
+    /// The first packet of a fixture with one stream.
+    fn first_packet(name: &str) -> Packet {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media")
+            .join(name);
+        let mut input = format::input(&path).unwrap();
+        let mut packet = Packet::empty();
+        packet.read(&mut input).unwrap();
+        packet
+    }
+
+    #[test]
+    fn block_addition_1_is_an_alpha_picture_only_for_vp8_and_vp9() {
+        let with_addition_1 = first_packet("vp9-alpha.webm");
+        assert!(carries_a_coded_alpha_picture(
+            codec::Id::VP9,
+            &with_addition_1
+        ));
+        assert!(carries_a_coded_alpha_picture(
+            codec::Id::VP8,
+            &with_addition_1
+        ));
+        // The codec sets what the addition means, and only these two make it an alpha picture.
+        assert!(!carries_a_coded_alpha_picture(
+            codec::Id::H264,
+            &with_addition_1
+        ));
+        assert!(!carries_a_coded_alpha_picture(
+            codec::Id::VP9,
+            &first_packet("vp9-block-addition-2.webm")
+        ));
+        assert!(!carries_a_coded_alpha_picture(
+            codec::Id::VP9,
+            &first_packet("vp9-420-8.webm")
+        ));
     }
 
     fn mpeg_test_facts() -> FrameFacts {

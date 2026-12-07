@@ -268,6 +268,21 @@ encode mjpeg-420-full-range.avi yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -
 encode mpeg4-bframes.avi yuv420p 64x32 9 -c:v mpeg4 -q:v 4 -bf 2
 encode vp8.webm yuv420p 64x32 3 -c:v libvpx -crf 10 -b:v 400k
 
+# --- Transparency as a second coded picture -----------------------------------------------------
+# libvpx codes the opacity of a yuva420p frame as a second picture. The Matroska writer puts it
+# beside the frame as block addition 1, and the track says AlphaMode 1.
+encode vp9-alpha.webm yuva420p 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1 -auto-alt-ref 0
+encode vp8-alpha.webm yuva420p 16x8 3 -c:v libvpx -crf 10 -b:v 400k -auto-alt-ref 0
+# The same block additions under a track that does not say AlphaMode. The tag with the value 0
+# keeps the writer from stating it.
+log vp9-alpha-not-stated.webm
+ff -i "$media/vp9-alpha.webm" -map_metadata -1 -fflags +bitexact -c copy \
+  -metadata:s:v alpha_mode=0 "$media/vp9-alpha-not-stated.webm"
+# A track that says AlphaMode 1 over opaque pictures, with no block addition. FFmpeg writes that
+# when it encodes a transparent WebM again and its own decoder has dropped the opacity.
+encode vp9-alpha-stated-without-alpha.webm yuv420p 16x8 3 -vf "$bt709" \
+  -c:v libvpx-vp9 -lossless 1 -metadata:s:v alpha_mode=1
+
 # --- The other containers the decoder opens ---------------------------------------------------
 # Every container on the list of docs/adr/0079-only-listed-containers-are-opened.md has a
 # fixture, here or above. The comment at the end of a line is FFmpeg's name for the reader of
@@ -582,6 +597,27 @@ offsets_of() {
       }
     }'
 }
+
+# A copy of vp9-alpha.webm whose block additions have a number that means nothing for VP9. No
+# tool here writes one, so the copy gets the number 2 in the three places where BlockAddID 1
+# (ee 81 01) stands before the BlockAdditional element (a5).
+log vp9-block-addition-2.webm
+cp "$media/vp9-alpha.webm" "$media/vp9-block-addition-2.webm"
+block_additions=$(offsets_of "$media/vp9-alpha.webm" "ee 81 01 a5")
+if [ "$(wc -w <<<"$block_additions")" -ne 3 ]; then
+  log "vp9-alpha.webm does not hold three block additions with the number 1"
+  exit 1
+fi
+for block_addition in $block_additions; do
+  written_over vp9-block-addition-2.webm "$((block_addition + 2))" '\002'
+done
+# Three opaque frames and then the three frames of vp9-alpha.webm, joined by FFmpeg in a Matroska
+# file that is no WebM, so the first alpha picture comes with the fourth frame.
+log vp9-alpha-after-opaque-frames.mkv
+printf 'ffconcat version 1.0\nfile %s\nfile %s\n' "$media/vp9-420-8.webm" "$media/vp9-alpha.webm" \
+  >"$scratch/alpha-parts.ffconcat"
+ff -safe 0 -f concat -i "$scratch/alpha-parts.ffconcat" -map_metadata -1 -fflags +bitexact \
+  -c copy -metadata:s:v alpha_mode=1 "$media/vp9-alpha-after-opaque-frames.mkv"
 
 mp4="$media/h264-420-8-bt709.mp4"
 mkv="$media/h264-ntsc-1ms.mkv"

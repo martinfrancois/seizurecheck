@@ -340,7 +340,9 @@ Platform, language and decoding:
 - [ADR 0275](adr/0275-ycgco-uses-its-equal-depth-integer-inverse.md): equal-depth YCgCo uses
   its integer inverse and requires stated primaries
 - [ADR 0076](adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md): transparent pixels on
-  a white or black backdrop
+  a white or black backdrop, narrowed by ADR 0331
+- [ADR 0331](adr/0331-a-video-whose-transparency-is-a-second-coded-picture-is-not-read.md): a
+  WebM or Matroska video whose opacity is a second coded picture beside each frame is refused
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
   times from containers with a coarse time base, narrowed by ADR 0169, ADR 0170 and ADR 0203
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
