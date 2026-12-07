@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A Dolby Vision video whose base layer is compatible with nothing gets no verdict
 
+Narrowed by [ADR 0343](0343-the-stream-ffmpeg-takes-for-the-enhancement-layer-of-a-dolby-vision-pair-gets-no-verdict.md): the stream FFmpeg takes for the enhancement layer of a video in two tracks gets no verdict, whatever its configuration says about a base layer.
+
 ## Context and Problem Statement
 
 A Dolby Vision file carries coded pictures, the base layer, and metadata for each frame that
@@ -65,8 +67,8 @@ shows, and not for a base layer compatible with nothing.
   5 has no compatible base layer. It is refused with a message that says so. One flipped bit in
   the field of a profile 5 file gives such a configuration.
 * A configuration that says the stream holds no base layer (`bl_present_flag` 0) is refused
-  first, whatever its profile and compatibility. The enhancement layer of a file with two video tracks is such a stream, and its pictures
-  are not what a player shows.
+  first, whatever its profile and compatibility. The enhancement layer of a file with two video
+  tracks is such a stream, and its pictures are not what a player shows.
 * With any other number the video is read as before, by the colour description of its stream,
   and its Dolby Vision metadata changes nothing, as ADR 0090 says of HDR metadata. The verdict is
   on the base layer.

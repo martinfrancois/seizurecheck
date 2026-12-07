@@ -90,7 +90,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   a video whose Dolby Vision configuration states a base layer compatible with nothing, as
   profile 5 does, gets no verdict, and neither does profile 5 with another compatibility or a
   stream without a base layer; any other Dolby Vision file is measured on the base layer its
-  configuration states
+  configuration states, narrowed by ADR 0343
+- [ADR 0343](adr/0343-the-stream-ffmpeg-takes-for-the-enhancement-layer-of-a-dolby-vision-pair-gets-no-verdict.md):
+  the stream FFmpeg takes for the enhancement layer of a Dolby Vision video in two tracks gets
+  no verdict, whatever its configuration says about a base layer
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
 - [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
   transition start at the first frame that shows the change, for luminance and red, with the

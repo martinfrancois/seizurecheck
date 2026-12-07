@@ -20,6 +20,13 @@ const WITH_NOTHING: u8 = 0;
 /// The profile whose base layer is compatible with nothing by its definition.
 const NEVER_COMPATIBLE: u8 = 5;
 
+/// Why the stream FFmpeg takes for the enhancement layer of a Dolby Vision video in two tracks
+/// is not read, whatever its configuration says about a base layer. Why:
+/// `docs/adr/0343-the-stream-ffmpeg-takes-for-the-enhancement-layer-of-a-dolby-vision-pair-gets-no-verdict.md`.
+pub(crate) const AN_ENHANCEMENT_LAYER: &str = "FFmpeg takes the video stream for the enhancement \
+     layer of a Dolby Vision video in two tracks, and a player does not show the pictures of an \
+     enhancement layer alone";
+
 /// Why a video stream with this Dolby Vision configuration record is not read, or `None` when
 /// the record states a base layer that can be measured as it is coded.
 pub(crate) fn refusal(record: &[u8]) -> Option<String> {

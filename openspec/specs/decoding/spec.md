@@ -2702,11 +2702,12 @@ JSON or HTML report.
 
 ### Requirement: Dolby Vision whose base layer is compatible with nothing
 
-The decoder SHALL refuse to open a video whose Dolby Vision configuration states a base layer
-that is compatible with nothing (`dv_bl_signal_compatibility_id` 0), profile 5, or no base layer
-in the stream, with an error that it does not read the video, which names Dolby Vision and the
-profile. Any other Dolby Vision video SHALL be read by the colour description of its stream. Why:
-`docs/adr/0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md`.
+The decoder SHALL refuse to open a video whose Dolby Vision configuration states the
+compatibility 0 (`dv_bl_signal_compatibility_id`), profile 5, or no base layer in the stream,
+naming Dolby Vision and the profile, and a stream FFmpeg takes for the enhancement layer of two
+tracks. Any other Dolby Vision video SHALL be read by its stream's colour description. Why:
+`docs/adr/0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md`
+and ADR 0343.
 
 #### Scenario: Profile 5 in MP4
 
@@ -2753,7 +2754,8 @@ profile. Any other Dolby Vision video SHALL be read by the colour description of
 #### Scenario: A base layer and an enhancement layer in one stream
 
 - **WHEN** the configuration states profile 7, a base layer and an enhancement layer in the
-  stream and the compatibility 6
+  stream and the compatibility 6, and FFmpeg does not take the stream for the enhancement layer
+  of two tracks
 - **THEN** the video is read
 
 #### Scenario: A configuration that ends before the compatibility
@@ -2767,6 +2769,33 @@ profile. Any other Dolby Vision video SHALL be read by the colour description of
 - **WHEN** the configuration FFmpeg hands on has eight bytes, the last of them the compatibility
   1, and states profile 8 and a base layer in the stream
 - **THEN** the video is read
+
+#### Scenario: An enhancement layer track that says it holds a base layer
+
+- **WHEN** `unproven-dolby-vision-enhancement-layer-track-first.mkv` is opened, whose first
+  video track states profile 7, an enhancement layer and a base layer in the stream, and whose
+  second video track has no configuration
+- **THEN** opening ends with an error that it does not read the video, which says that FFmpeg
+  takes the stream for the enhancement layer of a Dolby Vision video in two tracks
+
+#### Scenario: An enhancement layer track of a pair that states no base layer
+
+- **WHEN** `unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer.mkv` is
+  opened, whose first video track states profile 7, an enhancement layer and no base layer in
+  the stream, and which FFmpeg pairs with the second
+- **THEN** opening ends with the error for a stream without a base layer, which names profile 7
+
+#### Scenario: The other track of the same pair
+
+- **WHEN** `dolby-vision-profile-7-base-layer-track-first.mkv`, which holds the same tracks in
+  the other order, is decoded
+- **THEN** the three frames of its first track are yielded and equal the source
+
+#### Scenario: A configuration that states both layers on the one track of a file
+
+- **WHEN** `dolby-vision-profile-7-in-one-track.mkv` is decoded, whose one video track states
+  profile 7, an enhancement layer, a base layer in the stream and the compatibility 6
+- **THEN** FFmpeg pairs it with no track, and its three frames are yielded and equal the source
 
 ### Requirement: BT.2020 constant-luminance transfer selection
 

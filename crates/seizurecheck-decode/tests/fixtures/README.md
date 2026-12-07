@@ -27,6 +27,14 @@ another reason: profile 8 with a base layer compatible with nothing, profile 5 w
 base layer, and profile 8 without a base layer in the stream.
 `dolby-vision-profile-7-in-two-tracks.mp4` has two video tracks: the first states a base layer
 and holds the test picture, the second states an enhancement layer alone and holds a grey one.
+Two Matroska files hold the same two pictures. The track of the grey one has a configuration
+that states an enhancement layer and a base layer in the stream, as enhancement layer tracks in
+Matroska files often do, and the other track has none: the track with the configuration comes
+first in `unproven-dolby-vision-enhancement-layer-track-first.mkv`, which is refused, and second
+in `dolby-vision-profile-7-base-layer-track-first.mkv`. `dolby-vision-profile-7-in-one-track.mkv`
+has that configuration on its one track. In
+`unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer.mkv` the first track
+states no base layer, and the file is refused for that. No track holds a coded enhancement layer.
 
 `ffv1-unsupported-primaries.mkv` retains its original name and bytes. It now decodes with
 P3-D65 primaries, SDR video transfer, BT.709 matrix and narrow range. Its literal

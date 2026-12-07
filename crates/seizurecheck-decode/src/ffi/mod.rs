@@ -790,8 +790,7 @@ impl Source {
             let _entered = sink.enter();
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
-            let dolby_vision = dolby_vision_configuration(&stream.parameters());
-            if let Some(message) = dolby_vision.and_then(|record| dolby_vision::refusal(&record)) {
+            if let Some(message) = dolby_vision_refusal(&input, &stream) {
                 return Err(OpenFault::Stopped(Fault {
                     message,
                     byte: None,
@@ -2387,6 +2386,72 @@ fn dolby_vision_configuration(parameters: &codec::Parameters) -> Option<Vec<u8>>
     }
 }
 
+/// Why the stream that was picked is not read as a Dolby Vision video, or `None`: what its
+/// configuration states comes first, and then whether FFmpeg takes it for the enhancement layer
+/// of a pair of tracks.
+fn dolby_vision_refusal(
+    input: &format::context::Input,
+    stream: &format::stream::Stream<'_>,
+) -> Option<String> {
+    if let Some(reason) = dolby_vision_configuration(&stream.parameters())
+        .and_then(|record| dolby_vision::refusal(&record))
+    {
+        return Some(reason);
+    }
+    is_a_dolby_vision_enhancement_layer(input, stream.index())
+        .then(|| dolby_vision::AN_ENHANCEMENT_LAYER.to_owned())
+}
+
+/// Whether FFmpeg takes the stream for the enhancement layer of a Dolby Vision video in two
+/// tracks: its readers put the two streams into a group and name the enhancement layer in it.
+/// The Matroska reader does so without `bl_present_flag`, which such a track often states as 1
+/// there (`matroska_parse_dovi_streams`).
+fn is_a_dolby_vision_enhancement_layer(input: &format::context::Input, stream: usize) -> bool {
+    // SAFETY: the context is valid while `input` lives, and `stream_groups` holds
+    // `nb_stream_groups` groups that FFmpeg made while it read the header.
+    unsafe {
+        let context = input.as_ptr();
+        if (*context).stream_groups.is_null() {
+            return false;
+        }
+        slice::from_raw_parts(
+            (*context).stream_groups,
+            (*context).nb_stream_groups as usize,
+        )
+        .iter()
+        .filter_map(|group| group.as_ref())
+        .any(|group| enhancement_layer_of(group) == Some(stream))
+    }
+}
+
+/// The index of the stream a Dolby Vision group names as its enhancement layer, and `None` for
+/// a group of another type.
+///
+/// # Safety
+///
+/// `group.streams` is null or points to `group.nb_streams` pointers, each null or to a stream
+/// that is valid for the call, and the `layered_video` of a Dolby Vision group is null or points
+/// to a value that is valid for the call. FFmpeg keeps both so while the format context of the
+/// group is open.
+unsafe fn enhancement_layer_of(group: &sys::AVStreamGroup) -> Option<usize> {
+    if group.type_ != sys::AVStreamGroupParamsType::AV_STREAM_GROUP_PARAMS_DOLBY_VISION
+        || group.streams.is_null()
+    {
+        return None;
+    }
+    // SAFETY: the type of the group says that `layered_video` is the member of its union that
+    // FFmpeg set. `el_index` is one of the two names of one number in it. `streams` holds
+    // `nb_streams` streams of the context, and `get` keeps the index inside them.
+    unsafe {
+        let layers = group.params.layered_video.as_ref()?;
+        let streams = slice::from_raw_parts(group.streams, group.nb_streams as usize);
+        let layer = streams
+            .get(layers.__bindgen_anon_1.el_index as usize)?
+            .as_ref()?;
+        usize::try_from(layer.index).ok()
+    }
+}
+
 /// Presence is distinct from a transform whose angle or crop cannot be represented.
 fn has_display_transform(parameters: &codec::Parameters) -> bool {
     // SAFETY: parameters owns the side-data array for this call; only the returned pointer's
@@ -3188,5 +3253,102 @@ mod tests {
              no base layer in the stream (`bl_present_flag` 0), so the stream does not hold the \
              pictures a player shows"
         );
+    }
+
+    #[test]
+    fn the_enhancement_layer_ffmpeg_pairs_with_a_base_layer_is_not_read_whichever_track_it_is() {
+        // Two Matroska files with the same two tracks in either order. One track has a
+        // configuration that states an enhancement layer and a base layer in the stream, and
+        // the other track has none.
+        let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media");
+        for (name, enhancement_layer, base_layer) in [
+            (
+                "unproven-dolby-vision-enhancement-layer-track-first.mkv",
+                0,
+                1,
+            ),
+            ("dolby-vision-profile-7-base-layer-track-first.mkv", 1, 0),
+        ] {
+            let path = media.join(name);
+            assert!(Source::open(&path, Some(base_layer)).is_ok(), "{name}");
+            let Err(OpenFault::Stopped(fault)) = Source::open(&path, Some(enhancement_layer))
+            else {
+                panic!("the track of the enhancement layer of {name} opens");
+            };
+            assert!(fault.not_read, "{name}");
+            assert_eq!(
+                fault.message,
+                "FFmpeg takes the video stream for the enhancement layer of a Dolby Vision \
+                 video in two tracks, and a player does not show the pictures of an \
+                 enhancement layer alone",
+                "{name}"
+            );
+        }
+    }
+
+    /// The stream a group of this type names as its enhancement layer when it states this
+    /// place, where the group holds two streams with the file's indexes 4 and 7.
+    fn named_by_a_group(type_: sys::AVStreamGroupParamsType, place: u32) -> Option<usize> {
+        // SAFETY: these C structs are numbers and pointers, for which all zero bytes are valid
+        // values, and each enum in them has a member 0.
+        let (mut first, mut second, mut layers, mut group) = unsafe {
+            (
+                std::mem::zeroed::<sys::AVStream>(),
+                std::mem::zeroed::<sys::AVStream>(),
+                std::mem::zeroed::<sys::AVStreamGroupLayeredVideo>(),
+                std::mem::zeroed::<sys::AVStreamGroup>(),
+            )
+        };
+        first.index = 4;
+        second.index = 7;
+        layers.__bindgen_anon_1.el_index = place;
+        let mut streams = [&raw mut first, &raw mut second];
+        group.type_ = type_;
+        group.nb_streams = 2;
+        group.streams = streams.as_mut_ptr();
+        group.params.layered_video = &raw mut layers;
+        // SAFETY: the group points to two streams and to `layers`. All of them live until the
+        // call returns, and nothing else reads or writes them after the pointers were taken.
+        unsafe { enhancement_layer_of(&group) }
+    }
+
+    #[test]
+    fn a_group_names_an_enhancement_layer_only_as_a_dolby_vision_group() {
+        let dolby_vision = sys::AVStreamGroupParamsType::AV_STREAM_GROUP_PARAMS_DOLBY_VISION;
+        assert_eq!(named_by_a_group(dolby_vision, 0), Some(4));
+        assert_eq!(named_by_a_group(dolby_vision, 1), Some(7));
+        assert_eq!(named_by_a_group(dolby_vision, 2), None);
+        // An LCEVC group has the same member of the union, and its enhancement is no video.
+        let lcevc = sys::AVStreamGroupParamsType::AV_STREAM_GROUP_PARAMS_LCEVC;
+        assert_eq!(named_by_a_group(lcevc, 1), None);
+    }
+
+    #[test]
+    fn a_stream_ffmpeg_pairs_that_states_no_base_layer_is_the_enhancement_layer_of_its_group() {
+        // The first track of this Matroska file states profile 7, an enhancement layer and no
+        // base layer, so it is refused for its configuration before the group is looked at.
+        // This holds the fixture to what it is for: FFmpeg pairs the two tracks all the same.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "tests/fixtures/media/unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer.mkv",
+        );
+        let source = Source::open(&path, Some(1)).unwrap();
+        assert!(is_a_dolby_vision_enhancement_layer(&source.input, 0));
+        assert!(!is_a_dolby_vision_enhancement_layer(&source.input, 1));
+    }
+
+    #[test]
+    fn a_configuration_that_states_both_layers_on_the_one_track_of_a_file_makes_no_pair() {
+        // Version 1.0, profile 7, level 1, a reshaping stream, an enhancement layer, a base
+        // layer, the compatibility 6 and no compression, on the one video track of the file.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media/dolby-vision-profile-7-in-one-track.mkv");
+        let source = Source::open(&path, None).unwrap();
+        let stream = source.input.stream(source.stream).unwrap();
+        assert_eq!(
+            dolby_vision_configuration(&stream.parameters()).as_deref(),
+            Some(&[1, 0, 7, 1, 1, 1, 1, 6, 0][..])
+        );
+        // SAFETY: the context is valid while `source` lives.
+        assert_eq!(unsafe { (*source.input.as_ptr()).nb_stream_groups }, 0);
     }
 }

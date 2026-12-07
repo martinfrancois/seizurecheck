@@ -163,6 +163,18 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
             64,
             32,
         ),
+        sized(
+            "dolby-vision-profile-7-base-layer-track-first.mkv",
+            "yuv420p10le",
+            64,
+            32,
+        ),
+        sized(
+            "dolby-vision-profile-7-in-one-track.mkv",
+            "yuv420p10le",
+            64,
+            32,
+        ),
         fixture("vp9-420-8.webm", "yuv420p"),
         // Opaque pictures under a track that states transparency, and the colour planes of the
         // source with opacity beside a block addition that is no alpha picture.

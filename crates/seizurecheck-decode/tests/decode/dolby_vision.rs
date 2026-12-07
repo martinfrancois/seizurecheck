@@ -72,11 +72,14 @@ fn a_stream_without_a_base_layer_is_not_read() {
 
 #[test]
 fn a_base_layer_that_is_hdr10_is_read_with_the_colours_the_stream_states() {
-    // The last file has two video tracks, and the one that is read is its base layer.
+    // The third and the fourth file have two video tracks, and the one that is read is the
+    // base layer. The last states both layers on its one track.
     for name in [
         "dolby-vision-profile-8-hdr10.mp4",
         "dolby-vision-profile-8-hdr10.mkv",
         "dolby-vision-profile-7-in-two-tracks.mp4",
+        "dolby-vision-profile-7-base-layer-track-first.mkv",
+        "dolby-vision-profile-7-in-one-track.mkv",
     ] {
         assert_eq!(
             open(name, &once()).info().tagged,
@@ -90,4 +93,29 @@ fn a_base_layer_that_is_hdr10_is_read_with_the_colours_the_stream_states() {
         );
         assert_eq!(frames(name, &once()).len(), 3, "{name}");
     }
+}
+
+#[test]
+fn an_enhancement_layer_track_that_ffmpeg_picks_is_not_read_though_it_states_a_base_layer() {
+    // The configuration of the first track of this Matroska file states profile 7, an
+    // enhancement layer and a base layer in the stream, as enhancement layer tracks in Matroska
+    // files often do. The two tracks are alike in all FFmpeg picks a track by and state no bit
+    // rate, so it picks the first.
+    assert_eq!(
+        refusal("unproven-dolby-vision-enhancement-layer-track-first.mkv"),
+        "FFmpeg takes the video stream for the enhancement layer of a Dolby Vision video in two \
+         tracks, and a player does not show the pictures of an enhancement layer alone"
+    );
+}
+
+#[test]
+fn an_enhancement_layer_track_that_states_no_base_layer_is_refused_for_its_configuration() {
+    // The same file with a configuration that states no base layer in the stream. FFmpeg pairs
+    // the tracks here too, and the message is the one for the configuration.
+    assert_eq!(
+        refusal("unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer.mkv"),
+        "the Dolby Vision configuration of the video, as FFmpeg reads it, has profile 7 and no \
+         base layer in the stream (`bl_present_flag` 0), so the stream does not hold the \
+         pictures a player shows"
+    );
 }

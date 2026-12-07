@@ -2490,6 +2490,40 @@ for name in unproven-dolby-vision-profile-5 dolby-vision-profile-8-hdr10; do
   log "$name.mkv"
   ff -i "$media/$name.mp4" -c copy -map_metadata -1 -fflags +bitexact "$media/$name.mkv"
 done
+# Profile 7 in Matroska, where the configuration of an enhancement layer track often says the
+# stream holds a base layer too: rpu, el and bl all 1. FFmpeg's Matroska reader pairs the one
+# HEVC track with such a configuration with the one other HEVC track, without that flag. The
+# tracks are ordinary streams, alike in all FFmpeg picks a track by, and Matroska states no bit
+# rate, so FFmpeg picks the first: the track with the configuration in the one file, the track
+# without in the other. The third file has the configuration on its one track. In the fourth
+# the first track states no base layer (bl 0), which FFmpeg pairs all the same.
+# Arguments: the name without `.mkv`, which track gets the box, the two bytes of the box with the
+# profile and the flags, and the streams of the tracks.
+dolby_vision_in_matroska() {
+  local name=$1 track=$2 flags=$3
+  shift 3
+  local inputs=() maps=() stream
+  for stream in "$@"; do
+    maps+=(-map "$((${#inputs[@]} / 2)):v")
+    inputs+=(-i "$stream")
+  done
+  ff "${inputs[@]}" "${maps[@]}" -c copy -map_metadata -1 -fflags +bitexact \
+    "$scratch/$name-tracks.mp4"
+  with_a_box_in_the_sample_entry "$scratch/$name-tracks.mp4" \
+    "$(dolby_vision_box "64 76 63 43" "$flags" 60)" "$name.mp4" "$track"
+  mv "$media/$name.mp4" "$scratch/$name.mp4"
+  log "$name.mkv"
+  ff -i "$scratch/$name.mp4" -map 0 -c copy -map_metadata -1 -fflags +bitexact "$media/$name.mkv"
+}
+dolby_vision_in_matroska unproven-dolby-vision-enhancement-layer-track-first 1 "0e 0f" \
+  "$scratch/dolby-vision-enhancement-layer.mp4" "$scratch/dolby-vision-profile-8.mp4"
+dolby_vision_in_matroska dolby-vision-profile-7-base-layer-track-first 2 "0e 0f" \
+  "$scratch/dolby-vision-profile-8.mp4" "$scratch/dolby-vision-enhancement-layer.mp4"
+dolby_vision_in_matroska dolby-vision-profile-7-in-one-track 1 "0e 0f" \
+  "$scratch/dolby-vision-profile-8.mp4"
+dolby_vision_in_matroska \
+  unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer 1 "0e 0e" \
+  "$scratch/dolby-vision-enhancement-layer.mp4" "$scratch/dolby-vision-profile-8.mp4"
 
 # --- Container crops ----------------------------------------------------------------------------
 # Matroska's PixelCrop elements and MP4's clean aperture ask a player to show part of the stored
