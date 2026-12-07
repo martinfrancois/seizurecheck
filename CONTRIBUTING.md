@@ -10,8 +10,9 @@ person, however many pull requests you've made. It's a thank-you, not payment: t
 pay for contributions or offer bounties.
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md). If AI helped with a change, follow the
-[AI contribution policy](AI_CONTRIBUTION_POLICY.md). For a suspected vulnerability, don't open a
-public issue; use the private path in the [security policy](SECURITY.md).
+[AI contribution policy](AI_CONTRIBUTION_POLICY.md) and fill in the
+[AI disclosure](#ai-disclosure). For a suspected vulnerability, don't open a public issue; use the
+private path in the [security policy](SECURITY.md).
 
 ## Three ways to contribute
 
@@ -83,6 +84,41 @@ for people and coding agents alike. In short:
 
 Each pull request from before the repository was published has an entry under its number that
 names the commit it became on `main`.
+
+## AI disclosure
+
+AI-assisted contributions are welcome when a person owns the result. Follow the
+[AI contribution policy](AI_CONTRIBUTION_POLICY.md) and fill in the `AI assistance (if used)`
+section of the pull request template. Tick exactly one of these two:
+`No AI assistance beyond short completion, search, formatting, or typo fixes` or
+`AI-assisted pull request`.
+
+If AI helped, the collapsed block `AI prompts / session logs` below those two choices is optional,
+but it helps the review a lot. Paste into its text block a short trace of the agent session: the
+prompts that caused the change, with typos fixed and the meaning kept, the follow-up prompts that
+changed the scope, what happened between them, and what the agent checked and what it saw. The
+comment in the template lists the parts. You don't have to paste the whole transcript. Leave out
+tokens, private links, local paths of your machine, names of private repositories, standards
+text and anything else that may not be shared, and say that you left something out. The issue
+forms have a box for AI help, an understanding box and an optional field for the prompts.
+
+### Understanding box
+
+`I understand and reviewed the change`, the first item of the review checklist, is your personal
+statement, whether or not AI helped. Tick it only after you've read every change in the pull
+request and understand what it does. An AI agent may tick it for you only after it asked you
+whether you read the changes and understand them, you said yes explicitly in that conversation,
+and you told it that it may tick the box. Silence, "looks good", or approving a plan isn't that
+yes. Without all three, the agent leaves the box unticked and asks you to review the change and
+tick it.
+
+I don't review, change or merge a pull request until its author has ticked this box. Once it's
+ticked, I may push fixes to your branch and merge without asking you to review my changes again,
+so please allow edits by maintainers when you open a pull request from a fork.
+
+The same holds for `I understand and reviewed this report` and
+`I understand and reviewed this request` in the issue forms. Each is required whenever the AI box
+above it is ticked. No check can tell who ticked a box; my review is the check.
 
 ## Run the checks
 

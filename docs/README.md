@@ -658,6 +658,9 @@ How the work is run:
   analysis versions and the release results format restart at 1.0, 1 and 1 at the first release
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
   contributors claim an issue with `/take` through the owner's shared claim workflows
+- [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
+  the pull request template and the issue forms ask for the AI prompts, and an outside
+  contributor's pull request waits until its author ticks the understanding box
 - [ADR 0037](adr/0037-build-order.md): the build order
 
 ## Reference set
