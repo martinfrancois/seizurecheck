@@ -663,8 +663,8 @@ How the work is run:
 ## Reference set
 
 - [Reference set](reference-set/README.md): the three kinds of video seizurecheck is tested against,
-  the list of real broadcasts with a documented outcome, how the owner checks his copies, and the
-  rebuilds made from the findings
+  the list of real broadcasts with a documented outcome, how the owner checks his recordings,
+  and the rebuilds made from the findings
 
 ## Architecture
 

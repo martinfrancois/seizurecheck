@@ -78,10 +78,10 @@ This supersedes ADR 0019. All four gates must be met on the release candidate:
 2. Own generated threshold tests cover regular patterns, HDR, the NHK/JBA guideline and frame
    rates other than 30, with cases just inside and just outside each claimed numeric limit.
 3. A small set of real broadcasts with a documented outcome gets the expected verdict. Record
-   file identity, evidence linking each copy to the documented broadcast and what that evidence
+   file identity, evidence linking each recording to the documented broadcast and what that evidence
    establishes. Rebuilds support threshold checks but do not replace broadcasts. The copyrighted
    files stay outside the repository. A whole-file failure establishes no exact match to a
-   regulator's timing unless the copy's time mapping and the failing segment are verified.
+   regulator's timing unless the recording's time mapping and the failing segment are verified.
 4. Linux, macOS and Windows are all green, with identical verdicts on the whole reference set.
    Keep candidate revision, analysis versions and matching result fingerprints with the runs.
    A local Linux run or an older platform run does not establish this gate for the candidate.

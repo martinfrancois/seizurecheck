@@ -639,8 +639,8 @@ were the same, 279.4 billion at a load of 21 against 278.9 at a load of 16, so i
 
 Every integral image was cleared to 0 on the analysis thread before the bands counted it, a pass
 over the whole image while the threads waited. In a profile of the `seizurecheck` command on 24
-threads, at a load of about 40, of a build that also runs the pattern detector's per-pixel steps
-on bands (f8a906b), 54% of the analysis thread's samples were in the C library's routine that
+threads, at a load of about 40, of a local build that also ran the pattern detector's per-pixel
+steps on bands, 54% of the analysis thread's samples were in the C library's routine that
 fills memory. The profile does not name its callers. Clearing the integral images is one such fill
 on that thread. Now only the first row of sums is set to 0. The bands write every other sum, the
 first of each row included.

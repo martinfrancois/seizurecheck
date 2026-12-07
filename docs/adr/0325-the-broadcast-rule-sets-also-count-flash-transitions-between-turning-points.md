@@ -73,7 +73,7 @@ under all four rule sets, short of one the NHK/JBA relaxed tier allows, fails ev
 failed with the 66 ms alone outside one case under NHK/JBA (below), keeps fades,
 dissolves passing, adds no failing verdict on the harmless clips, and leaves Trace's scene-change set in agreement with
 rule 2. The owner chose turning points on 2026-12-01 from the measurements in
-[issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7321174985), and on
+[issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7482740661), and on
 2026-12-02 asked that a transition count when either reading finds it, once turning points alone
 passed a burst that fails with the 66 ms.
 
@@ -241,7 +241,7 @@ A transition must reach the critical difference within a longer time from its fi
 ## More Information
 
 The measurements before the decision are in
-[the comment on issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7321174985),
+[the comment on issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7482740661),
 taken on an experiment at commit c42af22c that also moved NHK/JBA's scene changes to turning
 points.
 

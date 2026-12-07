@@ -36,7 +36,7 @@ and at what cost in hosted minutes?
 * Each platform is compared with values written in the repository, so one platform's run means
   something even when another platform's job does not start.
 * The same digest as the smoke test, so that one mechanism compares whole reports.
-* Hosted runners only get files that anyone may download. The owner's copies of broadcasts stay
+* Hosted runners only get files that anyone may download. The owner's recordings of broadcasts stay
   on the owner's machine.
 * While the repository is private, macOS minutes count ten times and Windows minutes twice
   against a small monthly allowance, so a cheaper part of the comparison must exist.

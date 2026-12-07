@@ -31,7 +31,7 @@ only if the command failed because an FFmpeg header is missing; the absent file 
 establish the cause. The wrapper preserves the command's output and exit code. It prints no
 advice when `ci/run` alone fails, since that fetches the libraries in its own step.
 
-`SEIZURECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's copies of real
+`SEIZURECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's recordings of real
 broadcasts read-only, for the test that checks them; see
 [the reference set](../reference-set/README.md).
 
@@ -164,8 +164,9 @@ It downloads each file by its digest and compares the verdicts, the analysis ver
 report digests with `docs/reference-set/real-footage-results.toml`, which a Linux x86-64
 run recorded. A job fails on any difference and names the file. When the Linux job fails in the
 same way as the other two, the pins are stale: record them again as
-[Real footage](../reference-set/real-footage.md#when-the-results-change) says. The owner's copies
-of broadcasts are never on a runner, and the broadcast test prints a notice for each one it skips.
+[Real footage](../reference-set/real-footage.md#when-the-results-change) says. The owner's
+recordings of broadcasts are never on a runner, and the broadcast test prints a notice for each
+one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
 Neither input has run on a hosted runner yet. From a local run, `all` adds about 2 h 20 min to the
