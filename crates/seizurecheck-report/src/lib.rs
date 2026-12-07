@@ -16,6 +16,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt::Write as _;
+
 mod error;
 mod html;
 mod model;
@@ -48,16 +50,53 @@ pub fn json_schema() -> String {
 }
 
 /// Writes a value as JSON indented by two spaces, with a final line feed, so that files and
-/// command output end the way text files do.
+/// command output end the way text files do. Every control character is written as an escape:
+/// `serde_json` escapes U+0000 to U+001F, and this U+007F to U+009F, so a file name in the report
+/// can't act on a terminal that shows it
+/// (`docs/adr/0335-messages-printed-to-a-terminal-replace-control-characters.md`).
 fn pretty_json<T: serde::Serialize + ?Sized>(value: &T) -> String {
     // The report types serialise without error: every map key is a string, and no custom
     // serialiser returns an error.
     let mut text = serde_json::to_string_pretty(value).expect("report types always serialise");
-    text.push('\n');
-    text
+    let is_del_or_c1 = |character: char| ('\u{7f}'..='\u{9f}').contains(&character);
+    if !text.contains(is_del_or_c1) {
+        text.push('\n');
+        return text;
+    }
+    // Outside strings JSON holds only ASCII, so each of these characters is inside a string,
+    // where an escape stands for the same character.
+    let mut escaped = String::with_capacity(text.len() + 1);
+    for character in text.chars() {
+        if is_del_or_c1(character) {
+            let _ = write!(escaped, "\\u{:04x}", u32::from(character));
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped.push('\n');
+    escaped
 }
 
 pub use model::{
     FieldOrderOrigin, PresentationField, PresentationIntervalOrigin, PresentationModel,
     PresentationOrder,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::pretty_json;
+
+    #[test]
+    fn every_control_character_in_a_string_is_written_as_an_escape() {
+        let name = "a\u{1b}[2K\u{7f}\u{80}\u{9b}8m\u{9f}\u{a0}\u{e9}";
+
+        let json = pretty_json(&[name]);
+
+        assert_eq!(
+            json,
+            "[\n  \"a\\u001b[2K\\u007f\\u0080\\u009b8m\\u009f\u{a0}\u{e9}\"\n]\n"
+        );
+        let read: Vec<String> = serde_json::from_str(&json).expect("the JSON is valid");
+        assert_eq!(read, [name]);
+    }
+}

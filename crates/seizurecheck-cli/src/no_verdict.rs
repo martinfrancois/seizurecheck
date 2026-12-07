@@ -4,6 +4,8 @@
 use std::fmt;
 use std::path::Path;
 
+use crate::terminal;
+
 /// The exit code of a run in which every selected rule set passes.
 pub const EXIT_PASS: u8 = 0;
 
@@ -49,6 +51,36 @@ impl NoVerdict {
 
 impl fmt::Display for NoVerdict {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "seizurecheck: {}", self.message)
+        // The message names the file and may quote FFmpeg, and both can hold control characters.
+        write!(formatter, "seizurecheck: {}", terminal::line(&self.message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::NoVerdict;
+
+    #[test]
+    fn a_reason_and_a_file_name_with_control_characters_print_as_escapes() {
+        let path = Path::new("dir\u{1b}[2K/a\nb.mp4");
+        let reason = "Error reading frame \u{1b}]0;title\u{7}\r\u{9b}8m, skipped";
+
+        assert_eq!(
+            NoVerdict::file(path, reason).to_string(),
+            "seizurecheck: dir\\u{1b}[2K/a\\nb.mp4: Error reading frame \\u{1b}]0;title\\u{7}\\r\
+             \\u{9b}8m, skipped. There is no verdict."
+        );
+        assert_eq!(
+            NoVerdict::still(path).to_string(),
+            "seizurecheck: dir\\u{1b}[2K/a\\nb.mp4: the file holds one picture, and a still image \
+             gets no verdict: a flash needs pictures that change."
+        );
+        assert_eq!(
+            NoVerdict::run(reason).to_string(),
+            "seizurecheck: Error reading frame \\u{1b}]0;title\\u{7}\\r\\u{9b}8m, skipped. There is \
+             no verdict, and no report was written."
+        );
     }
 }

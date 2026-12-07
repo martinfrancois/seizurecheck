@@ -31,7 +31,7 @@ use crate::summary;
 use crate::time_range;
 
 /// Runs the command with the arguments that follow the program name and gives the exit code.
-pub fn main(arguments: Vec<OsString>) -> u8 {
+pub fn main(arguments: &[OsString]) -> u8 {
     match arguments::parse(arguments) {
         Request::Help => print(&arguments::help(&seizurecheck_decode::ffmpeg_version())),
         Request::Version => print(&format!(

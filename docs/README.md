@@ -267,6 +267,8 @@ The program:
   a run that does not finish its check exits with 2 and writes no report
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file
+- [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
+  printed to a terminal replace control characters with their escapes
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says

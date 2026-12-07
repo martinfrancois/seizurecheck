@@ -552,6 +552,126 @@ fn a_missing_file_gets_no_verdict() {
     );
 }
 
+/// Control characters, which a terminal would act on, among them line feeds at both ends.
+const CONTROLS: &str = "\na\u{1b}]0;title\u{7}\u{1b}[2K\rb\u{9b}8m\u{7f}\n";
+/// The same characters as the command prints them.
+const CONTROLS_ESCAPED: &str = "\\na\\u{1b}]0;title\\u{7}\\u{1b}[2K\\rb\\u{9b}8m\\u{7f}\\n";
+
+/// Unix only: Windows refuses such a name with another error than a missing file. The command
+/// runs in the scratch directory, so the message holds no other path.
+#[cfg(unix)]
+#[test]
+fn control_characters_in_a_file_name_print_as_escapes() {
+    let directory = scratch("control_characters_in_a_file_name_print_as_escapes");
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_seizurecheck"))
+        .current_dir(&directory)
+        .arg(CONTROLS)
+        .output()
+        .expect("the seizurecheck binary starts");
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {CONTROLS_ESCAPED}: No such file or directory (os error 2). There is no \
+             verdict.\n"
+        )
+    );
+}
+
+#[test]
+fn control_characters_in_a_refused_rule_set_print_as_escapes() {
+    let output = seizurecheck(["--standard", CONTROLS, "video.mp4"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: --standard {CONTROLS_ESCAPED}: the command offers no rule set with this \
+             identifier. The identifiers are: {}\n",
+            IDENTIFIERS.join(", ")
+        )
+    );
+}
+
+/// clap's refusal spans several lines, so with an argument that holds a control character it is
+/// printed on one line, for a long option and for a short one.
+#[test]
+fn control_characters_in_an_unknown_option_print_as_escapes() {
+    let long = seizurecheck_as_given([format!("--{CONTROLS}").as_str(), "video.mp4"]);
+    let short = seizurecheck_as_given(["-\t", "video.mp4"]);
+
+    assert_eq!(long.status.code(), Some(2));
+    assert_eq!(stdout(&long), "");
+    assert_eq!(
+        stderr(&long),
+        format!(
+            "error: unexpected argument '--{CONTROLS_ESCAPED}' found\\n\\n  tip: to pass \
+             '--{CONTROLS_ESCAPED}' as a value, use '-- --{CONTROLS_ESCAPED}'\\n\\nUsage: \
+             seizurecheck [OPTIONS] <FILE>\n"
+        )
+    );
+    assert_eq!(short.status.code(), Some(2));
+    assert_eq!(stdout(&short), "");
+    assert_eq!(
+        stderr(&short),
+        "error: unexpected argument '-\\t' found\\n\\n  tip: to pass '-\\t' as a value, use '-- \
+         -\\t'\\n\\nUsage: seizurecheck [OPTIONS] <FILE>\n"
+    );
+}
+
+/// A video whose name holds control characters gets its verdict, the summary names no file, and
+/// the JSON report gives the name with JSON escapes.
+#[cfg(unix)]
+#[test]
+fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_them() {
+    let directory =
+        scratch("a_video_whose_name_holds_control_characters_is_checked_and_reported_without_them");
+    let plain = flashing_video(&directory);
+    let video = directory.join(format!("{CONTROLS}.apng"));
+    std::fs::copy(&plain, &video).expect("the video is copied");
+    let itu = |path: &Path| {
+        seizurecheck([
+            "--standard".as_ref(),
+            "itu-r-bt1702-3".as_ref(),
+            path.as_os_str(),
+        ])
+    };
+    let has_control_characters = |text: &str| {
+        text.chars()
+            .any(|character| character.is_control() && character != '\n')
+    };
+
+    let summary = itu(&video);
+    let report = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+
+    assert_eq!(summary.status.code(), Some(1), "{}", stderr(&summary));
+    assert_eq!(stderr(&summary), "");
+    let text = stdout(&summary);
+    let verdict = format!(
+        "ITU-R BT.1702-3 (11/2023), analysis version {}: fail",
+        seizurecheck_core::rule_set::ITU_R_BT1702_3.analysis_version
+    );
+    assert_eq!(text.lines().next(), Some(verdict.as_str()), "{text}");
+    assert!(!has_control_characters(&text), "{text:?}");
+    assert_eq!(text, stdout(&itu(&plain)));
+    assert_eq!(report.status.code(), Some(1), "{}", stderr(&report));
+    let json = stdout(&report);
+    assert!(
+        json.contains(
+            "\"name\": \"\\na\\u001b]0;title\\u0007\\u001b[2K\\rb\\u009b8m\\u007f\\n.apng\""
+        ),
+        "{json}"
+    );
+    assert!(!has_control_characters(&json), "{json:?}");
+    assert_eq!(
+        support::json(&report)["input"]["name"],
+        format!("{CONTROLS}.apng")
+    );
+}
+
 #[test]
 fn a_file_that_is_not_a_video_gets_no_verdict() {
     let directory = scratch("a_file_that_is_not_a_video_gets_no_verdict");

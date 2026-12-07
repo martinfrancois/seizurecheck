@@ -15,6 +15,7 @@ mod progress;
 mod run;
 mod stills;
 mod summary;
+mod terminal;
 mod time_range;
 
 use std::io::Write as _;
@@ -24,7 +25,8 @@ use std::process::ExitCode;
 use no_verdict::EXIT_NO_VERDICT;
 
 fn main() -> ExitCode {
-    guarded(|| run::main(std::env::args_os().skip(1).collect()))
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    guarded(|| run::main(&arguments))
 }
 
 /// Runs `command` and gives its exit code. A panic is a mistake in seizurecheck, and it ends the

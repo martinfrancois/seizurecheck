@@ -17,7 +17,7 @@ use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition,
 };
 
-use crate::{mapping, time_range};
+use crate::{mapping, terminal, time_range};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -144,17 +144,17 @@ struct Arguments {
 }
 
 /// Reads the arguments that follow the program name.
-pub fn parse(arguments: Vec<OsString>) -> Request {
-    match arguments.as_slice() {
+pub fn parse(arguments: &[OsString]) -> Request {
+    match arguments {
         [only] if only == "--help" => return Request::Help,
         [only] if only == "--version" => return Request::Version,
         _ => {}
     }
     let parsed = match Arguments::try_parse_from(
-        std::iter::once(OsString::from("seizurecheck")).chain(arguments),
+        std::iter::once(OsString::from("seizurecheck")).chain(arguments.iter().cloned()),
     ) {
         Ok(parsed) => parsed,
-        Err(error) => return Request::Refused(error.render().to_string()),
+        Err(error) => return Request::Refused(clap_refusal(arguments, &error)),
     };
     if parsed.help {
         return refused("--help takes no other argument, so nothing was checked");
@@ -215,8 +215,27 @@ pub fn parse(arguments: Vec<OsString>) -> Request {
     })
 }
 
+/// The refusal `message`, which can quote an argument, on one line.
 fn refused(message: &str) -> Request {
-    Request::Refused(format!("seizurecheck: {message}\n"))
+    Request::Refused(format!("seizurecheck: {}\n", terminal::line(message)))
+}
+
+/// clap's refusal of `arguments`. clap quotes an argument in text of several lines, where a line
+/// feed of the argument could not be told from clap's own. When an argument holds a control
+/// character, the whole refusal is printed on one line with every control character escaped.
+fn clap_refusal(arguments: &[OsString], error: &clap::Error) -> String {
+    let text = error.render().to_string();
+    if arguments
+        .iter()
+        .any(|argument| argument.to_string_lossy().chars().any(char::is_control))
+    {
+        format!(
+            "{}\n",
+            terminal::line(text.strip_suffix('\n').unwrap_or(&text))
+        )
+    } else {
+        text
+    }
 }
 
 /// The rule sets the identifiers name, in seizurecheck's order and each once. No identifier selects
