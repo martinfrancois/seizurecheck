@@ -16,6 +16,9 @@ overscan "in the range 3.5% ± 1%" (EBU R95-2000); ITU-R BT.1702-3 Annex 1 Note 
 total. Both measure flash area as a share of the "displayed" screen. Modern screens and players
 usually show the whole frame. Tools: IRIS, Luma and PEAT analyse the whole frame; Harding's "Active
 Area" options are aspect-ratio crops, not overscan. No tool was found that trims an overscan border.
+Tektronix Cerify, found on 2026-12-03, lets the user crop an even number of lines before the
+analysis to match the lines that carry VITC data, which is not an overscan trim
+([Cerify user manual 7.7, page 110](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)).
 Does seizurecheck trim a border before measuring area?
 
 ## Decision Drivers

@@ -40,9 +40,13 @@ version 6, analysis algorithm FPA v3.5 (v2.5 for legacy SD)
   transition, which lowers the allowed transitions from 6 to 3; extended-flash warnings for
   near-limit activity in at least 80% of the most recent 5 s; a pattern detector for stationary,
   regular patterns with an unpublished regularity limit.
-- What it does not publish: its red definition (one second-hand hint says R/(R+G+B) ≥ 0.8), its
-  motion compensation, its accumulation rule, its luminance mapping, and its warning thresholds in
-  physical units. The [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) reports
+- What it does not publish: its red definition, its motion compensation, its accumulation rule,
+  its luminance mapping, and its warning thresholds in physical units. A licensee's manual gives
+  a red share. The [Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122) (page 110, read 2026-12-03), whose PSE analysis
+  uses the HardingFPA OEM interface library that Cerify licenses from CRS, defines a saturated red
+  as red exceeding 80% of the total colour content, and gives no colour-difference threshold. A CRS
+  paper, quoted second-hand, gives R/(R+G+B) ≥ 0.8 ([red flash
+  definitions](red-flash-definitions.md)). The [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) reports
   Harding failing a video when flashing is "close to the guideline limit in more than 80% of video
   frames in the last 5 s"; the Harding manual itself calls this a warning.
 
@@ -157,13 +161,21 @@ claims conformance with WCAG 2.3.1 and ITU-R BT.1702-2.
 
 ## Other commercial QC tools
 
+Tektronix Cerify uses the HardingFPA OEM interface library under licence from CRS, as the front
+matter of its manual says. The PSE section of the [Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122) (page 110, read
+2026-12-03) offers an "Ofcom 2009 (UK)" and a "NAB 2006 (Japan)" mode and describes the red, flash and
+pattern failures against the UK limits. A red flash is a luminance flash whose flashing goes to and from a saturated
+red, and a saturated red is red exceeding 80% of the total colour content. The manual gives no
+colour-difference threshold. It also states the rules for luminance flashes, regular patterns and
+extended failures. The [7.5 manual](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.5.pdf) (page 89) says the same.
+
 Interra BATON, Venera (which uses the CRS engine), Vidchecker (Telestream; see Vidcheck patent
 US10911797B2), Telestream Aurora and Vantage, Hybrik and Hitachi Flicker Check all report against
-BT.1702, Ofcom or the Japanese guideline. None publishes its red rule or its measurement method:
-they repeat the standard's wording, and Hybrik's documentation says "There are no specific
-settings". BATON claims "pattern analysis conforming to ITU-R BT.1702" without a method. The
+BT.1702, Ofcom or the Japanese guideline. The documents of theirs that the research read state no
+red rule, and apart from the Vidcheck patent below, no measurement method. They repeat the standard's wording, and Hybrik's
+documentation says "There are no specific settings". BATON claims "pattern analysis conforming to ITU-R BT.1702" without a method. The
 Vidcheck patent averages over a grid of sub-areas and never mentions motion. A Tektronix patent
-mentions "20 nit" bar patterns. Nothing was found for Cerify, Leader, Astrodesign or K-WILL
+mentions "20 nit" bar patterns. Nothing was found for Leader, Astrodesign or K-WILL
 (UNVERIFIED). Sources and quotes: [red flash definitions](red-flash-definitions.md) and [pattern
 hazards](pattern-hazards.md).
 

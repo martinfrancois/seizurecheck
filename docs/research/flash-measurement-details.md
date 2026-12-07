@@ -19,8 +19,9 @@ Short names used in the tables:
   https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/
 - "Trace proposal": https://github.com/traceRERC/pseGuidelines (`pseGuidelines.md`)
 - "Harding FAQ": https://www.hardingfpa.com/technical-support/how-to-interpret-hardingfpa-results/
-- "Harding X manual 4.0":
-  https://www.hardingfpa.com/assets/Software-releases/Manuals/HardingFPA-X-Users-Manual-4.0.pdf
+- "Harding X manual 4.0": the HardingFPA-X User's Manual 4.0, read on 2026-11-13. Its address on
+  hardingfpa.com answered HTTP 404 on 2026-12-07, and web.archive.org had no capture of it under
+  hardingfpa.com that day.
 - "Harding manual" without a version: the Harding FPA manuals listed in [sources](sources.md)
 - "Luma paper": Topaloglu 2022, archived at
   https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf
@@ -87,7 +88,7 @@ Short names used in the tables:
 | Source | Says | Status |
 |---|---|---|
 | ITU-R BT.1702-3 Annex 3 | "Motion estimation" and "Motion compensation: Reduce spurious detection due to panning and object motion" | VERIFIED |
-| [Harding data sheet (V3.4)](https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | "robust to motion, image noise and other non-flash activity" | VERIFIED |
+| [Harding data sheet (V3.4), archived copy of 2024-08-10](https://web.archive.org/web/20240810221633/https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | "robust to motion, image noise and other non-flash activity" | VERIFIED |
 | Harding manual | A "camera pan or zoom etc can steadily increase the number of transitions" | VERIFIED |
 | Trace paper | "no specific, actionable guidance available on motion compensation thresholds"; quotes Binnie: "running feet, trains passing, … fast pans" | VERIFIED; Binnie 2002 itself UNVERIFIED |
 | IRIS, Vidcheck patent | No motion handling. The patent text has zero hits for "motion" | VERIFIED |

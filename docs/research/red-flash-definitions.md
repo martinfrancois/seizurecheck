@@ -16,16 +16,19 @@ The decision this evidence supports is [ADR 0016](../adr/0016-iso-red-flash-defi
 
 ## Summary
 
-No tool or authority found publishes the red-flash definition it uses for ITU-R BT.1702, Ofcom or
-the Japanese guideline. The only public numbers come from the WCAG lineage, plus one TV Tokyo paper
+One vendor manual states a red share. The PSE section of Tektronix's Cerify manual, whose
+analysis uses the Harding engine that Cerify licenses, defines a saturated red as red exceeding
+80% of the total colour content, and gives no colour-difference threshold (section 2). No other
+tool or authority found publishes the red-flash definition it uses for ITU-R BT.1702, Ofcom or the
+Japanese guideline. The other public numbers come from the WCAG lineage, plus one TV Tokyo paper
 for Japan.
 
 ## 1. Harding FPA and Cambridge Research Systems (CRS)
 
 | Source | What it says | Standard | Status |
 |---|---|---|---|
-| [HD User's Manual 3.6.0](https://www.hardingfpa.com/assets/Resources/Downloads/HardingFPA%20HD%20User's%20Manual.pdf) | "# Valid Analysis Standards / # Ofcom (ITU), Japan NAB 2006" | Ofcom and ITU are one mode | VERIFIED |
-| [HardingFPA-X manual 4.0](https://www.hardingfpa.com/assets/Software-releases/Manuals/HardingFPA-X-Users-Manual-4.0.pdf) | "number of transitions to or from a saturated red", and for Japan "80% of the image has seen a significant luminance transition of 20 IRE units". No red threshold anywhere. | all modes | VERIFIED |
+| [HD User's Manual 3.6.0](https://web.archive.org/web/20261101001300/https://www.hardingfpa.com/assets/Downloads/HardingFPA-HD-Users-Manual.pdf) (archived copy of 2026-11-01) | "# Valid Analysis Standards / # Ofcom (ITU), Japan NAB 2006" | Ofcom and ITU are one mode | VERIFIED |
+| HardingFPA-X manual 4.0. Its address on hardingfpa.com answered HTTP 404 on 2026-12-07, and web.archive.org had no capture of it under hardingfpa.com that day | "number of transitions to or from a saturated red", and for Japan "80% of the image has seen a significant luminance transition of 20 IRE units". No red threshold anywhere. | all modes | VERIFIED on 2026-11-13, when it was online |
 | [hardingtest.com FAQ](https://www.hardingtest.com/) | Three modes: "Ofcom/ITC", "Japan/NAB 2006 (Japan Only)", "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)" | all three | VERIFIED |
 | Hodgetts (CRS), IBC 2014, [doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021), as cited by [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) section 6.5.4 | CRS reports R/(R+G+B) ≥ 0.8 as its own definition "in the absence of a specific definition", and its red analysis excludes colours "which may be perceived as orange or purple" | Harding analysis | Quoted second-hand from the 2024 paper. The IBC paper itself (paywalled, HTTP 403) is UNVERIFIED |
 | Harding and Harding 2010; Binnie et al. 2002 | Only abstracts and metadata were reachable | n/a | UNVERIFIED |
@@ -41,7 +44,8 @@ qualifying under Harding.
 | [Vidcheck patent US10911797B2](https://patents.google.com/patent/US10911797B2/en) | "contrasts in the red area of the colour spectrum are more likely to trigger PSE seizures". No definition. | Ofcom, ITU | VERIFIED |
 | [Interra BATON](https://www.interrasystems.com/file-based-qc.php), [Venera](https://www.veneratech.com/automated-file-qc-system-for-photosensitive-epilepsy-pse), [Hybrik](https://docs.hybrik.com/tutorials/analyze_video_pse/), [Telestream Aurora V6.7 manual](https://www.telestream.net/pdfs/user-guides/Aurora-Automated-File-based-Quality-Control-System-User-Manual-V6.7-077111108.pdf) | They pass the standard's sentence through. Venera says "deeply saturated red"; Hybrik says "There are no specific settings". | BT.1702, DPP | VERIFIED |
 | [Hitachi FLICKER CHECK](https://www.hitachi-solutions.com/pdf/flickercheck.pdf) | "area of red are displayed". No criterion. | ITU and JBA | VERIFIED |
-| Cerify, Leader, Astrodesign, K-WILL | Nothing found | n/a | UNVERIFIED |
+| [Tektronix Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122), page 110, read 2026-12-03 | Uses the HardingFPA OEM interface library under licence from CRS. A red flash is a luminance flash "to and from a saturated red", which it defines as red "exceeding 80% of the total color content". The manual gives no colour-difference threshold. | Offers "Ofcom 2009 (UK)" and "NAB 2006 (Japan)"; describes the red, flash and pattern failures against the UK limits | VERIFIED |
+| Leader, Astrodesign, K-WILL | Nothing found | n/a | UNVERIFIED |
 
 ## 3. DPP (UK broadcasters' delivery body)
 
@@ -103,15 +107,21 @@ No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use
 
 ## What this adds up to
 
-Harding, Vidcheck and Telestream, Interra, Venera, Hybrik and Hitachi all report red flashes against
-BT.1702, Ofcom or the Japanese guideline without publishing the rule they apply. The DPP certifies
-product and algorithm versions and has no red criterion or test material. So a broadcast-standard
-pass on red rests on each vendor's private definition.
+Vidcheck and Telestream, Interra, Venera, Hybrik and Hitachi all report red flashes against
+BT.1702, Ofcom or the Japanese guideline, and none of their documents read states the rule they
+apply. Harding's own
+documents give no red threshold either. Among the vendor documents read, Cerify's manual is the
+one first-hand statement: a saturated red is red exceeding 80% of the total colour content, and
+the manual gives no colour-difference threshold. The DPP certifies product and algorithm versions
+and has no red criterion or test material. So a broadcast-standard pass on red rests on the
+definition each tool applies, and of the vendor documents read, only Cerify's states one.
 
-For Harding, the one public hint is second-hand. Jordan and Vanderheiden quote a CRS paper
-(Hodgetts, IBC 2014) as saying Harding uses R/(R+G+B) ≥ 0.8 "in the absence of a specific
-definition". Harding probably does this in all three of its modes, but that could not be confirmed
-because the paper is paywalled.
+For the Harding engine, Cerify's manual states an 80% share first-hand, where the red failures are
+described against the UK limits. Its word "exceeding" excludes a share of exactly 80%. Jordan and
+Vanderheiden quote a CRS paper (Hodgetts, IBC 2014) as saying Harding uses R/(R+G+B) ≥ 0.8 "in
+the absence of a specific definition", which includes exactly 80%. Whether Harding's own product uses the same share in
+each of its modes could not be confirmed. Cerify's manual covers its own two modes only, and the
+paper is paywalled.
 
 In Japan, NHK says in print that the guideline leaves vivid red undefined and that it uses its own
 unpublished values. TV Tokyo published a vectorscope definition (hue 106° to 90°, saturation of 50%

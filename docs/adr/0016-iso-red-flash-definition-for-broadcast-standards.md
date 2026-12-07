@@ -27,7 +27,11 @@ What it found (18:40:39 UTC):
 
 - No vendor publishes a red rule for the broadcast standards. Harding FPA reports "transitions to or
   from a saturated red" without a threshold; Vidchecker, Baton, Venera, Hybrik and Hitachi Flicker
-  Check repeat the standard's sentence. The UK DPP list has no red criterion.
+  Check repeat the standard's sentence. The UK DPP list has no red criterion. A later finding of
+  2026-12-03 corrects the first sentence: the PSE section of the manual of Tektronix Cerify, which
+  licenses the Harding engine, defines a saturated red as red exceeding 80% of the total colour
+  content, and gives no colour-difference threshold
+  ([Cerify user manual 7.7, page 110](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)).
 - No open-source tool implements the ISO rule. PEAT, IRIS and two smaller tools use the WCAG 2.0
   formula; FFmpeg's filter and Apple's flash reduction have no red rule.
 - TV Tokyo published an in-house definition in 2014: hue between 106° and 90° on an NTSC

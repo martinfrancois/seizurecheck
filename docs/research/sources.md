@@ -2,7 +2,8 @@
 
 Every standard, paper, manual and repository the design of seizurecheck rests on, gathered between
 2026-11-13 17:13 and 19:24 UTC during the design interview and its research runs. Each entry gives
-where to get it, the edition or date read, and what it was used for. Pages that could not be read
+where to get it, the edition or date read, and what it was used for. Rows added later give the
+date they were read. Pages that could not be read
 are marked. The research notes cite these sources row by row with VERIFIED and UNVERIFIED marks.
 
 ## Texts that are not freely available
@@ -19,8 +20,9 @@ are marked. The research notes cite these sources row by row with VERIFIED and U
   verdict ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md), [ISO
   digest](../standards/iso-9241-391-provisional.md)). The label can come off once someone reads the
   published text and checks the rule set against it.
-- **Harding FPA manuals and data sheets** are free downloads from hardingfpa.com (listed below), but
-  the Harding analysis itself is proprietary and unpublished.
+- **Harding FPA manuals and data sheets** were free downloads from hardingfpa.com (listed below),
+  but the Harding analysis itself is proprietary and unpublished. On 2026-12-07 their
+  addresses answered HTTP 404. The list links a web.archive.org copy where one was found.
 - **Hodgetts, IBC 2014** ([doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021)) is
   paywalled; it is cited only second-hand, through the Trace paper.
 - **Wilkins, *Visual Stress* (1995)** and **Harding and Jeavons, *Photosensitive Epilepsy* (1994)**
@@ -114,11 +116,12 @@ therefore comes from the primary texts and the test definitions, never from the 
 | Source | Edition or date | Used for |
 | --- | --- | --- |
 | [Harding FPA site](https://www.hardingfpa.com/), [hardingtest.com](https://www.hardingtest.com/) | read 2026-11-13 | Products, DPP status, modes, HDR options |
-| [Harding FPA HD User's Manual](https://www.hardingfpa.com/assets/Resources/Downloads/HardingFPA%20HD%20User's%20Manual.pdf) | 3.6.0 (a 3.0.0 copy was also read; it is not online at a stable address) | Analysis modes, pattern detector, masks |
-| [HardingFPA-X User's Manual](https://www.hardingfpa.com/assets/Software-releases/Manuals/HardingFPA-X-Users-Manual-4.0.pdf) | 4.0 | Scene changes, frame rates, warnings |
-| [HardingFPA Viewer User's Manual](https://www.hardingfpa.com/assets/Resources/Downloads/HardingFPA-Viewer-Users-Manual-3.10.0.pdf) | 3.10.0 | Report format |
-| [Harding analysis algorithms data sheet](https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | V3.4 | "robust to motion" claim |
+| [Harding FPA HD User's Manual](https://web.archive.org/web/20261101001300/https://www.hardingfpa.com/assets/Downloads/HardingFPA-HD-Users-Manual.pdf) | 3.6.0, archived copy of 2026-11-01 (a 3.0.0 copy was also read; it is not online at a stable address) | Analysis modes, pattern detector, masks |
+| HardingFPA-X User's Manual: no capture on web.archive.org under hardingfpa.com (checked 2026-12-07) | 4.0, read 2026-11-13 | Scene changes, frame rates, warnings |
+| HardingFPA Viewer User's Manual: no capture on web.archive.org under hardingfpa.com (checked 2026-12-07) | 3.10.0, read 2026-11-13 | Report format |
+| [Harding analysis algorithms data sheet](https://web.archive.org/web/20240810221633/https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | V3.4, archived copy of 2024-08-10 | "robust to motion" claim |
 | [Harding FAQ: how to interpret results](https://www.hardingfpa.com/technical-support/how-to-interpret-hardingfpa-results/) | read 2026-11-13 | Pixel-level transitions, extended flash |
+| [Tektronix Cerify user manual](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122) | 7.7, read 2026-12-03 | Red share stated for the Harding engine it licenses, line crop for VITC |
 | [PEAT page](https://trace.umd.edu/peat/), [PEAT user guide](https://trace.umd.edu/?p=719) | PEAT 1.6 (2017-02-15) | PEAT limits, extended-flash warning, "breaking in slow motion" |
 | [Trace open-source tool page](https://trace.umd.edu/open-source-photosensitive-epilepsy-analysis-tool/) | read 2026-11-13 | Trace project goals, lead, funding, users |
 | [traceRERC/pse-test-media](https://github.com/traceRERC/pse-test-media) | commit ef78542 (2026-09-09), BSD-3-Clause | Test video generator and expected results |
@@ -128,7 +131,7 @@ therefore comes from the primary texts and the test definitions, never from the 
 | Luma paper, Topaloglu 2022 ([archive](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf)), [Luma product page](https://web.archive.org/web/20250901145459/https://www.includia.com/luma/) | 2022; page archived 2025-09-01 | Per-pixel method, W/3 x H/3 window, conformance claims |
 | [rakeeb-hossain/PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2), [tokoroten/iris-pse-detection](https://github.com/tokoroten/iris-pse-detection), [gbaloch/pulse](https://github.com/gbaloch/pulse) | read 2026-11-13 | Red formula and pattern checks in small open-source tools |
 | [Vidcheck patent US10911797B2](https://patents.google.com/patent/US10911797B2/en) | granted patent | Grid averaging, no motion handling |
-| [Interra BATON](https://www.interrasystems.com/file-based-qc.php), [Venera](https://www.veneratech.com/automated-file-qc-system-for-photosensitive-epilepsy-pse), [Hybrik](https://docs.hybrik.com/tutorials/analyze_video_pse/), [Telestream Aurora V6.7 manual](https://www.telestream.net/pdfs/user-guides/Aurora-Automated-File-based-Quality-Control-System-User-Manual-V6.7-077111108.pdf), [Hitachi Flicker Check](https://www.hitachi-solutions.com/pdf/flickercheck.pdf) | read 2026-11-13 | Commercial QC tools publish no red or measurement rule |
+| [Interra BATON](https://www.interrasystems.com/file-based-qc.php), [Venera](https://www.veneratech.com/automated-file-qc-system-for-photosensitive-epilepsy-pse), [Hybrik](https://docs.hybrik.com/tutorials/analyze_video_pse/), [Telestream Aurora V6.7 manual](https://www.telestream.net/pdfs/user-guides/Aurora-Automated-File-based-Quality-Control-System-User-Manual-V6.7-077111108.pdf), [Hitachi Flicker Check](https://www.hitachi-solutions.com/pdf/flickercheck.pdf) | read 2026-11-13 | The documents read state no red or measurement rule |
 
 ## Language, decoding and build
 
