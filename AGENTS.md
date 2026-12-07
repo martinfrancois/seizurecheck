@@ -70,3 +70,6 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   not write yourself.
 - [Issues: status, labels and triage](docs/agents/issue-triage.md): read before you start work on
   an issue, create or relabel one, or triage the open issues.
+- [Repository settings](docs/agents/repository-settings.md): read before you rename a job or a
+  matrix entry of `ci.yml`, change `renovate.json`, `SECURITY.md` or the issue forms, or when GitHub refuses a
+  merge or a workflow step for a reason no file explains.

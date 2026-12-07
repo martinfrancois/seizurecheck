@@ -1,0 +1,75 @@
+# Repository settings
+
+Some of what this repository relies on is set on GitHub, not in a file. This page lists those
+settings, what in the repository depends on each one, and how to read them. The owner sets them.
+A pull request that changes something a setting serves, such as the job names of `ci.yml`,
+updates the setting's row here in the same pull request.
+
+## The settings
+
+| Where on GitHub | Setting | What depends on it |
+| --- | --- | --- |
+| General | Public, default branch `main` | `ci.yml` starts the macOS and Windows jobs on every event and `release-please.yml` runs on every push only when the repository is public. Both workflows and the ruleset act on `main` |
+| General, Features | Issues on | Issues, and the `/take` claim workflows that assign them ([ADR 0327](../adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md)) |
+| General, Features | Discussions on, with the category Ideas | `CONTRIBUTING.md` and `.github/ISSUE_TEMPLATE/config.yml` link `discussions/categories/ideas` for feature ideas and Discussions for questions |
+| General, Pull Requests | Merge commits off, squash and rebase merging on | The ruleset below requires a linear history and allows squash and rebase merges only |
+| General, Pull Requests | Squash merge commit message: pull request title and description | The commit's subject is the pull request title, which follows Conventional Commits and which release-please reads, and its body is the description |
+| General, Pull Requests | "Always suggest updating pull request branches" on | The ruleset requires a branch that is up to date with `main`, and this shows the button that updates it |
+| General, Pull Requests | "Allow auto-merge" on | [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md) allows auto-merge, because the ruleset holds it until the checks pass |
+| Rules, Rulesets | "Required merge checks" on the default branch | [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md) has every rule. Its three required checks are the names the job `check` of `ci.yml` gets from its matrix, so renaming the job or a matrix entry needs the same change in the ruleset |
+| Advanced Security | Private vulnerability reporting on | `SECURITY.md` and the issue forms link the form at `/security/advisories/new` |
+| Advanced Security | Dependency graph and Dependabot alerts on | `vulnerabilityAlerts` in `renovate.json`: Renovate reads the alerts to open security pull requests, and it needs both settings for that |
+| Advanced Security | Dependabot security updates off | Renovate opens the security pull requests, so they follow `renovate.json` |
+| Advanced Security | Secret scanning and push protection on | No file may hold a secret ([what must never be committed](never-commit.md)). Push protection blocks a push that contains a secret of a kind GitHub recognises |
+| Actions, General | Actions on, all actions and reusable workflows allowed | The workflows use actions of GitHub, googleapis and the owner's shared claim workflows in `martinfrancois/.github`, each pinned by its commit, as [Dependencies](dependencies.md) says |
+| Actions, General | Fork pull requests from first-time contributors wait for approval | No workflow uses a repository secret. The jobs that write use the workflow's own token, and none of them starts on a `pull_request` event |
+| Actions, General | Workflow permissions read-only, and "Allow GitHub Actions to create and approve pull requests" on | Every workflow sets the permissions it needs. release-please opens the release pull request with the workflow's token, as [Releasing](../releasing.md) says |
+| Actions, General | Artifact retention of at least 7 days | `release.yml` keeps the archives of a dry run for 7 days, as [Releasing](../releasing.md#dry-run) says |
+| GitHub Apps | Renovate has access to the repository, with read access to Dependabot alerts | `renovate.json` and [ADR 0296](../adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md) |
+| About | The description of [ADR 0328](../adr/0328-the-name-is-seizurecheck.md) | What a visitor reads first |
+
+Wiki and projects are off. Nothing in the repository uses them.
+
+Whether a published release and its tag can still be changed is open in
+[issue 438](https://github.com/martinfrancois/seizurecheck/issues/438).
+
+## Read them
+
+Each command is followed by what it prints when the settings are as above.
+
+```sh
+repo=martinfrancois/seizurecheck
+gh api "repos/$repo" --jq '{visibility, default_branch, has_issues, has_discussions, has_wiki,
+  has_projects, allow_merge_commit, allow_squash_merge, allow_rebase_merge,
+  squash_merge_commit_title, squash_merge_commit_message, allow_update_branch, allow_auto_merge,
+  secret_scanning: .security_and_analysis.secret_scanning.status,
+  push_protection: .security_and_analysis.secret_scanning_push_protection.status, description}'
+# visibility "public", default_branch "main", has_issues and has_discussions true, has_wiki,
+# has_projects and allow_merge_commit false, the other allow_ keys true, "PR_TITLE", "PR_BODY",
+# secret_scanning and push_protection "enabled", and the description of ADR 0328
+gh api graphql -f query='{repository(owner: "martinfrancois", name: "seizurecheck") {
+  discussionCategory(slug: "ideas") {name}}}' --jq .data.repository.discussionCategory.name
+# Ideas
+gh api "repos/$repo/rulesets/$(gh api "repos/$repo/rulesets" \
+  --jq '.[] | select(.name == "Required merge checks") | .id')"
+# the ruleset of ADR 0295
+gh api "repos/$repo/private-vulnerability-reporting"
+# {"enabled":true}
+gh api "repos/$repo/dependency-graph/sbom" --jq .sbom.name
+# com.github.martinfrancois/seizurecheck
+gh api "repos/$repo/vulnerability-alerts" --silent && echo "Dependabot alerts on"
+# Dependabot alerts on
+gh api "repos/$repo/automated-security-fixes"
+# {"enabled":false,"paused":false}
+gh api "repos/$repo/actions/permissions"
+# "enabled": true and "allowed_actions": "all"
+gh api "repos/$repo/actions/permissions/fork-pr-contributor-approval"
+# {"approval_policy":"first_time_contributors"}
+gh api "repos/$repo/actions/permissions/workflow"
+# {"default_workflow_permissions":"read","can_approve_pull_request_reviews":true}
+gh api "repos/$repo/actions/permissions/artifact-and-log-retention" --jq .days
+# 7 or more
+```
+
+The Renovate app's access shows only to the owner, at
+<https://github.com/settings/installations>, under Renovate, Configure.
