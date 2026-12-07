@@ -31,6 +31,11 @@ List the commands you ran and their results.
 
 ## Review checklist
 
+<!--
+Tick the first box only if you've read every change in this pull request and understand what it does, whether or not AI helped. A coding agent may tick it for you only after asking whether you read the changes and understand them, getting your explicit yes, and being told it may tick the box. See CONTRIBUTING.md, "Understanding box".
+-->
+
+- [ ] I understand and reviewed the change
 - [ ] There is an issue for this change and I'm assigned to it, or it is a small fix that needs none. A feature needs an idea approved in Discussions and the issue opened for it.
 - [ ] No other open pull request addresses this issue.
 - [ ] The test was written first and failed for the expected reason.
@@ -42,7 +47,37 @@ List the commands you ran and their results.
 
 ## AI assistance (if used)
 
-<!-- AI-assisted pull requests are welcome. Mark this when an AI tool materially helped. -->
+<!-- AI-assisted pull requests are welcome. Tick the second choice when an AI tool materially helped, otherwise the first. -->
 
+- [ ] No AI assistance beyond short completion, search, formatting, or typo fixes
 - [ ] AI-assisted pull request
-- [ ] I understand and reviewed the change
+
+<details>
+<summary>AI prompts / session logs (optional, but super helpful)</summary>
+
+<!--
+If AI assistance was used, include a concise sanitized trace that helps reviewers understand the
+agent session. Use whatever format is clearest for this pull request. You do not have to include
+the full transcript.
+
+Include when relevant:
+- The user prompt(s) that caused the substantive changes in this pull request. Fix typos only for
+  readability and preserve meaning.
+- Follow-up prompts that changed scope, constraints, or implementation.
+- A chronological trace of what happened between prompts, including relevant changes, decisions,
+  commands, checks, review findings, fixes, limits, and handoff state before the next prompt or
+  final handoff.
+- Verification evidence: what the agent checked, how it checked it, and what result it observed.
+- What was redacted, if anything.
+
+Always redact tokens, private links, local paths of your machine, names of private repositories
+and other private details. No standards text: restate a rule in your own words and cite the
+clause. No video, image or audio without an open licence stated next to it. Keep this concise
+unless a longer trace materially helps review.
+-->
+
+```text
+
+```
+
+</details>

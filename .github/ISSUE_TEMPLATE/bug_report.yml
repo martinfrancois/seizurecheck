@@ -70,8 +70,20 @@ body:
     id: ai-assistance
     attributes:
       label: AI assistance (if used)
+      description: |
+        If an AI tool helped prepare this report, tick the first box. The second box is then
+        required: tick it only if you've read and understand this report. A coding agent may tick
+        it for you only after asking whether you read and understand it, getting your explicit yes,
+        and being told it may tick the box (CONTRIBUTING.md, "Understanding box"). If no AI helped,
+        leave both blank.
       options:
         - label: An AI tool helped prepare this report
           required: false
         - label: I understand and reviewed this report
           required: false
+  - type: textarea
+    id: ai-context
+    attributes:
+      label: AI prompts / session logs (optional)
+      description: Add redacted prompts or session excerpts if they help reviewers understand the report.
+      render: text

@@ -168,7 +168,13 @@ starts it. The audit lists it until it is triaged:
 1. Search the open and closed issues for the same problem first. If one covers it, add what you
    know to that issue and open none.
 2. Where the repository has an issue form in `.github/ISSUE_TEMPLATE/`, use its headings in its
-   order and fill every required field.
+   order and fill every required field. A coding agent ticks the form's AI box
+   (`An AI tool helped prepare this report` or `... this request`) and may fill in
+   `AI prompts / session logs` as [Default workflow](default-workflow.md#the-ai-part-of-the-pull-request-template)
+   says for pull requests. An agent working for the owner leaves the understanding box under it
+   unticked and does not ask him about it. The form calls that box required once the AI box is
+   ticked; that is meant for reporters from outside, and the owner's rule makes his issues the
+   exception. No automation reads these boxes.
 3. Give `gh issue create` the whole label set of the table at the top:
    `--label "bug,missed hazard,decoder,priority medium,size M,help wanted"`. Leave `help wanted`
    out when the issue is blocked or will wait for another issue.

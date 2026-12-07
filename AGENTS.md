@@ -31,6 +31,13 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   issue: they claim it by commenting `/take`, and the claim bot assigns it. A new feature starts in
   the Ideas discussions, and only an issue opened after its approval leads to a pull request. A
   small fix needs no issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- Nobody reviews, changes or merges an outside contributor's pull request until its author has
+  ticked `I understand and reviewed the change`. On the owner's pull requests the agent ticks
+  `AI-assisted pull request` and that box itself and fills in the prompts block. Commits and pull
+  requests carry no AI attribution trailer and no "generated with" line; the template's AI section
+  is the disclosure.
+  [Default workflow](docs/agents/default-workflow.md#the-ai-part-of-the-pull-request-template)
+  has the rules.
 - When the user corrects a repeatable mistake or states a preference for this repository, write it
   into the page under `docs/agents/` that owns the topic, in the same change. Keep this file short
   and put details in those pages.
