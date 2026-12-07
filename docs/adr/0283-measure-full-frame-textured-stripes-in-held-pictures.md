@@ -10,7 +10,7 @@ informed: [Future maintainers]
 
 ## Context and Problem Statement
 
-At dabff74c, three identical 640 by 360 frames at two frames per second pass all four pattern rules. The frames show 32 pairs of ten-pixel stripes. Random grain selects 190 or 255 in the light stripes and 0 or 100 in the dark stripes. The closest levels across each boundary differ by about 77.5 cd/m² on the 200 cd/m² sRGB display. Uniform stripes at those closest levels fail over all 230,400 pixels. How should the pattern check measure the textured picture?
+At 466626c8, three identical 640 by 360 frames at two frames per second pass all four pattern rules. The frames show 32 pairs of ten-pixel stripes. Random grain selects 190 or 255 in the light stripes and 0 or 100 in the dark stripes. The closest levels across each boundary differ by about 77.5 cd/m² on the 200 cd/m² sRGB display. Uniform stripes at those closest levels fail over all 230,400 pixels. How should the pattern check measure the textured picture?
 [Issue 298](https://github.com/martinfrancois/seizurecheck/issues/298)
 
 ## Decision Drivers

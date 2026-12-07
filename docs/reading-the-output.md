@@ -92,7 +92,7 @@ time span only: the video can still fail on flashing elsewhere, and the verdict 
 ## Which interpretations a failure rests on
 
 An interpretation has a lenient reading: the reading of the text under which the fewest videos
-fail. The verdict is always the one of the readings seizurecheck applies. For eight interpretations
+fail. The verdict is always the one of the readings seizurecheck applies. For some interpretations
 seizurecheck also works out, exactly, what their lenient readings would do to each failure, such as
 `nine-frames-are-360-ms`: seizurecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
 is nine frames of the video. Under each failure the summary and the HTML report say one of these
