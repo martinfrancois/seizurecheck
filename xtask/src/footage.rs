@@ -17,7 +17,7 @@
 //! is also checked by a run of its own, which must agree with the whole file. Why:
 //! `docs/adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md`.
 //! Several files are checked side by side, and a file with frames larger than 1080p alone, so
-//! that memory stays under about 6 GB. Why:
+//! that by the command's estimate memory stays under about 8.6 GB with the default jobs. Why:
 //! `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`. The files checked
 //! alone start first, then the longest runs:
 //! `docs/adr/0229-the-real-footage-check-starts-the-longest-runs-first.md`.
@@ -59,13 +59,16 @@ const MANIFEST_FILE: &str = "manifest.json";
 const PARTIAL_SUFFIX: &str = ".partial";
 
 /// The most files a run checks side by side unless told otherwise. An analysis of 1080p frames
-/// holds about 1 GB, so four stay under about [`MOST_MEGABYTES`] with the decoders' memory.
+/// holds about 2.1 GB by the command's estimate, so four stay under [`MOST_MEGABYTES`].
 const MOST_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
 
-/// The most a run of the harmless clips holds at once, in megabytes: [`MOST_JOBS`] files of
-/// 1080p side by side, or one larger file alone at about 4 GB. The complete check runs the clips
-/// beside the tests only where this fits next to them.
-pub const MOST_MEGABYTES: u64 = 6_000;
+/// The most a run of the harmless clips holds at once, in megabytes, by the command's own
+/// estimate: [`MOST_JOBS`] files of 1080p side by side at 2,130 MB each, or the largest file
+/// alone, 4096 by 2160 at 8,570 MB. The command refuses a file whose estimate the memory available
+/// does not hold, so the complete check runs the clips beside the tests only where this fits next
+/// to them. See
+/// `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md`.
+pub const MOST_MEGABYTES: u64 = 8_600;
 
 /// How many files a run checks side by side on `processors` unless told otherwise: four, or one
 /// per processor when there are fewer, since each command needs a thread of its own.
@@ -84,7 +87,7 @@ pub fn threads_per_job(processors: NonZeroUsize, jobs: NonZeroUsize) -> NonZeroU
 }
 
 /// A file with more pixels in a frame than 1080p is checked alone: an analysis of 2160p frames
-/// holds about 4 GB.
+/// holds about 7 GB.
 const ALONE_ABOVE_PIXELS: u64 = 1920 * 1080;
 
 /// The exit codes of `seizurecheck`, as `docs/reading-the-output.md` defines them. They repeat the

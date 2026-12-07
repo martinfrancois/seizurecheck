@@ -43,7 +43,7 @@ broadcasts read-only, for the test that checks them; see
 and adds a check, `cargo xtask real-footage --offline harmless`, which runs the harmless clips
 already in that directory through the command and compares the verdicts and report digests with
 the pinned ones. Where the free memory holds the tests, their memory limit but at least
-3,000 MB, and 6,000 MB more, it starts before the tests and runs beside them, its output follows
+3,000 MB, and 8,600 MB more, it starts before the tests and runs beside them, its output follows
 the smoke test, and a step that fails before its end stops it; elsewhere it runs after the smoke
 test ([ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)).
 [Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the

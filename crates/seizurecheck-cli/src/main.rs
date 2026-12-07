@@ -9,6 +9,7 @@
 mod arguments;
 mod decoder;
 mod mapping;
+mod memory;
 mod no_verdict;
 mod presentation;
 mod progress;

@@ -25,10 +25,12 @@ use tempfile::NamedTempFile;
 use crate::arguments::{self, Check, Destination, Request};
 use crate::decoder;
 use crate::mapping::{self, Clock, Entry};
+use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_NO_VERDICT, EXIT_PASS, NoVerdict};
 use crate::progress::Progress;
 use crate::stills::{self, Wanted};
 use crate::summary;
+use crate::terminal;
 use crate::time_range;
 
 /// Runs the command with the arguments that follow the program name and gives the exit code.
@@ -97,6 +99,31 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     // Without this, a verdict could rest on a picture that a player crops before showing it.
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
+    }
+    // Without this, a picture too large for the machine ends the run with the system's kill or
+    // an aborted allocation, and no message that says why.
+    if let Some(allowed) = check
+        .memory
+        .map(memory::Allowed::Stated)
+        .or_else(|| memory::available().map(memory::Allowed::Available))
+    {
+        match memory::fit(
+            info.format.width,
+            info.format.height,
+            info.frame_rate
+                .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator))),
+            &check.rule_sets,
+            allowed,
+        ) {
+            memory::Fit::Enough => {}
+            // The analysis starts: typical video fits, and the user learns before it starts that
+            // the system may end it.
+            memory::Fit::Perhaps(warning) => {
+                let line = format!("seizurecheck: warning: {}: {warning}.", path.display());
+                let _ = writeln!(io::stderr(), "{}", terminal::line(&line));
+            }
+            memory::Fit::Short(refusal) => return Err(NoVerdict::file(path, refusal)),
+        }
     }
     let first = video
         .next()

@@ -178,7 +178,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
-- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them
+- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
@@ -313,6 +313,9 @@ The program:
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
   analysis takes its memory's share of the processors, narrowed by ADR 0187 and ADR 0157
+- [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md):
+  the command estimates the memory an analysis needs and gives no verdict before it starts when
+  the machine has less; narrows ADR 0316
 
 Platform, language and decoding:
 

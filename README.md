@@ -111,6 +111,14 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 `seizurecheck --help` lists the options and the identifier of each rule set. The exit code is 0 when
 every checked rule set passes, 1 when at least one fails, and 2 when there is no verdict, for
 example because the file is damaged.
+
+seizurecheck counts an analysis under all six rule sets as holding about 950 bytes per pixel of
+the frame at up to 60 frames per second: about 2 GB for 1920 by 1080 and 8 GB for 3840 by 2160
+video. Before it starts, it compares that with the memory the system has available and gives no
+verdict when it does not fit. For video that flashes over the whole frame it estimates about 1,415
+bytes per pixel, 11.9 GB at 3840 by 2160; when only that does not fit, the analysis starts and
+seizurecheck first warns that the system may end it without a verdict or a message. `--memory-mb` sets the memory it may take
+instead.
 [docs/reading-the-output.md](docs/reading-the-output.md) explains the exit codes, the reports and
 what a verdict does and does not mean.
 

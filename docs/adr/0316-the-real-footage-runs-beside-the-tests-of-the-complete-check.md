@@ -8,6 +8,12 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The real footage runs beside the tests of the complete check
 
+Narrowed by
+[ADR 0337](0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md),
+which raises the memory counted for the footage from 6,000 MB to 8,600 MB, the command's own
+estimate for its largest clip, because the command now refuses a file whose estimate the memory
+does not hold.
+
 ## Context and Problem Statement
 
 Where `SEIZURECHECK_FOOTAGE` names the directory of the real footage, the complete check runs

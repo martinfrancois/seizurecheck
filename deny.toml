@@ -36,6 +36,13 @@ exceptions = [
 # Two versions of one crate mean two copies of its code in the program. Name
 # an unavoidable pair under `skip`, with the reason.
 multiple-versions = "deny"
+skip = [
+    # The procedural macros of the windows crate, which sysinfo reads the memory
+    # with on Windows, are written for syn 2. They run while the program is
+    # compiled for Windows and put none of syn's code into it. See
+    # docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md
+    { crate = "syn@2", reason = "build-time macros of the windows crate, for sysinfo on Windows" },
+]
 # `*` as a version requirement accepts anything a registry serves.
 wildcards = "deny"
 

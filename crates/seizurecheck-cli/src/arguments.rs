@@ -17,7 +17,7 @@ use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition,
 };
 
-use crate::{mapping, terminal, time_range};
+use crate::{mapping, memory, terminal, time_range};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -51,6 +51,9 @@ pub struct Check {
     pub time_range: Option<TimeRange>,
     /// How many threads analyse each frame.
     pub threads: NonZeroUsize,
+    /// The bytes the analysis may hold, as `--memory-mb` states them, or `None` for what the
+    /// system has available.
+    pub memory: Option<u64>,
 }
 
 /// Where a report is written.
@@ -134,6 +137,12 @@ struct Arguments {
     #[arg(long, value_name = "N", value_parser = threads)]
     threads: Option<NonZeroUsize>,
 
+    /// The memory the analysis may take, in megabytes of 1,000,000 bytes, a whole number from 1
+    /// to 18446744073709. Without it, the memory the system has available. A file whose analysis
+    /// needs more by the command's estimate gets no verdict before the analysis starts.
+    #[arg(long, value_name = "MEGABYTES", value_parser = megabytes)]
+    memory_mb: Option<u64>,
+
     /// Print this help. Takes no other argument.
     #[arg(long)]
     help: bool,
@@ -212,6 +221,9 @@ pub fn parse(arguments: &[OsString]) -> Request {
         threads: parsed
             .threads
             .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)),
+        memory: parsed
+            .memory_mb
+            .map(|megabytes| megabytes * memory::MEGABYTE),
     })
 }
 
@@ -281,6 +293,15 @@ fn millimetres(text: &str) -> Result<u32, String> {
 fn threads(text: &str) -> Result<NonZeroUsize, String> {
     text.parse::<NonZeroUsize>()
         .map_err(|_| format!("{text} is not a whole number of threads above 0"))
+}
+
+/// A whole number of megabytes from 1 to the most whose bytes fit in 64 bits.
+fn megabytes(text: &str) -> Result<u64, String> {
+    let most = u64::MAX / memory::MEGABYTE;
+    text.parse::<u64>()
+        .ok()
+        .filter(|megabytes| (1..=most).contains(megabytes))
+        .ok_or_else(|| format!("{text} is not a whole number of megabytes from 1 to {most}"))
 }
 
 /// A screen size as `WIDTHxHEIGHT`, each a whole number of millimetres above 0.

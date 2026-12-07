@@ -1196,6 +1196,142 @@ fn a_still_image_gets_no_verdict() {
     }
 }
 
+/// A GIF of 112 bytes whose screen is 8000 by 8000 pixels. Each of its four frames draws one
+/// pixel at the top left, black and white in turn, 100 ms each, so it decodes to four pictures
+/// of 64 million pixels.
+fn large_screen_gif(directory: &Path) -> PathBuf {
+    let side = 8000_u16.to_le_bytes();
+    let mut gif = b"GIF89a".to_vec();
+    // The screen, a colour table of two colours, black and white.
+    gif.extend([side[0], side[1], side[0], side[1], 0x80, 0, 0]);
+    gif.extend([0, 0, 0, 255, 255, 255]);
+    for pixel in [0, 1, 0, 1] {
+        // A delay of 10 hundredths of a second.
+        gif.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+        // An image of 1 by 1 pixels at the top left.
+        gif.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+        // LZW with 3-bit codes: clear (4), the pixel, end (5), packed from the lowest bit.
+        gif.extend([2, 2, 0x44 | (pixel << 3), 0x01, 0]);
+    }
+    gif.push(b';');
+    assert_eq!(gif.len(), 112);
+    let path = directory.join("screen-8000.gif");
+    std::fs::write(&path, gif).expect("the GIF is written");
+    path
+}
+
+#[test]
+fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_starts() {
+    let directory = scratch("an_analysis_that_needs_more_memory_than_allowed");
+    let gif = large_screen_gif(&directory);
+    let gif = gif.to_str().expect("a UTF-8 path");
+
+    // 160 MB and 64,000,000 pixels at 950 bytes each under all six rule sets, at 150 under WCAG
+    // alone.
+    for (rule_sets, needed) in [(None, "61.0 GB"), (Some("wcag-2-3-1"), "9.8 GB")] {
+        let mut arguments = vec!["--memory-mb", "1000"];
+        arguments.extend(rule_sets.iter().flat_map(|id| ["--standard", id]));
+        arguments.push(gif);
+        let output = seizurecheck_as_given(arguments);
+
+        assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains(&format!(
+                "screen-8000.gif: the analysis of pictures of 8000 by 8000 pixels needs about \
+                 {needed} of memory under the selected rule sets, and --memory-mb allows 1.0 GB. \
+                 Allow more with --memory-mb, or select fewer rule sets with --standard. There is \
+                 no verdict."
+            )),
+            "{}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
+    let directory = scratch("an_analysis_within_the_memory_allowed_gets_its_verdict");
+    let video = small_flash_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    // 230,400 pixels need about 0.4 GB under all six rule sets, and the most megabytes there are
+    // allows that too.
+    for megabytes in ["1000", "18446744073709"] {
+        let output = seizurecheck(["--memory-mb", megabytes, video]);
+
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{megabytes}: {}",
+            stderr(&output)
+        );
+        assert_eq!(stderr(&output), "", "{megabytes}");
+    }
+}
+
+#[test]
+fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
+    let directory = scratch("an_analysis_that_may_run_short_of_memory_warns");
+    let video = small_flash_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    // 160 MB and 230,400 pixels at 950 bytes each, 378,880,000 bytes, fit in 400 MB; at the 1,415
+    // bytes of video that flashes over the whole frame, 486,016,000 bytes, they do not.
+    let output = seizurecheck(["--memory-mb", "400", video]);
+    let without = seizurecheck(["--memory-mb", "1000", video]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: warning: {video}: the analysis of pictures of 640 by 360 pixels needs \
+             about 0.4 GB of memory under the selected rule sets, about 0.5 GB if the video \
+             flashes over much of the frame, and --memory-mb allows 0.4 GB. The analysis starts; \
+             if memory runs short, the system may end it with no verdict, no report and no message \
+             from seizurecheck. To make that less likely, raise the memory limit and --memory-mb \
+             with it, or select fewer rule sets with --standard.\n"
+        )
+    );
+    // The warning changes nothing in the verdicts.
+    assert!(
+        stdout(&output).lines().any(|line| line.ends_with(": fail")),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(stdout(&output), stdout(&without));
+}
+
+#[test]
+fn the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are() {
+    let directory =
+        scratch("the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are");
+    let video = small_flash_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    // 1 is taken, and is too little for the video.
+    let output = seizurecheck_as_given(["--memory-mb", "1", video]);
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("and --memory-mb allows 0.0 GB."),
+        "{}",
+        stderr(&output)
+    );
+
+    for megabytes in ["0", "1.5", "2GB", "18446744073710"] {
+        let output = seizurecheck_as_given(["--memory-mb", megabytes, video]);
+
+        assert_eq!(output.status.code(), Some(2), "{megabytes}");
+        assert_eq!(stdout(&output), "", "{megabytes}");
+        assert!(
+            stderr(&output).contains(&format!(
+                "{megabytes} is not a whole number of megabytes from 1 to 18446744073709"
+            )),
+            "{megabytes}: {}",
+            stderr(&output)
+        );
+    }
+}
+
 #[test]
 fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_verdict_of_its_frames()
 {

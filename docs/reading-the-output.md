@@ -266,9 +266,24 @@ the same for every N, in every run and on any number of processors.
 
 Most of the memory the analysis holds is planes of the frame's size, which stay the same however
 long the file is; the times of the frames and the failures found so far add a little with every
-frame. Under all six rule sets it peaked at 0.6 to 1.1 GB for frames of 1920 by 1080 and at 5.3 GB
-for a 3840 by 2160 clip at 60 frames per second; [Performance](performance.md#memory-per-pixel)
-has the figures per rule set.
+frame. Under all six rule sets it peaked at 1.7 to 2.0 GB for frames of 1920 by 1080 and at about
+7.2 GB for clips of 3840 by 2160 and 4096 by 2160, 760 to 870 bytes per pixel and 160 MB
+besides. The number of threads changed it by less than 1%. A higher frame rate adds memory, and video
+that flashes over the whole frame holds up to 55% more than these clips.
+[ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)
+has the figures and the dates they were measured.
+
+Before the analysis starts, seizurecheck estimates its memory from the picture size, the selected
+rule sets and the frame rate the file states, up to 950 bytes per pixel and 160 MB at 60 frames
+per second, and compares it with the memory the system has available, or with what a control
+group of the process allows. When the estimate is larger, the run ends with exit code 2 and says
+how much the analysis needs and how much there is. Video that flashes over the whole frame holds
+more, and seizurecheck makes a second estimate for it, under all six rule sets about 1,415 bytes per
+pixel at up to 60 frames per second. When only the second estimate does not fit, the analysis
+starts, and standard error first warns that if memory runs short the system may end it with no
+verdict, no report and no message from seizurecheck. Both are estimates: a file can need more than either. `--memory-mb` sets the megabytes the analysis
+may take, for example the limit of a service that runs seizurecheck. Checking fewer rule sets
+with `--standard` needs less.
 
 ## A file without errors is no proof that it is complete
 

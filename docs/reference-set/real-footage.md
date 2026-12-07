@@ -30,7 +30,7 @@ The task downloads the media repository's `manifest.json` at the pinned commit a
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
 differs, builds the command in the release profile and runs `seizurecheck --json -` on up to four
 files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
-alone, so that memory stays under about 6 GB. `--jobs N` changes the four, and on fewer than four
+alone, so that by the command's estimate memory stays under about 8.6 GB. `--jobs N` changes the four, and on fewer than four
 processors the default is one file per processor. The command without `--threads` analyses on one
 thread per processor, so the task gives each command beside others `--threads` with an equal share
 of the processors, the processors divided by the jobs and at least 1: 6 threads each for four
@@ -438,45 +438,47 @@ animated credits and a camera move over a heap of robot parts. That is motion, w
 flashing (finding 1). The DOD file had one new span, the two lights at 212.1 s, and got a range for
 it. `Lightningstorm01.webm` failed in the same spans as before. No verdict of a whole file moved.
 
-### Time and peak memory
+### Time
 
-Measured around each run: the wall time of the command and the peak resident memory of its
-process, read with `getrusage`. "Frames per second" is the clip's frame count divided by the
-time. For the animated images seizurecheck also analyses the loop for 5 s past the end
+Measured around each run of `main` at 97a828f3 on 2026-11-14: the wall time of the command.
+"Frames per second" is the clip's frame count divided by the time. For the animated images
+seizurecheck also analyses the loop for 5 s past the end
 ([ADR 0078](../adr/0078-animated-images-are-analysed-as-loops.md)), so it handles more frames than
-the count says.
+the count says. The analysis has changed since that commit. The peak memory of today's analysis
+is in
+[ADR 0337](../adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md).
 
-| Clip | Size | Frame rate | Frames | Seconds | Frames per second | Peak MiB |
-| --- | --- | --- | --- | --- | --- | --- |
-| `tears-of-steel-bridge-daylight.mov` | 1280x534 | 24 | 193 | 6.2 | 31 | 296 |
-| `tears-of-steel-street-pan.mov` | 1280x534 | 24 | 193 | 7.3 | 26 | 297 |
-| `tears-of-steel-dark-interior.mov` | 1280x534 | 24 | 193 | 4.9 | 39 | 297 |
-| `tears-of-steel-credits-crawl.mov` | 1280x534 | 24 | 193 | 9.8 | 20 | 301 |
-| `sintel-cave-dark.mkv` | 1280x544 | 24 | 194 | 7.2 | 27 | 318 |
-| `sintel-credits-slow-fade.mkv` | 1280x544 | 24 | 194 | 6.3 | 31 | 318 |
-| `big-buck-bunny-meadow-1080p60.mp4` | 1920x1080 | 60 | 482 | 49.3 | 10 | 942 |
-| `big-buck-bunny-forest-2160p60.mp4` | 3840x2160 | 60 | 386 | 156.4 | 2 | 3689 |
-| `big-buck-bunny-fade-to-black-1080p30.mp4` | 1920x1080 | 30 | 242 | 20.2 | 12 | 870 |
-| `big-buck-bunny-fast-cuts-1080p30.mp4` | 1920x1080 | 30 | 242 | 17.8 | 14 | 864 |
-| `cosmos-laundromat-4k-10bit.mp4` | 4096x2160 | 24 | 204 | 90.9 | 2 | 3795 |
-| `lucy-spacecraft-portrait.mp4` | 1080x1920 | 30 | 241 | 27.6 | 9 | 872 |
-| `lucy-dinkinesh-approach-10fps.mp4` | 1600x700 | 10 | 98 | 2.8 | 36 | 455 |
-| `dog-cart-1947-4x3.mpg` | 352x240 | 30000/1001 | 127 | 1.5 | 84 | 56 |
-| `car-park-portrait-25fps.mpg` | 720x1280 | 25 | 130 | 6.5 | 20 | 346 |
-| `fence-line-prairie.webm` | 1920x1080 | 30000/1001 | 180 | 13.6 | 13 | 816 |
-| `sea-waves-pier.webm` | 1920x1080 | 30 | 179 | 15.8 | 11 | 814 |
-| `bird-720p.webm` | 1280x720 | 30000/1001 | 255 | 10.7 | 24 | 369 |
-| `arctic-ice-graphics-50fps.webm` | 1280x720 | 50 | 400 | 9.9 | 40 | 397 |
-| `iss-lab-interlaced-sd.mpg` | 720x512 | 30000/1001 | 120 | 2.6 | 45 | 145 |
-| `jwst-structure.gif` | 500x332 | 4 | 40 | 0.5 | 80 | 56 |
-| `bouncing-beach-ball.png` | 100x100 | 40/3 | 20 | 0.05 | 400 | 12 |
-| `simple-animated-clock.webp` | 211x211 | 25 | 287 | 0.6 | 495 | 25 |
-| `lucy-dinkinesh-approach.avif` | 1600x700 | 10 | 80 | 3.5 | 23 | 448 |
-| `Lightningblackout1.webm` | 720x1280 | 57/4 | 213 | 7.8 | 27 | 352 |
-| `Arm-Stroboscope_RaumZeitPiraten.mp4` | 1920x1080 | 30 | 1423 | 128.0 | 11 | 866 |
-| `DOD_100849516-720x406-800k.mp4` | 720x406 | 30000/1001 | 10753 | 112.6 | 95 | 148 |
-| `Lightningstorm01.webm` | 1280x720 | 57/4 | 2833 | 98.5 | 29 | 359 |
-| `tears_of_steel_720p.mov` | 1280x534 | 24 | 17620 | 595.4 | 30 | 309 |
+| Clip | Size | Frame rate | Frames | Seconds | Frames per second |
+| --- | --- | --- | --- | --- | --- |
+| `tears-of-steel-bridge-daylight.mov` | 1280x534 | 24 | 193 | 6.2 | 31 |
+| `tears-of-steel-street-pan.mov` | 1280x534 | 24 | 193 | 7.3 | 26 |
+| `tears-of-steel-dark-interior.mov` | 1280x534 | 24 | 193 | 4.9 | 39 |
+| `tears-of-steel-credits-crawl.mov` | 1280x534 | 24 | 193 | 9.8 | 20 |
+| `sintel-cave-dark.mkv` | 1280x544 | 24 | 194 | 7.2 | 27 |
+| `sintel-credits-slow-fade.mkv` | 1280x544 | 24 | 194 | 6.3 | 31 |
+| `big-buck-bunny-meadow-1080p60.mp4` | 1920x1080 | 60 | 482 | 49.3 | 10 |
+| `big-buck-bunny-forest-2160p60.mp4` | 3840x2160 | 60 | 386 | 156.4 | 2 |
+| `big-buck-bunny-fade-to-black-1080p30.mp4` | 1920x1080 | 30 | 242 | 20.2 | 12 |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | 1920x1080 | 30 | 242 | 17.8 | 14 |
+| `cosmos-laundromat-4k-10bit.mp4` | 4096x2160 | 24 | 204 | 90.9 | 2 |
+| `lucy-spacecraft-portrait.mp4` | 1080x1920 | 30 | 241 | 27.6 | 9 |
+| `lucy-dinkinesh-approach-10fps.mp4` | 1600x700 | 10 | 98 | 2.8 | 36 |
+| `dog-cart-1947-4x3.mpg` | 352x240 | 30000/1001 | 127 | 1.5 | 84 |
+| `car-park-portrait-25fps.mpg` | 720x1280 | 25 | 130 | 6.5 | 20 |
+| `fence-line-prairie.webm` | 1920x1080 | 30000/1001 | 180 | 13.6 | 13 |
+| `sea-waves-pier.webm` | 1920x1080 | 30 | 179 | 15.8 | 11 |
+| `bird-720p.webm` | 1280x720 | 30000/1001 | 255 | 10.7 | 24 |
+| `arctic-ice-graphics-50fps.webm` | 1280x720 | 50 | 400 | 9.9 | 40 |
+| `iss-lab-interlaced-sd.mpg` | 720x512 | 30000/1001 | 120 | 2.6 | 45 |
+| `jwst-structure.gif` | 500x332 | 4 | 40 | 0.5 | 80 |
+| `bouncing-beach-ball.png` | 100x100 | 40/3 | 20 | 0.05 | 400 |
+| `simple-animated-clock.webp` | 211x211 | 25 | 287 | 0.6 | 495 |
+| `lucy-dinkinesh-approach.avif` | 1600x700 | 10 | 80 | 3.5 | 23 |
+| `Lightningblackout1.webm` | 720x1280 | 57/4 | 213 | 7.8 | 27 |
+| `Arm-Stroboscope_RaumZeitPiraten.mp4` | 1920x1080 | 30 | 1423 | 128.0 | 11 |
+| `DOD_100849516-720x406-800k.mp4` | 720x406 | 30000/1001 | 10753 | 112.6 | 95 |
+| `Lightningstorm01.webm` | 1280x720 | 57/4 | 2833 | 98.5 | 29 |
+| `tears_of_steel_720p.mov` | 1280x534 | 24 | 17620 | 595.4 | 30 |
 
 The 24 harmless clips took 472 s together, 247 s of it for the two clips at 4K. The row of
 `dog-cart-1947-4x3.mpg` was measured on its own (finding 2).
@@ -587,10 +589,12 @@ covers the counts below the limit; the counts above it are part of the same ques
 
 ### 5. Speed and memory
 
-At 1920 by 1080, in either orientation, seizurecheck handles 9 to 14 frames per second; at 1280 by
-534 about 20 to 39; at 4K about 2. Peak memory follows the frame size: about 300 MiB at 1280 by
-534, 814 to 942 MiB at 1920 by 1080, and 3.6 to 3.7 GiB at 4K. A 10-minute 4K film at 24 frames
-per second would take about two hours today. These numbers are the baseline for work on speed.
+At 1920 by 1080, in either orientation, seizurecheck handled 9 to 14 frames per second on
+2026-11-14; at 1280 by 534 about 20 to 39; at 4K about 2. A 10-minute 4K film at 24 frames per
+second would have taken about two hours. Peak memory follows the frame size: on 2026-12-07 it was
+1.6 to 1.8 GiB at 1920 by 1080, and 6.7 GiB at 4K on 2026-12-03, as
+[ADR 0337](../adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)
+gives. These numbers are the baseline for work on speed and memory.
 
 ### 6. Time ranges shorten the run
 
