@@ -35,10 +35,12 @@ openspec list --specs                             # the capabilities that exist
 openspec show <spec> --type spec                  # one spec in full
 ```
 
-Coding agents can drive the same steps through the generated skills: `/openspec-propose`,
-`/openspec-apply-change` and `/openspec-archive-change` in Claude Code, and the same names with a
-`$` prefix in Codex. The skills live in `.agents/skills/`. They are generated files: after an
-OpenSpec version update, run `openspec update` and commit the result, and never edit them by hand.
+The repository keeps no OpenSpec skills
+([ADR 0353](../adr/0353-the-generated-openspec-skills-are-removed.md)). A contributor who wants
+them installs them on the machine where their coding agent runs, with
+`openspec init --scope global --tools <tool>` from OpenSpec
+[2.1.0](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.1.0) or later. Through `ci/run` they
+would go to the container's home directory, which is removed when the container ends.
 
 ### Rules for specs
 
