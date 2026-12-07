@@ -20,8 +20,10 @@ way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG st
 comment of the narrow range in some pictures but not all,
 an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with
 every coded video sequence,
-a still image or a file with fewer than two frames, a report you asked for that can't be written,
-a file that changed while seizurecheck read it, a mistake in the arguments, a time range the file does not have,
+a still image or a file with fewer than two frames, an analysis that seizurecheck estimates to
+need more memory than the system has available, a report you asked for or standard output that
+can't be written, a file that changed while seizurecheck read it, a mistake in the arguments, a
+time range the file does not have,
 and an internal error of the program. Standard error says what was wrong. Standard output is
 empty, and no report of that run is left on disk. A report an earlier run wrote to the same path
 stays, so read the exit code rather than checking whether the report file exists.
@@ -126,7 +128,7 @@ without colour tags or the loop of an animated image, is listed the same way.
 Each verdict in the reports also names its photometric model: how seizurecheck turned the stored
 colour values into light, such as "a BT.1886 display, white at 200 cd/m2" for SDR video under ITU-R BT.1702-3. The
 same file can get a different model under another rule set, because each standard assumes its own
-screen.
+screen ([ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md)).
 
 ## Failures, limits and warnings
 
@@ -249,11 +251,19 @@ WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the vie
 view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
 verdicts depend on how large the picture is and how far away the viewer sits. A
 file says neither. Without `--screen-mm` and `--viewing-distance-mm`, seizurecheck assumes the video
-fills a display of 1920 by 1080 CSS pixels, and for patterns it assumes viewers from 3.2 to 9
-times the picture height away. Stripes look finer from
-further away, so a stripe pair counts when it is in the band of widths from any distance in that
-range, and a pattern failure gives its stripe period in cycles per degree from both ends of it. To
-get verdicts for your screen, state its picture size and your distance from it in millimetres:
+fills a display of 1920 by 1080 CSS pixels. For WCAG that is its own 341 by 256 pixel estimate
+of the field on the 1920 by 1080 frame of the Trace Center's WCAG test videos, and for the Trace
+Center proposal it is the screen of 1920 by 1080 pixels that the proposal works out its 416 by 416
+window for ([ADR 0021](adr/0021-viewing-condition-default-with-override.md)). For patterns it
+assumes viewers from 3.2 to 9 times the picture height away, two distances published for
+television at home
+([ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)).
+Stripes look finer from further away, so a stripe pair counts when it is in the band of widths
+from any distance in that range, and a pattern failure gives its stripe period in cycles per
+degree from both ends of it. To get verdicts for your screen, state its picture size and your
+distance from it in millimetres. The example is a 23-inch screen seen from 711 mm, the one the
+Trace Center proposal works out its window for
+([ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)):
 
 ```sh
 seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4

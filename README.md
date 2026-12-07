@@ -221,14 +221,19 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 The examples write `seizurecheck` for the program. After the build it is
 `./target/release/seizurecheck`; copy it into a directory on your PATH to run it from anywhere.
 
-A run writes the HTML report as `video.mp4.seizurecheck.html` in the current folder, or in the
-temporary folder when the current one takes no file, and the summary's last line says where.
+The summary leaves the details to the HTML report, so a run writes it without being asked
+([ADR 0356](docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md)). It goes to
+`video.mp4.seizurecheck.html` in the current folder, because the video's folder may not take a
+file, or to the temporary folder when the current one takes none, and the summary's last line
+says where.
 Print it from a browser to get a PDF
 ([issue 559](https://github.com/martinfrancois/seizurecheck/issues/559)). `--no-html` writes none.
 
 The input is a video file or an animated image; [Get started](#get-started) names the common
 formats. The output is a summary, a JSON report and a self-contained HTML report that never
-animates, with a still frame of every failure:
+animates, so that reading it is no hazard itself
+([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)), with a still frame of
+every failure:
 [an example](crates/seizurecheck-report/tests/data/example-report.html).
 
 ### Options
@@ -246,10 +251,10 @@ in step with it.
 | `--no-html` | Write no HTML report. Can't be given with `--html`. |
 | `--from <TIME>` | Check only the part of the file from TIME on, written as `90.5`, `1:30.5` or `1:01:30`. The verdicts then cover that part only. |
 | `--to <TIME>` | Check only the part of the file up to TIME, written as for `--from`. |
-| `--threads <N>` | Analyse each frame on N threads. Without it, one per processor. The verdicts are the same for every N. |
+| `--threads <N>` | Analyse each frame on N threads. Without it, one per processor ([ADR 0125](docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md)). The verdicts are the same for every N. |
 | `--memory-mb <MEGABYTES>` | The memory the analysis may take. Without it, the memory the system has available. |
 | `--presentation <MODEL>` | `spatial-bob-repeat`: measure each field of interlaced video, see [Interlaced video](docs/reading-the-output.md#interlaced-video-and-field-presentation). |
-| `--help` | Print the help. Takes no other argument. |
+| `--help` | Print the help. Takes no other argument, so that it never exits with 0 having checked nothing ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
 | `--version` | Print the name and version. Takes no other argument. |
 
 ### Rule sets
@@ -258,13 +263,16 @@ in step with it.
 | --- | --- | --- | --- |
 | `itu-r-bt1702-3` | ITU-R BT.1702 | BT.1702-3 (11/2023) | |
 | `ofcom-annex-1` | Ofcom Guidance Notes, Section 2, Annex 1 | Issue of 18 July 2017 | |
-| `wcag-2-3-1` | WCAG Success Criterion 2.3.1 | One check for WCAG 2.0, 2.1 and 2.2 | The binding text is the same in all three |
+| `wcag-2-3-1` | WCAG Success Criterion 2.3.1 | One check for WCAG 2.0, 2.1 and 2.2 | The binding text is the same in all three ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)) |
 | `iso-9241-391` | ISO 9241-391 | Provisional | Built from the 2014 draft and secondary sources, because the published 2016 text has not been read |
 | `trace-2024` | Trace Center guidelines | 2024 proposal | A proposal, not a standard |
 | `nhk-jba-2020` | NHK/JBA guideline | Revision of 1 April 2020 | |
 
 Which to choose: the one your platform, broadcaster or contract names. Without one, check all
-six, which is the default, and read each verdict on its own.
+six, which is the default so that one command gives every verdict
+([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)). Read each verdict on its
+own: there is no verdict across rule sets
+([ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)).
 
 ### Exit codes
 
@@ -274,34 +282,46 @@ six, which is the default, and read each verdict on its own.
 | 1 | At least one rule set you checked fails. |
 | 2 | No verdict: the file could not be analysed in full, for example because it is damaged, or the command could not finish what you asked for. Standard error says why. |
 
-With `--from` or `--to`, the codes speak of the time range only, not of the file.
+Code 2 is a code of its own so that a file seizurecheck could not read never passes an automated
+check ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)). With `--from` or
+`--to`, codes 0 and 1 speak of the time range only, not of the file
+([ADR 0154](docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md)).
 [Exit codes](docs/reading-the-output.md#exit-codes) lists every case of code 2.
 
 ### What to pay attention to
 
 - **Screen size and distance.** WCAG and the Trace Center proposal limit flashes to a quarter of a
   10 degree field of view, so their verdicts assume a viewing condition: by default the video
-  fills a display of 1920 by 1080 CSS pixels. State your screen and distance with `--screen-mm`
-  and `--viewing-distance-mm`. [The viewing condition](docs/reading-the-output.md#the-viewing-condition)
-  has the details.
+  fills a display of 1920 by 1080 CSS pixels, the size the Trace Center's WCAG test videos use
+  and its proposal works out its window for
+  ([ADR 0021](docs/adr/0021-viewing-condition-default-with-override.md)). State your screen and
+  distance with `--screen-mm` and `--viewing-distance-mm`, and they replace the default.
+  [The viewing condition](docs/reading-the-output.md#the-viewing-condition) has the details.
 - **Memory for large frames.** seizurecheck counts an analysis under all six rule sets as holding
   about 950 bytes per pixel of the frame at up to 60 frames per second: about 2 GB for 1920 by
   1080 and 8 GB for 3840 by 2160 video. Before it starts, it compares that with the memory the
-  system has available and gives no verdict when it does not fit. For video that flashes over the
-  whole frame it estimates about 1,415 bytes per pixel, 11.9 GB at 3840 by 2160; when only that
-  does not fit, the analysis starts and seizurecheck first warns that the system may end it
-  without a verdict or a message. `--memory-mb` sets the memory it may take instead, and fewer
-  rule sets need less. [How many threads the analysis takes](docs/reading-the-output.md#how-many-threads-the-analysis-takes)
+  system has available and gives no verdict when it does not fit
+  ([ADR 0337](docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)).
+  For video that flashes over the whole frame it estimates about 1,415 bytes per pixel, 11.9 GB
+  at 3840 by 2160; when only that does not fit, the analysis starts and seizurecheck first warns
+  that the system may end it without a verdict or a message. `--memory-mb` sets the memory it may
+  take instead, and fewer rule sets need less. [How many threads the analysis takes](docs/reading-the-output.md#how-many-threads-the-analysis-takes)
   has the measurements.
 - **Damaged files.** seizurecheck refuses a file it finds damaged, and a file it cannot read
-  correctly, with the reason and the place, and exit code 2. A file cut at a frame boundary can look whole:
+  correctly, with the reason and the place, and exit code 2, because a verdict on it could miss
+  pictures that were lost or judge pictures a player does not show
+  ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)).
+  A file cut at a frame boundary can look whole:
   [a file without errors is no proof that it is complete](docs/reading-the-output.md#a-file-without-errors-is-no-proof-that-it-is-complete).
 - **Interlaced video.** By default seizurecheck measures an interlaced frame as decoded, both
   fields woven into one picture, and never sees a change from one field to the other.
-  `--presentation spatial-bob-repeat` measures the fields of the files it supports, see
-  [Interlaced video](docs/reading-the-output.md#interlaced-video-and-field-presentation).
+  `--presentation spatial-bob-repeat` measures the fields of the files it supports; it is an
+  option because it assumes how a player shows them
+  ([ADR 0264](docs/adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md)),
+  see [Interlaced video](docs/reading-the-output.md#interlaced-video-and-field-presentation).
 - **HDR.** seizurecheck measures SDR, PQ and HLG content in cd/m2 under each rule set's model,
-  and refuses a colour description it has no model for.
+  and refuses a colour description it has no model for
+  ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)).
   [Colour as the file describes it](docs/what-makes-seizurecheck-different.md) has the details.
 - **A time range is not the file.** With `--from` or `--to`, a pass covers that range only.
   [Checking a time range](docs/reading-the-output.md#checking-a-time-range) explains the margins
@@ -313,22 +333,26 @@ It checks luminance flashes and red flashes on SDR and HDR (PQ and HLG) content 
 BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1, WCAG Success Criterion 2.3.1, the Trace
 Center 2024 proposal, the NHK/JBA guideline and, provisionally, ISO 9241-391, with the kind, the
 time span, the area, the limit and the place of every failure. The NHK/JBA guideline also limits
-scene changes, and a pass that needed the relaxed tier of its rule 1 (3) gets a warning. Under
-ITU-R BT.1702-3, Ofcom and ISO 9241-391, frames near the limit that fill at least 80% of a
-five-second span get an extended-flashing warning, which changes no verdict.
+scene changes, and a pass that needed the relaxed tier of its rule 1 (3) gets a warning
+([ADR 0087](docs/adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)).
+Under ITU-R BT.1702-3, Ofcom and ISO 9241-391, frames near the limit that fill at least 80% of a
+five-second span get an extended-flashing warning, which changes no verdict
+([ADR 0035](docs/adr/0035-extended-flashing-is-a-warning.md)).
 The analysis also checks regular patterns, such as stripes, rings and fences, against the
 pattern rules of ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline, and reports each
 pattern failure and pattern warning. WCAG and the Trace Center proposal have no pattern rule.
 
 It does not check flashes on a moving object: it compares each pixel with itself from one frame
-to the next and follows no object. Every report names this case.
+to the next and follows no object. Every report names this case, because a pass can miss it
+([ADR 0159](docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)).
 [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists every known case where
 seizurecheck can pass what a stricter reading of a standard would fail, or judges other pictures
 than a player shows.
 
 What it is not, for now: seizurecheck does not fix videos. It does not check live sources such as
 screen capture, streams or cameras, and it does not test games or apps. It has no graphical front
-end. It ignores audio and does not check still images.
+end. It ignores audio and does not check still images
+([ADR 0026](docs/adr/0026-version-1-scope-files-in-verdicts-out.md)).
 
 ### When a failure may come from motion
 
@@ -338,15 +362,18 @@ rule set. Seven attempts to tell motion from flashing were measured, and none wa
 each could let flashing content pass ([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)).
 A luminance flash failure with at least as many transitions as a box of the frame has pixels, of
 which at least an eighth balance as motion makes them, names the interpretation
-`motion-counts-as-flashing`. The still frames of the HTML report let you judge it: if the
-picture only moves and no area turns bright and dark in place, the failure may come from motion
-alone. [When a failure may come from motion](docs/reading-the-output.md#when-a-failure-may-come-from-motion)
+`motion-counts-as-flashing`
+([ADR 0158](docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)).
+The still frames of the HTML report let you judge it: if the picture only moves and no area turns
+bright and dark in place, the failure may come from motion alone. [When a failure may come from motion](docs/reading-the-output.md#when-a-failure-may-come-from-motion)
 explains the note.
 
 ### How it was tested
 
 The `seizurecheck-testgen` crate renders the Trace Center's 346 test videos to frames in memory,
-with the expected verdict of each. Of the 334 videos for the five rule sets they list, the flash
+with the expected verdict of each
+([ADR 0041](docs/adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md)).
+Of the 334 videos for the five rule sets they list, the flash
 analysis gives the listed verdict on 313. The tests name the other 21 and why. Nine have
 demonstrable source conflicts, and six Trace timing cases have source-backed dispositions. Six
 broadcast timing cases fail where their lists pass, because their flashes rise or fall over two
@@ -362,7 +389,9 @@ and both get the Ofcom fail that
 and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf)
 record. Both are failures under one rule set, so no real broadcast checks a pass. Neither
 recording is shown to be the version that was transmitted, and a whole-file result does not
-verify the regulator's exact failure timing. No published test videos exist for the NHK/JBA
+verify the regulator's exact failure timing
+([ADR 0347](docs/adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)).
+No published test videos exist for the NHK/JBA
 guideline, so its limits are held by tests the project generates.
 
 ### Decisions worth knowing
@@ -388,7 +417,8 @@ Pre-release. `seizurecheck <file>` decodes a video file or an animated image, an
 pass or a fail per rule set, writes an HTML report, and a JSON report on request.
 
 Until version 1.0.0, any minor release may break options, the report, the exit codes or the
-library; the changelog lists each breaking change and what to do instead.
+library; the changelog lists each breaking change and what to do instead
+([ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)).
 
 No release exists yet. Verdicts from a build on macOS or Windows are not yet compared with Linux
 on a native machine; that comparison must pass before the first release

@@ -84,6 +84,10 @@ every heading as well, so keep the line short and update it when a section's hea
     two recordings, Linux x86-64, the Ofcom fail, and the three limits;
   - motion counts as flashing, at the top, as the owner decided for the first release in
     [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37#issuecomment-7365871318).
+- A default, assumption, fixed number or behaviour a reader may ask why about has its reason in a
+  few words from its decision record and a link to the record, or the link alone where the
+  sentence would get long.
+  A longer reason goes in `docs/reading-the-output.md`, and the README links there.
 - Long material lives in the docs and is linked. A fact stated in two places is stated in one and
   linked from the other, apart from the short extracts this page names.
 
