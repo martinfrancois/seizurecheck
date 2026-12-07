@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Content that states a display gamma of 2.2 is measured with that power
 
+Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
+a PNG whose `gAMA` chunk states a value FFmpeg names no transfer function for is no longer read
+as sRGB and gets no verdict.
+
 ## Context and Problem Statement
 
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md) counted seven transfer

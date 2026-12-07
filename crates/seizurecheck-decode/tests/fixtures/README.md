@@ -221,7 +221,21 @@ It works in three steps:
    orders, and none and a full range alone. The MPEG-4 part with BT.709 has its visual object
    header rewritten, as FFmpeg's encoder writes none with colours. The `unproven-` files that
    name colour chunks join two PNG streams in Matroska, one with a `gAMA` and a `cICP` chunk and
-   one without, in both orders. `unproven-colour-description-after-no-header.avi` joins an
+   one without, in both orders. The `unproven-` files that name a `gAMA` chunk are
+   `apng-rgb-8.apng` and `still.png` with such a chunk put in. Three state 55,556, which is
+   1 / 1.8 and a value FFmpeg names no transfer function for: after `IHDR` in an animated and in
+   a still picture, and after the first `fcTL` chunk. `unproven-two-gama-chunks.apng` states
+   55,556 and then 45,455. `apng-gama-of-1-over-2.2.apng` states 45,455, which FFmpeg turns into
+   transfer code 4, and `apng-gama-of-zero.apng` states 0, which states nothing, so its digest
+   is the one of `apng-rgb-8.apng`. The `gAMA` chunk of `unproven-gama-chunk-of-five-bytes.apng`
+   holds 45,455 and one byte more. Three `damaged-` files state 55,556 and have a colour chunk
+   FFmpeg does not take: `damaged-profile-that-is-no-zlib-stream.apng` has an `iCCP` chunk
+   whose profile does not decompress, `damaged-check-value-of-a-profile.apng` an `iCCP` chunk
+   with a wrong check value, and `damaged-check-value-of-a-gama-chunk.apng` has the wrong check
+   value on the `gAMA` chunk itself. `unproven-colour-chunk-after-the-picture-data.mkv` has the
+   pictures of `colour-chunks-twice.mkv`, the last with its `gAMA` chunk moved behind its `IDAT`
+   chunk. FFmpeg copied the pictures into the file, so the check value of its Matroska cluster
+   fits. `unproven-colour-description-after-no-header.avi` joins an
    MPEG-4 part whose visual object headers are taken out to the part with BT.709. The
    `unproven-` files that name a range comment join a narrow-range Motion JPEG stream, whose
    pictures carry the comment `CS=ITU601`, and a full-range one, in both orders. The

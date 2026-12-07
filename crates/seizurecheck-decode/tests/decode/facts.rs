@@ -188,6 +188,43 @@ fn a_stated_display_gamma_of_2_2_is_taken_as_stated() {
     assert_eq!(info.tagged.transfer, Some(Transfer::Gamma22));
 }
 
+/// FFmpeg's decoder gives the same code to a `gAMA` chunk of 45,455 that stands alone, and no
+/// primaries.
+#[test]
+fn a_gama_chunk_of_1_over_2_2_alone_states_a_display_gamma_of_2_2() {
+    let info = info("apng-gama-of-1-over-2.2.apng");
+    assert_eq!(
+        info.format.colour,
+        colour(
+            Primaries::Bt709,
+            Transfer::Gamma22,
+            Matrix::Identity,
+            Range::Full
+        )
+    );
+    assert_eq!(info.tagged.transfer, Some(Transfer::Gamma22));
+    assert_eq!(info.tagged.primaries, None);
+    assert_eq!(frames("apng-gama-of-1-over-2.2.apng", &once()).len(), 3);
+}
+
+/// A `gAMA` chunk of 0 states no gamma, so the file is read as `apng-rgb-8.apng`, the same
+/// file without the chunk.
+#[test]
+fn a_gama_chunk_of_zero_states_no_transfer_function() {
+    let info = info("apng-gama-of-zero.apng");
+    assert_eq!(
+        info.format.colour,
+        colour(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            Matrix::Identity,
+            Range::Full
+        )
+    );
+    assert_eq!(info.tagged.transfer, None);
+    assert_eq!(frames("apng-gama-of-zero.apng", &once()).len(), 3);
+}
+
 #[test]
 fn a_ycbcr_file_without_tags_is_read_by_its_height() {
     // 576 lines: the BT.601 matrix, and the primaries of the 625-line system that has this

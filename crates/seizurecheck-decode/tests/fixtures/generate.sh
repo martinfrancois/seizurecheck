@@ -732,6 +732,13 @@ for name in ffv1-420-8-bt601-625.mkv apng-rgb-8.apng gif-transparent.gif; do
   packet "$media/$name" 2
   flipped "$media/$name" $((offset + size / 2)) "damaged-data-${name%%-*}.${name##*.}"
 done
+# Prints the check value of a PNG chunk. Argument: a file with the type and the data of the chunk.
+png_check_value_of() {
+  local crc0 crc1 crc2 crc3
+  # gzip ends with the CRC-32 of what it read, low byte first; PNG stores it high byte first.
+  read -r crc0 crc1 crc2 crc3 < <(gzip -c "$1" | tail -c 8 | head -c 4 | od -An -tx1)
+  printf '%b' "\\x$crc3\\x$crc2\\x$crc1\\x$crc0"
+}
 # An animated PNG whose chunks before its first frame do not fit the 2,048 bytes FFmpeg's probe
 # reads first: `apng-rgba-8.apng` with a text chunk of 4,096 bytes after `IHDR`, and that file
 # written twice. Why seizurecheck reads them as animations:
@@ -742,14 +749,12 @@ log "$long_text"
   printf 'tEXtComment\000'
   head -c 4088 /dev/zero | tr '\000' x
 } >"$scratch/text-chunk"
-# gzip ends with the CRC-32 of what it read, low byte first; PNG stores it high byte first.
-read -r crc0 crc1 crc2 crc3 < <(gzip -c "$scratch/text-chunk" | tail -c 8 | head -c 4 | od -An -tx1)
 {
   # The signature and `IHDR`.
   head -c 33 "$media/apng-rgba-8.apng"
   printf '\000\000\020\000'
   cat "$scratch/text-chunk"
-  printf '%b' "\\x$crc3\\x$crc2\\x$crc1\\x$crc0"
+  png_check_value_of "$scratch/text-chunk"
   tail -c +34 "$media/apng-rgba-8.apng"
 } >"$media/$long_text"
 log "${long_text%.apng}-written-twice.apng"
@@ -2323,6 +2328,91 @@ encode "$scratch/chunks.mkv" rgb24 64x32 3 -vf setparams=color_trc=bt470m -c:v p
 joined no-chunks.mkv chunks.mkv "$media/unproven-colour-chunks-after-none.mkv"
 joined chunks.mkv no-chunks.mkv "$media/unproven-no-colour-chunks-after-some.mkv"
 joined chunks.mkv chunks.mkv "$media/colour-chunks-twice.mkv"
+# The same chunks on the other side of the picture data: the three pictures with chunks, the
+# last with its `gAMA` chunk, which is 16 bytes long, moved behind its `IDAT` chunk, after three
+# as they are. FFmpeg sets the tags of a frame at its first `IDAT` chunk and libpng passes over
+# a `gAMA` chunk after it, so the picture states its colours in another way than the first.
+# FFmpeg copies the packets into a new file, so the check value of the Matroska cluster fits.
+moved="$scratch/chunks.mkv"
+gama=$(($(offsets_of "$moved" "67 41 4d 41" | tail -n 1) - 4))
+data=$(($(offsets_of "$moved" "49 44 41 54" | tail -n 1) - 4))
+data_end=$((data + 12 + $(big_endian_number_at "$moved" "$data")))
+if [ "$data" -ne $((gama + 16)) ]; then
+  echo "the last gAMA chunk of $moved does not end at its IDAT chunk" >&2
+  exit 1
+fi
+{
+  head -c "$gama" "$moved"
+  bytes_of "$moved" "$data" $((data_end - data))
+  bytes_of "$moved" "$gama" 16
+  tail -c "+$((data_end + 1))" "$moved"
+} >"$scratch/chunk-after-data.mkv"
+joined chunks.mkv chunk-after-data.mkv "$media/unproven-colour-chunk-after-the-picture-data.mkv"
+# Prints a PNG chunk with its length and its check value. Arguments: the type and the data as
+# hexadecimal pairs with spaces between them.
+png_chunk() {
+  {
+    printf '%s' "$1"
+    bytes_of_hex_pairs "$2"
+  } >"$scratch/png-chunk"
+  bytes_of_hex_pairs "$(bytes_of_number $(($(stat -c %s "$scratch/png-chunk") - 4)))"
+  cat "$scratch/png-chunk"
+  png_check_value_of "$scratch/png-chunk"
+}
+# Copies a PNG or an animated PNG with the chunks from standard input put in at a byte offset,
+# where a chunk starts. Arguments: the fixture, the offset, and the path of the copy.
+with_chunks_at() {
+  local source="$media/$1" at=$2
+  {
+    head -c "$at" "$source"
+    cat
+    tail -c "+$((at + 1))" "$source"
+  } >"$3"
+}
+# Does that with `gAMA` chunks in the media directory. Arguments: the fixture, the offset, the
+# name of the copy, and the value of each chunk.
+with_gama_chunks_at() {
+  local value
+  log "$3"
+  for value in "${@:4}"; do
+    png_chunk gAMA "$(bytes_of_number "$value")"
+  done | with_chunks_at "$1" "$2" "$media/$3"
+}
+# A `gAMA` chunk holds the gamma times 100,000. FFmpeg's decoder names a transfer function for
+# 45,455, which is 1 / 2.2, and none for 55,556, which is 1 / 1.8, so the frames of such a file
+# look as if it stated no transfer function. The chunk goes after `IHDR`, which ends at byte 33,
+# and in one file after the `fcTL` chunk of the first frame, which ends at byte 112 of
+# `apng-rgb-8.apng`: FFmpeg's reader hands on the chunks from there with the first packet. Why
+# the files that state 1 / 1.8, and the one with two chunks, get no verdict:
+# docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md.
+with_gama_chunks_at apng-rgb-8.apng 33 unproven-gama-of-1-over-1.8.apng 55556
+with_gama_chunks_at apng-rgb-8.apng 112 unproven-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng 55556
+with_gama_chunks_at still.png 33 unproven-gama-of-1-over-1.8.png 55556
+with_gama_chunks_at apng-rgb-8.apng 33 unproven-two-gama-chunks.apng 55556 45455
+with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-1-over-2.2.apng 45455
+with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-zero.apng 0
+# A `gAMA` chunk of five bytes: 45,455 and one byte more. FFmpeg reads the first four, and
+# libpng passes over the chunk.
+log unproven-gama-chunk-of-five-bytes.apng
+png_chunk gAMA "$(bytes_of_number 45455) 07" |
+  with_chunks_at apng-rgb-8.apng 33 "$media/unproven-gama-chunk-of-five-bytes.apng"
+# A colour chunk FFmpeg does not take, in a file that states 1 / 1.8. An `iCCP` chunk holds the
+# name of its profile, a zero byte, the compression method 0 and the profile as a zlib stream.
+# In the first file the stream is the two letters "no". In the second it holds one zero byte,
+# and the last byte of the check value of the chunk, at offset 56, is turned over. In the third
+# that byte of the `gAMA` chunk is, at offset 48. FFmpeg reports each as an error, so none of
+# these files is read by its `gAMA` chunk or as one with a profile.
+log damaged-profile-that-is-no-zlib-stream.apng
+{
+  png_chunk iCCP "78 00 00 6e 6f"
+  png_chunk gAMA "$(bytes_of_number 55556)"
+} | with_chunks_at apng-rgb-8.apng 33 "$media/damaged-profile-that-is-no-zlib-stream.apng"
+{
+  png_chunk iCCP "78 00 00 78 9c 63 00 00 00 01 00 01"
+  png_chunk gAMA "$(bytes_of_number 55556)"
+} | with_chunks_at apng-rgb-8.apng 33 "$scratch/profile-and-gama.apng"
+flipped "$scratch/profile-and-gama.apng" 56 damaged-check-value-of-a-profile.apng
+flipped "$media/unproven-gama-of-1-over-1.8.apng" 48 damaged-check-value-of-a-gama-chunk.apng
 # Motion JPEG: FFmpeg's encoder writes the comment CS=ITU601 in each narrow-range picture, and
 # its decoder keeps the narrow range for every picture after one with the comment.
 encode "$scratch/narrow.avi" yuv420p 64x32 3 -vf setparams=range=tv -color_range tv -c:v mjpeg \

@@ -1,11 +1,16 @@
 //! Reads the colour chunks of each picture of a PNG stream, as a container or a list of files
-//! holds one picture per packet.
+//! holds one picture per packet, and the gamma a PNG or an animated PNG states.
 //!
 //! FFmpeg's PNG decoder copies the colours a picture's `cICP`, `sRGB`, `cHRM` or `gAMA` chunk
 //! states to its decoder context as well as to the frame, and leaves the context as it is where
 //! a picture states nothing (`populate_avctx_color_fields` in `libavcodec/pngdec.c`). A frame
 //! without its own tags takes those of the context, so it carries the colours of another picture.
 //! Why: `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
+//!
+//! The same function names a transfer function for four ranges of values of a `gAMA` chunk and
+//! hands on every other value without one, so the frames look as if the file stated no transfer
+//! function. [`stated_gamma`] reads the chunk itself. Why:
+//! `docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md`.
 
 use std::fmt;
 
@@ -23,10 +28,23 @@ type Chunks = Vec<([u8; 4], Vec<u8>)>;
 
 /// The colour chunks of the first picture of one PNG stream, against which every later picture
 /// is held, and the first picture that differs from it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ColourChunks {
     first: Option<Chunks>,
     mixed: Option<Mixed>,
+    /// The gamma the first picture states, see [`stated_gamma`]. The pictures of a stream that
+    /// is read have the same colour chunks on the same side of their data.
+    gamma: StatedGamma,
+}
+
+impl Default for ColourChunks {
+    fn default() -> Self {
+        Self {
+            first: None,
+            mixed: None,
+            gamma: Ok(None),
+        }
+    }
 }
 
 /// Pictures of one PNG stream with other colour chunks than the first.
@@ -69,6 +87,10 @@ impl ColourChunks {
         let Some(chunks) = colour_chunks(data) else {
             return self.check();
         };
+        if self.first.is_none() {
+            self.gamma =
+                after_the_signature(data).map_or(Ok(None), |rest| stated_gamma(self::chunks(rest)));
+        }
         let first = self.first.get_or_insert_with(|| chunks.clone());
         if *first != chunks && self.mixed.is_none() {
             self.mixed = Some(Mixed {
@@ -83,31 +105,172 @@ impl ColourChunks {
     fn check(&self) -> Result<(), Mixed> {
         self.mixed.clone().map_or(Ok(()), Err)
     }
+
+    /// The gamma that the first picture read so far states before its data, or why its `gAMA`
+    /// chunks are not read.
+    pub(crate) fn gamma(&self) -> StatedGamma {
+        self.gamma
+    }
 }
 
-/// The colour chunks of a picture, wherever they stand. `None` when the picture has no
+/// The colour chunks of a picture, with `IDAT` before the first that follows picture data:
+/// FFmpeg sets the tags of a frame at its first `IDAT` chunk and libpng passes over a colour
+/// chunk after it, so two pictures state the colours alike only where their chunks stand on the
+/// same side of the data. `None` when the picture has no
 /// signature FFmpeg takes, or a chunk runs past the end before `IEND`: FFmpeg logs
 /// "Invalid PNG signature", "chunk too big" or how many bytes are left at error level
 /// (`decode_frame_png` and `decode_frame_common` in `libavcodec/pngdec.c`).
 fn colour_chunks(data: &[u8]) -> Option<Chunks> {
-    let (signature, mut rest) = data.split_first_chunk::<8>()?;
-    if !SIGNATURES.contains(signature) {
-        return None;
-    }
     let mut found = Vec::new();
-    loop {
+    let mut after_data = false;
+    for (kind, body) in chunks(after_the_signature(data)?) {
+        match &kind {
+            b"IEND" => return Some(found),
+            b"IDAT" => after_data = true,
+            kind if COLOUR_CHUNKS.contains(&kind) => {
+                if after_data && found.iter().all(|(kind, _)| kind != b"IDAT") {
+                    found.push((*b"IDAT", Vec::new()));
+                }
+                found.push((*kind, body.to_vec()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The chunks of a picture, after a signature FFmpeg takes.
+fn after_the_signature(data: &[u8]) -> Option<&[u8]> {
+    let (signature, rest) = data.split_first_chunk::<8>()?;
+    SIGNATURES.contains(signature).then_some(rest)
+}
+
+/// The type and the data of each chunk in `rest`, which starts at a chunk, up to the first
+/// chunk whose data runs past the end. A chunk whose check value is cut is the last.
+fn chunks(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> + Clone {
+    std::iter::from_fn(move || {
         let (length, after) = rest.split_first_chunk::<4>()?;
         let (kind, after) = after.split_first_chunk::<4>()?;
         let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
         let (body, after) = after.split_at_checked(length)?;
-        if kind == b"IEND" {
-            return Some(found);
-        }
-        if COLOUR_CHUNKS.contains(&kind) {
-            found.push((*kind, body.to_vec()));
-        }
         // The check value after the data.
-        rest = after.get(4..)?;
+        rest = after.get(4..).unwrap_or_default();
+        Some((*kind, body))
+    })
+}
+
+/// A gamma as a `gAMA` chunk stores it: the gamma times 100,000, so 45,455 for 1 / 2.2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Gamma(u32);
+
+/// The gamma with its five decimal places, such as `0.55556`.
+impl fmt::Display for Gamma {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(scaled) = *self;
+        write!(
+            formatter,
+            "{}.{:05}",
+            scaled / GAMMA_SCALE,
+            scaled % GAMMA_SCALE
+        )
+    }
+}
+
+/// What a `gAMA` chunk multiplies the gamma by.
+const GAMMA_SCALE: u32 = 100_000;
+
+/// Why the `gAMA` chunks before the data of a picture are not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnreadGamma {
+    /// More than one chunk. The PNG specification (Third Edition, 5.6) allows one, and FFmpeg
+    /// reads the last where libpng and the `png` crate that Chromium uses read the first.
+    Several,
+    /// A chunk of this many bytes, where a gamma takes four. FFmpeg reads the first four and
+    /// takes fewer as 0, and libpng passes over the chunk.
+    Length(usize),
+}
+
+impl fmt::Display for UnreadGamma {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Several => {
+                formatter.write_str("the PNG has more than one gAMA chunk before its picture data")
+            }
+            Self::Length(length) => write!(
+                formatter,
+                "the gAMA chunk of the PNG holds {length} bytes, where a gamma takes 4"
+            ),
+        }
+    }
+}
+
+/// The gamma a PNG states, `None` where it states none, or why its `gAMA` chunks are not read.
+pub(crate) type StatedGamma = Result<Option<Gamma>, UnreadGamma>;
+
+/// The gamma that the chunks before the data of a picture state. `chunks` starts after the
+/// signature of a PNG picture, or at the first chunk of an animated PNG as FFmpeg's reader hands
+/// it on.
+///
+/// A `gAMA` chunk of 0 states nothing: the PNG specification (Third Edition, 13.13) calls it
+/// meaningless, and FFmpeg, libpng and Chromium pass over it. An `iCCP` chunk before the data
+/// puts its profile in the place of the gamma. An `sRGB` or a `cICP` chunk does too, and those
+/// give the frames a transfer tag, which the caller sees. A chunk after the first `IDAT` comes
+/// too late: FFmpeg has set the colour tags of the frame by then, and libpng and the `png` crate
+/// pass over it.
+pub(crate) fn stated_gamma<'a>(
+    chunks: impl Iterator<Item = ([u8; 4], &'a [u8])> + Clone,
+) -> StatedGamma {
+    let mut before_the_data = chunks.take_while(|(kind, _)| !matches!(kind, b"IDAT" | b"IEND"));
+    let mut gammas = before_the_data
+        .clone()
+        .filter(|(kind, _)| kind == b"gAMA")
+        .map(|(_, body)| body);
+    let Some(body) = gammas.next() else {
+        return Ok(None);
+    };
+    if gammas.next().is_some() {
+        return Err(UnreadGamma::Several);
+    }
+    let scaled = <[u8; 4]>::try_from(body)
+        .map(u32::from_be_bytes)
+        .map_err(|_| UnreadGamma::Length(body.len()))?;
+    let profile = before_the_data.any(|(kind, _)| &kind == b"iCCP");
+    Ok((scaled != 0 && !profile).then_some(Gamma(scaled)))
+}
+
+/// The gamma an animated PNG states before the data of its first frame. FFmpeg's reader of
+/// animated PNG hands on the chunks before the first `fcTL` chunk as the configuration of the
+/// stream, and the chunks from there to the picture data at the start of the first packet
+/// (`apng_read_header` and `apng_read_packet` in `libavformat/apngdec.c`). A `gAMA` chunk counts
+/// in either place, for FFmpeg's decoder as for libpng. No frame comes before the first packet.
+#[derive(Debug)]
+pub(crate) struct AnimationGamma {
+    /// The chunks of the configuration, until the first packet has come.
+    configuration: Option<Vec<u8>>,
+    stated: StatedGamma,
+}
+
+impl AnimationGamma {
+    /// `configuration` is the chunks before the first frame.
+    pub(crate) fn new(configuration: &[u8]) -> Self {
+        Self {
+            configuration: Some(configuration.to_vec()),
+            stated: Ok(None),
+        }
+    }
+
+    /// Reads a packet, which holds one frame, and gives the gamma stated up to it.
+    pub(crate) fn packet(&mut self, data: &[u8]) -> StatedGamma {
+        if let Some(configuration) = self.configuration.take() {
+            self.stated = stated_gamma(chunks(&configuration).chain(chunks(data)));
+        }
+        self.stated
+    }
+
+    /// The gamma that the chunks before the data of the first frame state, once its packet has
+    /// come.
+    pub(crate) fn gamma(&self) -> StatedGamma {
+        self.stated
     }
 }
 
@@ -201,5 +364,278 @@ mod tests {
         assert_eq!(chunks.packet(b"not a picture"), Ok(()));
         assert_eq!(colour_chunks(&whole[..whole.len() - 6]), None);
         assert_eq!(chunks.packet(&whole), Ok(()));
+    }
+
+    /// The chunks of a picture before its data, after its signature.
+    fn header(chunks: &[Vec<u8>]) -> Vec<u8> {
+        [chunk(*b"IHDR", &[0; 13]), chunks.concat()].concat()
+    }
+
+    fn gamma(scaled: u32) -> Vec<u8> {
+        chunk(*b"gAMA", &scaled.to_be_bytes())
+    }
+
+    /// The gamma that chunks state, the first of which starts `bytes`.
+    fn stated(bytes: &[u8]) -> StatedGamma {
+        stated_gamma(chunks(bytes))
+    }
+
+    #[test]
+    fn a_gama_chunk_before_the_data_states_its_gamma() {
+        assert_eq!(stated(&header(&[])), Ok(None));
+        assert_eq!(stated(&header(&[gamma(55_556)])), Ok(Some(Gamma(55_556))));
+        let with_others = [
+            chunk(*b"cHRM", &[0; 32]),
+            gamma(45_455),
+            chunk(*b"PLTE", &[0; 3]),
+        ];
+        assert_eq!(stated(&header(&with_others)), Ok(Some(Gamma(45_455))));
+        let after_the_palette = [chunk(*b"PLTE", &[0; 3]), gamma(55_556)];
+        assert_eq!(stated(&header(&after_the_palette)), Ok(Some(Gamma(55_556))));
+        let before_the_data = [header(&[gamma(55_556)]), chunk(*b"IDAT", &[1])].concat();
+        assert_eq!(stated(&before_the_data), Ok(Some(Gamma(55_556))));
+    }
+
+    #[test]
+    fn a_gamma_is_written_with_five_decimal_places() {
+        assert_eq!(Gamma(55_556).to_string(), "0.55556");
+        assert_eq!(Gamma(45_455).to_string(), "0.45455");
+        assert_eq!(Gamma(1).to_string(), "0.00001");
+        assert_eq!(Gamma(100_100).to_string(), "1.00100");
+        assert_eq!(Gamma(u32::MAX).to_string(), "42949.67295");
+    }
+
+    #[test]
+    fn a_gama_chunk_of_zero_states_nothing() {
+        assert_eq!(stated(&header(&[gamma(0)])), Ok(None));
+    }
+
+    #[test]
+    fn a_gama_chunk_that_is_not_four_bytes_long_is_an_error() {
+        for (body, length) in [
+            (&[][..], 0),
+            (&[0, 0xd9, 0x04][..], 3),
+            // 55,556 and one more byte.
+            (&[0, 0, 0xd9, 0x04, 7][..], 5),
+        ] {
+            let other_length = chunk(*b"gAMA", body);
+            assert_eq!(
+                stated(&header(std::slice::from_ref(&other_length))),
+                Err(UnreadGamma::Length(length))
+            );
+            // Also beside a profile or an `sRGB` chunk, and not after the data.
+            for kind in [*b"iCCP", *b"sRGB"] {
+                assert_eq!(
+                    stated(&header(&[chunk(kind, &[0]), other_length.clone()])),
+                    Err(UnreadGamma::Length(length)),
+                    "{kind:?}"
+                );
+            }
+            let late = [header(&[]), chunk(*b"IDAT", &[1]), other_length].concat();
+            assert_eq!(stated(&late), Ok(None));
+        }
+        assert_eq!(
+            UnreadGamma::Length(5).to_string(),
+            "the gAMA chunk of the PNG holds 5 bytes, where a gamma takes 4"
+        );
+    }
+
+    #[test]
+    fn a_gama_chunk_after_the_data_or_the_end_states_nothing() {
+        for end in [*b"IDAT", *b"IEND"] {
+            let late = [header(&[]), chunk(end, &[1]), gamma(55_556)].concat();
+            assert_eq!(stated(&late), Ok(None), "{end:?}");
+        }
+        // A chunk whose data runs past the end is where FFmpeg stops too: the 16 bytes of the
+        // `gAMA` chunk are fewer than the 17 the `tEXt` chunk says it holds.
+        let cut = [header(&[]), 17_u32.to_be_bytes().to_vec(), b"tEXt".to_vec()].concat();
+        assert_eq!(stated(&[cut, gamma(55_556)].concat()), Ok(None));
+        let whole = [header(&[]), chunk(*b"tEXt", &[0; 17]), gamma(55_556)].concat();
+        assert_eq!(stated(&whole), Ok(Some(Gamma(55_556))));
+    }
+
+    #[test]
+    fn a_profile_takes_the_place_of_the_gamma_and_other_colour_chunks_do_not() {
+        let profile = chunk(*b"iCCP", b"x\0\0");
+        assert_eq!(stated(&header(&[profile.clone(), gamma(55_556)])), Ok(None));
+        assert_eq!(stated(&header(&[gamma(55_556), profile.clone()])), Ok(None));
+        let late = [header(&[gamma(55_556)]), chunk(*b"IDAT", &[1]), profile].concat();
+        assert_eq!(stated(&late), Ok(Some(Gamma(55_556))));
+        for kind in [*b"sRGB", *b"cICP", *b"cHRM"] {
+            assert_eq!(
+                stated(&header(&[chunk(kind, &[0; 4]), gamma(55_556)])),
+                Ok(Some(Gamma(55_556))),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_gama_chunks_before_the_data_are_an_error() {
+        for (first, second) in [
+            (55_556, 45_455),
+            (45_455, 45_455),
+            (55_556, 0),
+            (0, 55_556),
+            (0, 0),
+        ] {
+            assert_eq!(
+                stated(&header(&[gamma(first), gamma(second)])),
+                Err(UnreadGamma::Several),
+                "{first} and {second}"
+            );
+        }
+        let with_a_profile = [gamma(55_556), chunk(*b"iCCP", b"x\0\0"), gamma(55_556)];
+        assert_eq!(stated(&header(&with_a_profile)), Err(UnreadGamma::Several));
+        let one_too_late = [
+            header(&[gamma(55_556)]),
+            chunk(*b"IDAT", &[1]),
+            gamma(45_455),
+        ]
+        .concat();
+        assert_eq!(stated(&one_too_late), Ok(Some(Gamma(55_556))));
+        assert_eq!(
+            UnreadGamma::Several.to_string(),
+            "the PNG has more than one gAMA chunk before its picture data"
+        );
+    }
+
+    /// A picture with a `gAMA` chunk of 45,455 before its data and one after it.
+    fn picture_with_a_gamma_on_each_side_of_its_data() -> Vec<u8> {
+        [
+            SIGNATURES[0].to_vec(),
+            header(&[gamma(45_455)]),
+            chunk(*b"IDAT", &[1]),
+            gamma(45_455),
+            chunk(*b"IEND", &[]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_stream_of_pictures_states_the_gamma_of_its_first_picture() {
+        let mut chunks = ColourChunks::default();
+        assert_eq!(chunks.gamma(), Ok(None));
+        // FFmpeg reports a picture without an end as damaged.
+        assert_eq!(chunks.packet(b"not a picture"), Ok(()));
+        assert_eq!(chunks.gamma(), Ok(None));
+        assert_eq!(chunks.packet(&picture(&[gamma(55_556)])), Ok(()));
+        assert_eq!(chunks.gamma(), Ok(Some(Gamma(55_556))));
+        assert_eq!(chunks.packet(&picture(&[gamma(55_556)])), Ok(()));
+        assert_eq!(chunks.gamma(), Ok(Some(Gamma(55_556))));
+
+        let mut chunks = ColourChunks::default();
+        assert_eq!(
+            chunks.packet(&picture_with_a_gamma_on_each_side_of_its_data()),
+            Ok(())
+        );
+        assert_eq!(chunks.gamma(), Ok(Some(Gamma(45_455))));
+
+        let mut chunks = ColourChunks::default();
+        assert_eq!(
+            chunks.packet(&picture(&[gamma(55_556), gamma(55_556)])),
+            Ok(())
+        );
+        assert_eq!(chunks.gamma(), Err(UnreadGamma::Several));
+    }
+
+    /// FFmpeg gives the second picture the `sRGB` tag of the first, and libpng passes over an
+    /// `sRGB` chunk after the data and follows the `gAMA` chunk. The next two pictures have two
+    /// `gAMA` chunks, one of them before the data and then both. The last two have a `cHRM` and
+    /// a `gAMA` chunk after their data, with one or two `IDAT` chunks in front.
+    #[test]
+    fn the_same_colour_chunks_on_the_other_side_of_the_data_are_refused() {
+        let srgb = chunk(*b"sRGB", &[0]);
+        let late = [
+            SIGNATURES[0].to_vec(),
+            header(&[gamma(55_556)]),
+            chunk(*b"IDAT", &[1]),
+            srgb.clone(),
+            chunk(*b"IEND", &[]),
+        ]
+        .concat();
+        let mut chunks = ColourChunks::default();
+        assert_eq!(chunks.packet(&picture(&[gamma(55_556), srgb])), Ok(()));
+        assert_eq!(
+            message(chunks.packet(&late)),
+            "the pictures of the PNG stream state the colours in two ways (colour chunks gAMA \
+             and sRGB, then gAMA and IDAT and sRGB), and FFmpeg can give a frame the colour \
+             tags of another picture than its own"
+        );
+        let mut chunks = ColourChunks::default();
+        assert_eq!(chunks.packet(&late), Ok(()));
+        assert_eq!(chunks.packet(&late), Ok(()));
+
+        let mut chunks = ColourChunks::default();
+        assert_eq!(
+            chunks.packet(&picture_with_a_gamma_on_each_side_of_its_data()),
+            Ok(())
+        );
+        assert!(
+            message(chunks.packet(&picture(&[gamma(45_455), gamma(45_455)])))
+                .contains("(colour chunks gAMA and IDAT and gAMA, then gAMA and gAMA)")
+        );
+
+        // Only the first chunk of picture data counts as the place.
+        let after = |chunks: &[Vec<u8>]| {
+            let end = chunk(*b"IEND", &[]);
+            [SIGNATURES[0].to_vec(), header(&[]), chunks.concat(), end].concat()
+        };
+        let (data, chromaticities) = (chunk(*b"IDAT", &[1]), chunk(*b"cHRM", &[0; 32]));
+        let mut chunks = ColourChunks::default();
+        let together = [data.clone(), data.clone(), chromaticities.clone(), gamma(1)];
+        assert_eq!(chunks.packet(&after(&together)), Ok(()));
+        let apart = [data.clone(), chromaticities, data, gamma(1)];
+        assert_eq!(chunks.packet(&after(&apart)), Ok(()));
+    }
+
+    /// The first packet of an animated PNG: its `fcTL` chunk, `chunks`, and the picture data.
+    fn first_packet(chunks: &[Vec<u8>]) -> Vec<u8> {
+        [
+            chunk(*b"fcTL", &[0; 26]),
+            chunks.concat(),
+            chunk(*b"IDAT", &[1]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn an_animated_png_states_its_gamma_before_or_after_the_first_fctl_chunk() {
+        let mut before = AnimationGamma::new(&header(&[gamma(55_556)]));
+        assert_eq!(before.packet(&first_packet(&[])), Ok(Some(Gamma(55_556))));
+        assert_eq!(before.gamma(), Ok(Some(Gamma(55_556))));
+
+        let mut after = AnimationGamma::new(&header(&[]));
+        assert_eq!(
+            after.packet(&first_packet(&[gamma(55_556)])),
+            Ok(Some(Gamma(55_556)))
+        );
+        assert_eq!(after.gamma(), Ok(Some(Gamma(55_556))));
+
+        let mut both = AnimationGamma::new(&header(&[gamma(45_455)]));
+        assert_eq!(
+            both.packet(&first_packet(&[gamma(55_556)])),
+            Err(UnreadGamma::Several)
+        );
+        assert_eq!(both.gamma(), Err(UnreadGamma::Several));
+
+        let mut profile = AnimationGamma::new(&header(&[chunk(*b"iCCP", b"x\0\0")]));
+        assert_eq!(profile.packet(&first_packet(&[gamma(55_556)])), Ok(None));
+        assert_eq!(profile.gamma(), Ok(None));
+    }
+
+    #[test]
+    fn a_gama_chunk_of_a_later_frame_of_an_animated_png_states_nothing() {
+        let mut animation = AnimationGamma::new(&header(&[]));
+        assert_eq!(animation.packet(&first_packet(&[])), Ok(None));
+        assert_eq!(animation.packet(&first_packet(&[gamma(55_556)])), Ok(None));
+        assert_eq!(animation.gamma(), Ok(None));
+
+        let mut data_in_the_configuration =
+            AnimationGamma::new(&[header(&[]), chunk(*b"IDAT", &[1])].concat());
+        assert_eq!(
+            data_in_the_configuration.packet(&first_packet(&[gamma(55_556)])),
+            Ok(None)
+        );
     }
 }

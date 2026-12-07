@@ -46,7 +46,7 @@ use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
-use crate::png::ColourChunks;
+use crate::png::{AnimationGamma, ColourChunks, Gamma, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
@@ -454,6 +454,19 @@ fn carries_a_coded_alpha_picture(codec: codec::Id, packet: &Packet) -> bool {
         })
 }
 
+/// Why a PNG whose `gAMA` chunks before its picture data are not read gets no frames.
+fn one_gamma(stated: StatedGamma) -> Result<(), String> {
+    stated.map(drop).map_err(|unread| unread.to_string())
+}
+
+/// Why a PNG that states `gamma`, and whose frames carry no transfer tag, is not read.
+fn gamma_without_a_transfer_tag(gamma: Gamma) -> String {
+    format!(
+        "the gAMA chunk of the PNG states a gamma of {gamma}, and FFmpeg gives the frames no \
+         transfer function to measure it with"
+    )
+}
+
 /// The enumerator a stored colour tag stands for, looked up by its number. An enumerator a
 /// list above lacks makes its tag a number, which is refused, so a gap fails closed.
 fn tag<T: Copy>(stored: c_int, enumerators: &[T], number: impl Fn(T) -> c_int) -> Tag<T> {
@@ -745,8 +758,12 @@ enum PacketRule {
     Av1(av1::ColourDescriptions),
     /// The visual object headers of an MPEG-4 Part 2 stream must describe the colours alike.
     Mpeg4(mpeg4::ColourDescriptions),
-    /// The pictures of a PNG stream must have the same colour chunks.
+    /// The pictures of a PNG stream must have the same colour chunks, and at most one `gAMA`
+    /// chunk, of four bytes, before their data.
     Png(ColourChunks),
+    /// An animated PNG must have at most one `gAMA` chunk, of four bytes, before the data of
+    /// its first frame.
+    Apng(AnimationGamma),
     /// The pictures of a Motion JPEG stream must all have the comment of the narrow range, or
     /// none.
     Mjpeg(RangeComments),
@@ -840,6 +857,7 @@ impl Source {
             codec::Id::AV1 => PacketRule::Av1(av1::ColourDescriptions::new(&configuration)),
             codec::Id::MPEG4 => PacketRule::Mpeg4(mpeg4::ColourDescriptions::new(&configuration)),
             codec::Id::PNG => PacketRule::Png(ColourChunks::default()),
+            codec::Id::APNG => PacketRule::Apng(AnimationGamma::new(&configuration)),
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
             _ => PacketRule::Plain,
         };
@@ -1456,12 +1474,13 @@ impl Source {
                     if carries_a_coded_alpha_picture(self.decoder.id(), &packet) {
                         return Err(self.not_read(CODED_ALPHA_PICTURE.to_owned()));
                     }
+                    let data = packet.data().unwrap_or_default();
                     let colours = match &mut self.packet_rule {
                         PacketRule::H264(numbers) => {
                             if let Some(configuration) = new_extradata(&packet) {
                                 numbers.configure(configuration);
                             }
-                            if let Err(gap) = numbers.packet(packet.data().unwrap_or_default()) {
+                            if let Err(gap) = numbers.packet(data) {
                                 // FFmpeg would decode on with a copy of an earlier frame.
                                 return Err(self.fault(gap.to_string()));
                             }
@@ -1477,27 +1496,27 @@ impl Source {
                                 descriptions.configure(configuration);
                             }
                             descriptions
-                                .packet(packet.data().unwrap_or_default())
+                                .packet(data)
                                 .map_err(|mixed| mixed.to_string())
                                 .and_then(|()| {
                                     descriptions.transfers().map_err(|mixed| mixed.to_string())
                                 })
                         }
-                        PacketRule::Av1(descriptions) => descriptions
-                            .packet(packet.data().unwrap_or_default())
-                            .map_err(|mixed| mixed.to_string()),
-                        PacketRule::Mpeg4(descriptions) => descriptions
-                            .packet(packet.data().unwrap_or_default())
-                            .map_err(|mixed| mixed.to_string()),
-                        PacketRule::Png(chunks) => chunks
-                            .packet(packet.data().unwrap_or_default())
-                            .map_err(|mixed| mixed.to_string()),
-                        PacketRule::Mjpeg(comments) => comments
-                            .packet(packet.data().unwrap_or_default())
-                            .map_err(|mixed| mixed.to_string()),
-                        PacketRule::Theora => {
-                            theora_frame_packet(packet.data().unwrap_or_default())
+                        PacketRule::Av1(descriptions) => {
+                            descriptions.packet(data).map_err(|mixed| mixed.to_string())
                         }
+                        PacketRule::Mpeg4(descriptions) => {
+                            descriptions.packet(data).map_err(|mixed| mixed.to_string())
+                        }
+                        PacketRule::Png(chunks) => chunks
+                            .packet(data)
+                            .map_err(|mixed| mixed.to_string())
+                            .and_then(|()| one_gamma(chunks.gamma())),
+                        PacketRule::Apng(gamma) => one_gamma(gamma.packet(data)),
+                        PacketRule::Mjpeg(comments) => {
+                            comments.packet(data).map_err(|mixed| mixed.to_string())
+                        }
+                        PacketRule::Theora => theora_frame_packet(data),
                         PacketRule::Plain => Ok(()),
                     };
                     if let Err(message) = colours {
@@ -1549,6 +1568,26 @@ impl Source {
         error.filter(|&code| code < 0)
     }
 
+    /// The gamma the PNG states, where the frame carries no transfer tag: FFmpeg names a
+    /// transfer function for four ranges of values of a `gAMA` chunk and hands on every other
+    /// value without one. Reading such a frame as sRGB, as a PNG without colour chunks is read,
+    /// would measure another picture than a viewer that follows the chunk shows. See
+    /// `docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md`.
+    fn gamma_without_a_transfer_tag(
+        &self,
+        transfer: Tag<color::TransferCharacteristic>,
+    ) -> Option<Gamma> {
+        if transfer != Tag::Named(color::TransferCharacteristic::Unspecified) {
+            return None;
+        }
+        let stated = match &self.packet_rule {
+            PacketRule::Png(chunks) => chunks.gamma(),
+            PacketRule::Apng(gamma) => gamma.gamma(),
+            _ => Ok(None),
+        };
+        stated.ok().flatten()
+    }
+
     /// Checks a decoded frame and wraps it for reading.
     fn picture(&mut self, frame: Video) -> Result<Picture, Fault> {
         // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid.
@@ -1586,6 +1625,9 @@ impl Source {
         };
         if marked_damaged(&frame) {
             return Err(self.fault(MARKED_DAMAGED.to_owned()));
+        }
+        if let Some(gamma) = self.gamma_without_a_transfer_tag(tags.transfer) {
+            return Err(self.not_read(gamma_without_a_transfer_tag(gamma)));
         }
         if self.exporting_motion_vectors && frame.kind() != picture::Type::B {
             self.exporting_motion_vectors = false;

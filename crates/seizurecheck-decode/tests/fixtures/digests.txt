@@ -8,6 +8,8 @@ d90bafa8b6dbf9b2527a736c1c3d35017fa956d3a5a5ee5986a023e49b97e075  apng-delays-of
 fd7f25c56d6c31ba9d956c9ad3a188920bf2a83313f5398b67e9cee8a0179727  apng-delays-of-20-ms.apng
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
 dbc987e4e3ff88d6e9cd72dd5ac7a9f598a49b7fd895cd41c76fe8a85a4bcc2a  apng-frames-of-two-chunks.apng
+354da16f1a8657311cd793402b1004763385821919a43463cf31cce34dcc5621  apng-gama-of-1-over-2.2.apng
+23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-gama-of-zero.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
 24652c5a1c5af940cf414b43e48a07cb8892907d134663124687e2ae3b4d3a75  apng-rgb-16.apng
@@ -97,6 +99,8 @@ refused  damaged-bit-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bit-late-in-the-stuffing-after-the-last-slice.m1v
 refused  damaged-bits-after-the-last-slice.m1v
 refused  damaged-block-header.mkv
+refused  damaged-check-value-of-a-gama-chunk.apng
+refused  damaged-check-value-of-a-profile.apng
 refused  damaged-chunk-named-for-no-stream-and-cut-inside-a-packet.avi
 refused  damaged-chunk-named-for-no-stream.avi
 refused  damaged-chunk-reaching-past-its-list-rec.avi
@@ -181,6 +185,7 @@ refused  damaged-picture-ends-in-skipped-macroblocks-b.m1v
 refused  damaged-picture-ends-in-skipped-macroblocks-b.m2v
 refused  damaged-picture-ends-in-skipped-macroblocks-p.m1v
 refused  damaged-picture-ends-in-skipped-macroblocks-p.m2v
+refused  damaged-profile-that-is-no-zlib-stream.apng
 refused  damaged-second-field-picture-with-a-slice-cut-short.m2v
 refused  damaged-sequence-end-code-in-a-slice.m1v
 refused  damaged-sequence-end-code-in-a-slice.m2v
@@ -507,6 +512,7 @@ refused  unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov
 refused  unproven-b-field-pictures-first-in-a-group-marked-closed.m2v
 refused  unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v
 refused  unproven-codec-tag-vcr2.avi
+refused  unproven-colour-chunk-after-the-picture-data.mkv
 refused  unproven-colour-chunks-after-none.mkv
 refused  unproven-colour-description-after-no-header.avi
 refused  unproven-colour-description-after-none.avi
@@ -531,6 +537,10 @@ refused  unproven-extension-start-code-in-mpeg-1.m1v
 refused  unproven-field-picture.m2v
 refused  unproven-frame-rate-after-none.hevc
 refused  unproven-full-range-after-no-colour-description.h264
+refused  unproven-gama-chunk-of-five-bytes.apng
+refused  unproven-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng
+refused  unproven-gama-of-1-over-1.8.apng
+refused  unproven-gama-of-1-over-1.8.png
 refused  unproven-group-that-starts-with-a-p-picture.m2v
 refused  unproven-h264-no-transfer-message-after-one.h264
 refused  unproven-h264-other-transfer-message.h264
@@ -570,6 +580,7 @@ refused  unproven-start-code-in-the-data-of-a-slice.m2v
 refused  unproven-theora-header-in-the-packets.ogv
 refused  unproven-transfer-message-after-none.hevc
 refused  unproven-two-frames-in-one-packet.mkv
+refused  unproven-two-gama-chunks.apng
 refused  unproven-unspecified-transfer-message-after-hlg.hevc
 refused  unproven-user-data-and-a-sequence-end-code-at-the-end.m2v
 refused  unproven-zeros-for-a-b-picture-before-a-cut-last-picture.m2v

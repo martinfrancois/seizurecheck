@@ -291,6 +291,8 @@ fn images_decode_to_the_source_on_a_white_backdrop() {
     };
     let fixtures = [
         fixture("apng-rgb-8.apng", "rgb24"),
+        fixture("apng-gama-of-1-over-2.2.apng", "rgb24"),
+        fixture("apng-gama-of-zero.apng", "rgb24"),
         fixture("apng-rgb-16.apng", "rgb48be"),
         fixture("apng-rgba-8.apng", "rgba"),
         fixture(

@@ -12,6 +12,10 @@ Narrowed by [ADR 0200](0200-the-decoder-runs-on-one-thread.md): the decoder runs
 on which FFmpeg reads a Theora identification header among the packets, so seizurecheck refuses such
 a header as not read on every computer.
 
+Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
+two PNG pictures describe the colours alike only when their colour chunks also stand on the
+same side of the picture data.
+
 ## Context and Problem Statement
 
 [ADR 0192](0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md)

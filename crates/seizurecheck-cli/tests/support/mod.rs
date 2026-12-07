@@ -178,6 +178,9 @@ pub enum ColourChunks {
     /// A `gAMA` chunk with this value, which PNG stores as the exponent times 100,000, and,
     /// when `bt709` is set, a `cHRM` chunk with the primaries and white of BT.709.
     Gamma { scaled: u32, bt709: bool },
+    /// These chunks, each as its type and its data, in this order after the chunks the encoder
+    /// writes before the first frame.
+    Chunks(&'static [(&'static [u8; 4], &'static [u8])]),
 }
 
 /// The `gAMA` value of 1 / 2.2, as PNG encoders write it.
@@ -277,7 +280,7 @@ impl Apng {
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
         match colour {
-            ColourChunks::None => {}
+            ColourChunks::None | ColourChunks::Chunks(_) => {}
             ColourChunks::Srgb => encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual),
             ColourChunks::Gamma { scaled, bt709 } => {
                 encoder.set_source_gamma(png::ScaledFloat::from_scaled(scaled));
@@ -291,12 +294,20 @@ impl Apng {
                 .set_animated(frames, plays)
                 .expect("an animation of at least one frame");
         }
+        let mut writer = encoder.write_header().expect("the PNG header is written");
+        if let ColourChunks::Chunks(chunks) = colour {
+            for &(kind, data) in chunks {
+                writer
+                    .write_chunk(png::chunk::ChunkType(*kind), data)
+                    .expect("a chunk before the first frame is written");
+            }
+        }
         Self {
             width,
             height,
             frames_per_second,
             animated: frames > 1,
-            writer: encoder.write_header().expect("the PNG header is written"),
+            writer,
         }
     }
 

@@ -116,6 +116,12 @@ fn headers_of_other_codecs_that_describe_the_colours_differently_are_not_read() 
             "cICP and gAMA",
             "none",
         ),
+        // The last picture has its `gAMA` chunk after its data.
+        (
+            "unproven-colour-chunk-after-the-picture-data.mkv",
+            "cICP and gAMA",
+            "cICP and IDAT and gAMA",
+        ),
     ] {
         let reason = not_read(name);
         assert!(
@@ -126,6 +132,11 @@ fn headers_of_other_codecs_that_describe_the_colours_differently_are_not_read() 
             "{name}: {reason}"
         );
     }
+    // The five pictures before the one with the chunk after its data are handed out.
+    assert_eq!(
+        error_of("unproven-colour-chunk-after-the-picture-data.mkv").0,
+        5
+    );
     for (name, first, then) in [
         ("unproven-no-range-comment-after-one.avi", "with", "without"),
         ("unproven-range-comment-after-none.avi", "without", "with"),

@@ -126,7 +126,11 @@ sRGB content is a file whose transfer function is tagged as sRGB (IEC 61966-2-1)
 a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, with
 SMPTE 240M or with the gamma 2.8 of BT.470 System B, G, or Y'CbCr without a tag. Content that
 states a display gamma of 2.2 is a file with transfer code 4 of ITU-T H.273, which FFmpeg also
-gives a PNG whose `gAMA` chunk states 1 / 2.2 and that has no `cICP`, `iCCP` or `sRGB` chunk.
+gives a PNG whose `gAMA` chunk states 1 / 2.2 and that has no `cICP`, `iCCP` or `sRGB` chunk. A
+PNG whose frames FFmpeg gives no transfer tag although its `gAMA` chunk states a gamma, such as
+1 / 1.8, and that has no `iCCP` chunk before its picture data is none of these and gets no
+verdict
+([ADR 0346](../adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md)).
 
 Where the numbers come from:
 

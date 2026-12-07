@@ -41,6 +41,10 @@ Narrowed by [ADR 0332](0332-content-that-states-a-display-gamma-of-2-2-is-measur
 the gamma 2.2 of transfer code 4 is a transfer function of its own and no longer one of the SDR
 television curves; the gamma 2.8 of code 5 stays among them.
 
+Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
+a PNG whose frames carry no transfer tag is not filled in as sRGB when its `gAMA` chunk states a
+gamma; it gets no verdict.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

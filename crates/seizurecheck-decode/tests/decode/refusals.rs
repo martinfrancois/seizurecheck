@@ -5,7 +5,7 @@ use std::fs;
 
 use seizurecheck_decode::{ColourProperty, DecodeError, TimestampProblem, VideoFile};
 
-use crate::{error_of, fixture, frames, once};
+use crate::{error_of, fixture, frames, not_read, once};
 
 fn damage(name: &str) -> String {
     match error_of(name).1 {
@@ -162,6 +162,74 @@ fn colour_tags_without_a_description_are_refused_by_name() {
             error.expect("refused").to_string(),
             format!("unsupported {words} {tag}")
         );
+    }
+}
+
+/// FFmpeg's decoder names a transfer function for four ranges of values of a `gAMA` chunk and
+/// hands on the frames of every other value as if the file stated none. Each of the files
+/// states 55,556, which is 1 / 1.8: an animated PNG with the chunk before its first `fcTL`
+/// chunk, one with the chunk after it, and a still picture. Why they are not read as sRGB:
+/// docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md.
+#[test]
+fn a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_is_not_read() {
+    for name in [
+        "unproven-gama-of-1-over-1.8.apng",
+        "unproven-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng",
+        "unproven-gama-of-1-over-1.8.png",
+    ] {
+        assert_eq!(
+            not_read(name),
+            "the gAMA chunk of the PNG states a gamma of 0.55556, and FFmpeg gives the frames no \
+             transfer function to measure it with",
+            "{name}"
+        );
+        assert_eq!(error_of(name).0, 0, "{name}");
+    }
+}
+
+/// The file has a `gAMA` chunk of 55,556 and then one of 45,455. FFmpeg reads the last, so
+/// its frames carry transfer code 4, and libpng reads the first.
+#[test]
+fn a_png_with_two_gama_chunks_is_not_read() {
+    let name = "unproven-two-gama-chunks.apng";
+    assert_eq!(
+        not_read(name),
+        "the PNG has more than one gAMA chunk before its picture data"
+    );
+    assert_eq!(error_of(name).0, 0);
+}
+
+/// The `gAMA` chunk of the file holds 45,455 and one byte more. FFmpeg reads the first four
+/// bytes, so its frames carry transfer code 4, and libpng passes over the chunk.
+#[test]
+fn a_png_with_a_gama_chunk_of_five_bytes_is_not_read() {
+    let name = "unproven-gama-chunk-of-five-bytes.apng";
+    assert_eq!(
+        not_read(name),
+        "the gAMA chunk of the PNG holds 5 bytes, where a gamma takes 4"
+    );
+    assert_eq!(error_of(name).0, 0);
+}
+
+/// Each file states 55,556 in a `gAMA` chunk. In the first two an `iCCP` chunk stands before
+/// it, whose profile is no zlib stream or whose check value is wrong, so FFmpeg takes no
+/// profile from it. In the third the check value of the `gAMA` chunk is wrong. FFmpeg reports
+/// each, so none of the files is read as sRGB, by its profile chunk or without its gamma.
+#[test]
+fn a_colour_chunk_ffmpeg_does_not_take_beside_a_stated_gamma_is_damage() {
+    let check_value = "apng: CRC mismatch in chunk; apng: , skipping";
+    // What FFmpeg's decoder returns when zlib does not take the stream.
+    let no_zlib_stream = "Generic error in an external library";
+    for (name, message) in [
+        (
+            "damaged-profile-that-is-no-zlib-stream.apng",
+            no_zlib_stream,
+        ),
+        ("damaged-check-value-of-a-profile.apng", check_value),
+        ("damaged-check-value-of-a-gama-chunk.apng", check_value),
+    ] {
+        assert_eq!(damage(name), message, "{name}");
+        assert_eq!(error_of(name).0, 0, "{name}");
     }
 }
 

@@ -11,9 +11,9 @@ use base64::Engine as _;
 use serde_json::Value;
 
 use support::{
-    Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, chunks, fixture,
-    interpretation_ids, json, json_file, rule_set, rule_set_ids, scratch, seizurecheck, stderr,
-    stdout, write_apng,
+    Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_no_verdict,
+    chunks, fixture, interpretation_ids, json, json_file, rule_set, rule_set_ids, scratch,
+    seizurecheck, stderr, stdout, write_apng,
 };
 
 /// The whole frame of 64 by 36 pixels switches between black and white on every frame at 20
@@ -420,6 +420,19 @@ fn report_of_black_against_grey(test: &str, level: u8, colour: ColourChunks) -> 
 
 /// The same animated PNG between the greys `levels`, and its JSON report.
 fn flash_between_greys(test: &str, levels: [u8; 2], colour: ColourChunks) -> (PathBuf, Value) {
+    let video = video_between_greys(test, levels, colour);
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    let report = json(&output);
+    (video, report)
+}
+
+/// The animated PNG of [`flash_between_greys`], not analysed.
+fn video_between_greys(test: &str, levels: [u8; 2], colour: ColourChunks) -> PathBuf {
     let [dark, bright] = levels;
     let video = scratch(test).join(format!("{dark}-against-{bright}.png"));
     let pictures = alternating(
@@ -432,14 +445,7 @@ fn flash_between_greys(test: &str, levels: [u8; 2], colour: ColourChunks) -> (Pa
         animation.push(picture);
     }
     animation.finish();
-    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
-    assert!(
-        matches!(output.status.code(), Some(0 | 1)),
-        "{}",
-        stderr(&output)
-    );
-    let report = json(&output);
-    (video, report)
+    video
 }
 
 /// The colour chunks of the PNG file at `path`, sorted by name, and the value of its `gAMA`
@@ -597,6 +603,348 @@ fn a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2() {
     );
     assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
     assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["pass"; 4]);
+}
+
+/// Why a PNG that states the gamma `gamma`, and whose frames FFmpeg gives no transfer tag, gets
+/// no verdict.
+fn gamma_without_a_transfer_tag(gamma: &str) -> String {
+    format!(
+        "the gAMA chunk of the PNG states a gamma of {gamma}, and FFmpeg gives the frames no \
+         transfer function to measure it with"
+    )
+}
+
+/// Runs the command on `video` and asserts that it gives no verdict for the reason `reason`.
+fn assert_no_verdict_because(video: &Path, reason: &str, case: &str) {
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains(reason),
+        "{case}: {}",
+        stderr(&output)
+    );
+}
+
+/// FFmpeg has no transfer tag for a `gAMA` chunk of 55,556, the 1 / 1.8 that older Macintosh
+/// software wrote, and hands the frames on as if the file stated no transfer function. Read as
+/// sRGB, the grey 80 is 16.04 cd/m2, and a flash between it and black passes every rule set. A
+/// viewer that follows the chunk shows the grey at 24.82 cd/m2. So the file gets no verdict,
+/// with or without a `cHRM` chunk, and with the chunk after a `PLTE` chunk. So does a file with
+/// the 50,994 and the `cHRM` chunk that FFmpeg 4 and 5 wrote. The same pictures without the
+/// chunk, and with the 45,455 that FFmpeg has a tag for, keep their verdicts.
+#[test]
+fn a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict() {
+    let test = "a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict";
+    let gamma = |scaled, bt709| ColourChunks::Gamma { scaled, bt709 };
+    let after_a_palette = ColourChunks::Chunks(&[(b"PLTE", &[0; 3]), (b"gAMA", GAMMA_OF_1_8)]);
+    for (colour, written, scaled, reason) in [
+        (gamma(55_556, false), &["gAMA"][..], 55_556, "0.55556"),
+        (
+            gamma(55_556, true),
+            &["cHRM", "gAMA"][..],
+            55_556,
+            "0.55556",
+        ),
+        (
+            gamma(50_994, true),
+            &["cHRM", "gAMA"][..],
+            50_994,
+            "0.50994",
+        ),
+        (after_a_palette, &["gAMA"][..], 55_556, "0.55556"),
+    ] {
+        let video = video_between_greys(test, [0, 80], colour);
+        let (chunks, gamma) = colour_chunks(&video);
+        assert_eq!(chunks, written);
+        assert_eq!(gamma, Some(scaled));
+        assert_no_verdict_because(
+            &video,
+            &gamma_without_a_transfer_tag(reason),
+            &format!("{colour:?}"),
+        );
+    }
+
+    for (colour, transfer) in [
+        (ColourChunks::None, "iec61966-2-1"),
+        (
+            ColourChunks::Gamma {
+                scaled: GAMMA_OF_2_2,
+                bt709: false,
+            },
+            "bt470m",
+        ),
+    ] {
+        let (_, report) = flash_between_greys(test, [0, 80], colour);
+        assert_eq!(
+            report["video"]["colour"]["transfer"], transfer,
+            "{colour:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &BT1886_RULE_SETS),
+            ["pass"; 4],
+            "{colour:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &OFCOM_TABLE_RULE_SETS),
+            ["pass"; 2],
+            "{colour:?}"
+        );
+    }
+}
+
+/// The message names the gamma and the first frame of the animated PNG, whose packet starts
+/// at byte 69, after the signature and the `IHDR`, `acTL` and `gAMA` chunks.
+#[test]
+fn the_refusal_of_a_stated_gamma_names_the_value_and_the_place() {
+    let video = video_between_greys(
+        "the_refusal_of_a_stated_gamma_names_the_value_and_the_place",
+        [0, 80],
+        ColourChunks::Gamma {
+            scaled: 55_556,
+            bt709: false,
+        },
+    );
+
+    let output = seizurecheck([video.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: seizurecheck does not read the layout of the video at frame 1, at \
+             or shortly before the packet at byte 69: the gAMA chunk of the PNG states a gamma of \
+             0.55556, and FFmpeg gives the frames no transfer function to measure it with. There \
+             is no verdict.\n",
+            video.display()
+        )
+    );
+}
+
+/// What the command does with a `gAMA` value.
+#[derive(Clone, Copy, Debug)]
+enum Read {
+    /// A verdict, with this name of the transfer function in the report.
+    As(&'static str),
+    /// No verdict, for this reason.
+    Not(&'static str),
+    /// No verdict, because the frames carry no transfer tag for the gamma, written like this.
+    NoTag(&'static str),
+}
+
+/// `populate_avctx_color_fields` in FFmpeg's `libavcodec/pngdec.c` gives a transfer code to a
+/// `gAMA` value above 45,355 and below 45,555 (code 4), above 35,614 and below 35,814 (code
+/// 5), above 38,362 and below 38,562 (code 17) and above 99,900 and below 100,100 (code 8).
+/// seizurecheck measures the first two and refuses the other two by name. The values just
+/// outside each range get no verdict either, because FFmpeg hands them on without a tag.
+#[test]
+fn a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict() {
+    let directory = scratch("a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict");
+    let smpte428 = "unsupported transfer function smpte428";
+    let linear = "unsupported transfer function linear";
+    for (scaled, read) in [
+        (45_355, Read::NoTag("0.45355")),
+        (45_356, Read::As("bt470m")),
+        (45_554, Read::As("bt470m")),
+        (45_555, Read::NoTag("0.45555")),
+        (35_614, Read::NoTag("0.35614")),
+        (35_615, Read::As("bt709")),
+        (35_813, Read::As("bt709")),
+        (35_814, Read::NoTag("0.35814")),
+        (38_362, Read::NoTag("0.38362")),
+        (38_363, Read::Not(smpte428)),
+        (38_561, Read::Not(smpte428)),
+        (38_562, Read::NoTag("0.38562")),
+        (99_900, Read::NoTag("0.99900")),
+        (99_901, Read::Not(linear)),
+        (100_099, Read::Not(linear)),
+        (100_100, Read::NoTag("1.00100")),
+    ] {
+        let video = directory.join(format!("{scaled}.png"));
+        let colour = ColourChunks::Gamma {
+            scaled,
+            bt709: false,
+        };
+        let mut animation = Apng::create_stating(&video, 16, 8, 2, 10, 0, colour);
+        animation.push(&Picture::filled(16, 8, BLACK));
+        animation.push(&Picture::filled(16, 8, GREY));
+        animation.finish();
+        assert_eq!(colour_chunks(&video).1, Some(scaled));
+        match read {
+            Read::As(transfer) => {
+                let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+                assert!(
+                    matches!(output.status.code(), Some(0 | 1)),
+                    "{scaled}: {}",
+                    stderr(&output)
+                );
+                assert_eq!(
+                    json(&output)["video"]["colour"]["transfer"],
+                    transfer,
+                    "{scaled}"
+                );
+            }
+            Read::Not(reason) => assert_no_verdict_because(&video, reason, &scaled.to_string()),
+            Read::NoTag(gamma) => assert_no_verdict_because(
+                &video,
+                &gamma_without_a_transfer_tag(gamma),
+                &scaled.to_string(),
+            ),
+        }
+    }
+}
+
+/// A `gAMA` chunk of 0 states no gamma: the PNG specification calls it meaningless, and FFmpeg,
+/// libpng and Chromium pass over it. So the file is read as one without colour chunks, as sRGB,
+/// where the grey 94 is 22.4 cd/m2 and its flash from black fails every rule set.
+#[test]
+fn a_gama_chunk_of_zero_states_nothing_and_the_png_is_read_as_srgb() {
+    let (video, report) = flash_between_greys(
+        "a_gama_chunk_of_zero_states_nothing_and_the_png_is_read_as_srgb",
+        [0, 94],
+        ColourChunks::Chunks(&[(b"gAMA", &[0, 0, 0, 0])]),
+    );
+
+    assert_eq!(colour_chunks(&video), (vec!["gAMA".to_owned()], Some(0)));
+    assert_eq!(report["video"]["colour"]["transfer"], "iec61966-2-1");
+    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["fail"; 4]);
+    assert_eq!(verdicts(&report, &OFCOM_TABLE_RULE_SETS), ["fail"; 2]);
+}
+
+/// The `gAMA` value 55,556 as the data of its chunk.
+const GAMMA_OF_1_8: &[u8] = &55_556_u32.to_be_bytes();
+
+/// The `gAMA` value of 1 / 2.2 as the data of its chunk.
+const GAMMA_OF_2_2_DATA: &[u8] = &GAMMA_OF_2_2.to_be_bytes();
+
+/// A zlib stream that holds the one byte 0: a stand-in for an ICC profile, which FFmpeg
+/// decompresses and does not parse.
+const PROFILE: &[u8] = &[
+    b'x', 0, 0, 0x78, 0x01, 0x01, 0x01, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x01, 0x00, 0x01,
+];
+
+/// An `sRGB`, a `cICP` or an `iCCP` chunk comes before a `gAMA` chunk in the order of the PNG
+/// specification (Third Edition, 4.3), in FFmpeg and in the browsers. The first two give the
+/// frames a transfer tag. A profile is not read, so such a file is read as sRGB
+/// (<https://github.com/martinfrancois/seizurecheck/issues/435>, whose fix changes that row).
+/// Each of the files states 55,556 in its `gAMA` chunk and flashes between black and the grey
+/// 80, which passes as sRGB and would count at an exponent of 1.8.
+#[test]
+fn a_chunk_that_comes_before_the_gama_chunk_decides_how_the_png_is_read() {
+    let test = "a_chunk_that_comes_before_the_gama_chunk_decides_how_the_png_is_read";
+    for (colour, written) in [
+        (
+            ColourChunks::Chunks(&[(b"sRGB", &[0]), (b"gAMA", GAMMA_OF_1_8)]),
+            &["gAMA", "sRGB"][..],
+        ),
+        (
+            // Primaries 1 are BT.709, transfer function 13 is sRGB, and the range is full.
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 1]), (b"gAMA", GAMMA_OF_1_8)]),
+            &["cICP", "gAMA"][..],
+        ),
+        (
+            ColourChunks::Chunks(&[(b"iCCP", PROFILE), (b"gAMA", GAMMA_OF_1_8)]),
+            &["gAMA", "iCCP"][..],
+        ),
+    ] {
+        let (video, report) = flash_between_greys(test, [0, 80], colour);
+        let (chunks, gamma) = colour_chunks(&video);
+        assert_eq!(chunks, written);
+        assert_eq!(gamma, Some(55_556));
+        assert_eq!(
+            report["video"]["colour"]["transfer"], "iec61966-2-1",
+            "{written:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &BT1886_RULE_SETS),
+            ["pass"; 4],
+            "{written:?}"
+        );
+    }
+}
+
+/// A `cICP` chunk comes before a `gAMA` chunk, also where it states no transfer function (code
+/// 2) or one FFmpeg does not know (code 200). FFmpeg then gives the frames no transfer tag, and
+/// Chromium goes on to the `gAMA` chunk when it cannot use the `cICP` chunk. So the gamma stands
+/// and the file gets no verdict, with 55,556 and with the 45,455 that FFmpeg has a tag for when
+/// the chunk stands alone.
+#[test]
+fn a_cicp_chunk_without_a_transfer_function_leaves_the_stated_gamma_in_place() {
+    let test = "a_cicp_chunk_without_a_transfer_function_leaves_the_stated_gamma_in_place";
+    for (colour, gamma) in [
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 2, 0, 1]), (b"gAMA", GAMMA_OF_1_8)]),
+            "0.55556",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 200, 0, 1]), (b"gAMA", GAMMA_OF_1_8)]),
+            "0.55556",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 2, 0, 1]), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+            "0.45455",
+        ),
+    ] {
+        let video = video_between_greys(test, [0, 80], colour);
+        assert_no_verdict_because(
+            &video,
+            &gamma_without_a_transfer_tag(gamma),
+            &format!("{colour:?}"),
+        );
+    }
+}
+
+/// A gamma takes four bytes. FFmpeg reads the first four bytes of a longer `gAMA` chunk, here
+/// 45,455, and takes a shorter one as 0, and libpng passes over both.
+#[test]
+fn a_png_with_a_gama_chunk_that_is_not_four_bytes_long_gets_no_verdict() {
+    let test = "a_png_with_a_gama_chunk_that_is_not_four_bytes_long_gets_no_verdict";
+    for (colour, length) in [
+        (
+            ColourChunks::Chunks(&[(b"gAMA", &[0, 0, 0xb1, 0x8f, 7])]),
+            5,
+        ),
+        (ColourChunks::Chunks(&[(b"gAMA", &[0, 0xb1, 0x8f])]), 3),
+    ] {
+        let video = video_between_greys(test, [0, 80], colour);
+        assert_no_verdict_because(
+            &video,
+            &format!("the gAMA chunk of the PNG holds {length} bytes, where a gamma takes 4"),
+            &format!("{colour:?}"),
+        );
+    }
+}
+
+/// The PNG specification allows one `gAMA` chunk. With two, FFmpeg reads the last and libpng
+/// the first, so the transfer tag of the frames says nothing about what a browser shows.
+#[test]
+fn a_png_with_two_gama_chunks_gets_no_verdict() {
+    let test = "a_png_with_two_gama_chunks_gets_no_verdict";
+    for colour in [
+        ColourChunks::Chunks(&[(b"gAMA", GAMMA_OF_1_8), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+        ColourChunks::Chunks(&[(b"gAMA", GAMMA_OF_2_2_DATA), (b"gAMA", GAMMA_OF_1_8)]),
+        ColourChunks::Chunks(&[(b"gAMA", GAMMA_OF_2_2_DATA), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+    ] {
+        let video = video_between_greys(test, [0, 80], colour);
+        assert_no_verdict_because(
+            &video,
+            "the PNG has more than one gAMA chunk before its picture data",
+            &format!("{colour:?}"),
+        );
+    }
+
+    // A still picture, which FFmpeg reads with another reader and decoder.
+    let still = scratch(test).join("still.png");
+    let colour = ColourChunks::Chunks(&[(b"gAMA", GAMMA_OF_1_8), (b"gAMA", GAMMA_OF_2_2_DATA)]);
+    let mut picture = Apng::create_stating(&still, 160, 96, 1, 10, 0, colour);
+    picture.push(&Picture::filled(160, 96, GREY));
+    picture.finish();
+    assert_eq!(colour_chunks(&still).0, ["gAMA", "gAMA"]);
+    assert!(chunks(&still).iter().all(|(kind, _)| kind != "acTL"));
+    assert_no_verdict_because(
+        &still,
+        "the PNG has more than one gAMA chunk before its picture data",
+        "a still picture",
+    );
 }
 
 /// On a display with a gamma of 2.2 and white at 200 cd/m2 the grey 89 is 19.74 cd/m2 and the
