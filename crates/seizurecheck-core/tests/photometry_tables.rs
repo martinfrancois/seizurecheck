@@ -15,7 +15,7 @@ use sha3::{Digest, Sha3_256};
 
 /// Model, range, bit depth and the SHA3-256 digest of the table: every entry
 /// as four little-endian bytes, from code value 0 upwards.
-const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 90] = [
+const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 108] = [
     (
         PhotometricModel::Srgb,
         Range::Full,
@@ -341,6 +341,114 @@ const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 90] = [
         "d15a98f0de2041fe10e2e1e0548e6b82bb86bdbcd1ba703eccfa1bef3517b381",
     ),
     (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        8,
+        "32ffe120a3ed106043d0a5aebc5ad160a3d1142c44298d42986d5410f96f5d2c",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        9,
+        "acecbeb02f5fe445b32112fac245a2393ac19f152b3c651fa471a1e065fc3424",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        10,
+        "57796a6a70a118a654e0d7827b397a50ea4b8289e449b0fecb06154eae5e8b0c",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        11,
+        "7704bd65e9a70a753bbb778f094af6231851b7188d0db941e0ca29f89e778f94",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        12,
+        "6f4cda88d6cd0f1181edbc50e3030ba32b425b62eef3579c8e9fd5e2f2a8ed0a",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        13,
+        "cee5b34161837b6235ea0bd7100912566b7c1c7bf10f2a5196b8fac7884724e5",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        14,
+        "da87030f3040316bea6fc41001d578515df71c6b22a42c72429da2ea935ad7ae",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        15,
+        "7f701816b89c295043f725f78dba7f636e7b6cef1bbe47a3abdfe4e9ee33cd18",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Full,
+        16,
+        "f315992330b1180a03ed206d4a300680301f73bc4a9c914d0d9970f1700512ac",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        8,
+        "bde1abbfe76ff23f41dcb5178ebe1b6415bec949c6004947e0b0565c0e15224d",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        9,
+        "11e48ce52612ce68baf4932e5a23246901a1548dc3b55b2b0cfb414d10a02bfe",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        10,
+        "9da3175339327437c07b1544a5c75e74cfaaa1b2255254b133f44bb6f8fd2fed",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        11,
+        "f5362f1c1661b4f4f5199182c899a713ed1e8a23d200a04bff6e551832e81b30",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        12,
+        "a7bd878773150ad8abe9118ccfc3f60438bdf0131386b80a3c355806fce70a00",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        13,
+        "ea7e957a1a0fe56ba918943ab38c42089bf18dc8a1dcc5d80ec72f35334cbda8",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        14,
+        "1b1f7184b7a2b6c576835bde86ef60a1c4cc0233458a1b29a27b2318b2a390a5",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        15,
+        "f29e175206024ca323b7b3d3697623003d644aa71662efb6821dbf88e4bcd478",
+    ),
+    (
+        PhotometricModel::Gamma22,
+        Range::Narrow,
+        16,
+        "9e19bdb16d81e0e467f8b34f685bc85d01adabf142878ce4ebc42faf09d3f280",
+    ),
+    (
         PhotometricModel::Pq,
         Range::Full,
         8,
@@ -599,6 +707,7 @@ fn every_model_range_and_bit_depth_is_pinned() {
         PhotometricModel::Srgb,
         PhotometricModel::Bt1886,
         PhotometricModel::OfcomTable,
+        PhotometricModel::Gamma22,
         PhotometricModel::Pq,
         PhotometricModel::Hlg,
     ];

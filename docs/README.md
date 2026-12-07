@@ -76,7 +76,11 @@ How gaps in the standards are filled:
 
 How flashes are measured, summed up in the [analysis model](architecture/analysis-model.md):
 
-- [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content
+- [ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md): from stored colour values to cd/m2, per rule set and kind of content;
+  narrowed by ADR 0332
+- [ADR 0332](adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md):
+  content that states a display gamma of 2.2, as a PNG with a `gAMA` chunk of 1 / 2.2 does, is
+  measured with a 2.2 power where SDR video gets BT.1886; a stated gamma of 2.8 stays SDR video
 - [ADR 0278](adr/0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 keeps independent colour tags,
   native-white SDR/PQ measurements and an explicit HLG analysis refusal
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
@@ -332,7 +336,7 @@ Platform, language and decoding:
   every pixel format a frame can hold; narrowed by ADR 0246
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
-  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278 and ADR 0279
+  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279 and ADR 0332
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
   without changing the transfer function, matrix or range; narrowed by ADR 0260, ADR 0275 and ADR 0278
 - [ADR 0260](adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC has independent

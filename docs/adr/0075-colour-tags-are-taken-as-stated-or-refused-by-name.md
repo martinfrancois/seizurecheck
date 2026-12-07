@@ -37,6 +37,10 @@ Narrowed by [ADR 0278](0278-cinema-white-p3-keeps-independent-colour-tags.md): S
 
 Narrowed by [ADR 0279](0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): matrix 10 is accepted with an explicit transfer code 1, 6, 14 or 15; supported primaries remain independent and a missing transfer is refused.
 
+Narrowed by [ADR 0332](0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md):
+the gamma 2.2 of transfer code 4 is a transfer function of its own and no longer one of the SDR
+television curves; the gamma 2.8 of code 5 stays among them.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

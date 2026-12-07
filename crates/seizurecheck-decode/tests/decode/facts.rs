@@ -170,6 +170,24 @@ fn stated_colour_tags_are_taken_as_stated() {
     }
 }
 
+/// FFmpeg's PNG encoder writes transfer code 4, the display gamma of 2.2 of BT.470 System M, as
+/// a `cICP` chunk and a `gAMA` chunk of 1 / 2.2. It is not grouped with the television curves:
+/// docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md.
+#[test]
+fn a_stated_display_gamma_of_2_2_is_taken_as_stated() {
+    let info = info("colour-chunks-twice.mkv");
+    assert_eq!(
+        info.format.colour,
+        colour(
+            Primaries::Bt709,
+            Transfer::Gamma22,
+            Matrix::Identity,
+            Range::Full
+        )
+    );
+    assert_eq!(info.tagged.transfer, Some(Transfer::Gamma22));
+}
+
 #[test]
 fn a_ycbcr_file_without_tags_is_read_by_its_height() {
     // 576 lines: the BT.601 matrix, and the primaries of the 625-line system that has this

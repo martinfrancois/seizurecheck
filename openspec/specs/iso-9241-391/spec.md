@@ -273,3 +273,23 @@ that could alter a verdict against this standard, as ADR 0032 and ADR 0329 recor
 
 - **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom and ISO 9241-391
 - **THEN** only the result of ISO 9241-391 is provisional
+
+### Requirement: Content that states a display gamma of 2.2 is measured with the curve of Ofcom's voltage table
+
+The rule set measures SDR video with the curve fitted to the voltage table of Ofcom's Guidance
+Notes, Section 2, Annex 1, which assumes a gamma of 2.2. For content that states a display gamma of
+2.2, the rule set SHALL use the photometric model fitted to that voltage table, with white at 200
+cd/m2, as it does for SDR video, and SHALL list the interpretation
+`gamma-2-2-content-on-the-ofcom-table`. This is an interpretation, recorded in ADR 0332.
+
+#### Scenario: 8-bit code value 86
+
+- **WHEN** the whole frame of 8-bit full-range content that states a display gamma of 2.2
+  changes between code value 0 and code value 86, which is 20.39 cd/m2 above black, on every frame
+  at 10 frames a second for 3 seconds
+- **THEN** each change is a transition and the rule set fails
+
+#### Scenario: 8-bit code value 85
+
+- **WHEN** the same frames change between code value 0 and code value 85, which is 19.91 cd/m2 above black
+- **THEN** no change is a transition and the rule set passes

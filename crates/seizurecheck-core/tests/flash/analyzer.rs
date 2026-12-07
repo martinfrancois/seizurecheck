@@ -456,6 +456,8 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
                 "srgb-content-on-a-200-cd-m2-screen",
                 "sdr-video-on-a-bt1886-display",
                 "sdr-video-on-the-ofcom-table",
+                "gamma-2-2-content-on-a-gamma-2-2-display",
+                "gamma-2-2-content-on-the-ofcom-table",
             ] {
                 assert!(!ids(rule_set).contains(&sdr), "{}", rule_set.standard);
             }

@@ -50,6 +50,11 @@ pub enum Transfer {
     /// All three are made for the same reference display, and the display is
     /// what photometry models.
     SdrVideo,
+    /// A display with a gamma of 2.2, ITU-T H.273 transfer code 4. FFmpeg also
+    /// gives this code to a PNG whose `gAMA` chunk states 1 / 2.2. Why it is
+    /// not part of [`Transfer::SdrVideo`]:
+    /// `docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md`.
+    Gamma22,
     /// SMPTE ST 2084 perceptual quantizer, as ITU-R BT.2100 defines it: HDR
     /// content coded in absolute luminance up to 10,000 cd/m2.
     Pq,
@@ -63,6 +68,7 @@ impl fmt::Display for Transfer {
         formatter.write_str(match self {
             Self::Srgb => "sRGB",
             Self::SdrVideo => "SDR video",
+            Self::Gamma22 => "gamma 2.2",
             Self::Pq => "PQ",
             Self::Hlg => "HLG",
         })

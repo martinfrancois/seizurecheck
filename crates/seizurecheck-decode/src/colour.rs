@@ -163,13 +163,18 @@ fn stated_transfer(
     match named(ColourProperty::TransferFunction, transfer)? {
         Stated::Unspecified => Ok(None),
         // The standard-dynamic-range television systems. All are made for the same display.
+        // The gamma 2.8 of code 5 is among them, because their 2.4 display counts more
+        // transitions than a 2.8 power. See
+        // docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md
         Stated::BT709
         | Stated::SMPTE170M
         | Stated::SMPTE240M
-        | Stated::GAMMA22
         | Stated::GAMMA28
         | Stated::BT2020_10
         | Stated::BT2020_12 => Ok(Some(Transfer::SdrVideo)),
+        // FFmpeg gives this code to a PNG whose gAMA chunk states 1 / 2.2 as well. Grouping it
+        // with television would measure its middle greys darker than the display it states.
+        Stated::GAMMA22 => Ok(Some(Transfer::Gamma22)),
         Stated::IEC61966_2_1 => Ok(Some(Transfer::Srgb)),
         Stated::SMPTE2084 => Ok(Some(Transfer::Pq)),
         Stated::ARIB_STD_B67 => Ok(Some(Transfer::Hlg)),
@@ -491,6 +496,7 @@ mod tests {
     fn cinema_white_p3_does_not_choose_transfer_matrix_or_range() {
         for (transfer_tag, transfer) in [
             (color::TransferCharacteristic::BT709, Transfer::SdrVideo),
+            (color::TransferCharacteristic::GAMMA22, Transfer::Gamma22),
             (color::TransferCharacteristic::IEC61966_2_1, Transfer::Srgb),
             (color::TransferCharacteristic::SMPTE2084, Transfer::Pq),
             (color::TransferCharacteristic::ARIB_STD_B67, Transfer::Hlg),
@@ -550,7 +556,7 @@ mod tests {
             (Stated::BT709, Transfer::SdrVideo),
             (Stated::SMPTE170M, Transfer::SdrVideo),
             (Stated::SMPTE240M, Transfer::SdrVideo),
-            (Stated::GAMMA22, Transfer::SdrVideo),
+            (Stated::GAMMA22, Transfer::Gamma22),
             (Stated::GAMMA28, Transfer::SdrVideo),
             (Stated::BT2020_10, Transfer::SdrVideo),
             (Stated::BT2020_12, Transfer::SdrVideo),

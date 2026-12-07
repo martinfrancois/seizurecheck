@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Choose the photometric model per standard and content type
 
+Narrowed by [ADR 0332](0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md):
+content that states a display gamma of 2.2 is measured with a 2.2 power under the rule sets that
+measure SDR video on BT.1886, and with the Ofcom table model under Ofcom and ISO.
+
 ## Context and Problem Statement
 
 Every limit seizurecheck checks is a luminance in cd/m2 or a share of a maximum luminance. A video

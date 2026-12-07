@@ -368,6 +368,13 @@ content. The tags decide, not how bright the pictures are. Which numbers a rule 
 content with can depend on its light, see numbers for HDR content.
 _Avoid_: HDR video when a file's brightness is meant, wide colour gamut
 
+**Content that states a display gamma of 2.2**:
+Content whose colour description has transfer code 4 of ITU-T H.273, which FFmpeg also gives a PNG
+whose `gAMA` chunk states 1 / 2.2. It is SDR content and not SDR video. Its photometric model is a
+2.2 power where a rule set measures SDR video on the BT.1886 display, and the Ofcom table model
+under Ofcom and ISO.
+_Avoid_: Gamma 2.2 video, BT.470 System M content
+
 **Code value**:
 The whole number a file stores for one component of one pixel, from 0 to the highest value of its
 bit depth. A photometric model turns code values into light.

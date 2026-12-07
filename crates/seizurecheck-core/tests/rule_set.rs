@@ -613,6 +613,12 @@ fn each_rule_set_has_an_explicit_rule_for_hdr_content() {
     }
 }
 
+/// Content that states a display gamma of 2.2 is SDR content.
+#[test]
+fn content_that_states_a_display_gamma_of_2_2_gets_the_numbers_for_sdr_content() {
+    assert_eq!(Numbers::of(Transfer::Gamma22), Numbers::Sdr);
+}
+
 #[test]
 fn the_content_picks_the_critical_difference() {
     for rule_set in RULE_SETS {

@@ -937,6 +937,7 @@ fn photometric_model(model: PhotometricModel) -> report::PhotometricModel {
         PhotometricModel::Srgb => (report::Curve::Srgb, SDR_WHITE_CD_M2),
         PhotometricModel::Bt1886 => (report::Curve::Bt1886, SDR_WHITE_CD_M2),
         PhotometricModel::OfcomTable => (report::Curve::OfcomTable, SDR_WHITE_CD_M2),
+        PhotometricModel::Gamma22 => (report::Curve::Gamma22, SDR_WHITE_CD_M2),
         PhotometricModel::Pq => (report::Curve::Pq, PQ_PEAK_CD_M2),
         PhotometricModel::Hlg => (report::Curve::Hlg, HLG_PEAK_CD_M2),
     };
@@ -1048,6 +1049,7 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
         transfer: match colour.transfer {
             Transfer::Srgb => "iec61966-2-1",
             Transfer::SdrVideo => "bt709",
+            Transfer::Gamma22 => "bt470m",
             Transfer::Pq => "smpte2084",
             Transfer::Hlg => "arib-std-b67",
         }
@@ -2207,7 +2209,7 @@ mod tests {
         ("ViewingCondition", &["Default", "Stated"]),
         (
             "PhotometricModel",
-            &["Srgb", "Bt1886", "OfcomTable", "Pq", "Hlg"],
+            &["Srgb", "Bt1886", "OfcomTable", "Gamma22", "Pq", "Hlg"],
         ),
     ];
 
@@ -2235,6 +2237,10 @@ mod tests {
         assert_eq!(
             mapped(PhotometricModel::OfcomTable),
             model(Curve::OfcomTable, 200)
+        );
+        assert_eq!(
+            mapped(PhotometricModel::Gamma22),
+            model(Curve::Gamma22, 200)
         );
         assert_eq!(mapped(PhotometricModel::Pq), model(Curve::Pq, 10_000));
         assert_eq!(mapped(PhotometricModel::Hlg), model(Curve::Hlg, 1_000));

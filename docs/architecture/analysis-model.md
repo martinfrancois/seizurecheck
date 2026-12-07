@@ -102,7 +102,9 @@ says when two rule sets share a count.
 
 ## Photometric model
 
-Decision record: [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md).
+Decision records: [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md)
+and, for content that states a display gamma of 2.2,
+[ADR 0332](../adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md).
 
 ### Which display each rule set assumes
 
@@ -110,6 +112,7 @@ Decision record: [ADR 0042](../adr/0042-photometric-model-per-standard-and-conte
 | --- | --- | --- | --- | --- | --- | --- |
 | sRGB, and RGB without a tag | sRGB, white at 200 cd/m2 | sRGB, 200 | sRGB, 200 | sRGB relative luminance | sRGB relative luminance | sRGB, 200 |
 | SDR video (BT.709, BT.601, BT.2020 SDR) | BT.1886, gamma 2.4, white 200, black 0 | Ofcom table model | Ofcom table model | BT.1886 as ITU-R | BT.1886 as ITU-R | BT.1886 as ITU-R |
+| Content that states a display gamma of 2.2 (H.273 transfer code 4) | 2.2 power, white 200, black 0 | Ofcom table model | Ofcom table model | 2.2 power as ITU-R | 2.2 power as ITU-R | 2.2 power as ITU-R |
 | PQ (SMPTE ST 2084) | absolute, up to 10,000 cd/m2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
 | HLG (BT.2100) | display with peak 1,000 cd/m2, system gamma 1.2 | same luminance, SDR limits only | same luminance, SDR limits only | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
 
@@ -120,8 +123,10 @@ its tags. [ADR 0278](../adr/0278-cinema-white-p3-keeps-independent-colour-tags.m
 Primaries do not imply 48 cd/m2, gamma 2.6, XYZ storage or full range.
 
 sRGB content is a file whose transfer function is tagged as sRGB (IEC 61966-2-1), or RGB without
-a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, or
-Y'CbCr without a tag.
+a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, with
+SMPTE 240M or with the gamma 2.8 of BT.470 System B, G, or Y'CbCr without a tag. Content that
+states a display gamma of 2.2 is a file with transfer code 4 of ITU-T H.273, which FFmpeg also
+gives a PNG whose `gAMA` chunk states 1 / 2.2 and that has no `cICP`, `iCCP` or `sRGB` chunk.
 
 Where the numbers come from:
 
@@ -142,6 +147,13 @@ Where the numbers come from:
   reproduces 30 of the table's 31 rows after rounding to 0.1 cd/m2, with a largest error of
   0.19 cd/m2. A pure 2.2 power, a pure 2.4 power, sRGB and BT.1886 with a 0.1 cd/m2 black level
   each reproduce at most 3 rows. seizurecheck uses the fitted curve, with `v = 700 * V`.
+- Content that states a display gamma of 2.2 is measured with `L = 200 * V ^ 2.2` under ITU-R,
+  WCAG, the Trace proposal and NHK/JBA: the display the file states, with the white and the black
+  of BT.1886 in ITU-R's table. The 8-bit full-range grey 89 is 19.74 cd/m2 and 90 is 20.23. A 2.4
+  power would read the middle greys darker than that display shows them and pass flashes it
+  shows. Under Ofcom and ISO such content keeps the Ofcom table model, which rests on a gamma of
+  2.2. A stated gamma of 2.8 stays SDR video, because the 2.4 power counts more transitions than
+  a 2.8 power. ADR 0332 has the counts.
 - ISO 9241-391 uses the Ofcom table model for SDR video. Its Annex D is informative and only
   draws a typical curve of luminance against signal voltage. The flash limits and the 200 cd/m2
   screen are the same as Ofcom's (step 1a).

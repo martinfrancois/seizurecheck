@@ -80,7 +80,9 @@ const SATURATED_RED_SHARE_NUMERATOR: u64 = 4;
 const SATURATED_RED_SHARE_DENOMINATOR: u64 = 5;
 
 /// The display a rule set assumes for SDR video. sRGB content does not depend
-/// on it.
+/// on it. Content that states a display gamma of 2.2 keeps that display under
+/// [`SdrVideoDisplay::Bt1886`] and is measured with Ofcom's curve, which rests
+/// on the same gamma, under [`SdrVideoDisplay::OfcomTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SdrVideoDisplay {
     /// The reference display of ITU-R BT.1886, as ITU-R BT.1702-3 Annex 2
@@ -111,6 +113,10 @@ pub enum PhotometricModel {
     /// `((v + 19) / 719) ^ 2.2` with `v` in millivolts from 0 to 700, fitted
     /// to Ofcom's voltage table, white at [`SDR_WHITE_CD_M2`].
     OfcomTable,
+    /// A power of 2.2 with black at 0, white at [`SDR_WHITE_CD_M2`]: the
+    /// display that ITU-T H.273 transfer code 4 states. See
+    /// `docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md`.
+    Gamma22,
     /// The PQ curve of ITU-R BT.2100 at the absolute luminance it codes, up to
     /// [`PQ_PEAK_CD_M2`].
     Pq,
@@ -129,19 +135,27 @@ impl PhotometricModel {
         match (transfer, display) {
             (Transfer::Srgb, _) => Self::Srgb,
             (Transfer::SdrVideo, SdrVideoDisplay::Bt1886) => Self::Bt1886,
-            (Transfer::SdrVideo, SdrVideoDisplay::OfcomTable) => Self::OfcomTable,
+            (Transfer::SdrVideo | Transfer::Gamma22, SdrVideoDisplay::OfcomTable) => {
+                Self::OfcomTable
+            }
+            // A 2.4 power would read the middle greys darker than the display the content
+            // states, and pass flashes that display shows. See
+            // docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md
+            (Transfer::Gamma22, SdrVideoDisplay::Bt1886) => Self::Gamma22,
             (Transfer::Pq, _) => Self::Pq,
             (Transfer::Hlg, _) => Self::Hlg,
         }
     }
 
-    /// The transfer function of the content this model measures.
-    const fn content(self) -> Transfer {
+    /// Whether this model measures content with this transfer function.
+    const fn measures(self, transfer: Transfer) -> bool {
         match self {
-            Self::Srgb => Transfer::Srgb,
-            Self::Bt1886 | Self::OfcomTable => Transfer::SdrVideo,
-            Self::Pq => Transfer::Pq,
-            Self::Hlg => Transfer::Hlg,
+            Self::Srgb => matches!(transfer, Transfer::Srgb),
+            Self::Bt1886 => matches!(transfer, Transfer::SdrVideo),
+            Self::OfcomTable => matches!(transfer, Transfer::SdrVideo | Transfer::Gamma22),
+            Self::Gamma22 => matches!(transfer, Transfer::Gamma22),
+            Self::Pq => matches!(transfer, Transfer::Pq),
+            Self::Hlg => matches!(transfer, Transfer::Hlg),
         }
     }
 }
@@ -582,7 +596,7 @@ impl Photometer {
         planes: &mut PhotometryPlanes,
     ) -> Result<(), PhotometryError> {
         let format = frame.format();
-        if format.colour.transfer != self.model.content()
+        if !self.model.measures(format.colour.transfer)
             || format.bit_depth != self.bit_depth
             || format.colour.range != self.range
             || format.colour.primaries != self.primaries

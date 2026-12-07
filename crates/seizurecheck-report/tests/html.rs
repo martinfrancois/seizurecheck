@@ -790,6 +790,10 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
         "Ofcom's voltage table, white at 200 cd/m2"
     );
     assert_eq!(
+        model(Curve::Gamma22, 200),
+        "a display with a gamma of 2.2, white at 200 cd/m2"
+    );
+    assert_eq!(
         model(Curve::Pq, 10_000),
         "the PQ curve at the luminance it codes, up to 10,000 cd/m2"
     );

@@ -295,6 +295,11 @@
           "const": "ofcom_table"
         },
         {
+          "description": "A display with a gamma of 2.2 and black at 0, for content that states that display.",
+          "type": "string",
+          "const": "gamma22"
+        },
+        {
           "description": "The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.",
           "type": "string",
           "const": "pq"

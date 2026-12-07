@@ -597,7 +597,7 @@ impl Numbers {
     #[must_use]
     pub const fn of(transfer: Transfer) -> Self {
         match transfer {
-            Transfer::Srgb | Transfer::SdrVideo => Self::Sdr,
+            Transfer::Srgb | Transfer::SdrVideo | Transfer::Gamma22 => Self::Sdr,
             Transfer::Pq | Transfer::Hlg => Self::Hdr,
         }
     }

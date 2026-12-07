@@ -11,8 +11,9 @@ use base64::Engine as _;
 use serde_json::Value;
 
 use support::{
-    Apng, BLACK, GREY, Picture, WHITE, alternating, fixture, interpretation_ids, json, json_file,
-    rule_set, rule_set_ids, scratch, seizurecheck, stderr, stdout, write_apng,
+    Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, chunks, fixture,
+    interpretation_ids, json, json_file, rule_set, rule_set_ids, scratch, seizurecheck, stderr,
+    stdout, write_apng,
 };
 
 /// The whole frame of 64 by 36 pixels switches between black and white on every frame at 20
@@ -326,6 +327,267 @@ fn each_entry_names_the_photometric_model_its_verdict_measured_with() {
         model("ofcom-annex-1"),
         serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200 })
     );
+}
+
+/// The rule sets that measure SDR video on the BT.1886 display, in the report's order.
+const BT1886_RULE_SETS: [&str; 4] = ["itu-r-bt1702-3", "wcag-2-3-1", "trace-2024", "nhk-jba-2020"];
+
+/// The rule sets that measure SDR video with the curve fitted to Ofcom's voltage table.
+const OFCOM_TABLE_RULE_SETS: [&str; 2] = ["ofcom-annex-1", "iso-9241-391"];
+
+/// The JSON report of an animated PNG of 160 by 96 pixels whose whole frame switches between
+/// black and the grey `level` on every frame, 30 frames at 10 frames per second: five flashes
+/// a second, with the colour chunks `colour`.
+fn report_of_black_against_grey(test: &str, level: u8, colour: ColourChunks) -> Value {
+    flash_between_greys(test, [0, level], colour).1
+}
+
+/// The same animated PNG between the greys `levels`, and its JSON report.
+fn flash_between_greys(test: &str, levels: [u8; 2], colour: ColourChunks) -> (PathBuf, Value) {
+    let [dark, bright] = levels;
+    let video = scratch(test).join(format!("{dark}-against-{bright}.png"));
+    let pictures = alternating(
+        &Picture::filled(160, 96, [dark; 3]),
+        &Picture::filled(160, 96, [bright; 3]),
+        30,
+    );
+    let mut animation = Apng::create_stating(&video, 160, 96, 30, 10, 0, colour);
+    for picture in &pictures {
+        animation.push(picture);
+    }
+    animation.finish();
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    let report = json(&output);
+    (video, report)
+}
+
+/// The colour chunks of the PNG file at `path`, sorted by name, and the value of its `gAMA`
+/// chunk.
+fn colour_chunks(path: &Path) -> (Vec<String>, Option<u32>) {
+    let chunks = chunks(path);
+    let mut types: Vec<String> = chunks
+        .iter()
+        .map(|(kind, _)| kind.clone())
+        .filter(|kind| ["cHRM", "cICP", "gAMA", "iCCP", "sRGB"].contains(&kind.as_str()))
+        .collect();
+    types.sort();
+    let gamma = chunks
+        .iter()
+        .find(|(kind, _)| kind == "gAMA")
+        .map(|(_, data)| u32::from_be_bytes(data[..].try_into().expect("four bytes")));
+    (types, gamma)
+}
+
+/// Every interpretation that names the display one kind of content is measured on.
+const DISPLAY_INTERPRETATIONS: [&str; 7] = [
+    "srgb-content-on-a-200-cd-m2-screen",
+    "sdr-video-on-a-bt1886-display",
+    "sdr-video-on-the-ofcom-table",
+    "gamma-2-2-content-on-a-gamma-2-2-display",
+    "gamma-2-2-content-on-the-ofcom-table",
+    "pq-at-its-absolute-luminance",
+    "hlg-on-a-1000-cd-m2-display",
+];
+
+/// The interpretations of `entry` that name a display, in the report's order.
+fn display_interpretations(entry: &Value) -> Vec<String> {
+    interpretation_ids(entry)
+        .into_iter()
+        .filter(|id| DISPLAY_INTERPRETATIONS.contains(&id.as_str()))
+        .collect()
+}
+
+/// The verdict of each rule set of `ids`, in that order.
+fn verdicts<'a>(report: &'a Value, ids: &[&str]) -> Vec<&'a str> {
+    ids.iter()
+        .map(|id| rule_set(report, id)["verdict"].as_str().expect("a verdict"))
+        .collect()
+}
+
+/// The grey 94 is 22.4 cd/m2 on the sRGB curve, 22.3 cd/m2 on a display with a gamma of 2.2
+/// and 18.2 cd/m2 on the BT.1886 display. A PNG whose `gAMA` chunk states 1 / 2.2 states the
+/// second, so its flash from black fails wherever the same pixels fail without a colour chunk
+/// or with an `sRGB` chunk. FFmpeg tags such a PNG with transfer code 4, with or without a
+/// `cHRM` chunk.
+#[test]
+fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
+    let test = "a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail";
+    let no_chunks: &[&str] = &[];
+    for (colour, chunks, gamma, transfer, primaries) in [
+        (ColourChunks::None, no_chunks, None, "iec61966-2-1", "bt709"),
+        (
+            ColourChunks::Srgb,
+            &["sRGB"][..],
+            None,
+            "iec61966-2-1",
+            "bt709",
+        ),
+        (
+            ColourChunks::Gamma {
+                scaled: GAMMA_OF_2_2,
+                bt709: false,
+            },
+            &["gAMA"][..],
+            Some(45_455),
+            "bt470m",
+            "bt709",
+        ),
+        (
+            ColourChunks::Gamma {
+                scaled: GAMMA_OF_2_2,
+                bt709: true,
+            },
+            &["cHRM", "gAMA"][..],
+            Some(45_455),
+            "bt470m",
+            "bt709",
+        ),
+    ] {
+        let (video, report) = flash_between_greys(test, [0, 94], colour);
+        let (written, written_gamma) = colour_chunks(&video);
+        assert_eq!(written, chunks, "{colour:?}");
+        assert_eq!(written_gamma, gamma, "{colour:?}");
+        assert_eq!(
+            report["video"]["colour"],
+            serde_json::json!({
+                "primaries": primaries,
+                "transfer": transfer,
+                "matrix": "rgb",
+                "range": "full",
+            }),
+            "{colour:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &BT1886_RULE_SETS),
+            ["fail"; 4],
+            "{colour:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &OFCOM_TABLE_RULE_SETS),
+            ["fail"; 2],
+            "{colour:?}"
+        );
+        // A verdict lists the display of its own kind of content and of no other. WCAG and
+        // the Trace proposal name the sRGB curve themselves, so they list none for it.
+        let srgb_screen: &[&str] = &["srgb-content-on-a-200-cd-m2-screen"];
+        let gamma_display: &[&str] = &["gamma-2-2-content-on-a-gamma-2-2-display"];
+        let ofcom_table: &[&str] = &["gamma-2-2-content-on-the-ofcom-table"];
+        for (id, srgb, gamma_2_2) in [
+            ("itu-r-bt1702-3", srgb_screen, gamma_display),
+            ("ofcom-annex-1", srgb_screen, ofcom_table),
+            ("wcag-2-3-1", no_chunks, gamma_display),
+            ("iso-9241-391", srgb_screen, ofcom_table),
+            ("trace-2024", no_chunks, gamma_display),
+            ("nhk-jba-2020", srgb_screen, gamma_display),
+        ] {
+            let expected = if transfer == "bt470m" {
+                gamma_2_2
+            } else {
+                srgb
+            };
+            assert_eq!(
+                display_interpretations(rule_set(&report, id)),
+                expected,
+                "{colour:?} {id}"
+            );
+        }
+    }
+}
+
+/// A known limit: FFmpeg gives transfer code 4 to every `gAMA` value from 45,356 to 45,554,
+/// and seizurecheck measures all of them with a power of exactly 2.2. With the value 45,370
+/// the file states an exponent of 2.2041, where the greys 225 and 238 are 20.004 cd/m2 apart.
+/// At 2.2 they are 19.975 cd/m2 apart, so the flash is not counted. See
+/// <https://github.com/martinfrancois/seizurecheck/issues/505>, whose fix changes this test.
+#[test]
+fn a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2() {
+    let (video, report) = flash_between_greys(
+        "a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2",
+        [225, 238],
+        ColourChunks::Gamma {
+            scaled: 45_370,
+            bt709: false,
+        },
+    );
+
+    assert_eq!(
+        colour_chunks(&video),
+        (vec!["gAMA".to_owned()], Some(45_370))
+    );
+    assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
+    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["pass"; 4]);
+}
+
+/// On a display with a gamma of 2.2 and white at 200 cd/m2 the grey 89 is 19.74 cd/m2 and the
+/// grey 90 is 20.23 cd/m2, so a flash from black counts from 90 on. On the BT.1886 display it
+/// would count from 98 on. Ofcom's curve, which SDR video shares, has black at 0.07 cd/m2 and
+/// puts the grey 85 at 19.98 cd/m2 and 86 at 20.46 cd/m2, so there the flash counts from 86 on.
+#[test]
+fn a_stated_gamma_of_2_2_counts_a_flash_from_black_at_the_grey_90_and_ofcom_s_curve_at_86() {
+    let test = "a_stated_gamma_of_2_2_puts_the_flash_limit_between_two_greys";
+    let report = |level| {
+        report_of_black_against_grey(
+            test,
+            level,
+            ColourChunks::Gamma {
+                scaled: GAMMA_OF_2_2,
+                bt709: false,
+            },
+        )
+    };
+
+    assert_eq!(verdicts(&report(89), &BT1886_RULE_SETS), ["pass"; 4]);
+    assert_eq!(verdicts(&report(90), &BT1886_RULE_SETS), ["fail"; 4]);
+    assert_eq!(verdicts(&report(85), &OFCOM_TABLE_RULE_SETS), ["pass"; 2]);
+    assert_eq!(verdicts(&report(86), &OFCOM_TABLE_RULE_SETS), ["fail"; 2]);
+}
+
+/// The report of a file that states a display gamma of 2.2 names that transfer function by
+/// FFmpeg's name for code 4, the model each verdict was measured with, and the interpretation
+/// behind the model.
+#[test]
+fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
+    let report = report_of_black_against_grey(
+        "a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set",
+        94,
+        ColourChunks::Gamma {
+            scaled: GAMMA_OF_2_2,
+            bt709: false,
+        },
+    );
+
+    assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
+    for id in BT1886_RULE_SETS {
+        let entry = rule_set(&report, id);
+        assert_eq!(
+            entry["photometric_model"],
+            serde_json::json!({ "curve": "gamma22", "peak_cd_m2": 200 }),
+            "{id}"
+        );
+        assert_eq!(
+            display_interpretations(entry),
+            ["gamma-2-2-content-on-a-gamma-2-2-display"],
+            "{id}"
+        );
+    }
+    for id in OFCOM_TABLE_RULE_SETS {
+        let entry = rule_set(&report, id);
+        assert_eq!(
+            entry["photometric_model"],
+            serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200 }),
+            "{id}"
+        );
+        assert_eq!(
+            display_interpretations(entry),
+            ["gamma-2-2-content-on-the-ofcom-table"],
+            "{id}"
+        );
+    }
 }
 
 #[test]

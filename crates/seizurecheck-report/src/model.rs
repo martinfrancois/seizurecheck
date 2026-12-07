@@ -619,6 +619,8 @@ pub enum Curve {
     Bt1886,
     /// The voltage table of the Ofcom Guidance Notes, Section 2, Annex 1.
     OfcomTable,
+    /// A display with a gamma of 2.2 and black at 0, for content that states that display.
+    Gamma22,
     /// The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.
     Pq,
     /// HLG on the reference display of ITU-R BT.2100.

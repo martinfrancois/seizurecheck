@@ -168,6 +168,54 @@ pub fn write_apng<'a>(
     apng.finish();
 }
 
+/// The colour chunks a test PNG carries before its first frame.
+#[derive(Clone, Copy, Debug)]
+pub enum ColourChunks {
+    /// No colour chunk.
+    None,
+    /// An `sRGB` chunk alone.
+    Srgb,
+    /// A `gAMA` chunk with this value, which PNG stores as the exponent times 100,000, and,
+    /// when `bt709` is set, a `cHRM` chunk with the primaries and white of BT.709.
+    Gamma { scaled: u32, bt709: bool },
+}
+
+/// The `gAMA` value of 1 / 2.2, as PNG encoders write it.
+pub const GAMMA_OF_2_2: u32 = 45_455;
+
+/// The type and the data of each chunk of the PNG file at `path`, in file order.
+pub fn chunks(path: &Path) -> Vec<(String, Vec<u8>)> {
+    let bytes = fs::read(path).expect("the PNG file is read");
+    let mut chunks = Vec::new();
+    // After the signature of 8 bytes, a chunk is its length, its type, its data and a CRC.
+    let mut at = 8;
+    while at + 8 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+        let data = at + 8..at + 8 + usize::try_from(length).expect("a chunk length fits");
+        let kind = String::from_utf8_lossy(&bytes[at + 4..at + 8]).into_owned();
+        at = data.end + 4;
+        chunks.push((kind, bytes[data].to_vec()));
+    }
+    chunks
+}
+
+/// The chromaticities of ITU-R BT.709-6, items 1.3 and 1.4, which sRGB shares, as PNG stores
+/// them: times 100,000.
+fn bt709_chromaticities() -> png::SourceChromaticities {
+    let point = |x, y| {
+        (
+            png::ScaledFloat::from_scaled(x),
+            png::ScaledFloat::from_scaled(y),
+        )
+    };
+    png::SourceChromaticities {
+        white: point(31_270, 32_900),
+        red: point(64_000, 33_000),
+        green: point(30_000, 60_000),
+        blue: point(15_000, 6_000),
+    }
+}
+
 /// An animated PNG being written one frame at a time, each frame with a delay of
 /// `1 / frames_per_second` seconds, which the decoder reads at that fraction. A single picture
 /// is written as a plain PNG.
@@ -201,11 +249,43 @@ impl Apng {
         frames_per_second: u16,
         plays: u32,
     ) -> Self {
+        Self::create_stating(
+            path,
+            width,
+            height,
+            frames,
+            frames_per_second,
+            plays,
+            ColourChunks::None,
+        )
+    }
+
+    /// An animated PNG that states it plays `plays` times, 0 for ever, with the colour chunks
+    /// `colour` before its first frame.
+    pub fn create_stating(
+        path: &Path,
+        width: u32,
+        height: u32,
+        frames: u32,
+        frames_per_second: u16,
+        plays: u32,
+        colour: ColourChunks,
+    ) -> Self {
         let file = BufWriter::new(File::create(path).expect("the test input is created"));
         let mut encoder = png::Encoder::new(file, width, height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
+        match colour {
+            ColourChunks::None => {}
+            ColourChunks::Srgb => encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual),
+            ColourChunks::Gamma { scaled, bt709 } => {
+                encoder.set_source_gamma(png::ScaledFloat::from_scaled(scaled));
+                if bt709 {
+                    encoder.set_source_chromaticities(bt709_chromaticities());
+                }
+            }
+        }
         if frames > 1 {
             encoder
                 .set_animated(frames, plays)

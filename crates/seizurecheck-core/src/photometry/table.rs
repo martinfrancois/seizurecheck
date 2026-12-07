@@ -26,6 +26,9 @@ const SRGB_EXPONENT: f64 = 2.4;
 /// BT.1702-3 Annex 2 Table 1 uses it with white at 200 cd/m2 and black at 0.
 const BT1886_EXPONENT: f64 = 2.4;
 
+/// ITU-T H.273 V4 (07/2024), Table 3, transfer code 4: an assumed display gamma of 2.2.
+const GAMMA22_EXPONENT: f64 = 2.2;
+
 /// Ofcom Guidance Notes, Section 2, Annex 1, footnote 1: a gamma of 2.2.
 const OFCOM_EXPONENT: f64 = 2.2;
 /// The signal voltage of nominal white in millivolts, the last row of the
@@ -90,9 +93,10 @@ fn light(model: PhotometricModel, level: f64) -> u32 {
     let full_scale = match model {
         PhotometricModel::Pq => PQ_PEAK_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
         PhotometricModel::Hlg => 1 << HLG_SCENE_FRACTION_BITS,
-        PhotometricModel::Srgb | PhotometricModel::Bt1886 | PhotometricModel::OfcomTable => {
-            SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2
-        }
+        PhotometricModel::Srgb
+        | PhotometricModel::Bt1886
+        | PhotometricModel::OfcomTable
+        | PhotometricModel::Gamma22 => SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
     };
     rounded(f64::from(full_scale), relative_light(model, level))
 }
@@ -172,6 +176,7 @@ fn relative_light(model: PhotometricModel, level: f64) -> f64 {
             libm::pow((level + SRGB_OFFSET) / (1.0 + SRGB_OFFSET), SRGB_EXPONENT)
         }
         PhotometricModel::Bt1886 => libm::pow(level, BT1886_EXPONENT),
+        PhotometricModel::Gamma22 => libm::pow(level, GAMMA22_EXPONENT),
         PhotometricModel::OfcomTable => libm::pow(
             (OFCOM_WHITE_MILLIVOLTS * level + OFCOM_OFFSET_MILLIVOLTS)
                 / (OFCOM_WHITE_MILLIVOLTS + OFCOM_OFFSET_MILLIVOLTS),
