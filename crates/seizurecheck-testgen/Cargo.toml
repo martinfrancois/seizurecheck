@@ -15,7 +15,7 @@ csv = "=1.4.0"
 libm = { version = "=0.2.16", default-features = false }
 png = { version = "=0.18.1", default-features = false }
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"] }
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # Reads docs/reference-set/broadcasts.toml, the list of real broadcasts with a documented outcome.
 toml = { version = "=1.2.1", default-features = false, features = ["parse", "serde", "std"] }
 

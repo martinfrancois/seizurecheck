@@ -37,7 +37,7 @@ png = { version = "=0.18.1", default-features = false }
 # Renders the Trace Center's test videos.
 seizurecheck-testgen = { version = "=0.0.0", path = "../seizurecheck-testgen" } # x-release-please-version
 # Reads the JSON report.
-serde_json = { version = "=1.0.154", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
