@@ -86,7 +86,7 @@ jobs:
         run: ci/check.sh platform
 
       # The task downloads each file by its digest and fails on a verdict, an analysis version or
-      # a report digest that differs from the pinned one. The owner's copies of broadcasts are
+      # a report digest that differs from the pinned one. The owner's recordings of broadcasts are
       # never on a runner; the tests above print a notice for each one they skip.
       - name: Check the real footage in the CI container
         if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'

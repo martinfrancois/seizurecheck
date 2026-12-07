@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+keywords.workspace = true
+# A crate's own list replaces the inherited one, so this repeats the workspace's categories.
+categories = ["command-line-utilities", "accessibility", "multimedia::video"]
 publish.workspace = true
 
 [[bin]]

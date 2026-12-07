@@ -43,7 +43,9 @@ found nothing, and registered seizurecheck.com.
 
 A tagline travels with the name wherever the name stands alone, so nobody reads "seizure" as a
 confiscation: "seizurecheck: find flashes in videos that can trigger seizures". It stands in the
-README's title line, the command's `--help` and the crates' descriptions.
+README's title line, the command's `--help` and the crates' descriptions. The repository's
+description on GitHub says the same in a sentence of its own: "Finds flashes in videos that can
+trigger seizures and reports a pass or fail per photosensitive epilepsy (PSE) standard".
 
 The crates, the command, the binary in the release archives, the environment variables, the
 report's tool name, the docs, the decision records, the workflows and the scripts take the new

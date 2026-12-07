@@ -112,7 +112,7 @@ includes the grey-noise case that rejected applying the adjacent-line choices at
 periods. The angle, pitch and phase checks cover 64 full-frame gratings, and eight
 partial-area cases pass.
 
-Release measurements compared the dot-row checkpoint f1b996a with this correction on a
+Release measurements compared a local build of the dot-row checkpoint with this correction on a
 shared host. Each picture ran back-to-back on both builds, with the order reversed in
 the middle of three rounds. Runs used four threads and kept the fastest of two repeats.
 Full HD pictures used 20 frames, and the 640 by 360 fine grating used 50 frames.

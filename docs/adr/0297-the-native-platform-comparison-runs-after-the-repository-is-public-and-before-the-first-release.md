@@ -26,7 +26,7 @@ and Windows minutes twice. On a public repository GitHub's standard runners cost
 ADR 0256 puts after gate 4 is what makes gate 4 free.
 
 What exists without a native run is emulated, and
-[recorded in issue 23](https://github.com/martinfrancois/seizurecheck/issues/23#issuecomment-7262441100):
+[recorded in issue 23](https://github.com/martinfrancois/seizurecheck/issues/23#issuecomment-7482042858):
 the Linux ARM64 program under user-mode QEMU gave the x86-64 report digests on 14 whole files,
 and the Windows program under Wine on 26. Both were built from a commit before
 [pull request 308](https://github.com/martinfrancois/seizurecheck/pull/308) and

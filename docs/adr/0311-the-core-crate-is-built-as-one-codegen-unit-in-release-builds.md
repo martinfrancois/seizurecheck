@@ -139,7 +139,7 @@ Nothing changes, and a count that moves is explained each time.
 
 Measured on 2026-11-30 with `perf stat -e cpu_atom/instructions/u` on programs built in the CI
 container image with Rust 1.99.1, each run pinned to four processors of an Intel Core Ultra 9 285
-that other work shared. The source is commit 23316e98, whose library source of `seizurecheck-core` is
+that other work shared. The source is a local build whose library source of `seizurecheck-core` is
 that of 155acd37 on `main`, and "modules split" adds the module split of issue 324 to it. The
 first column is the lower of two runs, and the other three are one run each. The command analysed
 under all six rule sets, and `analysis_speed` ran 60 frames under all six, `pattern_speed` 30

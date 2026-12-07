@@ -191,7 +191,7 @@ gh issue list --label "release blocker" --state open
 - Motion counts as flashing, so harmless pans and scrolling credits can fail
   ([ADR 0140](adr/0140-motion-stays-in-the-flash-count.md)). The owner decided on 2026-12-03
   that the release goes ahead with it, in
-  [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37#issuecomment-7365871318).
+  [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37#issuecomment-7482122284).
   The README says so at its top.
 
 An issue that has the label `release blocker` is required work, whatever else it has. A row

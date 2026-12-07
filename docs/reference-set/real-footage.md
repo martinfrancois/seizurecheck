@@ -202,7 +202,7 @@ comparison below was made at the earlier analysis versions.
 
 ## Recording refresh of 20 November 2026
 
-The x86-64 Linux musl archive built from `601f5c0a9d9865a477d03dc50f86a661fab1b616`
+The packaged x86-64 Linux musl archive
 analysed 29 whole files and 26 marked time ranges. Each ran separately through the packaged
 CLI under all six rule sets. All 55 reports matched their input digests. Of the 330 rule-set results,
 275 changed analysis version and every verdict matched the previous recording. ITU-R, Ofcom
