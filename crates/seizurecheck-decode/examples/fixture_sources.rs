@@ -33,7 +33,8 @@ const FRAMES: usize = 9;
 /// The sizes besides [`pattern::WIDTH`] by [`pattern::HEIGHT`], and the formats that get them.
 /// The odd size makes the chroma planes round up. The larger one is for encoders that refuse a
 /// picture as small as 16 by 8. The two narrow ones have 576 and 577 lines, the two sides of
-/// the height that decides which matrix a file without a colour tag is read with.
+/// the height that decides which matrix a file without a colour tag is read with. The four wide
+/// ones have the widths at which FFmpeg's MXF reader makes up parameter sets for an H.264 stream.
 const OTHER_SIZES: &[(u32, u32, &[&str])] = &[
     (
         pattern::ODD_WIDTH,
@@ -54,6 +55,10 @@ const OTHER_SIZES: &[(u32, u32, &[&str])] = &[
     ),
     (16, 576, &["yuv420p"]),
     (16, 577, &["yuv420p"]),
+    (1920, 32, &["yuv420p"]),
+    (1440, 32, &["yuv420p"]),
+    (1280, 32, &["yuv420p"]),
+    (960, 32, &["yuv420p"]),
 ];
 
 fn write(directory: &Path, format: &RawFormat, width: u32, height: u32) -> std::io::Result<()> {

@@ -29,6 +29,7 @@ mod frame_slots;
 mod images;
 mod lossless;
 mod macroblock_syntax;
+mod made_up_sets;
 mod motion_codes;
 mod mpeg_set;
 mod other_streams;

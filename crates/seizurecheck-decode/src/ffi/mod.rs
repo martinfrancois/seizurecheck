@@ -3005,6 +3005,43 @@ mod tests {
     }
 
     #[test]
+    fn ffmpeg_makes_up_the_six_sets_the_h264_reader_lists_and_each_states_the_full_range_and_bt709()
+    {
+        use crate::colour_descriptions::Description;
+
+        // Each file with the place of its made-up set in the reader's list: 1920 wide
+        // progressive and interlaced, 1440 wide progressive and interlaced, 1280 wide, 960 wide.
+        for (name, place) in [
+            ("h264-in-mxf-1920-wide.mxf", 0),
+            ("h264-in-mxf-1920-wide-interlaced.mxf", 1),
+            ("h264-in-mxf-1440-wide.mxf", 2),
+            ("h264-in-mxf-1440-wide-interlaced.mxf", 3),
+            ("h264-in-mxf-1280-wide.mxf", 4),
+            ("h264-in-mxf-960-wide.mxf", 5),
+            // AVC-Intra at 1920 by 1080, interlaced, and FFmpeg's MOV reader at 960 by 720.
+            ("avc-intra-100.mxf", 1),
+            ("avc-intra-50.mov", 5),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let source = Source::open(&path, None).unwrap();
+            let stream = source.input.stream(source.stream).unwrap();
+            assert_eq!(
+                crate::h264::made_up_sets_of(&extradata(&stream.parameters())),
+                [(
+                    place,
+                    Description::SignalType {
+                        full_range: true,
+                        colours: Some([1, 1, 1]),
+                    }
+                )],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn the_mxf_walk_starts_only_at_a_packet_ffmpeg_gave_the_position_of() {
         // From the header on, the walk would reach the key the file ends inside, at byte 8192.
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))

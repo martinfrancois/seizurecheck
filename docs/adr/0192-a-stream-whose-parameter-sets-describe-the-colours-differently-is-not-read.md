@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A stream whose parameter sets describe the colours differently is not read
 
+Narrowed by [ADR 0340](0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md):
+a sequence parameter set that FFmpeg made up for an H.264 stream counts from the first slice that
+uses it, and not when it is read.
+
 ## Context and Problem Statement
 
 seizurecheck takes the colour description of a frame from the tags FFmpeg gives it, and refuses a

@@ -309,6 +309,82 @@ fn the_reports_identify_the_file_by_name_size_and_sha3_256() {
 }
 
 #[test]
+fn h264_beside_a_parameter_set_ffmpeg_made_up_gets_a_verdict_on_its_own_colours() {
+    // FFmpeg's MXF reader makes up a sequence parameter set that states the full range and
+    // BT.709 for these streams, and the copies of the ffmpeg program carry it on. The stream's
+    // own sets replace it before the first slice. Why:
+    // `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md`.
+    let bt709 = serde_json::json!({
+        "primaries": "bt709",
+        "transfer": "bt709",
+        "matrix": "bt709",
+        "range": "limited",
+    });
+    for (file, stated) in [
+        // P and B frames whose sets state the narrow range and BT.709.
+        ("h264-long-gop.mxf", true),
+        ("h264-long-gop-copied-from-mxf.mp4", true),
+        // AVC-Intra of x264, whose sets describe no colours: read by the rule for a file of more
+        // than 576 lines without colour tags.
+        ("avc-intra-100.mxf", false),
+        ("avc-intra-50.mov", false),
+    ] {
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
+
+        assert_eq!(output.status.code(), Some(0), "{file}: {}", stderr(&output));
+        let report = json(&output);
+        assert_eq!(report["video"]["colour"], bt709, "{file}");
+        assert_eq!(
+            rule_set_ids(&report),
+            [
+                "itu-r-bt1702-3",
+                "ofcom-annex-1",
+                "wcag-2-3-1",
+                "iso-9241-391",
+                "trace-2024",
+                "nhk-jba-2020"
+            ],
+            "{file}"
+        );
+        // What the report says the file leaves out: nothing, or all four.
+        let left_out: &[&str] = if stated {
+            &[]
+        } else {
+            &[
+                "The file does not state its colour primaries, transfer function, matrix and \
+               range, so seizurecheck took them from its rule for files without colour tags.",
+            ]
+        };
+        for entry in report["rule_sets"].as_array().expect("a list") {
+            assert_eq!(entry["verdict"], "pass", "{file}: {}", entry["id"]);
+            let titles: Vec<&str> = entry["interpretations"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter(|interpretation| interpretation["id"] == "colour-without-a-tag")
+                .map(|interpretation| interpretation["title"].as_str().expect("a title"))
+                .collect();
+            assert_eq!(titles, left_out, "{file}: {}", entry["id"]);
+        }
+    }
+}
+
+#[test]
+fn h264_in_mxf_whose_own_parameter_sets_describe_the_colours_in_two_ways_gets_no_verdict() {
+    let output = seizurecheck([fixture("unproven-colour-description-after-none.mxf").as_os_str()]);
+
+    support::assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains(
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways \
+             (none, then narrow range, primaries 1, transfer function 1, matrix 1)"
+        ),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
 fn each_entry_names_the_photometric_model_its_verdict_measured_with() {
     let tagged = json(&seizurecheck([
         "--json".as_ref(),

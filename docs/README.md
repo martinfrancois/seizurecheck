@@ -427,7 +427,11 @@ Platform, language and decoding:
   other stream
 - [ADR 0192](adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md):
   an H.264 or HEVC stream whose sequence parameter sets describe the colours in more than one way
-  is not read
+  is not read, narrowed by ADR 0340
+- [ADR 0340](adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md):
+  a sequence parameter set that FFmpeg makes up for an H.264 stream in MXF or MOV, known by its
+  bytes, counts in that comparison from the first slice that uses it, so AVC-Intra, XAVC and
+  their copies get a verdict on the colours of their own sets
 - [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
   than one way is not read, and the other codecs seizurecheck has files of take each frame's colours

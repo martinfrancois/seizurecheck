@@ -44,6 +44,9 @@ a991929123584eb33d1105ebfddb3f2945d763983c12d83bde8933c784058643  av1-at-30.obu
 3003fb8631b31fdf2340b1549a0e28b1cb66c90d135f3e9c0e3c7d623b2c6a9f  av1-bare.obu
 refused  av1-without-a-frame-rate.obu
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  av1.ivf
+e9e8bf804bfa01f969594127cfe1a1718112536240b23cc12d1dea3b6ed9583f  avc-intra-100.mxf
+890f5e03644028046067c91039a94e16c3b974e015b23cc3d2fd406317150c9f  avc-intra-50-without-parameter-sets.mov
+be004c4d17611908cb8387cb298def430fa8b8a4f523030aa8b0e2907c5b13fa  avc-intra-50.mov
 8cc8ef49941c8bb59c2aba30cc7660b315e19362404aca7b0273d00cd8e37fdd  avif-444-8.avif
 3eabb054ca6b11b7b99473b61eed18c2151505b242ecad886630d05bef79cfdb  avif-delays-of-10-ms.avif
 2b834d3d58041b8e964d2c000473501e2076942e87460d62d5fd46cec6f18cdc  avif-delays-of-10.01-ms.avif
@@ -273,6 +276,14 @@ df0a5c751cd602acadd5bafb05a855d504f1c4f519af167967a1034837c2423c  gif-delays-of-
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
 67d6e68173f15296ac2a8c09e3b9da5c6d94054860e0972f1ce0fafde38c9934  h264-hlg-message-in-key-frames.mkv
+2119e802567671d0adfc79fb5a1ffedb18d77bf87a8aa7bac01f7fd99fbdc285  h264-in-mxf-1280-wide.mxf
+02478d4163cfe1d74da01e0c81ae77eadbc62d33581eef6d1186b09f14374214  h264-in-mxf-1440-wide-interlaced.mxf
+656090b0bb31d643711fbc7dcc7cd02062664ccf2403ae60540bbeeab6a37370  h264-in-mxf-1440-wide.mxf
+07caf7978ad9825b61372d592023938d48620ecaeb5967728ab2664ad7514572  h264-in-mxf-1920-wide-interlaced.mxf
+4f2a3ca00eb7bf115c09789b06169998b41c3f784ee713f9eaa0bbaa44cabe12  h264-in-mxf-1920-wide.mxf
+007041216ca79e57fd286fe1f736c2560eeacca48c43ec2d0e6bfcdd24a89286  h264-in-mxf-960-wide.mxf
+69a7e68af8e193e2ed99ede1e73ea55ad339b6c801b82d263eae2c60d8905c87  h264-long-gop-copied-from-mxf.mp4
+b82ddb5eeae72b6b5e6cc77df4afc12669f69d4060979f9a431194877ac12de1  h264-long-gop.mxf
 f20a112338b3c55df3546d1e52d5b0acfbcf6fb977bd29eb9cace28553a36d6f  h264-missing-frame.mkv
 5c3c46982f08e84b56f09b58c39bd70351bd4064a4bd7e8b26ee2f1522ca25ee  h264-new-parameter-sets.flv
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-no-timestamps.h264
@@ -487,6 +498,7 @@ refused  times-step-back-at-a-join.mkv
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
+refused  unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov
 refused  unproven-b-field-pictures-first-in-a-group-marked-closed.m2v
 refused  unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v
 refused  unproven-codec-tag-vcr2.avi
@@ -495,7 +507,9 @@ refused  unproven-colour-description-after-no-header.avi
 refused  unproven-colour-description-after-none.avi
 refused  unproven-colour-description-after-none.h264
 refused  unproven-colour-description-after-none.hevc
+refused  unproven-colour-description-after-none.mxf
 refused  unproven-colour-description-after-none.obu
+refused  unproven-colour-description-of-a-configuration-set-ffmpeg-did-not-make-up.mp4
 refused  unproven-colours-only-in-a-later-sequence-header.mkv
 refused  unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v
 refused  unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v

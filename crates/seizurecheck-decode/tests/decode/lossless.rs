@@ -173,6 +173,23 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
 }
 
 #[test]
+fn h264_in_mxf_decodes_to_the_source_beside_each_set_ffmpeg_makes_up() {
+    // FFmpeg's MXF reader makes up a sequence parameter set for an H.264 stream of each of these
+    // widths, one for progressive and one for interlaced files at 1920 and 1440. The frames are
+    // decoded with the stream's own sets. Why:
+    // `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md`.
+    let fixtures = [
+        sized("h264-in-mxf-1920-wide.mxf", "yuv420p", 1920, 32),
+        sized("h264-in-mxf-1920-wide-interlaced.mxf", "yuv420p", 1920, 32),
+        sized("h264-in-mxf-1440-wide.mxf", "yuv420p", 1440, 32),
+        sized("h264-in-mxf-1440-wide-interlaced.mxf", "yuv420p", 1440, 32),
+        sized("h264-in-mxf-1280-wide.mxf", "yuv420p", 1280, 32),
+        sized("h264-in-mxf-960-wide.mxf", "yuv420p", 960, 32),
+    ];
+    fixtures.iter().for_each(check);
+}
+
+#[test]
 fn raw_video_in_avi_whose_indexes_list_the_chunks_ffmpeg_reads_decodes_to_the_source() {
     // Two indexes that list the same chunks, a file FFmpeg reads in the order of its index,
     // offsets of idx1 that count from the start of the file, as both FFmpeg and VLC take them,

@@ -207,7 +207,25 @@ It works in three steps:
    `unproven-` files that name a range comment join a narrow-range Motion JPEG stream, whose
    pictures carry the comment `CS=ITU601`, and a full-range one, in both orders. The
    `colour-description-twice` files, `colour-chunks-twice.mkv` and `range-comment-twice.avi` join
-   two streams whose headers describe the colours alike. The files that name an HLG message or a
+   two streams whose headers describe the colours alike. The files named `h264-in-mxf-` and
+   `avc-intra-`, the two `h264-long-gop` files and three `unproven-` files test the sequence
+   parameter set FFmpeg makes up for an H.264 stream in MXF or MOV that is 1920, 1440, 1280 or
+   960 pixels wide, which states the full range and BT.709. The six `h264-in-mxf-` files are
+   lossless streams of the test picture at 32 lines, one for each made-up set, with sets of
+   their own that state the narrow range. `h264-long-gop.mxf` has P and B frames at 1920 by 1080,
+   and `h264-long-gop-copied-from-mxf.mp4` is its copy by the ffmpeg program, which writes the
+   made-up set into the configuration record. `avc-intra-100.mxf` and `avc-intra-50.mov` are
+   AVC-Intra of x264 without the filler data that brings every frame to the size its class
+   fixes; their own sets describe no colours. `avc-intra-50-without-parameter-sets.mov` has no
+   sets of its own either, so FFmpeg decodes it with the made-up ones, to the same samples.
+   `unproven-colour-description-after-none.mxf` joins a stream without a colour description to
+   one with BT.709. `unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov` is the
+   first frame of the stream of `avc-intra-50.mov` without its two sets, then the whole stream,
+   so the first of its four frames is decoded with the made-up sets and the second brings the
+   stream's own.
+   `unproven-colour-description-of-a-configuration-set-ffmpeg-did-not-make-up.mp4` is the MP4
+   copy with level 4 in place of 4.1 in the set of its configuration record. The files that
+   name an HLG message or a
    transfer message carry the alternative transfer characteristics message of HLG with sets that
    state BT.2020, as HLG broadcasts do. `hevc-hlg-message-every-sequence.mp4`, from x265 with a
    key frame every third frame, has it before each key frame, and

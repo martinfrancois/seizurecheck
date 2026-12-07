@@ -13,14 +13,18 @@
 //! FFmpeg reports what is wrong with the stream, if anything is.
 //!
 //! The same reader follows how the sequence parameter sets describe the colours, see
-//! [`crate::colour_descriptions`], whether they state a frame rate, see [`crate::stated_rates`],
+//! [`crate::colour_descriptions`], where a set that FFmpeg made up counts only once a slice uses
+//! it, see [`MADE_UP_SETS`], whether they state a frame rate, see [`crate::stated_rates`],
 //! and the alternative transfer characteristics messages, see [`crate::alternative_transfer`].
 //! It also follows the picture order count of each picture, to find a hole in display order
 //! near the end of the stream, see [`crate::display_order`].
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fmt::Write as _;
 use std::iter;
+
+use sha3::{Digest as _, Sha3_256};
 
 use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
@@ -58,6 +62,74 @@ struct Sequence {
     /// Whether every picture is a frame, `frame_mbs_only_flag`, or `None` when the set is cut
     /// short before it.
     frames_only: Option<bool>,
+    /// How the set describes the colours when FFmpeg made it up, which counts once a slice uses
+    /// the set. `None` for every other set, whose description counted when the set was read.
+    made_up: Option<Description>,
+}
+
+/// Where a parameter set was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// In the configuration the stream starts with, which FFmpeg makes up for some streams.
+    FirstConfiguration,
+    /// In a packet, or in a configuration that a packet brings along.
+    Stream,
+}
+
+/// The SHA3-256 digests of the six sequence parameter sets FFmpeg makes up, each from its header
+/// byte to its last byte that is not zero.
+///
+/// FFmpeg's MXF reader gives an H.264 stream that is 1920, 1440, 1280 or 960 pixels wide one of
+/// six configurations, picked by the width and by whether the file says progressive, and its
+/// MOV reader does the same for an AVC-Intra sample entry without a configuration
+/// (`ff_generate_avci_extradata` in `libavformat/demux_utils.c`). The ffmpeg program writes the
+/// set into the configuration record of a copy. All six state the full range and BT.709, which
+/// the stream's own sets mostly do not. A made-up set that no slice uses tags no frame. That is
+/// so for a stream whose slices all name picture parameter sets that were read with sequence
+/// parameter sets of its own. Without this list such a stream would be refused wherever its own
+/// sets describe the colours in another way than the made-up one. Why:
+/// `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md`.
+const MADE_UP_SETS: [&str; 6] = [
+    // 1920 wide, progressive and not.
+    "b090e9a93efded3d11180d5a8a31c210f7a7b7981bbf0fa2e4ea2df14aaae7f1",
+    "b8ff0fbacd3809cdb3d20ce315c9548ba5ace634bbc7e77ea28cfe24a39ded44",
+    // 1440 wide, progressive and not.
+    "1f39c81c6856407358be98d451ce22e2fb5d4b4cec18d2a392632004f630a014",
+    "7c3d937adf3e45b6c5ffc544bdbf43e2d9a305f08d242a8bc05dcf294728f139",
+    // 1280 wide and 960 wide.
+    "78d8d5617f16aa705bb857dd08d65ced72e4cbf9f14a558d6820a556adc39f38",
+    "92a61e6b3165c7a3ebf8b79a4139c768fd1e81482698df533b7546ae1f5558f2",
+];
+
+/// The place in [`MADE_UP_SETS`] of a sequence parameter set that is, byte for byte, one of those
+/// FFmpeg makes up. Zero bytes after the set belong to no unit: FFmpeg's tables have some, and a
+/// configuration record has none.
+fn made_up(set: &[u8]) -> Option<usize> {
+    let end = set
+        .iter()
+        .rposition(|&byte| byte != 0)
+        .map_or(0, |last| last + 1);
+    let digest = Sha3_256::digest(&set[..end])
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            // Writing to a `String` cannot fail.
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+    MADE_UP_SETS.iter().position(|known| *known == digest)
+}
+
+/// The made-up sets in a configuration with start codes: the place of each in [`MADE_UP_SETS`]
+/// and how it describes the colours.
+#[cfg(test)]
+pub(crate) fn made_up_sets_of(configuration: &[u8]) -> Vec<(usize, Description)> {
+    units(configuration, split_at_start_codes)
+        .filter_map(|unit| {
+            let place = made_up(unit)?;
+            let payload = without_emulation_prevention(unit.get(1..)?);
+            Some((place, sequence(&payload)?.2.colours))
+        })
+        .collect()
 }
 
 /// How the slices of a sequence parameter set state where their picture is shown,
@@ -84,6 +156,9 @@ mod unit_type {
 
 /// The low five bits of a unit's header byte are its type.
 const TYPE_BITS: u8 = 0b1_1111;
+
+/// The top bit of a unit's header byte, which H.264 forbids. FFmpeg skips a unit that has it.
+const FORBIDDEN_BIT: u8 = 0b1000_0000;
 
 /// The two kinds of parameter set a configuration record of MP4 counts, in its order, each with
 /// the bits of its count.
@@ -113,6 +188,11 @@ pub(crate) struct FrameNumbers {
     previous: Option<(u32, Sequence)>,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
+    /// What the made-up sets of the first configuration state, which has not counted when they
+    /// were read: see [`MADE_UP_SETS`]. `None` once a unit came by that FFmpeg reads otherwise
+    /// than this reader. From then on the reader cannot tell which sets FFmpeg holds, and a
+    /// made-up set counts like any other.
+    held_back: Option<Vec<Description>>,
     /// Whether every sequence parameter set states a frame rate.
     rates: StatedRates,
     /// Where each picture is shown.
@@ -136,6 +216,7 @@ impl Default for FrameNumbers {
             pictures: BTreeMap::new(),
             previous: None,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
+            held_back: Some(Vec::new()),
             rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
             display_order: DisplayOrder::default(),
             order_count: Unwrapped::default(),
@@ -151,15 +232,20 @@ impl FrameNumbers {
     /// Starts with the decoder configuration the stream carries.
     pub(crate) fn new(configuration: &[u8]) -> Self {
         let mut numbers = Self::default();
-        numbers.configure(configuration);
+        numbers.take_configuration(configuration, Origin::FirstConfiguration);
         numbers
     }
 
-    /// Takes a decoder configuration: the one a stream starts with, or one that a packet brings
-    /// along to replace it, as FLV and MP4 files do when their parameter sets change. It is
-    /// the configuration record of MP4 when it starts with a 1 and a piece of a stream with
-    /// start codes otherwise (`ff_h264_decode_extradata` in FFmpeg's `libavcodec/h264_parse.c`).
+    /// Takes a decoder configuration that a packet brings along to replace the one before, as
+    /// FLV and MP4 files do when their parameter sets change.
     pub(crate) fn configure(&mut self, configuration: &[u8]) {
+        self.take_configuration(configuration, Origin::Stream);
+    }
+
+    /// Takes a decoder configuration. It is the configuration record of MP4 when it starts with
+    /// a 1 and a piece of a stream with start codes otherwise (`ff_h264_decode_extradata` in
+    /// FFmpeg's `libavcodec/h264_parse.c`).
+    fn take_configuration(&mut self, configuration: &[u8], origin: Origin) {
         /// FFmpeg refuses a shorter record.
         const SHORTEST_RECORD: usize = 7;
         match configuration {
@@ -168,7 +254,7 @@ impl FrameNumbers {
                 self.lengths = true;
                 if let [_, _, _, _, sizes, sets @ ..] = configuration
                     && configuration.len() >= SHORTEST_RECORD
-                    && self.read_record(sets).is_some()
+                    && self.read_record(sets, origin).is_some()
                 {
                     self.length_size = usize::from(sizes & 0b11) + 1;
                 }
@@ -176,7 +262,7 @@ impl FrameNumbers {
             _ => {
                 self.lengths = false;
                 units(configuration, split_at_start_codes)
-                    .for_each(|unit| self.parameter_set(unit));
+                    .for_each(|unit| self.parameter_set(unit, origin));
             }
         }
     }
@@ -185,7 +271,7 @@ impl FrameNumbers {
     /// byte and then the sequence parameter sets, a count byte and then the picture parameter
     /// sets, each set behind a length of two bytes. `None` when a length goes beyond the
     /// record, in which case FFmpeg does not take the size of the lengths from the record.
-    fn read_record(&mut self, sets: &[u8]) -> Option<()> {
+    fn read_record(&mut self, sets: &[u8], origin: Origin) -> Option<()> {
         let mut rest = sets;
         for (count_bits, _) in COUNTED_SETS {
             // FFmpeg reads a count that is missing at the end as 0.
@@ -195,7 +281,7 @@ impl FrameNumbers {
             rest = after;
             for _ in 0..count & count_bits {
                 let (unit, after) = split_length(rest, 2)?;
-                self.parameter_set(unit);
+                self.parameter_set(unit, origin);
                 rest = after;
             }
         }
@@ -259,7 +345,7 @@ impl FrameNumbers {
 
     /// Reads one unit of a packet: a parameter set, an SEI unit or a slice.
     fn unit(&mut self, unit: &[u8]) -> Result<(), Gap> {
-        self.parameter_set(unit);
+        self.parameter_set(unit, Origin::Stream);
         if let Some((&header, payload)) = unit.split_first() {
             match header & TYPE_BITS {
                 unit_type::SEI => self.transfers.unit(&without_emulation_prevention(payload)),
@@ -288,10 +374,20 @@ impl FrameNumbers {
     /// Receiving a set does not change the preceding frame number: it can be unused. The
     /// slice reader restarts the count when the active number properties change. Why:
     /// `docs/adr/0265-h264-counts-follow-the-active-sequence.md`.
-    fn parameter_set(&mut self, unit: &[u8]) {
+    ///
+    /// The colour description of a set counts when the set is read, but for a set of the first
+    /// configuration that FFmpeg made up: see [`MADE_UP_SETS`].
+    fn parameter_set(&mut self, unit: &[u8], origin: Origin) {
         let Some((&header, payload)) = unit.split_first() else {
             return;
         };
+        if header & FORBIDDEN_BIT != 0 || split_at_start_codes(unit).is_some() {
+            // FFmpeg reads this unit otherwise than this reader, which takes it whole and by
+            // its type. FFmpeg skips a unit with the forbidden bit, and behind a length it ends
+            // a unit at the bytes 0, 0, 1 and reads what follows as a unit of its own. Either
+            // way FFmpeg may hold other sets than the reader from here on.
+            self.count_made_up_sets();
+        }
         match header & TYPE_BITS {
             unit_type::SEQUENCE_PARAMETER_SET => {
                 let payload = without_emulation_prevention(payload);
@@ -300,8 +396,22 @@ impl FrameNumbers {
                     self.rates.take(false);
                     return;
                 };
-                self.colours.take(colours);
                 self.rates.take(rate);
+                let sequence = match (sequence, &mut self.held_back) {
+                    (Some(sequence), Some(held_back))
+                        if origin == Origin::FirstConfiguration && made_up(unit).is_some() =>
+                    {
+                        held_back.push(colours);
+                        Some(Sequence {
+                            made_up: Some(colours),
+                            ..sequence
+                        })
+                    }
+                    (sequence, _) => {
+                        self.colours.take(colours);
+                        sequence
+                    }
+                };
                 replace(&mut self.sequences, id, sequence);
             }
             unit_type::PICTURE_PARAMETER_SET => {
@@ -315,6 +425,14 @@ impl FrameNumbers {
                 replace(&mut self.pictures, id, sequence);
             }
             _ => {}
+        }
+    }
+
+    /// Counts what every made-up set of the first configuration states, whether or not the
+    /// stream has replaced the set, and holds no made-up set back from here on.
+    fn count_made_up_sets(&mut self) {
+        for colours in self.held_back.take().unwrap_or_default() {
+            self.colours.take(colours);
         }
     }
 
@@ -352,6 +470,10 @@ impl FrameNumbers {
             }
             return Ok(());
         };
+        if let Some(colours) = sequence.made_up {
+            // FFmpeg decodes this slice with a set it made up, whose colours the frame gets.
+            self.colours.take(colours);
+        }
         if starts_picture(&head) {
             self.take_place(&head, sequence, is_idr, reference);
         }
@@ -681,6 +803,7 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
         gaps_allowed,
         order,
         frames_only,
+        made_up: None,
     })
 }
 
@@ -1426,6 +1549,7 @@ mod tests {
             gaps_allowed: true,
             order: OrderCount::DecodingOrder,
             frames_only: None,
+            made_up: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -1460,6 +1584,7 @@ mod tests {
             gaps_allowed: false,
             order: OrderCount::DecodingOrder,
             frames_only: None,
+            made_up: None,
         };
         let taken = rest_of_set(set_444().put(0, 1), 2);
         assert_eq!(frame_fields(&taken), Some((0, Some(expected))));
@@ -1509,6 +1634,7 @@ mod tests {
             gaps_allowed: true,
             order: OrderCount::Cycle,
             frames_only: None,
+            made_up: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -1748,6 +1874,240 @@ mod tests {
             .expect("the number can be read")
             .2
             .colours
+    }
+
+    /// The configuration record of the MP4 fixture that the ffmpeg program copied from MXF. It
+    /// holds the sequence and the picture parameter set, both numbered 0, that FFmpeg's MXF
+    /// reader makes up for a progressive stream 1920 pixels wide, and lengths of four bytes.
+    fn made_up_record() -> Vec<u8> {
+        let file = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/media/h264-long-gop-copied-from-mxf.mp4"
+        ))
+        .expect("the fixture can be read");
+        let tag = file
+            .windows(4)
+            .position(|bytes| bytes == b"avcC")
+            .expect("the file has a configuration record");
+        let size = u32::from_be_bytes(file[tag - 4..tag].try_into().unwrap());
+        file[tag + 4..tag - 4 + usize::try_from(size).unwrap()].to_vec()
+    }
+
+    /// A slice of an IDR picture that names picture parameter set 0, with enough bits for a
+    /// frame number of any width.
+    fn idr_slice() -> Vec<u8> {
+        slice_naming(IDR, 0, 0, 16)
+    }
+
+    const MADE_UP: &str = "full range, primaries 1, transfer function 1, matrix 1";
+    const BT709: &str = "narrow range, primaries 1, transfer function 1, matrix 1";
+
+    fn two_ways(first: &str, then: &str) -> String {
+        format!(
+            "the sequence parameter sets of the H.264 stream describe the colours in two ways \
+             ({first}, then {then}), and FFmpeg can give a frame the colour tags of another set \
+             than its own"
+        )
+    }
+
+    #[test]
+    fn the_made_up_set_of_the_fixture_states_the_full_range_and_bt709() {
+        let record = made_up_record();
+        let (set, _) = split_length(&record[6..], 2).unwrap();
+        assert_eq!(made_up(set), Some(0));
+        assert_eq!(
+            colours_of(set),
+            Description::SignalType {
+                full_range: true,
+                colours: Some([1, 1, 1])
+            }
+        );
+        // One byte off, here the level, is another set.
+        let mut other = set.to_vec();
+        other[3] ^= 1;
+        assert_eq!(made_up(&other), None);
+        // FFmpeg's own tables have zero bytes after the set.
+        assert_eq!(made_up(&[set, &[0; 7]].concat()), Some(0));
+        assert_eq!(made_up(&[]), None);
+    }
+
+    #[test]
+    fn a_made_up_set_that_the_stream_replaces_before_its_first_slice_does_not_count() {
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        assert_eq!(numbers.colours(), Ok(()));
+        let own = [described_set(0, Some(bt709)), picture_set(), idr_slice()];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert_eq!(numbers.colours(), Ok(()));
+        // The stream's own sets are held against each other as in any stream.
+        let other = with_lengths(&[described_set(0, None)], 4);
+        assert_eq!(numbers.packet(&other), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(BT709, "none"));
+    }
+
+    #[test]
+    fn a_made_up_set_counts_once_a_slice_uses_it() {
+        // A stream without sets of its own: every slice uses the made-up ones.
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        assert_eq!(numbers.packet(&with_lengths(&[idr_slice()], 4)), Ok(()));
+        assert_eq!(numbers.colours(), Ok(()));
+        // A set of its own later on describes the colours in another way than the frame before.
+        let own = with_lengths(&[described_set(0, Some(bt709))], 4);
+        assert_eq!(numbers.packet(&own), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
+    }
+
+    #[test]
+    fn a_made_up_picture_set_keeps_the_made_up_sequence_set_for_its_slices() {
+        // The stream replaces the sequence parameter set and not the picture parameter set,
+        // which keeps the set it was read with, so the slice uses the made-up one.
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        let own = with_lengths(&[described_set(0, Some(bt709))], 4);
+        assert_eq!(numbers.packet(&own), Ok(()));
+        assert_eq!(numbers.colours(), Ok(()));
+        assert_eq!(numbers.packet(&with_lengths(&[idr_slice()], 4)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(BT709, MADE_UP));
+    }
+
+    #[test]
+    fn a_made_up_set_with_start_codes_and_zero_bytes_after_it_is_told_too() {
+        // As FFmpeg's MXF reader hands the configuration over.
+        let record = made_up_record();
+        let (sequence, rest) = split_length(&record[6..], 2).unwrap();
+        let (picture, _) = split_length(&rest[1..], 2).unwrap();
+        let configuration = with_start_codes(&[[sequence, &[0; 7]].concat(), picture.to_vec()]);
+        let mut numbers = FrameNumbers::new(&configuration);
+        // The stream brings a sequence parameter set and no picture parameter set, so its slice
+        // uses the made-up sets: the configuration was read, and its set had not counted before.
+        let own = [described_set(0, Some(bt709)), idr_slice()];
+        assert_eq!(numbers.packet(&with_start_codes(&own)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(BT709, MADE_UP));
+    }
+
+    #[test]
+    fn the_bytes_of_a_made_up_set_in_a_packet_count_when_they_are_read() {
+        let record = made_up_record();
+        let (sequence, _) = split_length(&record[6..], 2).unwrap();
+        let mut numbers = FrameNumbers::new(&[]);
+        let packet = with_start_codes(&[sequence.to_vec(), described_set(0, Some(bt709))]);
+        assert_eq!(numbers.packet(&packet), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
+    }
+
+    /// A picture parameter set whose header byte is 0xE8 in place of 0x68: the top bit is set,
+    /// and FFmpeg skips the unit.
+    fn skipped_picture_set(id: u32) -> Vec<u8> {
+        let mut set = picture_set_naming(id, 0);
+        assert_eq!(set[0], 0x68);
+        set[0] = 0xE8;
+        set
+    }
+
+    #[test]
+    fn a_unit_ffmpeg_skips_makes_the_made_up_sets_still_in_place_count() {
+        // FFmpeg keeps the made-up picture parameter set, and with it the made-up sequence
+        // parameter set, for the slice.
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        let own = [
+            described_set(0, Some(bt709)),
+            skipped_picture_set(0),
+            idr_slice(),
+        ];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(BT709, MADE_UP));
+    }
+
+    #[test]
+    fn a_unit_ffmpeg_skips_makes_a_made_up_set_that_no_picture_set_keeps_count() {
+        // The configuration holds the made-up sequence parameter set alone, and the unit FFmpeg
+        // skips comes before the stream's own set.
+        let record = made_up_record();
+        let (sequence, _) = split_length(&record[6..], 2).unwrap();
+        let mut numbers = FrameNumbers::new(&with_start_codes(&[sequence.to_vec()]));
+        let own = [skipped_picture_set(1), described_set(0, Some(bt709))];
+        assert_eq!(numbers.packet(&with_start_codes(&own)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
+    }
+
+    #[test]
+    fn a_unit_with_a_start_code_inside_makes_the_made_up_sets_still_in_place_count() {
+        // Behind a length FFmpeg ends a unit at the bytes 0, 0, 1 and reads what follows as a
+        // unit of its own, as the differential test of this module pins for a set inside an
+        // access unit delimiter. Such a set can name the made-up sequence parameter set 0
+        // again. The reader sees the delimiter alone and reads the slice with the stream's own
+        // sequence parameter set 1, so the start code itself makes the made-up set count.
+        let hidden = [&[0x09, 0xF0, 0, 0, 1][..], &picture_set()].concat();
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        let own = [
+            described_set(1, Some(bt709)),
+            picture_set_naming(0, 1),
+            hidden,
+            idr_slice(),
+        ];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(BT709, MADE_UP));
+    }
+
+    #[test]
+    fn a_made_up_set_whose_number_the_stream_leaves_alone_does_not_count_while_no_slice_uses_it() {
+        // The same stream without the unit inside the delimiter.
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        let own = [
+            described_set(1, Some(bt709)),
+            picture_set_naming(0, 1),
+            vec![0x09, 0xF0],
+            idr_slice(),
+        ];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert_eq!(numbers.colours(), Ok(()));
+    }
+
+    #[test]
+    fn a_unit_ffmpeg_reads_otherwise_makes_the_made_up_sets_count_after_they_were_replaced_too() {
+        // The reader cannot tell which sets FFmpeg holds after such a unit: behind the start
+        // code FFmpeg may read a set the reader does not see. The sets count at the unit, with
+        // no slice after it.
+        let inside = vec![0x09, 0xF0, 0, 0, 1, 0x09, 0xF0];
+        for odd in [skipped_picture_set(0), inside] {
+            let mut numbers = FrameNumbers::new(&made_up_record());
+            let own = [described_set(0, Some(bt709)), picture_set(), odd];
+            assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+            assert_eq!(message(numbers.colours()), two_ways(BT709, MADE_UP));
+        }
+    }
+
+    #[test]
+    fn a_made_up_set_read_after_a_unit_ffmpeg_skips_counts_when_it_is_read() {
+        // The unit stands before the made-up set in the first configuration. Without it the
+        // stream's own set would replace the made-up one before any slice.
+        let record = made_up_record();
+        let (sequence, _) = split_length(&record[6..], 2).unwrap();
+        let configuration = [skipped_picture_set(1), sequence.to_vec()];
+        let mut numbers = FrameNumbers::new(&with_start_codes(&configuration));
+        let own = [described_set(0, Some(bt709)), picture_set(), idr_slice()];
+        assert_eq!(numbers.packet(&with_start_codes(&own)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
+    }
+
+    #[test]
+    fn the_bytes_of_a_made_up_set_in_a_later_configuration_count_when_they_are_read() {
+        // FFmpeg makes up the first configuration alone. A set a packet brings is the stream's.
+        let mut numbers = FrameNumbers::new(&[]);
+        numbers.configure(&made_up_record());
+        let own = with_lengths(&[described_set(0, Some(bt709))], 4);
+        assert_eq!(numbers.packet(&own), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
+    }
+
+    #[test]
+    fn a_configuration_set_ffmpeg_did_not_make_up_counts_when_it_is_read() {
+        let mut record = made_up_record();
+        // The level of the sequence parameter set: 4 in place of 4.1.
+        assert_eq!(record[11], 41);
+        record[11] = 40;
+        let mut numbers = FrameNumbers::new(&record);
+        let own = [described_set(0, Some(bt709)), picture_set(), idr_slice()];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
     }
 
     #[test]

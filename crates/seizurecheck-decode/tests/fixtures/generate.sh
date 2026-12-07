@@ -2190,6 +2190,87 @@ for parts in \
   cat "$scratch/$first_part.$codec" "$scratch/$last_part.$codec" >"$media/$name.$codec"
 done
 
+# --- The sequence parameter set FFmpeg makes up for H.264 in MXF and MOV ---------------------
+# docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md
+# has the rule these files test. FFmpeg's MXF reader gives every H.264 stream that is 1920,
+# 1440, 1280 or 960 pixels wide a configuration of its own: one of six sequence parameter sets
+# that state the full range and BT.709, picked by the width and by whether the file says
+# progressive. A stream that brings its own sets before its first slice replaces it.
+# One lossless stream for each of the six sets, with sets of its own that state the narrow range.
+for size in 1920x32 1440x32 1280x32 960x32; do
+  encode "h264-in-mxf-${size%x*}-wide.mxf" yuv420p "$size" 3 -vf "$bt709" "${x264[@]}" -f mxf
+done
+for size in 1920x32 1440x32; do
+  encode "h264-in-mxf-${size%x*}-wide-interlaced.mxf" yuv420p "$size" 3 \
+    -vf "setfield=tff,$bt709" "${x264[@]}" -flags:v +ilme+ildct+bitexact -f mxf
+done
+# A stream with P and B frames at 1920 by 1080 that states BT.709, from the small source, and
+# its copy by the ffmpeg program, which writes the made-up set into the configuration record of
+# the MP4 file.
+encode h264-long-gop.mxf yuv420p 64x32 3 -vf "scale=1920:1080:flags=neighbor,$bt709" \
+  -c:v libx264 -preset medium -crf 30 -f mxf
+log h264-long-gop-copied-from-mxf.mp4
+ff -i "$media/h264-long-gop.mxf" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-long-gop-copied-from-mxf.mp4"
+# AVC-Intra of x264, whose sets describe no colours: class 100 at 1920 by 1080, interlaced, and
+# class 50 at 960 by 720 and 50 frames per second. x264 fills every frame with filler data up to
+# the size the class fixes, 568,832 bytes at class 100, which the copies leave out. No decoder
+# reads filler data.
+encode "$scratch/avc-intra-100.h264" yuv422p10le 64x32 3 \
+  -vf scale=1920:1080:flags=neighbor,setfield=tff -c:v libx264 -preset medium \
+  -avcintra-class 100 -flags:v +ilme+ildct+bitexact -f h264
+RATE=50 encode "$scratch/avc-intra-50.h264" yuv420p10le 64x32 3 \
+  -vf scale=960:720:flags=neighbor -c:v libx264 -preset medium -avcintra-class 50 -f h264
+# Copies a bare AVC-Intra stream without some kinds of unit. Arguments: the stream in the
+# scratch directory without its ending, the frames per second, the unit types to leave out, the
+# name of the copy, then the options of the output.
+avc_intra_copy() {
+  local stream=$1 rate=$2 types=$3 name=$4
+  shift 4
+  log "$name"
+  ff -fflags +genpts -r "$rate" -i "$scratch/$stream.h264" -c copy \
+    -bsf:v "filter_units=remove_types=$types" -map_metadata -1 -fflags +bitexact "$@" \
+    "$media/$name"
+}
+avc_intra_copy avc-intra-100 25 12 avc-intra-100.mxf -f mxf
+# In a MOV file the ffmpeg program gives the stream a sample entry of AVC-Intra and no
+# configuration, and FFmpeg's MOV reader makes up the same sets as its MXF reader. The second
+# file has no parameter sets of its own, as the class allows, so FFmpeg decodes it with the
+# made-up ones.
+avc_intra_copy avc-intra-50 50 12 avc-intra-50.mov
+avc_intra_copy avc-intra-50 50 '7|8|12' avc-intra-50-without-parameter-sets.mov
+# The first frame of the stream without its parameter sets, then the whole stream: FFmpeg
+# decodes the first of the four frames with the made-up sets, and the second brings the stream's
+# own. While the ffmpeg program looks for the size of the joined stream it reports that the
+# first frame names a set it has not read, which the log level leaves out.
+ff -i "$scratch/avc-intra-50.h264" -c copy -frames:v 1 -bsf:v 'filter_units=remove_types=7|8' \
+  -f h264 "$scratch/avc-intra-50-first-frame.h264"
+cat "$scratch/avc-intra-50-first-frame.h264" "$scratch/avc-intra-50.h264" \
+  >"$scratch/avc-intra-50-after-a-frame-without.h264"
+avc_intra_copy avc-intra-50-after-a-frame-without 50 12 \
+  unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov -loglevel fatal
+# The stream's own sets describe the colours in two ways: three frames with none, then three
+# with BT.709.
+encode "$scratch/wide-no-description.h264" yuv420p 1920x32 3 "${x264[@]}" -f h264
+encode "$scratch/wide-description.h264" yuv420p 1920x32 3 -vf "$bt709" "${x264[@]}" -f h264
+cat "$scratch/wide-no-description.h264" "$scratch/wide-description.h264" \
+  >"$scratch/wide-joined.h264"
+log unproven-colour-description-after-none.mxf
+ff -i "$scratch/wide-joined.h264" -c copy -map_metadata -1 -fflags +bitexact -f mxf \
+  "$media/unproven-colour-description-after-none.mxf"
+# The configuration record of the MP4 copy with level 4 in its sequence parameter set, where
+# FFmpeg's made-up set says 4.1: a set FFmpeg did not make up, which describes the colours in
+# another way than the set in the frames. The level is the fourth byte of the set.
+not_made_up=unproven-colour-description-of-a-configuration-set-ffmpeg-did-not-make-up.mp4
+log "$not_made_up"
+cp "$media/h264-long-gop-copied-from-mxf.mp4" "$media/$not_made_up"
+made_up_set=$(offsets_of "$media/$not_made_up" "67 7a 10 29 b6 d4")
+if [ "$(wc -w <<<"$made_up_set")" -ne 1 ]; then
+  log "$not_made_up holds the start of the made-up set at: $made_up_set"
+  exit 1
+fi
+written_over "$not_made_up" $((made_up_set + 3)) '\x28'
+
 # --- Headers of other codecs that describe the colours in different ways ---------------------
 # docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md
 # has the rule these files test. FFmpeg's decoders for AV1, MPEG-4 Part 2 and PNG keep the
