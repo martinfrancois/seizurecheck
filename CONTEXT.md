@@ -464,6 +464,12 @@ The version of seizurecheck itself, shared by every crate of the workspace and r
 release. It is separate from every analysis version and from the report's schema version.
 _Avoid_: App version, product version
 
+**Breaking change**:
+A change after which a command, a script that reads the JSON report, a check of the exit code or a
+program that uses the library, any of which worked with the last release, fails or reads a value
+whose meaning changed. Until version 1.0.0 it raises the minor part of the tool version.
+_Avoid_: Incompatible change, API break
+
 **Release archive**:
 One downloadable file of a release for one platform: the program, its licences and the facts of
 the FFmpeg build it contains.

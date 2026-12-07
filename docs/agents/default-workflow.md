@@ -207,16 +207,17 @@ automation checks them.
 [ADR 0349](../adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md)
 records these rules and the AI part of the templates.
 
-## Before the first release
+## Before version 1.0.0
 
-seizurecheck has no release yet, and nobody else uses it. The owner's rule, in his words
+seizurecheck stays free to fix its design until the owner declares it stable with version 1.0.0,
+also once the repository is public and after the first release. The owner's rule, in his words
 (copyedited):
 
 > Since we are not public yet, we should aim to make the code clean. If something is not needed
 > anymore, it should just be removed or renamed to be better. We don't need to keep compatibility
 > with anything.
 
-So, until the first release:
+So, until version 1.0.0:
 
 - Rename an option, a field, a file, a fixture or a test, and keep no alias for the old name.
 - Remove what is no longer needed. Do not mark it deprecated.
@@ -226,16 +227,30 @@ So, until the first release:
   such as "legacy", "old" or "previously refused".
 - Docs and specs say what seizurecheck does now. They do not tell readers about a former name, or
   what an earlier analysis version or schema version covered. The commit history keeps that.
-- `schema_version` stays 1.0, every analysis version 1 and the release results format 1. A change
-  that alters a verdict or the report updates the pinned digests, the schema and the recorded
-  results and keeps those numbers
-  ([ADR 0329](../adr/0329-the-version-numbers-restart-at-the-first-release.md)).
+- Until the first release, `schema_version` stays 1.0, every analysis version 1 and the release
+  results format 1. A change that alters a verdict or the report updates the pinned digests, the
+  schema and the recorded results and keeps those numbers
+  ([ADR 0329](../adr/0329-the-version-numbers-restart-at-the-first-release.md)). From the first
+  release on, a change raises them when their meaning changes, as
+  [ADR 0060](../adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md) and
+  [ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md) say, and
+  seizurecheck still reads no earlier format of its own. A change of the release results format
+  also makes the release build skip the comparison with a previous release of another format,
+  which `cargo xtask reference-results --previous` refuses.
 
-The rule covers earlier states of seizurecheck only. Formats, codecs, containers and standards of other
-tools are the product's job. After the first release, the usual care for released software
-applies.
-[ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md) has
-the decision.
+From the first release on, mark every breaking change, as [`CONTEXT.md`](../../CONTEXT.md)
+defines it, instead of keeping the old form working. Put `!` right before the colon of the commit
+subject and of the pull request title (`feat!:`, `fix(core)!:`), and end the commit message with a
+`BREAKING CHANGE:` paragraph that says what changed and what to do instead. Merge such a pull
+request by rebase, so the commit reaches `main` as written. release-please then raises the minor
+version (0.1 to 0.2) and lists the change under "⚠ BREAKING CHANGES" in `CHANGELOG.md` and the
+release notes.
+
+The rule covers earlier states of seizurecheck only. Formats, codecs, containers and standards of
+other tools are the product's job. From version 1.0.0 on, the usual care for released software
+applies. [ADR 0318](../adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md)
+has the decision, and
+[ADR 0357](../adr/0357-breaking-changes-stay-allowed-until-1-0-0.md) extends it to version 1.0.0.
 
 ## Topic pages
 

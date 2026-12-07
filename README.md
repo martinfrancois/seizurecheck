@@ -326,6 +326,9 @@ digests and the research notes.
 Pre-release. `seizurecheck <file>` decodes a video file or an animated image, analyses it, prints a
 pass or a fail per rule set, and writes a JSON and an HTML report on request.
 
+Until version 1.0.0, any minor release may break options, the report, the exit codes or the
+library; the changelog lists each breaking change and what to do instead.
+
 No release exists yet. Verdicts from a build on macOS or Windows are not yet compared with Linux
 on a native machine; that comparison must pass before the first release
 ([ADR 0297](docs/adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).

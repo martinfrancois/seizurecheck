@@ -670,9 +670,12 @@ How the work is run:
   one complete check may cover several approved pull requests until the repository is public,
   superseded by ADR 0295
 - [ADR 0318](adr/0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md):
-  no compatibility with an earlier seizurecheck before the first release
+  no compatibility with an earlier seizurecheck before the first release, narrowed by ADR 0357
 - [ADR 0329](adr/0329-the-version-numbers-restart-at-the-first-release.md): `schema_version`, the
-  analysis versions and the release results format restart at 1.0, 1 and 1 at the first release
+  analysis versions and the release results format restart at 1.0, 1 and 1 at the first release,
+  narrowed by ADR 0357
+- [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
+  until the owner declares 1.0.0, and each one is marked in the version and the changelog
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
   contributors claim an issue with `/take` through the owner's shared claim workflows
 - [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
