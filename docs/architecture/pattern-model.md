@@ -34,8 +34,8 @@ science and the tools are in [pattern hazards](../research/pattern-hazards.md).
   which a result lists when its verdict relied on it, and a row of the
   [open points](#open-points-for-measurement-on-real-footage) (step 4).
 - A picture height is the height of the 1920 x 1080 display that the video is fitted to. A
-  video of another shape, such as a portrait one, is seen from 3.2 heights of that display and
-  not of its own picture.
+  video of another shape, such as a portrait one, is seen from 3.2 to 9 heights of that display
+  and not of its own picture.
 - Luminance is an integer in units of 1/65,536 cd/m2 on the screen a rule set assumes, as
   photometry produces it. Lengths are in pixels of the video. Time is the exact rational
   timestamp of a frame.
@@ -150,8 +150,9 @@ detector scans every frame of SDR video itself.
 
 ## Viewing condition and band
 
-Decision records: [ADR 0022](../adr/0022-pattern-viewing-distance-default.md) for the default
-viewing condition,
+Decision records:
+[ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md) for
+the default viewing condition,
 [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)
 for a stated one,
 [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) for the band.
@@ -162,32 +163,43 @@ is zero (step 1d). The curve peaks at 2.25 cycles per degree. seizurecheck appli
 cut and gives every stripe inside it the same weight.
 
 ```text
-default      the video fitted to a 1920 x 1080 display seen from 3.2 picture heights
+default      the video fitted to a 1920 x 1080 display seen from 3.2 to 9 picture heights
 k          = max(width / 1920, height / 1080)
-ppd        = k / degrees(2 * atan(1 / 6912))            # 60.3186 * k pixels per degree
+ppd        = k / degrees(2 * atan(1 / 6912))            # 60.3186 * k, from 3.2 picture heights
+ppd_far    = k / degrees(2 * atan(1 / 19440))           # 169.6460 * k, from 9 picture heights
 stated       a screen of w by h millimetres seen from d millimetres (ADR 0070)
 s          = max(width / w, height / h)                 # pixels per millimetre
 ppd        = 1 / degrees(2 * atan(1 / (2 * d * s)))
+ppd_far    = ppd
 pmin256    = floor(256 * ppd / 18.5 + 0.5)              # shortest period, in 1/256 pixel
-pmax256    = floor(256 * ppd / 0.41 + 0.5)              # longest period
+pmax256    = floor(256 * ppd_far / 0.41 + 0.5)          # longest period
 pmaxw256   = ceil(pmax256 * 277 / 256)                  # longest period along a scan line
 tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
 ```
 
-| Frame | `ppd` | `pmin256` | `pmax256` | `pmaxw256` | Band in pixels | `tile` |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1920 x 1080 | 60.32 | 835 | 37,662 | 40,752 | 3.26 to 147.1 | 16 |
-| 3840 x 2160 | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 32 |
-| 1280 x 720 | 40.21 | 556 | 25,108 | 27,168 | 2.17 to 98.1 | 11 |
-| 720 x 576 | 32.17 | 445 | 20,087 | 21,735 | 1.74 to 78.5 | 9 |
-| 1080 x 1920 | 107.23 | 1,484 | 66,955 | 72,448 | 5.80 to 261.5 | 28 |
-| 1920 x 1080 on a screen of 480 x 270 mm seen from 432 mm | 30.16 | 417 | 18,831 | 20,376 | 1.63 to 73.6 | 16 |
-| 1920 x 1080 on the same screen seen from 1,728 mm | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 16 |
+| Frame | `ppd` | `ppd_far` | `pmin256` | `pmax256` | `pmaxw256` | Band in pixels | `tile` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920 x 1080 | 60.32 | 169.65 | 835 | 105,925 | 114,615 | 3.26 to 413.8 | 16 |
+| 3840 x 2160 | 120.64 | 339.29 | 1,669 | 211,851 | 229,230 | 6.52 to 827.5 | 32 |
+| 1280 x 720 | 40.21 | 113.10 | 556 | 70,617 | 76,410 | 2.17 to 275.8 | 11 |
+| 720 x 576 | 32.17 | 90.48 | 445 | 56,493 | 61,128 | 1.74 to 220.7 | 9 |
+| 1080 x 1920 | 107.23 | 301.59 | 1,484 | 188,312 | 203,760 | 5.80 to 735.6 | 28 |
+| 1920 x 1080 on a screen of 480 x 270 mm seen from 432 mm | 30.16 | 30.16 | 417 | 18,831 | 20,376 | 1.63 to 73.6 | 16 |
+| 1920 x 1080 on the same screen seen from 1,728 mm | 120.64 | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 16 |
 
-- These four numbers are the only floating-point results of the pattern check that a verdict
+- Without a stated viewing condition the fine end comes from 3.2 picture heights and the
+  coarse end from 9, the closest and the longest distance published for television at home. A
+  closer viewer sees every stripe wider in degrees, so each end is taken from the distance that
+  puts the most stripes inside it. From 9 picture heights the display is 11.3 degrees wide and
+  holds 4.6 pairs of 0.41 cycles per degree, fewer than the six pairs of the strictest
+  pattern rule. By default the number of pairs therefore bounds coarse stripes, and the coarse
+  end of the band takes no pattern away from the rules.
+  [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md) records
+  the decision.
+- The last four numbers are the only floating-point results of the pattern check that a verdict
   depends on. They are computed once per video in 64-bit floats with the `libm` crate, as the
   lookup tables are. A failure also reports its periods in cycles per degree, computed from
-  `ppd` in 64-bit floats. That figure decides nothing.
+  `ppd` in 64-bit floats, and by default from `ppd_far` as well. Those figures decide nothing.
 - A scan line measures a stripe's period along the line. Among the four scan directions one is
   always within 22.5 degrees of the stripe's normal, and along it the period measures at most
   `1 / cos(22.5 degrees)` = 1.082 times its true length. `277 / 256` is that factor.
@@ -205,8 +217,8 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
   last row and column can be cut by the frame's edge. A tile depends on the frame's size only.
   It is not the window of the flash check, which stands for a 10 degree field.
 - A result without a stated viewing condition lists the interpretation
-  `pattern-default-viewing-distance` of ADR 0022, and the report names the assumed 3.2 picture
-  heights.
+  `pattern-default-viewing-distance` of ADR 0339, and the report names the assumed 3.2 to 9
+  picture heights.
 
 ## Scan
 
@@ -1251,7 +1263,7 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | --- | --- | --- |
 | Rows of repeated elements between the scan directions | The lattice test searches pitches up to 32 pixels in full-frame two-tone square arrangements on frames at least 64 pixels each way. At 640 by 360, both reported phases of 1.5-pixel dots spaced 3 pixels apart at -23 degrees now fail under all four pattern rule sets. All 196 sampled combinations of seven angles, fourteen pitches and two phases fail, as recorded in ADR 0245. A held rectangle of small disks also qualifies under ADR 0285. Extra luminances, irregular lattices and partial patterns outside both tests rely on the four scan directions | `dots-square-turned-12` now fails under all four pattern rule sets |
 | Checkerboards turned by 10 to 30 degrees | They pass, as upright ones do. With squares of 4 to 40 pixels at most 2.1% of the frame counts: the checkerboard test or the coherence test drops the other tiles | none |
-| Band ends | Stripes up to 8.2% past the coarse end and 8.6% past the fine end can count, depending on their angle. At the fine end a chain counts from a mean period of 3.25 pixels at 1920 x 1080, 0.4% below the band end, before the angle | `band-period-159`, `band-period-23-over-7` |
+| Band ends | Stripes up to 8.2% past the coarse end and 8.6% past the fine end can count, depending on their angle. At the fine end a chain counts from a mean period of 3.25 pixels at 1920 x 1080, 0.4% below the band end, before the angle | `viewing-1.6h-period-79`, `band-period-23-over-7` |
 | The frame's edge | A strip of surround between a pattern and the frame's edge counts as one more stripe when it is no wider along the scan line than the next stripe of its sense and its period is similar to the next one | `pairs-6-from-frame-edge`, `pairs-6-to-frame-edge` |
 | Motion per tile | Stripes wider than a tile are part stationary until their edges cross every tile within 0.5 s, so a coarse pattern flows as a whole only from about one period per second | `drift-coarse-1-period-per-second`, `drift-coarse-half-period-per-second` |
 | A fast drift | Past about a sixth of a period per frame, a fifth at a period of 20 pixels, a drift is a changing pattern, not a flowing one. At the limit itself part of the frame is changing, at most 21.7% at seven frame rates from 20 to 60 frames per second | `drift-4-of-20-per-frame`, `drift-5-of-20-per-frame` |
@@ -1319,7 +1331,9 @@ and give the expected verdict of every test, per rule set
    161.39 cd/m2, where only NHK/JBA fails the second; a sine profile.
 4. Band: periods of 3 and 4 pixels, a mean period of 23/7 pixels, and periods of 147, 159 and
    160 pixels at 1920 x 1080; 6 and 8 pixels at 3840 x 2160; 2 and 3 pixels at 1280 x 720; stated
-   viewing conditions of 1.6 and 6.4 picture heights.
+   viewing conditions of 1.6 and 6.4 picture heights, with both sides of the coarse end from
+   1.6. Coarse stripes without a stated viewing condition are in
+   `crates/seizurecheck-core/tests/pattern/default_viewing.rs`.
 5. Orientation: stripes at ten angles from 15 to 157.5 degrees, and a period of 5 pixels at 30
    degrees.
 6. Curved and radial: concentric rings, 60 spokes, a spiral.
@@ -1375,7 +1389,7 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | Every edge needs the critical difference, and the stripes of a pattern need not match each other in luminance | the texts | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
 | "Clearly discernible" is the critical difference plus the band | the texts for the difference; step 1d for the band | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
 | Stripe pairs count between 0.41 and 18.5 cycles per degree | step 1d (Wilkins 2005), after step 1c gave two tools that disagree; step 2 on sampled frames found no clip near a limit with either band | [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
-| Pixels become degrees on a 1920 x 1080 display at 3.2 picture heights | agent choice announced to the owner (ADR 0022) | [ADR 0022](../adr/0022-pattern-viewing-distance-default.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
+| Pixels become degrees on a 1920 x 1080 display at 3.2 picture heights for the fine end of the band and at 9 for the coarse end | the published viewing distances, ITU-R BT.500 and Annex E of the ISO draft (ADR 0339) | [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
 | The band ends are widened by up to 8.6% for the scan directions and the rounding of the period | stricter reading | [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
 | Patterns are chains of edges along scan lines in four directions | agent choice among methods; the texts' own quantities | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
 | Neighbouring periods may differ by 3/8 | steps 2 and 3 | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |

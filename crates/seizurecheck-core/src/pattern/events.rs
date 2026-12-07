@@ -730,14 +730,17 @@ fn combine(
 )]
 fn period(sixteenths: u32, band: &Band) -> StripePeriod {
     let pixels = f64::from(sixteenths) / f64::from(CHAIN_PERIOD_UNITS);
-    let millicycles = if sixteenths == 0 {
-        0
-    } else {
-        libm::floor(1_000.0 * band.pixels_per_degree / pixels + 0.5) as u32
+    let millicycles = |pixels_per_degree: f64| {
+        if sixteenths == 0 {
+            0
+        } else {
+            libm::floor(1_000.0 * pixels_per_degree / pixels + 0.5) as u32
+        }
     };
     StripePeriod {
         sixteenths_of_a_pixel: sixteenths,
-        millicycles_per_degree: millicycles,
+        millicycles_per_degree: millicycles(band.pixels_per_degree),
+        millicycles_per_degree_from_afar: band.pixels_per_degree_from_afar.map(millicycles),
     }
 }
 

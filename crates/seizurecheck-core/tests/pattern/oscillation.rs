@@ -15,8 +15,9 @@ use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, drawn_analysis, found,
-    largest, layer, rect, warning_kinds,
+    ALL_FAIL, ALL_PASS, Ending, Layered, Verdicts, WITH_A_PATTERN_RULE, analyse_frames_ending,
+    drawn, drawn_analysis, drawn_frames, found, from_3_2_picture_heights, largest, layer, rect,
+    warning_kinds,
 };
 
 /// Stripes of `period` pixels, half light and half dark, whose normal is turned by `degrees`
@@ -923,12 +924,17 @@ fn observed_turns_expire_after_diagonal_oscillation_stops() {
 
     // Issue 137: retain the observed turns while the stripes oscillate, then let them expire
     // when the same supported pattern stops. The 38.89% patch stays below the stationary limit.
-    let analysis = drawn_analysis(
-        1_920,
-        1_080,
-        240,
-        |frame, x, y| wide_stripes_after_turn(frame, x, y, false),
+    // From 3.2 picture heights these stripes are in the band along a diagonal only: their 169.7
+    // pixels along a row are past its coarse end, so the turns are all the analysis sees of
+    // the movement. With the default's coarse end rows and columns find the stripes too.
+    let times: Vec<i64> = (0..240).collect();
+    let analysis = analyse_frames_ending(
+        from_3_2_picture_heights(),
+        drawn_frames(1_920, 1_080, [1, 30], &times, |frame, x, y| {
+            wide_stripes_after_turn(frame, x, y, false)
+        }),
         &WITH_A_PATTERN_RULE,
+        Ending::Unstated,
     );
 
     assert_eq!(found(&analysis).verdicts, ALL_FAIL);
@@ -965,7 +971,6 @@ fn observed_turns_expire_after_diagonal_oscillation_stops() {
 
 #[test]
 fn a_reversal_into_steady_drift_expires_in_full_and_finite_histories() {
-    use crate::support::Ending;
     use core::num::NonZeroU64;
     use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 
@@ -1022,11 +1027,9 @@ fn a_reversal_into_steady_drift_expires_in_full_and_finite_histories() {
     }
 }
 
-fn wide_drift_analysis(
-    duplicate: bool,
-    ending: crate::support::Ending,
-) -> seizurecheck_core::analysis::Analysis {
-    use crate::support::drawn_analysis_at;
+/// The stripes of [`wide_stripes_after_turn`] with their drift, seen from 3.2 picture heights,
+/// where they are in the band along a diagonal only.
+fn wide_drift_analysis(duplicate: bool, ending: Ending) -> seizurecheck_core::analysis::Analysis {
     let times: Vec<i64> = (0..180)
         .flat_map(|f| {
             [Some(4 * f), (duplicate && f % 5 == 2).then_some(4 * f + 1)]
@@ -1034,15 +1037,12 @@ fn wide_drift_analysis(
                 .flatten()
         })
         .collect();
-    drawn_analysis_at(
-        1920,
-        1080,
-        [1, 120],
-        &times,
-        |i, x, y| {
+    analyse_frames_ending(
+        from_3_2_picture_heights(),
+        drawn_frames(1920, 1080, [1, 120], &times, |i, x, y| {
             let frame = u32::try_from(times[i as usize] / 4).unwrap();
             wide_stripes_after_turn(frame, x, y, true)
-        },
+        }),
         &WITH_A_PATTERN_RULE,
         ending,
     )
@@ -1050,7 +1050,6 @@ fn wide_drift_analysis(
 
 #[test]
 fn turns_seen_only_in_preroll_are_absent_from_the_reported_interpretations() {
-    use crate::support::Ending;
     use core::num::NonZeroU64;
     use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 
@@ -1133,11 +1132,13 @@ fn eighth_pixel_oscillation_survives_changes_in_edge_steepness() {
 
 #[test]
 fn four_second_half_pixel_diagonal_oscillation_is_changing() {
+    // From 3.2 picture heights, where stripes of 120 pixels at 45 degrees are in the band along
+    // a diagonal only and the reading of bounded flat stripes is what finds the half pixel.
     let analysis = Layered {
         frames: 180,
         ..oscillating(45, 120, PIXEL / 2, 120, rect(96, 96, 1008, 720))
     }
-    .analysis(&WITH_A_PATTERN_RULE);
+    .analysis_under(from_3_2_picture_heights(), &WITH_A_PATTERN_RULE);
     assert_eq!(found(&analysis).verdicts, ALL_FAIL);
     for result in &analysis.results {
         let reading = result

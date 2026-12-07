@@ -61,8 +61,10 @@ impl Report {
     /// alone without naming one or names one without saying so, a failure rests on or lists a
     /// lenient reading that its interpretation's `lenient_reading` contradicts, the verdict under
     /// the lenient readings contradicts the failures, a failure's limit or findings do not fit its
-    /// kind, two stretches of one kind overlap, a rule set gives two count limits with one kind
-    /// and effect, or a rule set appears twice.
+    /// kind, a stripe period lacks the figure from the farthest default distance under the
+    /// default viewing condition or gives one under a stated viewing condition, two stretches of
+    /// one kind overlap, a rule set gives two count limits with one kind and effect, or a rule
+    /// set appears twice.
     pub fn new(
         tool_version: impl Into<String>,
         input: InputFile,
@@ -74,6 +76,7 @@ impl Report {
         if input.name.contains(['/', '\\']) {
             return Err(ReportError::NameHoldsDirectory { name: input.name });
         }
+        let two_distances = matches!(viewing_condition, ViewingCondition::Default { .. });
         let mut seen = std::collections::BTreeSet::new();
         for rule_set in &rule_sets {
             if !seen.insert(rule_set.id.as_str()) {
@@ -82,6 +85,11 @@ impl Report {
                 });
             }
             rule_set.check()?;
+            if !rule_set.stripe_periods_fit(two_distances) {
+                return Err(ReportError::StripePeriodContradictsViewingCondition {
+                    rule_set: rule_set.id.clone(),
+                });
+            }
         }
         Ok(Self {
             schema_version: SchemaVersion,
@@ -336,16 +344,21 @@ pub struct ColourDescription {
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum ViewingCondition {
     /// The user stated no viewing condition, so seizurecheck used its default: the video full screen
-    /// on a display of the given size in CSS pixels, and patterns seen from the given number of
-    /// picture heights. Verdicts that depend on the viewing condition rest on these values, and
-    /// whoever shows them must say so (`docs/adr/0021-viewing-condition-default-with-override.md`).
+    /// on a display of the given size in CSS pixels, and patterns seen from any distance between
+    /// the two given in picture heights. Verdicts that depend on the viewing condition rest on
+    /// these values, and whoever shows them must say so
+    /// (`docs/adr/0021-viewing-condition-default-with-override.md`).
     Default {
         /// Width of the assumed display in CSS pixels.
         display_width_css_px: u32,
         /// Height of the assumed display in CSS pixels.
         display_height_css_px: u32,
-        /// Viewing distance for pattern checks, in picture heights.
-        pattern_viewing_distance_picture_heights: Number,
+        /// Nearest viewing distance for pattern checks, in picture heights. The fine end of the
+        /// band of stripe periods is taken from here.
+        pattern_nearest_viewing_distance_picture_heights: Number,
+        /// Farthest viewing distance for pattern checks, in picture heights. Stripes look finer
+        /// from further away, so the coarse end of the band is taken from here.
+        pattern_farthest_viewing_distance_picture_heights: Number,
     },
     /// The user stated the screen and the viewing distance.
     Stated {
@@ -586,6 +599,16 @@ impl RuleSetResult {
             .any(|pair| pair[0].kind == pair[1].kind && pair[0].end.is_after(pair[1].start))
     }
 
+    /// Whether each stripe period of a pattern failure gives the figure from the farthest
+    /// default distance exactly when the viewing condition has two distances, the default one.
+    fn stripe_periods_fit(&self, two_distances: bool) -> bool {
+        self.failures
+            .iter()
+            .filter_map(|failure| failure.pattern.as_ref())
+            .flat_map(|found| [found.shortest_period, found.longest_period])
+            .all(|period| period.cycles_per_degree_from_farthest.is_some() == two_distances)
+    }
+
     fn has_two_limits_for_one_kind(&self) -> bool {
         for (index, limit) in self.count_limits.iter().enumerate() {
             if self.count_limits[..index]
@@ -789,8 +812,12 @@ pub struct StripePeriod {
     /// The mean period along the scan line with the shortest one, in pixels of the frame, in
     /// steps of 1/16 pixel, rounded down.
     pub pixels: Number,
-    /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000.
+    /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from
+    /// the stated viewing distance or from the nearest default one.
     pub cycles_per_degree: Number,
+    /// The same from the farthest default viewing distance. Null under a stated viewing
+    /// condition, which has one distance.
+    pub cycles_per_degree_from_farthest: Option<Number>,
 }
 
 /// The limit a failure broke. A clause can have several, as rule 1 (3) of the NHK/JBA guideline

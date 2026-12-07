@@ -173,6 +173,24 @@ pub fn analyse_frames_on_threads(
     )
 }
 
+/// The nearest default distance as a stated viewing condition: a screen 270 mm high seen from
+/// 864 mm, 3.2 picture heights. Its band has the default's fine end and a coarse end of 147.1
+/// pixels a pair at 1920 x 1080, so coarse stripes are found along the scan lines near their
+/// normal only. The default's coarse end, from 9 picture heights, finds them along every line.
+pub fn from_3_2_picture_heights() -> ViewingCondition {
+    ViewingCondition::stated(480, 270, 864).expect("a screen")
+}
+
+/// Analyses `frames` against `rule_sets` under `viewing_condition`, ending as `ending` says.
+pub fn analyse_frames_ending(
+    viewing_condition: ViewingCondition,
+    frames: impl Iterator<Item = Frame>,
+    rule_sets: &[RuleSet],
+    ending: Ending,
+) -> Analysis {
+    analyse_on(viewing_condition, frames, rule_sets, None, ending)
+}
+
 /// Where a video's last frame stops being shown.
 #[derive(Clone, Copy)]
 pub enum Ending {
@@ -515,6 +533,18 @@ pub fn drawn_analysis_at(
     rule_sets: &[RuleSet],
     ending: Ending,
 ) -> Analysis {
+    let frames = drawn_frames(width, height, unit, times, grey);
+    analyse_frames_ending(ViewingCondition::Default, frames, rule_sets, ending)
+}
+
+/// The frames of the video of [`drawn_at`].
+pub fn drawn_frames<'a>(
+    width: u32,
+    height: u32,
+    unit: [u32; 2],
+    times: &'a [i64],
+    grey: impl Fn(u32, u32, u32) -> u16 + 'a,
+) -> impl Iterator<Item = Frame> + 'a {
     let format = FrameFormat {
         width,
         height,
@@ -523,15 +553,14 @@ pub fn drawn_analysis_at(
         field_order: FieldOrder::Progressive,
     };
     let time_base = TimeBase::new(unit[0], unit[1]).expect("a unit of time above zero");
-    let grey = &grey;
-    let frames = (0u32..).zip(times).map(move |(frame, &pts)| {
+    (0u32..).zip(times).map(move |(frame, &pts)| {
+        let grey = &grey;
         let samples = (0..height)
             .flat_map(|y| (0..width).flat_map(move |x| [grey(frame, x, y); 3]))
             .collect();
         let timestamp = Timestamp { pts, time_base };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
-    });
-    analyse_on(ViewingCondition::Default, frames, rule_sets, None, ending)
+    })
 }
 
 /// Upright stripes of `period` pixels, half light and half dark, light at column 0.

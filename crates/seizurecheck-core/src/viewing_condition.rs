@@ -27,12 +27,22 @@ pub const DEFAULT_DISPLAY_WIDTH: u32 = 1920;
 /// The height of that display in CSS pixels.
 pub const DEFAULT_DISPLAY_HEIGHT: u32 = 1080;
 
-/// The viewing distance in tenths of the picture height that the default
-/// viewing condition assumes for regular patterns: 3.2 picture heights, the
-/// design viewing distance of ITU-R BT.500 for a 1920 by 1080 picture, see
-/// `docs/adr/0022-pattern-viewing-distance-default.md`. Reports print it with
-/// the default viewing condition.
+/// The nearest viewing distance in tenths of the picture height that the
+/// default viewing condition assumes for regular patterns: 3.2 picture
+/// heights, the design viewing distance of ITU-R BT.500-15 (05/2023), Table
+/// 1-1, for a 1920 by 1080 picture. The fine end of the pattern band is taken
+/// from here, see
+/// `docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md`.
+/// Reports print it with the default viewing condition.
 pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 32;
+
+/// The farthest viewing distance in picture heights that the default viewing
+/// condition assumes for regular patterns: 9, the longest that a text names,
+/// in section 2.1.2.1 of ITU-R BT.500-13 (01/2012) and in Annex E of the ISO
+/// 9241-391 draft of 2014. Stripes look finer from further away, so the
+/// coarse end of the pattern band is taken from here, see the same record.
+/// Reports print it with the default viewing condition.
+pub const DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS: u32 = 9;
 
 /// The field of view in degrees that the area limits of WCAG 2.3.1 and of
 /// the Trace Center 2024 proposal are written for. The two geometry

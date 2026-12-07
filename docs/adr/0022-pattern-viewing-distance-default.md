@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by [ADR 0339](0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)"
 date: 2026-11-13
 decision-makers: ["implementing coding agent, announced to the owner on 2026-11-13 and not confirmed on its own"]
 consulted: []
@@ -7,6 +7,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # Pattern checks assume 3.2 picture heights unless the user states the viewing condition
+
+[ADR 0339](0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md) replaces this
+decision: the default keeps its override and its warning and takes the coarse end of the band
+from 9 picture heights, because 3.2 picture heights is the lenient end for coarse stripes.
 
 ## Context and Problem Statement
 

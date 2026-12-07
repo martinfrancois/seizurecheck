@@ -2,8 +2,8 @@ itu-r-bt1702-3	30fps_alternating_01/f001c037	pass
 itu-r-bt1702-3	30fps_alternating_01/f001f037	fail	luminance flash (Annex 1, Guideline 1)
 itu-r-bt1702-3	30fps_alternating_01/f002c033	pass
 itu-r-bt1702-3	30fps_alternating_01/f002c037	pass
-itu-r-bt1702-3	30fps_alternating_01/f003c038	pass
-itu-r-bt1702-3	30fps_alternating_01/f003f033	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	30fps_alternating_01/f003c038	fail	Changing pattern (Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1)	Stationary pattern (Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1)
+itu-r-bt1702-3	30fps_alternating_01/f003f033	fail	Changing pattern (Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1)	Stationary pattern (Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1)	luminance flash (Annex 1, Guideline 1)
 itu-r-bt1702-3	30fps_alternating_01/f004c032	pass
 itu-r-bt1702-3	30fps_alternating_01/f004c034	pass
 itu-r-bt1702-3	30fps_alternating_01/f005c031	pass
@@ -16,7 +16,7 @@ itu-r-bt1702-3	30fps_alternating_01/f008c035	pass
 itu-r-bt1702-3	30fps_alternating_01/f008c036	pass
 itu-r-bt1702-3	broadcast_30fps_01/a001f008	pass
 itu-r-bt1702-3	broadcast_30fps_01/a002f002	pass
-itu-r-bt1702-3	broadcast_30fps_01/a003f031	pass
+itu-r-bt1702-3	broadcast_30fps_01/a003f031	fail	Changing pattern (Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1)
 itu-r-bt1702-3	broadcast_30fps_01/a004f026	pass
 itu-r-bt1702-3	broadcast_30fps_01/a005f015	pass
 itu-r-bt1702-3	broadcast_30fps_01/a006fr007	pass
@@ -72,7 +72,7 @@ itu-r-bt1702-3	broadcast_30fps_inf01/a006f026_f003co023	pass
 itu-r-bt1702-3	broadcast_30fps_inf01/a008f014_f005cs015	pass
 itu-r-bt1702-3	broadcast_30fps_inf01/f001c024_f002cs027	pass
 itu-r-bt1702-3	broadcast_30fps_inf01/f002c015_f001cs012	pass
-itu-r-bt1702-3	broadcast_30fps_inf01/f003y038_f005cs035	fail	luminance flash (Annex 1, Guideline 1)
+itu-r-bt1702-3	broadcast_30fps_inf01/f003y038_f005cs035	fail	Changing pattern (Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1)	luminance flash (Annex 1, Guideline 1)
 itu-r-bt1702-3	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (Annex 1, Guideline 1)
 itu-r-bt1702-3	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (Annex 1, Guideline 1)
 itu-r-bt1702-3	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (Annex 1, Guideline 1)
@@ -140,8 +140,8 @@ ofcom-annex-1	30fps_alternating_01/f001c037	pass
 ofcom-annex-1	30fps_alternating_01/f001f037	fail	luminance flash (Annex 1, paragraph 3.1.1)
 ofcom-annex-1	30fps_alternating_01/f002c033	pass
 ofcom-annex-1	30fps_alternating_01/f002c037	pass
-ofcom-annex-1	30fps_alternating_01/f003c038	pass
-ofcom-annex-1	30fps_alternating_01/f003f033	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	30fps_alternating_01/f003c038	fail	Changing pattern (Annex 1, paragraphs 5 and 5.1)	Stationary pattern (Annex 1, paragraphs 5 and 5.1)
+ofcom-annex-1	30fps_alternating_01/f003f033	fail	Changing pattern (Annex 1, paragraphs 5 and 5.1)	Stationary pattern (Annex 1, paragraphs 5 and 5.1)	luminance flash (Annex 1, paragraph 3.1.1)
 ofcom-annex-1	30fps_alternating_01/f004c032	pass
 ofcom-annex-1	30fps_alternating_01/f004c034	pass
 ofcom-annex-1	30fps_alternating_01/f005c031	pass
@@ -154,7 +154,7 @@ ofcom-annex-1	30fps_alternating_01/f008c035	pass
 ofcom-annex-1	30fps_alternating_01/f008c036	pass
 ofcom-annex-1	broadcast_30fps_01/a001f008	pass
 ofcom-annex-1	broadcast_30fps_01/a002f002	pass
-ofcom-annex-1	broadcast_30fps_01/a003f031	pass
+ofcom-annex-1	broadcast_30fps_01/a003f031	fail	Changing pattern (Annex 1, paragraphs 5 and 5.1)
 ofcom-annex-1	broadcast_30fps_01/a004f026	pass
 ofcom-annex-1	broadcast_30fps_01/a005f015	pass
 ofcom-annex-1	broadcast_30fps_01/a006fr007	pass
@@ -210,7 +210,7 @@ ofcom-annex-1	broadcast_30fps_inf01/a006f026_f003co023	pass
 ofcom-annex-1	broadcast_30fps_inf01/a008f014_f005cs015	pass
 ofcom-annex-1	broadcast_30fps_inf01/f001c024_f002cs027	pass
 ofcom-annex-1	broadcast_30fps_inf01/f002c015_f001cs012	pass
-ofcom-annex-1	broadcast_30fps_inf01/f003y038_f005cs035	fail	luminance flash (Annex 1, paragraph 3.1.1)
+ofcom-annex-1	broadcast_30fps_inf01/f003y038_f005cs035	fail	Changing pattern (Annex 1, paragraphs 5 and 5.1)	luminance flash (Annex 1, paragraph 3.1.1)
 ofcom-annex-1	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (Annex 1, paragraph 3.1.1)
 ofcom-annex-1	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (Annex 1, paragraph 3.1.1)
 ofcom-annex-1	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (Annex 1, paragraph 3.1.1)
@@ -330,8 +330,8 @@ iso-9241-391	30fps_alternating_01/f001c037	pass
 iso-9241-391	30fps_alternating_01/f001f037	fail	luminance flash (5.2.1)
 iso-9241-391	30fps_alternating_01/f002c033	pass
 iso-9241-391	30fps_alternating_01/f002c037	pass
-iso-9241-391	30fps_alternating_01/f003c038	pass
-iso-9241-391	30fps_alternating_01/f003f033	fail	luminance flash (5.2.1)
+iso-9241-391	30fps_alternating_01/f003c038	fail	Changing pattern (5.3.1)
+iso-9241-391	30fps_alternating_01/f003f033	fail	Changing pattern (5.3.1)	luminance flash (5.2.1)
 iso-9241-391	30fps_alternating_01/f004c032	pass
 iso-9241-391	30fps_alternating_01/f004c034	pass
 iso-9241-391	30fps_alternating_01/f005c031	pass
@@ -344,7 +344,7 @@ iso-9241-391	30fps_alternating_01/f008c035	pass
 iso-9241-391	30fps_alternating_01/f008c036	pass
 iso-9241-391	broadcast_30fps_01/a001f008	pass
 iso-9241-391	broadcast_30fps_01/a002f002	pass
-iso-9241-391	broadcast_30fps_01/a003f031	pass
+iso-9241-391	broadcast_30fps_01/a003f031	fail	Changing pattern (5.3.1)
 iso-9241-391	broadcast_30fps_01/a004f026	pass
 iso-9241-391	broadcast_30fps_01/a005f015	pass
 iso-9241-391	broadcast_30fps_01/a006fr007	pass
@@ -400,7 +400,7 @@ iso-9241-391	broadcast_30fps_inf01/a006f026_f003co023	pass
 iso-9241-391	broadcast_30fps_inf01/a008f014_f005cs015	pass
 iso-9241-391	broadcast_30fps_inf01/f001c024_f002cs027	pass
 iso-9241-391	broadcast_30fps_inf01/f002c015_f001cs012	pass
-iso-9241-391	broadcast_30fps_inf01/f003y038_f005cs035	fail	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf01/f003y038_f005cs035	fail	Changing pattern (5.3.1)	luminance flash (5.2.1)
 iso-9241-391	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (5.2.1)
 iso-9241-391	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (5.2.1)
 iso-9241-391	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (5.2.1)
@@ -644,8 +644,8 @@ nhk-jba-2020	30fps_alternating_01/f001c037	pass
 nhk-jba-2020	30fps_alternating_01/f001f037	fail	relaxed tier, strength (rule 1 (3))
 nhk-jba-2020	30fps_alternating_01/f002c033	pass
 nhk-jba-2020	30fps_alternating_01/f002c037	pass
-nhk-jba-2020	30fps_alternating_01/f003c038	pass
-nhk-jba-2020	30fps_alternating_01/f003f033	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	30fps_alternating_01/f003c038	fail	Changing pattern (rule 3, with the numbers of ITU-R BT.1702-3)	Stationary pattern (rule 3, with the numbers of ITU-R BT.1702-3)
+nhk-jba-2020	30fps_alternating_01/f003f033	fail	Changing pattern (rule 3, with the numbers of ITU-R BT.1702-3)	Stationary pattern (rule 3, with the numbers of ITU-R BT.1702-3)	relaxed tier, strength (rule 1 (3))
 nhk-jba-2020	30fps_alternating_01/f004c032	pass
 nhk-jba-2020	30fps_alternating_01/f004c034	pass
 nhk-jba-2020	30fps_alternating_01/f005c031	pass
@@ -658,7 +658,7 @@ nhk-jba-2020	30fps_alternating_01/f008c035	pass
 nhk-jba-2020	30fps_alternating_01/f008c036	pass
 nhk-jba-2020	broadcast_30fps_01/a001f008	pass
 nhk-jba-2020	broadcast_30fps_01/a002f002	pass
-nhk-jba-2020	broadcast_30fps_01/a003f031	pass
+nhk-jba-2020	broadcast_30fps_01/a003f031	fail	Changing pattern (rule 3, with the numbers of ITU-R BT.1702-3)
 nhk-jba-2020	broadcast_30fps_01/a004f026	pass
 nhk-jba-2020	broadcast_30fps_01/a005f015	pass
 nhk-jba-2020	broadcast_30fps_01/a006fr007	pass
@@ -714,7 +714,7 @@ nhk-jba-2020	broadcast_30fps_inf01/a006f026_f003co023	pass
 nhk-jba-2020	broadcast_30fps_inf01/a008f014_f005cs015	pass
 nhk-jba-2020	broadcast_30fps_inf01/f001c024_f002cs027	pass
 nhk-jba-2020	broadcast_30fps_inf01/f002c015_f001cs012	pass
-nhk-jba-2020	broadcast_30fps_inf01/f003y038_f005cs035	fail	relaxed tier, strength (rule 1 (3))
+nhk-jba-2020	broadcast_30fps_inf01/f003y038_f005cs035	fail	Changing pattern (rule 3, with the numbers of ITU-R BT.1702-3)	relaxed tier, strength (rule 1 (3))
 nhk-jba-2020	broadcast_30fps_inf01/f004f011_f003cs018	pass
 nhk-jba-2020	broadcast_30fps_inf01/f005f027_f007co026	pass
 nhk-jba-2020	broadcast_30fps_inf01/f006f029_f004co021	pass

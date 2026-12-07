@@ -101,6 +101,13 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
+    /// A stripe period of a pattern failure lacks the figure from the farthest default distance
+    /// under the default viewing condition, or gives one under a stated viewing condition, which
+    /// has one distance.
+    StripePeriodContradictsViewingCondition {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
     /// A rule set gives two count limits with the same kind and effect.
     DuplicateCountLimit {
         /// The rule set's identifier.
@@ -192,6 +199,12 @@ impl fmt::Display for ReportError {
                 formatter,
                 "rule set {rule_set} has a failure or a warning whose findings do not fit its kind \
                  or its area"
+            ),
+            Self::StripePeriodContradictsViewingCondition { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} has a pattern failure whose stripe periods do not fit the \
+                 viewing condition: two figures in cycles per degree under the default one, one \
+                 under a stated one"
             ),
             Self::DuplicateCountLimit { rule_set } => write!(
                 formatter,

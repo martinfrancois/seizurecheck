@@ -33,6 +33,7 @@ use seizurecheck_core::rule_set::{
 use seizurecheck_core::time_range::Seconds;
 use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
+    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
 };
 use seizurecheck_decode::{EmptyFrameSlots, Notes};
@@ -925,9 +926,14 @@ fn seconds(interval: Interval) -> f64 {
 }
 
 fn stripe_period(period: StripePeriod) -> Result<report::StripePeriod, MappingError> {
+    let cycles = |millicycles: u32| number(ratio(u64::from(millicycles), 1_000));
     Ok(report::StripePeriod {
         pixels: number(ratio(u64::from(period.sixteenths_of_a_pixel), 16))?,
-        cycles_per_degree: number(ratio(u64::from(period.millicycles_per_degree), 1_000))?,
+        cycles_per_degree: cycles(period.millicycles_per_degree)?,
+        cycles_per_degree_from_farthest: period
+            .millicycles_per_degree_from_afar
+            .map(cycles)
+            .transpose()?,
     })
 }
 
@@ -1080,9 +1086,12 @@ pub fn viewing_condition(
         ViewingCondition::Default => Ok(report::ViewingCondition::Default {
             display_width_css_px: DEFAULT_DISPLAY_WIDTH,
             display_height_css_px: DEFAULT_DISPLAY_HEIGHT,
-            pattern_viewing_distance_picture_heights: number(
+            pattern_nearest_viewing_distance_picture_heights: number(
                 f64::from(DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS) / 10.0,
             )?,
+            pattern_farthest_viewing_distance_picture_heights: number(f64::from(
+                DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
+            ))?,
         }),
         ViewingCondition::Stated(stated) => Ok(report::ViewingCondition::Stated {
             screen_width_mm: stated.screen_width_mm(),
@@ -1324,6 +1333,11 @@ mod tests {
             "StripePeriod",
             "millicycles_per_degree",
             "the period in cycles per degree",
+        ),
+        (
+            "StripePeriod",
+            "millicycles_per_degree_from_afar",
+            "the period in cycles per degree from the farthest default viewing distance",
         ),
         ("FrameTime", "frame", "which frame the still frame shows"),
         ("FrameTime", "timestamp", "the time"),

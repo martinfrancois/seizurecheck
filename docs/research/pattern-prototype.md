@@ -340,9 +340,9 @@ alone mean all four rule sets.
 | `band-period-3` | period 3 px = 20.1 cycles per degree at the default | pass | 0.00% | 0.00% |  |
 | `band-period-4` | period 4 px = 15.1 cycles per degree | fail | 100.00% | 0.00% |  |
 | `band-period-23-over-7` | runs of 2 and 1 px five times, then 2 and 2 px twice: mean period 23/7 px = 18.4 cycles per degree | fail | 100.00% | 0.00% | a mean period between two sixteenths of a pixel counts when its upper end is inside the band |
-| `band-period-147` | period 147 px = 0.410 cycles per degree | fail | 99.53% | 0.00% |  |
-| `band-period-159` | period 159 px = 0.379 cycles per degree: inside the widened coarse limit of 159.2 px | fail | 99.38% | 0.00% | the coarse limit is widened by 277/256 |
-| `band-period-160` | period 160 px = 0.377 cycles per degree | pass | 0.00% | 0.00% |  |
+| `band-period-147` | period 147 px = 0.410 cycles per degree from 3.2 picture heights, the nearest default distance | fail | 99.53% | 0.00% |  |
+| `band-period-159` | period 159 px = 0.379 cycles per degree from 3.2 picture heights and 1.07 from 9, the farthest default distance | fail | 99.38% | 0.00% | by default the coarse limit is taken from 9 picture heights; the prototype took it from 3.2 and widened it by 277/256 to 159.2 px |
+| `band-period-160` | period 160 px = 0.377 cycles per degree from 3.2 picture heights and 1.06 from 9: past the coarse limit of 3.2 picture heights, inside the default's | fail | 0.00% | 0.00% | by default the coarse limit is taken from 9 picture heights ([ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)); the prototype took it from 3.2, measured no pattern and expected a pass |
 | `viewing-6.4h-period-6` | period 6 px seen from 6.4 picture heights = 20.1 cycles per degree | pass | 0.00% | 0.00% | stated viewing condition |
 | `viewing-6.4h-period-8` | period 8 px from 6.4 picture heights = 15.1 cycles per degree | fail | 100.00% | 0.00% | stated viewing condition |
 | `viewing-1.6h-period-2` | period 2 px seen from 1.6 picture heights = 15.1 cycles per degree | fail | 100.00% | 0.00% | stated viewing condition |

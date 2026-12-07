@@ -85,7 +85,8 @@ pub fn default_viewing_condition() -> ViewingCondition {
     ViewingCondition::Default {
         display_width_css_px: 1920,
         display_height_css_px: 1080,
-        pattern_viewing_distance_picture_heights: number(3.2),
+        pattern_nearest_viewing_distance_picture_heights: number(3.2),
+        pattern_farthest_viewing_distance_picture_heights: Number::from(9),
     }
 }
 
@@ -618,11 +619,13 @@ pub fn itu_pattern() -> RuleSetResult {
                 onset: time(0, 30),
                 shortest_period: StripePeriod {
                     pixels: number(9.9375),
-                    cycles_per_degree: number(5.587),
+                    cycles_per_degree: number(6.07),
+                    cycles_per_degree_from_farthest: Some(number(17.071)),
                 },
                 longest_period: StripePeriod {
                     pixels: Number::from(20),
-                    cycles_per_degree: number(2.776),
+                    cycles_per_degree: number(3.016),
+                    cycles_per_degree_from_farthest: Some(number(8.482)),
                 },
                 even_pixels: 687_360,
             }),

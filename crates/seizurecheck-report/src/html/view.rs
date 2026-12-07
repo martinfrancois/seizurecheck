@@ -642,11 +642,13 @@ pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
         ViewingCondition::Default {
             display_width_css_px,
             display_height_css_px,
-            pattern_viewing_distance_picture_heights,
+            pattern_nearest_viewing_distance_picture_heights,
+            pattern_farthest_viewing_distance_picture_heights,
         } => format!(
             "a {display_width_css_px} x {display_height_css_px} CSS-pixel display that the video \
-             fills, with patterns seen from {} picture heights",
-            format::number(*pattern_viewing_distance_picture_heights)
+             fills, with patterns seen from {} to {} picture heights",
+            format::number(*pattern_nearest_viewing_distance_picture_heights),
+            format::number(*pattern_farthest_viewing_distance_picture_heights)
         ),
         ViewingCondition::Stated {
             screen_width_mm,
@@ -944,24 +946,35 @@ pub(crate) fn labelled_area(failure: &Failure) -> String {
 
 /// The period, the even stripes and the onset of a failing pattern.
 pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<String> {
-    let period = |period: StripePeriod| {
-        (
-            format::decimal(period.pixels.value(), PERIOD_PLACES),
-            format::number(period.cycles_per_degree),
-        )
+    let pixels = |period: StripePeriod| format::decimal(period.pixels.value(), PERIOD_PLACES);
+    let (shortest, longest) = (found.shortest_period, found.longest_period);
+    let range = |from: String, to: String| {
+        if from == to {
+            from
+        } else {
+            format!("{from} to {to}")
+        }
     };
-    let (shortest, longest) = (period(found.shortest_period), period(found.longest_period));
-    let periods = if shortest == longest {
-        format!(
-            "Stripe period: {} pixels, {} cycles per degree",
-            shortest.0, shortest.1
-        )
-    } else {
-        format!(
-            "Stripe period: {} to {} pixels, {} to {} cycles per degree",
-            shortest.0, longest.0, longest.1, shortest.1
-        )
+    // The shortest period has the most cycles per degree, so its number ends the range.
+    let nearest = range(
+        format::number(longest.cycles_per_degree),
+        format::number(shortest.cycles_per_degree),
+    );
+    let farthest = longest
+        .cycles_per_degree_from_farthest
+        .zip(shortest.cycles_per_degree_from_farthest)
+        .map(|(longest, shortest)| range(format::number(longest), format::number(shortest)));
+    let frequency = match farthest {
+        Some(farthest) => format!(
+            "{nearest} cycles per degree from the nearest viewing distance, {farthest} from the \
+             farthest"
+        ),
+        None => format!("{nearest} cycles per degree"),
     };
+    let periods = format!(
+        "Stripe period: {} pixels, {frequency}",
+        range(pixels(shortest), pixels(longest))
+    );
     let even = Number::ratio(
         u64::from(found.even_pixels) * 100,
         u64::from(pattern_area.pixels.max(1)),

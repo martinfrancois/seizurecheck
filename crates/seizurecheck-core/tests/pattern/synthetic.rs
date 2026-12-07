@@ -206,7 +206,8 @@ fn every_test_of_the_set_gives_its_expected_verdicts_and_warnings() {
 
 /// The tests of the set on both sides of the limits of a stationary pattern: the pairs of
 /// stripes, the area, both ends of the band of periods, the contrast between the stripes and the
-/// darker stripe's 160 cd/m2 of NHK/JBA.
+/// darker stripe's 160 cd/m2 of NHK/JBA. The coarse end of the band is the one of a stated
+/// viewing condition, because by default the pairs bound coarse stripes before the band does.
 pub const STATIONARY_LIMITS: [&str; 14] = [
     "pairs-5",
     "pairs-6",
@@ -216,8 +217,8 @@ pub const STATIONARY_LIMITS: [&str; 14] = [
     "area-stationary-40.04",
     "band-period-3",
     "band-period-4",
-    "band-period-159",
-    "band-period-160",
+    "viewing-1.6h-period-79",
+    "viewing-1.6h-period-80",
     "contrast-19.998",
     "contrast-20.002",
     "dark-159.82",

@@ -633,6 +633,16 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
             "{id}: {failure}"
         );
         assert_eq!(failure["area"]["limit"], 0.4, "{id}");
+        // A 640 x 360 frame fitted to the 1920 x 1080 display has 20.106 pixels per degree from
+        // 3.2 picture heights and 56.549 from 9.
+        let period = &failure["pattern"]["shortest_period"];
+        assert_eq!(period["pixels"].as_f64(), Some(10.0), "{id}");
+        assert_eq!(period["cycles_per_degree"].as_f64(), Some(2.011), "{id}");
+        assert_eq!(
+            period["cycles_per_degree_from_farthest"].as_f64(),
+            Some(5.655),
+            "{id}"
+        );
     }
     for id in ["wcag-2-3-1", "trace-2024"] {
         let entry = rule_set(&report, id);
@@ -643,7 +653,13 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     // shown, at 0.45 s.
     assert!(html.contains("Stationary pattern, 0:00.45 to "), "{html}");
     assert!(html.contains("light-dark pairs of stripes"), "{html}");
-    assert!(html.contains("Stripe period: 10 pixels"), "{html}");
+    assert!(
+        html.contains(
+            "<li>Stripe period: 10 pixels, 2.01 cycles per degree from the nearest viewing \
+             distance, 5.66 from the farthest</li>"
+        ),
+        "{html}"
+    );
     assert!(
         html.contains("Even stripes: 100% of the pattern area"),
         "{html}"
@@ -671,6 +687,25 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
                      limits as a failure.",
                 )),
         "{summary}"
+    );
+
+    // A stated viewing condition has one distance: 3.2 picture heights here, the nearest
+    // default one.
+    let stated = ["--screen-mm", "480x270", "--viewing-distance-mm", "864"];
+    let (code, report, html, summary) = run(&directory, &video, &stated);
+    assert_eq!(code, Some(1), "{summary}");
+    let failure = &failures(rule_set(&report, "itu-r-bt1702-3"), "pattern_area")[0];
+    let period = &failure["pattern"]["shortest_period"];
+    assert_eq!(period["cycles_per_degree"].as_f64(), Some(2.011));
+    // The key is there and holds null.
+    assert_eq!(
+        period.get("cycles_per_degree_from_farthest"),
+        Some(&Value::Null),
+        "{period}"
+    );
+    assert!(
+        html.contains("<li>Stripe period: 10 pixels, 2.01 cycles per degree</li>"),
+        "{html}"
     );
 }
 

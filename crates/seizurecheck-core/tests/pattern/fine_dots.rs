@@ -271,30 +271,29 @@ fn a_gap_between_two_phases_supplies_no_stationary_area_across_the_gap() {
 
 #[test]
 fn partial_rows_count_native_overlap_once_at_each_pair_threshold() {
-    use crate::support::{Ending, drawn_analysis_at};
+    use crate::support::{Ending, analyse_frames_ending, drawn_frames, from_3_2_picture_heights};
     use seizurecheck_core::pattern::PatternWarningKind;
     use seizurecheck_core::rule_set::OFCOM_ANNEX_1;
 
     // The two masks overlap on 75,578 pixels at the short warning's nine-pair
-    // threshold and on 75,586 at the stationary limit's six-pair threshold.
+    // threshold and on 75,586 at the stationary limit's six-pair threshold. The areas are
+    // those of the band from 3.2 picture heights. With the default's coarse end they come out
+    // a few hundred pixels different.
     for (end, limit) in [(499, 45), (500, 45), (500, 1)] {
         let mut set = OFCOM_ANNEX_1;
         let rule = set.pattern.as_mut().unwrap();
         rule.stationary_area.numerator = limit;
         rule.stationary_area.denominator = 100;
         rule.changing_pairs = 9;
-        let analysis = drawn_analysis_at(
-            640,
-            360,
-            [1, 1000],
-            &[0, 17],
-            |_, x, y| {
+        let analysis = analyse_frames_ending(
+            from_3_2_picture_heights(),
+            drawn_frames(640, 360, [1, 1000], &[0, 17], |_, x, y| {
                 255 * u16::from(
                     (64..576).contains(&x)
                         && (36..324).contains(&y)
                         && disk(x, y, 1023, 54, 20480, 0),
                 )
-            },
+            }),
             &[set],
             Ending::At(Timestamp {
                 pts: end,
@@ -338,15 +337,15 @@ fn partial_rows_count_native_overlap_once_at_each_pair_threshold() {
 
 #[test]
 fn native_motion_at_the_panel_edge_leaves_disjoint_stationary_rows() {
-    use crate::support::{Ending, drawn_analysis_at};
+    use crate::support::{Ending, analyse_frames_ending, drawn_frames, from_3_2_picture_heights};
     use seizurecheck_core::rule_set::OFCOM_ANNEX_1;
+    // The area is that of the band from 3.2 picture heights. With the default's coarse end it
+    // comes out 128 pixels smaller.
     for (edge, expected) in [(80, Some(93_658)), (112, None)] {
-        let a = drawn_analysis_at(
-            640,
-            360,
-            [1, 1000],
-            &[0, 25, 50, 75, 100, 125, 150, 175, 200, 201],
-            |f, x, y| {
+        let times = [0, 25, 50, 75, 100, 125, 150, 175, 200, 201];
+        let a = analyse_frames_ending(
+            from_3_2_picture_heights(),
+            drawn_frames(640, 360, [1, 1000], &times, |f, x, y| {
                 let inside = (64..576).contains(&x) && (36..324).contains(&y);
                 let ink = if x < edge && f < 8 {
                     (x / 4 + f).is_multiple_of(2)
@@ -354,7 +353,7 @@ fn native_motion_at_the_panel_edge_leaves_disjoint_stationary_rows() {
                     disk(x, y, 1023, 54, 20480, 0)
                 };
                 255 * u16::from(inside && ink)
-            },
+            }),
             &[OFCOM_ANNEX_1],
             Ending::At(Timestamp {
                 pts: 700,

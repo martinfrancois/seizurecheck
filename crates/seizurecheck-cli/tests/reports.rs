@@ -1229,7 +1229,8 @@ fn a_stated_viewing_condition_is_recorded() {
             "source": "default",
             "display_width_css_px": 1920,
             "display_height_css_px": 1080,
-            "pattern_viewing_distance_picture_heights": 3.2,
+            "pattern_nearest_viewing_distance_picture_heights": 3.2,
+            "pattern_farthest_viewing_distance_picture_heights": 9,
         })
     );
 }

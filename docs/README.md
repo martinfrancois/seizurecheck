@@ -70,7 +70,10 @@ How gaps in the standards are filled:
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override
 - [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
   stated viewing condition is a screen in millimetres seen head-on
-- [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks
+- [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks, superseded by ADR 0339
+- [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without a
+  stated viewing condition the pattern band takes its fine end from 3.2 picture heights and its
+  coarse end from 9
 - [ADR 0035](adr/0035-extended-flashing-is-a-warning.md): flashing over 5 seconds is a warning until measured
 - [ADR 0036](adr/0036-analyse-the-whole-frame.md): no overscan border is trimmed
 
@@ -202,7 +205,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference, narrowed by ADR 0333
-- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree
+- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree, narrowed by ADR 0339
 - [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219, ADR 0237, ADR 0245, ADR 0247 and ADR 0283
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen, narrowed by ADR 0292

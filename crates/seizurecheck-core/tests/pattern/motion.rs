@@ -11,7 +11,8 @@ use seizurecheck_core::pattern::PatternKind;
 use seizurecheck_testgen::pattern::{Motion, Pattern, Shape};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, flowing, found, layer,
+    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, WITH_A_PATTERN_RULE, drawn, flowing, found,
+    from_3_2_picture_heights, layer,
 };
 
 /// The kind of each pattern failure under ITU-R and the largest share of the frame it covered,
@@ -53,7 +54,10 @@ fn spokes_that_turn_at_one_period_a_second_are_partly_changing() {
             Some(Motion::Drift { num: 64, den: 15 }),
         )],
     );
-    let analysis = turning.analysis(&WITH_A_PATTERN_RULE);
+    // From 3.2 picture heights, the band the prototype measured with. With the default's coarse
+    // end more scan lines find the outer spokes and more of the frame flows: 51.6% is then in
+    // stationary and changing tiles and 37.1% in changing ones.
+    let analysis = turning.analysis_under(from_3_2_picture_heights(), &WITH_A_PATTERN_RULE);
     // The prototype measured 57.78% and 37.28%. It dropped the tiles at the border of the
     // coherent spokes in the frames where they failed the coherence test, so their pixels came
     // back after an absence, which counts as flashing. The analysis keeps them as edge tiles,

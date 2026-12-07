@@ -190,7 +190,10 @@ WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the vie
 view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
 verdicts depend on how large the picture is and how far away the viewer sits. A
 file says neither. Without `--screen-mm` and `--viewing-distance-mm`, seizurecheck assumes the video
-fills a display of 1920 by 1080 CSS pixels, and the summary says which verdicts rest on that. To
+fills a display of 1920 by 1080 CSS pixels, and the summary says which verdicts rest on that. For
+patterns it assumes viewers from 3.2 to 9 times the picture height away. Stripes look finer from
+further away, so a stripe pair counts when it is in the band of widths from any distance in that
+range, and a pattern failure gives its stripe period in cycles per degree from both ends of it. To
 get verdicts for your screen, state its picture size and your distance from it in millimetres:
 
 ```sh

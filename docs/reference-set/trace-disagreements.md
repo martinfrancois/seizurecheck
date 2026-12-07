@@ -41,6 +41,24 @@ and the owner reviews it with the four-gate checklist. Accepting D1 through D4, 
 timing dispositions and the eight broadcast dispositions adds nothing to the literal agreement
 totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
 
+## Pattern failures on videos the lists pass
+
+The lists give results for flashes, and no set tests regular patterns. The pattern check runs on
+every video all the same, and the pinned outcomes hold its failures. With the default pattern
+band of [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)
+it finds six stripe pairs of 267.6 pixels in the lower part of the mask `f003` or `a003` on four
+videos:
+
+| Video | The lists expect | Flash verdict | Overall verdict |
+| --- | --- | --- | --- |
+| `30fps_alternating_01/f003c038` | pass under ITU-R, Ofcom and ISO | pass | fail for a pattern under ITU-R, Ofcom, provisional ISO and NHK/JBA |
+| `broadcast_30fps_01/a003f031` | pass under ITU-R, Ofcom and ISO | pass | fail for a pattern under the same four |
+| `30fps_alternating_01/f003f033` | fail under ITU-R, Ofcom and ISO | fail | fail, for a flash and a pattern |
+| `broadcast_30fps_inf01/f003y038_f005cs035` | pass under ITU-R, Ofcom and ISO | fail | fail, for a flash and a pattern |
+
+The counts on this page compare flash verdicts and do not move. ADR 0339 has the stripe periods,
+areas and luminances of the four, and what published research says about each.
+
 ## Exact overall disagreements
 
 B means each of ITU-R BT.1702-3, Ofcom Annex 1 and provisional ISO 9241-391. T means the

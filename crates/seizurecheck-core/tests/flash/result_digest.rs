@@ -36,12 +36,12 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
         1,
-        "0252dcbeb419ef78148da1e24b672db1738b0003454056b9745d29a5841c7bdd",
+        "d0373863e4b4661228d0dbcf595ed87ee8d0eb84e0907f721960684fecad6fed",
     ),
     (
         RuleSetId::OfcomAnnex1,
         1,
-        "288f61759d9d67131012ba09b354f1d94dea81844baf2ca8775891a60050261c",
+        "18afa001855d7b62b52e4064df2d93966a8f1ff80d3fc12fe85f430ad210e07a",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -51,7 +51,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::Iso9241_391,
         1,
-        "50f079bab02b1412d6527fcd8a6d43df7d004ac1585d1c4c5171d80f0c76cb73",
+        "40ce7b17d787f62f5fbcfaf4a613866dc12e8f7065fcf1531839fc8bb705e23b",
     ),
     (
         RuleSetId::Trace2024,
@@ -61,7 +61,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::NhkJba,
         1,
-        "479793770fef23443bdc4ca3dd72f49f9b89964f9176bb232e1c36e82ca68340",
+        "9b6c70a249f1f667537718fb2dde3c7b6e21be23f7fe38e6a41b4300456d980d",
     ),
 ];
 
@@ -230,7 +230,8 @@ fn pattern_failure_line(failure: &PatternFailure) -> String {
     format!(
         "  {kind:?}; {clause}; recommendation {recommendation}; frames {}..={} from {}; \
          {area_pixels}/{region_pixels} pixels; columns {}..{}, rows {}..{}; {pairs} pairs; \
-         periods {}..{} sixteenths, {}..{} millicycles per degree; {even_pixels} even\n",
+         periods {}..{} sixteenths, {}..{} millicycles per degree, {:?}..{:?} from afar; \
+         {even_pixels} even\n",
         start.frame,
         end.frame,
         onset.frame,
@@ -242,6 +243,8 @@ fn pattern_failure_line(failure: &PatternFailure) -> String {
         longest_period.sixteenths_of_a_pixel,
         shortest_period.millicycles_per_degree,
         longest_period.millicycles_per_degree,
+        shortest_period.millicycles_per_degree_from_afar,
+        longest_period.millicycles_per_degree_from_afar,
     )
 }
 

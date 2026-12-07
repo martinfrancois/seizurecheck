@@ -1206,8 +1206,16 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
         value["rule_sets"][0]["failures"][0]["pattern"],
         serde_json::json!({
             "onset": { "seconds": 0, "numerator": 0, "denominator": 30 },
-            "shortest_period": { "pixels": 9.9375, "cycles_per_degree": 5.587 },
-            "longest_period": { "pixels": 20, "cycles_per_degree": 2.776 },
+            "shortest_period": {
+                "pixels": 9.9375,
+                "cycles_per_degree": 6.07,
+                "cycles_per_degree_from_farthest": 17.071
+            },
+            "longest_period": {
+                "pixels": 20,
+                "cycles_per_degree": 3.016,
+                "cycles_per_degree_from_farthest": 8.482
+            },
             "even_pixels": 687_360
         })
     );
@@ -1254,6 +1262,94 @@ fn no_more_transitions_are_balanced_than_there_are() {
     assert!(BalancedTransitions::new(ten, 0).is_some());
     assert!(BalancedTransitions::new(ten, 10).is_some());
     assert!(BalancedTransitions::new(ten, 11).is_none());
+}
+
+#[test]
+fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
+    /// Which of the two periods of a pattern failure give the figure from the farthest
+    /// distance.
+    #[derive(Clone, Copy, Debug)]
+    enum FarFigure {
+        Both,
+        ShortestOnly,
+        LongestOnly,
+        Neither,
+    }
+    use FarFigure::{Both, LongestOnly, Neither, ShortestOnly};
+    let stated = || ViewingCondition::Stated {
+        screen_width_mm: 480,
+        screen_height_mm: 270,
+        viewing_distance_mm: 864,
+    };
+    let report = |viewing_condition, rule_sets| {
+        Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            viewing_condition,
+            Vec::new(),
+            rule_sets,
+        )
+        .map(|_| ())
+    };
+    let refused = |rule_set: &str| {
+        Err(ReportError::StripePeriodContradictsViewingCondition {
+            rule_set: rule_set.to_owned(),
+        })
+    };
+
+    for (viewing_condition, far_figure, fits) in [
+        // The default viewing condition has two distances, so each period gives both figures.
+        (default_viewing_condition(), Both, true),
+        (default_viewing_condition(), ShortestOnly, false),
+        (default_viewing_condition(), LongestOnly, false),
+        (default_viewing_condition(), Neither, false),
+        // A stated viewing condition has one distance, so no period gives a second figure.
+        (stated(), Neither, true),
+        (stated(), ShortestOnly, false),
+        (stated(), LongestOnly, false),
+        (stated(), Both, false),
+    ] {
+        let mut result = itu_pattern();
+        let found = result.failures[0]
+            .pattern
+            .as_mut()
+            .expect("a pattern failure");
+        if matches!(far_figure, LongestOnly | Neither) {
+            found.shortest_period.cycles_per_degree_from_farthest = None;
+        }
+        if matches!(far_figure, ShortestOnly | Neither) {
+            found.longest_period.cycles_per_degree_from_farthest = None;
+        }
+        let expected = if fits {
+            Ok(())
+        } else {
+            refused("itu-r-bt1702-3")
+        };
+        assert_eq!(
+            report(viewing_condition.clone(), vec![result]),
+            expected,
+            "{viewing_condition:?}, the far figure on: {far_figure:?}"
+        );
+    }
+
+    // Every pattern failure of every rule set is read: here the second failure of the second
+    // rule set lacks one figure.
+    let mut second = itu_pattern();
+    let mut later = second.failures[0].clone();
+    later.start = time(90, 30);
+    later.end = time(120, 30);
+    later
+        .pattern
+        .as_mut()
+        .expect("a pattern failure")
+        .longest_period
+        .cycles_per_degree_from_farthest = None;
+    second.failures.push(later);
+    assert_eq!(
+        report(default_viewing_condition(), vec![wcag(), second]),
+        refused("itu-r-bt1702-3")
+    );
 }
 
 #[test]

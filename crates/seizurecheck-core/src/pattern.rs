@@ -23,7 +23,6 @@ mod still;
 mod timeline;
 
 pub(crate) use band::Band;
-pub use band::DEFAULT_VIEWING_DISTANCE_PICTURE_HEIGHTS;
 pub(crate) use detector::{DetectorKey, PatternDetector};
 pub(crate) use events::PatternRuleState;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
@@ -54,8 +53,11 @@ pub struct StripePeriod {
     /// The mean period along the scan line with the shortest one, in 1/16 pixel, rounded down.
     pub sixteenths_of_a_pixel: u32,
     /// The same period in thousandths of a cycle per degree of the viewer's vision, rounded to
-    /// the nearest.
+    /// the nearest, from the stated viewing distance or from the nearest default one.
     pub millicycles_per_degree: u32,
+    /// The same from the farthest default viewing distance, and `None` under a stated viewing
+    /// condition, which has one distance.
+    pub millicycles_per_degree_from_afar: Option<u32>,
 }
 
 /// One unbroken span of frames in which a rule set's pattern limit of one kind is broken.

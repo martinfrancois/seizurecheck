@@ -891,7 +891,7 @@
   },
   {
    "id": "band-period-147",
-   "note": "period 147 px = 0.410 cycles per degree",
+   "note": "period 147 px = 0.410 cycles per degree from 3.2 picture heights, the nearest default distance",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -925,7 +925,7 @@
   },
   {
    "id": "band-period-159",
-   "note": "period 159 px = 0.379 cycles per degree: inside the widened coarse limit of 159.2 px",
+   "note": "period 159 px = 0.379 cycles per degree from 3.2 picture heights and 1.07 from 9, the farthest default distance",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -956,11 +956,11 @@
     "iso": "fail",
     "nhk": "fail"
    },
-   "reading": "the coarse limit is widened by 277/256"
+   "reading": "by default the coarse limit is taken from 9 picture heights"
   },
   {
    "id": "band-period-160",
-   "note": "period 160 px = 0.377 cycles per degree",
+   "note": "period 160 px = 0.377 cycles per degree from 3.2 picture heights and 1.06 from 9: past the coarse limit of 3.2 picture heights, inside the default's",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -986,11 +986,12 @@
     }
    ],
    "expect": {
-    "itu": "pass",
-    "ofcom": "pass",
-    "iso": "pass",
-    "nhk": "pass"
-   }
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
+   },
+   "reading": "by default the coarse limit is taken from 9 picture heights"
   },
   {
    "id": "viewing-6.4h-period-6",

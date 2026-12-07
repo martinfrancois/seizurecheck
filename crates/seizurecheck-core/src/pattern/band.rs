@@ -3,14 +3,14 @@
 //! These are the only floating-point results of the pattern check. They are worked out once per
 //! video, in 64-bit floats with the `libm` crate, and every later step compares integers with
 //! them. `docs/adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md` decides the band and
-//! `docs/adr/0022-pattern-viewing-distance-default.md` the default viewing distance.
+//! `docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md` the
+//! default viewing distances.
 
-use crate::viewing_condition::{DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition};
-
-/// The default viewing distance for patterns, in heights of the default display: 3.2, the design
-/// viewing distance of ITU-R BT.500 for 1920 x 1080 pictures, see
-/// `docs/adr/0022-pattern-viewing-distance-default.md`. As a fraction, numerator first.
-pub const DEFAULT_VIEWING_DISTANCE_PICTURE_HEIGHTS: (u32, u32) = (16, 5);
+use crate::viewing_condition::{
+    DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
+    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
+    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
+};
 
 /// The finest stripes that count, in cycles per degree: where the risk curve of Wilkins,
 /// Emmett and Harding (2005) reaches zero at the fine end, see
@@ -43,8 +43,12 @@ pub(crate) const CHAIN_PERIOD_UNITS: u32 = 16;
 /// The band of periods and the tile size for frames of one size under one viewing condition.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Band {
-    /// Pixels of the frame per degree of the viewer's vision at the centre of the screen.
+    /// Pixels of the frame per degree of the viewer's vision at the centre of the screen, from
+    /// the stated viewing distance or from the nearest default one.
     pub(crate) pixels_per_degree: f64,
+    /// The same from the farthest default viewing distance, and `None` under a stated viewing
+    /// condition, which has one distance.
+    pub(crate) pixels_per_degree_from_afar: Option<f64>,
     /// The shortest period that counts, in 1/256 pixel.
     pub(crate) finest: u64,
     /// The longest period that counts, in 1/256 pixel.
@@ -62,31 +66,49 @@ impl Band {
         reason = "the band is the pattern check's one floating-point result, worked out once per video with libm, see docs/agents/rust-style.md"
     )]
     pub(crate) fn new(viewing_condition: ViewingCondition, width: u32, height: u32) -> Self {
-        let pixels_per_degree = match viewing_condition {
+        let (pixels_per_degree, pixels_per_degree_from_afar) = match viewing_condition {
             ViewingCondition::Default => {
                 let scale = (f64::from(width) / f64::from(DEFAULT_DISPLAY_WIDTH))
                     .max(f64::from(height) / f64::from(DEFAULT_DISPLAY_HEIGHT));
-                let (numerator, denominator) = DEFAULT_VIEWING_DISTANCE_PICTURE_HEIGHTS;
                 // 3,456 rows, exact in a float.
-                let distance =
-                    f64::from(numerator * DEFAULT_DISPLAY_HEIGHT) / f64::from(denominator);
-                scale / degrees_of_one_pixel(distance)
+                let nearest = f64::from(
+                    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS
+                        * DEFAULT_DISPLAY_HEIGHT,
+                ) / 10.0;
+                // 9,720 rows.
+                let farthest = f64::from(
+                    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS
+                        * DEFAULT_DISPLAY_HEIGHT,
+                );
+                (
+                    scale / degrees_of_one_pixel(nearest),
+                    Some(scale / degrees_of_one_pixel(farthest)),
+                )
             }
             ViewingCondition::Stated(stated) => {
                 let pixels_per_millimetre = (f64::from(width)
                     / f64::from(stated.screen_width_mm()))
                 .max(f64::from(height) / f64::from(stated.screen_height_mm()));
-                1.0 / degrees_of_one_pixel(
-                    f64::from(stated.viewing_distance_mm()) * pixels_per_millimetre,
-                )
+                let pixels_per_degree = 1.0
+                    / degrees_of_one_pixel(
+                        f64::from(stated.viewing_distance_mm()) * pixels_per_millimetre,
+                    );
+                (pixels_per_degree, None)
             }
         };
         let units = f64::from(u32::try_from(PERIOD_UNITS).expect("a small constant"));
         let finest = rounded(units * pixels_per_degree / FINEST_CYCLES_PER_DEGREE);
-        let coarsest = rounded(units * pixels_per_degree / COARSEST_CYCLES_PER_DEGREE);
+        // Stripes look finer from further away, so a coarse pair counts when it is in the band
+        // from the farthest distance. With the nearest one here, a still grating of 180 pixels
+        // a pair over a 1920 x 1080 frame would pass under the default viewing condition.
+        let coarsest = rounded(
+            units * pixels_per_degree_from_afar.unwrap_or(pixels_per_degree)
+                / COARSEST_CYCLES_PER_DEGREE,
+        );
         let (widening, of) = SCAN_WIDENING;
         Self {
             pixels_per_degree,
+            pixels_per_degree_from_afar,
             finest,
             coarsest,
             coarsest_along_a_line: (coarsest * widening).div_ceil(of),
@@ -144,31 +166,31 @@ mod tests {
                 ViewingCondition::Default,
                 1920,
                 1080,
-                [835, 37_662, 40_752, 16],
+                [835, 105_925, 114_615, 16],
             ),
             (
                 ViewingCondition::Default,
                 3840,
                 2160,
-                [1669, 75_325, 81_505, 32],
+                [1669, 211_851, 229_230, 32],
             ),
             (
                 ViewingCondition::Default,
                 1280,
                 720,
-                [556, 25_108, 27_168, 11],
+                [556, 70_617, 76_410, 11],
             ),
             (
                 ViewingCondition::Default,
                 720,
                 576,
-                [445, 20_087, 21_735, 9],
+                [445, 56_493, 61_128, 9],
             ),
             (
                 ViewingCondition::Default,
                 1080,
                 1920,
-                [1484, 66_955, 72_448, 28],
+                [1484, 188_312, 203_760, 28],
             ),
             (stated(432), 1920, 1080, [417, 18_831, 20_376, 16]),
             (stated(1728), 1920, 1080, [1669, 75_325, 81_505, 16]),

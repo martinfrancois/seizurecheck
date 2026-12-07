@@ -774,7 +774,7 @@ Under the interpretation in ADR 0281 the pattern check SHALL count a mature pixe
 
 #### Scenario: Four-second diagonal oscillation
 
-- **WHEN** a 1008×720 grating at 45 degrees in a 1920×1080 frame oscillates by half a pixel each way with a four-second cycle and a 120-pixel period
+- **WHEN** a 1008×720 grating at 45 degrees in a 1920×1080 frame oscillates by half a pixel each way with a four-second cycle and a 120-pixel period, under a viewing condition stated as 3.2 picture heights
 - **THEN** the four pattern rule sets fail on the changing area
 
 #### Scenario: A stationary center surrounded by moving stripes
@@ -796,7 +796,7 @@ Under the interpretation in ADR 0281 the pattern check SHALL count a mature pixe
 
 #### Scenario: The wider oscillation stops
 
-- **WHEN** the 1120×720 diagonal grating reverses at frame 60 and freezes at frame 120 in the 30-frame-per-second stop drawing
+- **WHEN** the 1120×720 diagonal grating reverses at frame 60 and freezes at frame 120 in the 30-frame-per-second stop drawing, under a viewing condition stated as 3.2 picture heights
 - **THEN** the additional Changing interval covers zero-based frames 64–88 and joins the first historical interval
 - **AND** the historical intervals 89–92, 95–96, 99 and 101–104 retain their bounds and no later failure appears
 
@@ -869,10 +869,12 @@ Under ADR 0283 the detector SHALL count held full-frame upright or level stripes
 
 #### Scenario: The measured period is outside the band
 
-- **WHEN** a 360-pixel-high picture at the default viewing condition has nine pairs at a period of 50 pixels
+- **WHEN** a 360-pixel-high picture under a viewing condition stated as 3.2 picture heights has nine pairs at a period of 50 pixels
 - **THEN** the held observation does not count
 - **WHEN** it has nine pairs at a period of 48 pixels
 - **THEN** the period is in the band and the repeated picture counts
+- **WHEN** a 720-pixel-high picture at the default viewing condition has nine pairs at a period of 2 pixels
+- **THEN** the held observation does not count, and at a period of 4 pixels it counts
 
 ### Requirement: A held rectangle of verified dot rows supplies stationary evidence
 
@@ -893,3 +895,66 @@ Under seizurecheck’s interpretation in ADR 0285, a held two-tone panel SHALL c
 
 - **WHEN** a verified panel remains on screen for less than the rule's exposure interval
 - **THEN** it supplies no stationary failure
+
+### Requirement: The default band takes each end from the distance that is strict for it
+
+Without a stated viewing condition the analysis core SHALL take the fine end of the band from
+3.2 picture heights of the 1920 by 1080 display and the coarse end from 9 picture heights, so
+that a stripe pair counts when it is between 0.41 and 18.5 cycles per degree from some distance
+between the two. Under a stated viewing condition both ends SHALL come from the stated distance.
+This is an interpretation, recorded in ADR 0339.
+
+#### Scenario: Coarse stripes without a stated viewing condition
+
+- **WHEN** still upright black and white stripes of 160 or of 180 pixels a pair fill a 1920 by
+  1080 frame for 16 frames at 30 frames per second, with no viewing condition stated
+- **THEN** ITU-R, Ofcom, ISO and NHK/JBA each fail for a stationary pattern
+- **AND** with a screen of 480 by 270 mm stated at 864 mm, 3.2 picture heights, each passes
+
+#### Scenario: The pairs bound coarse stripes
+
+- **WHEN** the stripes are 320 pixels a pair, six pairs across the frame, with no viewing
+  condition stated
+- **THEN** ITU-R, Ofcom and NHK/JBA fail for a stationary pattern and ISO, which needs nine
+  pairs, passes
+- **AND** with 350 pixels a pair, eleven stripes of which the side of the frame cuts the last,
+  the same holds
+- **AND** with 384 pixels a pair, ten stripes and five pairs, the four rule sets pass
+
+#### Scenario: Nine pairs under ISO
+
+- **WHEN** the stripes are 214 pixels a pair, nine pairs across the frame, with no viewing
+  condition stated
+- **THEN** ITU-R, Ofcom, ISO and NHK/JBA each fail for a stationary pattern
+- **AND** with 240 pixels a pair, eight pairs, ISO passes and the other three fail for a
+  stationary pattern
+
+#### Scenario: Other frame sizes
+
+- **WHEN** still upright stripes of 80 pixels a pair fill a 640 by 360 frame, or still level
+  stripes of 300 pixels a pair fill a 1080 by 1920 frame, with no viewing condition stated
+- **THEN** ITU-R, Ofcom and NHK/JBA fail each for a stationary pattern, and ISO passes each
+  with fewer than nine pairs
+- **AND** the 640 by 360 frame passes the four rule sets from a stated 3.2 picture heights
+
+#### Scenario: The band in pixels
+
+- **WHEN** the band is set up for a 1920 by 1080 frame with no viewing condition stated
+- **THEN** it reaches from 835/256 to 105,925/256 pixels a pair, and to 114,615/256 along a scan
+  line
+- **AND** for the same frame on a screen of 480 by 270 mm seen from 432 mm it reaches from
+  417/256 to 18,831/256 pixels a pair, as before
+
+### Requirement: A stripe period says its cycles per degree from each default distance
+
+Without a stated viewing condition a stripe period SHALL carry its cycles per degree from the
+nearest default distance and from the farthest one. Under a stated viewing condition it SHALL
+carry them from the stated distance alone.
+
+#### Scenario: Stripes of 10 pixels a pair in a 640 by 360 frame
+
+- **WHEN** a pattern failure is found on stripes of 10 pixels a pair in a 640 by 360 frame with
+  no viewing condition stated
+- **THEN** its period is 2.011 cycles per degree from the nearest distance and 5.655 from the
+  farthest
+- **AND** with a screen of 480 by 270 mm stated at 864 mm it has the 2.011 alone

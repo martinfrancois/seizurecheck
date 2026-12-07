@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Stripes count between 0.41 and 18.5 cycles per degree
 
+Narrowed by [ADR 0339](0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without
+a stated viewing condition the coarse end of the band is taken from 9 picture heights, so the
+default periods in pixels below no longer hold at that end.
+
 ## Context and Problem Statement
 
 No pattern rule says how wide a stripe may be. A single dark-to-light edge across the frame is

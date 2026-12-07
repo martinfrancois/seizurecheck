@@ -811,9 +811,9 @@ pub(super) const PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE: Interpretation = I
 
 pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretation {
     id: "pattern-default-viewing-distance",
-    summary: "Without a stated viewing condition the video fills a 1920 x 1080 display seen from 3.2 picture heights, which turns pixels into degrees for the pattern band.",
-    applied_reading: "3.2 picture heights",
-    record: "docs/adr/0022-pattern-viewing-distance-default.md",
+    summary: "Without a stated viewing condition the video fills a 1920 x 1080 display seen from 3.2 to 9 picture heights. The fine end of the pattern band is taken from 3.2 picture heights and the coarse end from 9, so a stripe pair counts when it lies in the band from any distance between the two.",
+    applied_reading: "3.2 to 9 picture heights",
+    record: "docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md",
     relied_on: ReliedOn::DefaultViewingCondition,
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
     applies_to: Findings::PATTERNS,

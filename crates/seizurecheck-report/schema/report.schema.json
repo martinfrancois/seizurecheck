@@ -1282,8 +1282,15 @@
       "type": "object",
       "properties": {
         "cycles_per_degree": {
-          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000.",
+          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from\nthe stated viewing distance or from the nearest default one.",
           "type": "number"
+        },
+        "cycles_per_degree_from_farthest": {
+          "description": "The same from the farthest default viewing distance. Null under a stated viewing\ncondition, which has one distance.",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "pixels": {
           "description": "The mean period along the scan line with the shortest one, in pixels of the frame, in\nsteps of 1/16 pixel, rounded down.",
@@ -1466,7 +1473,7 @@
       "description": "The screen size and viewing distance the verdicts assume. Flash area under WCAG and the\nTrace proposal and the pattern checks depend on it.",
       "oneOf": [
         {
-          "description": "The user stated no viewing condition, so seizurecheck used its default: the video full screen\non a display of the given size in CSS pixels, and patterns seen from the given number of\npicture heights. Verdicts that depend on the viewing condition rest on these values, and\nwhoever shows them must say so (`docs/adr/0021-viewing-condition-default-with-override.md`).",
+          "description": "The user stated no viewing condition, so seizurecheck used its default: the video full screen\non a display of the given size in CSS pixels, and patterns seen from any distance between\nthe two given in picture heights. Verdicts that depend on the viewing condition rest on\nthese values, and whoever shows them must say so\n(`docs/adr/0021-viewing-condition-default-with-override.md`).",
           "type": "object",
           "properties": {
             "display_height_css_px": {
@@ -1481,8 +1488,12 @@
               "format": "uint32",
               "minimum": 0
             },
-            "pattern_viewing_distance_picture_heights": {
-              "description": "Viewing distance for pattern checks, in picture heights.",
+            "pattern_farthest_viewing_distance_picture_heights": {
+              "description": "Farthest viewing distance for pattern checks, in picture heights. Stripes look finer\nfrom further away, so the coarse end of the band is taken from here.",
+              "type": "number"
+            },
+            "pattern_nearest_viewing_distance_picture_heights": {
+              "description": "Nearest viewing distance for pattern checks, in picture heights. The fine end of the\nband of stripe periods is taken from here.",
               "type": "number"
             },
             "source": {
@@ -1494,7 +1505,8 @@
             "source",
             "display_width_css_px",
             "display_height_css_px",
-            "pattern_viewing_distance_picture_heights"
+            "pattern_nearest_viewing_distance_picture_heights",
+            "pattern_farthest_viewing_distance_picture_heights"
           ]
         },
         {

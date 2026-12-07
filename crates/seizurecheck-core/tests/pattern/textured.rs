@@ -1,7 +1,11 @@
 //! Held full-frame stripes with grain inside each stripe.
 
-use crate::support::{Ending, WITH_A_PATTERN_RULE, drawn_analysis_at};
+use crate::support::{
+    Ending, WITH_A_PATTERN_RULE, analyse_frames_ending, drawn_analysis_at, drawn_frames,
+    from_3_2_picture_heights,
+};
 use seizurecheck_core::pattern::PatternKind;
+use seizurecheck_core::viewing_condition::ViewingCondition;
 
 fn grain(x: u32, y: u32) -> bool {
     // A fixed integer hash gives each sample a level independent of the stripe boundary.
@@ -310,19 +314,20 @@ fn a_translated_pattern_starts_its_hold_on_the_last_step() {
 
 #[test]
 fn the_stripe_period_must_lie_in_the_band_of_the_frame() {
-    // At height 720 the fine limit is 2.17 pixels. At height 360 the coarse limit is 49.04.
-    for (height, stripe, expected) in [
-        (720, 1, false),
-        (720, 2, true),
-        (360, 24, true),
-        (360, 25, false),
+    // At height 720 the fine limit is 2.17 pixels. At height 360 the coarse limit from 3.2
+    // picture heights is 49.04. The default's coarse limit is past the nine pairs these frames
+    // hold, so the coarse end is tested from a stated distance.
+    for (height, stripe, viewing_condition, expected) in [
+        (720, 1, ViewingCondition::Default, false),
+        (720, 2, ViewingCondition::Default, true),
+        (360, 24, from_3_2_picture_heights(), true),
+        (360, 25, from_3_2_picture_heights(), false),
     ] {
-        let a = drawn_analysis_at(
-            18 * stripe,
-            height,
-            [1, 2],
-            &[0, 1],
-            |_, x, y| level((x / stripe).is_multiple_of(2), grain(x, y)),
+        let a = analyse_frames_ending(
+            viewing_condition,
+            drawn_frames(18 * stripe, height, [1, 2], &[0, 1], |_, x, y| {
+                level((x / stripe).is_multiple_of(2), grain(x, y))
+            }),
             &WITH_A_PATTERN_RULE,
             Ending::Unstated,
         );

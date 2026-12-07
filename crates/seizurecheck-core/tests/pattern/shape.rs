@@ -1,8 +1,8 @@
 //! Frames of another shape than 16:9. The default viewing condition fits the video to a
-//! 1920 x 1080 display and puts the viewer 3.2 heights of that display away, so a 4:3 picture
-//! 1080 rows high has the band of 1920 x 1080, and a portrait picture 1920 rows high is seen at
-//! 1920/1080 times as many pixels per degree, 107.2. Its tiles are 28 pixels, 16 scaled with the
-//! frame. The area limits are shares of the video's own frame.
+//! 1920 x 1080 display and puts the viewers 3.2 to 9 heights of that display away, so a 4:3
+//! picture 1080 rows high has the band of 1920 x 1080, and a portrait picture 1920 rows high is
+//! seen at 1920/1080 times as many pixels per degree, 107.2 from 3.2 heights. Its tiles are 28
+//! pixels, 16 scaled with the frame. The area limits are shares of the video's own frame.
 
 use seizurecheck_testgen::pattern::{Pattern, Shape};
 

@@ -481,7 +481,7 @@ fn warns_about_the_default_viewing_condition() {
     let warning = html
         .find(
             "These verdicts assume a 1920 x 1080 CSS-pixel display that the video fills, with \
-             patterns seen from 3.2 picture heights.",
+             patterns seen from 3.2 to 9 picture heights.",
         )
         .expect("warning");
 
@@ -723,7 +723,10 @@ fn names_a_pattern_failure_and_each_pattern_warning() {
     assert!(html.contains("Uncounted pattern, 0:02.60 to 0:03.20"));
     assert!(html.contains("Flowing pattern, 0:03.30 to 0:03.70"));
     assert!(html.contains("Short pattern, 0:03.80 to 0:04.10"));
-    assert!(html.contains("Stripe period: 9.9375 to 20 pixels, 2.78 to 5.59 cycles per degree"));
+    assert!(html.contains(
+        "Stripe period: 9.9375 to 20 pixels, 3.02 to 6.07 cycles per degree from the nearest \
+         viewing distance, 8.48 to 17.07 from the farthest"
+    ));
     assert!(html.contains("Even stripes: 75% of the pattern area"));
     assert!(
         html.contains(
@@ -733,6 +736,59 @@ fn names_a_pattern_failure_and_each_pattern_warning() {
     assert!(html.contains(
         "Of the frame, 25% had stripes that don&#39;t continue from one line to the next, and \
          10% stripes that cross like a checkerboard."
+    ));
+}
+
+#[test]
+fn gives_one_figure_in_cycles_per_degree_under_a_stated_viewing_condition() {
+    let mut result = itu_pattern();
+    let found = result.failures[0]
+        .pattern
+        .as_mut()
+        .expect("a pattern failure");
+    found.shortest_period.cycles_per_degree_from_farthest = None;
+    found.longest_period.cycles_per_degree_from_farthest = None;
+    // 3.2 picture heights, the distance the fixture's figures are worked out for.
+    let stated = ViewingCondition::Stated {
+        screen_width_mm: 480,
+        screen_height_mm: 270,
+        viewing_distance_mm: 864,
+    };
+    let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![result])
+        .expect("consistent")
+        .to_html(&[])
+        .expect("no stills");
+
+    assert!(
+        html.contains(
+            "<li>Stripe period: 9.9375 to 20 pixels, 3.02 to 6.07 cycles per degree</li>"
+        )
+    );
+}
+
+#[test]
+fn gives_one_stripe_period_once_from_both_default_distances() {
+    let mut result = itu_pattern();
+    let found = result.failures[0]
+        .pattern
+        .as_mut()
+        .expect("a pattern failure");
+    found.shortest_period = found.longest_period;
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![result],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(html.contains(
+        "<li>Stripe period: 20 pixels, 3.02 cycles per degree from the nearest viewing distance, \
+         8.48 from the farthest</li>"
     ));
 }
 

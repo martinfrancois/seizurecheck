@@ -420,7 +420,10 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
         note.contains("the verdicts of ITU-R BT.1702-3 assume"),
         "{note}"
     );
-    assert!(note.contains("seen from 3.2 picture heights"), "{note}");
+    assert!(
+        note.contains("seen from 3.2 to 9 picture heights"),
+        "{note}"
+    );
 }
 
 #[test]
