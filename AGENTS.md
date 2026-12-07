@@ -24,9 +24,11 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - Nothing that may not be shared goes into the repository, in any form. No standards document or
   extract of one goes in either, whatever its licence. Restate a standard's rule in your own words
   and cite the clause.
-- Until the first release, keep no compatibility with an earlier state of seizurecheck: rename, remove
-  or change the format, and write no alias, deprecation or migration.
-  [Default workflow](docs/agents/default-workflow.md#before-the-first-release) has the rule.
+- Until version 1.0.0, keep no compatibility with an earlier state of seizurecheck: rename, remove
+  or change the format, and write no alias, deprecation, migration or fallback for an earlier
+  format. From the first release on, mark each breaking change with `!` and a `BREAKING CHANGE:`
+  paragraph instead. [Default workflow](docs/agents/default-workflow.md#before-version-100) has
+  the rule.
 - A contributor's pull request for an existing issue waits until the contributor holds that
   issue: they claim it by commenting `/take`, and the claim bot assigns it. A new feature starts in
   the Ideas discussions, and only an issue opened after its approval leads to a pull request. A

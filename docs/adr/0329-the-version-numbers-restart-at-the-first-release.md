@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The version numbers restart at the first release
 
+Narrowed by [ADR 0357](0357-breaking-changes-stay-allowed-until-1-0-0.md): from the first release
+on, the numbers change when their meaning changes, and until 1.0.0 seizurecheck reads no earlier
+format of its own.
+
 ## Context and Problem Statement
 
 Three numbers had counted every change since the first commits. The report's `schema_version`

@@ -73,6 +73,22 @@ numbers, which a release never changes.
    to `main`, and `gh workflow run release-please.yml --ref main` starts it by hand. The pull
    request raises the version from the Conventional Commits since the last release and writes
    `CHANGELOG.md`. The first release is 0.1.0.
+
+   Until version 1.0.0 a breaking change raises the minor version, and release-please lists it
+   under "⚠ BREAKING CHANGES" in the changelog section, which also becomes the release notes
+   ([ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)). Read the merged pull
+   requests since the last release: every breaking change, as `CONTEXT.md` defines it, must be in
+   that list, with what to do instead. If one is missing or says too
+   little, add a section to the body of its merged pull request, and release-please uses it as
+   that pull request's commit message on its next run:
+
+   ```text
+   BEGIN_COMMIT_OVERRIDE
+   feat!: rename --foo to --bar
+
+   BREAKING CHANGE: --foo is now --bar; change scripts that pass --foo.
+   END_COMMIT_OVERRIDE
+   ```
 2. Run CI on it. GitHub starts no workflow for a pull request that a workflow opened, so start it
    yourself on the pull request's branch:
 

@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # No compatibility with an earlier seizurecheck before the first release
 
+Narrowed by [ADR 0357](0357-breaking-changes-stay-allowed-until-1-0-0.md): the rule lasts until
+the owner declares 1.0.0, not until the first release, and each breaking change is marked instead.
+
 ## Context and Problem Statement
 
 seizurecheck has no release and no tag yet, and the owner states that nobody else uses it. Still, parts
@@ -64,7 +67,7 @@ format it expects.
 
 ### Confirmation
 
-`docs/agents/default-workflow.md`, section "Before the first release", states the rule for every
+`docs/agents/default-workflow.md`, section "Before version 1.0.0", states the rule for every
 change, and reviews hold changes to it. The test `refuses_a_previous_file_of_another_format` in
 `xtask/src/results.rs` checks that the release results compare only with their own format, and
 the requirement "Compare with the preceding release of the same format" of the
