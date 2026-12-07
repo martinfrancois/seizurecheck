@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; offered with Q13 and not answered separately"]
+decision-makers: [martinfrancois, "implementing coding agent, which made the choice on 2026-11-13 under the owner's autonomy rule before the owner chose the same on 2026-12-07"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -49,10 +49,21 @@ Each release must:
 - ship FFmpeg's licence text;
 - state the exact FFmpeg source reference and the configure flags used.
 
-Origin: agent reading, not legal advice, which the owner did not contest. It is recorded as an agent
-choice under the owner's autonomy rule ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)) because
-it is easy to change: switching to separate library files changes the packaging, not the code. The
-owner should confirm it, or choose the checklist route, before the first public release.
+Origin: agent reading, not legal advice, which the owner did not contest. The agent first recorded
+it as an agent choice under the owner's autonomy rule
+([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)), because it judged the choice
+easy to change. [Issue 401](https://github.com/martinfrancois/seizurecheck/issues/401) later put
+a switch to separate library files at several days of work on all five release targets.
+
+The owner chose the packaging himself on 2026-12-07
+([issue 401: how the release programs carry FFmpeg](https://github.com/martinfrancois/seizurecheck/issues/401)).
+On 2026-12-03, asked to confirm the choice, he asked whether it was tied to the repository being
+private. It is not. The part that depends on the private phase is the separate public repository
+that builds FFmpeg ([ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)). Asked again
+whether the downloads should carry FFmpeg inside the program or as separate library files next to
+it, he chose "Inside the program". The licence duties that remain are tracked in
+[issue 399: the licence notices in the release archives](https://github.com/martinfrancois/seizurecheck/issues/399)
+and [issue 400: FFmpeg's source with its patches and the rebuild steps](https://github.com/martinfrancois/seizurecheck/issues/400).
 
 ### Consequences
 
