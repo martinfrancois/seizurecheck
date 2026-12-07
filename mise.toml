@@ -13,6 +13,10 @@ node = "24.22.2"
 "aqua:koalaman/shellcheck" = "0.11.0"
 # Builds and runs the fuzz target of the decoder, crates/seizurecheck-decode/fuzz.
 "cargo:cargo-fuzz" = "0.13.1"
+# Record the README's demo and draw it as GIF images, docs/demo/record.sh. Why:
+# docs/adr/0350-the-readme-serves-six-goals-for-the-person-with-a-video.md.
+"github:asciinema/asciinema" = "3.2.1"
+"github:asciinema/agg" = "1.9.0"
 
 [env]
 # OpenSpec sends anonymous usage statistics unless this is set.

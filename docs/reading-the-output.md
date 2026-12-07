@@ -200,6 +200,29 @@ get verdicts for your screen, state its picture size and your distance from it i
 seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
 ```
 
+## Interlaced video and field presentation
+
+The default measures stored pictures. Select `--presentation spatial-bob-repeat` to measure
+an explicit field reconstruction. Each field repeats its own rows to full height, in the
+stated field order. A 25-picture-per-second interlaced source produces 50 samples per second.
+This is a chosen measurement assumption, not a claim about an unknown player's output.
+
+The supported encoded domain includes FFV1 in indexed AVI with exact stream timing and
+MPEG-2 frame pictures in MPEG transport streams with explicit, unique presentation timestamps.
+Picture intervals must agree exactly with the declared source cadence, including the final
+picture. Reordered B pictures are supported when their timestamps and picture metadata match.
+Missing timestamps, repeated fields, cadence gaps, changing field order or format, unproved
+crop parity, unsupported chroma assignment and HDR return no verdict in this mode.
+MPEG-2 field-coded pictures remain unsupported.
+
+Flash and pattern analysis, time-range selection and HTML still replay use the same prepared
+samples. Reports name the assumption and timing provenance, distinguish source pictures from
+samples, and identify the source picture and field of each reported failure and still.
+Library callers use `PresentedVideo` for this model. Raw `VideoFile` iteration retains its
+stored-picture behavior. Explicit presentation requires a source that has not already been read.
+[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) has the
+decision.
+
 ## Checking a time range
 
 `--from TIME` and `--to TIME` check only the part of the file between the two times, counted

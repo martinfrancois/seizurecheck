@@ -215,6 +215,70 @@ same goal as seizurecheck. The owner pointed to it as the model for how good sei
   tools and says none of three it names strictly follows the standards, but it scores no tool. No
   published per-tool score on Trace's videos was found, so seizurecheck publishing its own would be new.
 
+## What a user gets from each tool
+
+Checked on 2026-12-07 at each tool's own page, repository or manual, for the comparison in the
+[README](../../README.md#why-seizurecheck-and-when-another-tool-fits-better). The README's table
+is a short extract of this section: a change to one changes the other in the same pull request.
+Prices are those the pages state, without VAT.
+
+- **HardingFPA** (Cambridge Research Systems). Sold with an annual or perpetual licence, or
+  rented in the UK for a week or more; [no prices
+  published](https://www.hardingfpa.com/support/how-to-get-a-hardingfpa-system/). The
+  [Desktop](https://www.hardingfpa.com/hardingfpa-for-broadcast/broadcast-industry/hardingfpa-desktop/)
+  runs on Windows 10 22H2 or later and macOS 13.6 or later, names "Version 7", checks "Ofcom, Japan
+  NAB and ITU-R BT.1702 variants", reads MXF, MOV, AVI and MP4 files with file analysis depending on
+  the licence, takes live SDI or HDMI, and shows "frame-by-frame results, colour-coded masks" and a
+  PDF certificate. Its method is not published. The UK broadcasters' [list of PSE test
+  devices](https://www.thedpp.com/downloads) (V3.4.1, last changed 28 February 2020) names it.
+- **Online tests with the Harding analyser.** [HardingTest.com](https://hardingtest.com/pricing),
+  run by Vanderquest Limited, takes an upload and tests under Ofcom (ITC), Japan NAB 2006 or
+  ITU-R BT.1702-3 from £30; page 2 of its report gives the "problem timecodes". [OnlineFlashTest.com](https://www.onlineflashtest.com/RateCard.aspx),
+  by Clearcast and Cambridge Research Systems, takes an upload of up to 4 GB and tests under
+  Ofcom's guidance for £50 (under 2 minutes) to £350 (under 240 minutes); its
+  [formats](https://www.onlineflashtest.com/AcceptedFormats.aspx) reach 1920 by 1080, and its
+  certificate gives a [frame by frame analysis](https://www.onlineflashtest.com/HowItWorks.aspx)
+  of a failure.
+- **PEAT 1.6** (Trace Center). [Free](https://trace.umd.edu/peat/), Windows only, reads AVI, and
+  states that it applies WCAG 2.0 Success Criterion 2.3.1. Its [user
+  guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/) shows
+  luminance and red flash activity as lines on a graph over time, marks failing areas in red, and
+  prints reports of the failures;
+  [issue 484](https://github.com/martinfrancois/seizurecheck/issues/484) records where its
+  measured behaviour differs. Its download is dated 2017-02-15, its analysis engine is
+  proprietary, and "Use of PEAT to assess material commercially produced for television
+  broadcast, film, home entertainment, or gaming industries is prohibited".
+- **EA IRIS.** [Free, BSD-3-Clause](https://github.com/electronicarts/IRIS), a C++ library with an
+  example console app, built from source with CMake and vcpkg. Its last tagged release is 1.1.0
+  of 2024-04-21; EA merged newer code on 2026-12-02 without a tag (commit 6b901dee). It names no standard, writes per-frame CSV or JSON results, and its README says it
+  "is not intended to guarantee, certify or otherwise validate" compliance.
+- **Flash Lint.** [Free, GPL-3.0](https://github.com/rajathtirumangalam/flashlint), runs in the
+  browser with nothing uploaded, applies WCAG 2.3.1 and 2.3.2 on a copy 128 to 256 pixels wide,
+  and gives timestamps and the measured value of each finding. Its README says it "has not been
+  validated against clinical data or the official PEAT or Harding FPA tools".
+- **Video Audit.** Its [free tool](https://video-audit.com/free-tool) runs in the browser:
+  "Processing runs locally in your browser. Video data never leaves your device." It needs "No
+  account, signup, or credit card", takes MP4, MOV, WEBM, MKV, AVI and M4V files "Up to ~1 GB
+  (browser memory limit)", and lets you choose between "WCAG 2.2 (Web), Ofcom 2017 (UK
+  Broadcast), Trace24 (Consensus), and NHK/JBA (Japan Broadcast)". Its results show a timeline,
+  frame previews with the flashing areas marked, and a log of "precise timecodes, failing
+  standards, and hazard sizes". Its [pricing](https://video-audit.com/pricing) offers cloud
+  tiers at $29 and $69 a month as an early access pilot, which add ITU-R and ISO, "Moving pattern
+  checks" and PDF reports. Its [terms](https://video-audit.com/terms) call the analysis engine
+  proprietary and forbid reverse engineering it, and say that a result with "zero detected
+  violations does NOT warrant or guarantee" that media will not provoke seizures. Its
+  [About page](https://video-audit.com/about) names one independent software engineer as its
+  creator. None of the pages read (home, free tool, pricing, roadmap, terms, about, and the blog
+  post [comparing the standards](https://video-audit.com/blog/seizure-safety-standards-compared))
+  describes its method or how it was validated. It is in W3C's [list of evaluation
+  tools](https://www.w3.org/WAI/test-evaluate/tools/list/), whose page says that inclusion "does
+  not indicate endorsement by W3C". Nobody has run it on this project's test material.
+- **UK delivery.** ITV's [AS-11 delivery
+  specification](https://assets.ctfassets.net/870j9u9p7ed7/2OA0ey8lWCqz7Ofk5seQRW/9f7485edc3188709cee3cf8e7b74415c/ITV_AS11_PROGRAMME_DELIVERY_SPECIFICATION_Version_6.4_AUGUST_2024.pdf)
+  (version 6.4, August 2024, section 3.2.1) asks for a PDF pass certificate with every programme,
+  from a device that meets Ofcom's guidance, and points to the list above. The list says that
+  Ofcom has stated that automatic testing devices are "not a guarantee of compliance".
+
 ## How seizurecheck differs from IRIS
 
 The owner asked that seizurecheck not be "just making an IRIS remake"

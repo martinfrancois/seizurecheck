@@ -21,6 +21,20 @@ the specifications are under [openspec/](../openspec/).
 - To change how seizurecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
   [agents/](agents/) first.
 
+## The crates
+
+The analysis lives in the `seizurecheck-core` library. The `seizurecheck-report` crate writes the
+JSON report, with a published schema in
+[`crates/seizurecheck-report/schema/report.schema.json`](../crates/seizurecheck-report/schema/report.schema.json),
+and the HTML report as one file that never animates;
+[`example-report.html`](../crates/seizurecheck-report/tests/data/example-report.html) shows one.
+The `seizurecheck-decode` crate reads a video file or an animated image through a decode-only
+FFmpeg build and hands out its frames with exact timestamps and the colour description. Its tests
+pass on Linux. On macOS and Windows they passed on an earlier state of the crate, and
+[local CI](agents/local-ci.md) says what is unverified there. The `seizurecheck-testgen` crate
+renders test definitions, the Trace Center's among them, to frames in memory with the expected
+verdict per standard, and `seizurecheck-cli` is the command.
+
 ## Decision records
 
 `adr/` holds one record per decision in [MADR 4](https://adr.github.io/madr/) form, numbered in the
@@ -665,6 +679,9 @@ How the work is run:
   the pull request template and the issue forms ask for the AI prompts, and an outside
   contributor's pull request waits until its author ticks the understanding box
 - [ADR 0037](adr/0037-build-order.md): the build order
+- [ADR 0350](adr/0350-the-readme-serves-six-goals-for-the-person-with-a-video.md): the README
+  serves six goals for the person with a video, in the order of [The README](agents/readme.md),
+  with a demo recorded from a script that passes every rule set
 
 ## Reference set
 

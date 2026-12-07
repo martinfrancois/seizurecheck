@@ -244,6 +244,7 @@ the decision.
 - [Rust style and determinism](rust-style.md)
 - [Dependencies](dependencies.md)
 - [Documentation and writing](documentation-and-writing.md)
+- [The README](readme.md)
 - [Local CI and platforms](local-ci.md)
 - [What must never be committed](never-commit.md)
 - [Issues: status, labels and triage](issue-triage.md)

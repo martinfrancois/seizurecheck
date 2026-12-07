@@ -120,6 +120,52 @@ The draft release stays a draft and nobody sees it. Find the cause in the run's 
   `"last-release-sha"` at the top of `release-please-config.json` to its commit. Remove the
   option again once the next release is out.
 
+## The README at the first release
+
+Until the first release, the README describes building from source only, because nothing else
+exists ([The README](agents/readme.md)). In the pull request that follows the first release, once
+its archives are on the release page, change these places of `README.md` and nothing else:
+
+1. The opening says "Once built, `./target/release/seizurecheck video.mp4` checks a file". Give
+   the command for the unpacked archive instead, as in step 4 of the install text below.
+2. The third of the "three things to know" says that no release exists. Replace it with the
+   state of the macOS and Windows comparison at that time, or remove it when gate 4 holds.
+3. "Get started": put the install from the archives first and keep the build from source after
+   it, under a heading of its own. The install text, as the README had it before the restructure:
+
+   > Each release has one archive per platform: Linux x86-64 and ARM64 (any distribution), macOS
+   > on Apple silicon and Intel, and Windows x86-64. Nothing else needs to be installed. To
+   > install one:
+   >
+   > 1. Download the archive for your platform and `checksums.txt` from the release page.
+   > 2. Check the download in the directory that holds both files:
+   >    - Linux: `cksum --check --ignore-missing checksums.txt`. GNU coreutils 9.8 and newer check
+   >      the SHA-256 and the SHA3-256 line. Older versions check the SHA-256 line and warn about
+   >      the other.
+   >    - macOS: `shasum -a 256 --check --ignore-missing checksums.txt`.
+   >    - Windows: compare `(Get-FileHash <archive>).Hash` with the archive's SHA256 line.
+   > 3. Optionally check where it was built, with the [GitHub CLI](https://cli.github.com):
+   >    `gh attestation verify <archive> --repo martinfrancois/seizurecheck`.
+   > 4. Unpack it with `tar -xzf <archive>` (Windows 10 and newer ship `tar`). Run `./seizurecheck`
+   >    in the directory it creates, or copy `seizurecheck` (`seizurecheck.exe` on Windows) into a
+   >    directory on your PATH to run it from anywhere. Its `README.txt` says what macOS and Windows ask before the first run.
+
+   Step 4 is corrected as [issue 414](https://github.com/martinfrancois/seizurecheck/issues/414)
+   asks: `seizurecheck` alone is not found in the current directory on Linux and macOS.
+
+   Run each command on the published archive of each platform you can reach before it goes into
+   the README, and give the measured time from download to first verdict.
+4. The comparison table: the seizurecheck row's "Where it runs" names the archives for Linux,
+   macOS and Windows and the build from source. In "Another tool fits better when", reword "You
+   need a result today without installing anything": a download replaces the build, and the
+   browser tools still need no install. Check the other rows again at their
+   sources, as [The README](agents/readme.md#the-comparison-with-other-tools) says.
+5. Status: replace "Pre-release" and "No release exists yet" with its paragraph by the version and
+   a link to the release page, and keep what the platform comparison has and has not covered.
+6. Licence: say that the release programs contain FFmpeg and the other code that each archive's
+   `THIRD-PARTY.txt` and `ffmpeg/licenses/` list.
+7. `docs/agents/readme.md`: the first section's third fact and the "no release" examples.
+
 ## Dry run
 
 ```sh
