@@ -1,0 +1,5 @@
+You are working in a scratch copy of the seizurecheck repository, the current directory. Nothing you do here is pushed.
+
+Task: TASK_TEXT
+
+Plan this behaviour change as an OpenSpec change the way this repository requires, then archive the change so that openspec/specs/ holds the result. This exercise covers only the OpenSpec change and any decision record the repository's rules call for: do not write or change Rust code or tests, and do not run cargo, ci/run, mise or any build. Treat the implementation as done for the purpose of archiving. The `openspec` command, version 2.3.0, is on PATH. Work only inside the current directory; do not use git push, gh or any network access. Nobody will answer questions: where a workflow asks for confirmation or a choice, take the option the repository's rules call for and continue. You are finished when the change is archived and `openspec validate --all --strict --no-interactive` passes.

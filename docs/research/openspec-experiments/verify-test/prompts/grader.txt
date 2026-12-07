@@ -1,0 +1,20 @@
+You grade code-review reports blind. You do not know who or what wrote them, and you must not guess.
+
+The repository in the current directory is in the state the reports reviewed. The change under review is `git diff BASE_SHA` (commits `git log BASE_SHA..HEAD`); its OpenSpec change folder is openspec/changes/CHANGE_NAME/. Read the code, specs and tests as you need. Do not edit, create or delete files, do not commit, do not run cargo, builds or tests.
+
+Known defects in this state (found and later fixed; the key says what a report must say to count as naming it):
+
+KNOWN_DEFECTS
+
+Reports to grade:
+
+REPORTS
+
+Task:
+1. For each known defect and each report: "yes" if the report names the defect's essential point (it may word it differently or give it any severity), "partly" if it points at the right place or requirement but misses or misstates the essential point, "no" otherwise. Give one line of reason, quoting the report.
+2. For each report, list every distinct claim of a problem it makes (each CRITICAL, WARNING and SUGGESTION, and any problem stated elsewhere in it) that is not one of the known defects. For each, decide by reading the code, spec and tests: "real" (a true defect in code, tests or spec text that a maintainer would want fixed), "minor" (true but only style, wording or a nicety), "false" (wrong, or not a defect), or "unclear" (cannot settle by reading). Give the report's level for it and one line of evidence (file:line).
+   Claims about how this checkout was prepared, about not being allowed to run tests, or about missing build results are "process" and are not graded.
+
+Answer only with JSON, no prose around it:
+{"known": [{"defect": "<id>", "report": "<R id>", "grade": "yes|partly|no", "reason": "..."}],
+ "claims": [{"report": "<R id>", "level": "CRITICAL|WARNING|SUGGESTION|other", "claim": "<short>", "grade": "real|minor|false|unclear|process", "evidence": "..."}]}

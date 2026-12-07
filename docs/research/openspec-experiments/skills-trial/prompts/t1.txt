@@ -1,0 +1,1 @@
+When an H.264 stream skips frame numbers, the damage error should also say how many frames are missing, for example "the stream goes from frame number 3 to 5, 1 frame missing".

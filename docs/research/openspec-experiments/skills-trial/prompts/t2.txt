@@ -1,0 +1,1 @@
+Add an option --quiet that turns off the progress line on standard error even when standard error is a terminal. The summary and errors are printed as before.
