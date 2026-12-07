@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The summary uses the words of the HTML report
 
+Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md), which keeps the words of the HTML report in the summary but
+puts each measurement of a failure on a line of its own and leaves the photometric model to the
+reports.
+
 ## Context and Problem Statement
 
 The command prints a plain-text summary of the verdicts, and the HTML report states the same

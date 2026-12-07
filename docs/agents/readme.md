@@ -146,6 +146,8 @@ Nothing in the README may itself be a seizure risk:
   text and background in both themes (about 16:1 with the colours in `record.sh`).
 - agg draws no blinking cursor, and the session prints its output in whole lines, with pauses of
   seconds between commands.
+- `record.sh` makes the window as tall as the last command's output, so the last frame, which is
+  also the still, shows that whole result, and refuses more than 48 rows.
 - `record.sh` runs seizurecheck on each animated GIF and fails unless every rule set passes. Say
   in the pull request that it passed, with the command and the verdicts.
 - Keep the alt text a description of what happens, and the text block for screen readers and

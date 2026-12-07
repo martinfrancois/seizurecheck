@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The command checks a time range given with --from and --to
 
+Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md):
+the summary gives the time range right after its first line, which counts the verdicts, one
+sentence per line, and says "seizurecheck read from" in place of "as if the file began at".
+
 ## Context and Problem Statement
 
 [ADR 0153](0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md) lets the core analyse

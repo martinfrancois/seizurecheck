@@ -10,37 +10,78 @@ or a fail for each of six published rule sets.
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-still.gif">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/demo-light-still.gif">
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo/demo-dark.gif">
-  <img src="docs/demo/demo-light.gif" alt="Terminal recording. seizurecheck checks slow.apng, a clip in which half the picture and then a red square change once a second: all six rule sets pass. It checks fast.apng, the same picture changing 12.5 times a second: all six fail. The Ofcom result then names the first failure: luminance flashes from 0:01.44 to 0:03.52, at least 7 transitions in one second where the limit is 6, over 56.2% of the frame where the limit is 25%. The text of the recording is below the image.">
+  <img src="docs/demo/demo-light.gif" alt="Terminal recording. seizurecheck checks intro.mp4, a clip in which half the picture and then a red square change once a second: 6 rule sets checked, 0 fail, 6 pass. It checks teaser.mp4, the same picture changing 12.5 times a second: 6 fail, 0 pass, and each rule set names its first failure with its time, the measured value and the limit, for example luminance flashes from 0:01.44 to 0:03.52, at least 7 transitions in one second where the limit is 6. WCAG 2.3.1, the Trace Center proposal and the NHK/JBA guideline, which fail more than once, add how many more failures the report holds. Each run ends with the name of its HTML report. The text of the recording is below the image.">
 </picture>
 
 The recording shows the terminal only, never the clips, and seizurecheck passes it under every
-rule set. Both clips are the repository's own test material, written by `cargo xtask demo-clips DIR`.
+rule set. Both clips are in `docs/demo`; play only `intro.mp4`.
 
 <details>
 <summary>Text of the recording</summary>
 
 ```text
-$ # slow.apng: half the picture, then a red square, change once a second
-$ seizurecheck slow.apng | grep 'analysis version'
+$ seizurecheck intro.mp4
+6 rule sets checked: 0 fail, 6 pass. Exit code 0.
+
 ITU-R BT.1702-3 (11/2023), analysis version 1: pass
 Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: pass
 WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: pass
 ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: pass, provisional
 Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: pass
 NHK/JBA guideline (revision of 1 April 2020), analysis version 1: pass
-$ # fast.apng: the same picture, changing 12.5 times a second
-$ seizurecheck fast.apng | grep 'analysis version'
-ITU-R BT.1702-3 (11/2023), analysis version 1: fail
-Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail
-WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: fail
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: fail, provisional
-Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: fail
-NHK/JBA guideline (revision of 1 April 2020), analysis version 1: fail
-$ seizurecheck --standard ofcom-annex-1 fast.apng | head -n 4
-Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail
-  Light measured with the sRGB curve, white at 200 cd/m2.
-  The video would still fail under the lenient readings seizurecheck evaluates for this rule set.
-  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, paragraph 3.1.1: at least 7 transitions in one second (the limit is 6; more than 6 fails); Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+
+Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.
+Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.
+To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.
+
+The verdicts rest on 51 interpretations of the standards; the reports list each with its lenient reading.
+seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.
+
+Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
+Full report:      intro.mp4.seizurecheck.html
+$ seizurecheck teaser.mp4
+6 rule sets checked: 6 fail, 0 pass. Exit code 1.
+
+ITU-R BT.1702-3 (11/2023), analysis version 1: fail (1 failure)
+  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, Guideline 1:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail (1 failure)
+  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, paragraph 3.1.1:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: fail (2 failures)
+  Luminance flashes, 0:01.44 to 0:04.96, general flash and red flash thresholds:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 100% of a 22 x 17 pixel window at column 0, row 0 (the limit is 25%; more than 25% fails)
+  and 1 more failure: see the report.
+ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: fail, provisional (1 failure)
+  Luminance flashes, 0:01.44 to 0:03.52, 5.2.1:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: fail (2 failures)
+  Luminance flashes, 0:01.44 to 0:04.96, main provision, luminance transitions:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (fails when any pixel exceeds the count)
+  and 1 more failure: see the report.
+NHK/JBA guideline (revision of 1 April 2020), analysis version 1: fail (3 failures)
+  Luminance flashes, 0:01.44 to 0:03.52, rule 1 (3):
+    Limit: the strength of the relaxed tier, a run of more than 40 cd/m2
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Area with a stronger run: 55.4% of the frame (the limit is 25%; more than 25% fails)
+  and 2 more failures: see the report.
+
+Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.
+Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.
+To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.
+
+The verdicts rest on 52 interpretations of the standards; the reports list each with its lenient reading.
+seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.
+
+Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
+Full report:      teaser.mp4.seizurecheck.html
 ```
 
 </details>
@@ -167,17 +208,23 @@ what a verdict does and does not mean.
 ## Usage
 
 ```sh
-seizurecheck video.mp4                                   # every rule set, summary on screen
+seizurecheck video.mp4                                   # every rule set, summary on screen, HTML report
 seizurecheck --standard itu-r-bt1702-3,wcag-2-3-1 video.mp4
 seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
 seizurecheck --json report.json --html report.html video.mp4
 seizurecheck --json - video.mp4 > report.json            # JSON in place of the summary
+seizurecheck --no-html video.mp4                         # no HTML report
 seizurecheck --from 5:00 --to 5:20 film.mov               # only that time range
 seizurecheck --threads 4 video.mp4                       # analyse on 4 threads, same verdicts
 ```
 
 The examples write `seizurecheck` for the program. After the build it is
 `./target/release/seizurecheck`; copy it into a directory on your PATH to run it from anywhere.
+
+A run writes the HTML report as `video.mp4.seizurecheck.html` in the current folder, or in the
+temporary folder when the current one takes no file, and the summary's last line says where.
+Print it from a browser to get a PDF
+([issue 559](https://github.com/martinfrancois/seizurecheck/issues/559)). `--no-html` writes none.
 
 The input is a video file or an animated image; [Get started](#get-started) names the common
 formats. The output is a summary, a JSON report and a self-contained HTML report that never
@@ -195,7 +242,8 @@ in step with it.
 | `--screen-mm <WIDTHxHEIGHT>` | The width and height of the screen's picture in whole millimetres, for example 509x286. Needs `--viewing-distance-mm`. |
 | `--viewing-distance-mm <DISTANCE>` | The distance from the viewer's eyes to the screen in whole millimetres. Needs `--screen-mm`. |
 | `--json <PATH>` | Write the JSON report to PATH, or to standard output in place of the summary when PATH is `-`. |
-| `--html <PATH>` | Write the HTML report to PATH. |
+| `--html <PATH>` | Write the HTML report to PATH. Without it, and unless `--json -` is given, a run writes it as FILE's name followed by `.seizurecheck.html` in the current folder, or in the temporary folder. |
+| `--no-html` | Write no HTML report. Can't be given with `--html`. |
 | `--from <TIME>` | Check only the part of the file from TIME on, written as `90.5`, `1:30.5` or `1:01:30`. The verdicts then cover that part only. |
 | `--to <TIME>` | Check only the part of the file up to TIME, written as for `--from`. |
 | `--threads <N>` | Analyse each frame on N threads. Without it, one per processor. The verdicts are the same for every N. |
@@ -337,7 +385,7 @@ digests and the research notes.
 ## Status
 
 Pre-release. `seizurecheck <file>` decodes a video file or an animated image, analyses it, prints a
-pass or a fail per rule set, and writes a JSON and an HTML report on request.
+pass or a fail per rule set, writes an HTML report, and a JSON report on request.
 
 Until version 1.0.0, any minor release may break options, the report, the exit codes or the
 library; the changelog lists each breaking change and what to do instead.

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The motion note says that a failure from motion alone may be a false alarm
 
+Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md): the summary gives the share and both outcomes on two lines under
+the failure, and the reports keep the words of the interpretation.
+
 ## Context and Problem Statement
 
 Motion stays in the flash count after a fourth attempt

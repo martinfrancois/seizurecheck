@@ -23,11 +23,11 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    command()
+    let mut command = command();
+    command
         .args(["--threads", &threads_per_test().to_string()])
-        .args(arguments)
-        .output()
-        .expect("the seizurecheck binary starts")
+        .args(arguments);
+    in_a_directory_of_its_own(command)
 }
 
 /// Runs `seizurecheck` with exactly `arguments` and waits for it to end: for a test that needs its
@@ -38,7 +38,21 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    let mut command = command();
+    command.args(arguments);
+    in_a_directory_of_its_own(command)
+}
+
+/// Runs `seizurecheck` with `arguments` on this test's share of the processors in `directory`,
+/// where a run writes its automatic HTML report, and waits for it to end.
+pub fn seizurecheck_in<I, S>(directory: &Path, arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     command()
+        .current_dir(directory)
+        .args(["--threads", &threads_per_test().to_string()])
         .args(arguments)
         .output()
         .expect("the seizurecheck binary starts")
@@ -49,6 +63,18 @@ fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_seizurecheck"));
     command.env_remove("NO_COLOR");
     command
+}
+
+/// Runs `command` in a new empty directory and removes the directory afterwards, so the HTML
+/// report a run writes without being asked lands neither in the repository nor beside a test's
+/// other files.
+fn in_a_directory_of_its_own(mut command: Command) -> Output {
+    let directory =
+        tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("the run directory is created");
+    command
+        .current_dir(directory.path())
+        .output()
+        .expect("the seizurecheck binary starts")
 }
 
 /// The threads of one command. The tests of a file run side by side, one per processor unless

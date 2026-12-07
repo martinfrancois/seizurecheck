@@ -133,13 +133,33 @@ impl Time {
 
 impl TimeRange {
     /// The note the HTML report starts with, for example "Only part of the file was checked:
-    /// from 0:02.00 to 0:05.00, as if the file began at 0:00.85. Each verdict covers this time
-    /// range only. It says nothing about the rest of the file, and a check of the whole file can
-    /// give another result in this time range."
+    /// from 0:02.00 to 0:05.00. seizurecheck read from 0:00.85, so that the flashes and patterns
+    /// just before the range count. Each verdict covers this time range only and says nothing
+    /// about the rest of the file. A check of the whole file can give another result in this time
+    /// range."
     #[must_use]
     pub fn in_words(self) -> String {
         view::time_range_note(self)
     }
+
+    /// The sentences of [`TimeRange::in_words`], each on its own.
+    #[must_use]
+    pub fn in_sentences(self) -> [String; 4] {
+        view::time_range_sentences(self)
+    }
+}
+
+/// The sentence of the HTML report that says how transitions, which the measurements count, make
+/// flashes, which the standards and most readers speak of.
+pub const TRANSITIONS_MAKE_FLASHES: &str = view::TRANSITIONS_MAKE_FLASHES;
+
+/// How many rule sets were checked and how many of them fail and pass, in the words the HTML
+/// report opens with, for example "6 rule sets checked: 6 fail, 0 pass."
+#[must_use]
+pub fn verdict_counts_in_words<'a>(
+    rule_sets: impl IntoIterator<Item = &'a RuleSetResult>,
+) -> String {
+    view::counts(rule_sets)
 }
 
 impl UnstatedLength {
@@ -166,6 +186,14 @@ impl ViewingCondition {
     #[must_use]
     pub fn in_words(&self) -> String {
         view::viewing_description(self)
+    }
+
+    /// What the default viewing condition assumes, for example "the video fills a 1920 x 1080
+    /// CSS-pixel display; patterns are seen from 3.2 to 9 picture heights", the part on patterns
+    /// only when `patterns` is true, or `None` for a stated one.
+    #[must_use]
+    pub fn assumption_in_words(&self, patterns: bool) -> Option<String> {
+        view::viewing_assumption(self, patterns)
     }
 }
 
@@ -235,6 +263,15 @@ impl RuleSetResult {
     #[must_use]
     pub fn verdict_under_lenient_readings_in_words(&self) -> Option<&'static str> {
         view::verdict_under_lenient_readings(self)
+    }
+
+    /// The failures from the earliest start to the latest. A result lists its flash failures
+    /// before its pattern failures; failures that start at the same time keep that order.
+    #[must_use]
+    pub fn failures_in_time_order(&self) -> Vec<&Failure> {
+        let mut failures: Vec<&Failure> = self.failures.iter().collect();
+        failures.sort_by(|first, second| first.start.cmp_exact(second.start));
+        failures
     }
 }
 

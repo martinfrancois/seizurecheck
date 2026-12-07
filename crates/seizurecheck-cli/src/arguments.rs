@@ -45,8 +45,8 @@ pub struct Check {
     pub viewing_condition: ViewingCondition,
     /// Where the JSON report goes, if anywhere.
     pub json: Option<Destination>,
-    /// Where the HTML report goes, if anywhere.
-    pub html: Option<PathBuf>,
+    /// Where the HTML report goes.
+    pub html: Html,
     /// The part of the file to check, or `None` for the whole file.
     pub time_range: Option<TimeRange>,
     /// How many threads analyse each frame.
@@ -54,6 +54,29 @@ pub struct Check {
     /// The bytes the analysis may hold, as `--memory-mb` states them, or `None` for what the
     /// system has available.
     pub memory: Option<u64>,
+}
+
+/// Where the HTML report is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Html {
+    /// Beside the summary, without being asked: named after the file and placed in the working
+    /// directory, or in the directory for temporary files when that one takes no file. Why:
+    /// `docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`.
+    Automatic,
+    /// At the path `--html` gives.
+    At(PathBuf),
+    /// Nowhere, as `--no-html` asks.
+    Off,
+}
+
+impl Html {
+    /// The path `--html` gives, if it gives one.
+    pub fn path(&self) -> Option<&PathBuf> {
+        match self {
+            Self::At(path) => Some(path),
+            Self::Automatic | Self::Off => None,
+        }
+    }
 }
 
 /// Where a report is written.
@@ -114,9 +137,15 @@ struct Arguments {
     #[arg(long, value_name = "PATH")]
     json: Option<PathBuf>,
 
-    /// Write the HTML report to PATH.
+    /// Write the HTML report to PATH. Without it, a run that prints the summary writes the HTML
+    /// report to FILE's name with .seizurecheck.html added, in the working directory, or in the
+    /// directory for temporary files when the working directory takes no file.
     #[arg(long, value_name = "PATH")]
     html: Option<PathBuf>,
+
+    /// Write no HTML report. Can't be given with --html.
+    #[arg(long, conflicts_with = "html")]
+    no_html: bool,
 
     /// Check only the part of the file from TIME on, counted from the first frame: seconds,
     /// such as 90 or 90.5, minutes and seconds, such as 1:30.5, or hours, minutes and seconds,
@@ -213,7 +242,12 @@ pub fn parse(arguments: &[OsString]) -> Request {
         rule_sets,
         viewing_condition,
         json,
-        html: parsed.html,
+        html: match (parsed.html, parsed.no_html) {
+            (Some(path), _) => Html::At(path),
+            // clap refuses --no-html next to --html.
+            (None, true) => Html::Off,
+            (None, false) => Html::Automatic,
+        },
         time_range,
         // The work of a frame splits over the threads with the same result on any number, so
         // the default can follow the machine. See

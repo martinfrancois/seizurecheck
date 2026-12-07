@@ -1,21 +1,62 @@
-$ # slow.apng: half the picture, then a red square, change once a second
-$ seizurecheck slow.apng | grep 'analysis version'
+$ seizurecheck intro.mp4
+6 rule sets checked: 0 fail, 6 pass. Exit code 0.
+
 ITU-R BT.1702-3 (11/2023), analysis version 1: pass
 Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: pass
 WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: pass
 ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: pass, provisional
 Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: pass
 NHK/JBA guideline (revision of 1 April 2020), analysis version 1: pass
-$ # fast.apng: the same picture, changing 12.5 times a second
-$ seizurecheck fast.apng | grep 'analysis version'
-ITU-R BT.1702-3 (11/2023), analysis version 1: fail
-Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail
-WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: fail
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: fail, provisional
-Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: fail
-NHK/JBA guideline (revision of 1 April 2020), analysis version 1: fail
-$ seizurecheck --standard ofcom-annex-1 fast.apng | head -n 4
-Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail
-  Light measured with the sRGB curve, white at 200 cd/m2.
-  The video would still fail under the lenient readings seizurecheck evaluates for this rule set.
-  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, paragraph 3.1.1: at least 7 transitions in one second (the limit is 6; more than 6 fails); Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+
+Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.
+Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.
+To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.
+
+The verdicts rest on 51 interpretations of the standards; the reports list each with its lenient reading.
+seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.
+
+Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
+Full report:      intro.mp4.seizurecheck.html
+$ seizurecheck teaser.mp4
+6 rule sets checked: 6 fail, 0 pass. Exit code 1.
+
+ITU-R BT.1702-3 (11/2023), analysis version 1: fail (1 failure)
+  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, Guideline 1:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail (1 failure)
+  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, paragraph 3.1.1:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: fail (2 failures)
+  Luminance flashes, 0:01.44 to 0:04.96, general flash and red flash thresholds:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 100% of a 22 x 17 pixel window at column 0, row 0 (the limit is 25%; more than 25% fails)
+  and 1 more failure: see the report.
+ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: fail, provisional (1 failure)
+  Luminance flashes, 0:01.44 to 0:03.52, 5.2.1:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
+Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: fail (2 failures)
+  Luminance flashes, 0:01.44 to 0:04.96, main provision, luminance transitions:
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Flash area: 56.2% of the frame (fails when any pixel exceeds the count)
+  and 1 more failure: see the report.
+NHK/JBA guideline (revision of 1 April 2020), analysis version 1: fail (3 failures)
+  Luminance flashes, 0:01.44 to 0:03.52, rule 1 (3):
+    Limit: the strength of the relaxed tier, a run of more than 40 cd/m2
+    at least 7 transitions in one second (the limit is 6; more than 6 fails)
+    Area with a stronger run: 55.4% of the frame (the limit is 25%; more than 25% fails)
+  and 2 more failures: see the report.
+
+Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.
+Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.
+To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.
+
+The verdicts rest on 52 interpretations of the standards; the reports list each with its lenient reading.
+seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.
+
+Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
+Full report:      teaser.mp4.seizurecheck.html

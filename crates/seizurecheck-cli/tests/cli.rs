@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, scratch, seizurecheck,
-    seizurecheck_as_given, stderr, stdout, write_apng,
+    seizurecheck_as_given, seizurecheck_in, stderr, stdout, write_apng,
 };
 
 /// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
@@ -278,20 +278,28 @@ fn a_flashing_video_fails_and_the_summary_names_the_failure() {
         .collect();
     assert_eq!(verdicts.len(), 1, "{summary}");
     assert!(verdicts[0].starts_with("ITU-R BT.1702-3 (11/2023), analysis version "));
-    assert!(verdicts[0].ends_with(": fail"), "{}", verdicts[0]);
-    let failure = summary
-        .lines()
-        .find(|line| line.trim_start().starts_with("Luminance flashes, 0:00."))
-        .unwrap_or_else(|| panic!("no failure line in:\n{summary}"));
-    assert!(failure.contains("Annex 1, Guideline 1"), "{failure}");
     assert!(
-        failure
-            .contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)"),
-        "{failure}"
+        verdicts[0].ends_with(": fail (1 failure)"),
+        "{}",
+        verdicts[0]
     );
+    let lines: Vec<&str> = summary.lines().collect();
+    let failure = lines
+        .iter()
+        .position(|line| line.starts_with("  Luminance flashes, 0:00."))
+        .unwrap_or_else(|| panic!("no failure line in:\n{summary}"));
     assert!(
-        failure.contains("100% of the frame (the limit is 25%; more than 25% fails)"),
-        "{failure}"
+        lines[failure].ends_with(", Annex 1, Guideline 1:"),
+        "{}",
+        lines[failure]
+    );
+    assert_eq!(
+        lines[failure + 1],
+        "    at least 7 transitions in one second (the limit is 6; more than 6 fails)"
+    );
+    assert_eq!(
+        lines[failure + 2],
+        "    Flash area: 100% of the frame (the limit is 25%; more than 25% fails)"
     );
 }
 
@@ -313,32 +321,34 @@ fn a_rule_set_that_was_not_selected_does_not_change_the_exit_code() {
         .find(|line| line.starts_with("WCAG 2.0, 2.1 and 2.2"))
         .map(str::to_owned)
         .expect("a WCAG line");
-    assert!(wcag.ends_with(": fail"), "{wcag}");
+    assert!(wcag.ends_with(": fail (1 failure)"), "{wcag}");
     assert_eq!(itu_only.status.code(), Some(0), "{}", stderr(&itu_only));
     assert!(!stdout(&itu_only).contains("WCAG"), "{}", stdout(&itu_only));
 }
 
+/// How each verdict measured the light is a fixed choice of its rule set that the user can't
+/// change, so the HTML report says it under each rule set and the summary leaves it out.
 #[test]
-fn the_summary_says_how_each_verdict_measured_the_light() {
-    let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
-        fixture("h264-420-8-bt709.mp4").as_os_str(),
-    ]);
+fn the_html_report_says_how_each_verdict_measured_the_light() {
+    let directory = scratch("the_html_report_says_how_each_verdict_measured_the_light");
+
+    let output = seizurecheck_in(
+        &directory,
+        [
+            "--standard".as_ref(),
+            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            fixture("h264-420-8-bt709.mp4").as_os_str(),
+        ],
+    );
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let summary = stdout(&output);
-    let lines: Vec<&str> = summary.lines().collect();
-    assert!(lines[0].starts_with("ITU-R BT.1702-3"), "{summary}");
-    assert_eq!(
-        lines[1],
-        "  Light measured with a BT.1886 display, white at 200 cd/m2."
-    );
-    assert!(lines[2].starts_with("Ofcom Guidance Notes"), "{summary}");
-    assert_eq!(
-        lines[3],
-        "  Light measured with Ofcom's voltage table, white at 200 cd/m2."
-    );
+    assert!(!stdout(&output).contains("Light"), "{}", stdout(&output));
+    let html = std::fs::read_to_string(directory.join("h264-420-8-bt709.mp4.seizurecheck.html"))
+        .expect("the automatic HTML report exists");
+    let itu = html.find("<p>Light measured with a BT.1886 display, white at 200 cd/m2.</p>");
+    let ofcom =
+        html.find("<p>Light measured with Ofcom&#39;s voltage table, white at 200 cd/m2.</p>");
+    assert!(itu.is_some() && ofcom.is_some() && itu < ofcom, "{html}");
 }
 
 /// Where the summary of a test build points for what a pass does not cover. A release build
@@ -346,6 +356,9 @@ fn the_summary_says_how_each_verdict_measured_the_light() {
 /// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
 const WHAT_A_PASS_DOES_NOT_COVER: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
+/// Where the summary of a test build points for how to read it.
+const READING_THE_OUTPUT: &str =
+    "https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md";
 
 #[test]
 fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() {
@@ -360,13 +373,12 @@ fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() 
         let output = seizurecheck([video.as_os_str()]);
 
         assert_eq!(output.status.code(), Some(exit_code), "{}", stderr(&output));
-        assert!(stdout(&output).contains("wcag-concurrent-flash-area, docs/adr/0282-"));
-        assert!(stdout(&output).contains("flash-area-is-counted-per-pixel, docs/adr/0045-"));
+        let name = video.file_name().expect("a name").to_string_lossy();
         assert!(
             stdout(&output).ends_with(&format!(
                 "\nseizurecheck does not check flashes on a moving object yet, so a pass says nothing \
-                 about them. These are not the only cases a pass does not cover. The page at \
-                 {WHAT_A_PASS_DOES_NOT_COVER} lists every known one.\n"
+                 about them.\n\nLimits of a pass: {WHAT_A_PASS_DOES_NOT_COVER}\nHow to read this: \
+                 {READING_THE_OUTPUT}\nFull report:      {name}.seizurecheck.html\n"
             )),
             "{}",
             stdout(&output)
@@ -387,14 +399,13 @@ fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options
     ]);
 
     let summary = stdout(&output);
-    let note = summary
-        .lines()
-        .find(|line| line.starts_with("Viewing condition:"))
-        .unwrap_or_else(|| panic!("no viewing condition in:\n{summary}"));
-    assert!(note.contains("1920 x 1080 CSS-pixel display"), "{note}");
-    assert!(note.contains("WCAG 2.0, 2.1 and 2.2"), "{note}");
-    assert!(summary.contains("--screen-mm"), "{summary}");
-    assert!(summary.contains("--viewing-distance-mm"), "{summary}");
+    assert!(
+        summary.contains(
+            "\nAssumed: the video fills a 1920 x 1080 CSS-pixel display.\nTo check your own \
+             screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.\n"
+        ),
+        "{summary}"
+    );
 }
 
 #[test]
@@ -414,14 +425,10 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
     let summary = stdout(&output);
     let note = summary
         .lines()
-        .find(|line| line.starts_with("Viewing condition:"))
-        .unwrap_or_else(|| panic!("no viewing condition in:\n{summary}"));
+        .find(|line| line.starts_with("Assumed: "))
+        .unwrap_or_else(|| panic!("no assumed viewing condition in:\n{summary}"));
     assert!(
-        note.contains("the verdicts of ITU-R BT.1702-3 assume"),
-        "{note}"
-    );
-    assert!(
-        note.contains("seen from 3.2 to 9 picture heights"),
+        note.ends_with("; patterns are seen from 3.2 to 9 picture heights."),
         "{note}"
     );
 }
@@ -625,8 +632,8 @@ fn control_characters_in_an_unknown_option_print_as_escapes() {
     );
 }
 
-/// A video whose name holds control characters gets its verdict, the summary names no file, and
-/// the JSON report gives the name with JSON escapes.
+/// A video whose name holds control characters gets its verdict, the summary names no file but
+/// its automatic report with escapes, and the JSON report gives the name with JSON escapes.
 #[cfg(unix)]
 #[test]
 fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_them() {
@@ -654,12 +661,31 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
     assert_eq!(stderr(&summary), "");
     let text = stdout(&summary);
     let verdict = format!(
-        "ITU-R BT.1702-3 (11/2023), analysis version {}: fail",
+        "ITU-R BT.1702-3 (11/2023), analysis version {}: fail (1 failure)",
         seizurecheck_core::rule_set::ITU_R_BT1702_3.analysis_version
     );
-    assert_eq!(text.lines().next(), Some(verdict.as_str()), "{text}");
+    assert_eq!(text.lines().nth(2), Some(verdict.as_str()), "{text}");
     assert!(!has_control_characters(&text), "{text:?}");
-    assert_eq!(text, stdout(&itu(&plain)));
+    // The summary names no file but the automatic report, whose name shows the control
+    // characters as escapes.
+    let (rest, last) = text
+        .trim_end_matches('\n')
+        .rsplit_once('\n')
+        .expect("several lines");
+    assert_eq!(
+        last,
+        format!("Full report:      {CONTROLS_ESCAPED}.apng.seizurecheck.html")
+    );
+    let plain_text = stdout(&itu(&plain));
+    let (plain_rest, plain_last) = plain_text
+        .trim_end_matches('\n')
+        .rsplit_once('\n')
+        .expect("several lines");
+    assert_eq!(rest, plain_rest);
+    assert_eq!(
+        plain_last,
+        "Full report:      flashing.apng.seizurecheck.html"
+    );
     assert_eq!(report.status.code(), Some(1), "{}", stderr(&report));
     let json = stdout(&report);
     assert!(
@@ -870,8 +896,8 @@ fn a_frame_missing_from_a_constant_rate_is_named_and_the_verdict_stands() {
     assert!(
         stdout(&output).contains(
             "\nThe frames sit on the grid of 25 frames per second, and one slot of that grid \
-             holds no frame, at 0:00.20. Each such slot lost its frame, or shows the frame \
-             before it for longer. A file can lose a frame and still decode without an error, \
+             holds no frame, at 0:00.20.\nEach such slot lost its frame, or shows the frame \
+             before it for longer.\nA file can lose a frame and still decode without an error, \
              and a lost frame can be one that flashes, so a pass says nothing about these \
              slots.\n"
         ),
@@ -909,8 +935,8 @@ fn a_stream_cut_after_a_picture_shown_later_is_named_and_the_verdict_stands() {
     assert!(
         stdout(&output).contains(
             "\nseizurecheck has no verified total length or frame count for the selected video \
-             stream. The order its frames are shown in skips 2 frames near its end, so the file \
-             was cut. A pass says nothing about the missing frames or any after them.\n"
+             stream.\nThe order its frames are shown in skips 2 frames near its end, so the file \
+             was cut.\nA pass says nothing about the missing frames or any after them.\n"
         ),
         "stdout was: {}",
         stdout(&output)
@@ -942,8 +968,8 @@ fn a_complete_stream_without_a_verified_length_gets_the_note() {
     assert!(
         stdout(&output).contains(
             "\nseizurecheck has no verified total length or frame count for the selected video \
-             stream. A file cut at a frame boundary can look complete. A pass says nothing about \
-             frames after its end.\n"
+             stream.\nA file cut at a frame boundary can look complete.\nA pass says nothing \
+             about frames after its end.\n"
         ),
         "stdout was: {}",
         stdout(&output)
@@ -1297,7 +1323,9 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
     );
     // The warning changes nothing in the verdicts.
     assert!(
-        stdout(&output).lines().any(|line| line.ends_with(": fail")),
+        stdout(&output)
+            .lines()
+            .any(|line| line.ends_with(": fail (1 failure)")),
         "{}",
         stdout(&output)
     );
@@ -1352,6 +1380,7 @@ fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_ver
             .lines()
             .filter_map(|line| line.split_once(", analysis version ").map(|(_, rest)| rest))
             .map(|rest| rest.split_once(": ").map_or(rest, |(_, verdict)| verdict))
+            .map(|verdict| verdict.split_once(" (").map_or(verdict, |(words, _)| words))
             .collect();
         assert_eq!(
             verdicts,
@@ -1517,7 +1546,10 @@ fn a_report_gets_the_permissions_of_any_new_file() {
 
     for (umask, mode) in [("077", 0o600), ("002", 0o664)] {
         let report = directory.join(format!("report-{umask}.json"));
+        let automatic = directory.join("flashing.apng.seizurecheck.html");
+        let _ = std::fs::remove_file(&automatic);
         let output = std::process::Command::new("sh")
+            .current_dir(&directory)
             .args(["-c", "umask \"$1\" && shift && exec \"$@\"", "sh", umask])
             .arg(env!("CARGO_BIN_EXE_seizurecheck"))
             .args(["--threads", "1"])
@@ -1526,10 +1558,13 @@ fn a_report_gets_the_permissions_of_any_new_file() {
             .expect("the shell starts");
 
         assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-        let permissions = std::fs::metadata(&report)
-            .expect("the report is in place")
-            .permissions();
-        assert_eq!(permissions.mode() & 0o777, mode, "umask {umask}");
+        // The JSON report asked for, and the HTML report written without being asked.
+        for written in [&report, &automatic] {
+            let permissions = std::fs::metadata(written)
+                .expect("the report is in place")
+                .permissions();
+            assert_eq!(permissions.mode() & 0o777, mode, "umask {umask}");
+        }
     }
 }
 
