@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A run that does not finish its check exits with 2 and writes no report
 
+Narrowed by [ADR 0336](0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md),
+which creates the side file new under a name with a random part and checks the second report's
+path against the first report in place.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) gives exit code 2 to "no verdict".

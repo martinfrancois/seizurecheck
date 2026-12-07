@@ -264,7 +264,9 @@ The program:
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
   the command takes one file, and options for rule sets, viewing and reports
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
-  a run that does not finish its check exits with 2 and writes no report
+  a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336
+- [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
+  the report is written to a new temporary file beside its destination
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages

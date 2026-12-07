@@ -20,6 +20,7 @@ use seizurecheck_decode::{
 };
 use seizurecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict};
 use sha3::{Digest as _, Sha3_256};
+use tempfile::NamedTempFile;
 
 use crate::arguments::{self, Check, Destination, Request};
 use crate::decoder;
@@ -434,12 +435,16 @@ fn refuse_clashing_report_paths(check: &Check) -> Result<(), NoVerdict> {
     if let (Some(json), Some(html)) = (json, &check.html)
         && (json == html || same_file(json, html))
     {
-        return Err(NoVerdict::run(format!(
-            "{}: the JSON and the HTML report would be written to one file",
-            html.display()
-        )));
+        return Err(reports_in_one_file(html));
     }
     Ok(())
+}
+
+fn reports_in_one_file(path: &Path) -> NoVerdict {
+    NoVerdict::run(format!(
+        "{}: the JSON and the HTML report would be written to one file",
+        path.display()
+    ))
 }
 
 fn same_file(one: &Path, other: &Path) -> bool {
@@ -455,11 +460,20 @@ fn resolved(path: &Path) -> Option<PathBuf> {
     if let Ok(canonical) = path.canonicalize() {
         return Some(canonical);
     }
-    let directory = match path.parent() {
+    Some(
+        directory_of(path)
+            .canonicalize()
+            .ok()?
+            .join(path.file_name()?),
+    )
+}
+
+/// The directory `path` names its file in: the current one for a bare name.
+fn directory_of(path: &Path) -> &Path {
+    match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
-    };
-    Some(directory.canonicalize().ok()?.join(path.file_name()?))
+    }
 }
 
 /// Reads the file again and gives no verdict when its bytes are no longer the ones the
@@ -534,17 +548,21 @@ fn colour() -> bool {
 /// When any of it fails, the files this run wrote are removed, so a run without a verdict leaves
 /// no report.
 fn write_everything(files: &[(PathBuf, String)], standard_output: &str) -> Result<(), NoVerdict> {
-    let mut partial: Vec<PathBuf> = Vec::new();
-    let mut placed: Vec<&Path> = Vec::new();
+    let mut placed: Vec<(&Path, File)> = Vec::new();
     let result = (|| {
+        // A side file that is not moved into place is removed when it is dropped.
+        let mut beside = Vec::new();
         for (path, content) in files {
-            let beside = partial_path(path)?;
-            partial.push(beside.clone());
-            std::fs::write(&beside, content).map_err(|error| cannot_write(path, &error))?;
+            beside.push(written_beside(path, content)?);
         }
-        for ((path, _), beside) in files.iter().zip(&partial) {
-            std::fs::rename(beside, path).map_err(|error| cannot_write(path, &error))?;
-            placed.push(path);
+        for ((path, _), file) in files.iter().zip(beside) {
+            if names_a_placed_report(path, &placed).map_err(|error| cannot_write(path, &error))? {
+                return Err(reports_in_one_file(path));
+            }
+            let report = file
+                .persist(path)
+                .map_err(|error| cannot_write(path, &error.error))?;
+            placed.push((path, report));
         }
         let mut out = io::stdout().lock();
         out.write_all(standard_output.as_bytes())
@@ -552,26 +570,79 @@ fn write_everything(files: &[(PathBuf, String)], standard_output: &str) -> Resul
             .map_err(|error| NoVerdict::run(format!("cannot write to standard output: {error}")))
     })();
     if result.is_err() {
-        // A file that was never created or already moved is not there to remove.
-        for path in partial.iter().map(PathBuf::as_path).chain(placed) {
+        for (path, _) in placed {
             let _ = std::fs::remove_file(path);
         }
     }
     result
 }
 
-/// Where a report is written before it is moved to `path`: a hidden file beside it.
-fn partial_path(path: &Path) -> Result<PathBuf, NoVerdict> {
-    let name = path.file_name().ok_or_else(|| {
-        NoVerdict::run(format!(
+/// Whether `path` names a report this run already placed, as two paths that differ only in case
+/// do on a file system that ignores case. Before the first report is in place neither path names
+/// a file, so the check before reading cannot see it
+/// (`docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md`).
+/// A link at `path` is not followed, since the rename replaces the link itself. An error other
+/// than a missing `path` is returned, so the second report is not placed unchecked.
+fn names_a_placed_report(path: &Path, placed: &[(&Path, File)]) -> io::Result<bool> {
+    if placed.is_empty() {
+        return Ok(false);
+    }
+    let entry = match std::fs::symlink_metadata(path) {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if entry.file_type().is_symlink() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        for (_, report) in placed {
+            let report = report.metadata()?;
+            if (report.dev(), report.ino()) == (entry.dev(), entry.ino()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    // Standard Rust gives no file identity on Windows, so there the canonical paths are compared.
+    #[cfg(not(unix))]
+    {
+        let canonical = path.canonicalize()?;
+        for (earlier, _) in placed {
+            if earlier.canonicalize()? == canonical {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Writes `content` to a file beside `path`, to be moved there. The file is created new under a
+/// name no file had, so a file or a link that is already in the directory is never written
+/// through. Its name, `.` and six random characters before `.seizurecheck-partial`, does not
+/// depend on the report's, so a report name as long as the file system allows still fits
+/// (`docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md`).
+fn written_beside(path: &Path, content: &str) -> Result<NamedTempFile, NoVerdict> {
+    if path.file_name().is_none() {
+        return Err(NoVerdict::run(format!(
             "{}: the path names no file for a report",
             path.display()
-        ))
-    })?;
-    let mut partial = OsString::from(".");
-    partial.push(name);
-    partial.push(".seizurecheck-partial");
-    Ok(path.with_file_name(partial))
+        )));
+    }
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".").suffix(".seizurecheck-partial");
+    // The report gets the permissions any new file gets under the user's umask, as from
+    // `std::fs::write`, not the owner-only ones tempfile gives a temporary file.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut file = builder
+        .tempfile_in(directory_of(path))
+        .map_err(|error| cannot_write(path, &error))?;
+    file.write_all(content.as_bytes())
+        .map_err(|error| cannot_write(path, &error))?;
+    Ok(file)
 }
 
 fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
@@ -588,6 +659,8 @@ mod tests {
     use seizurecheck_decode::Backdrop;
 
     use super::{input_file, same_file, unchanged};
+    #[cfg(unix)]
+    use super::{names_a_placed_report, write_everything};
 
     /// An empty directory for one test. Unit tests get no `CARGO_TARGET_TMPDIR`, which the
     /// helper of the end-to-end tests uses, so this one is under the system's directory for
@@ -624,6 +697,57 @@ mod tests {
         std::fs::write(&path, b"other bytes").expect("written");
         let error = unchanged(&path, &input).expect_err("the bytes changed");
         assert!(error.to_string().contains("changed"), "{error}");
+    }
+
+    /// Two paths that come to name one file once the first report is in place, here through a
+    /// link to the directory, as two paths that differ only in case do on a file system that
+    /// ignores case: the second report is not placed and the first is removed.
+    #[cfg(unix)]
+    #[test]
+    fn a_report_whose_path_names_one_already_placed_gives_no_verdict() {
+        let directory = scratch("a_report_whose_path_names_one_already_placed");
+        let alias = directory.join("alias");
+        std::os::unix::fs::symlink(&directory, &alias).expect("the link is made");
+        let json = directory.join("report");
+        let html = alias.join("report");
+
+        let result = write_everything(
+            &[
+                (json.clone(), "{}".to_owned()),
+                (html.clone(), "<html>".to_owned()),
+            ],
+            "",
+        );
+
+        assert_eq!(
+            result.expect_err("no verdict").to_string(),
+            format!(
+                "seizurecheck: {}: the JSON and the HTML report would be written to one file. \
+                 There is no verdict, and no report was written.",
+                html.display()
+            )
+        );
+        let left: Vec<_> = std::fs::read_dir(&directory)
+            .expect("the directory is read")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        assert_eq!(left, ["alias"]);
+    }
+
+    /// A path that cannot be looked up, here because a file stands where a directory should be,
+    /// is an error, not a path that names no placed report.
+    #[cfg(unix)]
+    #[test]
+    fn a_report_path_that_cannot_be_looked_up_is_an_error() {
+        let directory = scratch("a_report_path_that_cannot_be_looked_up");
+        let json = directory.join("report.json");
+        std::fs::write(&json, "{}").expect("the report is written");
+        let placed = [(json.as_path(), std::fs::File::open(&json).expect("opened"))];
+
+        let error = names_a_placed_report(&json.join("report.html"), &placed)
+            .expect_err("a file is not a directory");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
     }
 
     #[test]

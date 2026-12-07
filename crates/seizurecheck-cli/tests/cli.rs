@@ -1291,6 +1291,122 @@ fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
     assert_eq!(partial_files(&directory), Vec::<String>::new());
 }
 
+/// A link beside the report, at the name `.<report name>.seizurecheck-partial`, to a file the user
+/// can write. The run must write neither through it nor over it.
+#[cfg(unix)]
+#[test]
+fn a_report_is_written_to_a_new_file_and_never_through_a_link() {
+    let directory = scratch("a_report_is_written_to_a_new_file_and_never_through_a_link");
+    let video = flashing_video(&directory);
+    let report = directory.join("report.json");
+    let other = directory.join("other.txt");
+    std::fs::write(&other, "kept\n").expect("the other file is written");
+    let link = directory.join(".report.json.seizurecheck-partial");
+    std::os::unix::fs::symlink(&other, &link).expect("the link is made");
+
+    let output = seizurecheck(["--json".as_ref(), report.as_os_str(), video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read_to_string(&other).expect("the other file is readable"),
+        "kept\n"
+    );
+    assert_eq!(
+        std::fs::read_link(&link).expect("the link is in place"),
+        other
+    );
+    let placed = std::fs::symlink_metadata(&report).expect("the report is in place");
+    assert!(placed.is_file(), "{placed:?}");
+    assert_eq!(
+        support::json_file(&report)["input"]["name"],
+        "flashing.apng"
+    );
+    assert_eq!(
+        partial_files(&directory),
+        vec![".report.json.seizurecheck-partial".to_owned()]
+    );
+}
+
+/// The report gets the permissions any new file gets under the user's umask: 0666 less the mask,
+/// in a directory without a default ACL.
+#[cfg(unix)]
+#[test]
+fn a_report_gets_the_permissions_of_any_new_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let directory = scratch("a_report_gets_the_permissions_of_any_new_file");
+    let video = flashing_video(&directory);
+
+    for (umask, mode) in [("077", 0o600), ("002", 0o664)] {
+        let report = directory.join(format!("report-{umask}.json"));
+        let output = std::process::Command::new("sh")
+            .args(["-c", "umask \"$1\" && shift && exec \"$@\"", "sh", umask])
+            .arg(env!("CARGO_BIN_EXE_seizurecheck"))
+            .args(["--threads", "1"])
+            .args(["--json".as_ref(), report.as_os_str(), video.as_os_str()])
+            .output()
+            .expect("the shell starts");
+
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let permissions = std::fs::metadata(&report)
+            .expect("the report is in place")
+            .permissions();
+        assert_eq!(permissions.mode() & 0o777, mode, "umask {umask}");
+    }
+}
+
+/// A link at the HTML report's path that points at the JSON report's path, where no file is yet,
+/// is two entries, not one file: the rename replaces the link, and both reports are written.
+#[cfg(unix)]
+#[test]
+fn a_link_at_a_report_path_is_replaced_by_the_report() {
+    let directory = scratch("a_link_at_a_report_path_is_replaced_by_the_report");
+    let video = flashing_video(&directory);
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+    std::os::unix::fs::symlink(&json, &html).expect("the link is made");
+
+    let output = seizurecheck([
+        "--json".as_ref(),
+        json.as_os_str(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        std::fs::symlink_metadata(&html)
+            .expect("the HTML report")
+            .is_file()
+    );
+    let page = std::fs::read_to_string(&html).expect("the HTML report is read");
+    assert!(page.starts_with("<!DOCTYPE html>"), "{page}");
+    assert!(page.trim_end().ends_with("</html>"), "{page}");
+    assert!(page.contains("flashing.apng"), "{page}");
+    assert_eq!(support::json_file(&json)["input"]["name"], "flashing.apng");
+    assert_eq!(partial_files(&directory), Vec::<String>::new());
+}
+
+/// A report whose name is as long as most file systems allow, 255 bytes, is written. Unix only:
+/// Windows limits the whole path to 260 characters unless long paths are on.
+#[cfg(unix)]
+#[test]
+fn a_report_with_the_longest_name_is_written() {
+    let directory = scratch("a_report_with_the_longest_name_is_written");
+    let video = flashing_video(&directory);
+    let report = directory.join(format!("{}.json", "r".repeat(250)));
+
+    let output = seizurecheck(["--json".as_ref(), report.as_os_str(), video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        support::json_file(&report)["input"]["name"],
+        "flashing.apng"
+    );
+    assert_eq!(partial_files(&directory), Vec::<String>::new());
+}
+
 #[test]
 fn same_length_flv_damage_leaves_no_json_report() {
     let directory = scratch("same_length_flv_damage_leaves_no_json_report");
