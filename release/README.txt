@@ -52,7 +52,13 @@ What this archive holds
   THIRD-PARTY.txt     the licences of the Rust crates in the program
   ffmpeg/BUILD-INFO   the FFmpeg version, its configure flags, the URL and
                       SHA-256 of each source archive, and the build commands
-  ffmpeg/licenses/    the licence texts of FFmpeg, dav1d and zlib
+  musl-COPYRIGHT      the licence of musl, the C library inside the program
+                      (Linux only)
+  ffmpeg/licenses/    the licence texts of FFmpeg, dav1d and zlib; in
+                      FFmpeg-NOTICES.txt the notices of the FFmpeg files under
+                      other licences, with the Independent JPEG Group credit;
+                      and in dav1d-NOTICES.txt the copyright lines and the
+                      ISC notices of dav1d's files
   ffmpeg/patches/     the changes made to FFmpeg's source, and how to apply
                       them
 

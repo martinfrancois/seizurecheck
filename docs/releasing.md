@@ -52,12 +52,16 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `provenance.sigstore.json` | the build provenance attestation of the archives and both files |
 
 Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE`,
-`THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), and `ffmpeg/BUILD-INFO`, `ffmpeg/licenses/`
-and `ffmpeg/patches/` from the FFmpeg build it links: the FFmpeg version, configure flags, source
-URLs and checksums, the licence texts of FFmpeg, dav1d and zlib, and the changes made to FFmpeg's
-source. `cargo xtask dist` fills in `README.txt` with the tag and with the release page of the
-FFmpeg build, which holds the source archives of FFmpeg, dav1d and zlib and the patch archive;
-`sources` in `crates/seizurecheck-decode/ffmpeg-pin.toml` names that page.
+`THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), on Linux `musl-COPYRIGHT` (from
+`release/musl-COPYRIGHT`, since the static program holds musl's C library), and
+`ffmpeg/BUILD-INFO`, `ffmpeg/licenses/` and `ffmpeg/patches/` from the FFmpeg build it links: the
+FFmpeg version, configure flags, source URLs and checksums, the licence texts of FFmpeg, dav1d and
+zlib, `FFmpeg-NOTICES.txt` with the notices of the FFmpeg files under other licences and the
+Independent JPEG Group credit, `dav1d-NOTICES.txt` with the copyright lines and ISC notices of
+dav1d's files, and the changes made to FFmpeg's source. `cargo xtask dist` stops when the FFmpeg
+build lacks one of the two notices files. It fills in `README.txt` with the tag and with the
+release page of the FFmpeg build, which holds the source archives of FFmpeg, dav1d and zlib and
+the patch archive; `sources` in `crates/seizurecheck-decode/ffmpeg-pin.toml` names that page.
 
 The release notes end with a paragraph that `cargo xtask release-notes` writes from the same pin:
 FFmpeg's licence, a link to that page, and where to find how to build seizurecheck with a

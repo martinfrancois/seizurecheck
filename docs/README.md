@@ -335,6 +335,8 @@ Platform, language and decoding:
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
 - [ADR 0341](adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md): a
   release links the FFmpeg source on the release page of its build and holds its patches
+- [ADR 0344](adr/0344-the-linux-archives-carry-a-copy-of-musls-notice-from-the-repository.md): the
+  Linux archives carry musl's notice from a copy in the repository, checked when Rust moves
 - [ADR 0030](adr/0030-ffmpeg-helper-repo-and-platform-verification.md): a public FFmpeg helper repository while
   private
 - [ADR 0321](adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md):

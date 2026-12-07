@@ -98,7 +98,25 @@ const LICENCES: &str = "licenses";
 /// The directory of an FFmpeg build with the patches it applied to FFmpeg's source and the steps
 /// to apply them.
 const PATCHES: &str = "patches";
-/// Where the archive puts all three.
+/// The files in [`LICENCES`] that the FFmpeg build writes with the notices that the licence texts
+/// beside them do not hold, and what each holds: the notices of the FFmpeg files under licences
+/// other than the LGPL with the Independent JPEG Group credit, and the copyright lines and ISC
+/// notices of dav1d's files.
+const NOTICES: [(&str, &str); 2] = [
+    (
+        "FFmpeg-NOTICES.txt",
+        "the notices of the FFmpeg files under other licences",
+    ),
+    ("dav1d-NOTICES.txt", "the notices of dav1d's files"),
+];
+/// musl's copyright and licence in the repository: the `COPYRIGHT` of the musl that Rust's
+/// `*-linux-musl` targets bundle. Without it the Linux archives would hold musl's code without the
+/// notice its MIT licence asks for
+/// (docs/adr/0344-the-linux-archives-carry-a-copy-of-musls-notice-from-the-repository.md).
+const MUSL_NOTICE_SOURCE: &str = "release/musl-COPYRIGHT";
+/// Its name in the archive of a program that links musl statically.
+const MUSL_NOTICE_NAME: &str = "musl-COPYRIGHT";
+/// Where the archive puts [`BUILD_INFO`], [`LICENCES`] and [`PATCHES`] of the FFmpeg build.
 const FFMPEG_IN_ARCHIVE: &str = "ffmpeg";
 
 /// The licence an FFmpeg build must state in its build information. A decode-only build without
@@ -295,9 +313,27 @@ pub fn contents(
         source: Source::File(ffmpeg_directory.join(BUILD_INFO)),
         executable: false,
     });
+    if target.rust.ends_with("-linux-musl") {
+        files.push(ArchiveFile {
+            name: MUSL_NOTICE_NAME.to_owned(),
+            source: Source::File(repository.join(MUSL_NOTICE_SOURCE)),
+            executable: false,
+        });
+    }
     for directory in [LICENCES, PATCHES] {
         let path = ffmpeg_directory.join(directory);
-        for name in file_names(&path)? {
+        let names = file_names(&path)?;
+        if directory == LICENCES {
+            for (file_name, description) in NOTICES {
+                if !names.iter().any(|name| name == file_name) {
+                    return Err(format!(
+                        "{} lacks {file_name}, {description}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        for name in names {
             files.push(ArchiveFile {
                 name: format!("{FFMPEG_IN_ARCHIVE}/{directory}/{name}"),
                 source: Source::File(path.join(&name)),
@@ -651,6 +687,7 @@ mod tests {
     use std::io::Read as _;
 
     use flate2::read::GzDecoder;
+    use sha3::{Digest as _, Sha3_256};
     use yaml_rust2::{Yaml, YamlLoader};
 
     const BUILD_INFO_SAMPLE: &str = "Decode-only static FFmpeg libraries
@@ -796,6 +833,12 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         fs::create_dir_all(ffmpeg_directory.join(PATCHES)).expect("a directory");
         fs::write(ffmpeg_directory.join(BUILD_INFO), BUILD_INFO_SAMPLE).expect("a file");
         fs::write(ffmpeg_directory.join(LICENCES).join("zlib-LICENSE"), "zlib").expect("a file");
+        for (name, text) in [
+            ("FFmpeg-NOTICES.txt", "FFmpeg's notices"),
+            ("dav1d-NOTICES.txt", "dav1d's notices"),
+        ] {
+            fs::write(ffmpeg_directory.join(LICENCES).join(name), text).expect("a file");
+        }
         fs::write(
             ffmpeg_directory.join(LICENCES).join("FFmpeg-LICENSE.md"),
             "ffmpeg",
@@ -845,12 +888,115 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
                 ("THIRD-PARTY.txt", false),
                 ("ffmpeg/BUILD-INFO", false),
                 ("ffmpeg/licenses/FFmpeg-LICENSE.md", false),
+                ("ffmpeg/licenses/FFmpeg-NOTICES.txt", false),
+                ("ffmpeg/licenses/dav1d-NOTICES.txt", false),
                 ("ffmpeg/licenses/zlib-LICENSE", false),
                 ("ffmpeg/patches/0001-a-change.patch", false),
                 ("ffmpeg/patches/series", false),
                 ("seizurecheck.exe", true),
             ]
         );
+        for (name, text) in [
+            ("ffmpeg/licenses/FFmpeg-NOTICES.txt", "FFmpeg's notices"),
+            ("ffmpeg/licenses/dav1d-NOTICES.txt", "dav1d's notices"),
+        ] {
+            let file = contents
+                .files
+                .iter()
+                .find(|file| file.name == name)
+                .expect("the notices are in the archive");
+            let Source::File(path) = &file.source else {
+                panic!("the notices are copied from the FFmpeg build");
+            };
+            assert_eq!(
+                fs::read_to_string(path).expect("the notices"),
+                text,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_archive_holds_the_notices_and_each_musl_archive_musls_notice() {
+        let scratch = Scratch::new("musl");
+        let ffmpeg_directory = sample_ffmpeg(&scratch);
+        let program = scratch.0.join("seizurecheck");
+        fs::write(&program, "program").expect("a file");
+        for release in &TARGETS {
+            let listed = contents(
+                repository(),
+                release,
+                "1.2.3",
+                &program,
+                &ffmpeg_directory,
+                SOURCES_SAMPLE,
+            )
+            .expect("the contents can be listed");
+            let archive = scratch.0.join(format!("{}.tar.gz", release.rust));
+            write_archive(&listed, 1_700_000_000, &archive).expect("an archive");
+            let found = entries(&archive);
+            let data = |name: &str| {
+                let name = format!("seizurecheck-1.2.3-{}/{name}", release.rust);
+                found
+                    .iter()
+                    .find(|(entry, ..)| *entry == name)
+                    .map(|(_, mode, _, data)| (*mode, data.clone()))
+            };
+            for (name, text) in [
+                ("ffmpeg/licenses/FFmpeg-NOTICES.txt", "FFmpeg's notices"),
+                ("ffmpeg/licenses/dav1d-NOTICES.txt", "dav1d's notices"),
+            ] {
+                assert_eq!(
+                    data(name),
+                    Some((0o644, text.as_bytes().to_vec())),
+                    "{} {name}",
+                    release.rust
+                );
+            }
+            let musl = data("musl-COPYRIGHT");
+            let expected = matches!(
+                release.rust,
+                "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl"
+            );
+            assert_eq!(musl.is_some(), expected, "{}", release.rust);
+            if let Some((mode, text)) = musl {
+                assert_eq!(mode, 0o644);
+                // The SHA3-256 of `COPYRIGHT` in musl's release archive `musl-1.2.5.tar.gz`.
+                assert_eq!(
+                    crate::ffmpeg::hex(&Sha3_256::digest(&text)),
+                    "63650b8687f8856e9694c497a82ea7a7b6e925c177d1f8d516a46c27b8534c92"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_an_ffmpeg_build_without_the_notices_of_its_files() {
+        for (name, what) in [
+            (
+                "FFmpeg-NOTICES.txt",
+                "the notices of the FFmpeg files under other licences",
+            ),
+            ("dav1d-NOTICES.txt", "the notices of dav1d's files"),
+        ] {
+            let scratch = Scratch::new(&format!("without-{name}"));
+            let ffmpeg_directory = sample_ffmpeg(&scratch);
+            fs::remove_file(ffmpeg_directory.join(LICENCES).join(name)).expect("a removal");
+            assert_eq!(
+                contents(
+                    repository(),
+                    &TARGETS[0],
+                    "1.2.3",
+                    &scratch.0.join("program"),
+                    &ffmpeg_directory,
+                    SOURCES_SAMPLE,
+                ),
+                Err(format!(
+                    "{} lacks {name}, {what}",
+                    ffmpeg_directory.join(LICENCES).display()
+                ))
+            );
+        }
     }
 
     #[test]

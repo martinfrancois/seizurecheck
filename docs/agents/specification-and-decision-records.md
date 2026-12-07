@@ -81,7 +81,9 @@ Write a record, in the same pull request, when:
 - an approach, library, tool or setting was tried or seriously considered and rejected for a
   reason that is not obvious, so the next maintainer does not try it again;
 - a measured or verified fact decided the choice. Keep the numbers with the versions and
-  conditions they were taken under;
+  conditions they were taken under. A file copied into the repository from a dependency that
+  nothing pins, such as the musl that the Rust toolchain bundles, counts: the record says where the
+  copy comes from and what keeps it current;
 - a gap in a standard is filled by an interpretation. The record gives the source or the
   measurements that settled it;
 - the code deviates from the issue or the spec that asked for it;

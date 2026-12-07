@@ -178,6 +178,18 @@ reviews. The pull request changes only the tag, and the download fails until the
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
 release notes of the build say which crate version it was tested with.
 
+### musl's notice
+
+The Linux programs link musl statically, so their archives carry musl's `COPYRIGHT` as
+`musl-COPYRIGHT`, copied from `release/musl-COPYRIGHT`
+([ADR 0344](../adr/0344-the-linux-archives-carry-a-copy-of-musls-notice-from-the-repository.md)).
+It is the file of musl 1.2.5, the version that Rust 1.99.1 builds its `*-linux-musl` targets with
+(`MUSL=musl-1.2.5` in `src/ci/docker/scripts/musl.sh` of rust-lang/rust at the tag `1.99.1`). A
+pull request that raises Rust in `rust-toolchain.toml` checks that script at the new tag. When the
+version changed, it replaces `release/musl-COPYRIGHT` with the `COPYRIGHT` of the musl it names,
+and sets the SHA3-256 of the new file in
+`every_archive_holds_the_notices_and_each_musl_archive_musls_notice` of `xtask/src/dist.rs`.
+
 ### Releases of the build stay published
 
 A seizurecheck release links the FFmpeg build of its pin, and its archives and release notes link
