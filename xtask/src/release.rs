@@ -1,4 +1,5 @@
-//! The tasks of a release: `dist`, `checksums`, `smoke-test` and `reference-results`.
+//! The tasks of a release: `dist`, `checksums`, `smoke-test`, `reference-results` and
+//! `release-notes`.
 //! `docs/releasing.md` says when each runs.
 
 use std::fmt::Write as _;
@@ -9,7 +10,7 @@ use std::process::ExitCode;
 use sha2::Sha256;
 use sha3::{Digest, Sha3_256};
 
-use crate::ffmpeg::{cannot, hex};
+use crate::ffmpeg::{Pin, cannot, hex};
 use crate::{EXIT_USAGE, dist, results, smoke};
 
 /// The usage lines of the release tasks.
@@ -22,7 +23,10 @@ pub const USAGE: &str = "  dist --target TARGET [--out DIR]
                 without an option, build the program of the checks first
   reference-results [--previous FILE] OUT
                 write the reference-set results of this version to OUT, with the changes since
-                FILE, the results of the release before";
+                FILE, the results of the release before
+  release-notes OUT
+                write to OUT the paragraph that the release notes end with: the licence of the
+                FFmpeg in the programs and where its source is";
 
 /// The name of the checksum file, which the release publishes beside the archives.
 pub const CHECKSUMS: &str = "checksums.txt";
@@ -66,7 +70,19 @@ enum Call {
         previous: Option<PathBuf>,
         out: PathBuf,
     },
+    ReleaseNotes {
+        out: PathBuf,
+    },
 }
+
+/// The names of the release tasks, which `main` hands to [`run`].
+pub const TASKS: [&str; 5] = [
+    "dist",
+    "checksums",
+    "smoke-test",
+    "reference-results",
+    "release-notes",
+];
 
 fn parse(task: &str, arguments: Vec<String>) -> Result<Call, String> {
     let mut options: Vec<(String, String)> = Vec::new();
@@ -108,6 +124,13 @@ fn parse(task: &str, arguments: Vec<String>) -> Result<Call, String> {
                     .ok_or("reference-results needs a file to write")?,
             ),
         },
+        "release-notes" => Call::ReleaseNotes {
+            out: PathBuf::from(
+                positional
+                    .pop()
+                    .ok_or("release-notes needs a file to write")?,
+            ),
+        },
         _ => return Err(format!("{task} is not a release task")),
     };
     if let Some((option, _)) = options.first() {
@@ -146,6 +169,12 @@ impl Call {
             }
             Self::ReferenceResults { previous, out } => {
                 results::write(repository, previous.as_deref(), &out)?;
+                Ok(format!("wrote {}", out.display()))
+            }
+            Self::ReleaseNotes { out } => {
+                let pin = Pin::read(repository)?;
+                fs::write(&out, release_note(&pin.sources()))
+                    .map_err(|error| cannot("write", &out, &error))?;
                 Ok(format!("wrote {}", out.display()))
             }
         }
@@ -195,6 +224,19 @@ fn write_checksums(directory: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The paragraph that ends the notes of a release: the line that FFmpeg's licence checklist
+/// (<https://ffmpeg.org/legal.html>, item 9) asks for on a page with a download link, with
+/// `ffmpeg_sources` as the page of the source.
+fn release_note(ffmpeg_sources: &str) -> String {
+    format!(
+        "This software uses code of [FFmpeg](https://ffmpeg.org) licensed under the \
+         [LGPLv2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) and its source can be \
+         downloaded from [the release page of the FFmpeg build]({ffmpeg_sources}), with the changes \
+         made to it. The `README.txt` of each archive says how to build seizurecheck with a \
+         changed FFmpeg.\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +268,52 @@ mod tests {
         assert!(parse("dist", arguments("--target a --colour red")).is_err());
         assert!(parse("checksums", arguments("a b")).is_err());
         assert!(parse("smoke-test", arguments("--archive")).is_err());
+        assert_eq!(
+            parse("release-notes", arguments("notes.md")),
+            Ok(Call::ReleaseNotes {
+                out: PathBuf::from("notes.md")
+            })
+        );
+        assert!(parse("release-notes", arguments("")).is_err());
+        for task in TASKS {
+            let problem = parse(task, Vec::new()).err().unwrap_or_default();
+            assert!(
+                !problem.contains("is not a release task"),
+                "{task}: {problem}"
+            );
+        }
+        assert!(parse("release-notes", arguments("a b")).is_err());
+    }
+
+    #[test]
+    fn the_release_notes_link_the_ffmpeg_licence_and_the_pinned_sources() {
+        // A repository of its own, whose pin names a sources page this test knows.
+        let scratch =
+            std::env::temp_dir().join(format!("seizurecheck-release-notes-{}", std::process::id()));
+        let pin_file = scratch.join(crate::ffmpeg::PIN_FILE);
+        fs::create_dir_all(pin_file.parent().expect("a parent")).expect("a directory");
+        fs::write(
+            &pin_file,
+            "release = \"v7.8.9-1\"\n\
+             url = \"https://example.org/download/{release}/build-{target}.tar.xz\"\n\
+             sources = \"https://example.org/releases/{release}\"\n\
+             [sha3-256]\n",
+        )
+        .expect("a pin file");
+        let out = scratch.join("notes.md");
+        let written = Call::ReleaseNotes { out: out.clone() }.run(&scratch);
+        let text = fs::read_to_string(&out);
+        let _ = fs::remove_dir_all(&scratch);
+        assert_eq!(written, Ok(format!("wrote {}", out.display())));
+        assert_eq!(
+            text.expect("the notes"),
+            "This software uses code of [FFmpeg](https://ffmpeg.org) licensed under the \
+             [LGPLv2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html) and its \
+             source can be downloaded from \
+             [the release page of the FFmpeg build](https://example.org/releases/v7.8.9-1), with \
+             the changes made to it. The `README.txt` of each archive says how to build \
+             seizurecheck with a changed FFmpeg.\n"
+        );
     }
 
     /// The manifests of the workspace, from the repository root: the root one and the members.

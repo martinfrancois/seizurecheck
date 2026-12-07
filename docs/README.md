@@ -317,6 +317,8 @@ Platform, language and decoding:
 - [ADR 0023](adr/0023-rust-for-the-core.md): Rust
 - [ADR 0024](adr/0024-ffmpeg-built-in-behind-a-small-interface.md): a pinned FFmpeg built in, behind a small interface
 - [ADR 0025](adr/0025-lgpl-obligations-for-the-built-in-ffmpeg.md): meeting FFmpeg's LGPL
+- [ADR 0341](adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md): a
+  release links the FFmpeg source on the release page of its build and holds its patches
 - [ADR 0030](adr/0030-ffmpeg-helper-repo-and-platform-verification.md): a public FFmpeg helper repository while
   private
 - [ADR 0321](adr/0321-a-release-of-the-own-ffmpeg-build-skips-the-wait-when-the-pinning-pull-request-tests-it.md):

@@ -178,6 +178,13 @@ reviews. The pull request changes only the tag, and the download fails until the
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
 release notes of the build say which crate version it was tested with.
 
+### Releases of the build stay published
+
+A seizurecheck release links the FFmpeg build of its pin, and its archives and release notes link
+that build's release page as the place of FFmpeg's source and patches, which the LGPL asks
+seizurecheck to offer. So a release of ffmpeg-decode-static that a seizurecheck release has linked
+is never deleted, and its files are never replaced or removed. A fix goes into a new release.
+
 ### Security fixes in FFmpeg point releases
 
 FFmpeg backports fixes for memory errors to its release branches and ships them in point

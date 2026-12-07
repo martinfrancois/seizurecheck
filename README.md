@@ -88,7 +88,13 @@ install one:
    from the directory it creates. Its `README.txt` says what macOS and Windows ask before the
    first run.
 
-[docs/releasing.md](docs/releasing.md) says how a release is made and how to rebuild an archive.
+The program contains [FFmpeg](https://ffmpeg.org), under the
+[LGPL, version 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Its source,
+with the changes made to it, is on the releases of
+[ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static/releases), and the
+`README.txt` of each archive names the release that its program was built from.
+[docs/releasing.md](docs/releasing.md) says how a release is made, how to rebuild an archive, and
+how to build seizurecheck with a changed FFmpeg.
 
 ## Usage
 
@@ -189,4 +195,10 @@ ci/check.sh
 
 ## Licence
 
-Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The release programs also contain
+FFmpeg, under the
+[GNU Lesser General Public License, version 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html),
+and the other code
+that each archive's `THIRD-PARTY.txt` and `ffmpeg/licenses/` list. FFmpeg's source is on the
+releases of [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static/releases),
+as the install section says.

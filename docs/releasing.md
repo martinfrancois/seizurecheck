@@ -52,9 +52,16 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `provenance.sigstore.json` | the build provenance attestation of the archives and both files |
 
 Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE`,
-`THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), and `ffmpeg/BUILD-INFO` and
-`ffmpeg/licenses/` from the FFmpeg build it links: the FFmpeg version, configure flags, source
-URLs and checksums, and the licence texts of FFmpeg, dav1d and zlib.
+`THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), and `ffmpeg/BUILD-INFO`, `ffmpeg/licenses/`
+and `ffmpeg/patches/` from the FFmpeg build it links: the FFmpeg version, configure flags, source
+URLs and checksums, the licence texts of FFmpeg, dav1d and zlib, and the changes made to FFmpeg's
+source. `cargo xtask dist` fills in `README.txt` with the tag and with the release page of the
+FFmpeg build, which holds the source archives of FFmpeg, dav1d and zlib and the patch archive;
+`sources` in `crates/seizurecheck-decode/ffmpeg-pin.toml` names that page.
+
+The release notes end with a paragraph that `cargo xtask release-notes` writes from the same pin:
+FFmpeg's licence, a link to that page, and where to find how to build seizurecheck with a
+changed FFmpeg. FFmpeg asks for such a line on every download page of a program that uses it.
 
 The tool version is the version in `[workspace.package]` of `Cargo.toml`, shared by every crate.
 The JSON report's `schema_version` and the analysis version of each rule set are separate
@@ -145,7 +152,8 @@ the first release the tag does not exist.
 2. stops unless the build's `BUILD-INFO` states "LGPL version 2.1 or later" and its FFmpeg
    configure command has none of `--enable-gpl`, `--enable-nonfree` and `--enable-version3`;
 3. builds `seizurecheck-cli` with `--locked --release`;
-4. writes `dist/seizurecheck-<version>-<target>.tar.gz` and prints its SHA3-256 digest.
+4. writes `dist/seizurecheck-<version>-<target>.tar.gz`, with the tag and the FFmpeg release page
+   filled in `README.txt`, and prints its SHA3-256 digest.
 
 `cargo xtask smoke-test --archive <archive>` unpacks the archive, runs its program on a video it
 generates and compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
@@ -222,6 +230,101 @@ binaries. Two clean Windows builds of the same commit, using the same toolchain 
 FFmpeg build, still need executable and archive hash comparisons and the archive smoke test.
 Those checks remain open in [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43).
 
+
+## Build with a changed FFmpeg
+
+The program links FFmpeg statically. The LGPL lets anyone who has the program run it with a changed
+FFmpeg, so these are the steps to build seizurecheck again against other FFmpeg libraries. The
+`README.txt` of each archive links this section at the archive's tag.
+
+Below, `<target>` is the Rust target of the release program, and `<build>` the name of the FFmpeg
+build it links. They are the same, except on Windows:
+
+| Release program | `<target>` | `<build>` |
+| --- | --- | --- |
+| Linux | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | the same |
+| macOS | `aarch64-apple-darwin`, `x86_64-apple-darwin` | the same |
+| Windows | `x86_64-pc-windows-msvc` | `x86_64-pc-windows-msvc-crt-static` |
+
+1. Get the FFmpeg build that the release links. The `README.txt` of the archive names its release
+   page of [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static), with
+   the source archives of FFmpeg, dav1d and zlib, and the archive of the patches it applies to
+   FFmpeg. The archive's `ffmpeg/BUILD-INFO` names the revision of the build scripts and every
+   configure command, and `ffmpeg/patches/` holds the patches.
+2. Change FFmpeg and build it with the scripts of ffmpeg-decode-static at that revision. Add the
+   change as one more patch in `patches/ffmpeg-<version>/`: the patch file, its SHA-256 and name
+   in `series`, and the SHA-256 of each file it changes, before and after, in `files`. Set
+   `FFMPEG_PATCH_SHA256` in `versions.env` to the SHA-256 of the output of
+   `scripts/make-patch-archive.py patches/ffmpeg-<version>`, then follow its "Build it yourself"
+   steps for `<build>`. They apply the patches with `scripts/apply-patches.sh`, as `BUILD-INFO`
+   says, configure dav1d, zlib and FFmpeg with the commands that `BUILD-INFO` lists, build them,
+   and put the objects of dav1d and zlib into `libavcodec.a`. The program links `libavcodec.a`,
+   `libavformat.a` and `libavutil.a`, with their headers, from `lib/` and `include/` of one
+   directory, so an FFmpeg built another way needs the same layout.
+3. Unpack the build into a directory and build seizurecheck at the release's tag against it.
+   `FFMPEG_DIR` takes the place of the pinned build, and `SEIZURECHECK_RECORDS_AT` makes the HTML
+   report link the decision records at the tag. `CARGO_ENCODED_RUSTFLAGS` holds the flags that
+   `cargo xtask dist` adds, separated by the byte 0x1F so that a path with a space stays one
+   flag: the two path remappings keep the paths of the checkout and of Cargo's downloads out of
+   the program, and on Windows `+crt-static` gives the program the static C runtime that the
+   FFmpeg build uses, and `/Brepro` keeps the build time out. Cargo does not see a change to the
+   libraries in a directory it built against before, so remove the build output of the FFmpeg
+   bindings first. In a POSIX shell, on Windows in the MSYS2 or Git bash:
+
+   ```sh
+   git checkout v<version>
+   mkdir -p target/changed-ffmpeg
+   tar -xJf ffmpeg-decode-static-<build>.tar.xz -C target/changed-ffmpeg
+   export FFMPEG_DIR=$PWD/target/changed-ffmpeg SEIZURECHECK_RECORDS_AT=v<version>
+   sep=$(printf '\037')
+   case <target> in
+     *-windows-*)
+       # rustc sees Windows paths, so the remappings name them.
+       flags="--remap-path-prefix=$(cygpath -w "$PWD")=/seizurecheck"
+       flags="$flags$sep--remap-path-prefix=$(cygpath -w "${CARGO_HOME:-$HOME/.cargo}")=/cargo"
+       flags="$flags$sep-Ctarget-feature=+crt-static$sep-Clink-arg=/Brepro"
+       ;;
+     *)
+       flags="--remap-path-prefix=$PWD=/seizurecheck"
+       flags="$flags$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+       ;;
+   esac
+   export CARGO_ENCODED_RUSTFLAGS="$flags"
+   cargo clean --release --package ffmpeg-sys-next --target <target>
+   cargo build --locked --release -p seizurecheck-cli --target <target>
+   target/<target>/release/seizurecheck --help
+   ```
+
+   On Linux, the CI image has every tool the build needs, for the musl target of the machine's own
+   architecture. `ci/run` mounts the checkout at `/work` and keeps the build output and Cargo's
+   downloads in its build volume:
+
+   ```sh
+   flags="--remap-path-prefix=/work=/seizurecheck$(printf '\037')--remap-path-prefix=/var/cache/seizurecheck/cargo=/cargo"
+   ci/run cargo clean --release --package ffmpeg-sys-next --target <target>
+   ci/run env FFMPEG_DIR=/work/target/changed-ffmpeg SEIZURECHECK_RECORDS_AT=v<version> \
+     CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --locked --release -p seizurecheck-cli --target <target>
+   ci/run /var/cache/seizurecheck/target/<target>/release/seizurecheck --help
+   ```
+
+4. The end of `seizurecheck --help` names the FFmpeg version the program links. To check that the
+   changed FFmpeg decodes the test videos as the pinned one does, run the decode test against it,
+   in the same shell, so with the same `FFMPEG_DIR` and `CARGO_ENCODED_RUSTFLAGS`:
+
+   ```sh
+   cargo clean --package ffmpeg-sys-next --target <target>
+   cargo test --locked -p seizurecheck-decode --target <target> --test decode every_fixture_decodes_to_its_pinned_digest
+   ```
+
+   Through `ci/run`, which sets the pinned build's `FFMPEG_DIR` unless the command sets another,
+   in the shell that holds `flags` from step 3:
+
+   ```sh
+   ci/run cargo clean --package ffmpeg-sys-next --target <target>
+   ci/run env FFMPEG_DIR=/work/target/changed-ffmpeg CARGO_ENCODED_RUSTFLAGS="$flags" \
+     cargo test --locked -p seizurecheck-decode \
+     --target <target> --test decode every_fixture_decodes_to_its_pinned_digest
+   ```
 
 ## Third-party licences
 

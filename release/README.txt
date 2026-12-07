@@ -1,5 +1,5 @@
 seizurecheck: find flashes in videos that can trigger seizures
-====================================
+==============================================================
 
 seizurecheck reads a video file or an animated image and gives a pass or a fail
 against each published photosensitive epilepsy (PSE) standard it checks, with
@@ -44,26 +44,31 @@ README says how.
 What this archive holds
 -----------------------
 
-  seizurecheck (seizurecheck.exe on Windows)  the program
-  README.txt                          this file
-  LICENSE                             seizurecheck's licence, Apache-2.0
-  NOTICE                              seizurecheck's notices
-  THIRD-PARTY.txt                     the licences of the Rust crates in the
-                                      program
-  ffmpeg/BUILD-INFO                   the FFmpeg version, its configure
-                                      flags, the URL and SHA-256 of each source
-                                      archive, and the build commands
-  ffmpeg/licenses/                    the licence texts of FFmpeg, dav1d and
-                                      zlib
+  seizurecheck (seizurecheck.exe on Windows)
+                      the program
+  README.txt          this file
+  LICENSE             seizurecheck's licence, Apache-2.0
+  NOTICE              seizurecheck's notices
+  THIRD-PARTY.txt     the licences of the Rust crates in the program
+  ffmpeg/BUILD-INFO   the FFmpeg version, its configure flags, the URL and
+                      SHA-256 of each source archive, and the build commands
+  ffmpeg/licenses/    the licence texts of FFmpeg, dav1d and zlib
+  ffmpeg/patches/     the changes made to FFmpeg's source, and how to apply
+                      them
 
 FFmpeg
 ------
 
 The program contains a decode-only build of FFmpeg, under the GNU Lesser
 General Public License, version 2.1 or later, with dav1d (BSD 2-Clause
-licence) and zlib (zlib licence) inside it. ffmpeg/BUILD-INFO names the exact
-source and how it was built. To run seizurecheck with a changed FFmpeg, build
-seizurecheck from its source against your FFmpeg build. The source, and
-docs/releasing.md with the steps, are at
+licence) and zlib (zlib licence) inside it. ffmpeg/patches/ holds the changes
+made to FFmpeg's source. The source archives of FFmpeg, dav1d and zlib that
+it was built from, and the patch archive, are on this page:
 
-  https://github.com/martinfrancois/seizurecheck
+  {ffmpeg-sources}
+
+To run seizurecheck with a changed FFmpeg, build seizurecheck {tag} from
+its source against your FFmpeg build. "Build with a changed FFmpeg" in
+docs/releasing.md has the steps:
+
+  https://github.com/martinfrancois/seizurecheck/blob/{tag}/docs/releasing.md#build-with-a-changed-ffmpeg

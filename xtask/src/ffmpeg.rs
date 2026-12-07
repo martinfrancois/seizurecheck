@@ -55,6 +55,9 @@ pub struct Pin {
     /// The digest of the archive of each target.
     #[serde(rename = "sha3-256")]
     digests: BTreeMap<String, String>,
+    /// The page of the release that holds the source archives the build was made from and the
+    /// patches applied to FFmpeg, with a placeholder for the tag.
+    sources: String,
 }
 
 /// One archive of the pinned release.
@@ -71,6 +74,13 @@ pub struct Archive {
 }
 
 impl Pin {
+    /// Reads [`PIN_FILE`] of `repository`.
+    pub fn read(repository: &Path) -> Result<Self, String> {
+        let path = repository.join(PIN_FILE);
+        let text = fs::read_to_string(&path).map_err(|error| cannot("read", &path, &error))?;
+        Self::parse(&text).map_err(|problem| format!("{PIN_FILE}: {problem}"))
+    }
+
     /// Reads the text of a pin file.
     pub fn parse(text: &str) -> Result<Self, String> {
         let pin: Self = toml::from_str(text).map_err(|error| error.to_string())?;
@@ -87,6 +97,15 @@ impl Pin {
                 pin.url
             ));
         }
+        if !pin.sources.starts_with("https://")
+            || !pin.sources.contains(RELEASE_PLACEHOLDER)
+            || pin.sources.contains(TARGET_PLACEHOLDER)
+        {
+            return Err(format!(
+                "the sources page {:?} needs to start with https:// and hold {RELEASE_PLACEHOLDER} but not {TARGET_PLACEHOLDER}",
+                pin.sources
+            ));
+        }
         for (target, digest) in &pin.digests {
             check_name("target", target)?;
             if !is_digest(digest) {
@@ -96,6 +115,12 @@ impl Pin {
             }
         }
         Ok(pin)
+    }
+
+    /// The page of the pinned release with the source archives and the patches of the build,
+    /// which the LGPL asks a release to lead to.
+    pub fn sources(&self) -> String {
+        self.sources.replace(RELEASE_PLACEHOLDER, &self.release)
     }
 
     /// The archive for `target`, or which targets the file has when it has none for this one.
@@ -409,10 +434,12 @@ mod tests {
     const DIGEST_B: &str = "cd60f53c598d54a0de40d9e35307a7c092b65fdd8dbcf3a71c389d1df5f241a0";
 
     const ADDRESS: &str = "https://example.org/{release}/build-{target}.tar.xz";
+    const SOURCES: &str = "https://example.org/releases/{release}";
 
     fn pin_text(release: &str, address: &str, digests: &[(&str, &str)]) -> String {
-        let mut text =
-            format!("# A comment.\nrelease = \"{release}\"\nurl = \"{address}\"\n\n[sha3-256]\n");
+        let mut text = format!(
+            "# A comment.\nrelease = \"{release}\"\nurl = \"{address}\"\nsources = \"{SOURCES}\"\n\n[sha3-256]\n"
+        );
         for (target, digest) in digests {
             writeln!(text, "{target} = \"{digest}\"").expect("writing to a String cannot fail");
         }
@@ -550,6 +577,32 @@ mod tests {
             problem("release = \"v1\"\nurl = \"https://e.org/{release}/{target}\"\n")
                 .contains("missing field `sha3-256`")
         );
+        assert!(
+            problem("release = \"v1\"\nurl = \"https://e.org/{release}/{target}\"\n[sha3-256]\n")
+                .contains("missing field `sources`")
+        );
+    }
+
+    #[test]
+    fn names_the_sources_page_of_the_pinned_release() {
+        let pin = Pin::parse(&sample()).expect("the sample is valid");
+        assert_eq!(pin.sources(), "https://example.org/releases/v1.2.3-4");
+    }
+
+    #[test]
+    fn refuses_a_sources_page_that_is_not_https_or_not_of_one_release() {
+        for page in [
+            "http://e.org/{release}",
+            "https://e.org/releases",
+            "https://e.org/{release}/{target}",
+        ] {
+            let text = sample().replace(SOURCES, page);
+            assert!(
+                problem(&text).contains(&format!("the sources page {page:?}")),
+                "{page}: {}",
+                problem(&text)
+            );
+        }
     }
 
     #[test]

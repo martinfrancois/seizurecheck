@@ -13,6 +13,13 @@
 
 release = "v9.0.3-1"
 url = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/{release}/ffmpeg-decode-static-{target}.tar.xz"
+# The release page, which holds the source archives of FFmpeg, dav1d and zlib that the build was
+# made from and the archive of the patches it applies to FFmpeg. `cargo xtask dist` writes it into
+# the README.txt of a release archive, and `cargo xtask release-notes` into the release notes. A
+# page of another release or repository would offer a source other than the one the programs
+# link, which the LGPL asks for
+# (docs/adr/0341-a-release-links-the-ffmpeg-source-on-the-release-page-of-its-build.md).
+sources = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/{release}"
 
 [sha3-256]
 aarch64-apple-darwin = "edf22d4433cf4726ed1ccd0565cd71775410f659759f1ea50fc8010819ae4a80"

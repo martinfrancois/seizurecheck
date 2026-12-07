@@ -27,7 +27,7 @@ fn main() -> ExitCode {
         Some("benchmark") => benchmark(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check-adr") => check_adr(),
         Some("fetch-ffmpeg") => fetch_ffmpeg(),
-        Some(task @ ("dist" | "checksums" | "smoke-test" | "reference-results")) => {
+        Some(task) if release::TASKS.contains(&task) => {
             release::run(task, repository(), env::args().skip(2).collect())
         }
         Some("real-footage") => real_footage(env::args().skip(2).collect()),
@@ -197,11 +197,7 @@ fn fetch_ffmpeg() -> ExitCode {
 
 /// Fetches the FFmpeg build that the pin file names for this platform, and says where it is.
 fn fetch_pinned_ffmpeg() -> Result<String, String> {
-    let pin_file = repository().join(ffmpeg::PIN_FILE);
-    let text = fs::read_to_string(&pin_file)
-        .map_err(|error| format!("cannot read {}: {error}", pin_file.display()))?;
-    let pin =
-        ffmpeg::Pin::parse(&text).map_err(|problem| format!("{}: {problem}", ffmpeg::PIN_FILE))?;
+    let pin = ffmpeg::Pin::read(repository())?;
     let archive = pin
         .archive(&ffmpeg::host_target())
         .map_err(|problem| format!("{}: {problem}", ffmpeg::PIN_FILE))?;

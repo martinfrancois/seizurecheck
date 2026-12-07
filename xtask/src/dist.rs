@@ -71,12 +71,21 @@ pub const PACKAGE: &str = "seizurecheck-cli";
 pub const PROGRAM: &str = "seizurecheck";
 
 /// The files of the repository that every archive carries, with their name in the archive.
-const REPOSITORY_FILES: [(&str, &str); 4] = [
+const REPOSITORY_FILES: [(&str, &str); 3] = [
     ("LICENSE", "LICENSE"),
     ("NOTICE", "NOTICE"),
     ("release/THIRD-PARTY.txt", "THIRD-PARTY.txt"),
-    ("release/README.txt", "README.txt"),
 ];
+
+/// The README of every archive in the repository, with placeholders that `cargo xtask dist`
+/// fills in.
+const README_TEMPLATE: &str = "release/README.txt";
+/// The name of the README in an archive.
+const README_NAME: &str = "README.txt";
+/// Where the README names the tag the program was built from.
+const TAG_PLACEHOLDER: &str = "{tag}";
+/// Where the README names the page with the source archives and the patches of the FFmpeg build.
+const SOURCES_PLACEHOLDER: &str = "{ffmpeg-sources}";
 
 /// Where an archive is written unless `--out` names another directory, from the repository
 /// root.
@@ -86,7 +95,10 @@ pub const OUT_DIRECTORY: &str = "dist";
 const BUILD_INFO: &str = "BUILD-INFO";
 /// The directory of an FFmpeg build with the licence texts of FFmpeg, dav1d and zlib.
 const LICENCES: &str = "licenses";
-/// Where the archive puts both.
+/// The directory of an FFmpeg build with the patches it applied to FFmpeg's source and the steps
+/// to apply them.
+const PATCHES: &str = "patches";
+/// Where the archive puts all three.
 const FFMPEG_IN_ARCHIVE: &str = "ffmpeg";
 
 /// The licence an FFmpeg build must state in its build information. A decode-only build without
@@ -114,8 +126,17 @@ pub struct Contents {
 pub struct ArchiveFile {
     /// The path below the top directory, with `/` between the parts.
     pub name: String,
-    pub source: PathBuf,
+    pub source: Source,
     pub executable: bool,
+}
+
+/// Where the bytes of a file of an archive come from.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A file on disk, read when the archive is written.
+    File(PathBuf),
+    /// Text that `cargo xtask dist` wrote.
+    Text(String),
 }
 
 /// The release target called `rust`.
@@ -182,43 +203,49 @@ fn configure_command(build_info: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("{BUILD_INFO} has no FFmpeg configure command under [ffmpeg]"))
 }
 
-/// The files of the archive of `version` for `target`, from the repository, the built program
-/// and the unpacked FFmpeg build.
-pub fn contents(
-    repository: &Path,
-    target: &ReleaseTarget,
-    version: &str,
-    program: &Path,
-    ffmpeg_directory: &Path,
-) -> Result<Contents, String> {
-    let mut files = vec![ArchiveFile {
-        name: program_file(target.rust),
-        source: program.to_owned(),
-        executable: true,
-    }];
-    for (path, name) in REPOSITORY_FILES {
-        files.push(ArchiveFile {
-            name: name.to_owned(),
-            source: repository.join(path),
-            executable: false,
-        });
+/// The README of an archive: `template` with the tag of `version` and the page `ffmpeg_sources`
+/// filled in. Each placeholder has to be there, so that an edit of the template cannot drop
+/// where the source is.
+fn readme(template: &str, version: &str, ffmpeg_sources: &str) -> Result<String, String> {
+    for placeholder in [TAG_PLACEHOLDER, SOURCES_PLACEHOLDER] {
+        if !template.contains(placeholder) {
+            return Err(format!(
+                "{README_TEMPLATE} lacks the placeholder {placeholder}"
+            ));
+        }
     }
-    files.push(ArchiveFile {
-        name: format!("{FFMPEG_IN_ARCHIVE}/{BUILD_INFO}"),
-        source: ffmpeg_directory.join(BUILD_INFO),
-        executable: false,
-    });
-    let licences = ffmpeg_directory.join(LICENCES);
-    let mut names: Vec<String> = fs::read_dir(&licences)
-        .map_err(|error| cannot("read", &licences, &error))?
+    Ok(template
+        .replace(TAG_PLACEHOLDER, &release_tag(version))
+        .replace(SOURCES_PLACEHOLDER, ffmpeg_sources))
+}
+
+/// The names of the files in `directory`, sorted. A directory without files is an error, since
+/// each directory of an FFmpeg build that an archive copies has to hold something.
+fn file_names(directory: &Path) -> Result<Vec<String>, String> {
+    // A link, to a directory or a file, may lead outside the FFmpeg build.
+    let is_directory = fs::symlink_metadata(directory)
+        .map_err(|error| cannot("read", directory, &error))?
+        .is_dir();
+    if !is_directory {
+        return Err(format!("{} is not a directory", directory.display()));
+    }
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .map_err(|error| cannot("read", directory, &error))?
         .map(|entry| {
             entry
-                .map_err(|error| cannot("read", &licences, &error))
+                .map_err(|error| cannot("read", directory, &error))
                 .and_then(|entry| {
+                    let is_file = entry
+                        .file_type()
+                        .map_err(|error| cannot("read", &entry.path(), &error))?
+                        .is_file();
+                    if !is_file {
+                        return Err(format!("{} is not a file", entry.path().display()));
+                    }
                     entry.file_name().into_string().map_err(|name| {
                         format!(
                             "{} has a file name that is not UTF-8: {}",
-                            licences.display(),
+                            directory.display(),
                             name.display()
                         )
                     })
@@ -226,15 +253,57 @@ pub fn contents(
         })
         .collect::<Result<_, _>>()?;
     if names.is_empty() {
-        return Err(format!("{} holds no licence text", licences.display()));
+        return Err(format!("{} holds no file", directory.display()));
     }
     names.sort();
-    for name in names {
+    Ok(names)
+}
+
+/// The files of the archive of `version` for `target`, from the repository, the built program
+/// and the unpacked FFmpeg build, whose source archives and patches are on the page
+/// `ffmpeg_sources`.
+pub fn contents(
+    repository: &Path,
+    target: &ReleaseTarget,
+    version: &str,
+    program: &Path,
+    ffmpeg_directory: &Path,
+    ffmpeg_sources: &str,
+) -> Result<Contents, String> {
+    let mut files = vec![ArchiveFile {
+        name: program_file(target.rust),
+        source: Source::File(program.to_owned()),
+        executable: true,
+    }];
+    for (path, name) in REPOSITORY_FILES {
         files.push(ArchiveFile {
-            name: format!("{FFMPEG_IN_ARCHIVE}/{LICENCES}/{name}"),
-            source: licences.join(&name),
+            name: name.to_owned(),
+            source: Source::File(repository.join(path)),
             executable: false,
         });
+    }
+    let template_path = repository.join(README_TEMPLATE);
+    let template = fs::read_to_string(&template_path)
+        .map_err(|error| cannot("read", &template_path, &error))?;
+    files.push(ArchiveFile {
+        name: README_NAME.to_owned(),
+        source: Source::Text(readme(&template, version, ffmpeg_sources)?),
+        executable: false,
+    });
+    files.push(ArchiveFile {
+        name: format!("{FFMPEG_IN_ARCHIVE}/{BUILD_INFO}"),
+        source: Source::File(ffmpeg_directory.join(BUILD_INFO)),
+        executable: false,
+    });
+    for directory in [LICENCES, PATCHES] {
+        let path = ffmpeg_directory.join(directory);
+        for name in file_names(&path)? {
+            files.push(ArchiveFile {
+                name: format!("{FFMPEG_IN_ARCHIVE}/{directory}/{name}"),
+                source: Source::File(path.join(&name)),
+                executable: false,
+            });
+        }
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Contents {
@@ -293,7 +362,10 @@ pub fn write_archive(contents: &Contents, mtime: u64, to: &Path) -> Result<(), S
             )?;
         }
         for file in &contents.files {
-            let data = fs::read(&file.source)?;
+            let data = match &file.source {
+                Source::File(path) => fs::read(path)?,
+                Source::Text(text) => text.as_bytes().to_vec(),
+            };
             let mode = if file.executable { 0o755 } else { 0o644 };
             entry(
                 &format!("{}/{}", contents.top, file.name),
@@ -422,9 +494,7 @@ fn build_command(
 
 /// Builds the release archive for `target` into `out` and returns its path.
 pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<PathBuf, String> {
-    let pin_file = repository.join(ffmpeg::PIN_FILE);
-    let text = fs::read_to_string(&pin_file).map_err(|error| cannot("read", &pin_file, &error))?;
-    let pin = Pin::parse(&text).map_err(|problem| format!("{}: {problem}", ffmpeg::PIN_FILE))?;
+    let pin = Pin::read(repository)?;
     let archive = pin
         .archive(target.ffmpeg)
         .map_err(|problem| format!("{}: {problem}", ffmpeg::PIN_FILE))?;
@@ -462,6 +532,7 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
         env!("CARGO_PKG_VERSION"),
         &program,
         &libraries,
+        &pin.sources(),
     )?;
     fs::create_dir_all(out).map_err(|error| cannot("create", out, &error))?;
     let path = out.join(format!("{}.tar.gz", contents.top));
@@ -716,9 +787,13 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         );
     }
 
-    fn sample_contents(scratch: &Scratch) -> Contents {
+    const SOURCES_SAMPLE: &str = "https://example.org/ffmpeg/releases/v9.9.9-1";
+
+    /// An unpacked FFmpeg build with one file in each directory an archive copies.
+    fn sample_ffmpeg(scratch: &Scratch) -> PathBuf {
         let ffmpeg_directory = scratch.0.join("ffmpeg");
         fs::create_dir_all(ffmpeg_directory.join(LICENCES)).expect("a directory");
+        fs::create_dir_all(ffmpeg_directory.join(PATCHES)).expect("a directory");
         fs::write(ffmpeg_directory.join(BUILD_INFO), BUILD_INFO_SAMPLE).expect("a file");
         fs::write(ffmpeg_directory.join(LICENCES).join("zlib-LICENSE"), "zlib").expect("a file");
         fs::write(
@@ -726,11 +801,29 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
             "ffmpeg",
         )
         .expect("a file");
+        fs::write(ffmpeg_directory.join(PATCHES).join("series"), "series").expect("a file");
+        fs::write(
+            ffmpeg_directory.join(PATCHES).join("0001-a-change.patch"),
+            "patch",
+        )
+        .expect("a file");
+        ffmpeg_directory
+    }
+
+    fn sample_contents(scratch: &Scratch) -> Contents {
+        let ffmpeg_directory = sample_ffmpeg(scratch);
         let program = scratch.0.join("seizurecheck.exe");
         fs::write(&program, "program").expect("a file");
         let windows = target("x86_64-pc-windows-msvc").expect("a release target");
-        contents(repository(), windows, "1.2.3", &program, &ffmpeg_directory)
-            .expect("the contents can be listed")
+        contents(
+            repository(),
+            windows,
+            "1.2.3",
+            &program,
+            &ffmpeg_directory,
+            SOURCES_SAMPLE,
+        )
+        .expect("the contents can be listed")
     }
 
     #[test]
@@ -753,8 +846,124 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
                 ("ffmpeg/BUILD-INFO", false),
                 ("ffmpeg/licenses/FFmpeg-LICENSE.md", false),
                 ("ffmpeg/licenses/zlib-LICENSE", false),
+                ("ffmpeg/patches/0001-a-change.patch", false),
+                ("ffmpeg/patches/series", false),
                 ("seizurecheck.exe", true),
             ]
+        );
+    }
+
+    #[test]
+    fn the_readme_of_an_archive_names_its_tag_and_the_ffmpeg_sources() {
+        let scratch = Scratch::new("readme");
+        let contents = sample_contents(&scratch);
+        let readme = contents
+            .files
+            .iter()
+            .find(|file| file.name == "README.txt")
+            .expect("a README");
+        let Source::Text(text) = &readme.source else {
+            panic!("the README is written by dist, not copied");
+        };
+        assert!(text.contains(&format!("\n  {SOURCES_SAMPLE}\n")), "{text}");
+        assert!(
+            text.contains(
+                "https://github.com/martinfrancois/seizurecheck/blob/v1.2.3/docs/releasing.md#build-with-a-changed-ffmpeg"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("build seizurecheck v1.2.3 from"), "{text}");
+        assert!(!text.contains(TAG_PLACEHOLDER) && !text.contains(SOURCES_PLACEHOLDER));
+    }
+
+    #[test]
+    fn refuses_a_readme_without_either_placeholder() {
+        let both = format!("{TAG_PLACEHOLDER} {SOURCES_PLACEHOLDER}");
+        assert_eq!(
+            readme(&both, "1.2.3", "https://s"),
+            Ok("v1.2.3 https://s".to_owned())
+        );
+        assert_eq!(
+            readme("{ffmpeg-sources}", "1.2.3", "https://s"),
+            Err("release/README.txt lacks the placeholder {tag}".to_owned())
+        );
+        assert_eq!(
+            readme("{tag}", "1.2.3", "https://s"),
+            Err("release/README.txt lacks the placeholder {ffmpeg-sources}".to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_an_ffmpeg_build_without_patches_or_licences() {
+        for directory in [PATCHES, LICENCES] {
+            let scratch = Scratch::new(&format!("without-{directory}"));
+            let ffmpeg_directory = sample_ffmpeg(&scratch);
+            for entry in fs::read_dir(ffmpeg_directory.join(directory)).expect("the directory") {
+                fs::remove_file(entry.expect("an entry").path()).expect("a removal");
+            }
+            let refusal = || {
+                contents(
+                    repository(),
+                    &TARGETS[0],
+                    "1.2.3",
+                    &scratch.0.join("program"),
+                    &ffmpeg_directory,
+                    SOURCES_SAMPLE,
+                )
+                .expect_err("no file to copy")
+            };
+            let empty = ffmpeg_directory.join(directory);
+            fs::create_dir(empty.join("inner")).expect("a directory");
+            assert_eq!(
+                refusal(),
+                format!("{} is not a file", empty.join("inner").display())
+            );
+            fs::remove_dir(empty.join("inner")).expect("a removal");
+            assert_eq!(refusal(), format!("{} holds no file", empty.display()));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::symlink;
+                let outside = scratch.0.join("outside");
+                fs::create_dir(&outside).expect("a directory");
+                fs::write(outside.join("file"), "outside").expect("a file");
+                symlink(outside.join("file"), empty.join("link")).expect("a link");
+                assert_eq!(
+                    refusal(),
+                    format!("{} is not a file", empty.join("link").display())
+                );
+                fs::remove_file(empty.join("link")).expect("a removal");
+                fs::remove_dir(&empty).expect("a removal");
+                symlink(&outside, &empty).expect("a link");
+                assert_eq!(refusal(), format!("{} is not a directory", empty.display()));
+                fs::remove_file(&empty).expect("a removal");
+            }
+            #[cfg(not(unix))]
+            fs::remove_dir(&empty).expect("a removal");
+            let problem = refusal();
+            assert!(
+                problem.starts_with(&format!("cannot read {}:", empty.display())),
+                "{problem}"
+            );
+        }
+    }
+
+    /// The sources page and the archives of the pin have to be of the same release of the same
+    /// repository, so that the source an archive names is the source of the libraries it links.
+    #[test]
+    fn the_pinned_ffmpeg_sources_page_is_the_release_page_of_the_pin() {
+        let text =
+            fs::read_to_string(repository().join(ffmpeg::PIN_FILE)).expect("the pin file exists");
+        let pin: toml::Table = toml::from_str(&text).expect("the pin file is TOML");
+        assert_eq!(
+            (pin["url"].as_str(), pin["sources"].as_str()),
+            (
+                Some(
+                    "https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/{release}/ffmpeg-decode-static-{target}.tar.xz"
+                ),
+                Some(
+                    "https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/{release}"
+                ),
+            )
         );
     }
 
@@ -794,11 +1003,12 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         let found = entries(&first);
         let names: Vec<&str> = found.iter().map(|(name, ..)| name.as_str()).collect();
         assert_eq!(
-            names[..4],
+            names[..5],
             [
                 "seizurecheck-1.2.3-x86_64-pc-windows-msvc/",
                 "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/",
                 "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/licenses/",
+                "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/patches/",
                 "seizurecheck-1.2.3-x86_64-pc-windows-msvc/LICENSE",
             ]
         );
@@ -818,6 +1028,33 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
         assert_eq!(
             (licence.1, licence.3.as_slice()),
             (0o644, b"zlib".as_slice())
+        );
+        let readme = found
+            .iter()
+            .find(|(name, ..)| name.ends_with("/README.txt"))
+            .expect("the README");
+        let text = String::from_utf8(readme.3.clone()).expect("the README is UTF-8");
+        assert_eq!(readme.1, 0o644);
+        assert!(text.contains(SOURCES_SAMPLE), "{text}");
+        let patches: Vec<(&str, u32, &[u8])> = found
+            .iter()
+            .filter(|(name, ..)| name.contains("/ffmpeg/patches/") && !name.ends_with('/'))
+            .map(|(name, mode, _, data)| (name.as_str(), *mode, data.as_slice()))
+            .collect();
+        assert_eq!(
+            patches,
+            [
+                (
+                    "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/patches/0001-a-change.patch",
+                    0o644,
+                    b"patch".as_slice()
+                ),
+                (
+                    "seizurecheck-1.2.3-x86_64-pc-windows-msvc/ffmpeg/patches/series",
+                    0o644,
+                    b"series".as_slice()
+                ),
+            ]
         );
     }
 }

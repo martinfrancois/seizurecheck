@@ -144,11 +144,28 @@ jobs:
           ci/run cargo xtask reference-results ${previous[@]+"${previous[@]}"} dist/reference-results.json
           ci/run cargo xtask checksums dist
 
+      # Outside dist/, so that it is neither a release file nor in checksums.txt.
+      - name: Write the end of the release notes
+        shell: bash
+        env:
+          SEIZURECHECK_CONTAINER_ENGINE: docker
+        run: |
+          mkdir notes
+          ci/run cargo xtask release-notes notes/ffmpeg.md
+
       - name: Keep the release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Keep the end of the release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes/ffmpeg.md
           if-no-files-found: error
           retention-days: 7
 
@@ -171,6 +188,12 @@ jobs:
           name: release
           path: dist
 
+      - name: Collect the end of the release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: notes
+
       - name: Attest the build provenance
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -180,7 +203,8 @@ jobs:
             dist/checksums.txt
             dist/reference-results.json
 
-      # The tag exists already: release-please creates it with the draft.
+      # The tag exists already: release-please creates it with the draft and writes its notes
+      # from the changelog. The paragraph about FFmpeg goes after them.
       - name: Upload the files and publish the release
         shell: bash
         env:
@@ -191,4 +215,21 @@ jobs:
         run: |
           cp "$BUNDLE" dist/provenance.sigstore.json
           gh release upload "$TAG" --repo "$REPOSITORY" --clobber dist/*
-          gh release edit "$TAG" --repo "$REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$REPOSITORY" --json body --jq .body > notes/release.md
+          paragraph=$(cat notes/ffmpeg.md)
+          test -n "$paragraph"
+          # A rerun after publishing finds the paragraph there already, maybe with CRLF line
+          # ends. grep exits with 1 when it finds no line, and with 2 when it cannot read.
+          tr -d '\r' < notes/release.md > notes/compare.md
+          found=0
+          grep -qxF -- "$paragraph" notes/compare.md || found=$?
+          notes=()
+          case "$found" in
+            0) ;;
+            1)
+              printf '\n%s\n' "$paragraph" >> notes/release.md
+              notes=(--notes-file notes/release.md)
+              ;;
+            *) exit "$found" ;;
+          esac
+          gh release edit "$TAG" --repo "$REPOSITORY" "${notes[@]}" --draft=false --latest
