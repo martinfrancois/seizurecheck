@@ -141,7 +141,6 @@ or FFV1 support is expected.
 | EA IRIS | C++ (OpenCV, vcpkg) |
 | Apple VideoFlashingReduction | Wolfram, Swift/Metal, MATLAB |
 | FFmpeg `photosensitivity` filter | C (LGPL) |
-| LeoLezury/Hydrogen (57★) | C++ |
 | PEAT_V2 (7★) | C++ |
 | tokoroten/iris-pse-detection | Python |
 

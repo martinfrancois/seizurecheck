@@ -173,7 +173,6 @@ hazards](pattern-hazards.md).
 | --- | --- |
 | [rakeeb-hossain/PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2) (7★) | Unofficial C++ reimplementation of PEAT; WCAG 2.0 red formula |
 | [tokoroten/iris-pse-detection](https://github.com/tokoroten/iris-pse-detection) | Python port of IRIS; `red_ratio >= 0.8` and the WCAG 2.0 formula |
-| LeoLezury/Hydrogen (57★) | C++ tool; not analysed |
 | [gbaloch/pulse](https://github.com/gbaloch/pulse) | Scanline pattern heuristic, self-described "experimental", 25% even for stationary patterns |
 
 ## The Trace Center project
