@@ -649,6 +649,9 @@ How the work is run:
   the public repository requires the three platform jobs before a merge
 - [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
   Renovate opens one pull request per update on the public repository, narrowed by ADR 0321
+  and ADR 0348
+- [ADR 0348](adr/0348-openspec-2-3-0-is-adopted-before-its-seven-day-wait.md): OpenSpec 2.3.0 is
+  adopted before its seven-day wait, as a one-time exception the owner allowed
 - [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
   one complete check may cover several approved pull requests until the repository is public,
   superseded by ADR 0295
