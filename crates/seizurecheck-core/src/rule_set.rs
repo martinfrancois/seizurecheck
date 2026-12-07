@@ -697,9 +697,10 @@ const fn strength_for(numbers: Numbers, sdr: StrengthLimit, hdr: StrengthLimit) 
 /// transition at once.
 ///
 /// Scene changes are counted like the transitions of one pixel: consecutive
-/// scene changes in one direction are one run, and a run counts once. Like a
-/// [`RelaxedTier`], the rule belongs to a rule set that measures the whole
-/// frame and admits every transition.
+/// scene changes in one direction are one run, and a run counts once. An
+/// inversion, in which neither direction has most of the frame, is a run of
+/// its own. Like a [`RelaxedTier`], the rule belongs to a rule set that
+/// measures the whole frame and admits every transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SceneChangeRule {

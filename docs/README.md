@@ -130,7 +130,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0210](adr/0210-red-distances-are-compared-on-the-exact-fractions.md): a red distance is
   compared on the exact fractions u' and v' are, not on their rounding
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
-- [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211
+- [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211 and ADR 0338
+- [ADR 0338](adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md): a scene
+  change continues the one before only when at least 80% of the frame goes the same way in both,
+  so an inversion with parts in both directions always counts
 - [ADR 0211](adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md): NHK/JBA
   holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning

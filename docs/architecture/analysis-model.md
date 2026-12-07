@@ -820,9 +820,13 @@ limit.
   its runs. The latest transition is the latest frame at which a pixel of the flash area started
   a run (ADR 0086).
 - Rule 2, scene changes. A scene change is a frame where at least 80% of the pixels have a
-  transition above the scene-change strength, in either direction. Its direction is the direction
-  of the majority. Scene changes are counted like transitions: runs of the same direction count
-  once, and more than 3 runs within one second fail. The 80% is Harding FPA's published reading
+  transition above the scene-change strength, in either direction. It has a direction when the
+  pixels that go that way are at least 80% of the frame by themselves. Otherwise it is an
+  inversion: parts of the picture brighten while others darken. Scene changes are counted like
+  transitions: runs of the same direction count once, and more than 3 runs within one second
+  fail. An inversion continues no run and none continues it, so each one counts
+  ([ADR 0338](../adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md)).
+  The 80% is Harding FPA's published reading
   (step 1c). Trace's experimental set `scene_30fps_0p1rl` expects the same logic with a 0.1
   threshold: the event model agrees with 12 of 12, the pixel model of rule 1 with 10 of 12, and
   counting without alternation with 9 of 12. A test runs the set with that threshold in place of

@@ -691,8 +691,8 @@ pub(super) const RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND: Interpretation =
 
 pub(super) const SCENE_CHANGE_ON_MOST_OF_THE_FRAME: Interpretation = Interpretation {
     id: "scene-change-on-most-of-the-frame",
-    summary: "A scene change is a frame in which at least 80% of the pixels have a transition above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and scene changes are counted like the transitions of one pixel: consecutive ones in the same direction count once.",
-    applied_reading: "80% of the pixels with a strong transition, counted like one pixel",
+    summary: "A scene change is a frame in which at least 80% of the pixels have a transition above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and scene changes are counted like the transitions of one pixel: consecutive ones in which at least 80% of the pixels go in the same direction count once. An inversion, in which parts of the picture go opposite ways and neither is 80% of the pixels, counts every time.",
+    applied_reading: "80% of the pixels with a strong transition, counted like one pixel, and every inversion",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
     relied_on: ReliedOn::Always,
     lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),

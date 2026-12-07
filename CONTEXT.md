@@ -148,8 +148,14 @@ _Avoid_: Pure red, vivid red, deep red
 
 **Scene change**:
 A frame in which at least 80% of the pixels have a transition stronger than the NHK/JBA limit for
-scene changes. Only the NHK/JBA rule set counts scene changes.
+scene changes. Only the NHK/JBA rule set counts scene changes. A scene change has a direction
+when at least 80% of the pixels go that way.
 _Avoid_: Shot change
+
+**Inversion**:
+A scene change without a direction: parts of the picture brighten while others darken, and
+neither part alone is 80% of the pixels. An inversion counts every time, where scene changes in
+one direction less than a second apart count once.
 
 **Relaxed tier**:
 The limits of rule 1 (3) of the NHK/JBA guideline, which take the place of the flash limit for

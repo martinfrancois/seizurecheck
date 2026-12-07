@@ -21,6 +21,14 @@ impl Direction {
             Self::Falling => 1,
         }
     }
+
+    /// The other direction.
+    pub(crate) const fn opposite(self) -> Self {
+        match self {
+            Self::Rising => Self::Falling,
+            Self::Falling => Self::Rising,
+        }
+    }
 }
 
 /// A transition of one pixel with the luminance it is measured from.

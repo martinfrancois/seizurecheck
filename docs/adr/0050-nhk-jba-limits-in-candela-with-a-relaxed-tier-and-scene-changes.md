@@ -12,6 +12,11 @@ Narrowed by [ADR 0211](0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-
 PQ and HLG content gets the reading for HDR content only once a pixel goes above 200 cd/m2, and
 the numbers for SDR content while every pixel stays at or below it.
 
+Narrowed by [ADR 0338](0338-a-scene-change-continues-the-one-before-only-in-one-direction.md):
+a scene change has a direction only when at least 80% of the frame goes that way, in place of
+the direction of its larger part with the tie that went to rising, and is an inversion
+otherwise, which continues no scene change and which none continues.
+
 ## Context and Problem Statement
 
 The NHK/JBA guideline, revised on 1 April 2020, is short. Rule 1 asks to avoid more than 3 flashes

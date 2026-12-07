@@ -2,7 +2,9 @@
 //! once, counted like the transitions of one pixel.
 //!
 //! The model is decided in
-//! `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`.
+//! `docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md`,
+//! and which scene changes continue one another in
+//! `docs/adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md`.
 
 use super::clock::FrameNumber;
 use super::counting::{Counter, RunReadings};
@@ -17,8 +19,15 @@ pub(crate) struct SceneChanges {
     /// The one of the rule's strength limits that applies to the content.
     strength: StrengthLimit,
     /// The runs of scene changes, kept like the runs of a frame of one
-    /// pixel.
+    /// pixel. The counter merges successive transitions of one direction,
+    /// so [`Self::record`] hands it a scene change that continues the one
+    /// before with that one's direction, and every other scene change with
+    /// the opposite one.
     counter: Counter,
+    /// The direction most of the frame took in the latest scene change,
+    /// `None` for an inversion or before the first, and the direction that
+    /// scene change was handed to the counter with.
+    latest: Option<(Option<Direction>, Direction)>,
 }
 
 impl SceneChanges {
@@ -28,6 +37,7 @@ impl SceneChanges {
             rule,
             strength,
             counter: Counter::new(1, 1, &[rule.run_limit], None),
+            latest: None,
         }
     }
 
@@ -38,8 +48,13 @@ impl SceneChanges {
     /// `origins` holds the luminance each transition is measured from and
     /// `luminance` the luminance at `now`. A pixel takes part with a
     /// transition stronger than the rule's strength, in either direction.
-    /// The scene change has the direction of most of them, and rising when
-    /// as many rose as fell.
+    ///
+    /// The scene change has a direction when the pixels of that direction
+    /// alone are a scene change and those of the other are not. Otherwise
+    /// it is an inversion: parts of the picture brighten while others
+    /// darken, so it continues no scene change and none continues it. With the direction of its larger
+    /// part, a picture with equal parts that inverts would be one run and
+    /// pass at any rate, see ADR 0338.
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
@@ -65,13 +80,27 @@ impl SceneChanges {
         if !self.rule.area.is_exceeded(taking_part, frame_pixels) {
             return None;
         }
-        let direction = if rising >= falling {
-            Direction::Rising
-        } else {
-            Direction::Falling
+        let area = self.rule.area;
+        let direction = match (
+            area.is_exceeded(rising, frame_pixels),
+            area.is_exceeded(falling, frame_pixels),
+        ) {
+            (true, false) => Some(Direction::Rising),
+            (false, true) => Some(Direction::Falling),
+            // Both can break a limit below half the frame, which a caller
+            // of the library can set.
+            (true, true) | (false, false) => None,
         };
+        let handed_over = match self.latest {
+            Some((before, handed_over)) if direction.is_some() && direction == before => {
+                handed_over
+            }
+            Some((_, handed_over)) => handed_over.opposite(),
+            None => Direction::Rising,
+        };
+        self.latest = Some((direction, handed_over));
         self.counter
-            .record(&[Some(direction)], now, window_from, None, &whole_frame());
+            .record(&[Some(handed_over)], now, window_from, None, &whole_frame());
         Some(taking_part)
     }
 
