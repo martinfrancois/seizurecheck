@@ -95,14 +95,14 @@
       ]
     },
     {
-      "description": "An OpenSpec update changes the generated skills and may change the schema the project's own schema was forked from. Neither is rewritten by the version bump, so a person regenerates and compares.",
+      "description": "An OpenSpec update may change the schema the project's own schema was forked from. The version bump does not rewrite it, so a person compares.",
       "matchDepNames": [
         "npm:@fission-ai/openspec",
         "@fission-ai/openspec"
       ],
       "automerge": false,
       "prBodyNotes": [
-        "After the version change, rebuild the CI image, run `ci/run openspec update` and commit the regenerated skills. Then compare the built-in schema with ours: `ci/run openspec schema fork spec-driven upstream-check`, diff `openspec/schemas/upstream-check` against `openspec/schemas/seizurecheck`, carry over what changed upstream, and delete `openspec/schemas/upstream-check`."
+        "After the version change, rebuild the CI image and compare the built-in schema with ours: `ci/run openspec schema fork spec-driven upstream-check`, diff `openspec/schemas/upstream-check` against `openspec/schemas/seizurecheck`, carry over what changed upstream, and delete `openspec/schemas/upstream-check`."
       ]
     },
     {

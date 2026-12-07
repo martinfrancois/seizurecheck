@@ -270,7 +270,7 @@ apply the setting, so it is not in the repository yet. In the pull request that 
 
 ## After an OpenSpec update
 
-`openspec update` regenerates the skills in `.agents/skills/`. The project's schema in
-`openspec/schemas/seizurecheck/` was forked from the built-in `spec-driven` schema and does not follow
-it on its own. Fork the new built-in schema under a temporary name, compare, and carry over what
-changed. The Renovate pull request repeats these steps.
+The project's schema in `openspec/schemas/seizurecheck/` was forked from the built-in
+`spec-driven` schema and does not follow it on its own. Fork the new built-in schema under a
+temporary name, compare, and carry over what changed. The Renovate pull request repeats these
+steps.
