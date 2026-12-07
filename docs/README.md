@@ -726,6 +726,8 @@ UNVERIFIED marks.
   flash
 - [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
   about measuring flashes, and the published sources for each gap
+- [Risks the rules leave](research/risks-the-rules-leave.md): video that the limits can let
+  through and that studies found provocative for some patients
 - [Pattern hazards](research/pattern-hazards.md): the science and the rules on regular patterns
 - [Pattern prototype](research/pattern-prototype.md): what a prototype of the pattern model
   measured on generated videos and on the reference clips, with the candidate values that lost

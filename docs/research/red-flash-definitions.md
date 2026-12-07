@@ -31,7 +31,8 @@ for Japan.
 | HardingFPA-X manual 4.0. Its address on hardingfpa.com answered HTTP 404 on 2026-12-07, and web.archive.org had no capture of it under hardingfpa.com that day | "number of transitions to or from a saturated red", and for Japan "80% of the image has seen a significant luminance transition of 20 IRE units". No red threshold anywhere. | all modes | VERIFIED on 2026-11-13, when it was online |
 | [hardingtest.com FAQ](https://www.hardingtest.com/) | Three modes: "Ofcom/ITC", "Japan/NAB 2006 (Japan Only)", "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)" | all three | VERIFIED |
 | Hodgetts (CRS), IBC 2014, [doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021), as cited by [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) section 6.5.4 | CRS reports R/(R+G+B) ≥ 0.8 as its own definition "in the absence of a specific definition", and its red analysis excludes colours "which may be perceived as orange or purple" | Harding analysis | Quoted second-hand from the 2024 paper. The IBC paper itself (paywalled, HTTP 403) is UNVERIFIED |
-| Harding and Harding 2010; Binnie et al. 2002 | Only abstracts and metadata were reachable | n/a | UNVERIFIED |
+| Harding and Harding 2010 | Only abstracts and metadata were reachable | n/a | UNVERIFIED |
+| Binnie et al. 2002, [doi 10.5594/J15330](https://doi.org/10.5594/J15330) | The 2001 ITC text it prints counts a transition to or from a saturated red whatever the luminance (p. 327). The paper gives no number for red: earlier studies conflict, and it calls for more work (p. 326) | ITC 2001 | VERIFIED (full text read 2026-12-07) |
 
 The 2024 paper contradicts itself on Harding's red analysis: its text says Harding excludes colours
 "which may be perceived as orange or purple", while its Table 5 lists reddish orange and magenta as
@@ -105,6 +106,18 @@ No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use
 | [Epilepsy Action](https://www.epilepsy.org.uk/press/photosensitive-epilepsy-and-online-content) | "Avoids fully saturated reds". No number. | VERIFIED |
 | EBU, CRS public guidance | Nothing found | UNVERIFIED |
 
+## 10. Clinical studies of red and colour flicker
+
+Read in full on 2026-12-07. They bear on the 0.8 share, the 0.2 distance and a floor, though none
+sets a number for them.
+
+| Source | What it says | Status |
+|---|---|---|
+| Takahashi and Tsukahara 1976, [doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7) | 14 patients chosen because red flicker had provoked them. Flicker of 15 c/s at 20 cd/m2: red provoked all 14; white, yellow, green and blue at the same luminance none (pp. 127 to 128). The red filter passed only light above about 600 nm. Steady blue light of 1.9 cd/m2 added to the red stopped the response in all 14; blue of 1 cd/m2 stopped it in 1 from the start; steady red of 1.9 cd/m2 stopped none. Red flicker of 5 cd/m2 still provoked further patients (p. 134); an earlier study by the same authors found 4 cd/m2 activating (p. 125) | VERIFIED |
+| Shirakawa et al. 2001, [doi 10.1046/j.1528-1157.2001.042007922.x](https://doi.org/10.1046/j.1528-1157.2001.042007922.x) | 35 patients, a 21-inch CRT at 1 m. Red/cyan flicker at 3 to 30 Hz provoked a generalized response in 11.4% to 14.0% of stimulations. Red against black provoked 5 of 136; cyan, yellow and magenta against black none (p. 925). | VERIFIED |
+| Haigh, Cooper, Wilkins 2018, [doi 10.1016/j.neuropsychologia.2017.11.020](https://doi.org/10.1016/j.neuropsychologia.2017.11.020) | Replots the flicker results of Parra et al. 2007 against u'v' distance: four colour pairs from 0.33 to 0.56 apart, responses rising with distance (p. 4). No pair under 0.33 was tested | VERIFIED |
+| Harding and Jeavons 1994, ISBN 1 898683 02 6, pp. 58 to 61 | 16 patients, coloured flicker matched to white in luminance: red, green and white did not differ for the group and blue was less provocative; 5 patients reacted to a wider range of rates with red. The strong red effect of other studies is tied to deep red filters above about 600 nm | VERIFIED |
+
 ## What this adds up to
 
 Vidcheck and Telestream, Interra, Venera, Hybrik and Hitachi all report red flashes against
@@ -122,6 +135,11 @@ Vanderheiden quote a CRS paper (Hodgetts, IBC 2014) as saying Harding uses R/(R+
 the absence of a specific definition", which includes exactly 80%. Whether Harding's own product uses the same share in
 each of its modes could not be confirmed. Cerify's manual covers its own two modes only, and the
 paper is paywalled.
+
+The clinical studies of section 10 support counting red apart from luminance and counting red
+against black. They give no direct test of 0.2 or 0.8: the closest colours of the replotted study were 0.33
+apart. No red below 4 cd/m2 was tested, so any floor for the red test between that level and
+display black is untested.
 
 In Japan, NHK says in print that the guideline leaves vivid red undefined and that it uses its own
 unpublished values. TV Tokyo published a vectorscope definition (hue 106° to 90°, saturation of 50%

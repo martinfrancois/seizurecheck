@@ -92,7 +92,10 @@ Pairs. `k` light stripes on a dark surround give `2 k` edges and count as `k` pa
 surround after the last stripe is its dark partner. This is the stricter reading. Curved
 stripes are counted along a straight line, so three concentric rings are six pairs along a
 diameter. Duty cycle and profile have no limit: thin lines on a wide ground and a sine profile
-count like square stripes of equal width, because no source gives a limit.
+count like square stripes of equal width, because no source gives a limit. Data read on
+2026-12-07 agree: in four patients, stripes with a light share of 20% to 80% all provoked
+epileptiform activity, most at 35% to 50% (Wilkins 1995, *Visual Stress*, ISBN 0 19 852174 X,
+p. 16, Fig. 2.9), and sine stripes provoke too (p. 14).
 
 The frame's edge. A stripe that the frame cuts is a stripe: six light stripes of which the
 first touches the frame's edge are six pairs, as they are in the middle of the frame. No text
