@@ -20,10 +20,13 @@ The owner listed goals 1 to 5 in order of importance and added goal 6. The READM
 order:
 
 1. **Opening, demo and three things to know** (goal 1, the stranger). Within the first screen, about
-   40 lines of the rendered page: what seizurecheck is, for whom and why, in plain words; the demo;
-   and the three facts a reader must know before relying on a result, which are that motion counts
-   as flashing, that a pass is no promise that a video is harmless to everyone, and that no release
-   exists yet.
+   40 lines of the rendered page: one or two sentences on what seizurecheck is, for whom and why,
+   in plain words; the demo; the one command that checks a file; and the three facts a reader must
+   know before relying on a result, which are that motion counts as flashing, that a pass is no
+   promise that a video is harmless to everyone, and that no release exists yet. The first screen
+   serves the two readers who come most: a creator who exported a video and wants to know before
+   posting it, and a web or game developer checking an animation. A broadcaster, who likely needs a
+   certificate from a listed device, finds that in the comparison.
 2. **Why seizurecheck, and when another tool fits better** (goal 6, the person choosing). It
    comes before getting started because, with no release, getting started means building from
    source, and the reader should be able to decide first. Among the surveyed READMEs that compare
@@ -32,7 +35,11 @@ order:
    tool is better, puts it before install.
 3. **Get started** (goal 2, the interested reader). The shortest true path from landing on the
    page to a first verdict, as numbered commands that were run in a clean container, with the
-   measured time and the date.
+   measured time and the date. The first verdict is on `docs/demo/intro.mp4`, then come the files
+   people have, in this order: a video they made or exported (MP4 or MOV from a phone, an editor
+   or a screen recording), then a GIF or other animation for the web. Other formats get one
+   sentence. Every command shown works as written, apart from the name of the reader's own file,
+   which the text says to put in.
 4. **Usage, options, rule sets, exit codes, what to pay attention to** (goal 3, the user who
    looks something up). Every option, every rule set identifier, the exit codes, the outputs, and
    the conditions that change a result: screen size, memory for large frames, damaged files,
@@ -98,6 +105,11 @@ The comparison is there to save the reader the work of comparing, not to rank to
 - Keep the wording of [What makes seizurecheck different](../what-makes-seizurecheck-different.md)
   for seizurecheck's own side, and link that page for the detail.
 - Keep the invitation to report a wrong cell.
+- Tools are rows and facts are columns, one fact per column, a few words per cell, so the table
+  fits GitHub's page width on a desktop and scrolls sideways on a phone with the tool names first.
+- A yes or no cell is "✅&nbsp;Yes" or "❌&nbsp;No", a symbol with its word. "?" means "not
+  stated on the tool's own page", said once in the legend under the table with the date. Use
+  "N/A" only where a column cannot apply to that tool, never for something unknown.
 
 ## The demo
 
@@ -111,6 +123,22 @@ ci/run docs/demo/record.sh
 It writes `demo.cast`, `demo.txt`, an animated GIF for GitHub's light and dark themes and a still
 of the last frame of each, which the README shows to readers who ask for less motion. The README's
 "Text of the recording" block must equal `demo.txt`; copy it in after a recording.
+
+`docs/demo/intro.mp4` and `teaser.mp4` are the same picture as the session's clips, as H.264 in
+MP4, the kind of file most people have. `docs/demo/clips.sh` writes them, and the test
+`the_demo_clips_keep_their_verdicts` checks that intro passes and teaser fails with the same
+kinds of failure. Why they are stored and made this way
+([ADR 0358](../adr/0358-the-demo-clips-are-stored-as-h264-mp4-encoded-once-in-a-pinned-container.md)):
+
+- Chosen: encode them once with a full FFmpeg in a pinned Alpine container, as the decoder
+  fixtures are, and store them, so the tests and the recording need no encoder.
+- Not chosen: Debian's ffmpeg in the CI image, 207 more packages and 427 MB, at a version that
+  moves with each image build.
+- Not chosen: the openh264 crate in xtask, which needs an MP4 writer too, and none of the three
+  MP4 writer crates checked met the rule for dependencies on 2026-12-07.
+
+`teaser.mp4` flashes. Nothing in the README links it as something to open; `docs/demo/README.md`
+opens with the warning.
 
 Nothing in the README may itself be a seizure risk:
 
@@ -132,6 +160,7 @@ Nothing in the README may itself be a seizure risk:
   `the_rule_set_table_names_every_identifier_of_the_help_and_no_other`, and the comparison table's
   seizurecheck row.
 - A change to the summary's wording, or to a verdict on the demo clips: record the demo again.
+  A change to the clips' picture in `xtask/src/smoke.rs`: run `docs/demo/clips.sh` too.
   `docs/demo/record.sh check`, a step of `ci/check.sh`, fails while `demo.txt` differs from what
   the program prints.
 - An exit code: the exit code table, and `docs/reading-the-output.md`.

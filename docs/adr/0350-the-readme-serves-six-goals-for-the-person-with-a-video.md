@@ -90,8 +90,10 @@ the README's table is a short extract with the same date.
 
 * Good, because a stranger sees what seizurecheck does, for whom, and a real run within the first
   screen.
-* Good, because a reader choosing a tool sees each alternative's cost, where it runs, its rule
-  sets and what it reads, with a source and a date, and when another tool fits better.
+* Good, because a reader choosing a tool sees for each alternative whether it is free, open
+  source and keeps the video local, whether it needs an install, where it runs, its rule sets and
+  whether it gives a pass certificate, with a source and a date, and when another tool fits
+  better.
 * Good, because `seizurecheck --help` and the README's option and rule set tables cannot drift
   apart, and the demo's text is checked against what the program prints.
 * Bad, because the CI container gains asciinema, agg and the DejaVu fonts, about 27 MB (16 MB agg,

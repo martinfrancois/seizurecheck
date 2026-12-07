@@ -79,7 +79,7 @@ Write a record, in the same pull request, when:
 - a choice can't be recovered from the code, and the obvious cleanup of a line would undo it;
 - several options were weighed and one was picked, by the owner, by an agent, or by both. The
   record names the options that lost and why. A decision must not live only in a chat, a pull
-  request or a commit message;
+  request, a commit message or an agent guide such as `docs/agents/readme.md`;
 - an approach, library, tool or setting was tried or seriously considered and rejected for a
   reason that is not obvious, so the next maintainer does not try it again;
 - a measured or verified fact decided the choice. Keep the numbers with the versions and

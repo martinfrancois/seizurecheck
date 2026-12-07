@@ -1,22 +1,10 @@
 # seizurecheck: find flashes in videos that can trigger seizures
 
-seizurecheck checks a video file against each published photosensitive epilepsy (PSE) standard
-and reports a pass or a fail for each, with where, when and why. In people with photosensitive
-epilepsy, some pictures can trigger seizures: fast changes between bright and dark, flashing
-saturated red, and bold striped patterns. Broadcasters, web accessibility guidelines and standards bodies
-set limits for it.
-
-seizurecheck is for anyone who has a video and wants to know whether it could trigger seizures,
-before it goes on air or onto a platform. It is a command-line program that reads the file on your
-own machine and uploads nothing. It is free and open source under Apache-2.0, written in Rust,
-with a reusable library inside. It reads video files and animated images (GIF, animated WebP,
-APNG, AVIF sequences), prints a pass or a fail per standard, and on request writes a JSON report
-and an HTML report with a still frame of every failure. Once built,
-`./target/release/seizurecheck video.mp4` checks a file;
-[Get started](#get-started) shows how to build it.
-
-It gives one verdict per standard and no overall verdict. It never says a video is "safe". A pass
-means the video meets that standard's limits as seizurecheck measures them, and nothing more.
+seizurecheck checks a video or an animated image for the flashes, flashing red and striped
+patterns that can trigger seizures in people with photosensitive epilepsy (PSE). Check a video
+you exported, such as an MP4 or MOV, before you post it, or an animation for a website or a
+game: it runs on your own machine, uploads nothing, is free and open source, and gives a pass
+or a fail for each of six published rule sets.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-still.gif">
@@ -57,16 +45,21 @@ Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis versi
 
 </details>
 
+Once built ([Get started](#get-started)), one command checks a file:
+
+```sh
+./target/release/seizurecheck my-video.mp4
+```
+
 Three things to know before you rely on a result:
 
-- **Motion counts as flashing.** Harmless camera motion, pans and scrolling credits can fail a rule
-  set. [When a failure may come from motion](#when-a-failure-may-come-from-motion) says how to
-  tell.
-- **A pass is no promise that a video is harmless to everyone.** Some people react to video that
-  passes every standard. [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists
-  every known case where seizurecheck can pass what a stricter reading of a standard would fail.
-- **No release exists yet.** You build it from source, and verdicts from a build on macOS or
-  Windows are not yet compared with Linux on a native machine. See [Status](#status).
+- **Motion counts as flashing.** Camera pans and scrolling credits can fail a rule set.
+  [When a failure may come from motion](#when-a-failure-may-come-from-motion) says how to tell.
+- **A pass is no promise.** A pass means the video meets that standard's limits as seizurecheck
+  measures them. Some people react to video that passes every standard.
+  [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists the known gaps.
+- **No release exists yet.** You build it from source, and builds on macOS and Windows are not
+  yet compared with Linux. See [Status](#status).
 
 [Why seizurecheck](#why-seizurecheck-and-when-another-tool-fits-better) ·
 [Get started](#get-started) · [Usage](#usage) · [Options](#options) ·
@@ -78,45 +71,49 @@ Three things to know before you rely on a result:
 If you have a video and want to know whether it could trigger seizures, this table puts the
 tools you may come across side by side. Each cell about another tool is a fact from that tool's
 own page, checked on 2026-12-07. [What a user gets from each
-tool](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) has the sources. If a cell
-is wrong or out of date, please [open an issue](https://github.com/martinfrancois/seizurecheck/issues).
+tool](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) has the sources, the
+prices and the file formats. If a cell is wrong or out of date, please
+[open an issue](https://github.com/martinfrancois/seizurecheck/issues).
 
-| Tool | Cost | Where it runs | Rule sets | What it reads | Where and why it failed |
-| --- | --- | --- | --- | --- | --- |
-| seizurecheck | Free, Apache-2.0 | Your machine, built from source | Six, each with its own verdict: ITU-R BT.1702-3, Ofcom, WCAG 2.3.1, ISO 9241-391, Trace Center 2024 proposal, NHK/JBA | Video files in the containers it reads, GIF, animated WebP, APNG and AVIF sequences; a file it finds damaged, or one it cannot read correctly, gets no verdict, with the reason | Kind, time span, clause, measured value against the limit, area and place; HTML report with still frames |
-| [HardingFPA](https://www.hardingfpa.com/) | Licence or UK rental, no prices published | Your machine: Windows or macOS | Ofcom, Japan NAB and ITU-R BT.1702 variants | MXF, MOV, AVI and MP4, live SDI or HDMI | Frame-by-frame results, colour-coded masks, PDF certificate |
-| [HardingTest.com](https://hardingtest.com/) | From £30 a video | Upload to the service | Ofcom, Japan NAB 2006, ITU-R BT.1702-3 | Not stated | Timecodes of a failure in the report |
-| [OnlineFlashTest.com](https://www.onlineflashtest.com/) | £50 to £350, by length | Upload to the service, up to 4 GB | Ofcom | MXF, MOV and other files, up to 1920 by 1080 | Frame by frame analysis of a failure |
-| [PEAT 1.6](https://trace.umd.edu/peat/) | Free, but not for commercial broadcast, film or game material | Your machine: Windows | WCAG 2.0 Success Criterion 2.3.1 | AVI | A graph of luminance and red flash activity over time with failures marked, and a report of failures |
-| [EA IRIS](https://github.com/electronicarts/IRIS) | Free, BSD-3-Clause | Your machine, built from source | None named; it says it is not meant to certify compliance | Video files | Per-frame results in CSV or JSON |
-| [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | Free, GPL-3.0 | Your browser, nothing uploaded | WCAG 2.3.1 and 2.3.2, on a copy 128 to 256 pixels wide | What the browser plays | Timestamps and measured values |
-| [Video Audit](https://video-audit.com/free-tool) | Free in the browser; cloud tiers from $29 a month, offered as early access | Your browser, the video stays on your device; the cloud tiers upload | Free tool page names WCAG 2.2, Ofcom 2017, Trace24 and NHK/JBA; cloud tiers add ITU-R and ISO; method not published | MP4, MOV, WebM, MKV, AVI and M4V, up to about 1 GB | Timeline, frame previews with the flashing areas marked, timecodes and hazard sizes |
+| Tool | Free | Open source | Video stays local | No install | Runs on | Rule sets | Pass certificate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **seizurecheck** | ✅&nbsp;Yes | ✅&nbsp;Yes | ✅&nbsp;Yes | ❌&nbsp;No | Linux, macOS, Windows&nbsp;¹ | [6](#rule-sets) | ❌&nbsp;No |
+| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ? | ✅&nbsp;Yes | ❌&nbsp;No | Windows, macOS | Ofcom, NAB, BT.1702 | ✅&nbsp;Yes |
+| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ? | ❌&nbsp;No | ✅&nbsp;Yes | Online service | Ofcom, NAB, BT.1702 | ✅&nbsp;Yes |
+| [OnlineFlashTest.com](https://www.onlineflashtest.com/) | ❌&nbsp;No | ? | ❌&nbsp;No | ✅&nbsp;Yes | Online service | Ofcom | ✅&nbsp;Yes |
+| [PEAT 1.6](https://trace.umd.edu/peat/) | ✅&nbsp;Yes&nbsp;² | ❌&nbsp;No | ✅&nbsp;Yes | ❌&nbsp;No | Windows | WCAG 2.0 | ? |
+| [EA IRIS](https://github.com/electronicarts/IRIS) | ✅&nbsp;Yes | ✅&nbsp;Yes | ✅&nbsp;Yes | ❌&nbsp;No | Cross-platform | None named | ❌&nbsp;No |
+| [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | ✅&nbsp;Yes | ✅&nbsp;Yes | ✅&nbsp;Yes | ✅&nbsp;Yes | Browser | WCAG | ? |
+| [Video Audit](https://video-audit.com/free-tool) | ✅&nbsp;Yes&nbsp;³ | ❌&nbsp;No | ✅&nbsp;Yes&nbsp;³ | ✅&nbsp;Yes | Browser | WCAG, Ofcom, Trace24 proposal, NHK/JBA | ❌&nbsp;No&nbsp;³ |
 
-Where seizurecheck works differently, each with its evidence on
+✅ Yes, ❌ No, ? = not stated on the tool's own page, as of 2026-12-07. "Video stays local" means
+the video is not uploaded.<br>
+¹ Verdicts from a build on macOS or Windows are not yet compared with Linux, see [Status](#status).<br>
+² Not for material made commercially for television, film, home entertainment or games.<br>
+³ The free tool in the browser. Its cloud tiers, from $29 a month as early access, upload the
+video, and the Pro tier adds a pass certificate.
+
+Where seizurecheck works differently, with the evidence on
 [What makes seizurecheck different](docs/what-makes-seizurecheck-different.md):
 
-- A verdict per named standard and edition, where the text is silent a named interpretation with
-  its decision record, and a report that lists the interpretations each verdict relied on.
-- A flash measured on the pixels that flash, time from the file's own timestamps, and colour,
-  HDR included, as the file describes it.
-- Results on the Trace Center's published test videos, pinned in the tests: on 313 of the 334
-  videos with listed flash results its flash analysis gives the listed verdict, and a page gives the evidence
-  for each of the other 21. See [How it was tested](#how-it-was-tested).
+- One verdict per named standard and edition, listing the interpretations it relied on.
+- Each failure names the clause and the measured value against the limit, with time and place.
+- Flashes measured on the pixels that flash, timed by the file's timestamps, HDR included.
+- Its flash analysis gives the listed verdict on 313 of the Trace Center's 334 listed test videos
+  ([How it was tested](#how-it-was-tested)).
 
 Another tool fits better when:
 
-- **You deliver to a UK broadcaster.** ITV's delivery specification, for example, asks for a PDF
-  pass certificate from a device that meets Ofcom's guidance and points to the UK broadcasters'
-  list of PSE test devices. seizurecheck is not on that list and does not
-  seek a listing ([ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)).
-- **You need a result today without installing anything.** seizurecheck has no release yet, so
-  you have to build it. Video Audit's free tool runs in the browser with the video staying on your
-  device; Flash Lint does too, and the upload services need no install either.
-- **You need to check a live source.** HardingFPA takes live SDI or HDMI. seizurecheck checks
-  files only, not live sources, games or apps.
+- **You deliver to a UK broadcaster:** ITV, for example, asks for a pass certificate from a device
+  that meets Ofcom's guidance, such as HardingFPA; seizurecheck is not on the UK list of test
+  devices ([ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)).
+- **You need a result today without installing anything:** Video Audit's free tool and Flash Lint
+  run in the browser, and the video stays on your device.
+- **You need to check a live source:** HardingFPA takes live SDI or HDMI; seizurecheck checks
+  files only.
 
-No tool's pass is a guarantee. The UK list itself says that Ofcom has stated that automatic
-testing devices are "not a guarantee of compliance".
+No tool's pass is a guarantee: the UK list of test devices says that Ofcom has stated that
+automatic testing devices are "not a guarantee of compliance".
 
 ## Get started
 
@@ -139,13 +136,29 @@ cargo xtask fetch-ffmpeg
 # 4. The program
 cargo build --release --locked -p seizurecheck-cli
 
-# 5. Your first verdict
-./target/release/seizurecheck video.mp4
+# 5. Your first verdict, on a short clip that passes every rule set
+./target/release/seizurecheck docs/demo/intro.mp4
 ```
 
 In a clean Debian 13 container on 8 processors, steps 1 to 4 took about 2 minutes, downloads
 included (measured on 2026-12-07). On another system you need [rustup](https://rustup.rs), a C
 compiler for linking, and libclang, `curl` and `tar` with xz support for the FFmpeg libraries.
+
+Then check your own file, with its name in place of the one shown. A video you made or exported, such as an MP4 or MOV from a phone, a
+video editor or a screen recording:
+
+```sh
+./target/release/seizurecheck my-video.mov
+```
+
+An animation for a website or a game, such as a GIF:
+
+```sh
+./target/release/seizurecheck animation.gif
+```
+
+It reads other video files the same way, such as WebM, MKV and AVI, and animated WebP, APNG and
+AVIF sequences.
 
 The exit code is 0 when every rule set passes, 1 when at least one fails, and 2 when there is no
 verdict. [Reading the output](docs/reading-the-output.md) explains the summary, the reports and
@@ -166,9 +179,9 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 The examples write `seizurecheck` for the program. After the build it is
 `./target/release/seizurecheck`; copy it into a directory on your PATH to run it from anywhere.
 
-The input is a video file in a container seizurecheck reads, or an animated image (GIF, animated
-WebP, APNG, AVIF sequence). The output is a summary, a JSON report and a self-contained HTML
-report that never animates, with a still frame of every failure:
+The input is a video file or an animated image; [Get started](#get-started) names the common
+formats. The output is a summary, a JSON report and a self-contained HTML report that never
+animates, with a still frame of every failure:
 [an example](crates/seizurecheck-report/tests/data/example-report.html).
 
 ### Options
