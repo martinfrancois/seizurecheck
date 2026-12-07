@@ -31,7 +31,7 @@
     "pattern_viewing_distance_picture_heights": 3.2
   },
   "not_checked": [
-    "regular patterns"
+    "flashes on a moving object"
   ],
   "what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md",
   "rule_sets": [
@@ -149,7 +149,34 @@
           "balanced_transitions": null
         }
       ],
-      "warnings": [],
+      "warnings": [
+        {
+          "kind": "patterns_add_up",
+          "clause": "Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1",
+          "start": {
+            "seconds": 2.1,
+            "numerator": 63,
+            "denominator": 30
+          },
+          "end": {
+            "seconds": 2.5,
+            "numerator": 75,
+            "denominator": 30
+          },
+          "area": {
+            "pixels": 622080,
+            "region": {
+              "type": "whole_frame"
+            },
+            "region_pixels": 2073600,
+            "share": 0.3,
+            "limit": 0.25,
+            "comparison": "more_than"
+          },
+          "interpretations": [],
+          "uncounted": null
+        }
+      ],
       "interpretations": [
         {
           "id": "flash-area-per-pixel",

@@ -110,7 +110,7 @@ dl.about dd { margin: 0; }
 
 
 
-<p class="not-covered">seizurecheck does not check regular patterns yet, so a pass says nothing about them. These are not the only cases a pass does not cover. The page <a href="https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md">what a pass does not cover</a> lists every known one.</p>
+<p class="not-covered">seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them. These are not the only cases a pass does not cover. The page <a href="https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md">what a pass does not cover</a> lists every known one.</p>
 </header>
 <main>
 
@@ -203,17 +203,22 @@ dl.about dd { margin: 0; }
 </div>
 
 
+<h3>Warnings</h3>
+<ul class="entries">
+<li><span class="warning-text">Warning.</span> Patterns that add up, 0:02.10 to 0:02.50: no pattern is over the area limit, but together they are. seizurecheck measures each pattern on its own, so it doesn&#39;t change the verdict. Clause: Annex 1, Guideline 2, with the numbers of Attachment 1 to Annex 1. Area: 30% of the frame (the area limit is 25%).</li>
+</ul>
+
 <div class="drawing">
 <h3>Timeline</h3>
 <svg class="timeline" viewBox="0 0 1000.0 40" preserveAspectRatio="none" role="img" aria-label="Failures and warnings over the video">
 <rect class="track" x="0" y="19" width="1000.0" height="2"/>
 <rect class="bar-fail" x="223.3" y="2" width="126.7" height="16"/><rect class="bar-fail" x="500.0" y="2" width="100.0" height="16"/>
-
+<rect class="bar-warning" x="210.0" y="22" width="40.0" height="16"/>
 </svg>
 <div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
 <ul class="legend"><li><span class="swatch-fail"></span>Failures, top row</li><li><span class="swatch-warning"></span>Warnings, bottom row</li></ul>
 
-<ul class="entries"><li>0:02.23 to 0:03.50: luminance flashes fail</li><li>0:05.00 to 0:06.00: red flashes fail</li></ul>
+<ul class="entries"><li>0:02.23 to 0:03.50: luminance flashes fail</li><li>0:05.00 to 0:06.00: red flashes fail</li><li>0:02.10 to 0:02.50: patterns that add up warning</li></ul>
 
 </div>
 <div class="drawing">

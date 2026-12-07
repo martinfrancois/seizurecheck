@@ -186,6 +186,64 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(pattern_rules, [true, true, false, true, false, true]);
 }
 
+/// An example report of the report crate. The README names the HTML one.
+fn example_report(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../seizurecheck-report/tests/data")
+        .join(name)
+}
+
+/// The sentences of an HTML report that say what seizurecheck does not check, up to the link to the
+/// page of what a pass does not cover, whose Git reference depends on the build.
+fn not_checked_sentences(html: &str) -> &str {
+    let start = html
+        .find("<p class=\"not-covered\">")
+        .expect("a paragraph on what a pass does not cover");
+    let end = start
+        + html[start..]
+            .find(" The page <a ")
+            .expect("a link to the page");
+    &html[start..end]
+}
+
+/// The list of what a JSON report does not check.
+fn not_checked_list(report: &Value) -> &Vec<Value> {
+    report["not_checked"]
+        .as_array()
+        .expect("a list of what is not checked")
+}
+
+/// The example reports are written from fixtures of the report crate, not by the command, so they
+/// can drift from what the command says it does not check.
+#[test]
+fn the_example_reports_name_what_the_command_does_not_check_in_a_video_without_fields() {
+    let directory = scratch("the_example_reports_name_what_the_command_does_not_check");
+    let video = flashing_video(&directory);
+    let json_path = directory.join("report.json");
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        not_checked_list(&json_file(&example_report("example-report.json"))),
+        not_checked_list(&json_file(&json_path))
+    );
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    let example = fs::read_to_string(example_report("example-report.html"))
+        .expect("the example HTML report exists");
+    assert_eq!(
+        not_checked_sentences(&example),
+        not_checked_sentences(&html)
+    );
+}
+
 #[test]
 fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
     let video = fixture("mpeg2-interlaced-tff.ts");

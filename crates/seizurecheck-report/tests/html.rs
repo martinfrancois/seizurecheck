@@ -8,8 +8,9 @@ use seizurecheck_report::{
     Verdict, ViewingCondition,
 };
 use support::{
-    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern, nhk,
-    nhk_failing, nine_empty_slots, one_to_seven_seconds, still, time, video, wcag,
+    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
+    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked,
+    one_to_seven_seconds, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -18,8 +19,8 @@ fn example() -> Report {
         input(),
         video(),
         default_viewing_condition(),
-        vec!["regular patterns".to_owned()],
-        vec![itu(), wcag(), nhk()],
+        not_checked(),
+        vec![itu_with_a_pattern_warning(), wcag(), nhk()],
     )
     .expect("the example report is consistent")
 }
@@ -652,20 +653,30 @@ fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cove
         input(),
         video(),
         default_viewing_condition(),
-        vec!["regular patterns".to_owned()],
+        vec![
+            "flashes on a moving object".to_owned(),
+            "flashes between the two fields of an interlaced frame".to_owned(),
+        ],
         vec![nhk()],
     )
     .expect("consistent")
     .to_html(&[])
     .expect("no stills");
-    // The example fails some rule sets, the other report passes its only one.
-    for html in [html(), passing] {
+    // The example fails some rule sets and names one item, the other report passes its only one
+    // and names two.
+    for (html, named) in [
+        (html(), "flashes on a moving object"),
+        (
+            passing,
+            "flashes on a moving object and flashes between the two fields of an interlaced frame",
+        ),
+    ] {
         assert!(
             html.contains(&format!(
-                "<p class=\"not-covered\">seizurecheck does not check regular patterns yet, so a pass \
-                 says nothing about them. These are not the only cases a pass does not cover. \
-                 The page <a href=\"{WHAT_A_PASS_DOES_NOT_COVER}\">what a pass does not cover</a> \
-                 lists every known one.</p>"
+                "<p class=\"not-covered\">seizurecheck does not check {named} yet, so a pass says \
+                 nothing about them. These are not the only cases a pass does not cover. The page \
+                 <a href=\"{WHAT_A_PASS_DOES_NOT_COVER}\">what a pass does not cover</a> lists \
+                 every known one.</p>"
             )),
             "{html}"
         );

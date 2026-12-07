@@ -52,6 +52,14 @@ pub fn video() -> Video {
     }
 }
 
+/// What the command names as not checked in a video without interlaced fields, which the example
+/// reports stand for. The command's test
+/// `the_example_reports_name_what_the_command_does_not_check_in_a_video_without_fields` compares
+/// the examples written from it with the reports the command writes.
+pub fn not_checked() -> Vec<String> {
+    vec!["flashes on a moving object".to_owned()]
+}
+
 /// Nine slots of 25 frames per second without a frame, from 0.36 s to 0.68 s.
 pub fn nine_empty_slots() -> EmptyFrameSlots {
     EmptyFrameSlots {
@@ -627,6 +635,15 @@ pub fn itu_pattern() -> RuleSetResult {
             warning(WarningKind::ShortPattern, 114, 123),
         ],
         transition_counts: vec![],
+        ..itu()
+    }
+}
+
+/// [`itu`] with the first pattern warning of [`itu_pattern`], so that the example reports show a
+/// result of the pattern check.
+pub fn itu_with_a_pattern_warning() -> RuleSetResult {
+    RuleSetResult {
+        warnings: vec![itu_pattern().warnings[0].clone()],
         ..itu()
     }
 }

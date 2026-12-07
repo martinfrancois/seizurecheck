@@ -13,8 +13,9 @@ use seizurecheck_report::{
     ReportError, RuleSetKind, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, nine_empty_slots,
-    number, one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
+    default_viewing_condition, input, iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk,
+    nhk_failing, nine_empty_slots, not_checked, number, one_to_seven_seconds, time, video, wcag,
+    whole_frame_over_a_quarter,
 };
 
 fn example() -> Report {
@@ -23,8 +24,8 @@ fn example() -> Report {
         input(),
         video(),
         default_viewing_condition(),
-        vec!["regular patterns".to_owned()],
-        vec![itu(), wcag(), nhk()],
+        not_checked(),
+        vec![itu_with_a_pattern_warning(), wcag(), nhk()],
     )
     .expect("the example report is consistent")
 }
@@ -765,7 +766,7 @@ fn never_calls_a_video_safe() {
 fn lists_what_seizurecheck_does_not_check_yet() {
     assert_eq!(
         json_value(&example())["not_checked"],
-        serde_json::json!(["regular patterns"])
+        serde_json::json!(["flashes on a moving object"])
     );
 }
 
