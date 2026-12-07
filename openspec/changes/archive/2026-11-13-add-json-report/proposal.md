@@ -2,7 +2,7 @@
 
 ## Why
 
-The owner decided what the report contains in ADR 0027
+martinfrancois decided what the report contains in ADR 0027
 (`docs/adr/0027-command-defaults-exit-codes-and-report.md`): one verdict per
 rule set, each failure with its clause, time span, measurement against the limit and area, the
 interpretations relied on, the viewing condition, the tool version and analysis versions, and a

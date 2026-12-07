@@ -28,7 +28,7 @@ The gradual red counts get an admission of their own, `CohortAdmission`. Under `
 
 ## Risks / Trade-offs
 
-- A rise over 750 ms followed by exactly three flashes fails the four. The owner accepted this.
+- A rise over 750 ms followed by exactly three flashes fails the four. martinfrancois accepted this.
 - Between turning points, a slow rise less than a second before a burst whose first change goes the same way dates a run before the burst (ADR 0263); the count within 66 ms still fails the burst.
 - Where both counts fail the same frames, the failure takes the larger area, and the balanced transitions of the reading with more transitions.
 - NHK/JBA reads luminance transitions twice on SDR content, once for each rule.

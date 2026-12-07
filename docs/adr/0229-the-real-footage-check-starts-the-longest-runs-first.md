@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-17
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13, in a package of the orchestrator on 2026-11-17 to cut the time of the full check"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13, in a package of the orchestrator on 2026-11-17 to cut the time of the full check"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

@@ -36,9 +36,9 @@ which these lists state no expectation; they are not 792 published expectations.
 The union of overall and kind disagreements is 25 videos and 43 video/rule-set pairs.
 `RED_NOT_AS_LISTED` contains eight videos and sixteen red-kind expectations: the four T-R videos
 already included in the overall count plus the four kind-only videos. Every disagreement has a
-decision record. ADR 0287 was decided by the implementing agent under the owner's delegation,
-and the owner accepted its eight dispositions on 2026-12-01. Accepting D1 through D4, the six Trace
-timing dispositions and the eight broadcast dispositions adds nothing to the literal agreement
+decision record. ADR 0287 was decided by the implementing agent under martinfrancois's delegation,
+and martinfrancois accepted its eight dispositions on 2026-12-01. Accepting D1 through D4, the six
+Trace timing dispositions and the eight broadcast dispositions adds nothing to the literal agreement
 totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
 
 ## Pattern failures on videos the lists pass
@@ -193,7 +193,7 @@ background of the one before it, which they count. In `l034` all four have the s
 nine frames are frames of 50 Hz television: the first edition of the ITU-R text says ten frames for
 60 Hz, and the lists fail eight videos that a nine-frame allowance at 30 fps would pass. For red,
 ITU-R and Ofcom define neither the saturated red nor a distance, and seizurecheck takes both from ISO,
-whose text leaves the sampling open. The owner's priority decides the twelve red
+whose text leaves the sampling open. martinfrancois's priority decides the twelve red
 comparisons. The [broadcast evidence](../research/trace-broadcast-evidence.md) has the sources, the
 numbers and the event traces. The decision rejects the reading of neighbouring frames. Since
 [ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md) these rule sets count a change between

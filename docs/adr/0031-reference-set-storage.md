@@ -47,10 +47,10 @@ tests from public material alone.
   main repository downloads clips by checksum.
 - **Real broadcasts known to have failed** are copyrighted. The repository holds only a list: what
   each clip is, where it was documented as failing, the time range, a checksum and the expected
-  verdict. The files stay on the owner's storage; those tests run locally before each release and
-  are skipped elsewhere with a visible notice.
+  verdict. The files stay on the maintainer's storage; those tests run locally before each release
+  and are skipped elsewhere with a visible notice.
 
-Origin: interview decision by the owner, Q19, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q19, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:05:22 UTC):
 
 > 1
@@ -62,8 +62,8 @@ This was the agent's recommendation.
 * Good, because the main repository holds no video.
 * Good, because the list tells outsiders which broadcasts to obtain if they want to rerun those
   tests.
-* Bad, because the known-failed broadcast tests can only run where the owner's files are, so outside
-  maintainers cannot reproduce that part.
+* Bad, because the known-failed broadcast tests can only run where the maintainer's files are, so
+  outside maintainers cannot reproduce that part.
 * Bad, because the public media repository is another repository to maintain, and it can be public
   only once naming it does not reveal seizurecheck while seizurecheck is private.
 

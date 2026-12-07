@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13, on the coordinator's brief for [issue 165](https://github.com/martinfrancois/seizurecheck/issues/165)"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13, on the coordinator's brief for [issue 165](https://github.com/martinfrancois/seizurecheck/issues/165)"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

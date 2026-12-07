@@ -17,7 +17,7 @@ wrote in 1998 that it uses unpublished in-house values. ISO 9241-391 (5.2.3, Ann
 do define a red flash: one state with a red share R/(R+G+B) of at least 0.8, and a change of more
 than 0.2 in the CIE 1976 UCS (u'v') diagram.
 
-The owner asked for research before choosing
+martinfrancois asked for research before choosing
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:20:15 UTC):
 
 > Q6 can you find out what other tools or similar do or what is considered the right approach? What
@@ -69,7 +69,7 @@ least 0.8 on linear values) and the two states differ by more than 0.2 in u'v'. 
 standard's own area and count limits. Under NHK/JBA, red gets no relaxed 5-per-second tier, because
 the text asks for particular care.
 
-Origin: interview decision by the owner, Q6 as asked again after the research, 2026-11-13. His
+Origin: interview decision by martinfrancois, Q6 as asked again after the research, 2026-11-13. His
 answer ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:41:04 UTC):
 
 > 1

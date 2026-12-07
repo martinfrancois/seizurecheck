@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -54,7 +54,7 @@ reaches each record.
 * Bad, because an archive that `cargo xtask dist` builds from a commit other than a release tag,
   such as a dry run of the release workflow, links the tag of the version it carries. Before the
   first release that tag does not exist, and between releases it lacks the newer records.
-* Bad, because the links work for readers other than the owner only once the repository is
+* Bad, because the links work for readers other than the maintainer only once the repository is
   public.
 
 ### Confirmation

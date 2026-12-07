@@ -77,7 +77,7 @@ choices made and write the records they need.
 Write a record, in the same pull request, when:
 
 - a choice can't be recovered from the code, and the obvious cleanup of a line would undo it;
-- several options were weighed and one was picked, by the owner, by an agent, or by both. The
+- several options were weighed and one was picked, by a maintainer, by an agent, or by both. The
   record names the options that lost and why. A decision must not live only in a chat, a pull
   request, a commit message or an agent guide such as `docs/agents/readme.md`;
 - an approach, library, tool or setting was tried or seriously considered and rejected for a
@@ -109,9 +109,9 @@ trigger in this list that should have fired.
   `decision-makers`, `consulted` and `informed`, then the sections of the template in its order.
   `More Information` is the only optional section.
 - Fill every section with facts of this project. No placeholder from the template survives.
-- `decision-makers` is `[martinfrancois]` for a choice the owner made. For a choice a coding agent
-  made, write `implementing coding agent`, plus how the owner approved it when he did. `consulted`
-  names only people or parties who gave input and may be `[]`.
+- `decision-makers` is `[martinfrancois]` for a choice he made. For a choice a coding agent
+  made, write `implementing coding agent`, plus how martinfrancois approved it when he did.
+  `consulted` names only people or parties who gave input and may be `[]`.
 - Open every option under `Pros and Cons of the Options` with one or two sentences that say what
   the option concretely is, before any Good or Bad bullet.
 - Say in `Confirmation` how to check that the decision still holds: a test name, a command, a
@@ -153,9 +153,9 @@ link, does not count. `ci/check.sh` runs it. The checker and its tests are in `x
 the same change updates `CONTEXT.md`, and code, specs and docs follow the new wording. If a
 discussion needs a word the glossary lacks, add it there first.
 
-## Owner feedback
+## Maintainer feedback
 
-When the owner or the user corrects something repeatable or states a preference for this
+When the maintainer or the user corrects something repeatable or states a preference for this
 repository, write it into the page under `docs/agents/` that owns the topic, in the same change.
 If a rule already covered it and was missed, sharpen the rule or move it closer to where the work
 starts. Use `AGENTS.md` only for rules that apply to every task.

@@ -52,7 +52,7 @@ LGPL, UNVERIFIED for this case). Starting a separate ffmpeg executable involves 
   space, range, `is_interlaced`, `is_top_first` and raw planes. The fallback fork,
   [ffmpeg-the-third](https://github.com/shssoichiro/ffmpeg-the-third) (163★), released 6.0.0 for
   FFmpeg 9.0 on 2026-08-09.
-- Two candidates fail the owner's rule that a dependency must have released within the last 12
+- Two candidates fail martinfrancois's rule that a dependency must have released within the last 12
   months: [rsmpeg](https://github.com/larksuite/rsmpeg) last released on 2025-08-24 and supports
   FFmpeg 6 and 7 only; [rav1d](https://github.com/memorysafety/rav1d) last released on 2025-05-06.
 - gstreamer-rs 0.25.4 (2026-09-21) works, but it is a large runtime to ship. No pure-Rust H.264,
@@ -153,5 +153,5 @@ or FFV1 support is expected.
    simplest licensing and builds. Main risk: two executables to ship, log text to parse, and pipe
    throughput at 4K and 60 fps on Windows is untested (UNVERIFIED).
 3. **Kotlin or Java + bytedeco FFmpeg, one jlink bundle per OS.** It has the strongest determinism
-   and is a language the owner knows. Main risk: bundles of maybe 60 to 100 MB (UNVERIFIED), no
+   and is a language martinfrancois knows. Main risk: bundles of maybe 60 to 100 MB (UNVERIFIED), no
    stable SIMD, and a weak browser path.

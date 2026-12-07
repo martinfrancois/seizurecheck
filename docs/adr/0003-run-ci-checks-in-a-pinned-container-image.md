@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's instruction to decide alone what is easy to change"]
+decision-makers: ["implementing coding agent, under martinfrancois's instruction to decide alone what is easy to change"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -101,10 +101,10 @@ Each check is a step in `.github/workflows/ci.yml`, with setup actions for the t
 ## More Information
 
 Where the decision comes from: the implementing coding agent proposed a pinned toolchain, a
-container image for Linux builds and local CI, and one script that runs exactly what CI runs. The
-owner did not rule on it. In the planning interview of 2026-11-13 (19:24 UTC) he told the agents
-to work on their own and to decide and report later whatever is easy to change. This record is
-that report.
+container image for Linux builds and local CI, and one script that runs exactly what CI runs.
+martinfrancois did not rule on it. In the planning interview of 2026-11-13 (19:24 UTC) he told the
+agents to work on their own and to decide and report later whatever is easy to change. This record
+is that report.
 
 mise is downloaded from its GitHub release and checked with minisign against the project's public
 key, which is written in `ci/Containerfile`. mise in turn verifies the tools it installs through

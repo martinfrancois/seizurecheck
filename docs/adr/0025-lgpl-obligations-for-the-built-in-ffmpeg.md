@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, which made the choice on 2026-11-13 under the owner's autonomy rule before the owner chose the same on 2026-12-07"]
+decision-makers: [martinfrancois, "implementing coding agent, which made the choice on 2026-11-13 under martinfrancois's autonomy rule before he chose the same on 2026-12-07"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -19,9 +19,9 @@ rebuild the program with a changed FFmpeg.
 
 When the agent explained this with Q13 it offered (18:47:10 UTC): "If you'd prefer to follow the
 checklist to the letter, the same option works with FFmpeg's libraries shipped as separate files in
-the download, at the cost of a folder where there'd be a single file." The owner's "1" at 18:47:21
-UTC answered Q13. He did not separately choose between building FFmpeg in and shipping separate
-library files.
+the download, at the cost of a folder where there'd be a single file." martinfrancois's "1" at
+18:47:21 UTC answered Q13. He did not separately choose between building FFmpeg in and shipping
+separate library files.
 
 How does seizurecheck meet FFmpeg's licence?
 
@@ -49,13 +49,13 @@ Each release must:
 - ship FFmpeg's licence text;
 - state the exact FFmpeg source reference and the configure flags used.
 
-Origin: agent reading, not legal advice, which the owner did not contest. The agent first recorded
-it as an agent choice under the owner's autonomy rule
+Origin: agent reading, not legal advice, which martinfrancois did not contest. The agent first
+recorded it as an agent choice under martinfrancois's autonomy rule
 ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)), because it judged the choice
 easy to change. [Issue 401](https://github.com/martinfrancois/seizurecheck/issues/401) later put
 a switch to separate library files at several days of work on all five release targets.
 
-The owner chose the packaging himself on 2026-12-07
+martinfrancois chose the packaging himself on 2026-12-07
 ([issue 401: how the release programs carry FFmpeg](https://github.com/martinfrancois/seizurecheck/issues/401)).
 On 2026-12-03, asked to confirm the choice, he asked whether it was tied to the repository being
 private. It is not. The private phase only explains why a separate public repository builds

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-07
-decision-makers: ["implementing coding agent; the owner asked for the test this record rests on"]
+decision-makers: ["implementing coding agent; martinfrancois asked for the test this record rests on"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---

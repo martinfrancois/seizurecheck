@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, for the default value, picked at the owner's request"]
+decision-makers: [martinfrancois, "implementing coding agent, for the default value, picked at martinfrancois's request"]
 consulted: [implementing coding agent]
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -45,7 +45,7 @@ What other tools do (18:44:37 UTC):
 ## Decision Outcome
 
 Chosen option: "A reasonable default, with the user encouraged to state the real screen and warned
-when they do not", because the owner proposed it as a better form of the first option.
+when they do not", because martinfrancois proposed it as a better form of the first option.
 
 How it works:
 
@@ -59,8 +59,8 @@ How it works:
   WCAG verdict used and how to supply real values. The JSON result records the viewing condition
   either way.
 
-Origin: the approach is the owner's proposal in the interview, Q11, 2026-11-13. He did not pick one
-of the offered options; he wrote
+Origin: the approach is martinfrancois's proposal in the interview, Q11, 2026-11-13. He did not pick
+one of the offered options; he wrote
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:43:39 UTC):
 
 > Couldn't we provide a reasonable default that corresponds to what other tools do for this or what
@@ -70,7 +70,7 @@ of the offered options; he wrote
 
 The default value itself is the agent's pick at his request (18:44:37 UTC): WCAG's own figure, which
 Trace's 36 WCAG area test videos (3 sets of 12) expect, and the cautious end, with a limit of 21,824
-pixels against 43,264 for Trace's larger rectangle. The owner did not object.
+pixels against 43,264 for Trace's larger rectangle. martinfrancois did not object.
 
 The agent said at the time that the other five rule sets "need no viewing condition, so they carry
 no warning". The pattern research later showed that pattern checks need one too;
@@ -120,7 +120,7 @@ Luma does.
 
 ### A reasonable default, with the user encouraged to state the real screen and warned when they do not
 
-The owner's proposal, as described above.
+martinfrancois's proposal, as described above.
 
 * Good, because the default is honest about itself and the user is pushed toward the real setup.
 * Bad, because every report without a stated setup carries a warning.

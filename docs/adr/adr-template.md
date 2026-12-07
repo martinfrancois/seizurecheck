@@ -1,7 +1,7 @@
 ---
 status: "{accepted | superseded by [ADR NNNN](NNNN-short-title.md)}"
 date: {YYYY-MM-DD when the decision was made}
-decision-makers: {[martinfrancois] for a choice the owner made; [implementing coding agent] for a choice a coding agent made, plus how the owner approved it when he did}
+decision-makers: {[martinfrancois] for a choice he made; [implementing coding agent] for a choice a coding agent made, plus how martinfrancois approved it when he did}
 consulted: {the people or parties who gave input, or [] when nobody did}
 informed: {the people or parties who are told about the decision}
 ---

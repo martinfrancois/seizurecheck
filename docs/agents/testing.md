@@ -148,12 +148,13 @@ The reference set has three parts, and each is stored differently.
   [Real footage](../reference-set/real-footage.md) has the procedure.
 - **Real broadcasts with a documented outcome**, most of them failures, are copyrighted. This
   repository holds only a list, `docs/reference-set/broadcasts.toml`: what the clip is, where its
-  outcome was documented, the time range and the expected verdict. The files stay on the owner's
-  storage, and so does the `pins.toml` beside them that holds each file's digest
+  outcome was documented, the time range and the expected verdict. The files stay on the
+  maintainer's storage, and so does the `pins.toml` beside them that holds each file's digest
   ([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).
   `crates/seizurecheck-decode/tests/broadcasts.rs` checks them where `SEIZURECHECK_BROADCASTS` names their
-  directory, which the owner does before each release. Everywhere else they are skipped, and the
-  skip is printed so nobody reads it as a pass. `docs/reference-set/README.md` has the procedure.
+  directory, which the maintainer does before each release. Everywhere else they are skipped, and
+  the skip is printed so nobody reads it as a pass. `docs/reference-set/README.md` has the
+  procedure.
 
   Where a finding states a flash rate and a duration, `seizurecheck_testgen::documented` holds a
   rebuild of it, checked in `crates/seizurecheck-core/tests/documented_cases.rs`. A value the finding

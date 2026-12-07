@@ -2,7 +2,7 @@ name: PR claim check
 
 # Every hour: a contributor's pull request that closes an issue its author doesn't hold, or that
 # another open pull request already closes, gets one comment and the `claim conflict` label. The
-# logic lives in the owner's shared workflows in martinfrancois/.github and reads metadata only;
+# logic lives in the shared workflows in martinfrancois/.github and reads metadata only;
 # it never checks out the code of a pull request. The reasons are in
 # docs/adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md
 

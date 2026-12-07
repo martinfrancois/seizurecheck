@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's standing instruction to have the pull requests reviewed and merged"]
+decision-makers: ["implementing coding agent, under martinfrancois's standing instruction to have the pull requests reviewed and merged"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

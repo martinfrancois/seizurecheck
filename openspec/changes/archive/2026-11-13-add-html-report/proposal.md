@@ -6,9 +6,9 @@ ADR 0027 (`docs/adr/0027-command-defaults-exit-codes-and-report.md`) promises a 
 HTML report for people: a timeline per rule set, a graph of the transition count over time, and
 still frames of each failure with the flash area outlined, without ever playing the video or
 animating anything. ADR 0028 (`docs/adr/0028-html-report-follows-the-owners-ui-standards.md`)
-sets how it looks: AAA contrast in a light and a dark theme, and links that look like links. The
-owner also asked that the report make clear which standards are violated and why. The JSON report
-exists; the HTML report shows the same facts to readers who aren't engineers.
+sets how it looks: AAA contrast in a light and a dark theme, and links that look like links.
+martinfrancois also asked that the report make clear which standards are violated and why. The JSON
+report exists; the HTML report shows the same facts to readers who aren't engineers.
 
 ## What Changes
 

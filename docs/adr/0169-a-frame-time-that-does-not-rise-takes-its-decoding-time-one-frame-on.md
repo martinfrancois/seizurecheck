@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -222,7 +222,7 @@ check.
 The decoder would stay as ADR 0077 left it.
 
 * Good, because nothing is placed.
-* Bad, because a common kind of file can't be checked at all, which the owner's goal for the
+* Bad, because a common kind of file can't be checked at all, which martinfrancois's goal for the
   tool, that it works with any kind of content, does not allow.
 
 ## More Information

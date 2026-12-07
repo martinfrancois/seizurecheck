@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["implementing coding agent; the owner chose the strict side for this issue, and the exact comparison if it cost under 2% of the benchmark, on 2026-11-16"]
+decision-makers: ["implementing coding agent; martinfrancois chose the strict side for this issue, and the exact comparison if it cost under 2% of the benchmark, on 2026-11-16"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -25,10 +25,10 @@ limit, so that no rounding of u' and v' decides a verdict?
 
 ## Decision Drivers
 
-* The owner decided the issue for the strict side: a change more than 0.2 apart must count.
+* martinfrancois decided the issue for the strict side: a change more than 0.2 apart must count.
 * Identical results on every platform, so integers only
   ([ADR 0053](0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md)).
-* The owner's bound on cost: the exact comparison only if it costs under 2% on the benchmark.
+* martinfrancois's bound on cost: the exact comparison only if it costs under 2% on the benchmark.
 * No new dependency for a few lines of arithmetic that the standard library covers.
 
 ## Considered Options
@@ -42,7 +42,7 @@ limit, so that no rounding of u' and v' decides a verdict?
 
 Chosen option: "Exact fractions, compared in 256 bits with the standard library", because it
 removes the rounding from the comparison, needs no new crate, and measured faster than the
-rounded comparison, well inside the owner's limit of 2% (see More Information).
+rounded comparison, well inside martinfrancois's limit of 2% (see More Information).
 
 * `ExactChromaticity` holds the numerators `4X` and `9Y` and the denominator `X + 15Y + 3Z` of a
   colour. A table entry is at most 2^30 and the matrix entries weigh less than 2^21 in the
@@ -116,15 +116,15 @@ Keep the rounded points and count a distance as far enough from 0.2 minus 1.5 un
 on.
 
 * Good, because the code changes little and every pair more than 0.2 apart fails.
-* Bad, because pairs up to 0.000022 under 0.2 fail too, which no text asks for. The owner's brief
-  names it the fallback if the exact comparison costs 2% or more.
+* Bad, because pairs up to 0.000022 under 0.2 fail too, which no text asks for. martinfrancois's
+  brief names it the fallback if the exact comparison costs 2% or more.
 
 ### Rounded coordinates, with the error accepted in a record
 
 Keep the comparison and record the error and its bound, as ADR 0053 does for luminance.
 
 * Good, because nothing changes.
-* Bad, because it keeps passes for red flashes the texts fail, the side the owner ruled out.
+* Bad, because it keeps passes for red flashes the texts fail, the side martinfrancois ruled out.
 
 ## More Information
 
@@ -168,7 +168,7 @@ arithmetic, issue 173 gives 0.2000196 and 0.2000220 for the first two pairs.
 
 ### Which way the luminance rounding of ADR 0053 errs
 
-With this decision the owner asked which way the accepted rounding of luminance errs, and for a
+With this decision martinfrancois asked which way the accepted rounding of luminance errs, and for a
 fix only if it errs on the passing side by more than its stated bound. ADR 0053 states its bound
 as one unit of 1/65,536 cd/m2: a true value within that distance of a limit can land on the
 other side. Measured against 50-digit arithmetic on every

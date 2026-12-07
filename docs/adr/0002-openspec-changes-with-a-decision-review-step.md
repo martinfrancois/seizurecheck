@@ -27,8 +27,8 @@ the repository specify behaviour and tie each change to the decision records?
 * Decisions must be captured while the change is made. Asking afterwards has not worked reliably.
 * The workflow must work for Claude Code and Codex, and for a person without either.
 * Every machine must run the same version of the tool, with usage statistics off.
-* The owner already has skills for interviewing, test-first work and review, and does not want a
-  second set.
+* martinfrancois already has skills for interviewing, test-first work and review, and does not want
+  a second set.
 
 ## Considered Options
 
@@ -58,7 +58,7 @@ step no change can skip, without taking on another project's skills and folder l
 * Bad, because OpenSpec checks only that `adr.md` exists. Whether the review was honest is for the
   pull request review to judge.
 * Bad, because OpenSpec 2.0.0 was two days old when it was adopted, against the project's own
-  seven-day wait. The owner made that exception once, for this release, because it is easier to
+  seven-day wait. martinfrancois made that exception once, for this release, because it is easier to
   get started on version 2 (his reason, paraphrased). Later OpenSpec releases wait like
   everything else.
 * Neutral, because the generated skills for Claude Code are symbolic links into `.agents/skills/`.
@@ -97,7 +97,7 @@ to OpenSpec 2 and to Claude Code and Codex.
 
 * Good, because it exists and has users: 199 stars on 2026-11-13.
 * Bad, because it targets OpenCode and the commands of OpenSpec 1.x.
-* Bad, because it bundles about ten skills and four sub-agents that duplicate what the owner
+* Bad, because it bundles about ten skills and four sub-agents that duplicate what martinfrancois
   already has.
 * Bad, because it had one author, 35 commits and no release, so a port would be ours to maintain
   anyway.
@@ -116,8 +116,8 @@ OpenSpec as installed, with the artifacts proposal, specs, design and tasks, and
 
 ### One hand-maintained specification file
 
-A single `SPEC.md` edited directly in each pull request, as one of the owner's other projects
-does. The owner asked for OpenSpec instead, so this option was not put to him.
+A single `SPEC.md` edited directly in each pull request, as one of martinfrancois's other projects
+does. martinfrancois asked for OpenSpec instead, so this option was not put to him.
 
 * Good, because the whole contract is one file to read.
 * Bad, because six standards with dozens of requirements each make one very long file, and
@@ -127,8 +127,8 @@ does. The owner asked for OpenSpec instead, so this option was not put to him.
 
 ## More Information
 
-Where the decision comes from: the planning interview of 2026-11-13 (times in UTC). The owner asked
-for OpenSpec with decision records at 18:20, having not used OpenSpec before, and accepted the
+Where the decision comes from: the planning interview of 2026-11-13 (times in UTC). martinfrancois
+asked for OpenSpec with decision records at 18:20, having not used OpenSpec before, and accepted the
 proposed setup at 18:22. At 18:23 he chose version 2.0.0 although it "breaks our 7 day rule"; under
 that rule the release would have become eligible on 2026-11-18. At 18:28 he asked whether to use
 the intent-driven template. Of the three options then put to him (the project schema, the

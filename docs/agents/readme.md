@@ -3,15 +3,15 @@
 Rules for `README.md`, the page most visitors read first and often the only one. Read this page
 before you change the README, the demo under `docs/demo/`, an option, an exit code, a rule set or
 a limit that the README names. [ADR 0350](../adr/0350-the-readme-serves-six-goals-for-the-person-with-a-video.md)
-records the owner's request and the survey of 22 READMEs behind these rules.
+records martinfrancois's request and the survey of 22 READMEs behind these rules.
 
 ## Who reads it
 
 The main reader has a video and wants to know whether it could trigger seizures, and is deciding
-which tool to use. The owner, on 7 December 2026 (copyedited): "someone has a video and is curious
-whether it could trigger epilepsy or seizures (which is the main audience we are focusing on) and
-tries to decide which tool to use for this purpose." A standards engineer and a contributor read
-it too, further down. Check every section's wording against the main reader first: plain words,
+which tool to use. martinfrancois, on 7 December 2026 (copyedited): "someone has a video and is
+curious whether it could trigger epilepsy or seizures (which is the main audience we are focusing
+on) and tries to decide which tool to use for this purpose." A standards engineer and a contributor
+read it too, further down. Check every section's wording against the main reader first: plain words,
 the standard's name where it matters, the clause in the linked docs.
 
 ## Form before words
@@ -87,7 +87,7 @@ things that only concern developers who work on the code/repo itself put that in
 
 ## The sections, in order, and what each must achieve
 
-The owner listed goals 1 to 5 in order of importance and added goal 6. The README keeps this
+martinfrancois listed goals 1 to 5 in order of importance and added goal 6. The README keeps this
 order:
 
 1. **Opening, demo and "Before you rely on a result"** (goal 1, the stranger). Within the first
@@ -155,7 +155,7 @@ every heading as well, so keep the line short and update it when a section's hea
     and [ADR 0345](../adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md):
     two recordings and the Ofcom fail, with a link to ADR 0347 for the platform and the three
     limits;
-  - motion counts as flashing, at the top, as the owner decided for the first release in
+  - motion counts as flashing, at the top, as martinfrancois decided for the first release in
     [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37#issuecomment-7365871318).
 - A default, assumption, fixed number or behaviour a reader may ask why about has its reason in a
   few words from its decision record and a link to the record, or the link alone where the

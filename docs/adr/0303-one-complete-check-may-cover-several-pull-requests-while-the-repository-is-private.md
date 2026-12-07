@@ -26,7 +26,7 @@ old base.
 [Issue 323 about the wait between a finished change and its verified merge](https://github.com/martinfrancois/seizurecheck/issues/323)
 measured one complete check at 38 minutes with a warm build on 12 processors. With several
 approved pull requests, each waits for the checks of all the ones before it. One way out
-changes what a pass proves, so the issue put it to the owner: one complete check for several
+changes what a pass proves, so the issue put it to martinfrancois: one complete check for several
 approved pull requests. May several pull requests share one complete check?
 
 ## Decision Drivers
@@ -48,7 +48,7 @@ approved pull requests. May several pull requests share one complete check?
 ## Decision Outcome
 
 Chosen option: "One complete check for several approved pull requests while the repository is
-private", because the owner allowed it for the private phase and ruled it out from publication
+private", because martinfrancois allowed it for the private phase and ruled it out from publication
 on. His decision, in point 6 of the issue as he edited it on 2026-11-30: "I allow it while the
 repository is private. It ends when the repository is public: the publication pull request
 removes the rule."
@@ -118,6 +118,6 @@ until the repository is public.
 The same rule with no end.
 
 * Good, because the shorter wait stays.
-* Bad, because the owner ruled it out for the public repository.
+* Bad, because martinfrancois ruled it out for the public repository.
 * Bad, because outside contributors and anyone who bisects the public history would meet commits
   that were never checked on their own.

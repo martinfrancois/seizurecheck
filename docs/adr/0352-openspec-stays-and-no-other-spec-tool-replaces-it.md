@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-07
-decision-makers: ["implementing coding agent, on the measurements of the OpenSpec research page; the owner asked for the record"]
+decision-makers: ["implementing coding agent, on the measurements of the OpenSpec research page; martinfrancois asked for the record"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -31,7 +31,7 @@ the project keep OpenSpec, change to another spec tool, or drop spec tools altog
   and many are narrowed or superseded.
 * Something must keep the specs in step with each change.
 * A switch must show a benefit on this project. The effort of moving the specs counts for little:
-  the owner would take it for a shown benefit.
+  martinfrancois would take it for a shown benefit.
 * Fewer mechanisms to learn and maintain.
 
 ## Considered Options

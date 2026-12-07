@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13; he has yet to confirm it"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -160,4 +160,4 @@ ffv1`. VLC 3.0.21 crops a Matroska file (`modules/demux/mkv/matroska_segment_par
 497 to 506) and reads no clean aperture in its MP4 demuxer, as mpv does.
 
 Look at this again when FFmpeg's pinned version changes, when ffplay or mpv change how they
-treat a crop, or when the owner chooses another reading.
+treat a crop, or when martinfrancois chooses another reading.

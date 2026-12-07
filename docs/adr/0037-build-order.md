@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, for running steps in parallel and adding steps, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: [martinfrancois, "implementing coding agent, for running steps in parallel and adding steps, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -23,14 +23,14 @@ alongside. In what order is seizurecheck built?
 
 ## Considered Options
 
-* The order the owner approved, with core analysis work in parallel with decoding
-* The order the owner approved, strictly one step after another
+* The order martinfrancois approved, with core analysis work in parallel with decoding
+* The order martinfrancois approved, strictly one step after another
 
 ## Decision Outcome
 
-Chosen option: "The order the owner approved, with core analysis work in parallel with decoding",
-because decoding waits on the FFmpeg helper's first release, and the analysis can be built and
-tested from generated frames meanwhile ([ADR
+Chosen option: "The order martinfrancois approved, with core analysis work in parallel with
+decoding", because decoding waits on the FFmpeg helper's first release, and the analysis can be
+built and tested from generated frames meanwhile ([ADR
 0006](0006-start-the-workspace-with-a-core-library-and-a-command-line-crate.md) keeps it free of
 FFmpeg).
 
@@ -47,10 +47,10 @@ The approved order (19:19:45 UTC):
 
 Each step goes through an OpenSpec change and a reviewed pull request.
 
-Origin: the order is the agent's proposal at 19:19:45 UTC, approved by the owner
+Origin: the order is the agent's proposal at 19:19:45 UTC, approved by martinfrancois
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:24:21 UTC, first words
-of a longer message): "Go ahead". Two things are agent choices under the owner's autonomy rule ([ADR
-0038](0038-agent-choices-under-the-owners-autonomy-rule.md)) and easy to change: running core
+of a longer message): "Go ahead". Two things are agent choices under martinfrancois's autonomy rule
+([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)) and easy to change: running core
 analysis work (photometry, the generator, flash analysis) in parallel with decoding, and the extra
 steps not in the approved list (photometry as its own step, extended flashing, motion handling, a
 benchmark, the analysis-version check and a release pipeline).
@@ -68,7 +68,7 @@ FFmpeg.
 
 ## Pros and Cons of the Options
 
-### The order the owner approved, with core analysis work in parallel with decoding
+### The order martinfrancois approved, with core analysis work in parallel with decoding
 
 The six approved steps, with photometry, the test generator and flash analysis started while
 decoding waits for the FFmpeg helper.
@@ -76,7 +76,7 @@ decoding waits for the FFmpeg helper.
 * Good, because no step waits idle.
 * Bad, because two streams of work must be merged carefully.
 
-### The order the owner approved, strictly one step after another
+### The order martinfrancois approved, strictly one step after another
 
 The six approved steps, each started only when the one before it is merged.
 

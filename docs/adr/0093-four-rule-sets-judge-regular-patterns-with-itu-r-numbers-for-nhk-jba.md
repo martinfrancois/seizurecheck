@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-The owner decided that version 1 checks regular patterns
+martinfrancois decided that version 1 checks regular patterns
 ([ADR 0012](0012-regular-patterns-in-version-1.md)). The six texts differ in what they say:
 
 - Ofcom Annex 1, paragraphs 5 and 5.1, is a rule with numbers: more than five light-dark pairs,
@@ -126,5 +126,5 @@ The clauses were read in the published texts on 2026-11-14. ISO 9241-391 is rest
 words and never quoted. The measurements behind the method are in the
 [pattern prototype](../research/pattern-prototype.md).
 
-The owner was not asked about this decision and was not told before it was made. It is on
+martinfrancois was not asked about this decision and was not told before it was made. It is on
 the list for his review in the pull request that added this record.

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-07
-decision-makers: ["implementing coding agent; the owner approved on 2026-12-07 that the code cite the published ISO text directly in place of the draft status"]
+decision-makers: ["implementing coding agent; martinfrancois approved on 2026-12-07 that the code cite the published ISO text directly in place of the draft status"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

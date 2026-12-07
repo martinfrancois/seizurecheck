@@ -45,7 +45,7 @@ and at 3840 by 2160, and 0.8% longer on PQ 10 bit, which keeps 16 bits. On the t
 other generated content the times of the two builds overlapped.
 
 That cost breaks the driver of ADR 0302 that a change for memory must not make the analysis
-slower. The owner decided on 2026-12-01 to allow up to about 1% of time for a saving of memory,
+slower. martinfrancois decided on 2026-12-01 to allow up to about 1% of time for a saving of memory,
 as a named exception to that driver. This record narrows ADR 0302 by that exception: a change for
 memory is kept when a measurement shows the gain and the analysis is at most about 1% slower on
 any measured content.

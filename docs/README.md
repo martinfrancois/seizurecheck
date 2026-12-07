@@ -6,7 +6,7 @@ the specifications are under [openspec/](../openspec/).
 ## Where to start
 
 - To learn why seizurecheck is built the way it is, read the [design
-  interview](design-interview-2026-11-13.md). It traces every question the owner answered on
+  interview](design-interview-2026-11-13.md). It traces every question martinfrancois answered on
   2026-11-13, with his answers copyedited for typos, and links each to its decision record.
 - To check a rule against its source, read the digest of that standard under [Standards
   digests](#standards-digests).
@@ -39,7 +39,7 @@ verdict per standard, and `seizurecheck-cli` is the command.
 
 `adr/` holds one record per decision in [MADR 4](https://adr.github.io/madr/) form, numbered in the
 order they were written. A record with `status: accepted` is in force. Each record says who decided:
-the owner, or a coding agent under a rule the owner set.
+martinfrancois, or a coding agent under a rule he set.
 
 Some numbers have no record, such as 0091 or 0141. Pull requests prepared side by side were each
 given a range of numbers, and not every range was used up. A skipped number never held a record,
@@ -611,7 +611,7 @@ Evidence and publication:
   the platform comparison covers the files every runner can fetch, and the privately held
   recordings count on Linux x86-64 only
 - [ADR 0347](adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md):
-  the recordings the owner holds complete the broadcast gate for the first release, with what
+  the recordings the maintainer holds complete the broadcast gate for the first release, with what
   they establish stated beside the result
 - [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements, narrowed by ADR 0287
 - [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls, narrowed by ADR 0287
@@ -677,7 +677,7 @@ How the work is run:
   Renovate opens one pull request per update on the public repository, narrowed by ADR 0321
   and ADR 0348
 - [ADR 0348](adr/0348-openspec-2-3-0-is-adopted-before-its-seven-day-wait.md): OpenSpec 2.3.0 is
-  adopted before its seven-day wait, as a one-time exception the owner allowed
+  adopted before its seven-day wait, as a one-time exception martinfrancois allowed
 - [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):
   one complete check may cover several approved pull requests until the repository is public,
   superseded by ADR 0295
@@ -687,9 +687,9 @@ How the work is run:
   analysis versions and the release results format restart at 1.0, 1 and 1 at the first release,
   narrowed by ADR 0357
 - [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
-  until the owner declares 1.0.0, and each one is marked in the version and the changelog
+  until the maintainer declares 1.0.0, and each one is marked in the version and the changelog
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
-  contributors claim an issue with `/take` through the owner's shared claim workflows
+  contributors claim an issue with `/take` through martinfrancois's shared claim workflows
 - [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
   the pull request template and the issue forms ask for the AI prompts, and an outside
   contributor's pull request waits until its author ticks the understanding box
@@ -701,11 +701,13 @@ How the work is run:
   the demo clips are stored as H.264 MP4, encoded once in a pinned container
 - [ADR 0360](adr/0360-each-part-of-the-readme-takes-the-form-that-fits-it.md): each part of the
   README takes the form that fits it, in the reader's order, for users of the program only
+- [ADR 0361](adr/0361-the-docs-name-martinfrancois-for-his-decisions-and-the-maintainer-for-role-rules.md):
+  the docs name martinfrancois for his decisions and the maintainer for role rules
 
 ## Reference set
 
 - [Reference set](reference-set/README.md): the three kinds of video seizurecheck is tested against,
-  the list of real broadcasts with a documented outcome, how the owner checks his recordings,
+  the list of real broadcasts with a documented outcome, how the maintainer checks the recordings,
   and the rebuilds made from the findings
 
 ## Architecture

@@ -8,7 +8,7 @@ The release workflow passes the `reference-results.json` of the latest release t
 
 **Goals:** read one format, and say plainly when the previous file has another.
 
-**Non-Goals:** restarting the format number at the first release, which the owner decides
+**Non-Goals:** restarting the format number at the first release, which martinfrancois decides
 together with `schema_version` and the analysis versions.
 
 ## Decisions

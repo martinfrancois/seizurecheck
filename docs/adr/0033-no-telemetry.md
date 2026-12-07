@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, announced to the owner on 2026-11-13 and not confirmed on its own"]
+decision-makers: ["implementing coding agent, announced to martinfrancois on 2026-11-13 and not confirmed on its own"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -32,7 +32,7 @@ Chosen option: "No telemetry", because nothing about a video or its analysis sho
 machine, and the project needs no usage data to measure quality.
 
 Origin: agent choice. The summary at 19:19:45 UTC listed "No telemetry in the tool" among four
-assumptions, "Say so if any is wrong"; the owner answered "go ahead" (19:24:21 UTC) without
+assumptions, "Say so if any is wrong"; martinfrancois answered "go ahead" (19:24:21 UTC) without
 confirming it on its own. This is about seizurecheck itself. OpenSpec's own usage statistics are turned
 off by a separate rule in [ADR 0002](0002-openspec-changes-with-a-decision-review-step.md).
 
@@ -74,4 +74,4 @@ seizurecheck sends anonymous usage data unless the user turns it off.
 
 ## More Information
 
-The owner can reverse this choice; a new record would supersede this one.
+martinfrancois can reverse this choice; a new record would supersede this one.

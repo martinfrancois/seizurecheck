@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -239,5 +239,5 @@ and the definition of the synthetic set are in the
 should be measured again when the reference set holds real footage of water, foliage, fabric
 and architecture.
 
-The owner was not asked about this decision and was not told before it was made. It is on
+martinfrancois was not asked about this decision and was not told before it was made. It is on
 the list for his review in the pull request that added this record.

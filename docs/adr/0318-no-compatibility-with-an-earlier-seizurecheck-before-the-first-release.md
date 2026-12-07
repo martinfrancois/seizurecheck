@@ -9,11 +9,12 @@ informed: [Future maintainers and coding agents working on this repository]
 # No compatibility with an earlier seizurecheck before the first release
 
 Narrowed by [ADR 0357](0357-breaking-changes-stay-allowed-until-1-0-0.md): the rule lasts until
-the owner declares 1.0.0, not until the first release, and each breaking change is marked instead.
+the maintainer declares 1.0.0, not until the first release, and each breaking change is marked
+instead.
 
 ## Context and Problem Statement
 
-seizurecheck has no release and no tag yet, and the owner states that nobody else uses it. Still, parts
+seizurecheck has no release and no tag yet, and martinfrancois states that nobody else uses it. Still, parts
 of the repository exist for an earlier state of seizurecheck itself.
 `cargo xtask reference-results --previous` read a release results file of format 1, which no
 release published, as [ADR 0238](0238-release-results-name-each-video.md) decided. Decoder fixtures
@@ -26,7 +27,7 @@ the first release?
 ## Decision Drivers
 
 * Code, names and docs say what seizurecheck does now, so a new maintainer reads no detour.
-* seizurecheck has no release, and the owner states that nobody else uses it.
+* seizurecheck has no release, and martinfrancois states that nobody else uses it.
 * After the first release, users rely on what was released, and the usual care for released
   software applies.
 
@@ -39,7 +40,7 @@ the first release?
 ## Decision Outcome
 
 Chosen option: "No compatibility with an earlier seizurecheck until the first release", because no
-earlier state was released, so a reader or an alias for one serves no user. The owner's words
+earlier state was released, so a reader or an alias for one serves no user. martinfrancois's words
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made)), 2026-12-01:
 
 > Since we are not public yet, we should aim to make the code clean. If something is not needed
@@ -104,4 +105,4 @@ Old names stay with a note that they go away, and the release removes them in on
 ## More Information
 
 This record ends with the first release. Whether `schema_version`, the analysis versions and the
-release results format restart at that release is a separate decision of the owner.
+release results format restart at that release is a separate decision of martinfrancois.

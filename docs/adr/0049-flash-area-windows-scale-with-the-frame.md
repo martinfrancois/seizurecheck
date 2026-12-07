@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -11,11 +11,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 WCAG limits the flash area to 25% of any 10 degree field and estimates the field as 341 x 256
-pixels. The owner decided that seizurecheck applies this rectangle to a 1920 x 1080 frame and scales
-it to the file's resolution, and that a user can state a real screen size and viewing distance
-instead ([ADR 0021](0021-viewing-condition-default-with-override.md)). The Trace 2024 proposal
-names three area limits: 25% of a 10 degree field for a known screen and distance, 25% of the
-screen for a television of unknown size, and 25% of any 416 x 416 CSS pixels for a screen of
+pixels. martinfrancois decided that seizurecheck applies this rectangle to a 1920 x 1080 frame and
+scales it to the file's resolution, and that a user can state a real screen size and viewing
+distance instead ([ADR 0021](0021-viewing-condition-default-with-override.md)). The Trace 2024
+proposal names three area limits: 25% of a 10 degree field for a known screen and distance, 25% of
+the screen for a television of unknown size, and 25% of any 416 x 416 CSS pixels for a screen of
 unknown type and size. The 416 x 416 window belongs to the Trace 2024 rule set only
 ([ADR 0017](0017-each-rule-set-keeps-its-own-boundaries.md)). Open are: which of the proposal's
 three limits applies to a file, how to scale for other aspect ratios, how to round, what shape a
@@ -53,14 +53,15 @@ screen. The limit of 25% of the screen for a television is not applied: at 1920 
 518,400 pixels where the window allows 43,264, and the proposal's own note says it was kept for
 backward compatibility.
 
-Deciding steps of the [four-step procedure](0015-four-step-procedure-for-interpretations.md): the
-owner's decision for the WCAG window (ADR 0021); step 1b for the Trace window; step 1a for the
-equal-area square, which is the Trace proposal's own derivation; the stricter reading for rounding
-down.
+Deciding steps of the [four-step procedure](0015-four-step-procedure-for-interpretations.md):
+martinfrancois's decision for the WCAG window (ADR 0021); step 1b for the Trace window; step 1a for
+the equal-area square, which is the Trace proposal's own derivation; the stricter reading for
+rounding down.
 
 ### Consequences
 
-* Good, because 1920 x 1080 gives 341 x 256 and 3840 x 2160 gives 682 x 512, the owner's numbers.
+* Good, because 1920 x 1080 gives 341 x 256 and 3840 x 2160 gives 682 x 512, martinfrancois's
+  numbers.
 * Good, because a letterboxed or portrait file is scaled as it would be shown on the reference
   display.
 * Bad, because rounding down makes a compact area fail slightly early at resolutions that are
@@ -105,5 +106,5 @@ The same, with the window size rounded to the nearest pixel.
 The equal-area square for a stated viewing condition follows the Trace proposal, whose 416 pixels
 are the side of a square with the area of a 10 degree circle at 0.0213 degrees per CSS pixel (a
 circle 469.5 pixels across holds about 173,100 pixels; 416 x 416 is 173,056). WCAG's page gives its
-rectangle for a 1024 x 768 display; applying it to 1920 x 1080 is the owner's decision on the
+rectangle for a 1024 x 768 display; applying it to 1920 x 1080 is martinfrancois's decision on the
 viewing condition and what Trace's sets assume.

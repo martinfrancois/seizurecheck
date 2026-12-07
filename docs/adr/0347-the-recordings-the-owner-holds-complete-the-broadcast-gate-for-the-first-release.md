@@ -6,7 +6,7 @@ consulted: [implementing coding agent]
 informed: [Future maintainers and coding agents working on this repository]
 ---
 
-# The recordings the owner holds complete the broadcast gate for the first release
+# The recordings the maintainer holds complete the broadcast gate for the first release
 
 ## Context and Problem Statement
 
@@ -15,7 +15,7 @@ broadcasts with a documented outcome gets the expected verdict.
 [The list of broadcasts](../reference-set/broadcasts.toml) has 26 entries. 21 of them state an
 expected verdict, 20 a fail and one a pass.
 
-The owner holds a recording of two of the 26, the broadcasts of Ofcom's
+The maintainer holds a recording of two of the 26, the broadcasts of Ofcom's
 [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668)
 and
 [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf). Both
@@ -49,18 +49,18 @@ Does the evidence that exists complete gate 3 for the first release, and if not,
 
 ## Considered Options
 
-* The recordings the owner holds complete the gate, with what they establish stated beside the result
+* The recordings the maintainer holds complete the gate, with what they establish stated beside the result
 * The gate stays open until a recording is matched to its finding in time
 * The gate needs recordings of more broadcasts first
 * The first release drops the broadcast gate
 
 ## Decision Outcome
 
-Chosen option: "The recordings the owner holds complete the gate, with what they establish stated beside the result",
+Chosen option: "The recordings the maintainer holds complete the gate, with what they establish stated beside the result",
 because it keeps the gate, the files that exist can meet it, and it says in the same place what
 those files do not show.
 
-The implementing coding agent proposed the four options. On 2026-12-07 the owner was asked
+The implementing coding agent proposed the four options. On 2026-12-07 martinfrancois was asked
 whether the two recordings meet this requirement for the first release. The question named
 three things they don't show: both are failures under one rule set, so no real broadcast checks
 a pass, neither is proven to be the version that went on air, and the check is that the whole
@@ -70,8 +70,8 @@ he adds later join the check. He then wrote (copyedited, 07:45:02 UTC): "Create 
 check the other 24 to make sure." That is
 [issue 525, which asks for a check of the other 24 listed broadcasts](https://github.com/martinfrancois/seizurecheck/issues/525).
 
-* Gate 3 holds on a release candidate when the broadcast test passes there with the owner's
-  directory and prints "checked" for every recording the owner has pinned, and for at least
+* Gate 3 holds on a release candidate when the broadcast test passes there with the maintainer's
+  directory and prints "checked" for every recording the maintainer has pinned, and for at least
   two. The command is
   `SEIZURECHECK_BROADCASTS=/path ci/run cargo test --locked -p seizurecheck-decode --test broadcasts -- --nocapture`.
   The test passes with every entry skipped too, and it skips a recording whose entry states no
@@ -85,15 +85,15 @@ check the other 24 to make sure." That is
 * The README states the result in the same terms: how many recordings, which findings, which
   verdict, and the same three limits.
 * The other 24 entries are follow-up work, which issue 525 tracks and which does not hold back
-  the first release. An entry joins the check when the owner pins a recording of it and the
+  the first release. An entry joins the check when the maintainer pins a recording of it and the
   entry states an expected verdict. Five of the 24 state none yet.
-* A recording added later joins the gate once the owner pins it. One that does not get its
+* A recording added later joins the gate once the maintainer pins it. One that does not get its
   expected verdict fails the test, and the gate is open until the test passes again.
 * The check runs on Linux x86-64, where the recordings are.
   [ADR 0345](0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md) says what
   that means for the platform gate.
 
-This narrows gate 3 of ADR 0256: its small set is the recordings the owner holds, two today,
+This narrows gate 3 of ADR 0256: its small set is the recordings the maintainer holds, two today,
 and the limits of what they show are part of the evidence. The rest of the gate stands.
 
 ### Consequences
@@ -118,7 +118,7 @@ of the list.
 
 ## Pros and Cons of the Options
 
-### The recordings the owner holds complete the gate, with what they establish stated beside the result
+### The recordings the maintainer holds complete the gate, with what they establish stated beside the result
 
 Two recordings today. The gate holds when each gets its expected verdict on the candidate, and
 the evidence names what the result shows and what it does not.
@@ -153,7 +153,7 @@ Release on gates 1, 2 and 4, keep the two results as extra evidence and take the
 again later.
 
 * Good, because the release claims nothing about real broadcasts that two files can't carry.
-* Bad, because it removes a part of the bar the owner set in
+* Bad, because it removes a part of the bar martinfrancois set in
   [ADR 0019](0019-go-public-bar.md) to guard against a tool that passes generated tests and
   fails on real footage, while results that meet a modest reading of it exist.
 
@@ -162,5 +162,5 @@ again later.
 [Issue 245, which asks for the release gate and the documented results to be reconciled](https://github.com/martinfrancois/seizurecheck/issues/245),
 led to this proposal.
 [The reference set](../reference-set/README.md#real-broadcasts-with-a-documented-outcome)
-describes the list, its precision marks and how the owner adds a recording. The follow-up is
+describes the list, its precision marks and how the maintainer adds a recording. The follow-up is
 [issue 525, which asks for a check of the other 24 listed broadcasts](https://github.com/martinfrancois/seizurecheck/issues/525).

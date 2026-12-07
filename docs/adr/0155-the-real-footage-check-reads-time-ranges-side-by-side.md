@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner asked on 2026-11-14 to check long clips in the part that flashes, a little before and after"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13; he asked on 2026-11-14 to check long clips in the part that flashes, a little before and after"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -25,7 +25,7 @@ unless it is marked `own_run`, which keeps a run of its own.
 24-core machine: 723 s for `tears_of_steel_720p.mov`, 229 s and 140 s for the two clips at 4K,
 and 120 to 166 s for each of the three other long files that flash. Every change to the analysis
 records the results again, so the run sits in every package's feedback loop
-([issue 40](https://github.com/martinfrancois/seizurecheck/issues/40)). The owner asked to check a long
+([issue 40](https://github.com/martinfrancois/seizurecheck/issues/40)). martinfrancois asked to check a long
 clip in the part that triggers the flash, "a little bit before and after". How does the check use
 time ranges ([ADR 0154](0154-the-command-checks-a-time-range-given-with-from-and-to.md)) and run
 files side by side without losing a span it checks today and without running out of memory?

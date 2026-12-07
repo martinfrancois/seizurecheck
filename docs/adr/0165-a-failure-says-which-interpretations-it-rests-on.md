@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13, and the coordinator chose the option on 2026-11-15"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13, and the coordinator chose the option on 2026-11-15"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -156,11 +156,11 @@ digests and the analysis versions of
   the pattern scan, so a failure can rest on one of them unseen until
   [issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) is done.
 * Bad, because the flashing pictures, where every pixel changes at every frame, take 6.4 and 7.2%
-  more instructions per frame, over the 5% of the drivers. The coordinating agent, to which the
-  owner delegated the choice, accepted this on 2026-11-15: the still, pan and noise pictures stay
-  within the drivers, the reading that costs most, Ofcom's nine frames, is the one an audit found
-  deciding a failure, and the close pair per direction, 0.8 and 0.6 points of it, is what a
-  correct claim costs, since a leading edge can be a rise or a fall.
+  more instructions per frame, over the 5% of the drivers. The coordinating agent, to which
+  martinfrancois delegated the choice, accepted this on 2026-11-15: the still, pan and noise
+  pictures stay within the drivers, the reading that costs most, Ofcom's nine frames, is the one an
+  audit found deciding a failure, and the close pair per direction, 0.8 and 0.6 points of it, is
+  what a correct claim costs, since a leading edge can be a rise or a fall.
   [Issue 100](https://github.com/martinfrancois/seizurecheck/issues/100) has a way to save part of it.
 * Bad, because a file with more than 2^30 - 1 frames gives no verdict.
 * Neutral, because each counting stage Ofcom reads holds 8 bytes more per pixel once it sees a

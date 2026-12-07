@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, for the xtask and its libraries, under the owner's instruction to decide alone what is easy to change"]
+decision-makers: [martinfrancois, "implementing coding agent, for the xtask and its libraries, under martinfrancois's instruction to decide alone what is easy to change"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -13,7 +13,7 @@ informed: [Future maintainers and coding agents working on this repository]
 seizurecheck gives a pass or fail against published standards, and much of its behaviour will rest on
 choices the code can't explain: which reading of a vague rule was taken, which measurement settled
 a threshold, which library was rejected. Most of the code will be written by coding agents in
-sessions whose conversations are gone afterwards. The owner asked that someone on a different
+sessions whose conversations are gone afterwards. martinfrancois asked that someone on a different
 machine can maintain the project, understand the intent behind the decisions, and trace them. In
 what shape should the repository record its decisions, so that the reasoning outlives the session
 that produced it?
@@ -23,7 +23,7 @@ that produced it?
 * A maintainer or agent must find the reasoning without the conversation that produced it.
 * The options that lost and the facts that decided a choice are the parts nobody can rebuild from
   the code later.
-* The owner's other repositories already use MADR with the same rules for agents, so the habit
+* martinfrancois's other repositories already use MADR with the same rules for agents, so the habit
   carries over.
 * A check must be able to verify the shape, so that a record can't decay into a free-form note.
 * The check must run with the repository's own toolchain, which is Rust and Cargo.
@@ -39,7 +39,7 @@ that produced it?
 
 Chosen option: "MADR 4 records under `docs/adr/`, checked by a Rust xtask", because it is the only
 option with a fixed place for the rejected options and for how to confirm a decision, it matches
-the owner's other repositories, and its shape is regular enough for a program to check.
+martinfrancois's other repositories, and its shape is regular enough for a program to check.
 
 ### Consequences
 
@@ -72,7 +72,7 @@ fixed MADR headings. A small Rust program in the workspace, run as `cargo xtask 
 every record and reports what departs from the shape.
 
 * Good, because the shape asks for rejected options, consequences and a confirmation step.
-* Good, because the same template, status rules and link style are in use in the owner's other
+* Good, because the same template, status rules and link style are in use in martinfrancois's other
   repositories.
 * Good, because the check needs nothing beyond Cargo, which every contributor has.
 * Bad, because the format is long for a one-line decision.
@@ -84,7 +84,7 @@ Nygard first described them.
 
 * Good, because the format is short and widely known.
 * Bad, because it has no section for the options that lost, the part this project needs most.
-* Bad, because it differs from the owner's other repositories, so their rules would not carry
+* Bad, because it differs from martinfrancois's other repositories, so their rules would not carry
   over.
 
 ### Free-form notes
@@ -108,12 +108,12 @@ records.
 
 ## More Information
 
-Where the decision comes from: the owner asked on 2026-11-13 (18:20 UTC in the planning interview)
-for OpenSpec "with ADRs", kept up to date through `AGENTS.md` guidance as in his other projects.
-The MADR conventions themselves (the two status values, superseding instead of rewriting, how
-`decision-makers` is filled, the link style) are his standing rules from those projects and were
+Where the decision comes from: martinfrancois asked on 2026-11-13 (18:20 UTC in the planning
+interview) for OpenSpec "with ADRs", kept up to date through `AGENTS.md` guidance as in his other
+projects. The MADR conventions themselves (the two status values, superseding instead of rewriting,
+how `decision-makers` is filled, the link style) are his standing rules from those projects and were
 not discussed in the interview. Where the checker lives and which libraries it uses were chosen by
-the implementing coding agent, under the owner's instruction from the same interview to decide
+the implementing coding agent, under martinfrancois's instruction from the same interview to decide
 alone what is easy to change and to report it afterwards.
 
 The format is described at [MADR](https://adr.github.io/madr/). The template is adapted from the

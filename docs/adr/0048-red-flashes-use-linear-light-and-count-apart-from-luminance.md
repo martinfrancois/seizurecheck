@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -12,8 +12,8 @@ Narrowed by [ADR 0334](0334-a-saturated-red-is-one-in-the-contents-own-primaries
 
 ## Context and Problem Statement
 
-The owner decided that a red flash is measured with the ISO definition under every standard whose
-text gives no number ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)): a
+martinfrancois decided that a red flash is measured with the ISO definition under every standard
+whose text gives no number ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)): a
 saturated red has a red share R/(R+G+B) of at least 0.8, and the two states differ on the CIE 1976
 u'v' diagram. Each rule set keeps the boundary of its own text at exactly 0.2
 ([ADR 0017](0017-each-rule-set-keeps-its-own-boundaries.md)). That leaves measurement questions

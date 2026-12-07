@@ -12,7 +12,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 [ADR 0029](0029-the-first-name-joined-pse-and-check-in-one-word.md) named the tool after the
 industry term "PSE check", the abbreviation broadcasters and delivery specs use. Outside
-broadcasting few people know the abbreviation, and the owner wants anyone who sees the name to
+broadcasting few people know the abbreviation, and martinfrancois wants anyone who sees the name to
 understand what the tool is for. The tool has no release yet, so the name can still change at no
 cost to any user
 ([ADR 0318](0318-no-compatibility-with-an-earlier-seizurecheck-before-the-first-release.md)). What
@@ -36,10 +36,10 @@ should the tool be called at its first release?
 Chosen option: "`seizurecheck`", because it says what the tool looks for in a word anyone knows,
 and it keeps the "check" that ADR 0029 chose to follow tools such as `shellcheck`.
 
-The owner decided this on 2026-12-02 ([issue 391](https://github.com/martinfrancois/seizurecheck/issues/391)).
+martinfrancois decided this on 2026-12-02 ([issue 391](https://github.com/martinfrancois/seizurecheck/issues/391)).
 Before the choice, crates.io, PyPI, npm, Homebrew, GitHub, the .com domain and the US trademarks
-were checked and found free. The owner then checked the EU and international trademark databases,
-found nothing, and registered seizurecheck.com.
+were checked and found free. martinfrancois then checked the EU and international trademark
+databases, found nothing, and registered seizurecheck.com.
 
 A tagline travels with the name wherever the name stands alone, so nobody reads "seizure" as a
 confiscation: "seizurecheck: find flashes in videos that can trigger seizures". It stands in the

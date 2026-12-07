@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -12,10 +12,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 The HTML report ([ADR 0027](0027-command-defaults-exit-codes-and-report.md)) is read by editors, compliance staff
 and developers, some of whom have low vision or read in a dark room. seizurecheck is an accessibility
-tool; a report that fails accessibility guidance itself would undercut it. The owner has standing UI
-standards for his projects: WCAG AAA contrast, light and dark themes checked on every screen, and
-links that are obviously clickable. The first two were announced in the interview summary; the links
-were not. How should the report look?
+tool; a report that fails accessibility guidance itself would undercut it. martinfrancois has
+standing UI standards for his projects: WCAG AAA contrast, light and dark themes checked on every
+screen, and links that are obviously clickable. The first two were announced in the interview
+summary; the links were not. How should the report look?
 
 ## Decision Drivers
 
@@ -33,14 +33,14 @@ were not. How should the report look?
 ## Decision Outcome
 
 Chosen option: "WCAG AAA contrast, light and dark themes, obviously clickable links", because these
-are the owner's standing UI standards and suit an accessibility tool.
+are martinfrancois's standing UI standards and suit an accessibility tool.
 
-Origin: agent choice under the owner's autonomy rule
+Origin: agent choice under martinfrancois's autonomy rule
 ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). Part of it was announced: the summary at
 19:19:45 UTC listed "The HTML report follows your UI standards: AAA contrast, light and dark themes"
-among four assumptions, "Say so if any is wrong", and the owner answered "go ahead" (19:24:21 UTC)
-without confirming it on its own. The clickable-links part was not announced; it comes from the same
-standing UI standards.
+among four assumptions, "Say so if any is wrong", and martinfrancois answered "go ahead" (19:24:21
+UTC) without confirming it on its own. The clickable-links part was not announced; it comes from the
+same standing UI standards.
 
 ### Consequences
 
@@ -70,7 +70,7 @@ reader's setting, and links styled so they look clickable.
 Text contrast of at least 4.5:1 (3:1 for large text) in a single light theme.
 
 * Good, because it is less work.
-* Bad, because it falls below the owner's standards.
+* Bad, because it falls below martinfrancois's standards.
 
 ### Leave the look to whoever builds the report
 
@@ -81,4 +81,4 @@ No rule on contrast, themes or links until the report is built.
 
 ## More Information
 
-The owner can reverse or extend this choice; a new record would supersede this one.
+martinfrancois can reverse or extend this choice; a new record would supersede this one.

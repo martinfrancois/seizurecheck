@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -11,8 +11,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 Two parts of the red flash rule stand on less than the rest of the analysis. The chromaticity
-distance of 0.2 has little published evidence behind it, and the owner asked that reports say so
-([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)). And a change between a
+distance of 0.2 has little published evidence behind it, and martinfrancois asked that reports say
+so ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)). And a change between a
 saturated red and black counts as a red transition, a stricter reading that no text and no Trace
 video settles
 ([ADR 0048](0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md)). The core

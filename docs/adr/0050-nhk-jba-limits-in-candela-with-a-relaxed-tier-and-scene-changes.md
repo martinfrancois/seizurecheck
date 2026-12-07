@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -30,7 +30,7 @@ involves. No test media exist for it. How does seizurecheck check it?
 ## Decision Drivers
 
 * The guideline's own text decides wherever it states a number.
-* The owner decided that red flashes get no relaxed tier
+* martinfrancois decided that red flashes get no relaxed tier
   ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)).
 * Harding FPA publishes how its Japan mode treats scene changes.
 * Trace has an experimental scene-change set.
@@ -91,7 +91,7 @@ a scene change would be a jump of the frame's mean luminance.
 * Good, because Harding FPA reads the scene-change 20% as 20 IRE.
 * Bad, because IRE is a unit of signal level that the guideline never uses, while its HDR reading
   gives the same limits in cd/m2.
-* Bad, because a strict verdict ignores rule 1 (3), which the owner's decision on red flashes
+* Bad, because a strict verdict ignores rule 1 (3), which martinfrancois's decision on red flashes
   presupposes.
 * Bad, because mean luminance misses a cut in which most pixels change and the mean does not.
 

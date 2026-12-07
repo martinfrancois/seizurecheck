@@ -38,9 +38,9 @@ What is the tool called?
 Chosen option: "PSE check as one word", because it uses the industry term and is the same string
 as repository, package, command and code.
 
-Origin: interview decision by the owner, Q17, 2026-11-13. He answered the agent's list by asking
-whether to write the name as one word or as `pse-check` (18:57:39 UTC). The agent recommended one
-word (18:57:48 UTC) and the owner accepted
+Origin: interview decision by martinfrancois, Q17, 2026-11-13. He answered the agent's list by
+asking whether to write the name as one word or as `pse-check` (18:57:39 UTC). The agent recommended
+one word (18:57:48 UTC) and martinfrancois accepted
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:58:28 UTC):
 
 > Go with that

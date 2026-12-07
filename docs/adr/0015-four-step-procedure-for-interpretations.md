@@ -15,8 +15,9 @@ Narrowed by [ADR 0256](0256-evidence-backed-reference-acceptance.md): a demonstr
 [ADR 0014](0014-fill-gaps-with-named-interpretations.md) fills each gap in a standard with a named interpretation.
 About a dozen were expected: slow brightness changes, camera motion and film grain, how clear a
 stripe must be, flashing longer than 5 seconds and others. Most are narrow technical choices. The
-agent first proposed bringing contested ones to the owner (18:48:43 UTC). The owner rejected the
-premise ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:50:38 UTC):
+agent first proposed bringing contested ones to martinfrancois (18:48:43 UTC). He
+rejected the premise ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made),
+18:50:38 UTC):
 
 > Would I really be able to judge that? Is there no way to make them unambiguous and fact based as
 > much as possible
@@ -28,15 +29,15 @@ How does any interpretation get decided, by anyone, now or later?
 * Two people applying the procedure to the same gap should reach the same answer.
 * Published, testable sources rank above anyone's judgement.
 * The tool exists to protect people, but a tool that fails every camera pan is useless.
-* The owner should not have to rule on technical values.
+* martinfrancois should not have to rule on technical values.
 
 ## Considered Options
 
 * The four steps as written
 * The four steps, but lean lenient in step 3
-* Fixed source order, contested cases go to the owner
-* Every interpretation as its own question to the owner
-* The agent decides all, the owner reviews the records afterwards
+* Fixed source order, contested cases go to martinfrancois
+* Every interpretation as its own question to martinfrancois
+* The agent decides all, martinfrancois reviews the records afterwards
 
 ## Decision Outcome
 
@@ -56,27 +57,27 @@ The procedure:
 4. **Show what is left.** If a gap still affects a verdict, the report says so on that video, for
    example "fails under our reading of rule X, would pass under the lenient reading", and the
    decision record lists the measurements. The open point may be put to the rule's authors, such as
-   the Trace authors, once the repository is public and the owner agrees.
+   the Trace authors, once the repository is public and martinfrancois agrees.
 
 The reference set has three parts: the test videos with a known expected result (Trace's and
 seizurecheck's own), real broadcasts known to have failed, and ordinary footage known to be harmless
 (camera pans, film grain, distant fireworks, scrolling credits). Where each part is stored:
 [ADR 0031](0031-reference-set-storage.md).
 
-Origin: interview decision by the owner, Q14 as revised, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q14 as revised, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:51:14 UTC):
 
 > 1
 
 This was the agent's recommendation. The rule on contacting the rule's authors comes from the
 agent's step 4 text and its summary at 19:19:45 UTC ("Contact with the Trace authors happens only
-after the repo is public and only when you say so"), which the owner approved with "go ahead"
+after the repo is public and only when you say so"), which martinfrancois approved with "go ahead"
 (19:24:21 UTC).
 
 ### Consequences
 
-* Good, because the owner judges no technical values; every interpretation ends in a decision record
-  with its source or its measurements.
+* Good, because martinfrancois judges no technical values; every interpretation ends in a decision
+  record with its source or its measurements.
 * Good, because a later maintainer can rerun step 2 or 3 when the reference set grows, and the
   record shows what would change.
 * Bad, because steps 2 and 3 need a reference set with harmless real footage before any such
@@ -109,23 +110,23 @@ Take the most lenient value that still catches every known failure.
 * Good, because it gives fewer false alarms.
 * Bad, because it gives more risk of passing something harmful.
 
-### Fixed source order, contested cases go to the owner
+### Fixed source order, contested cases go to martinfrancois
 
 The first version of Q14 (18:48:43 UTC): the same source order with a fifth step, "the more cautious
-reading", and the owner deciding where two sources disagree or nothing is published.
+reading", and martinfrancois deciding where two sources disagree or nothing is published.
 
-* Good, because the owner keeps control of contested cases.
-* Bad, because the owner would judge technical values he has no basis to judge, which is what he
-  rejected.
+* Good, because martinfrancois keeps control of contested cases.
+* Bad, because martinfrancois would judge technical values he has no basis to judge, which is what
+  he rejected.
 
-### Every interpretation as its own question to the owner
+### Every interpretation as its own question to martinfrancois
 
 About a dozen more questions, many on things like a brightness change spread over three frames.
 
-* Good, because the owner has full control.
+* Good, because martinfrancois has full control.
 * Bad, because the same objection applies, and each answer would rest on taste.
 
-### The agent decides all, the owner reviews the records afterwards
+### The agent decides all, martinfrancois reviews the records afterwards
 
 The fastest option.
 

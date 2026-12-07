@@ -9,6 +9,7 @@ mod release;
 mod results;
 mod smoke;
 mod test_memory;
+mod wording;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
         Some("benchmark") => benchmark(&env::args().skip(2).collect::<Vec<_>>()),
         Some("check-adr") => check_adr(),
+        Some("check-wording") => check_wording(),
         Some("demo-clips") => demo_clips(&env::args().skip(2).collect::<Vec<_>>()),
         Some("fetch-ffmpeg") => fetch_ffmpeg(),
         Some(task) if release::TASKS.contains(&task) => {
@@ -45,6 +47,9 @@ fn main() -> ExitCode {
             eprintln!(
                 "  check-adr     check the shape of every decision record in docs/adr/ and that \
                  docs/README.md links each and states its status"
+            );
+            eprintln!(
+                "  check-wording  check that no text of the repository calls a person \"the owner\""
             );
             eprintln!(
                 "  demo-clips DIR  write the two clips of the README's demo into DIR: \
@@ -142,6 +147,24 @@ fn repository() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the xtask crate sits one level below the repository root")
+}
+
+fn check_wording() -> ExitCode {
+    let problems = match wording::violations_in(repository()) {
+        Ok(problems) => problems,
+        Err(error) => {
+            eprintln!("cannot read the repository: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if problems.is_empty() {
+        println!("no text calls a person \"the owner\"");
+        return ExitCode::SUCCESS;
+    }
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    ExitCode::FAILURE
 }
 
 fn check_adr() -> ExitCode {

@@ -8,7 +8,7 @@ ADR 0050 applied it to every PQ and HLG file, whatever its brightest region
 darker state of 160 cd/m2 or more: the numbers for SDR content count a change of 20 cd/m2, the
 reading for HDR content needs more than 1/8 of the darker state, 20 to 25 cd/m2 there. A change
 from 178.61 to 199.30 cd/m2 in a PQ file that never goes above 200 cd/m2 passed where the SDR
-numbers count it. The owner decided by the strict reading of ADR 0015: such a file gets the SDR
+numbers count it. martinfrancois decided by the strict reading of ADR 0015: such a file gets the SDR
 numbers.
 
 ## What Changes

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -162,7 +162,7 @@ as well: the street pan under NHK/JBA and the Trace proposal (45.9%, 40.4%), whi
 44.5%, the car park at 41.8%, the panel move under WCAG at 44.7% and the tracking shot under the
 Trace proposal at 48.6%.
 
-The owner may revisit the number. It changes which failures name the interpretation, and no
+martinfrancois may revisit the number. It changes which failures name the interpretation, and no
 verdict.
 
 ### No result of the analysis changes

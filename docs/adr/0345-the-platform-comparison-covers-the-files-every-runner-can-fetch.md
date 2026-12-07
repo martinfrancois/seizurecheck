@@ -21,10 +21,10 @@ the generated threshold tests and the rebuilds. Then it analyses every real-foot
 and compares the verdicts and the report digest with the pinned ones
 ([ADR 0290](0290-pin-the-report-digest-of-each-whole-footage-file.md)).
 
-It does not see the third kind. The broadcasts are copyrighted and stay on the owner's storage
+It does not see the third kind. The broadcasts are copyrighted and stay on the maintainer's storage
 ([ADR 0031](0031-reference-set-storage.md)), and a hosted runner gets only files that anyone
 may download (ADR 0290). So on a runner the broadcast test prints "skipped" for all 26 entries.
-The two recordings the owner holds have run on Linux x86-64 and nowhere else. A comment of
+The two recordings the maintainer holds have run on Linux x86-64 and nowhere else. A comment of
 2026-11-21 on
 [issue 23, the three-platform run](https://github.com/martinfrancois/seizurecheck/issues/23),
 noted that comparing them needs an authorised source of the recordings on each machine. Until
@@ -38,24 +38,24 @@ include the privately held recordings?
 * The same video must give the same verdict on every platform
   ([ADR 0019](0019-go-public-bar.md), ADR 0256). The decoder is the part that can differ,
   because it links a native FFmpeg build per platform.
-* A recording must not leave the owner's storage for a machine someone else runs.
-* The owner should not need machines or manual steps that no other part of the release needs.
+* A recording must not leave the maintainer's storage for a machine someone else runs.
+* The maintainer should not need machines or manual steps that no other part of the release needs.
 * The gate's words and what the run checks must say the same thing.
 
 ## Considered Options
 
 * The comparison covers the files every runner can fetch, and the recordings count on Linux x86-64 only
-* The owner checks the recordings by hand on a Mac and a Windows machine before the release
+* The maintainer checks the recordings by hand on a Mac and a Windows machine before the release
 * Self-hosted runners that hold the recordings
 * A private store that hosted runners read the recordings from
 
 ## Decision Outcome
 
 Chosen option: "The comparison covers the files every runner can fetch, and the recordings count on Linux x86-64 only",
-because it is what the workflow can check on machines the owner does not have to run, and the
+because it is what the workflow can check on machines the maintainer does not have to run, and the
 decoders are compared on 29 real files and on the decoder's own fixtures all the same.
 
-The implementing coding agent proposed the options. On 2026-12-07 the owner was asked whether
+The implementing coding agent proposed the options. On 2026-12-07 martinfrancois was asked whether
 the Mac and Windows comparison may leave out his two recordings, with the risk named in the
 question: a difference between platforms that shows only with the video format of those two
 recordings would go unseen. He chose "Leave them out" (07:45:41 UTC), the option under which
@@ -69,7 +69,7 @@ test runners.
   ([ADR 0347](0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)).
 * The [first-release checklist](../first-release-checklist.md) and the README say that the
   recordings were checked on Linux x86-64.
-* When the owner has a Mac or a Windows machine at hand, he can run a release archive on a
+* When the maintainer has a Mac or a Windows machine at hand, he can run a release archive on a
   recording there and compare the JSON report with the Linux one. That is welcome and not
   required.
 
@@ -78,7 +78,7 @@ This narrows gate 4 of ADR 0256: its whole reference set is the part every runne
 ### Consequences
 
 * Good, because the gate and the workflow now ask for the same thing.
-* Good, because no recording leaves the owner's storage.
+* Good, because no recording leaves the maintainer's storage.
 * Bad, because a difference between platforms that only shows on a recording's format stays
   unseen. All three platforms still decode the 29 real-footage files and the decoder's
   fixtures, and the run compares the results. No fixture is one of those recordings.
@@ -99,9 +99,9 @@ stay a Linux x86-64 check of gate 3.
 * Good, because the workflow can check it and it costs nothing on a public repository.
 * Bad, because the recordings' verdicts are not compared across platforms.
 
-### The owner checks the recordings by hand on a Mac and a Windows machine before the release
+### The maintainer checks the recordings by hand on a Mac and a Windows machine before the release
 
-The owner puts the recordings on a Mac and a Windows machine of his own, runs the candidate's
+The maintainer puts the recordings on a Mac and a Windows machine of his own, runs the candidate's
 archive of each platform on them with a JSON report, and compares the reports with the Linux
 ones.
 
@@ -111,12 +111,12 @@ ones.
 
 ### Self-hosted runners that hold the recordings
 
-Register a macOS and a Windows machine of the owner's as runners and keep the recordings on
+Register a macOS and a Windows machine of the maintainer's as runners and keep the recordings on
 them.
 
 * Good, because the comparison runs with the others, without a manual step.
 * Bad, because the repository has no such runner. Every check recorded in issue 23 found
-  none, so the owner would have to set up two machines and keep them running.
+  none, so the maintainer would have to set up two machines and keep them running.
 * Bad, because on a public repository such a runner must be limited to workflows that pull
   requests from outside can't start. Otherwise their code runs on the machine that holds the
   recordings.

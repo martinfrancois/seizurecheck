@@ -82,7 +82,7 @@ nothing else. The times of the frames, the play count and the count of delays of
 were for such a file: seizurecheck reads those only from a GIF that starts with its signature, so the
 frames keep the times FFmpeg reads, with the short delays of
 [ADR 0224](0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md), and no
-play count is reported. Which viewer such a file should be timed for is the owner's question in
+play count is reported. Which viewer such a file should be timed for is martinfrancois's question in
 [issue 347](https://github.com/martinfrancois/seizurecheck/issues/347); this record does not answer
 it.
 
@@ -137,7 +137,7 @@ Any file that FFmpeg reads as GIF but that does not start with a GIF signature g
 * Good, because Chromium does not show such a file, and the question of [issue 347](https://github.com/martinfrancois/seizurecheck/issues/347)
   would not arise.
 * Bad, because a complete file that FFmpeg-based players show in full loses its verdict. That is a
-  change of what gets a verdict, which [issue 347](https://github.com/martinfrancois/seizurecheck/issues/347) leaves to the owner.
+  change of what gets a verdict, which [issue 347](https://github.com/martinfrancois/seizurecheck/issues/347) leaves to martinfrancois.
 
 ## More Information
 

@@ -15,7 +15,7 @@ which moves the native three-platform comparison after the visibility switch and
 
 ## Context and Problem Statement
 
-The owner's brief: "initially private on GitHub, as soon as it works well I'll make it public"
+martinfrancois's brief: "initially private on GitHub, as soon as it works well I'll make it public"
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:13:31 UTC). What does
 "works well" mean? Facts given (18:37:45 UTC):
 
@@ -59,7 +59,7 @@ The bar has four parts. The first three are from Q9, the fourth from Q18:
 
 Comparison with PEAT or Harding FPA is welcome later and does not block going public.
 
-Origin: interview decisions by the owner, 2026-11-13. Q9
+Origin: interview decisions by martinfrancois, 2026-11-13. Q9
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:38:46 UTC):
 
 > 1
@@ -78,15 +78,15 @@ Both were the agent's recommendations.
 * Bad, because going public waits on pattern, HDR and NHK/JBA work, on a reference set of real
   broadcasts, and on macOS and Windows runs that a private repository cannot run routinely
   ([ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)).
-* Bad, because the known-failed broadcasts stay on the owner's storage, so part 3 can only be
+* Bad, because the known-failed broadcasts stay on the maintainer's storage, so part 3 can only be
   checked where those files are.
 
 ### Confirmation
 
 Before the visibility switch, a release candidate's reference-set results show all four parts: the
 Trace results per rule set, the generated threshold results, the known-failed broadcast results and
-the three platform runs with matching result fingerprints. The owner switches the visibility after
-reading them.
+the three platform runs with matching result fingerprints. The maintainer switches the visibility
+after reading them.
 
 ## Pros and Cons of the Options
 

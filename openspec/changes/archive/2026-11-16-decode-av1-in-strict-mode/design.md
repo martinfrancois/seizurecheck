@@ -12,7 +12,7 @@ option. See proposal.md.
 - Goal: a damaged AV1 file is refused where the format lets dav1d see the damage.
 - Goal: no undamaged AV1 file is refused.
 - Non-goal: other codecs. FFmpeg has no setting that finds the damage in them, and refusing them
-  would refuse ordinary files; ADR 0202 leaves that to the owner.
+  would refuse ordinary files; ADR 0202 leaves that to martinfrancois.
 
 ## Decisions
 

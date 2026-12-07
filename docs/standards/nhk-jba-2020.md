@@ -12,10 +12,10 @@ for HDR video).
   copy](https://web.archive.org/web/20250403040424/https://j-ba.or.jp/category/broadcasting/jba103852)
   of the old address has the same text. The 2006 text is in a [cable operator's programme
   standard](https://www.tcnet.ne.jp/wp-content/uploads/community_ch/broadcasting-plan-standard/standard_Exhibit.pdf).
-- Currency check on 2026-11-13, asked for by the owner: the live page and the April 2025 archive
-  copy match character for character after whitespace is removed (2,310 characters each); a search
-  for revisions from 2023 to 2026 found none, and broadcasters' programme standards still cite the
-  2020 revision. Not checked: NHK's own copy (nhk.or.jp blocked downloads).
+- Currency check on 2026-11-13, asked for by martinfrancois: the live page and the April 2025
+  archive copy match character for character after whitespace is removed (2,310 characters each); a
+  search for revisions from 2023 to 2026 found none, and broadcasters' programme standards still
+  cite the 2020 revision. Not checked: NHK's own copy (nhk.or.jp blocked downloads).
 - The translations below are ours. Japanese quotes are short extracts from the free JBA text.
 - Harding FPA's Japan mode is "Japan NAB 2006", the text without the HDR reading.
 

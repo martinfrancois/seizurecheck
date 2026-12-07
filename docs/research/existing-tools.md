@@ -1,11 +1,11 @@
 # Existing tools
 
-Gathered on 2026-11-13, at the start of and during the design interview. The owner's opening message
-listed the starting material (Luma, Trace's PEAT and open-source tool pages, EA IRIS, Harding FPA,
-Trace's GitHub account). Facts come from the tools' own web pages, manuals, data sheets and source
-code, the GitHub API (`gh api`) for repository metadata, and the later research runs on red flashes,
-measurement details, patterns and languages. Where a fact comes from a summary, a search result or
-another paper, the text says so.
+Gathered on 2026-11-13, at the start of and during the design interview. martinfrancois's opening
+message listed the starting material (Luma, Trace's PEAT and open-source tool pages, EA IRIS,
+Harding FPA, Trace's GitHub account). Facts come from the tools' own web pages, manuals, data sheets
+and source code, the GitHub API (`gh api`) for repository metadata, and the later research runs on
+red flashes, measurement details, patterns and languages. Where a fact comes from a summary, a
+search result or another paper, the text says so.
 
 This note explains why seizurecheck exists and what it must do better. The detailed evidence on how each
 tool measures red flashes, transitions, area, motion and patterns is in [red flash
@@ -65,8 +65,8 @@ Maryland ([PEAT page](https://trace.umd.edu/peat/), [user guide](https://trace.u
   G − B) x 320. It reports general flash, red flash and extended-flash warnings (at least one third
   of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
   analysis.
-- Trace's page says PEAT is "breaking in slow motion": it is decaying with age. The owner quoted
-  this as the thing seizurecheck must avoid ([ADR 0034](../adr/0034-longevity-measures.md)).
+- Trace's page says PEAT is "breaking in slow motion": it is decaying with age. martinfrancois
+  quoted this as the thing seizurecheck must avoid ([ADR 0034](../adr/0034-longevity-measures.md)).
 
 ## EA IRIS
 
@@ -76,7 +76,7 @@ last push 2025-01-14; issues 5, 8, 9 and 10 open; a macOS pull request (4) close
 sign a CLA.
 
 Its README says it "is not intended to guarantee, certify or otherwise validate visual content's
-compliance with legal, regulatory or other requirements". The owner called this disclaimer his
+compliance with legal, regulatory or other requirements". martinfrancois called this disclaimer his
 biggest problem with IRIS; it is where the design interview started
 ([ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md)).
 
@@ -194,7 +194,8 @@ hazards](pattern-hazards.md).
 
 The Trace Center at the University of Maryland announced an [open-source photosensitive epilepsy
 analysis tool](https://trace.umd.edu/open-source-photosensitive-epilepsy-analysis-tool/) with the
-same goal as seizurecheck. The owner pointed to it as the model for how good seizurecheck should be.
+same goal as seizurecheck. martinfrancois pointed to it as the model for how good seizurecheck
+should be.
 
 - Lead: J. Bern Jordan. Funding: NIDILRR grant 90REGE0024; the proposed guidelines also acknowledge
   grant 90REGE0008 and a gift from Meta.
@@ -300,7 +301,7 @@ Prices are those the pages state, without VAT.
 
 ## How seizurecheck differs from IRIS
 
-The owner asked that seizurecheck not be "just making an IRIS remake"
+martinfrancois asked that seizurecheck not be "just making an IRIS remake"
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:20:44 UTC). The agent's
 answer at 17:23 UTC, with the decisions that later made each line binding:
 

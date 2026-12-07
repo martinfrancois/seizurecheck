@@ -3,9 +3,9 @@
 The summary on standard output buried the answer. On the README's demo clips it took 71 lines for
 a pass and 121 for a fail, with lines up to 1,069 characters, and no line said how many rule sets
 fail or what the exit code is
-([issue 406](https://github.com/martinfrancois/seizurecheck/issues/406)). The owner directed that
-the terminal print only a summary and the detail go into a report file, the HTML report, written
-without being asked.
+([issue 406](https://github.com/martinfrancois/seizurecheck/issues/406)). martinfrancois directed
+that the terminal print only a summary and the detail go into a report file, the HTML report,
+written without being asked.
 
 ## What Changes
 

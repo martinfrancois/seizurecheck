@@ -49,7 +49,7 @@ and what does it say when it refuses one?
   defect.
 * Real faults damage files: a recorder stopped by a crash or a full disk, a copy that stopped
   early, a lost packet, bytes zeroed or flipped on a disk or in a transfer.
-* The owner's rule, in his words: "any video file that would be refused as unplayable by video
+* martinfrancois's rule, in his words: "any video file that would be refused as unplayable by video
   players or platforms, or would have playback issues when played by video players, should be
   refused by seizurecheck with a reason explaining what is wrong (this doesn't have to be fancy, but
   it also shouldn't frustrate the user by just rejecting with a generic error message that doesn't
@@ -72,7 +72,7 @@ and what does it say when it refuses one?
 ## Decision Outcome
 
 Chosen option: "Refuse detected damage and the contradictions a simple check finds, with their
-reason, and document the rest", because it is the owner's decision, no new reading can
+reason, and document the rest", because it is martinfrancois's decision, no new reading can
 give a verdict on a damaged file, and it bounds the work by what real tools and real faults
 produce and by checks that stay simple.
 
@@ -187,7 +187,7 @@ the files of ADR 0222 that a cut leaves looking whole.
 * Bad, because a file crafted with effort to hide pictures can get a pass on the pictures it
   shows. The limits page says so.
 * Neutral, because the readings listed under "What stays on `main`" give verdicts on files that
-  may be cut, and stay until the owner decides about them.
+  may be cut, and stay until martinfrancois decides about them.
 
 ### Confirmation
 

@@ -9,7 +9,7 @@ count as under it, and their red flashes pass where the text fails them
 ([issue 173](https://github.com/martinfrancois/seizurecheck/issues/173)): (210, 25, 29) and
 (173, 105, 144) of 8-bit BT.709 video on a BT.1886 display, and (129, 16, 16) and (111, 63, 92) on
 Ofcom's table. The test pair of PQ content that was meant to sit under 0.2, (600, 300, 300) and
-(554, 460, 408), is 0.2000082 apart. The owner decided the issue for the strict side.
+(554, 460, 408), is 0.2000082 apart. martinfrancois decided the issue for the strict side.
 
 ## What Changes
 

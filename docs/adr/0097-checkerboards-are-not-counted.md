@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -174,5 +174,5 @@ counts and no warning is raised. Squares of 3 pixels fail the coherence rule of 
 2/3 of their pixels have a neighbour of the same polarity on the next row. The measurements are
 in the [pattern prototype](../research/pattern-prototype.md).
 
-The owner was not asked about this decision and was not told before it was made. It is on
+martinfrancois was not asked about this decision and was not told before it was made. It is on
 the list for his review in the pull request that added this record.

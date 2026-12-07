@@ -1384,7 +1384,7 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | --- | --- | --- |
 | ITU-R, Ofcom, ISO and NHK/JBA get a pattern verdict; WCAG and the Trace proposal do not | the texts | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
 | NHK/JBA's "most of the screen" is ITU-R's 40% and 25% with more than five pairs | step 1a | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
-| A pattern over ISO 5.3, a recommendation, is a failure | owner's decision that patterns are in the verdict (ADR 0012); agent choice for the wording | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
+| A pattern over ISO 5.3, a recommendation, is a failure | martinfrancois's decision that patterns are in the verdict (ADR 0012); agent choice for the wording | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
 | Stripes count when they differ by the rule set's flash critical difference | the texts; step 1a for NHK/JBA | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
 | Every edge needs the critical difference, and the stripes of a pattern need not match each other in luminance | the texts | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
 | "Clearly discernible" is the critical difference plus the band | the texts for the difference; step 1d for the band | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |

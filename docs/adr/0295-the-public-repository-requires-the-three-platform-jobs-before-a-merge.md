@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-29
-decision-makers: [martinfrancois, "implementing coding agent, for naming seizurecheck's check contexts in the owner's ruleset for his public repositories"]
+decision-makers: [martinfrancois, "implementing coding agent, for naming seizurecheck's check contexts in martinfrancois's ruleset for his public repositories"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -30,12 +30,12 @@ on the public repository, and when may a pull request merge?
 
 * No change reaches `main` before its macOS and Windows jobs passed, because a local run cannot
   show them.
-* The owner's settings for his public repositories: a ruleset on the default branch with the CI
+* martinfrancois's settings for his public repositories: a ruleset on the default branch with the CI
   jobs as required checks, linear history, no force push, a bypass for repository admins, squash
   and rebase merges only, auto-merge allowed.
 * A setting kept outside the repository must be written down where the next maintainer finds it.
-* A runner outage must not lock the owner out of `main`.
-* The owner allowed one check for several pull requests while the repository was private and
+* A runner outage must not lock the maintainer out of `main`.
+* martinfrancois allowed one check for several pull requests while the repository was private and
   ruled it out for the public repository.
 
 ## Considered Options
@@ -48,7 +48,7 @@ on the public repository, and when may a pull request merge?
 
 Chosen option: "A ruleset on `main` that requires the three jobs, and merges wait for them",
 because GitHub itself holds every merge until macOS and Windows passed, except a bypass by the
-repository admin, and it is the setting the owner uses on his other public repositories.
+repository admin, and it is the setting martinfrancois uses on his other public repositories.
 
 The ruleset, named "Required merge checks", targets the default branch and has these rules:
 
@@ -74,7 +74,7 @@ repository it excludes nothing.
 ### Consequences
 
 * Good, because a change that breaks only macOS or Windows can't merge.
-* Good, because the merge rules are the same as on the owner's other public repositories.
+* Good, because the merge rules are the same as on martinfrancois's other public repositories.
 * Bad, because each merge waits for the slowest of the three jobs, up to their 30-minute limit.
 * Bad, because the release pull request gets no CI by itself, since a workflow opened it. Its
   required checks report only after someone starts `ci.yml` by hand on its branch, as
@@ -95,7 +95,7 @@ comment there points to this record. `docs/agents/default-workflow.md` and
 
 ### A ruleset on `main` that requires the three jobs, and merges wait for them
 
-A repository ruleset with the rules listed in the decision, set by the owner in the repository
+A repository ruleset with the rules listed in the decision, set by the maintainer in the repository
 settings once the repository is public.
 
 * Good, because GitHub refuses a merge until all three platforms passed.
@@ -116,14 +116,14 @@ The practice of the private repository, kept after publication.
 The older branch protection setting for `main`, with the same three required checks.
 
 * Good, because it gives the same required checks.
-* Bad, because the owner's other public repositories use rulesets, and two mechanisms for one
+* Bad, because martinfrancois's other public repositories use rulesets, and two mechanisms for one
   concern mean two places to look.
 
 ## More Information
 
-The settings of the owner's ruleset were read from his public repository
+The settings of martinfrancois's ruleset were read from his public repository
 [martinfrancois/java-streams-skill](https://github.com/martinfrancois/java-streams-skill) on
 2026-11-29. The check names were read from `.github/workflows/ci.yml` at the same date. The
-owner applies the ruleset after the repository is public;
+maintainer applies the ruleset after the repository is public;
 [pull request 316, which prepared the publication](https://github.com/martinfrancois/seizurecheck/pull/316),
 lists it with the other settings.

@@ -1,11 +1,12 @@
 //! The list of real broadcasts with a documented outcome, read from
 //! `docs/reference-set/broadcasts.toml` in the repository.
 //!
-//! The files themselves are copyrighted and stay on the owner's storage, as
+//! The files themselves are copyrighted and stay on the maintainer's storage, as
 //! `docs/adr/0031-reference-set-storage.md` decides. The list says what each clip is, who judged
-//! it and with what result, and the digest of the owner's file where that digest may be public.
-//! [`Broadcasts::pinned`] adds the digests of a pins file kept beside the files. The rebuilds of
-//! [`crate::documented`] take their citation from here, so a finding is cited in one place.
+//! it and with what result, and the digest of the maintainer's file where that digest may be
+//! public. [`Broadcasts::pinned`] adds the digests of a pins file kept beside the files. The
+//! rebuilds of [`crate::documented`] take their citation from here, so a finding is cited in one
+//! place.
 //! `docs/adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md`
 //! says why the list is a TOML file that this crate reads.
 
@@ -75,7 +76,7 @@ pub struct Finding {
 /// One broadcast of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Broadcast {
-    /// The name of the owner's file without its extension, and the name the tests print.
+    /// The name of the maintainer's file without its extension, and the name the tests print.
     pub id: String,
     /// What the clip is.
     pub title: String,
@@ -97,8 +98,8 @@ pub struct Broadcast {
     pub rebuilds: Vec<String>,
     /// How someone could lawfully obtain the clip, where a source says.
     pub obtain: String,
-    /// The SHA3-256 digest of the owner's file as 64 lowercase hexadecimal digits, from the list
-    /// or from a pins file.
+    /// The SHA3-256 digest of the maintainer's file as 64 lowercase hexadecimal digits, from the
+    /// list or from a pins file.
     pub sha3_256: Option<String>,
     /// Who judged it and what they found.
     pub finding: Finding,
@@ -158,8 +159,8 @@ impl Broadcasts {
 
     /// The list with the digests of a pins file added to its entries.
     ///
-    /// A pins file lies beside the owner's recordings and holds one table, `[sha3_256]`, that
-    /// maps an entry's id to the digest of the owner's file. It pins recordings whose identity
+    /// A pins file lies beside the maintainer's recordings and holds one table, `[sha3_256]`, that
+    /// maps an entry's id to the digest of the maintainer's file. It pins recordings whose identity
     /// stays out of the repository, as
     /// `docs/adr/0286-privately-held-recordings-are-pinned-beside-the-files.md` decides.
     ///

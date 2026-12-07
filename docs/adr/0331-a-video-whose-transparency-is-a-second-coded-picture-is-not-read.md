@@ -149,8 +149,8 @@ become the alpha plane of the frame.
 Nothing would change in the decoder, and the limits page would name the case.
 
 * Good, because no file loses its verdict.
-* Bad, because a full-frame flash at 5 flashes a second passes, in a format Chromium plays. The
-  owner's rule is that a known miss is closed where a refusal is cheap.
+* Bad, because a full-frame flash at 5 flashes a second passes, in a format Chromium plays.
+  martinfrancois's rule is that a known miss is closed where a refusal is cheap.
 
 ## More Information
 

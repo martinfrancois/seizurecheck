@@ -16,7 +16,7 @@ the same two boxes for a report, and the feature request form had none. Neither 
 for the prompts behind a change, and no page said who ticks the boxes or what happens to an
 outside contributor's pull request whose author left the understanding box empty.
 
-The owner's public repository
+martinfrancois's public repository
 [symphony-trello](https://github.com/martin-francois/symphony-trello) asks for more. Its
 [pull request template](https://github.com/martin-francois/symphony-trello/blob/e5521d399b92d2984870f36de1d5c745bcaca416/.github/pull_request_template.md)
 has a choice `No AI assistance beyond short completion, search, formatting, or typo fixes`, and a
@@ -26,11 +26,11 @@ verification and what was redacted. Its issue forms have a field for the prompts
 [default workflow](https://github.com/martin-francois/symphony-trello/blob/e5521d399b92d2984870f36de1d5c745bcaca416/docs/agents/default-workflow.md)
 and
 [ADR 0132](https://github.com/martin-francois/symphony-trello/blob/e5521d399b92d2984870f36de1d5c745bcaca416/docs/adr/0132-tick-the-understanding-box-on-martinfrancois-pull-requests.md)
-record the owner's rules for the boxes: on his own pull requests his agent ticks both, and an
+record martinfrancois's rules for the boxes: on his own pull requests his agent ticks both, and an
 outside contributor's pull request waits until its author ticks the understanding box, then is
 reviewed, fixed and merged at 80% confidence, with a thank-you in every comment.
 
-The owner's request of 2026-12-07
+martinfrancois's request of 2026-12-07
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made)):
 
 > The pull request and issue templates are lacking the AI disclosure part of the prompts etc., as
@@ -48,7 +48,7 @@ What do the templates ask for, and which rules go with it?
 * The boxes this repository already has keep their wording.
 * An outside contributor confirms that they understand their change, whether or not AI helped,
   and nobody spends review time before that.
-* The owner's pull requests do not wait for him to tick a box.
+* martinfrancois's pull requests do not wait for him to tick a box.
 * Public text holds nothing private: no paths of one machine, no names of private repositories,
   no tokens, nothing [What must never be committed](../agents/never-commit.md) keeps out.
 * Commits and pull requests still carry no AI attribution trailer and no "generated with" line
@@ -63,7 +63,7 @@ What do the templates ask for, and which rules go with it?
 
 ## Decision Outcome
 
-Chosen option: "Add symphony-trello's prompts parts, keep this repository's boxes, and move the understanding box to the review checklist", because it brings over what the owner found missing in symphony-trello's wording, keeps the boxes he pointed out, and makes the understanding box read as a statement for every pull request, which the gate for outside contributors needs.
+Chosen option: "Add symphony-trello's prompts parts, keep this repository's boxes, and move the understanding box to the review checklist", because it brings over what martinfrancois found missing in symphony-trello's wording, keeps the boxes he pointed out, and makes the understanding box read as a statement for every pull request, which the gate for outside contributors needs.
 
 What changed:
 
@@ -83,12 +83,12 @@ What changed:
 * `CONTRIBUTING.md` says what the disclosure is for and what a contributor fills in, after
   symphony-trello's "AI Disclosure" and "Understanding box" sections.
 * `docs/agents/default-workflow.md` says who ticks the boxes, what an agent puts into the prompts
-  block of the owner's pull requests, that the section is the whole disclosure and adds no
+  block of martinfrancois's pull requests, that the section is the whole disclosure and adds no
   trailer, and how an outside contributor's pull request is handled: untouched until its author
   ticks the box, then a check for malicious content, review, fixes, and a merge at 80%
   confidence, with a thank-you in every comment. `docs/agents/issue-triage.md` says how an agent
-  working for the owner fills in an issue form, by the owner's rule: it ticks the AI box and
-  leaves the understanding box unticked, without asking him, although the form calls that box
+  working for martinfrancois fills in an issue form, by his rule: it ticks the AI box
+  and leaves the understanding box unticked, without asking him, although the form calls that box
   required once the AI box is ticked: the requirement is meant for reporters from outside.
   symphony-trello's
   [ADR 0144](https://github.com/martin-francois/symphony-trello/blob/e5521d399b92d2984870f36de1d5c745bcaca416/docs/adr/0144-require-the-understanding-box-on-every-pull-request.md)
@@ -101,13 +101,13 @@ What changed:
   fills in the block, without asking.
 * Good, because an outside contributor who used no AI still meets the understanding box, in the
   checklist they fill in anyway.
-* Good, because an outside pull request is handled by the same rules as in the owner's other
+* Good, because an outside pull request is handled by the same rules as in martinfrancois's other
   public repository, though without its automated check.
 * Bad, because no check enforces the boxes. An outside pull request with the box empty gets no
   message about the box until someone notices it. Pull request review checks who ticked the box, from
   the body as first posted and its edit history.
-* Bad, because the owner's prompts become public text, so every agent that fills in the block has
-  to leave out what may not be shared.
+* Bad, because martinfrancois's prompts become public text, so every agent that fills in the block
+  has to leave out what may not be shared.
 
 ### Confirmation
 
@@ -124,7 +124,7 @@ contributors".
 The prompts block, the no-AI choice and the issue form field come from symphony-trello; the boxes
 keep this repository's wording; the understanding box becomes the first review checklist item.
 
-* Good, because the owner's request is met without rewording what he said was already there.
+* Good, because martinfrancois's request is met without rewording what he said was already there.
 * Good, because the understanding box no longer sits under a heading that says "if used".
 * Bad, because the box moved, so a reader who knew the old template finds it elsewhere.
 
@@ -143,7 +143,7 @@ Copy the section word for word, with `AI-assisted PR` and `I confirm I understan
 does`.
 
 * Good, because the two repositories would match to the letter.
-* Bad, because the owner said the boxes are already there and the prompts are what is missing.
+* Bad, because martinfrancois said the boxes are already there and the prompts are what is missing.
 * Bad, because symphony-trello's comment carries an emoji, an em dash and phrases this repository's
   writing rules leave out.
 
@@ -153,7 +153,7 @@ symphony-trello runs `pull-request-disclosure.yml` with a script that labels an 
 request, comments, and closes it after 14 days, beside a metadata script and a CodeRabbit check.
 
 * Good, because an outside contributor would learn at once that the box is missing.
-* Bad, because the owner asked for a template change, and the check needs its own decisions: a
+* Bad, because martinfrancois asked for a template change, and the check needs its own decisions: a
   shared workflow in martinfrancois/.github or a copy here, new labels, tests, and which authors
   it skips.
   [The issue for a check that flags a missing disclosure](https://github.com/martinfrancois/seizurecheck/issues/535)
@@ -161,7 +161,7 @@ request, comments, and closes it after 14 days, beside a metadata script and a C
 
 ## More Information
 
-The rules on the boxes and on outside pull requests are the owner's standing rules from
+The rules on the boxes and on outside pull requests are martinfrancois's standing rules from
 2026-10-29 to 2026-10-31, as symphony-trello's ADR 0132 and its default workflow record them. They
 match [ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md), which lets an agent act
-alone where it is 80% sure what the owner would choose.
+alone where it is 80% sure what martinfrancois would choose.

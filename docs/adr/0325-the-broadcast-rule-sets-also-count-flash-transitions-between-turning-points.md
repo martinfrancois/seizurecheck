@@ -41,11 +41,11 @@ between turning points as WCAG does, or both, and what about NHK/JBA's scene cha
 
 ## Decision Drivers
 
-* The owner's priority for a choice the texts leave open, stated on 2026-11-29: "what is most
+* martinfrancois's priority for a choice the texts leave open, stated on 2026-11-29: "what is most
   important is that it accurately detects material that triggers seizures in epileptic people",
   "without restricting video clips unnecessarily". Missing a hazard is the worse of the two
   errors.
-* The change is there to catch slow flicker, not to pass anything that fails today: the owner,
+* The change is there to catch slow flicker, not to pass anything that fails today: martinfrancois,
   on 2026-12-02, after turning points alone passed a burst that failed with the 66 ms.
 * The four texts name no time for a transition. The 66 ms have one source, which offers them as a
   first value to be refined.
@@ -72,7 +72,7 @@ red; NHK/JBA scene changes keep the 66 ms", because it catches the slow flickers
 under all four rule sets, short of one the NHK/JBA relaxed tier allows, fails every frame that
 failed with the 66 ms alone outside one case under NHK/JBA (below), keeps fades,
 dissolves passing, adds no failing verdict on the harmless clips, and leaves Trace's scene-change set in agreement with
-rule 2. The owner chose turning points on 2026-12-01 from the measurements in
+rule 2. martinfrancois chose turning points on 2026-12-01 from the measurements in
 [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7482740661), and on
 2026-12-02 asked that a transition count when either reading finds it, once turning points alone
 passed a burst that fails with the 66 ms.
@@ -128,8 +128,8 @@ place of `transition-within-66-ms`.
   it is. Three red failures of the combined broadcast set start earlier, at frames 34 and 36,
   where the red share turns.
 * Bad, because a rise over 750 ms followed by exactly three flashes fails the four. Section 6.4.1
-  of the paper says such a rise does not look like a flash. Under the owner's priority the failure
-  is accepted.
+  of the paper says such a rise does not look like a flash. Under martinfrancois's priority the
+  failure is accepted.
 * Good, because no frame that failed with the 66 ms alone passes. Between turning points, a slow
   rise less than a second before a burst whose first change goes the same way dates that change
   with the rise ([ADR 0263](0263-disclose-first-member-run-dating.md)), so that count finds six

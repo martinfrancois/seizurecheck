@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13, pending the four-step procedure"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13, pending the four-step procedure"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -48,10 +48,11 @@ The warning uses the best-supported published reading: near-limit activity in at
 5-second window. What counts as near-limit is to be set by the change that implements it, through
 the four-step procedure.
 
-Origin: agent choice under the owner's autonomy rule
-([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). It was never said to the owner. It is
+Origin: agent choice under martinfrancois's autonomy rule
+([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). It was never said to martinfrancois. It is
 provisional: the change that implements extended flashing must run the four-step procedure, and if
-that run shows a fail is right, a new record supersedes this one. The owner can also reverse it.
+that run shows a fail is right, a new record supersedes this one. martinfrancois can also reverse
+it.
 
 ### Consequences
 

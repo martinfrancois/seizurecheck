@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-07
-decision-makers: ["implementing coding agent; the owner settled on 2026-12-03 that evidence decides whether content fails"]
+decision-makers: ["implementing coding agent; martinfrancois settled on 2026-12-03 that evidence decides whether content fails"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

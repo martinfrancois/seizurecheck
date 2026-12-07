@@ -1,7 +1,7 @@
 ---
 status: superseded by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md)
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -14,14 +14,14 @@ keeps the meaning of a time range and widens the margin before it by one countin
 ## Context and Problem Statement
 
 [Issue 40](https://github.com/martinfrancois/seizurecheck/issues/40) asks for an analysis of a part of a
-file: the real-footage check spent 595 s on the whole of Tears of Steel for 2.5 s of flashing. The
-owner asked to cut long clips to the part that flashes, "a little bit before and after", because
-that "has the same effect". A frame's result depends on frames before it: a count of transitions
-looks back over a counting window of one second, each transition looks back over the lookback of
-66 ms, ISO 9241-391 and the Trace Center proposal merge transitions closer than their merge
-interval, and the Trace proposal decides a frame only once the frames 20 ms after it are known.
-A pattern counts once it has been on screen for 0.5 s, and its motion is judged over the frames of
-the 0.5 s before.
+file: the real-footage check spent 595 s on the whole of Tears of Steel for 2.5 s of flashing.
+martinfrancois asked to cut long clips to the part that flashes, "a little bit before and after",
+because that "has the same effect". A frame's result depends on frames before it: a count of
+transitions looks back over a counting window of one second, each transition looks back over the
+lookback of 66 ms, ISO 9241-391 and the Trace Center proposal merge transitions closer than their
+merge interval, and the Trace proposal decides a frame only once the frames 20 ms after it are
+known. A pattern counts once it has been on screen for 0.5 s, and its motion is judged over the
+frames of the 0.5 s before.
 What does the analysis of a range mean, how much of the file does it read around the range, and how
 does it report what crosses the range's edges?
 
@@ -52,8 +52,8 @@ when they change.
 * An analysis of a range gives exactly the result an analysis of a video gives when that video
   holds only the frames the range read: from the frame on screen when the margin before begins to
   the end of the margin after the range. Its frames and times are then counted in the whole file.
-  This is what the owner asked for in his own words, the clip cut to the part that flashes with a
-  little before and after, and it is true by construction, because the analysis sees nothing
+  This is what martinfrancois asked for in his own words, the clip cut to the part that flashes with
+  a little before and after, and it is true by construction, because the analysis sees nothing
   else.
 * The whole file can give another result for the same span. The analysis remembers the direction
   of each pixel's last change, brighter or darker, without a time limit, so a change can continue

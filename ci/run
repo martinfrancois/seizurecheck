@@ -43,8 +43,8 @@ if [ -t 0 ] && [ -t 1 ]; then
   terminal=(--interactive --tty)
 fi
 
-# The owner's recordings of real broadcasts with a documented outcome, for the test that checks them
-# (docs/reference-set/README.md). They are mounted read-only and never copied into the checkout.
+# The maintainer's recordings of real broadcasts with a documented outcome, for the test that checks
+# them (docs/reference-set/README.md). They are mounted read-only and never copied into the checkout.
 broadcasts=()
 if [ -n "${SEIZURECHECK_BROADCASTS:-}" ]; then
   broadcasts=(--volume "$SEIZURECHECK_BROADCASTS:/broadcasts:ro,z" --env SEIZURECHECK_BROADCASTS=/broadcasts)

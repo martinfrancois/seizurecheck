@@ -1,7 +1,7 @@
 ---
 status: superseded by [ADR 0296](0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md)
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, for pinning Rust 1.99.1 and leaving Cargo.lock maintenance off, under the owner's instruction to decide alone what is easy to change"]
+decision-makers: [martinfrancois, "implementing coding agent, for pinning Rust 1.99.1 and leaving Cargo.lock maintenance off, under martinfrancois's instruction to decide alone what is easy to change"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -32,7 +32,7 @@ proposed, checked and merged?
 * A new release is not used before it is seven days old. A security fix is exempt.
 * An update merges on evidence from checks that ran, never on the absence of a failure.
 * A private repository should get few pull requests.
-* The same policy as the owner's other private repositories, so one set of habits applies.
+* The same policy as martinfrancois's other private repositories, so one set of habits applies.
 
 ## Considered Options
 
@@ -45,7 +45,7 @@ proposed, checked and merged?
 
 Chosen option: "Renovate with a seven-day wait and two weekly bundles", because Renovate reads
 every file this repository pins versions in, can hold a release back by its age, and its bundle
-and schedule settings match the owner's other private repositories.
+and schedule settings match martinfrancois's other private repositories.
 
 ### Consequences
 
@@ -99,8 +99,8 @@ GitHub's built-in updater, with a `dependabot.yml`.
 * Good, because it needs no app and reads Cargo and GitHub Actions files.
 * Bad, because it does not read `mise.toml` or the version arguments in a Containerfile, so part
   of the pins would go untracked.
-* Bad, because the owner's other repositories use Renovate, and a second tool means a second set
-  of habits.
+* Bad, because martinfrancois's other repositories use Renovate, and a second tool means a second
+  set of habits.
 
 ### Updates by hand
 
@@ -112,10 +112,10 @@ Someone checks for new releases from time to time.
 
 ## More Information
 
-Where the decision comes from: Renovate with the seven-day wait and the bundles is the owner's
+Where the decision comes from: Renovate with the seven-day wait and the bundles is martinfrancois's
 standing policy for his private repositories. It was not discussed in the planning interview of
 2026-11-13, in which he only asked that the tool not decay with age. Two choices in this
-repository are the implementing coding agent's, made under the owner's instruction from that
+repository are the implementing coding agent's, made under martinfrancois's instruction from that
 interview to decide alone what is easy to change and to report it afterwards.
 
 **Rust 1.99.1, not 1.100.0.** Rust 1.100.0 was released on 2026-11-12, one day before the
@@ -131,8 +131,8 @@ releases of any age. `docs/agents/dependencies.md` has the steps to take when th
 reaches 1.100, and the Renovate rule for Rust points to them.
 
 Two exceptions to the seven-day wait exist. OpenSpec 2.0.0 was adopted two days after its release
-by the owner's decision, see [ADR 0002](0002-openspec-changes-with-a-decision-review-step.md).
+by martinfrancois's decision, see [ADR 0002](0002-openspec-changes-with-a-decision-review-step.md).
 Security fixes are always exempt.
 
-When the repository is published, the same pull request switches `renovate.json` to the owner's
+When the repository is published, the same pull request switches `renovate.json` to martinfrancois's
 pattern for public repositories: no schedule, no bundles, and stale branches rebased.

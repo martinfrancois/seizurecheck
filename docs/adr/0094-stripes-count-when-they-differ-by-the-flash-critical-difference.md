@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -128,5 +128,5 @@ The prototype's results for the four contrast tests are in the
 [pattern prototype](../research/pattern-prototype.md). It ran on sRGB content only. HDR content
 is in the list of tests the implementation must generate.
 
-The owner was not asked about this decision and was not told before it was made. It is on
+martinfrancois was not asked about this decision and was not told before it was made. It is on
 the list for his review in the pull request that added this record.

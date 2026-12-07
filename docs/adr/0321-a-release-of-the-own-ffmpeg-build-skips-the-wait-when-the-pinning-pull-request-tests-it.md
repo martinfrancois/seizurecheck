@@ -15,7 +15,7 @@ the wait in the helper repository too.
 
 ## Context and Problem Statement
 
-seizurecheck links a decode-only FFmpeg that the owner's public repository
+seizurecheck links a decode-only FFmpeg that martinfrancois's public repository
 [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static) builds
 ([ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md),
 [ADR 0030](0030-ffmpeg-helper-repo-and-platform-verification.md)). Some fixes in seizurecheck need a
@@ -66,12 +66,12 @@ build stay as they are. The exemption covers what the
 helper repository adds, its patches and build scripts. The FFmpeg source, dav1d, zlib and the
 build images keep the seven-day wait that the helper repository's own `renovate.json` sets.
 
-The owner added a second rule the same day, so that the patches do not stay in the build longer
+martinfrancois added a second rule the same day, so that the patches do not stay in the build longer
 than needed: every patch the build applies has an open seizurecheck issue that tracks its upstream
 state, created with the patch. The patch goes when an FFmpeg release carries the fix, and seizurecheck
-then pins a build of that release. Sending a patch to FFmpeg is the owner's step.
+then pins a build of that release. Sending a patch to FFmpeg is the maintainer's step.
 
-Origin: the owner's answer to the decision card "Using a new release of your own FFmpeg build
+Origin: martinfrancois's answer to the decision card "Using a new release of your own FFmpeg build
 before it is seven days old" on 1 December 2026, the option "Yes, when the pinning pull request
 tests the build". Before answering he asked why seizurecheck has its own build; the reasons are ADR 0024
 and ADR 0030. The rule on upstream tracking is his instruction of the same day: "ensure that we also
