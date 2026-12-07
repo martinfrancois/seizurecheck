@@ -60,7 +60,7 @@ commands below do not read.
 | Row | What | Result at `f90ac67f`, not at the head of `main` | Where it comes from |
 | --- | --- | --- | --- |
 | T1 | Trace videos whose lists state a flash verdict | 334 videos in 17 sets | `the_seventeen_sets_hold_334_tests` in `crates/seizurecheck-core/tests/flash/trace.rs` |
-| T2 | Agreement with the listed flash verdict, per rule set | ITU-R BT.1702-3 131 of 138, Ofcom 131 of 138, provisional ISO 9241-391 131 of 138, WCAG 2.3.1 48 of 52, Trace Center 2024 proposal 166 of 176 | `agreement_per_set` in the same file, summed over the sets |
+| T2 | Agreement with the listed flash verdict, per rule set | ITU-R BT.1702-3 131 of 138, Ofcom 131 of 138, ISO 9241-391 131 of 138, WCAG 2.3.1 48 of 52, Trace Center 2024 proposal 166 of 176 | `agreement_per_set` in the same file, summed over the sets |
 | T3 | The same over all five rule sets | 607 of 642 expectations agree. The other 35 are on 21 videos | The sum of T2, and the entries of `NOT_MET` |
 | T4 | Videos whose verdict agrees and whose red flash result differs from the list | 4 | The entries of `RED_NOT_AS_LISTED` that are not in `NOT_MET` |
 | T5 | The flash tests, which hold T1 to T4 and the flash limits of the threshold matrix | 552 passed, 0 failed, 1 ignored. The ignored one writes the pinned Trace results | Command 1 |

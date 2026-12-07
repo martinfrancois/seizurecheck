@@ -224,8 +224,7 @@ rename it to the destination, never writing through a file or link already there
 After a complete analysis, unless the JSON report goes to standard output, the command SHALL print
 a plain-text summary to standard output. Its first line SHALL give the number of rule sets
 checked, failing and passing, and the exit code. One line per analysed rule set SHALL give its
-name, edition, analysis version and verdict in words, marked provisional where it is. The summary
-SHALL NOT call a video safe.
+name, edition, analysis version and verdict in words. The summary SHALL NOT call a video safe.
 
 #### Scenario: A failing video
 

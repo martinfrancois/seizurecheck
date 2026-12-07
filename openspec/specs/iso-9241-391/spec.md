@@ -1,15 +1,15 @@
 # iso-9241-391 Specification
 
 ## Purpose
-The limits of ISO 9241-391 that seizurecheck checks a video against. Its verdicts are provisional: the
-limits come from the 2014 draft and secondary sources, because the published text of 2016 has not
-been read. Today these are the limits for luminance flashes and red flashes on SDR and HDR content.
+The limits of ISO 9241-391:2016 that seizurecheck checks a video against, restated from the
+published text (ADR 0351): luminance flashes, red flashes and regular patterns. The text has no
+HDR rule; for PQ and HLG content the rule set takes the HDR limits of ITU-R BT.1702-3 (ADR 0333).
 
 ## Requirements
 
 ### Requirement: A luminance transition is a change of 20 cd/m2 or more below 160 cd/m2
 
-Under ISO 9241-391, clause 5.2.1 i of the 2014 draft, a change in screen luminance SHALL count as
+Under ISO 9241-391:2016, clause 5.2.1 a), a change in screen luminance SHALL count as
 a transition when the brighter state exceeds the darker one by at least 20 cd/m2 and the darker
 state is below 160 cd/m2. Luminance is compared in units of 1/65,536 cd/m2.
 
@@ -39,7 +39,7 @@ state is below 160 cd/m2. Luminance is compared in units of 1/65,536 cd/m2.
 
 ### Requirement: More than three flashes within one second break the limit
 
-Under ISO 9241-391, clause 5.2.1 iii of the 2014 draft, a pixel SHALL belong to the flash area
+Under ISO 9241-391:2016, clause 5.2.1 c), a pixel SHALL belong to the flash area
 when it has more than three flashes, counted as more than six transitions, within one second.
 
 #### Scenario: Six transitions within one second
@@ -54,9 +54,9 @@ when it has more than three flashes, counted as more than six transitions, withi
 
 ### Requirement: Flashes at 65 per second or faster merge
 
-ISO 9241-391, clause 5.2.1 iii of the 2014 draft, limits the rule to fewer than 65 flashes in the
-second. seizurecheck SHALL read this as a merge: a run that starts 1/65 s or less after the newest run
-of the same direction adds no run and moves that run to its own time. A verdict SHALL list this
+ISO 9241-391:2016, clause 5.2.1 c), limits the rule to fewer than 65 flashes in the second.
+seizurecheck SHALL read this as a merge: a run that starts 1/65 s or less after the newest run of
+the same direction adds no run and moves that run to its own time. A verdict SHALL list this
 interpretation only when a run merged. This is an interpretation, recorded in ADR 0047.
 
 #### Scenario: Exactly 65 flashes per second
@@ -86,7 +86,7 @@ interpretation only when a run merged. This is an interpretation, recorded in AD
 
 ### Requirement: The flash area may cover no more than one quarter of the frame
 
-Under ISO 9241-391, clause 5.2.1 ii of the 2014 draft, the rule set SHALL fail at a frame when
+Under ISO 9241-391:2016, clause 5.2.1 b), the rule set SHALL fail at a frame when
 the flash area is more than one quarter of the pixels of the frame. An area of exactly one
 quarter passes.
 
@@ -103,8 +103,8 @@ quarter passes.
 ### Requirement: SDR video is measured with the curve of Ofcom's voltage table
 
 For SDR video, the rule set SHALL use the photometric model fitted to Ofcom's voltage table, with
-white at 200 cd/m2, because its limits and its screen are Ofcom's. This is an interpretation,
-recorded in ADR 0042.
+white at 200 cd/m2. Informative Annex F of ISO 9241-391:2016 gives the same table. This is an
+interpretation, recorded in ADR 0042.
 
 #### Scenario: 8-bit code value 90
 
@@ -115,7 +115,7 @@ recorded in ADR 0042.
 
 ### Requirement: A red transition needs a chromaticity distance of more than 0.2
 
-Under ISO 9241-391, 5.2.3 of the 2014 draft, a change SHALL be a red transition when exactly one
+Under ISO 9241-391:2016, 5.2.3 a), a change SHALL be a red transition when exactly one
 of the two colours is a saturated red and they are more than 0.2 apart on the CIE 1976 u'v'
 diagram. The number is the standard's own, so a result lists no interpretation for it. A distance
 of exactly 0.2 would not be far enough. The distance is compared on the exact fractions u' and v'
@@ -142,7 +142,7 @@ are, as ADR 0210 records.
 
 ### Requirement: More than three red flashes within any one second break the limit
 
-Under ISO 9241-391, 5.2.3 of the 2014 draft, a pixel SHALL belong to the red flash area when it
+Under ISO 9241-391:2016, 5.2.3 c), a pixel SHALL belong to the red flash area when it
 has more than three red flashes, counted as more than six red transitions, within any one
 second. Red transitions are counted apart from luminance transitions.
 
@@ -164,7 +164,7 @@ second. Red transitions are counted apart from luminance transitions.
 
 ### Requirement: The red flash area may cover no more than one quarter of the frame
 
-Under ISO 9241-391, 5.2.3 of the 2014 draft, the rule set SHALL fail at a frame when the red
+Under ISO 9241-391:2016, 5.2.3 b), the rule set SHALL fail at a frame when the red
 flash area is more than one quarter of the pixels of the frame. An area of exactly one quarter
 passes.
 
@@ -216,7 +216,7 @@ model that the rule set uses for luminance, where video black gives some light.
 
 ### Requirement: Regular patterns over the area limit break the limit
 
-Under ISO 9241-391, 5.3.1, a recommendation that seizurecheck counts as a failure, a stationary
+Under ISO 9241-391:2016, 5.3, a recommendation that seizurecheck counts as a failure, a stationary
 pattern SHALL fail with nine or more light-dark pairs of stripes over more than 40% of the frame,
 and a changing one with six or more over more than 25%. The pixels of changing tiles count toward
 the 40% too, and the time on screen is the 0.5 s the text states. A failure SHALL say that the
@@ -233,18 +233,6 @@ clause is a recommendation. The pattern-analysis capability says which stripes c
 - **WHEN** stripes over 50.4% of a frame at 30 frames per second are shown for 14 frames, then
   black
 - **THEN** the video passes with no warning, because the text states the time on screen itself
-
-### Requirement: Verdicts against ISO 9241-391 are provisional, and its analysis version starts at 1
-
-The rule set SHALL name its standard as "ISO 9241-391", state that its limits come from the 2014
-draft, and mark every verdict as provisional. Its analysis version SHALL go up with every change
-that could alter a verdict against this standard, as ADR 0032 and ADR 0329 record, and
-`crates/seizurecheck-core/tests/rule_set.rs` pins the current number. Version 1 is the first release's, as ADR 0329 records.
-
-#### Scenario: The provisional flag
-
-- **WHEN** a video is analysed against ITU-R BT.1702-3, Ofcom and ISO 9241-391
-- **THEN** only the result of ISO 9241-391 is provisional
 
 ### Requirement: Content that states a display gamma of 2.2 is measured with the curve of Ofcom's voltage table
 
@@ -268,11 +256,11 @@ cd/m2, as it does for SDR video, and SHALL list the interpretation
 
 ### Requirement: HDR content gets the HDR limits of ITU-R BT.1702-3
 
-The 2014 draft has no rule for HDR content. For PQ and HLG content the rule set SHALL count a change
-of 20 cd/m2 or more with the darker state below 160 cd/m2 as a transition, the limit of 5.2.1.
-With the darker state at 160 cd/m2 or more, a change SHALL be a transition when its Michelson
-contrast is more than 1/17, the limit of ITU-R BT.1702-3 (11/2023), Annex 1, Guideline 1. This is
-an interpretation recorded in ADR 0333.
+ISO 9241-391:2016 has no rule for HDR content. For PQ and HLG content the rule set SHALL count a
+change of 20 cd/m2 or more with the darker state below 160 cd/m2 as a transition, the limit of 5.2.1
+a). With the darker state at 160 cd/m2 or more, a change SHALL be a transition when its Michelson
+contrast is more than 1/17, the limit of ITU-R BT.1702-3 (11/2023), Annex 1, Guideline 1. This is an
+interpretation recorded in ADR 0333.
 
 #### Scenario: HLG, 20 cd/m2 above black
 
@@ -314,3 +302,23 @@ an interpretation recorded in ADR 0333.
 - **WHEN** PQ or HLG content is analysed against this rule set
 - **THEN** the verdict lists `hdr-limits-from-itu-r` and
   `pq-at-its-absolute-luminance` or `hlg-on-a-1000-cd-m2-display`
+
+### Requirement: Verdicts against ISO 9241-391 follow the 2016 text, and its analysis version starts at 1
+
+The rule set SHALL name its standard as "ISO 9241-391:2016" and its edition as "first edition of
+1 February 2016", and cite the clause numbers of that text. Its analysis version SHALL go up with
+every change that could alter a verdict against this standard, as ADR 0032 and ADR 0329 record, and
+`crates/seizurecheck-core/tests/rule_set.rs` pins the current number. Version 1 is the first
+release's, as ADR 0329 records. ADR 0351 records that the rule set follows the 2016 text.
+
+#### Scenario: The name and the edition
+
+- **WHEN** a video is analysed against ISO 9241-391
+- **THEN** the summary line starts with "ISO 9241-391:2016 (first edition of 1 February 2016)" and
+  ends with the verdict
+
+#### Scenario: A pattern failure names the clause of the 2016 text
+
+- **WHEN** a stationary pattern of 9 light stripes on black covers more than 40% of the frame for
+  more than 0.5 s
+- **THEN** the ISO 9241-391 failure names clause 5.3

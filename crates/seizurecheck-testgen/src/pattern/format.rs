@@ -52,7 +52,7 @@ pub struct Expected {
     pub itu: Verdict,
     /// Ofcom Guidance Notes, Section 2, Annex 1.
     pub ofcom: Verdict,
-    /// ISO 9241-391, provisional.
+    /// ISO 9241-391:2016.
     pub iso: Verdict,
     /// The NHK/JBA guideline as revised in 2020.
     pub nhk: Verdict,

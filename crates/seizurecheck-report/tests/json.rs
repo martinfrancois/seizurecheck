@@ -86,7 +86,7 @@ fn has_no_overall_verdict() {
 }
 
 #[test]
-fn marks_the_iso_verdict_as_provisional() {
+fn reports_the_iso_verdict_with_its_name_and_warning() {
     let report = Report::new(
         "0.1.0",
         input(),
@@ -99,7 +99,7 @@ fn marks_the_iso_verdict_as_provisional() {
 
     let value = json_value(&report);
 
-    assert_eq!(value["rule_sets"][0]["provisional"], true);
+    assert_eq!(value["rule_sets"][0]["name"], "ISO 9241-391:2016");
     assert_eq!(value["rule_sets"][0]["verdict"], "pass");
     assert_eq!(
         value["rule_sets"][0]["warnings"][0]["kind"],
@@ -1086,7 +1086,7 @@ fn says_whether_the_clause_of_a_failure_is_a_recommendation() {
     recommended.verdict = Verdict::Fail;
     recommended.verdict_under_lenient_readings = Verdict::Fail;
     recommended.failures = itu_pattern().failures;
-    recommended.failures[0].clause = "5.3.1".to_owned();
+    recommended.failures[0].clause = "5.3".to_owned();
     recommended.failures[0].recommendation = true;
     recommended.pattern_rule = true;
     let report = Report::new(

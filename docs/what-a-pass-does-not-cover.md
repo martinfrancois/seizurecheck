@@ -10,6 +10,13 @@ them; it does not say that none of the cases below is in the video. A pass is al
 that a video is harmless to everyone who watches it. See
 [what a verdict means](reading-the-output.md#what-a-verdict-means).
 
+ISO 9241-391:2016 says the same of its own limits in 5.1: they come from the flash rates and
+brightness changes that provoke a reaction in almost all photosensitive people, a few people react
+to less, and meeting the limits does not rule out a reaction. For interactive content such as
+games, note 1 to 5.1 judges typical sequences of play, and 5.2.5 asks for a prior warning when not
+every possible sequence can be checked. A pass covers the recording seizurecheck read, not the
+other sequences of the same game or program.
+
 The texts themselves let through some video that studies found provocative for a few patients:
 steady flashing three times a second or less, flashes a little under the critical difference on a
 dark screen, flashing at 65 a second or faster under ISO and at about 67 or faster under Trace,
@@ -34,7 +41,7 @@ The cases come in four groups:
 Each row says what seizurecheck does, what a stricter reading or a player would do instead, the rule
 sets it touches, and the decision record or issue that has the details. The tables name the rule
 sets short: ITU-R for ITU-R BT.1702-3, Ofcom for Ofcom's Guidance Notes Section 2 Annex 1, WCAG for
-WCAG Success Criterion 2.3.1, ISO for the provisional ISO 9241-391 rule set, Trace for the Trace
+WCAG Success Criterion 2.3.1, ISO for ISO 9241-391:2016, Trace for the Trace
 Center 2024 proposal, and NHK/JBA for the NHK/JBA guideline. Only ITU-R, Ofcom, ISO and NHK/JBA
 have a pattern rule.
 

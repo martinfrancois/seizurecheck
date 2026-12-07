@@ -88,16 +88,11 @@ pub fn text(entries: &[Entry], context: &Context<'_>, colour: bool) -> String {
         let result = &entry.result;
         let _ = writeln!(
             text,
-            "{} ({}), analysis version {}: {}{}{}",
+            "{} ({}), analysis version {}: {}{}",
             result.name,
             entry.edition,
             result.analysis_version,
             verdict(result.verdict, colour),
-            if result.provisional {
-                ", provisional"
-            } else {
-                ""
-            },
             match result.failures.len() {
                 0 => String::new(),
                 1 => " (1 failure)".to_owned(),

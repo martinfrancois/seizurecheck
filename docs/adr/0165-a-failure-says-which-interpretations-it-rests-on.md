@@ -254,7 +254,7 @@ class, the record that decided it and the rule sets it has that class under.
 | `four-rule-sets-judge-patterns` | the pattern rule applies with numbers from outside its text | the rule gives no numbers, so no pattern fails | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | ITU-R, NHK/JBA |
 | `four-rule-sets-judge-patterns` | the pattern rule applies | none: the text states the limits | no reading to test | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | Ofcom, ISO |
 | `nhk-jba-pattern-numbers-from-itu-r` | ITU-R's 40% and 25% of the frame | most of the screen: more than half of the frame | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | NHK/JBA |
-| `pattern-recommendation-is-a-failure` | a breach of 5.3.1 is a failure | a breach is a warning, because 5.3.1 is a recommendation | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | ISO |
+| `pattern-recommendation-is-a-failure` | a breach of 5.3 is a failure | a breach is a warning, because 5.3 is a recommendation | evaluated exactly | [ADR 0093](0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) | ISO |
 | `stripes-differ-by-the-flash-critical-difference` | stripes differ by the flash critical difference | a larger difference | not evaluated: needs a second pattern check | [ADR 0094](0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `every-edge-needs-the-critical-difference` | every edge reaches the critical difference on its own | stripes of equal luminance as well | not evaluated: needs a second pattern check | [ADR 0094](0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `clearly-discernible-is-difference-and-band` | critical difference and the band | a larger difference or a narrower band | not evaluated: needs a second pattern check | [ADR 0094](0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) | ITU-R, Ofcom, ISO, NHK/JBA |
@@ -283,6 +283,10 @@ class, the record that decided it and the rule sets it has that class under.
 | `bounded-flat-stripe-turns` | bounded stripe turns on both axes count as changing | each pixel keeps the motion class of its tile | evaluated exactly | [ADR 0281](0281-count-observed-turns-of-bounded-flat-stripes.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `held-textured-stripes` | held full-frame stripes count when every dark sample meets the contrast rule | only patterns found by scan chains count | evaluated exactly | [ADR 0283](0283-measure-full-frame-textured-stripes-in-held-pictures.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `held-dot-rectangle` | verified rows of held dots count inside their measured rectangle | only full-frame lattices qualify for dot-row projection | evaluated exactly | [ADR 0285](0285-measure-rows-inside-a-held-dot-rectangle.md) | ITU-R, Ofcom, ISO, NHK/JBA |
+
+2026-12-07: the ISO row cites 5.3, the number ISO 9241-391:2016 gives the draft's 5.3.1, because
+a test compares this table with the code
+([ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md)).
 
 The cost is in [`docs/performance.md`](../performance.md#the-lenient-readings): no more
 instructions per frame on a still picture, 0.3% more on a pan, and 6.4 to 7.2% more on the

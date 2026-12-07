@@ -118,3 +118,8 @@ ISO 9241-391 Annex D shows only a typical curve; it takes Ofcom's model because 
 their flash limits and the 200 cd/m2 screen. Reading files without tags follows what FFmpeg and
 mpv do. Look at this record again when a standard publishes a new table or when the published ISO
 text has been read.
+
+2026-12-07: the published ISO 9241-391:2016 has been read. Its informative Annex F, the 2016
+letter of the draft's Annex D, prints the same 31 rows as Ofcom's table, the rows at 234 mV and
+631 mV included, so the ISO rule set uses ISO's own table
+([ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md)).

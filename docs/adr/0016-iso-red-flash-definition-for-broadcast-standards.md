@@ -144,3 +144,7 @@ A red flash is a change of more than 20 in (R − G − B) × 320, counted when 
   its Table 5 lists reddish orange and magenta as qualifying) and calls the 0.8 share "likely
   conservative for darker reds".
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q6.
+
+2026-12-07: the draft's Annex C, cited here, is Annex E of the published ISO 9241-391:2016, with
+the same red share of 0.8 and the same regions for NTSC and for PAL and HDTV
+([ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md)).

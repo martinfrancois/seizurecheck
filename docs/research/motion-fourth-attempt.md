@@ -18,7 +18,7 @@ seizurecheck.
   passes the credits crawl, lights of 4 pixels lit in turn pass too.
 - Reading B adds the region to the pixel, for a flash that moves. Every region width that fails
   the moving patch of issue 300 also fails four areas lit in turn, which seizurecheck passes under
-  ITU-R, Ofcom and ISO (provisional) on the authority of Trace's lists
+  ITU-R, Ofcom and ISO on the authority of Trace's lists
   ([ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md)).
 
 ## How it was measured
@@ -146,7 +146,7 @@ is white. With four areas each pixel has under two flashes a second and the scre
   and four areas fail from 125.
 - A flashing patch that moves 30 columns a frame is, frame for frame, a row of overlapping areas
   lit in turn. A region that adds up the first adds up the second.
-- seizurecheck passes areas lit in turn under ITU-R, Ofcom and ISO (provisional) because no pixel
+- seizurecheck passes areas lit in turn under ITU-R, Ofcom and ISO because no pixel
   exceeds the count. WCAG has a bound of its own for such areas
   ([ADR 0282](../adr/0282-bound-wcag-area-for-sequential-bursts.md)). ADR 0045 chose that
   reading over a count for the whole frame on Trace's interference sets, and

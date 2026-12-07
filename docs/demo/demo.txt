@@ -4,7 +4,7 @@ $ seizurecheck intro.mp4
 ITU-R BT.1702-3 (11/2023), analysis version 1: pass
 Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: pass
 WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: pass
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: pass, provisional
+ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: pass
 Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: pass
 NHK/JBA guideline (revision of 1 April 2020), analysis version 1: pass
 
@@ -34,7 +34,7 @@ WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with 
     at least 7 transitions in one second (the limit is 6; more than 6 fails)
     Flash area: 100% of a 22 x 17 pixel window at column 0, row 0 (the limit is 25%; more than 25% fails)
   and 1 more failure: see the report.
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: fail, provisional (1 failure)
+ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: fail (1 failure)
   Luminance flashes, 0:01.44 to 0:03.52, 5.2.1:
     at least 7 transitions in one second (the limit is 6; more than 6 fails)
     Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)

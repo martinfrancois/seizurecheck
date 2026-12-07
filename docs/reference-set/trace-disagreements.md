@@ -29,7 +29,7 @@ sets with applicable published expectations. Counts below concern flashes, as th
 | Additional Trace kind-only disagreements | 2 pairs across 2 videos | Accepted under ADR 0268 |
 | Additional broadcast kind-only disagreements | 6 pairs across 2 videos | Accepted under ADR 0287 |
 
-Per-rule agreement is ITU-R 131/138, Ofcom 131/138, provisional ISO 131/138, WCAG 48/52 and
+Per-rule agreement is ITU-R 131/138, Ofcom 131/138, ISO 131/138, WCAG 48/52 and
 Trace Center 2024 proposal 166/176. The 792 pinned outcomes also include NHK/JBA results for
 which these lists state no expectation; they are not 792 published expectations.
 
@@ -51,7 +51,7 @@ videos:
 
 | Video | The lists expect | Flash verdict | Overall verdict |
 | --- | --- | --- | --- |
-| `30fps_alternating_01/f003c038` | pass under ITU-R, Ofcom and ISO | pass | fail for a pattern under ITU-R, Ofcom, provisional ISO and NHK/JBA |
+| `30fps_alternating_01/f003c038` | pass under ITU-R, Ofcom and ISO | pass | fail for a pattern under ITU-R, Ofcom, ISO and NHK/JBA |
 | `broadcast_30fps_01/a003f031` | pass under ITU-R, Ofcom and ISO | pass | fail for a pattern under the same four |
 | `30fps_alternating_01/f003f033` | fail under ITU-R, Ofcom and ISO | fail | fail, for a flash and a pattern |
 | `broadcast_30fps_inf01/f003y038_f005cs035` | pass under ITU-R, Ofcom and ISO | fail | fail, for a flash and a pattern |
@@ -61,7 +61,7 @@ areas and luminances of the four, and what published research says about each.
 
 ## Exact overall disagreements
 
-B means each of ITU-R BT.1702-3, Ofcom Annex 1 and provisional ISO 9241-391. T means the
+B means each of ITU-R BT.1702-3, Ofcom Annex 1 and ISO 9241-391. T means the
 Trace Center 2024 proposal; W means WCAG 2.3.1. The direction is original CSV expectation to
 recorded flash verdict. All source paths below are relative to
 `crates/seizurecheck-testgen/vendor/pse-test-media/`. Each row's definition is
@@ -110,7 +110,7 @@ For a grey code value `c` in this range, sRGB relative luminance is
 `((c / 255 + 0.055) / 1.055) ** 2.4`. Substituting 90 and 64 gives
 `0.10224173308810132 - 0.05126945837404324 = 0.05097227471405808`, or 10.1945 cd/m2 at
 reference white 200. That is below the 20 cd/m2 critical difference in ITU-R BT.1702-3 Annex 1
-Guideline 1 and Ofcom Annex 1 paragraph 3, also used by the provisional ISO rule set. Both
+Guideline 1 and Ofcom Annex 1 paragraph 3, also used by the ISO rule set. Both
 states are neutral. The recorded pass contradicts the listed fail for all three rules, but
 changing the count cannot supply a missing transition. A background of grey 1 would cross the
 threshold; that is a different definition and is not substituted into this reference set.
@@ -185,7 +185,7 @@ No rounding down or publisher-confirmed correction is claimed. See the
 [case evidence](../research/trace-timing-evidence.md).
 
 [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts
-the other six videos and eighteen expectations under ITU-R, Ofcom and provisional ISO. Those texts
+the other six videos and eighteen expectations under ITU-R, Ofcom and ISO. Those texts
 state no duration. They measure the darker image of a flash against the brighter one, and none
 limits the comparison to neighbouring frames, which is how the lists were built. In the `y`
 patterns the rise and fall the lists leave out holds 92 to 95% of the luminance above the
@@ -193,7 +193,7 @@ background of the one before it, which they count. In `l034` all four have the s
 nine frames are frames of 50 Hz television: the first edition of the ITU-R text says ten frames for
 60 Hz, and the lists fail eight videos that a nine-frame allowance at 30 fps would pass. For red,
 ITU-R and Ofcom define neither the saturated red nor a distance, and seizurecheck takes both from ISO,
-whose provisional text leaves the sampling open. The owner's priority decides the twelve red
+whose text leaves the sampling open. The owner's priority decides the twelve red
 comparisons. The [broadcast evidence](../research/trace-broadcast-evidence.md) has the sources, the
 numbers and the event traces. The decision rejects the reading of neighbouring frames. Since
 [ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md) these rule sets count a change between

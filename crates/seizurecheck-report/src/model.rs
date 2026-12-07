@@ -392,9 +392,6 @@ pub struct RuleSetResult {
     /// would pass under the lenient readings seizurecheck evaluates, and no more. `verdict` stays the verdict of the readings seizurecheck
     /// applies.
     pub verdict_under_lenient_readings: Verdict,
-    /// True for a provisional verdict: one against a standard whose published text seizurecheck has
-    /// not read.
-    pub provisional: bool,
     /// Where and why the video broke the rule set's limits.
     pub failures: Vec<Failure>,
     /// Findings that don't change the verdict.
@@ -715,7 +712,7 @@ pub struct Failure {
     pub kind: FailureKind,
     /// The clause of the rule set's text that the video broke.
     pub clause: String,
-    /// True when the clause is a recommendation, as ISO 9241-391 5.3.1 is: the text says the
+    /// True when the clause is a recommendation, as ISO 9241-391:2016 5.3 is: the text says the
     /// content should stay within it, and seizurecheck reports a breach as a failure.
     pub recommendation: bool,
     /// The limit of the clause that the video broke.

@@ -88,7 +88,6 @@ pub const TRACE_2024: RuleSet = RuleSet {
     id: RuleSetId::Trace2024,
     standard: "Trace Center 2024 proposal",
     edition: "proposal of 17 December 2024, not a standard",
-    provisional: false,
     analysis_version: 1,
     // "Reference luminance": SDR television is measured with the BT.1886
     // EOTF, with white at 200 cd/m2 and black at 0.

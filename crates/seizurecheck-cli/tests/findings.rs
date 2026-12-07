@@ -693,11 +693,14 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
         "{html}"
     );
     assert!(html.contains("The clause is a recommendation"), "{html}");
+    let iso_failure = &failures(rule_set(&report, "iso-9241-391"), "pattern_area")[0];
+    assert_eq!(iso_failure["clause"], "5.3", "{iso_failure}");
+    assert!(html.contains("<p>Clause: 5.3</p>"), "{html}");
     for name in ["ITU-R BT.1702-3 (11/2023)", "NHK/JBA guideline"] {
         failure_under(&summary, name, "Stationary pattern, 0:00.45 to ");
     }
     let iso = failure_under(&summary, "ISO 9241-391", "Stationary pattern, 0:00.45 to ");
-    assert!(iso[0].ends_with(", 5.3.1:"), "{summary}");
+    assert!(iso[0].ends_with(", 5.3:"), "{summary}");
     assert_eq!(
         iso.last(),
         Some(

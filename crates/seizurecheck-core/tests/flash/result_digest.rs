@@ -51,7 +51,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::Iso9241_391,
         1,
-        "40ce7b17d787f62f5fbcfaf4a613866dc12e8f7065fcf1531839fc8bb705e23b",
+        "239426d5d0e5d692e75a646da27d0a1b97e2e565f17012722120ebbbd6ee2cf0",
     ),
     (
         RuleSetId::Trace2024,

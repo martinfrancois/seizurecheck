@@ -106,8 +106,8 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         ),
         (
             "iso-9241-391",
-            "ISO 9241-391",
-            "provisional, from the 2014 draft",
+            "ISO 9241-391:2016",
+            "first edition of 1 February 2016",
         ),
         (
             "trace-2024",
@@ -242,7 +242,7 @@ fn a_video_without_a_change_of_light_passes_every_rule_set() {
         "ITU-R BT.1702-3 (11/2023)",
         "Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017)",
         "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
-        "ISO 9241-391",
+        "ISO 9241-391:2016 (first edition of 1 February 2016)",
         "Trace Center 2024 proposal",
         "NHK/JBA guideline (revision of 1 April 2020)",
     ] {
@@ -250,10 +250,7 @@ fn a_video_without_a_change_of_light_passes_every_rule_set() {
             .lines()
             .find(|line| line.starts_with(name))
             .unwrap_or_else(|| panic!("no line for {name} in:\n{summary}"));
-        assert!(
-            line.ends_with(": pass") || line.ends_with(": pass, provisional"),
-            "{line}"
-        );
+        assert!(line.ends_with(": pass"), "{line}");
     }
     assert!(!summary.contains('\u{1b}'), "a pipe gets no colour");
     assert!(!summary.to_lowercase().contains("safe"), "{summary}");
@@ -1382,11 +1379,7 @@ fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_ver
             .map(|rest| rest.split_once(": ").map_or(rest, |(_, verdict)| verdict))
             .map(|verdict| verdict.split_once(" (").map_or(verdict, |(words, _)| words))
             .collect();
-        assert_eq!(
-            verdicts,
-            ["fail", "fail", "fail", "fail, provisional", "fail", "fail"],
-            "{name}: {report}"
-        );
+        assert_eq!(verdicts, ["fail"; 6], "{name}: {report}");
     }
 }
 

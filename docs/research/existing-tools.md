@@ -98,7 +98,7 @@ What the source of version 1.1.0 does (read on 2026-11-13):
   as `1000*numFrames/fps`. A time-based frame manager exists only in real-time mode.
 - Patterns: off by default; an FFT-based detector with its own thresholds (20% and 10% thresholds,
   contour area 0.00155 of the frame, average light luminance at least 0.25). It fails a pattern
-  after 0.5 s, which matches ISO 9241-391 draft clause 5.3.1, but it ignores the 20 cd/m2 and 160
+  after 0.5 s, which matches ISO 9241-391:2016, 5.3 d), but it ignores the 20 cd/m2 and 160
   cd/m2 test, motion type and the 40% stationary case. Details in [pattern
   hazards](pattern-hazards.md).
 - Output: a per-frame CSV with frame results from 0 to 3. Tests: 8 expected-CSV regression files.

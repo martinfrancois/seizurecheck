@@ -65,7 +65,9 @@ The published distances:
   or 4 above 1.53 m. The text says the figures can serve standard and high definition alike.
 * The ISO 9241-391 draft, informative Annex E, takes its range from that table: 160 cm for a
   screen of 18 cm and 450 cm for one of 90 cm, which are 9 and 5 picture heights
-  ([digest](../standards/iso-9241-391-provisional.md)).
+  ([digest](../standards/iso-9241-391-2016.md)). 2026-12-07: the published ISO 9241-391:2016 has
+  the same numbers in its informative Annex D, names screen height for them, and cites ITU-R
+  BT.500-13 in its bibliography ([ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md)).
 * Wilkins, Emmett and Harding (2005) assumed 7 picture heights for the common screens of the time
   and 5 for large ones, and screens of about 10 degrees at the eye
   ([pattern hazards](../research/pattern-hazards.md), section 2). The limits of five and eight

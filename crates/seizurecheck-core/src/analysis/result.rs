@@ -369,8 +369,7 @@ pub struct CountStretch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RuleSetResult {
-    /// The rule set, with its limits, its analysis version and whether its
-    /// verdicts are provisional.
+    /// The rule set, with its limits and its analysis version.
     pub rule_set: RuleSet,
     /// Fail when the result holds any failure or pattern failure, else pass.
     pub verdict: Verdict,

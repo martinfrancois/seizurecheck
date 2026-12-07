@@ -245,7 +245,6 @@ fn entry(
         analysis_version: rule_set.analysis_version,
         verdict: verdict(result.verdict),
         verdict_under_lenient_readings: verdict(result.verdict_under_lenient_readings),
-        provisional: rule_set.provisional,
         failures,
         warnings,
         interpretations,
@@ -1352,7 +1351,6 @@ mod tests {
         ("RuleSet", "id", "the identifier and the kind"),
         ("RuleSet", "standard", "the name"),
         ("RuleSet", "edition", "the summary and the help"),
-        ("RuleSet", "provisional", "the provisional mark"),
         ("RuleSet", "analysis_version", "the analysis version"),
         (
             "RuleSet",

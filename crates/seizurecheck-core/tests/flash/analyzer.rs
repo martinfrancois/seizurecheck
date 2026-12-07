@@ -298,19 +298,6 @@ fn results_come_in_the_order_the_rule_sets_were_selected() {
 }
 
 #[test]
-fn only_the_iso_verdict_is_provisional() {
-    // In the order of `RULE_SETS`, ISO 9241-391 is the fourth.
-    let video = Video::full_frame((30, 1), vec![BLACK; 3]);
-    let analysis = analyse(&video.definition(), &RULE_SETS);
-    let provisional: Vec<bool> = analysis
-        .results
-        .iter()
-        .map(|result| result.rule_set.provisional)
-        .collect();
-    assert_eq!(provisional, [false, false, false, true, false, false]);
-}
-
-#[test]
 fn a_verdict_lists_the_interpretations_it_relied_on() {
     let video = Video::full_frame((30, 1), vec![BLACK; 3]);
     assert_eq!(

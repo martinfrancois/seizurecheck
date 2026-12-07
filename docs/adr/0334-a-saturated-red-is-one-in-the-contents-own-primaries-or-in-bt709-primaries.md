@@ -262,3 +262,7 @@ The detectors keep the own test as it is and read the BT.709 test beside it.
 The matrices follow from the chromaticities of ITU-R BT.709-6, BT.601-7, BT.2020-2, SMPTE
 EG 432-1 and RP 431-2. The one for BT.2020 agrees to four decimals with the matrix of ITU-R
 BT.2087-0 for the conversion to BT.709.
+
+2026-12-07: the draft's Annex C, cited here, is Annex E of the published ISO 9241-391:2016, with
+the same red share of 0.8 and the same regions for NTSC and for PAL and HDTV
+([ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md)).

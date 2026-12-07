@@ -91,6 +91,6 @@ actual-result pins stay unchanged.
 `broadcast_30fps_combo01/f006_001fl` and `f008_002fl` use the same temporal sequences, and their
 masks each exceed the quarter of the full frame.
 [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts their
-six ITU-R, Ofcom and provisional ISO kind pairs. The [broadcast evidence](trace-broadcast-evidence.md)
+six ITU-R, Ofcom and ISO kind pairs. The [broadcast evidence](trace-broadcast-evidence.md)
 gives the texts, the distances of the red triples and the controls. No original-author rationale
 for the CSV labels is assumed.

@@ -1059,7 +1059,6 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
     assert_eq!(itu["name"], "ITU-R BT.1702-3");
     assert_eq!(itu["kind"], "standard");
     assert_eq!(itu["verdict"], "fail");
-    assert_eq!(itu["provisional"], false);
     assert_eq!(itu["window"], Value::Null);
     assert_eq!(itu["transition_counts_scope"], "whole_video");
     assert_eq!(
@@ -1114,7 +1113,8 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
     assert_eq!(trace["kind"], "proposal");
     assert_eq!(trace["failures"][0]["area"]["limit"], 0);
     let iso = rule_set(&report, "iso-9241-391");
-    assert_eq!(iso["provisional"], true);
+    assert_eq!(iso["name"], "ISO 9241-391:2016");
+    assert_eq!(iso["kind"], "standard");
 }
 
 #[test]
@@ -2172,7 +2172,7 @@ const PASS_SUMMARY: &str = concat!(
     "ITU-R BT.1702-3 (11/2023), analysis version {ITU}: pass\n",
     "Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version {OFCOM}: pass\n",
     "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version {WCAG}: pass\n",
-    "ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version {ISO}: pass, provisional\n",
+    "ISO 9241-391:2016 (first edition of 1 February 2016), analysis version {ISO}: pass\n",
     "Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version {TRACE}: pass\n",
     "NHK/JBA guideline (revision of 1 April 2020), analysis version {NHK}: pass\n",
     "\n",

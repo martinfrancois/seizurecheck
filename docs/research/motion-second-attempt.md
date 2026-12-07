@@ -12,7 +12,7 @@ failing that was measured, and it changes too little for what it adds.
 values it ended on. The words and the footage are those of the first page: the 24 harmless clips
 and the five flashing files of [the real-footage page](../reference-set/real-footage.md), areas
 as the largest flash area of luminance flashes, as a share of the frame for ITU-R, Ofcom and ISO
-(provisional) and of the densest window for WCAG. Under the Trace proposal any admitted area
+and of the densest window for WCAG. Under the Trace proposal any admitted area
 fails. Bold marks a failure. Flashing footage was judged on numbers and still frames, never on
 playback.
 
@@ -339,7 +339,7 @@ table under "today".
 
 | Rule set | Clips that fail today, of 23 with a verdict | With the reading |
 | --- | --- | --- |
-| ITU-R, Ofcom, ISO (provisional) | 2 | 1 |
+| ITU-R, Ofcom, ISO | 2 | 1 |
 | NHK/JBA, on the 21 clips below 2160p | 2 | 1 |
 | WCAG | 7 | 5 |
 | Trace proposal | 4 | 4 |

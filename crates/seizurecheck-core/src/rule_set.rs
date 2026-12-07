@@ -58,7 +58,7 @@ pub const TRANSITION_LOOKBACK: Interval = Interval::milliseconds(66);
 /// The span in which flashes are counted: "any one second" in ITU-R BT.1702-3
 /// Annex 1 Guideline 1, "any one-second period" in Ofcom Annex 1 paragraph
 /// 3.1.1 and in the WCAG 2.2 definition of the flash thresholds, one second
-/// in ISO 9241-391 5.2.1 (2014 draft), a "one-second span" in the Trace
+/// in ISO 9241-391:2016 5.2.1 c), a "one-second span" in the Trace
 /// Center 2024 proposal, and one second in rules 1 and 2 of the NHK/JBA
 /// guideline. A transition exactly one second after another is outside it,
 /// and a run ends when a pixel's last transition has left it, see
@@ -76,7 +76,7 @@ pub enum RuleSetId {
     ItuRBt1702,
     /// Ofcom Guidance Notes, Section 2, Annex 1.
     OfcomAnnex1,
-    /// ISO 9241-391, provisional.
+    /// ISO 9241-391:2016.
     Iso9241_391,
     /// WCAG Success Criterion 2.3.1, one rule set for WCAG 2.0, 2.1 and 2.2.
     Wcag2_3_1,
@@ -787,7 +787,7 @@ pub struct ExtendedFlashing {
 /// ADR 0051.
 const EXTENDED_FLASHING_RUNS: u32 = 4;
 /// Flashing for more than five seconds: ITU-R BT.1702-3 Annex 1 Guideline 1, Ofcom Annex 1
-/// paragraph 2 (issue of 18 July 2017) and ISO 9241-391 5.2.4 (2014 draft).
+/// paragraph 2 (issue of 18 July 2017) and ISO 9241-391:2016 5.2.4.
 const EXTENDED_FLASHING_SECONDS: u32 = 5;
 /// The span the time near the limit is measured in.
 const EXTENDED_FLASHING_SPAN: Interval = Interval::fraction(EXTENDED_FLASHING_SECONDS, 1);
@@ -814,8 +814,8 @@ impl ExtendedFlashing {
     }
 }
 
-/// A regular pattern counts once it has been on screen for 0.5 s: ISO 9241-391 5.3.1 states it,
-/// and the other texts get the same time by step 1a of the interpretation procedure, see
+/// A regular pattern counts once it has been on screen for 0.5 s: ISO 9241-391:2016 5.3 d) states
+/// it, and the other texts get the same time by step 1a of the interpretation procedure, see
 /// `docs/adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md`.
 pub const PATTERN_TIME_ON_SCREEN: Interval = Interval::fraction(1, 2);
 
@@ -851,7 +851,7 @@ pub struct PatternRule {
     pub flowing_exempt: bool,
     /// Whether checkerboards are not counted.
     pub checkerboards_exempt: bool,
-    /// Whether the rule itself states its limits, as Ofcom's paragraph 5 and ISO 9241-391 5.3.1
+    /// Whether the rule itself states its limits, as Ofcom's paragraph 5 and ISO 9241-391:2016 5.3
     /// do. Under the lenient reading of `four-rule-sets-judge-patterns` a rule set whose limits
     /// come from elsewhere, an informative attachment or another standard, judges no pattern,
     /// see `docs/adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md`.
@@ -870,9 +870,6 @@ pub struct RuleSet {
     pub standard: &'static str,
     /// The edition of the text the limits come from.
     pub edition: &'static str,
-    /// Whether verdicts are provisional: built from a draft and secondary
-    /// sources, because the published text has not been read.
-    pub provisional: bool,
     /// Goes up with every change that could alter a verdict against this
     /// standard, see
     /// `docs/adr/0032-tool-version-and-analysis-version-per-standard.md`.

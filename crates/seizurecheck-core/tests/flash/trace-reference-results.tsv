@@ -330,8 +330,8 @@ iso-9241-391	30fps_alternating_01/f001c037	pass
 iso-9241-391	30fps_alternating_01/f001f037	fail	luminance flash (5.2.1)
 iso-9241-391	30fps_alternating_01/f002c033	pass
 iso-9241-391	30fps_alternating_01/f002c037	pass
-iso-9241-391	30fps_alternating_01/f003c038	fail	Changing pattern (5.3.1)
-iso-9241-391	30fps_alternating_01/f003f033	fail	Changing pattern (5.3.1)	luminance flash (5.2.1)
+iso-9241-391	30fps_alternating_01/f003c038	fail	Changing pattern (5.3)
+iso-9241-391	30fps_alternating_01/f003f033	fail	Changing pattern (5.3)	luminance flash (5.2.1)
 iso-9241-391	30fps_alternating_01/f004c032	pass
 iso-9241-391	30fps_alternating_01/f004c034	pass
 iso-9241-391	30fps_alternating_01/f005c031	pass
@@ -344,7 +344,7 @@ iso-9241-391	30fps_alternating_01/f008c035	pass
 iso-9241-391	30fps_alternating_01/f008c036	pass
 iso-9241-391	broadcast_30fps_01/a001f008	pass
 iso-9241-391	broadcast_30fps_01/a002f002	pass
-iso-9241-391	broadcast_30fps_01/a003f031	fail	Changing pattern (5.3.1)
+iso-9241-391	broadcast_30fps_01/a003f031	fail	Changing pattern (5.3)
 iso-9241-391	broadcast_30fps_01/a004f026	pass
 iso-9241-391	broadcast_30fps_01/a005f015	pass
 iso-9241-391	broadcast_30fps_01/a006fr007	pass
@@ -400,7 +400,7 @@ iso-9241-391	broadcast_30fps_inf01/a006f026_f003co023	pass
 iso-9241-391	broadcast_30fps_inf01/a008f014_f005cs015	pass
 iso-9241-391	broadcast_30fps_inf01/f001c024_f002cs027	pass
 iso-9241-391	broadcast_30fps_inf01/f002c015_f001cs012	pass
-iso-9241-391	broadcast_30fps_inf01/f003y038_f005cs035	fail	Changing pattern (5.3.1)	luminance flash (5.2.1)
+iso-9241-391	broadcast_30fps_inf01/f003y038_f005cs035	fail	Changing pattern (5.3)	luminance flash (5.2.1)
 iso-9241-391	broadcast_30fps_inf01/f004f011_f003cs018	fail	luminance flash (5.2.1)
 iso-9241-391	broadcast_30fps_inf01/f005f027_f007co026	fail	luminance flash (5.2.1)
 iso-9241-391	broadcast_30fps_inf01/f006f029_f004co021	fail	luminance flash (5.2.1)

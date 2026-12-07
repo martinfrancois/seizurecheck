@@ -2,7 +2,7 @@
 
 [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts
 these eight project dispositions under ADR 0256, for ITU-R BT.1702-3, Ofcom Annex 1 and the
-provisional ISO 9241-391. Original expectations remain unchanged. This is not a ruling by a
+ISO 9241-391. Original expectations remain unchanged. This is not a ruling by a
 publisher. The Trace-rule members of the same patterns are in the
 [timing evidence](trace-timing-evidence.md) and the [kind-only evidence](trace-kind-only-evidence.md).
 
@@ -55,8 +55,11 @@ every rule set.
 
 No text limits the comparison to frames next to each other, and none says how long a change may
 take. The ISO rows restate the draft and quote nothing
-([ADR 0011](../adr/0011-standards-texts-stay-out-of-the-repository.md)). Nobody on the project
-has read the published ISO text, so every ISO row is provisional.
+([ADR 0011](../adr/0011-standards-texts-stay-out-of-the-repository.md)). The published text,
+ISO 9241-391:2016, read on 2026-12-07, has the same limits in 3.1, 5.2.1, 5.2.3 and 6.2, with the
+items of 5.2.1 and 5.2.3 lettered a) to c), and names no time and no sampling step either; 5.2.3
+adds a note that a larger colour difference can raise the response
+([ADR 0351](../adr/0351-the-iso-rule-set-follows-the-published-2016-text.md)).
 
 ## What the authors and the analysers say
 
@@ -154,7 +157,7 @@ The smallest margin is that of `001fl`: 0.2014 against 0.2.
 The evidence for red is thinner than for luminance. ITU-R and Ofcom define neither the saturated
 red nor a distance. seizurecheck takes both from ISO, so without the borrowed definition these two
 rule sets have no red check, and the listed passes come from the borrowed distance of 0.2 held
-against each step. Clause 5.2.3 of the ISO draft leaves the sampling open, and no source found
+against each step. Clause 5.2.3 of the ISO draft leaves the sampling open, as the published text does, and no source found
 says whether a change of colour through a second red acts like one step. ADR 0287 decides the
 twelve red comparisons on the owner's priority.
 

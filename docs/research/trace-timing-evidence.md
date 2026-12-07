@@ -96,7 +96,7 @@ each listed event, every event in a witness has the required area at the same in
 
 ## The broadcast videos and one open caption
 
-Six broadcast videos cover eighteen expectations under ITU-R, Ofcom and provisional ISO, with the
+Six broadcast videos cover eighteen expectations under ITU-R, Ofcom and ISO, with the
 same temporal patterns. The Trace proposal does not decide what those three texts mean.
 [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md) accepts them
 on the texts themselves and on the first edition of the ITU-R text for Ofcom's nine frames. The

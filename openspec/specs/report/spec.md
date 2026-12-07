@@ -41,29 +41,6 @@ ignore fields and enumeration values they don't know.
 - **WHEN** a release renames a field of the report
 - **THEN** `schema_version` goes from `1.1` to `2.0`
 
-### Requirement: One verdict per rule set and no overall verdict
-
-The report SHALL give one entry per analysed rule set, in the order the rule sets were analysed,
-each with its identifier, its name, whether it is a standard or a proposal, its verdict `pass` or
-`fail`, and whether the verdict is a provisional verdict. Each rule set SHALL appear at most
-once. The report SHALL NOT hold a verdict across rule sets.
-
-#### Scenario: Two rule sets disagree
-
-- **WHEN** a video fails WCAG 2.2 Success Criterion 2.3.1 and passes ITU-R BT.1702-3
-- **THEN** the report has one entry with verdict `fail` and one with verdict `pass`
-- **AND** the report has no field that combines the two
-
-#### Scenario: A provisional verdict is reported
-
-- **WHEN** a rule set's verdict is a provisional verdict, as every ISO 9241-391 verdict is
-- **THEN** its entry marks the verdict as provisional
-
-#### Scenario: A rule set is given twice
-
-- **WHEN** the same rule set is given twice
-- **THEN** no report is written and the error names the rule set
-
 ### Requirement: A fail lists its failures and a pass lists none
 
 A rule set's verdict SHALL be `fail` exactly when its entry lists at least one failure. The report
@@ -340,31 +317,6 @@ and the time span.
 - **THEN** the summary comes before the first rule set's details and says "2 fail, 1 passes"
 - **AND** the ITU-R line says the video fails with 8 transitions in one second against a limit of
   more than 6, over 25.2% of the frame
-
-### Requirement: Each rule set shows its evidence
-
-For each rule set the HTML report SHALL show its name, analysis version and verdict; whether the
-verdict is provisional or the rule set is a proposal; each failure with its clause, time span,
-measurements against limits and area; a timeline of failures and warnings over the video; a
-static chart of the transition count over time with the count limit; the window it measured in;
-the interpretations relied on, each linked to its decision record; its evidence notes; and the
-warnings.
-
-#### Scenario: A failure inside a WCAG window
-
-- **WHEN** a WCAG failure covers 22,400 pixels of a 341 x 256 window at column 800 and row 400
-- **THEN** the report shows 25.7% of that window, its size and position, and the clause
-
-#### Scenario: A failure that rests on an interpretation alone
-
-- **WHEN** a failure rests on an interpretation alone
-- **THEN** the report says it would pass under the lenient reading and names the
-  interpretation
-
-#### Scenario: A provisional verdict
-
-- **WHEN** a rule set's verdict is provisional
-- **THEN** the report says so next to the verdict
 
 ### Requirement: Measurements never round to their limit
 
@@ -681,7 +633,7 @@ in the chart.
 
 #### Scenario: A recommendation
 
-- **WHEN** a stationary pattern fails ISO 9241-391 5.3.1
+- **WHEN** a stationary pattern fails ISO 9241-391:2016 5.3
 - **THEN** the report says that the clause is a recommendation
 
 ### Requirement: A failure for luminance flashes says how many of its transitions are balanced
@@ -1142,3 +1094,40 @@ gives.
 - **WHEN** an HTML report is written
 - **THEN** it says "Two transitions, one up and one down in luminance or into and out of
   saturated red, make one flash."
+
+### Requirement: Each rule set gets its own verdict and the report gives none across them
+
+The report SHALL give one entry per analysed rule set, in the order the rule sets were analysed,
+each with its identifier, its name, whether it is a standard or a proposal, its verdict `pass` or
+`fail`. Each rule set SHALL appear at most once. The report SHALL NOT hold a verdict across rule
+sets.
+
+#### Scenario: Two rule sets disagree
+
+- **WHEN** a video fails WCAG 2.2 Success Criterion 2.3.1 and passes ITU-R BT.1702-3
+- **THEN** the report has one entry with verdict `fail` and one with verdict `pass`
+- **AND** the report has no field that combines the two
+
+#### Scenario: A rule set is given twice
+
+- **WHEN** the same rule set is given twice
+- **THEN** no report is written and the error names the rule set
+
+### Requirement: The HTML report shows the evidence of each rule set
+
+For each rule set the HTML report SHALL show its name, analysis version and verdict; whether the
+rule set is a proposal; each failure with its clause, time span, measurements against limits and
+area; a timeline of failures and warnings over the video; a static chart of the transition count
+over time with the count limit; the window it measured in; the interpretations relied on, each
+linked to its decision record; its evidence notes; and the warnings.
+
+#### Scenario: A failure inside a WCAG window
+
+- **WHEN** a WCAG failure covers 22,400 pixels of a 341 x 256 window at column 800 and row 400
+- **THEN** the report shows 25.7% of that window, its size and position, and the clause
+
+#### Scenario: A failure that rests on an interpretation alone
+
+- **WHEN** a failure rests on an interpretation alone
+- **THEN** the report says it would pass under the lenient reading and names the
+  interpretation

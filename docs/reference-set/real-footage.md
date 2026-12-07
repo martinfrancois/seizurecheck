@@ -146,8 +146,8 @@ design. A fail under those two was looked at frame by frame before calling it ri
 The NHK/JBA guideline has a verdict on every clip since the command offered it; the
 [results](#results) say which harmless clips fail it and why.
 
-Every ISO verdict on this page is provisional, and Trace 2024 is a proposal, not a standard
-([reading the output](../reading-the-output.md#provisional-verdicts-and-proposals)).
+Trace 2024 is a proposal, not a standard
+([reading the output](../reading-the-output.md#proposals)).
 
 **Footage that flashes: no outside verdict.** Nobody has published a verdict for these files. The
 results are observations, checked against the stills of the HTML report and against contact sheets
@@ -172,7 +172,7 @@ On 30 November 2026, a Linux x86-64 GNU build of the detector at revision
 ranges and the 29 whole files, with `cargo xtask real-footage --offline --record` and the same
 with `--whole-file`, one file group at a time. Every run ended with no skips or errors. Of the
 330 rule-set results, 275 changed analysis version and every verdict matched the previous
-recording. ITU-R, Ofcom and provisional ISO then used version 34, NHK/JBA 33, WCAG 16 and
+recording. ITU-R, Ofcom and ISO then used version 34, NHK/JBA 33, WCAG 16 and
 Trace 12. The versions rose with [PR 308](https://github.com/martinfrancois/seizurecheck/pull/308)
 for the pattern check and [PR 309](https://github.com/martinfrancois/seizurecheck/pull/309) for WCAG
 red flashes.
@@ -206,11 +206,11 @@ The packaged x86-64 Linux musl archive
 analysed 29 whole files and 26 marked time ranges. Each ran separately through the packaged
 CLI under all six rule sets. All 55 reports matched their input digests. Of the 330 rule-set results,
 275 changed analysis version and every verdict matched the previous recording. ITU-R, Ofcom
-and provisional ISO then used version 33, NHK/JBA 32, WCAG 15 and Trace 12.
+and ISO then used version 33, NHK/JBA 32, WCAG 15 and Trace 12.
 The executable's SHA-256 was `3d1686db4861c89cd5831a6e189154d945baf2937ddebf572937c4ff2b1721f7`.
 
 Nine of the 24 harmless clips fail at least one rule set. The original pass labels differ from
-22 of the 144 verdicts. ITU-R, Ofcom, provisional ISO and NHK/JBA each account for two of
+22 of the 144 verdicts. ITU-R, Ofcom, ISO and NHK/JBA each account for two of
 those differences, WCAG for eight and Trace for six. The footage manifest lists all 22.
 The [motion findings](#1-motion-counts-as-flashing) describe the scenes and the reasons for review.
 
@@ -490,7 +490,7 @@ The numbered findings below are what the runs showed. The footage findings in
 
 ### 1. Motion counts as flashing
 
-Two clips fail ITU-R, Ofcom and provisional ISO during sustained motion.
+Two clips fail ITU-R, Ofcom and ISO during sustained motion.
 
 - `tears-of-steel-credits-crawl.mov`: dense columns of small white text scroll up over a dark
   background. ITU-R fails from 0.92 s over 34.9% of the frame; Ofcom and ISO from 0.83 s over
@@ -524,8 +524,8 @@ What each fail is, judged from the frames and the numbers above:
 
 | Clip | Rule sets | Judgement |
 | --- | --- | --- |
-| `tears-of-steel-credits-crawl.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm. Text that scrolls is not a flash, and ITU-R BT.1702-3 puts motion compensation in the measurement to stop exactly this. |
-| `tears-of-steel-street-pan.mov` | ITU-R, Ofcom, ISO (provisional) | Defect: a false alarm, for the same reason, from a tracking shot. |
+| `tears-of-steel-credits-crawl.mov` | ITU-R, Ofcom, ISO | Defect: a false alarm. Text that scrolls is not a flash, and ITU-R BT.1702-3 puts motion compensation in the measurement to stop exactly this. |
+| `tears-of-steel-street-pan.mov` | ITU-R, Ofcom, ISO | Defect: a false alarm, for the same reason, from a tracking shot. |
 | `tears-of-steel-credits-crawl.mov`, `tears-of-steel-street-pan.mov` | WCAG, and Trace for the pan | The rule working as written, as seizurecheck reads it. |
 | The seven clips that fail only WCAG or Trace | WCAG, Trace | The rule working as written, as seizurecheck reads it. |
 

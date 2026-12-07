@@ -72,7 +72,7 @@ pub struct PatternFailure {
     pub kind: PatternKind,
     /// The clause of the standard that the video breaks.
     pub clause: &'static str,
-    /// Whether the clause is a recommendation, as ISO 9241-391 5.3.1 is.
+    /// Whether the clause is a recommendation, as ISO 9241-391:2016 5.3 is.
     pub recommendation: bool,
     /// The first frame at which a pattern is over the limit.
     pub start: FrameTime,
