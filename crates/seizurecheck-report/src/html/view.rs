@@ -34,6 +34,10 @@ pub(crate) fn repository_url(file: &str) -> String {
     format!("{}/blob/{RECORDS_AT}/{file}", env!("CARGO_PKG_REPOSITORY"))
 }
 
+/// How transitions, which the measurements count, make flashes, which the standards speak of.
+pub(crate) const TRANSITIONS_MAKE_FLASHES: &str = "Two transitions, one up and one down in \
+    luminance or into and out of saturated red, make one flash.";
+
 /// Width of the drawing area of the timeline and the chart, in SVG units.
 const DRAWING_WIDTH: f64 = 1000.0;
 
@@ -57,6 +61,7 @@ pub(crate) struct Page {
     presentation: Option<String>,
     title: String,
     counts: String,
+    flashes: &'static str,
     time_range: Option<String>,
     empty_frame_slots: Option<String>,
     unstated_length: Option<String>,
@@ -219,6 +224,7 @@ impl Page {
             title: format!("seizurecheck report: {}", report.input.name),
             presentation: report.presentation.as_ref().map(presentation_note),
             counts: counts(&report.rule_sets),
+            flashes: TRANSITIONS_MAKE_FLASHES,
             time_range: report.time_range.map(time_range_note),
             empty_frame_slots: report
                 .video
@@ -277,13 +283,19 @@ impl Drawn {
     }
 }
 
-fn counts(rule_sets: &[RuleSetResult]) -> String {
-    let fails = rule_sets
+/// How many rule sets were checked, and how many of them fail and pass, for example "6 rule sets
+/// checked: 6 fail, 0 pass."
+pub(crate) fn counts<'a>(rule_sets: impl IntoIterator<Item = &'a RuleSetResult>) -> String {
+    let verdicts: Vec<Verdict> = rule_sets
+        .into_iter()
+        .map(|rule_set| rule_set.verdict)
+        .collect();
+    let fails = verdicts
         .iter()
-        .filter(|rule_set| rule_set.verdict == Verdict::Fail)
+        .filter(|verdict| **verdict == Verdict::Fail)
         .count();
-    let passes = rule_sets.len() - fails;
-    let checked = if rule_sets.len() == 1 {
+    let passes = verdicts.len() - fails;
+    let checked = if verdicts.len() == 1 {
         "rule set checked"
     } else {
         "rule sets checked"
@@ -292,7 +304,7 @@ fn counts(rule_sets: &[RuleSetResult]) -> String {
     let pass_word = if passes == 1 { "passes" } else { "pass" };
     format!(
         "{} {checked}: {fails} {fail_word}, {passes} {pass_word}.",
-        rule_sets.len()
+        verdicts.len()
     )
 }
 
@@ -620,20 +632,32 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
     }
 }
 
-/// The note that the verdicts cover a time range only, which the report and the summary print
-/// first. The analysis read the range as a video that begins where the margin before it begins.
+/// The note that the verdicts cover a time range only, which the report prints near its top and
+/// the summary right after its first line. The analysis read the range as a video that begins where the margin before it begins.
 /// A flash failure in the range is the whole file's, but a warning or a pattern result at an edge
 /// of the range can differ, see
 /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
 pub(crate) fn time_range_note(range: TimeRange) -> String {
-    format!(
-        "Only part of the file was checked: from {} to {}, as if the file began at {}. Each \
-         verdict covers this time range only. It says nothing about the rest of the file, and a \
-         check of the whole file can give another result in this time range.",
-        format::time(range.from),
-        format::time(range.to),
-        format::time(range.from.saturating_sub(range.margin_before))
-    )
+    time_range_sentences(range).join(" ")
+}
+
+/// The sentences of [`time_range_note`], for the summary to print one per line.
+pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
+    [
+        format!(
+            "Only part of the file was checked: from {} to {}.",
+            format::time(range.from),
+            format::time(range.to)
+        ),
+        format!(
+            "seizurecheck read from {}, so that the flashes and patterns just before the range \
+             count.",
+            format::time(range.from.saturating_sub(range.margin_before))
+        ),
+        "Each verdict covers this time range only and says nothing about the rest of the file."
+            .to_owned(),
+        "A check of the whole file can give another result in this time range.".to_owned(),
+    ]
 }
 
 /// The viewing condition in words, for the first screen and for the facts at the end.
@@ -660,6 +684,34 @@ pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
             format::grouped(u64::from(*screen_height_mm)),
             format::grouped(u64::from(*viewing_distance_mm))
         ),
+    }
+}
+
+/// What the default viewing condition assumes, as a clause that follows "Assumed:", with the
+/// viewing distances of patterns when `patterns` is true, or `None` for a stated one.
+pub(crate) fn viewing_assumption(condition: &ViewingCondition, patterns: bool) -> Option<String> {
+    match condition {
+        ViewingCondition::Default {
+            display_width_css_px,
+            display_height_css_px,
+            pattern_nearest_viewing_distance_picture_heights,
+            pattern_farthest_viewing_distance_picture_heights,
+        } => {
+            let display = format!(
+                "the video fills a {display_width_css_px} x {display_height_css_px} CSS-pixel \
+                 display"
+            );
+            Some(if patterns {
+                format!(
+                    "{display}; patterns are seen from {} to {} picture heights",
+                    format::number(*pattern_nearest_viewing_distance_picture_heights),
+                    format::number(*pattern_farthest_viewing_distance_picture_heights)
+                )
+            } else {
+                display
+            })
+        }
+        ViewingCondition::Stated { .. } => None,
     }
 }
 

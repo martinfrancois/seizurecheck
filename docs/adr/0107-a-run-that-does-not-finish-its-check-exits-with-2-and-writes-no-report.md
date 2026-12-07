@@ -12,6 +12,9 @@ Narrowed by [ADR 0336](0336-the-report-is-written-to-a-new-temporary-file-beside
 which creates the side file new under a name with a random part and checks the second report's
 path against the first report in place.
 
+Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): an HTML report the user did not ask for that no directory takes
+gives no exit code 2; the run keeps its verdict and the summary says why.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) gives exit code 2 to "no verdict".

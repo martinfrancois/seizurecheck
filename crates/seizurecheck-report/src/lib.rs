@@ -23,7 +23,7 @@ mod html;
 mod model;
 
 pub use error::ReportError;
-pub use html::{Still, StillImage};
+pub use html::{Still, StillImage, TRANSITIONS_MAKE_FLASHES, verdict_counts_in_words};
 pub use model::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
     CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
@@ -39,6 +39,16 @@ pub use model::{
 #[must_use]
 pub fn what_a_pass_does_not_cover_url() -> String {
     html::repository_url(WHAT_A_PASS_DOES_NOT_COVER)
+}
+
+/// The page that explains the output of seizurecheck, as a path from the repository root.
+pub const READING_THE_OUTPUT: &str = "docs/reading-the-output.md";
+
+/// The address of the page that explains the output, at the same Git reference as
+/// [`what_a_pass_does_not_cover_url`].
+#[must_use]
+pub fn reading_the_output_url() -> String {
+    html::repository_url(READING_THE_OUTPUT)
 }
 
 /// The JSON Schema of the JSON report, as the repository publishes it in

@@ -22,7 +22,7 @@ use seizurecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict
 use sha3::{Digest as _, Sha3_256};
 use tempfile::NamedTempFile;
 
-use crate::arguments::{self, Check, Destination, Request};
+use crate::arguments::{self, Check, Destination, Html, Request};
 use crate::decoder;
 use crate::mapping::{self, Clock, Entry};
 use crate::memory;
@@ -200,49 +200,93 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     }
 
     let mut outputs: Vec<(PathBuf, String)> = Vec::new();
-    let mut standard_output = None;
+    let mut json_to_standard_output = None;
     match &check.json {
-        Some(Destination::StandardOutput) => standard_output = Some(report.to_json()),
+        Some(Destination::StandardOutput) => json_to_standard_output = Some(report.to_json()),
         Some(Destination::File(json)) => outputs.push((json.clone(), report.to_json())),
         None => {}
     }
-    if let Some(html) = &check.html {
+    // The automatic report comes with the summary, whose last line says where it is. A run whose
+    // standard output is the JSON report writes no file it was not asked for.
+    let automatic = check.html == Html::Automatic && json_to_standard_output.is_none();
+    let mut automatic_page = None;
+    if check.html.path().is_some() || automatic {
         progress.step("reading the still frames");
         let wanted = wanted_stills(&entries, file_read.clock).map_err(NoVerdict::run)?;
         let stills = stills::read(path, &options, check.presentation, presentation, &wanted)?;
         let page = report
             .to_html(&stills)
             .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
-        outputs.push((html.clone(), page));
+        match check.html.path() {
+            Some(html) => outputs.push((html.clone(), page)),
+            None => automatic_page = Some(page),
+        }
     }
     unchanged(path, &input)?;
     progress.clear();
-    let summary = standard_output.unwrap_or_else(|| {
-        summary::text(
-            &entries,
-            &summary::Context {
-                viewing_condition: &viewing_condition,
-                notices: notices(&info, empty_frame_slots, unstated_length)
-                    .into_iter()
-                    .chain(presentation.map(|_| crate::presentation::ASSUMPTION.to_owned()))
-                    .collect(),
-                not_checked: &unchecked,
-                time_range: stated,
-            },
-            colour(),
-        )
+    let exit_code = if entries
+        .iter()
+        .any(|entry| entry.result.verdict == Verdict::Fail)
+    {
+        EXIT_FAIL
+    } else {
+        EXIT_PASS
+    };
+    let automatic = automatic_page.map(|page| Automatic {
+        name: automatic_name(path),
+        page,
+        input: path,
     });
-    write_everything(&outputs, &summary)?;
-    Ok(
-        if entries
-            .iter()
-            .any(|entry| entry.result.verdict == Verdict::Fail)
-        {
-            EXIT_FAIL
-        } else {
-            EXIT_PASS
+    write_everything(
+        &outputs,
+        automatic,
+        |automatic| match json_to_standard_output {
+            Some(json) => json,
+            None => summary::text(
+                &entries,
+                &summary::Context {
+                    exit_code,
+                    viewing_condition: &viewing_condition,
+                    notices: notices(&info, empty_frame_slots, unstated_length)
+                        .into_iter()
+                        .chain(presentation.map(|_| crate::presentation::ASSUMPTION.to_owned()))
+                        .collect(),
+                    not_checked: &unchecked,
+                    time_range: stated,
+                    full_report: match (&check.html, automatic) {
+                        (Html::At(html), _) => summary::FullReport::At(html.display().to_string()),
+                        (Html::Automatic, Some(Ok(placed))) => {
+                            summary::FullReport::At(placed.display().to_string())
+                        }
+                        (Html::Automatic, Some(Err(reason))) => {
+                            summary::FullReport::NotWritten(reason)
+                        }
+                        // A summary always has an automatic report to name unless --no-html is given.
+                        (Html::Off, _) | (Html::Automatic, None) => summary::FullReport::Off,
+                    },
+                },
+                colour(),
+            ),
         },
-    )
+    )?;
+    Ok(exit_code)
+}
+
+/// The name of the automatic HTML report of `file`: its own name with `.seizurecheck.html` added,
+/// so the reports of several videos in one directory do not replace each other.
+fn automatic_name(file: &Path) -> PathBuf {
+    let mut name = file.file_name().unwrap_or(file.as_os_str()).to_os_string();
+    name.push(".seizurecheck.html");
+    PathBuf::from(name)
+}
+
+/// The HTML report a run writes without being asked.
+struct Automatic<'a> {
+    /// The report's file name, placed in the working directory or the one for temporary files.
+    name: PathBuf,
+    page: String,
+    /// The file checked, which the report must never replace.
+    input: &'a Path,
 }
 
 /// What seizurecheck does not check yet in this file.
@@ -451,7 +495,7 @@ fn refuse_clashing_report_paths(check: &Check) -> Result<(), NoVerdict> {
         Some(Destination::File(path)) => Some(path),
         _ => None,
     };
-    for report in json.into_iter().chain(&check.html) {
+    for report in json.into_iter().chain(check.html.path()) {
         if same_file(report, &check.file) {
             return Err(NoVerdict::run(format!(
                 "{}: a report would be written over the file to check",
@@ -459,7 +503,7 @@ fn refuse_clashing_report_paths(check: &Check) -> Result<(), NoVerdict> {
             )));
         }
     }
-    if let (Some(json), Some(html)) = (json, &check.html)
+    if let (Some(json), Some(html)) = (json, check.html.path())
         && (json == html || same_file(json, html))
     {
         return Err(reports_in_one_file(html));
@@ -570,12 +614,22 @@ fn colour() -> bool {
     io::stdout().is_terminal() && !no_color
 }
 
-/// Writes the report files, then the summary or the JSON report to standard output. Each file
-/// is written beside its destination first and moved into place once every file is complete.
-/// When any of it fails, the files this run wrote are removed, so a run without a verdict leaves
-/// no report.
-fn write_everything(files: &[(PathBuf, String)], standard_output: &str) -> Result<(), NoVerdict> {
-    let mut placed: Vec<(&Path, File)> = Vec::new();
+/// Where the automatic HTML report went, or why it went nowhere.
+type AutomaticPlaced = Result<PathBuf, String>;
+
+/// Writes the report files, then the automatic HTML report, then what `standard_output` makes of
+/// where that report went, the summary or the JSON report, to standard output. Each file is
+/// written beside its destination first and moved into place once every file asked for is
+/// complete. When any of it fails, the files this run wrote are removed, so a run without a
+/// verdict leaves no report. The automatic report was not asked for, so a directory that takes no
+/// file costs the run its report but never its verdict
+/// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`).
+fn write_everything(
+    files: &[(PathBuf, String)],
+    automatic: Option<Automatic<'_>>,
+    standard_output: impl FnOnce(Option<AutomaticPlaced>) -> String,
+) -> Result<(), NoVerdict> {
+    let mut placed: Vec<(PathBuf, File)> = Vec::new();
     let result = (|| {
         // A side file that is not moved into place is removed when it is dropped.
         let mut beside = Vec::new();
@@ -589,10 +643,12 @@ fn write_everything(files: &[(PathBuf, String)], standard_output: &str) -> Resul
             let report = file
                 .persist(path)
                 .map_err(|error| cannot_write(path, &error.error))?;
-            placed.push((path, report));
+            placed.push((path.clone(), report));
         }
+        let automatic = automatic.map(|automatic| place_automatic(&automatic, &mut placed));
+        let text = standard_output(automatic);
         let mut out = io::stdout().lock();
-        out.write_all(standard_output.as_bytes())
+        out.write_all(text.as_bytes())
             .and_then(|()| out.flush())
             .map_err(|error| NoVerdict::run(format!("cannot write to standard output: {error}")))
     })();
@@ -604,13 +660,64 @@ fn write_everything(files: &[(PathBuf, String)], standard_output: &str) -> Resul
     result
 }
 
+/// Places the automatic report in the working directory, or in the directory for temporary files
+/// when the working directory takes no file, and adds it to `placed`. Gives where it went, or why
+/// neither directory took it. A directory whose entry of that name is the file checked or a report
+/// this run placed is passed over, so the report never replaces either.
+fn place_automatic(
+    automatic: &Automatic<'_>,
+    placed: &mut Vec<(PathBuf, File)>,
+) -> AutomaticPlaced {
+    let mut reasons = Vec::new();
+    // The temporary directory is often shared, and the report shows stills of the video, so
+    // there it is readable by its owner alone.
+    for (path, private) in [
+        (automatic.name.clone(), false),
+        (std::env::temp_dir().join(&automatic.name), true),
+    ] {
+        match place_one(&path, private, automatic, placed) {
+            Ok(report) => {
+                placed.push((path.clone(), report));
+                return Ok(path);
+            }
+            Err(reason) => reasons.push(reason),
+        }
+    }
+    Err(reasons.join("; "))
+}
+
+/// Writes the automatic report to `path`, or says why it can't.
+fn place_one(
+    path: &Path,
+    private: bool,
+    automatic: &Automatic<'_>,
+    placed: &[(PathBuf, File)],
+) -> Result<File, String> {
+    if same_file(path, automatic.input)
+        || names_a_placed_report(path, placed).map_err(|error| reason(path, &error))?
+    {
+        return Err(format!(
+            "{}: names the file checked or another report",
+            path.display()
+        ));
+    }
+    side_file(path, &automatic.page, private)
+        .map_err(|error| reason(path, &error))?
+        .persist(path)
+        .map_err(|error| reason(path, &error.error))
+}
+
+fn reason(path: &Path, error: &io::Error) -> String {
+    format!("{}: {error}", path.display())
+}
+
 /// Whether `path` names a report this run already placed, as two paths that differ only in case
 /// do on a file system that ignores case. Before the first report is in place neither path names
 /// a file, so the check before reading cannot see it
 /// (`docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md`).
 /// A link at `path` is not followed, since the rename replaces the link itself. An error other
 /// than a missing `path` is returned, so the second report is not placed unchecked.
-fn names_a_placed_report(path: &Path, placed: &[(&Path, File)]) -> io::Result<bool> {
+fn names_a_placed_report(path: &Path, placed: &[(PathBuf, File)]) -> io::Result<bool> {
     if placed.is_empty() {
         return Ok(false);
     }
@@ -658,17 +765,25 @@ fn written_beside(path: &Path, content: &str) -> Result<NamedTempFile, NoVerdict
             path.display()
         )));
     }
+    side_file(path, content, false).map_err(|error| cannot_write(path, &error))
+}
+
+/// The side file of [`written_beside`], for a `path` that names a file. A `private` one is
+/// readable by its owner alone.
+fn side_file(path: &Path, content: &str, private: bool) -> io::Result<NamedTempFile> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(".").suffix(".seizurecheck-partial");
     // The report gets the permissions any new file gets under the user's umask, as from
     // `std::fs::write`, not the owner-only ones tempfile gives a temporary file.
     #[cfg(unix)]
-    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
-    let mut file = builder
-        .tempfile_in(directory_of(path))
-        .map_err(|error| cannot_write(path, &error))?;
-    file.write_all(content.as_bytes())
-        .map_err(|error| cannot_write(path, &error))?;
+    if !private {
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    }
+    // Windows gives a new file the permissions of its directory.
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file = builder.tempfile_in(directory_of(path))?;
+    file.write_all(content.as_bytes())?;
     Ok(file)
 }
 
@@ -743,7 +858,8 @@ mod tests {
                 (json.clone(), "{}".to_owned()),
                 (html.clone(), "<html>".to_owned()),
             ],
-            "",
+            None,
+            |_| String::new(),
         );
 
         assert_eq!(
@@ -769,7 +885,7 @@ mod tests {
         let directory = scratch("a_report_path_that_cannot_be_looked_up");
         let json = directory.join("report.json");
         std::fs::write(&json, "{}").expect("the report is written");
-        let placed = [(json.as_path(), std::fs::File::open(&json).expect("opened"))];
+        let placed = [(json.clone(), std::fs::File::open(&json).expect("opened"))];
 
         let error = names_a_placed_report(&json.join("report.html"), &placed)
             .expect_err("a file is not a directory");

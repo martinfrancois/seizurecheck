@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Check every standard by default, exit 0, 1 or 2, and report each failure with its evidence
 
+Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the HTML report without being asked.
+
 ## Context and Problem Statement
 
 The six rule sets differ a lot in strictness. Under the WCAG default a flash covering 1.05% of the

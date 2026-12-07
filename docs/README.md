@@ -175,9 +175,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
 - [ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md): a flash measured on the luminance of a region, in place of the pixel, as a gate or added to it, passes small lights lit in turn or fails areas lit in turn, and is not adopted
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
-- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166
-- [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289
-- [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause
+- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166 and ADR 0355
+- [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289 and ADR 0355
+- [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause, narrowed by ADR 0355
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on a moving object, and on interlaced files flashes between the two
@@ -292,7 +292,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 The program:
 
 - [ADR 0013](adr/0013-command-line-program-with-a-library.md): a command-line program with a library inside
-- [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report
+- [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
+  narrowed by ADR 0356
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
 - [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
   at the first reported frame, without changing the area or verdict
@@ -307,15 +308,19 @@ The program:
 - [ADR 0063](adr/0063-still-frame-outline-is-a-white-and-a-black-stroke.md): the outline on a
   still frame, a white and a black stroke
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
-  the command takes one file, and options for rule sets, viewing and reports
+  the command takes one file, and options for rule sets, viewing and reports, narrowed by ADR 0356
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336
+  and ADR 0356
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
   the report is written to a new temporary file beside its destination
+- [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
+  HTML report without being asked, in the working directory or else the temporary directory, and
+  `--no-html` turns it off
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
-  from a second pass over the file
+  from a second pass over the file, narrowed by ADR 0356
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
-  printed to a terminal replace control characters with their escapes
+  printed to a terminal replace control characters with their escapes, narrowed by ADR 0356
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
@@ -329,11 +334,16 @@ The program:
 - [ADR 0113](adr/0113-only-the-selected-rule-sets-are-analysed.md): only the selected rule sets
   are analysed
 - [ADR 0114](adr/0114-the-summary-uses-the-words-of-the-html-report.md): the summary uses the
-  words of the HTML report
+  words of the HTML report, narrowed by ADR 0355
+- [ADR 0355](adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md):
+  the summary gives the answer first, the first failure of each rule set with one value per line,
+  and leaves the interpretations, the lenient readings, the evidence notes and the light model to
+  the reports
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
-  `--to` check a time range, and every output says that its verdicts cover the range only
+  `--to` check a time range, and every output says that its verdicts cover the range only,
+  narrowed by ADR 0355
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md): the first name, superseded by ADR 0328
 - [ADR 0328](adr/0328-the-name-is-seizurecheck.md): the name is seizurecheck, with the tagline "find

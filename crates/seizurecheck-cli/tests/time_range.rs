@@ -179,7 +179,7 @@ fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_sce
 }
 
 #[test]
-fn a_time_range_before_the_flashing_passes_and_says_first_that_it_covers_the_range_only() {
+fn a_time_range_before_the_flashing_passes_and_says_it_covers_the_range_only() {
     let directory = scratch("a_time_range_before_the_flashing_passes_and_says_first");
     let video = video(&directory);
 
@@ -188,13 +188,16 @@ fn a_time_range_before_the_flashing_passes_and_says_first_that_it_covers_the_ran
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let summary = stdout(&output);
     assert_eq!(
-        summary.lines().next(),
-        Some(
-            "Only part of the file was checked: from 0:00.00 to 0:02.50, as if the file began at \
-             0:00.00. Each verdict covers this time range only. It says nothing about the rest \
-             of the file, and a check of the whole file can give another result in this time \
-             range."
-        ),
+        summary.lines().take(6).collect::<Vec<_>>(),
+        [
+            "6 rule sets checked: 0 fail, 6 pass. Exit code 0.",
+            "Only part of the file was checked: from 0:00.00 to 0:02.50.",
+            "seizurecheck read from 0:00.00, so that the flashes and patterns just before the \
+             range count.",
+            "Each verdict covers this time range only and says nothing about the rest of the file.",
+            "A check of the whole file can give another result in this time range.",
+            "",
+        ],
         "{summary}"
     );
 }
@@ -285,8 +288,8 @@ fn the_html_report_of_a_time_range_says_so() {
     // context from the beginning of the input.
     assert!(
         page.contains(
-            "Only part of the file was checked: from 0:09.00 to 0:11.00, as if the file began at \
-             0:00.00."
+            "Only part of the file was checked: from 0:09.00 to 0:11.00. seizurecheck read from \
+             0:00.00, so that the flashes and patterns just before the range count."
         ),
         "{page}"
     );

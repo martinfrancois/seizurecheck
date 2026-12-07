@@ -193,6 +193,24 @@ fn lines_under<'a>(summary: &'a str, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The lines of the first failure under the rule set `name` whose first line starts with `head`
+/// after its indent: that line and the lines indented under it.
+fn failure_under<'a>(summary: &'a str, name: &str, head: &str) -> Vec<&'a str> {
+    let under = lines_under(summary, name);
+    let start = under
+        .iter()
+        .position(|line| line.starts_with(&format!("  {head}")))
+        .unwrap_or_else(|| panic!("no failure {head} under {name} in:\n{summary}"));
+    std::iter::once(under[start])
+        .chain(
+            under[start + 1..]
+                .iter()
+                .copied()
+                .take_while(|line| line.starts_with("    ")),
+        )
+        .collect()
+}
+
 #[test]
 fn a_pass_through_the_relaxed_tier_is_a_warning() {
     let directory = scratch("a_pass_through_the_relaxed_tier_is_a_warning");
@@ -238,18 +256,19 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
         ),
         "the chart has no line for the start of the tier"
     );
-    let under = lines_under(&summary, "NHK/JBA guideline (revision of 1 April 2020)");
-    let line = under
-        .iter()
-        .find(|line| {
-            line.trim_start()
-                .starts_with("Warning: Relaxed tier, 0:00.")
-        })
-        .unwrap_or_else(|| panic!("no warning line in:\n{summary}"));
-    assert!(line.contains("rule 1 (3)"), "{line}");
+    // The warning gives one sentence per line.
+    let warning = failure_under(
+        &summary,
+        "NHK/JBA guideline (revision of 1 April 2020)",
+        "Warning: Relaxed tier, 0:00.",
+    );
     assert!(
-        line.contains("Area: 100% of the frame (the area limit is 25%)."),
-        "{line}"
+        warning.iter().any(|line| line.contains("rule 1 (3)")),
+        "{summary}"
+    );
+    assert!(
+        warning.contains(&"    Area: 100% of the frame (the area limit is 25%)."),
+        "{summary}"
     );
 }
 
@@ -492,13 +511,17 @@ fn scene_changes_fail_with_their_count_and_the_largest_scene_change() {
         )),
         "{html}"
     );
-    let under = lines_under(&summary, "NHK/JBA guideline (revision of 1 April 2020)");
-    assert!(
-        under
-            .iter()
-            .any(|line| line.trim_start().starts_with(
-                "Scene changes, 0:00.50 to 0:01.75, rule 2: at least 4 scene changes"
-            ) && line.contains(&format!("Largest scene change: {area}"))),
+    let failure = failure_under(
+        &summary,
+        "NHK/JBA guideline (revision of 1 April 2020)",
+        "Scene changes, 0:00.50 to 0:01.75, rule 2:",
+    );
+    assert_eq!(
+        failure[1..],
+        [
+            "    at least 4 scene changes in one second (the limit is 3; more than 3 fails)",
+            &format!("    Largest scene change: {area}")
+        ],
         "{summary}"
     );
     for text in [&html, &summary] {
@@ -671,21 +694,16 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     );
     assert!(html.contains("The clause is a recommendation"), "{html}");
     for name in ["ITU-R BT.1702-3 (11/2023)", "NHK/JBA guideline"] {
-        assert!(
-            lines_under(&summary, name).iter().any(|line| line
-                .trim_start()
-                .starts_with("Stationary pattern, 0:00.45 to ")),
-            "{name}: {summary}"
-        );
+        failure_under(&summary, name, "Stationary pattern, 0:00.45 to ");
     }
-    assert!(
-        lines_under(&summary, "ISO 9241-391")
-            .iter()
-            .any(|line| line.contains("5.3.1: ")
-                && line.ends_with(
-                    ". The clause is a recommendation; seizurecheck reports a pattern over its \
-                     limits as a failure.",
-                )),
+    let iso = failure_under(&summary, "ISO 9241-391", "Stationary pattern, 0:00.45 to ");
+    assert!(iso[0].ends_with(", 5.3.1:"), "{summary}");
+    assert_eq!(
+        iso.last(),
+        Some(
+            &"    The clause is a recommendation; seizurecheck reports a pattern over its limits \
+              as a failure."
+        ),
         "{summary}"
     );
 
@@ -806,7 +824,7 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
 }
 
 /// The words of the interpretation that a failure names when at least an eighth of its
-/// transitions are balanced, as the summary and the JSON report give them.
+/// transitions are balanced, as the JSON report gives them.
 const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels \
      turned brighter as darker in the same frame. Motion makes such transitions: a pan, \
      scrolling text or a moving object. So do areas that flash in opposite directions, such as \
@@ -874,17 +892,9 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
                       rule set.";
     assert!(html.contains(rests_on), "{html}");
     assert!(html.contains(would_pass), "{html}");
-    let under = lines_under(&summary, "Ofcom");
-    assert!(
-        under.iter().any(|line| line.trim_start() == rests_on),
-        "{summary}"
-    );
-    assert!(
-        under
-            .iter()
-            .any(|line| line.trim_start().starts_with(would_pass)),
-        "{summary}"
-    );
+    // The summary leaves the lenient readings to the reports.
+    assert!(!summary.contains(rests_on), "{summary}");
+    assert!(!summary.contains(would_pass), "{summary}");
 }
 
 #[test]
@@ -921,12 +931,7 @@ fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_o
     let named = "the animated image analysed as a loop (animated-image-repeated-as-a-loop).";
     assert!(html.contains(not_evaluated), "{html}");
     assert!(html.contains(named), "{html}");
-    assert!(
-        lines_under(&summary, "Ofcom")
-            .iter()
-            .any(|line| line.contains(not_evaluated) && line.ends_with(named)),
-        "{summary}"
-    );
+    assert!(!summary.contains(not_evaluated), "{summary}");
 }
 
 #[test]
@@ -975,27 +980,18 @@ fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
         )),
         "{html}"
     );
-    let under = lines_under(&summary, "ITU-R BT.1702-3");
-    let line = under
-        .iter()
-        .find(|line| line.trim_start().starts_with("Luminance flashes, "))
-        .unwrap_or_else(|| panic!("no failure line in:\n{summary}"));
-    assert!(
-        line.ends_with(
-            "; 100% of the transitions of this failure are balanced, so the failure may be a \
-             false alarm if motion alone made them and is real if an area flashes, and seizurecheck \
-             counts them as flashing whatever makes them"
-        ),
-        "{line}"
-    );
-    assert!(
-        summary.contains(&format!(
-            "  {MOTION_COUNTS_AS_FLASHING} (motion-counts-as-flashing, \
-             docs/adr/0140-motion-stays-in-the-flash-count.md)"
-        )),
-        "{summary}"
-    );
+    let failure = failure_under(&summary, "ITU-R BT.1702-3", "Luminance flashes, ");
+    assert_eq!(failure[failure.len() - 2..], MOTION_NOTE, "{summary}");
+    assert!(!summary.contains(MOTION_COUNTS_AS_FLASHING), "{summary}");
 }
+
+/// The two lines under a failure whose transitions are all balanced. Each fits 110 columns.
+const MOTION_NOTE: [&str; 2] = [
+    "    100% of the transitions of this failure are balanced, so it may be a false alarm if \
+     motion alone made them.",
+    "    It is real if an area flashes. Either way they count as flashing; the report's stills \
+     show which.",
+];
 
 /// Square dots of 2 pixels in a checkerboard, black on white, or white on black when
 /// `inverted`. The dots are bold text: they cover half of the frame and half of every box of 4
@@ -1057,7 +1053,8 @@ fn text_that_flashes_against_its_background_carries_the_note_in_every_report() {
     );
     // Inside the HTML report the stills are those of the report itself.
     assert!(!html.contains("the HTML report"), "{html}");
-    assert!(summary.contains(MOTION_COUNTS_AS_FLASHING), "{summary}");
+    let failure = failure_under(&summary, "ITU-R BT.1702-3", "Luminance flashes, ");
+    assert_eq!(failure[failure.len() - 2..], MOTION_NOTE, "{summary}");
 }
 
 #[test]
@@ -1081,6 +1078,6 @@ fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
     assert_eq!(failure["balanced_transitions"]["share"], 0);
     assert_eq!(failure["interpretations"], serde_json::json!([]));
     for text in [&html, &summary] {
-        assert!(!text.contains("balanced"), "{text}");
+        assert!(!text.contains("are balanced"), "{text}");
     }
 }

@@ -134,7 +134,7 @@ dl.about dd { margin: 0; }
 <section aria-labelledby="disagree-heading">
 <h2 id="disagree-heading">Why rule sets can disagree</h2>
 <p>Each rule set has its own limits and measures flash area its own way. WCAG and the Trace proposal measure it within a small part of the viewer's vision, so a small flash area can fail them. Broadcast standards measure it against the whole frame. A video can pass one rule set and fail another, and seizurecheck gives no verdict across rule sets. A pass means the video meets that rule set's limits as seizurecheck measures them, nothing more.</p>
-<p>Two transitions, one up and one down in luminance or into and out of saturated red, make one flash. This report never plays the video and nothing in it moves; it shows still frames only.</p>
+<p>{{ flashes }} This report never plays the video and nothing in it moves; it shows still frames only.</p>
 </section>
 {% for rule_set in rule_sets %}
 <section class="rule-set" id="{{ rule_set.anchor }}" aria-labelledby="{{ rule_set.anchor }}-heading">

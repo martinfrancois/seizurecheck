@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Still frames come from a second pass over the file
 
+Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): the pass runs whenever the HTML report is written, which a run
+now does without being asked.
+
 ## Context and Problem Statement
 
 The HTML report shows a still frame for each failure, which the caller decodes

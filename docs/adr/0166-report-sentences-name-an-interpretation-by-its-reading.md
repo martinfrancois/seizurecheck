@@ -13,6 +13,9 @@ Narrowed by
 the motion note also says that a failure from motion alone may be a false alarm and that the
 flashing is real where an area lights up and goes dark in place.
 
+Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md): the summary no longer lists the interpretations; the reports
+still name each by its reading.
+
 ## Context and Problem Statement
 
 [ADR 0165](0165-a-failure-says-which-interpretations-it-rests-on.md) has a failure say which

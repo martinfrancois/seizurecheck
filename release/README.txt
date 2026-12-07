@@ -10,8 +10,10 @@ video is safe.
 Run it
 ------
 
-  seizurecheck video.mp4                                  every rule set, summary on screen
+  seizurecheck video.mp4                                  every rule set, summary on screen,
+                                                          HTML report in the current folder
   seizurecheck --json report.json --html report.html video.mp4
+  seizurecheck --no-html video.mp4                        no HTML report
   seizurecheck --help                                     every option and rule set
 
 Exit code 0: every checked rule set passes. 1: at least one fails. 2: no

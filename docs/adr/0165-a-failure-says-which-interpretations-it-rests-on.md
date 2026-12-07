@@ -12,6 +12,9 @@ Narrowed by [ADR 0166](0166-report-sentences-name-an-interpretation-by-its-readi
 sentences under a failure name each interpretation by its applied reading from the table below,
 with its identifier in parentheses, and the JSON report gives that reading.
 
+Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md): the summary no longer says what the lenient readings do to a
+failure or a rule set. The HTML and JSON reports still do.
+
 ## Context and Problem Statement
 
 Step 4 of the [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a

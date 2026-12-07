@@ -167,7 +167,9 @@ fn built_program(repository: &Path) -> Result<PathBuf, String> {
             .args(["build", "--locked", "--package", dist::PACKAGE])
             .current_dir(repository),
     )?;
-    Ok(dist::target_directory(repository)
+    // Cargo resolves a relative CARGO_TARGET_DIR against the directory it builds in.
+    Ok(repository
+        .join(dist::target_directory(repository))
         .join("debug")
         .join(format!("{}{}", dist::PROGRAM, env::consts::EXE_SUFFIX)))
 }
@@ -183,10 +185,19 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
         Program::Path(path) => path,
         Program::Archive(archive) => unpack(&archive, &scratch.0.join("archive"))?,
     };
+    // The program runs in the scratch directory, so a relative path must not resolve there. A
+    // bare name is looked up on PATH and stays as it is.
+    let program = if program.components().count() > 1 {
+        std::path::absolute(&program).map_err(|error| cannot("resolve", &program, &error))?
+    } else {
+        program
+    };
     let video = scratch.0.join("smoke-test.png");
     write_video(&video, FAST)?;
     let report = scratch.0.join("report.json");
+    // The command writes its HTML report into the working directory without being asked.
     let output = Command::new(&program)
+        .current_dir(&scratch.0)
         .arg("--json")
         .arg(&report)
         .arg(&video)
@@ -199,6 +210,14 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
             program.display(),
             output.status,
             String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let html = scratch.0.join("smoke-test.png.seizurecheck.html");
+    let page = fs::read_to_string(&html).map_err(|error| cannot("read", &html, &error))?;
+    if !page.starts_with("<!DOCTYPE html>") {
+        return Err(format!(
+            "{} holds no HTML report.\n{summary}",
+            html.display()
         ));
     }
     let text = fs::read_to_string(&report).map_err(|error| cannot("read", &report, &error))?;

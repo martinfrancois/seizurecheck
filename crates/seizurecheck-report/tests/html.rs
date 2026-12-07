@@ -614,6 +614,33 @@ fn says_when_a_count_is_a_lower_bound() {
     );
 }
 
+/// The words the summary opens with and gives after the verdicts are the HTML report's.
+#[test]
+fn a_summary_can_print_the_counts_and_the_flash_sentence_of_the_report() {
+    let counts = seizurecheck_report::verdict_counts_in_words(&[itu(), wcag(), nhk()]);
+
+    assert_eq!(counts, "3 rule sets checked: 2 fail, 1 passes.");
+    assert!(html().contains(&counts), "{}", html());
+    assert_eq!(
+        seizurecheck_report::verdict_counts_in_words(&[itu()]),
+        "1 rule set checked: 1 fails, 0 pass."
+    );
+    assert_eq!(
+        seizurecheck_report::TRANSITIONS_MAKE_FLASHES,
+        "Two transitions, one up and one down in luminance or into and out of saturated red, \
+         make one flash."
+    );
+    assert!(html().contains(seizurecheck_report::TRANSITIONS_MAKE_FLASHES));
+    assert_eq!(
+        seizurecheck_report::reading_the_output_url(),
+        "https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md"
+    );
+    assert_eq!(
+        one_to_seven_seconds().in_sentences().join(" "),
+        one_to_seven_seconds().in_words()
+    );
+}
+
 #[test]
 fn prints_the_evidence_notes_of_a_rule_set() {
     let html = html();
@@ -866,6 +893,30 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
         .in_words(),
         "a 509 x 286 mm screen seen from 711 mm"
     );
+    assert_eq!(
+        ViewingCondition::Stated {
+            screen_width_mm: 509,
+            screen_height_mm: 286,
+            viewing_distance_mm: 711,
+        }
+        .assumption_in_words(true),
+        None
+    );
+    assert_eq!(
+        default_viewing_condition()
+            .assumption_in_words(true)
+            .as_deref(),
+        Some(
+            "the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 \
+             picture heights"
+        )
+    );
+    assert_eq!(
+        default_viewing_condition()
+            .assumption_in_words(false)
+            .as_deref(),
+        Some("the video fills a 1920 x 1080 CSS-pixel display")
+    );
     assert!(
         html().contains("at least 7 transitions in one second (the limit is 6; more than 6 fails)")
     );
@@ -889,10 +940,10 @@ fn says_first_that_only_a_time_range_was_checked() {
     .to_html(&stills())
     .expect("the stills match failures");
 
-    let note = "Only part of the file was checked: from 0:01.00 to 0:07.00, as if the file began \
-                at 0:00.00. Each verdict covers this time range only. It says nothing about the \
-                rest of the file, and a check of the whole file can give another result in this \
-                time range.";
+    let note = "Only part of the file was checked: from 0:01.00 to 0:07.00. seizurecheck read from \
+                0:00.00, so that the flashes and patterns just before the range count. Each \
+                verdict covers this time range only and says nothing about the rest of the file. \
+                A check of the whole file can give another result in this time range.";
     let header = &html[..html.find("</header>").expect("a header")];
     assert!(header.contains(note), "{header}");
     assert!(html.contains("<dt>Time range checked</dt>"));
@@ -1104,4 +1155,28 @@ fn draws_the_count_above_which_the_relaxed_tier_applies() {
     ));
     assert!(html.contains("Limit for luminance flashes: 10; more than 10 fails"));
     assert!(html.contains("Limit for scene changes: 3; more than 3 fails"));
+}
+
+#[test]
+fn a_summary_can_list_the_failures_of_a_rule_set_from_the_earliest_start() {
+    let mut rule_set = support::itu();
+    let [luminance, red] = <[_; 2]>::try_from(rule_set.failures.clone()).expect("two failures");
+    let mut at_the_same_time_as_red = luminance.clone();
+    at_the_same_time_as_red.start = time(5, 1);
+    rule_set.failures = vec![red, luminance, at_the_same_time_as_red];
+
+    let starts: Vec<(FailureKind, String)> = rule_set
+        .failures_in_time_order()
+        .into_iter()
+        .map(|failure| (failure.kind, failure.start.in_words()))
+        .collect();
+
+    assert_eq!(
+        starts,
+        [
+            (FailureKind::LuminanceFlash, "0:02.23".to_owned()),
+            (FailureKind::RedFlash, "0:05.00".to_owned()),
+            (FailureKind::LuminanceFlash, "0:05.00".to_owned()),
+        ]
+    );
 }
