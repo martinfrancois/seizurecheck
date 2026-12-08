@@ -226,7 +226,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | [HDR](docs/what-makes-seizurecheck-different.md) | Measures SDR, PQ and HLG in cd/m2; refuses a colour description it has no model for ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)). | |
 | [Damaged file](docs/reading-the-output.md#a-file-without-errors-is-no-proof-that-it-is-complete) | No verdict for damage it finds, with the reason and the place: a verdict could miss lost pictures ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)). | |
 | [Time range](docs/reading-the-output.md#checking-a-time-range) | Checks the whole file; with a range, a pass covers that range only ([ADR 0154](docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md)). | `--from`, `--to` |
-| [Interlaced video](docs/reading-the-output.md#interlaced-video-and-field-presentation) | Measures each frame as decoded, both fields woven; measuring fields assumes how a player shows them ([ADR 0264](docs/adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md)). | `--presentation` |
+| [Interlaced video](docs/reading-the-output.md#interlaced-video) | Measures the frames as decoded and, where the field model admits the file, each field on its own; a rule set fails when either fails ([ADR 0364](docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md)). | |
 
 ### Options
 
@@ -245,7 +245,6 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | `--threads <N>` | Analyse on N threads; one per processor by default ([ADR 0125](docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md)). Same verdicts for every N. |
 | `--memory-mb <MEGABYTES>` | The memory the analysis may take. By default, what the system has available. |
 | `--color <WHEN>` | `auto` colours the summary when standard output is a terminal and `NO_COLOR` is unset or empty; `always` or `never` decide it. A verdict is a symbol and a word either way. |
-| `--presentation <MODEL>` | `spatial-bob-repeat` measures each field of [interlaced video](docs/reading-the-output.md#interlaced-video-and-field-presentation). |
 | `--help` | Print the help. Takes no other argument, so `--help` given with a file is an error, not a pass ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
 | `--version` | Print the name and version. Takes no other argument. |
 

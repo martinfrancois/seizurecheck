@@ -8,6 +8,10 @@ informed: [Future maintainers]
 
 # Interlaced presentation is an explicit spatial-bob assumption
 
+Narrowed by [ADR 0364](0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): the
+command measures the fields of every interlaced file the model admits, next to the stored
+pictures, and `--presentation` is gone.
+
 ## Context and Problem Statement
 
 [Issue 264](https://github.com/martinfrancois/seizurecheck/issues/264) records a field-rate

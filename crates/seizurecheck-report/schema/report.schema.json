@@ -15,7 +15,7 @@
       }
     },
     "presentation": {
-      "description": "Explicit presentation assumption and source correspondence, absent for stored pictures.",
+      "description": "The measurement of an interlaced file's fields, each shown on its own, next to the\nmeasurement of its frames as decoded. Present only when the fields were measured; each\nfailure and warning then says in `found_in` which of the two found it.",
       "anyOf": [
         {
           "$ref": "#/$defs/PresentationReport"
@@ -431,6 +431,17 @@
             }
           ]
         },
+        "found_in": {
+          "description": "Which measurement found the failure, in a report whose `presentation` says that the\nfields of an interlaced file were measured as well as its frames. Left out when the frames\nas decoded were the only measurement.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FoundIn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "interpretations": {
           "description": "Identifiers of the interpretations this failure relied on besides those its rule set\nrelies on for every failure.",
           "type": "array",
@@ -556,6 +567,39 @@
           "description": "The decoder's retained per-picture flags.",
           "type": "string",
           "const": "decoder-output"
+        }
+      ]
+    },
+    "FieldsStopped": {
+      "description": "Where the model stopped measuring the fields before the end.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "The end of the last field measured.",
+          "$ref": "#/$defs/Time"
+        },
+        "reason": {
+          "description": "What in the file the model could not measure, as the model's refusal or the decoder's\nerror says it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "reason"
+      ]
+    },
+    "FoundIn": {
+      "description": "The measurement of an interlaced file that found a failure or a warning.",
+      "oneOf": [
+        {
+          "description": "The frames as decoded, with the two fields of an interlaced frame woven into one picture.",
+          "type": "string",
+          "const": "frames"
+        },
+        {
+          "description": "The fields, each shown on its own as the model in `presentation` reconstructs it.",
+          "type": "string",
+          "const": "fields"
         }
       ]
     },
@@ -985,7 +1029,7 @@
       ]
     },
     "PresentationReport": {
-      "description": "The explicit presentation measured instead of stored pictures.",
+      "description": "The measurement of an interlaced file's fields, each shown on its own under a named model, and\nthe source picture and field of each failure found in the fields.",
       "type": "object",
       "properties": {
         "analysis_field_order": {
@@ -997,7 +1041,7 @@
           "type": "string"
         },
         "failures": {
-          "description": "Source correspondence for each reported failure.",
+          "description": "The source picture and field of each failure found in the fields.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PresentationFailure"
@@ -1034,6 +1078,17 @@
         "source_video": {
           "description": "Stored-picture format before reconstruction.",
           "$ref": "#/$defs/Video"
+        },
+        "stopped": {
+          "description": "Where and why the model stopped before the end of the file or of the time range, or null\nwhen it measured the fields to the end. The fields after that time are not measured, and\n`not_checked` names flashes between the fields.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldsStopped"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1565,6 +1620,17 @@
         "end": {
           "description": "When it ends.",
           "$ref": "#/$defs/Time"
+        },
+        "found_in": {
+          "description": "Which measurement raised the warning, as `found_in` of a failure says.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FoundIn"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "interpretations": {
           "description": "Identifiers of the interpretations it relied on.",

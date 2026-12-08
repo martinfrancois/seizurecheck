@@ -13,8 +13,15 @@ One full-height picture measured at an exact time under a named presentation mod
 the source picture and either its top field, bottom field or whole picture.
 
 **Spatial-bob-repeat**:
-An explicit presentation assumption that reconstructs each field by repeating rows from that
-field. It describes the pictures being measured, not the display used by an unknown player.
+A presentation assumption that reconstructs each field by repeating rows from that field. It
+describes the pictures being measured, not the display used by an unknown player.
+
+**Frames and fields**:
+The two measurements of an interlaced file that spatial-bob-repeat admits. The frames are the
+source pictures as decoded, both fields woven into one picture; the fields are the presentation
+samples. A rule set fails when either fails, and each failure names the measurement that found
+it.
+_Avoid_: Presentation, for the measurement a user sees; stored pictures, in user-facing text
 
 **Standard**:
 A published photosensitive epilepsy guideline identified by name and version, for example ITU-R

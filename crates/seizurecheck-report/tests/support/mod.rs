@@ -233,6 +233,7 @@ pub fn itu() -> RuleSetResult {
                 lenient_readings_not_evaluated: vec!["flash-area-per-pixel".to_owned()],
                 pattern: None,
                 balanced_transitions: balanced(2_400_000, 1_464_000),
+                found_in: None,
             },
             Failure {
                 focus: None,
@@ -257,6 +258,7 @@ pub fn itu() -> RuleSetResult {
                 lenient_readings_not_evaluated: vec![],
                 pattern: None,
                 balanced_transitions: None,
+                found_in: None,
             },
         ],
         warnings: vec![],
@@ -328,6 +330,7 @@ pub fn wcag() -> RuleSetResult {
             pattern: None,
             // Under an eighth, so the failure names no interpretation.
             balanced_transitions: balanced(390_000, 7_800),
+            found_in: None,
         }],
         warnings: vec![],
         interpretations: vec![],
@@ -372,6 +375,7 @@ pub fn nhk() -> RuleSetResult {
             area: whole_frame_over_a_quarter(),
             interpretations: vec![],
             uncounted: None,
+            found_in: None,
         }],
         interpretations: vec![],
         transition_counts: vec![CountStretch {
@@ -432,6 +436,7 @@ fn nhk_failure(limit: Limit, start: u64, end: u64, measurements: Vec<Measurement
         lenient_readings_not_evaluated: vec![],
         pattern: None,
         balanced_transitions: None,
+        found_in: None,
     }
 }
 
@@ -530,6 +535,7 @@ pub fn iso() -> RuleSetResult {
             area: whole_frame_over_a_quarter(),
             interpretations: vec![],
             uncounted: None,
+            found_in: None,
         }],
         interpretations: vec![],
         transition_counts: vec![CountStretch {
@@ -595,6 +601,7 @@ pub fn itu_pattern() -> RuleSetResult {
             incoherent_pixels: 518_400,
             checkerboard_pixels: 207_360,
         }),
+        found_in: None,
     };
     RuleSetResult {
         failures: vec![Failure {
@@ -634,6 +641,7 @@ pub fn itu_pattern() -> RuleSetResult {
                 even_pixels: 687_360,
             }),
             balanced_transitions: None,
+            found_in: None,
         }],
         warnings: vec![
             warning(WarningKind::PatternsAddUp, 63, 75),

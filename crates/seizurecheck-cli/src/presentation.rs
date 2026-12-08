@@ -1,22 +1,29 @@
-//! Reporting of the single decoder presentation adapter.
+//! Reporting of the field measurement of an interlaced file.
 
 use seizurecheck_core::analysis::FrameTime;
 use seizurecheck_core::frame::FieldOrder;
 use seizurecheck_core::presentation::{IntervalOrigin, SourceField};
 use seizurecheck_decode::{Notes, PresentationState};
 use seizurecheck_report::{
-    FieldOrderOrigin, PresentationFailure, PresentationField, PresentationIntervalOrigin,
-    PresentationModel, PresentationOrder, PresentationReport, SourceSample,
+    FieldOrderOrigin, FieldsStopped, PresentationFailure, PresentationField,
+    PresentationIntervalOrigin, PresentationModel, PresentationOrder, PresentationReport,
+    SourceSample,
 };
 
 use crate::mapping::{self, Clock};
 
-/// The named assumption shown in every explicit-presentation output.
+/// The named assumption shown in every output of a file whose fields were measured.
 pub const ASSUMPTION: &str = "spatial-bob-repeat repeats rows from the same field at exact half-picture intervals. This measures a declared reconstruction; it does not identify an unknown player's display or distinguish static fine detail from field flashes.";
 
+/// The field measurement as the report states it: the model, its counts, where it stopped if it
+/// did, and the source picture and field of each failure of `entries`, the fields' own. A
+/// rule set's failures found in the fields follow those of `frames`, its entries measured on the
+/// frames as decoded.
 pub fn report(
     state: PresentationState,
+    stopped: Option<FieldsStopped>,
     entries: &[mapping::Entry],
+    frames: &[mapping::Entry],
     clock: Clock,
     notes: &Notes,
 ) -> Result<PresentationReport, String> {
@@ -38,7 +45,15 @@ pub fn report(
         })
     };
     let mut failures = Vec::new();
-    for entry in entries {
+    for (position, entry) in entries.iter().enumerate() {
+        let before = frames
+            .get(position)
+            .filter(|frames| frames.result.id == entry.result.id)
+            .map(|frames| frames.result.failures.len())
+            .ok_or_else(|| {
+                "cannot map presentation failures: expected the same rule sets on the frames"
+                    .to_owned()
+            })?;
         if entry.result.failures.len() != entry.stills.len() {
             return Err(
                 "cannot map presentation failures: expected one still identity per failure"
@@ -49,7 +64,7 @@ pub fn report(
         {
             failures.push(PresentationFailure {
                 rule_set: entry.result.id.clone(),
-                failure: index as u64,
+                failure: (before + index) as u64,
                 first: locate(still.frame)?,
                 last: locate(still.end)?,
                 focus: failure.focus.map(|_| locate(still.frame)).transpose()?,
@@ -71,6 +86,7 @@ pub fn report(
         analysis_field_order: PresentationOrder::Progressive,
         source_pictures: state.source_pictures,
         samples: state.samples,
+        stopped,
         interval_origin: match state.interval_origin {
             IntervalOrigin::AviStreamHeader => PresentationIntervalOrigin::AviStreamHeader,
             IntervalOrigin::Mpeg2Sequence => PresentationIntervalOrigin::Mpeg2Sequence,

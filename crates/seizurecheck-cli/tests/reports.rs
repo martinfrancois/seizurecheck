@@ -270,7 +270,8 @@ fn the_example_reports_name_what_the_command_does_not_check_in_a_video_without_f
 
 #[test]
 fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
-    let video = fixture("mpeg2-interlaced-tff.ts");
+    // MPEG-2 field pictures are outside the field model, so only the frames are measured.
+    let video = fixture("mpeg2-field-pictures-bottom-first.ts");
     let report = json(&seizurecheck([
         "--standard".as_ref(),
         "ofcom-annex-1".as_ref(),
@@ -1919,10 +1920,18 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
 }
 
 fn decode_still(html: &str) -> Picture {
-    let start = html.find("data:image/png;base64,").expect("a still") + 22;
-    let end = start + html[start..].find('"').expect("the end of the address");
+    decode_nth_still(html, 0)
+}
+
+/// The still of failure `n`, counted from 0 in the order of the report, as a picture.
+fn decode_nth_still(html: &str, n: usize) -> Picture {
+    let address = html
+        .split("data:image/png;base64,")
+        .nth(n + 1)
+        .expect("a still");
+    let end = address.find('"').expect("the end of the address");
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&html[start..end])
+        .decode(&address[..end])
         .expect("base64");
     let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
         .read_info()
@@ -1989,7 +1998,7 @@ fn the_test_inputs_decode_to_the_samples_they_were_written_with() {
 }
 
 #[test]
-fn field_presentation_replays_the_reported_source_field() {
+fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
     for (name, field, inside) in [
         ("ffv1-field-patch-tff.avi", "bottom", BLACK),
         ("ffv1-field-patch-bff.avi", "top", WHITE),
@@ -2001,8 +2010,6 @@ fn field_presentation_replays_the_reported_source_field() {
             file.as_os_str(),
             "--standard".as_ref(),
             "wcag-2-3-1".as_ref(),
-            "--presentation".as_ref(),
-            "spatial-bob-repeat".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
             "--html".as_ref(),
@@ -2037,41 +2044,100 @@ fn field_presentation_replays_the_reported_source_field() {
 }
 
 #[test]
-fn field_presentation_refuses_unknown_source_without_fresh_reports() {
-    let directory = scratch("field-presentation-unknown");
-    let json_path = directory.join("report.json");
+fn the_html_report_names_the_measurement_of_each_failure() {
+    let directory = scratch("found-in-html");
     let html_path = directory.join("report.html");
-    for name in ["raw-rgb24.nut", "mpeg2-field-patch-missing-pts.ts"] {
-        let file = fixture(name);
-        let output = seizurecheck([
-            file.as_os_str(),
-            "--presentation".as_ref(),
-            "spatial-bob-repeat".as_ref(),
-            "--json".as_ref(),
-            json_path.as_os_str(),
-            "--html".as_ref(),
-            html_path.as_os_str(),
-        ]);
-        support::assert_no_verdict(&output);
-        assert!(stderr(&output).contains("exact source timing"));
-        assert!(!json_path.exists());
-        assert!(!html_path.exists());
+    let output = seizurecheck([
+        fixture("ffv1-field-patch-tff.avi").as_os_str(),
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(html_path).unwrap();
+    let frames = "Found in the frames as decoded, both fields woven into one picture.";
+    let fields = "Found in the fields, each shown on its own.";
+    // The stationary pattern is found in the frames, the luminance flash in the fields.
+    let cards: Vec<&str> = html
+        .split("<article class=\"card failure\">")
+        .skip(1)
+        .collect();
+    assert_eq!(cards.len(), 2);
+    for card in cards {
+        let card = card.split("</article>").next().unwrap();
+        if card.contains("Stationary pattern") {
+            assert!(card.contains(frames) && !card.contains(fields), "{card}");
+        } else {
+            assert!(card.contains("Luminance flashes"), "{card}");
+            assert!(card.contains(fields) && !card.contains(frames), "{card}");
+        }
     }
 }
 
 #[test]
-fn field_presentation_clips_at_field_boundaries_without_counting_prefetch() {
+fn the_html_report_says_where_the_fields_stopped() {
+    let directory = scratch("fields-stopped-part-way");
+    let html_path = directory.join("report.html");
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-missing-a-late-pts.ts").as_os_str(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        summary.contains("The fields were measured up to 0:00.72 only, where the model stopped"),
+        "{summary}"
+    );
+    let html = fs::read_to_string(html_path).unwrap();
+    assert!(html.contains("The fields were measured up to 0:00.72 only"));
+}
+
+#[test]
+fn a_file_the_field_model_refuses_at_its_first_picture_is_measured_as_frames() {
+    // The second picture has no time, so the model cannot prove how long the first one lasts.
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-missing-pts.ts").as_os_str(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    // The woven comb of the frames fails the pattern rules.
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert!(report.get("presentation").is_none());
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!([
+            "flashes on an object that moves across the picture",
+            "flashes between the two fields of an interlaced frame"
+        ])
+    );
+    let failures = report["rule_sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|rule_set| rule_set["failures"].as_array().unwrap());
+    assert!(
+        failures
+            .into_iter()
+            .all(|failure| failure.get("found_in").is_none())
+    );
+}
+
+#[test]
+fn the_fields_are_clipped_at_field_boundaries_without_counting_prefetch() {
     let file = fixture("ffv1-field-patch-tff.avi");
-    for (from, to, first, picture, field, samples, pictures) in [
-        ("0.14", "0.15", 7, 3, "bottom", 8, 4),
-        ("0.16", "0.17", 8, 4, "top", 9, 5),
+    // Each range holds the start of a frame, as the frames are measured over the same range:
+    // the first begins on the bottom field of picture 3 and ends after the top field of 4.
+    for (from, to, first, last, picture, field, samples, pictures) in [
+        ("0.14", "0.17", 7, 8, 3, "bottom", 9, 5),
+        ("0.16", "0.17", 8, 8, 4, "top", 9, 5),
     ] {
         let output = seizurecheck([
             file.as_os_str(),
             "--standard".as_ref(),
             "wcag-2-3-1".as_ref(),
-            "--presentation".as_ref(),
-            "spatial-bob-repeat".as_ref(),
             "--from".as_ref(),
             from.as_ref(),
             "--to".as_ref(),
@@ -2083,7 +2149,7 @@ fn field_presentation_clips_at_field_boundaries_without_counting_prefetch() {
         let report = json(&output);
         let failure = &report["presentation"]["failures"][0];
         assert_eq!(failure["first"]["sample"], first);
-        assert_eq!(failure["last"]["sample"], first);
+        assert_eq!(failure["last"]["sample"], last);
         assert_eq!(failure["first"]["picture"], picture);
         assert_eq!(failure["first"]["field"], field);
         // The Ended sample and peeked next sample have both been decoded by now.
@@ -2095,7 +2161,7 @@ fn field_presentation_clips_at_field_boundaries_without_counting_prefetch() {
 }
 
 #[test]
-fn field_presentation_maps_every_reported_pattern_failure() {
+fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
     let directory = scratch("field-presentation-pattern");
     let html_path = directory.join("report.html");
     let file = fixture("ffv1-field-stripes-tff.avi");
@@ -2107,8 +2173,6 @@ fn field_presentation_maps_every_reported_pattern_failure() {
         "100x64".as_ref(),
         "--viewing-distance-mm".as_ref(),
         "1000".as_ref(),
-        "--presentation".as_ref(),
-        "spatial-bob-repeat".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
         "--html".as_ref(),
@@ -2124,9 +2188,16 @@ fn field_presentation_maps_every_reported_pattern_failure() {
             .iter()
             .all(|failure| failure["kind"] == "stationary_pattern")
     );
+    let in_fields: Vec<(usize, &serde_json::Value)> = failures
+        .iter()
+        .enumerate()
+        .filter(|(_, failure)| failure["found_in"] == "fields")
+        .collect();
+    assert_ne!(in_fields.len(), 0);
+    let first_in_fields = in_fields[0].0;
     let identities = report["presentation"]["failures"].as_array().unwrap();
-    assert_eq!(identities.len(), failures.len());
-    for (index, (failure, identity)) in failures.iter().zip(identities).enumerate() {
+    assert_eq!(identities.len(), in_fields.len());
+    for ((index, failure), identity) in in_fields.into_iter().zip(identities) {
         assert_eq!(identity["rule_set"], "itu-r-bt1702-3");
         assert_eq!(identity["failure"], index);
         assert_eq!(identity["first"]["time"], failure["start"]);
@@ -2139,7 +2210,8 @@ fn field_presentation_maps_every_reported_pattern_failure() {
         failures.len()
     );
     assert!(html.contains("source picture"));
-    let still = decode_still(&html);
+    // The still of a failure found in the fields replays the fields.
+    let still = decode_nth_still(&html, first_in_fields);
     for row in 0..64 {
         assert_eq!(still.pixel(2, row), WHITE);
         assert_eq!(still.pixel(7, row), BLACK);

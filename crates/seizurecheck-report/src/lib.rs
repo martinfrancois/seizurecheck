@@ -27,11 +27,11 @@ pub use html::{Still, StillImage, TRANSITIONS_MAKE_FLASHES, verdict_counts_in_wo
 pub use model::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
     CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
-    FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
-    PhotometricModel, PresentationFailure, PresentationReport, Quantity, Region, Report,
-    RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, SourceSample, StripePeriod, Time,
-    TimeRange, UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition,
-    WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
+    FieldsStopped, FoundIn, FrameRate, InputFile, Interpretation, LenientReading, Limit,
+    Measurement, Number, PatternFound, PhotometricModel, PresentationFailure, PresentationReport,
+    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, SourceSample,
+    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
+    ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };
 
 /// The address of the page that lists every known case a pass does not cover, at the release

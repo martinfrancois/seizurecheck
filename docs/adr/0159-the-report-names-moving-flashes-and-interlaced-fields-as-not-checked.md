@@ -11,6 +11,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the case reads "flashes on an object that moves across the picture",
 so that nobody takes it for motion, which counts as flashing.
 
+Narrowed by [ADR 0364](0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): a report
+whose fields the field model measured to the end does not name flashes between the two fields,
+and the test of this note runs on `mpeg2-field-pictures-bottom-first.ts`, which the model does not
+admit.
+
 ## Context and Problem Statement
 
 `docs/reading-the-output.md` promised that the summary and both reports name each kind of hazard

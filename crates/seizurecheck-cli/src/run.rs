@@ -13,10 +13,11 @@ use std::sync::mpsc;
 use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, AnalysisError, Analyzer, Offered, not_checked};
-use seizurecheck_core::frame::{Frame, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{
-    Notes, Options, PresentationDecodeError, PresentationState, PresentedVideo, VideoInfo,
+    Notes, Options, Presentation, PresentationDecodeError, PresentationState, PresentedVideo,
+    VideoInfo,
 };
 use seizurecheck_report::{self as report, InputFile, Report, Sha3Digest, Verdict};
 use sha3::{Digest as _, Sha3_256};
@@ -93,7 +94,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
     let input = input_file(path)?;
     let options = decoder_options();
-    let mut video = PresentedVideo::open_with(path, &options, check.presentation)
+    let mut video = PresentedVideo::open_with(path, &options, Presentation::StoredPictures)
         .map_err(|error| NoVerdict::file(path, error))?;
     let info = video.info().clone();
     // Without this, a verdict could rest on a picture that a player crops before showing it.
@@ -102,28 +103,11 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
-    if let Some(allowed) = check
-        .memory
-        .map(memory::Allowed::Stated)
-        .or_else(|| memory::available().map(memory::Allowed::Available))
-    {
-        match memory::fit(
-            info.format.width,
-            info.format.height,
-            info.frame_rate
-                .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator))),
-            &check.rule_sets,
-            allowed,
-        ) {
-            memory::Fit::Enough => {}
-            // The analysis starts: typical video fits, and the user learns before it starts that
-            // the system may end it.
-            memory::Fit::Perhaps(warning) => {
-                let line = format!("seizurecheck: warning: {}: {warning}.", path.display());
-                let _ = writeln!(io::stderr(), "{}", terminal::line(&line));
-            }
-            memory::Fit::Short(refusal) => return Err(NoVerdict::file(path, refusal)),
-        }
+    let frames_fit = memory_fit(check, &info, 1);
+    match &frames_fit {
+        memory::Fit::Enough => {}
+        memory::Fit::Perhaps(warning) => warn_of_memory(path, warning),
+        memory::Fit::Short(refusal) => return Err(NoVerdict::file(path, refusal)),
     }
     let first = video
         .next()
@@ -145,8 +129,14 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         })
         .transpose()
         .map_err(NoVerdict::run)?;
-    let (file_read, notes, presentation) =
-        decode(video, first, &mut analyzer, &mut progress, path)?;
+    let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    if let Some(error) = read.refused {
+        return Err(NoVerdict::file(path, error));
+    }
+    if read.offers_one_frame {
+        return Err(NoVerdict::still(path));
+    }
+    let (file_read, notes) = (read.decoded, read.notes);
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
         && let Some(beyond) = time_range::beyond_the_file(range, end)
@@ -157,13 +147,32 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?;
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
-    let entries = mapping::entries(
-        &analysis,
-        file_read.clock,
-        &decided,
-        check.time_range.and_then(TimeRange::to),
-    )
-    .map_err(NoVerdict::run)?;
+    let range_end = check.time_range.and_then(TimeRange::to);
+    let frame_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
+        .map_err(NoVerdict::run)?;
+    // Why an interlaced file is measured twice:
+    // docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md.
+    let fields = if decoder::has_interlaced_frames(&info, &notes) {
+        measure_fields(check, path, &options, &info, &input.name, &frames_fit)?
+    } else {
+        FieldMeasurement::NotAdmitted
+    };
+    let field_entries = match &fields {
+        FieldMeasurement::Measured(fields) => Some(
+            mapping::entries(
+                &fields.analysis,
+                fields.decoded.clock,
+                &decoder::interpretations(&info, &fields.notes, &options, fields.decoded.clock),
+                range_end,
+            )
+            .map_err(NoVerdict::run)?,
+        ),
+        FieldMeasurement::NotAdmitted | FieldMeasurement::NotMeasured(_) => None,
+    };
+    let entries = match &field_entries {
+        Some(field_entries) => both_ways(&frame_entries, field_entries)?,
+        None => frame_entries.clone(),
+    };
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
     let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
@@ -171,29 +180,43 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         .map_err(NoVerdict::run)?;
     let empty_frame_slots = video.empty_frame_slots;
     let unstated_length = video.unstated_length;
-    let unchecked = if presentation.is_some() {
-        not_checked(false).into_iter().map(str::to_owned).collect()
-    } else {
-        unchecked(&info, &notes)
+    let unchecked = match &fields {
+        FieldMeasurement::Measured(fields) if fields.stopped.is_none() => {
+            not_checked(false).into_iter().map(str::to_owned).collect()
+        }
+        _ => unchecked(&info, &notes),
     };
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
-    let mut report = Report::new(
-        env!("CARGO_PKG_VERSION"),
-        input.clone(),
-        video,
-        viewing_condition.clone(),
-        unchecked.clone(),
-        entries.iter().map(|entry| entry.result.clone()).collect(),
-    )
-    .map_err(inconsistent)?;
-    if let Some(presentation) = presentation {
-        report = report
-            .with_presentation(
-                crate::presentation::report(presentation, &entries, file_read.clock, &notes)
-                    .map_err(NoVerdict::run)?,
+    let results = entries.iter().map(|entry| entry.result.clone()).collect();
+    let tool_version = env!("CARGO_PKG_VERSION");
+    let mut report = match (&fields, &field_entries) {
+        (FieldMeasurement::Measured(fields), Some(field_entries)) => Report::measured_both_ways(
+            tool_version,
+            input.clone(),
+            video,
+            viewing_condition.clone(),
+            unchecked.clone(),
+            results,
+            crate::presentation::report(
+                fields.state,
+                fields.stopped.clone(),
+                field_entries,
+                &frame_entries,
+                fields.decoded.clock,
+                &fields.notes,
             )
-            .map_err(inconsistent)?;
+            .map_err(NoVerdict::run)?,
+        ),
+        _ => Report::new(
+            tool_version,
+            input.clone(),
+            video,
+            viewing_condition.clone(),
+            unchecked.clone(),
+            results,
+        ),
     }
+    .map_err(inconsistent)?;
     let stated = limited.map(|(range, margins)| file_read.stated(range, margins));
     if let Some(stated) = stated {
         report = report.of_time_range(stated).map_err(inconsistent)?;
@@ -212,8 +235,21 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let mut automatic_page = None;
     if check.html.path().is_some() || automatic {
         progress.step("reading the still frames");
-        let wanted = wanted_stills(&entries, file_read.clock).map_err(NoVerdict::run)?;
-        let stills = stills::read(path, &options, check.presentation, presentation, &wanted)?;
+        let wanted =
+            wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+        let mut stills = stills::read(path, &options, Presentation::StoredPictures, None, &wanted)?;
+        if let (FieldMeasurement::Measured(fields), Some(field_entries)) = (&fields, &field_entries)
+        {
+            let wanted = wanted_stills(field_entries, Some(&frame_entries), fields.decoded.clock)
+                .map_err(NoVerdict::run)?;
+            stills.extend(stills::read(
+                path,
+                &options,
+                Presentation::SpatialBobRepeat,
+                Some(fields.state),
+                &wanted,
+            )?);
+        }
         let page = report
             .to_html(&stills)
             .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
@@ -249,7 +285,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
                     viewing_condition: &viewing_condition,
                     notices: notices(&info, empty_frame_slots, unstated_length)
                         .into_iter()
-                        .chain(presentation.map(|_| crate::presentation::ASSUMPTION.to_owned()))
+                        .chain(fields.notices())
                         .collect(),
                     not_checked: &unchecked,
                     time_range: stated,
@@ -294,6 +330,221 @@ fn unchecked(info: &VideoInfo, notes: &Notes) -> Vec<String> {
     not_checked(decoder::has_interlaced_frames(info, notes))
         .into_iter()
         .map(str::to_owned)
+        .collect()
+}
+
+/// Whether an analysis of pictures of the file at `rate_factor` times its frame rate fits in the
+/// memory it may take. Without this, a picture too large for the machine ends the run with the
+/// system's kill or an aborted allocation, and no message that says why.
+fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
+    let Some(allowed) = check
+        .memory
+        .map(memory::Allowed::Stated)
+        .or_else(|| memory::available().map(memory::Allowed::Available))
+    else {
+        return memory::Fit::Enough;
+    };
+    memory::fit(
+        info.format.width,
+        info.format.height,
+        info.frame_rate.map(|rate| {
+            (u64::from(rate.numerator) * rate_factor).div_ceil(u64::from(rate.denominator))
+        }),
+        &check.rule_sets,
+        allowed,
+    )
+}
+
+/// Writes the warning that an analysis may not fit in memory to standard error: the analysis
+/// starts, and the user learns before it starts that the system may end it.
+fn warn_of_memory(path: &Path, warning: &str) {
+    let line = format!("seizurecheck: warning: {}: {warning}.", path.display());
+    let _ = writeln!(io::stderr(), "{}", terminal::line(&line));
+}
+
+/// The warning that the analysis of the fields may not fit in memory, unless the frames gave the
+/// same words already: the user reads each warning once.
+fn field_memory_warning<'fit>(
+    frames: &memory::Fit,
+    fields: &'fit memory::Fit,
+) -> Option<&'fit str> {
+    match fields {
+        memory::Fit::Perhaps(warning) if fields != frames => Some(warning),
+        _ => None,
+    }
+}
+
+/// What came of measuring the fields of an interlaced file.
+enum FieldMeasurement {
+    /// The field model refused the first pictures, or the file is not interlaced: the frames as
+    /// decoded are the only measurement.
+    NotAdmitted,
+    /// The model admitted the file but measured no field of it: why. The analysis of the fields,
+    /// at twice the frame rate, would not fit in memory, or the model stopped before the time
+    /// range.
+    NotMeasured(String),
+    /// The fields were measured, from the start.
+    Measured(Box<Fields>),
+}
+
+/// The measurement of the fields of an interlaced file.
+struct Fields {
+    analysis: Analysis,
+    decoded: Decoded,
+    notes: Notes,
+    state: PresentationState,
+    /// Where and why the model stopped before the end, when it did.
+    stopped: Option<report::FieldsStopped>,
+}
+
+impl FieldMeasurement {
+    /// What the summary says about the fields.
+    fn notices(&self) -> Vec<String> {
+        match self {
+            Self::NotAdmitted => Vec::new(),
+            Self::NotMeasured(reason) => vec![format!("The fields were not measured: {reason}.")],
+            Self::Measured(fields) => std::iter::once(format!(
+                "Measured on the frames as decoded and on the fields, each on its own; a rule set \
+                 fails when either fails. {}",
+                crate::presentation::ASSUMPTION
+            ))
+            .chain(fields.stopped.as_ref().map(|stopped| {
+                format!(
+                    "The fields were measured up to {} only, where the model stopped: {}.",
+                    stopped.at.in_words(),
+                    stopped.reason
+                )
+            }))
+            .collect(),
+        }
+    }
+}
+
+/// Measures the fields of the interlaced file `path`, each shown on its own as the
+/// spatial-bob-repeat model reconstructs it, over the time range of `check`. A file the model
+/// does not admit from its first pictures on is not measured. Where the model stops later, the
+/// fields before that point keep what they found.
+fn measure_fields(
+    check: &Check,
+    path: &Path,
+    options: &Options,
+    info: &VideoInfo,
+    name: &str,
+    frames_fit: &memory::Fit,
+) -> Result<FieldMeasurement, NoVerdict> {
+    let mut video = PresentedVideo::open_with(path, options, Presentation::SpatialBobRepeat)
+        .map_err(|error| NoVerdict::file(path, error))?;
+    let first = match video.next() {
+        Some(Ok(first)) => first,
+        Some(Err(error)) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
+        Some(Err(_)) | None => return Ok(FieldMeasurement::NotAdmitted),
+    };
+    // A model that splits no picture into fields measures the frames again and checks no field.
+    if video
+        .state()
+        .is_none_or(|state| state.field_order == FieldOrder::Progressive)
+    {
+        return Ok(FieldMeasurement::NotAdmitted);
+    }
+    let fields_fit = memory_fit(check, info, 2);
+    if let memory::Fit::Short(short) = fields_fit {
+        return Ok(FieldMeasurement::NotMeasured(short));
+    }
+    if let Some(warning) = field_memory_warning(frames_fit, &fields_fit) {
+        warn_of_memory(path, warning);
+    }
+    let mut progress = Progress::new(
+        &format!("the fields of {name}"),
+        info.frame_count
+            .filter(|_| !info.animated_image)
+            .map(|frames| frames.saturating_mul(2)),
+    );
+    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, *first.format())
+        .and_then(|analyzer| analyzer.with_threads(check.threads))
+        .map_err(|error| NoVerdict::file(path, error))?;
+    if let Some(range) = check.time_range {
+        time_range::limit(&mut analyzer, range, &check.rule_sets).map_err(NoVerdict::run)?;
+    }
+    let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    progress.clear();
+    let Some(state) = read.presentation else {
+        return Err(NoVerdict::run(
+            "the field model measured the fields without saying how",
+        ));
+    };
+    if read.offers_one_frame {
+        return Ok(FieldMeasurement::NotAdmitted);
+    }
+    let stopped = match (read.refused, read.decoded.end) {
+        (None, _) => None,
+        (Some(error), _) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
+        (Some(error), Some(end)) => Some(report::FieldsStopped {
+            at: report::Time::new(end.numerator(), end.denominator()),
+            reason: error.to_string(),
+        }),
+        (Some(_), None) => {
+            return Err(NoVerdict::run(
+                "the field model stopped without an end to its fields",
+            ));
+        }
+    };
+    let analysis = match (read.decoded.finish(analyzer), &stopped) {
+        (Ok(analysis), _) => analysis,
+        // The frames of the range give the verdict; the fields of it were never read.
+        (Err(AnalysisError::NoFrameInTheTimeRange), Some(stopped)) => {
+            return Ok(FieldMeasurement::NotMeasured(format!(
+                "the model stopped at {}, before the time range: {}",
+                stopped.at.in_words(),
+                stopped.reason
+            )));
+        }
+        (Err(error), _) => return Err(NoVerdict::file(path, error)),
+    };
+    Ok(FieldMeasurement::Measured(Box::new(Fields {
+        analysis,
+        decoded: read.decoded,
+        notes: read.notes,
+        state,
+        stopped,
+    })))
+}
+
+/// Whether `error` is the field model refusing a picture it cannot prove, which leaves the
+/// fields unmeasured from there on, rather than a file the decoder cannot read, which gives no
+/// verdict as it does for the frames.
+const fn model_refusal(error: &PresentationDecodeError) -> bool {
+    matches!(
+        error,
+        PresentationDecodeError::UnprovedSource | PresentationDecodeError::Prepare(_)
+    )
+}
+
+/// Each rule set's entry for an interlaced file measured as `frames` and as `fields`: the
+/// failures of the frames, then those of the fields, with their still frames in the same order.
+fn both_ways(frames: &[Entry], fields: &[Entry]) -> Result<Vec<Entry>, NoVerdict> {
+    if frames.len() != fields.len() {
+        return Err(NoVerdict::run(
+            "the frames and the fields were measured against other rule sets",
+        ));
+    }
+    frames
+        .iter()
+        .zip(fields)
+        .map(|(frames, fields)| {
+            Ok(Entry {
+                result: report::RuleSetResult::measured_both_ways(
+                    frames.result.clone(),
+                    fields.result.clone(),
+                )
+                .map_err(|error| NoVerdict::run(format!("the report is inconsistent: {error}")))?,
+                stills: frames
+                    .stills
+                    .iter()
+                    .chain(&fields.stills)
+                    .copied()
+                    .collect(),
+            })
+        })
         .collect()
 }
 
@@ -348,16 +599,16 @@ impl Decoded {
 }
 
 /// Decodes `video` on a thread of its own and offers its frames to `analyzer` on this one as they
-/// come, until the file ends or the analysis has read the margin after its time range. Gives back
-/// what the decoder had to decide for the frames it read. When the analysis stops early, the
-/// decoder stops at its next frame.
+/// come, until the file ends, a frame can't be read, or the analysis has read the margin after
+/// its time range. Gives back what the decoder had to decide for the frames it read. When the
+/// analysis stops early, the decoder stops at its next frame.
 fn decode(
     mut video: PresentedVideo,
     first: Frame,
     analyzer: &mut Analyzer,
     progress: &mut Progress,
     path: &Path,
-) -> Result<(Decoded, Notes, Option<PresentationState>), NoVerdict> {
+) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
     let (offered, decoding) = thread::scope(|scope| {
@@ -398,7 +649,25 @@ fn decode(
             _ => state.samples.div_ceil(2),
         };
     }
-    Ok((offers.decoded(video.end())?, notes, presentation))
+    Ok(Read {
+        decoded: offers.decoded(video.end())?,
+        notes,
+        presentation,
+        offers_one_frame: offers.frames_offered < 2 && !offers.stopped,
+        refused: offers.refused,
+    })
+}
+
+/// What reading a file gave.
+struct Read {
+    decoded: Decoded,
+    notes: Notes,
+    /// The state of the field model, when it prepared the frames.
+    presentation: Option<PresentationState>,
+    /// Whether the analysis was offered a single frame, which is no video.
+    offers_one_frame: bool,
+    /// The error that ended reading before the end, after the frames offered.
+    refused: Option<PresentationDecodeError>,
 }
 
 /// What offering the frames of the file to the analysis found.
@@ -410,6 +679,8 @@ struct Offers {
     last: Timestamp,
     /// Whether the analysis stopped after the margin of its time range.
     stopped: bool,
+    /// The error of the frame after the last one offered, when reading ended with one.
+    refused: Option<PresentationDecodeError>,
 }
 
 impl Offers {
@@ -450,9 +721,16 @@ fn offer(
     let mut last = None;
     let mut frames_offered: u64 = 0;
     let mut stopped = false;
+    let mut refused = None;
     let mut frames_left = frames.peekable();
     while let Some(frame) = frames_left.next() {
-        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(error) => {
+                refused = Some(error);
+                break;
+            }
+        };
         // A frame that can't be decoded ends the run on the next turn of the loop.
         let next = frames_left
             .peek()
@@ -476,15 +754,13 @@ fn offer(
     let (Some(first), Some(last)) = (first, last) else {
         return Err(NoVerdict::file(path, "the file has no frames"));
     };
-    if frames_offered < 2 && !stopped {
-        return Err(NoVerdict::still(path));
-    }
     Ok(Offers {
         frames_offered,
         first,
         first_read,
         last,
         stopped,
+        refused,
     })
 }
 
@@ -591,13 +867,22 @@ fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
 
 /// The first frame of every failure of the report, outlined where its window, its flash area or
 /// its pattern is.
-fn wanted_stills(entries: &[Entry], clock: Clock) -> Result<Vec<Wanted>, mapping::MappingError> {
+/// The still frames of the failures of `entries`. Failures found in the fields follow those
+/// `frames_before` found in the frames in each rule set's list.
+fn wanted_stills(
+    entries: &[Entry],
+    frames_before: Option<&[Entry]>,
+    clock: Clock,
+) -> Result<Vec<Wanted>, mapping::MappingError> {
     let mut wanted = Vec::new();
-    for entry in entries {
+    for (position, entry) in entries.iter().enumerate() {
+        let offset = frames_before
+            .and_then(|before| before.get(position))
+            .map_or(0, |before| before.result.failures.len());
         for (index, still) in entry.stills.iter().enumerate() {
             wanted.push(Wanted {
                 rule_set: entry.result.id.clone(),
-                failure: index,
+                failure: offset + index,
                 frame: still.frame,
                 time: clock.time(still.frame.timestamp)?,
                 outline: still.outline,
@@ -803,9 +1088,10 @@ mod tests {
 
     use seizurecheck_decode::Backdrop;
 
-    use super::{input_file, same_file, unchanged};
+    use super::{field_memory_warning, input_file, same_file, unchanged};
     #[cfg(unix)]
     use super::{names_a_placed_report, write_everything};
+    use crate::memory::Fit;
 
     /// An empty directory for one test. Unit tests get no `CARGO_TARGET_TMPDIR`, which the
     /// helper of the end-to-end tests uses, so this one is under the system's directory for
@@ -830,6 +1116,31 @@ mod tests {
 
         assert_eq!(options.stream, None);
         assert_eq!(options.backdrop, Backdrop::White);
+    }
+
+    /// Two warnings print once only when the user would read the same words twice; a field
+    /// warning with other figures prints, though the frames warned too.
+    #[test]
+    fn the_fields_warn_of_memory_unless_the_frames_gave_the_same_warning() {
+        let warning = |figures: &str| Fit::Perhaps(format!("needs about {figures}"));
+        let cases = [
+            (warning("0.2 GB"), warning("0.2 GB"), None),
+            (
+                warning("0.2 GB"),
+                warning("0.3 GB"),
+                Some("needs about 0.3 GB"),
+            ),
+            (Fit::Enough, warning("0.3 GB"), Some("needs about 0.3 GB")),
+            (warning("0.2 GB"), Fit::Enough, None),
+            (Fit::Enough, Fit::Enough, None),
+        ];
+        for (frames, fields, printed) in cases {
+            assert_eq!(
+                field_memory_warning(&frames, &fields),
+                printed,
+                "{frames:?} {fields:?}"
+            );
+        }
     }
 
     #[test]

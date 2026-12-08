@@ -498,6 +498,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         area: whole_frame_over_a_quarter(),
         interpretations: vec![],
         uncounted: None,
+        found_in: None,
     }];
     rule_set.transition_counts = vec![CountStretch {
         kind: FailureKind::LuminanceFlash,

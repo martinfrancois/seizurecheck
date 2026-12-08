@@ -1,0 +1,48 @@
+diff --git a/crates/seizurecheck-core/tests/flash/support.rs b/crates/seizurecheck-core/tests/flash/support.rs
+index 7c9f7d4f..d7fceea7 100644
+--- a/crates/seizurecheck-core/tests/flash/support.rs
++++ b/crates/seizurecheck-core/tests/flash/support.rs
+@@ -668,15 +668,15 @@ fn analyse_on(
+     let format = *frames.peek().expect("at least one frame").format();
+     let memory = AnalysisMemory::of(&format, rule_sets);
+     let threads = threads.unwrap_or_else(|| memory.threads());
+-    let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
++    let analyzer = Analyzer::new(rule_sets, viewing_condition, format)
+         .and_then(|analyzer| analyzer.with_threads(threads))
+         .expect("content the rule sets can measure");
+-    for frame in frames {
+-        analyzer.push(&frame).expect("frames in order");
+-    }
+-    analyzer.finish().expect("at least one frame")
++    exp_hook::analyse_with_experiment(viewing_condition, frames, rule_sets, analyzer)
+ }
+ 
++#[path = "../exp_hook.rs"]
++mod exp_hook;
++
+ /// `rule_set` as it counted flashes before it read transitions between
+ /// turning points: luminance transitions that reach the critical difference
+ /// within its lookback, and red transitions only by sampled comparisons. A
+diff --git a/crates/seizurecheck-core/tests/pattern/support.rs b/crates/seizurecheck-core/tests/pattern/support.rs
+index b2677c87..652293bb 100644
+--- a/crates/seizurecheck-core/tests/pattern/support.rs
++++ b/crates/seizurecheck-core/tests/pattern/support.rs
+@@ -232,7 +232,10 @@ fn analyse_on(
+                 }
+             }
+         }
+-        Ending::Unstated | Ending::At(_) => {
++        Ending::Unstated => {
++            return exp_hook::analyse_with_experiment(viewing_condition, frames, rule_sets, analyzer);
++        }
++        Ending::At(_) => {
+             for frame in frames {
+                 analyzer.push(&frame).expect("frames in order");
+             }
+@@ -589,3 +592,6 @@ pub fn layer(pattern: Pattern, shape: Shape, motion: Option<Motion>) -> PatternL
+ pub const fn rect(x: u32, y: u32, w: u32, h: u32) -> Shape {
+     Shape::Rect { x, y, w, h }
+ }
++
++#[path = "../exp_hook.rs"]
++mod exp_hook;

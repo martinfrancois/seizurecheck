@@ -30,7 +30,9 @@ pub struct Report {
     pub(crate) tool_version: String,
     pub(crate) input: InputFile,
     pub(crate) video: Video,
-    /// Explicit presentation assumption and source correspondence, absent for stored pictures.
+    /// The measurement of an interlaced file's fields, each shown on its own, next to the
+    /// measurement of its frames as decoded. Present only when the fields were measured; each
+    /// failure and warning then says in `found_in` which of the two found it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) presentation: Option<PresentationReport>,
     /// The part of the file the verdicts cover, or null when they cover the whole file.
@@ -66,10 +68,71 @@ impl Report {
     /// the lenient readings contradicts the failures, a failure's limit or findings do not fit its
     /// kind, a stripe period lacks the figure from the farthest default distance under the
     /// default viewing condition or gives one under a stated viewing condition, two stretches of
-    /// one kind overlap, a rule set gives two count limits with one kind and effect, or a rule
-    /// set appears twice.
+    /// one kind overlap, a rule set gives two count limits with one kind and effect, a rule
+    /// set appears twice, or a failure or warning names the measurement that found it, which
+    /// only [`Report::measured_both_ways`] takes.
     pub fn new(
         tool_version: impl Into<String>,
+        input: InputFile,
+        video: Video,
+        viewing_condition: ViewingCondition,
+        not_checked: Vec<String>,
+        rule_sets: Vec<RuleSetResult>,
+    ) -> Result<Self, ReportError> {
+        if rule_sets
+            .iter()
+            .flat_map(RuleSetResult::measurements_named)
+            .any(|named| named)
+        {
+            return Err(ReportError::Presentation {
+                reason: "a failure or warning that names its measurement needs the field measurement",
+            });
+        }
+        Self::checked(
+            tool_version.into(),
+            input,
+            video,
+            viewing_condition,
+            not_checked,
+            rule_sets,
+        )
+    }
+
+    /// Builds the report of an interlaced file measured as frames and as fields: each result
+    /// from [`RuleSetResult::measured_both_ways`], and the field measurement with the model, its
+    /// counts and the source picture and field of each failure found in the fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ReportError`] for every reason [`Report::new`] gives except the named
+    /// measurements, and when a failure or a warning does not name the measurement that found
+    /// it, or when identities, counts or the time the fields were measured up to contradict the
+    /// report.
+    pub fn measured_both_ways(
+        tool_version: impl Into<String>,
+        input: InputFile,
+        video: Video,
+        viewing_condition: ViewingCondition,
+        not_checked: Vec<String>,
+        rule_sets: Vec<RuleSetResult>,
+        presentation: PresentationReport,
+    ) -> Result<Self, ReportError> {
+        let mut report = Self::checked(
+            tool_version.into(),
+            input,
+            video,
+            viewing_condition,
+            not_checked,
+            rule_sets,
+        )?;
+        presentation.check(&report)?;
+        report.presentation = Some(presentation);
+        Ok(report)
+    }
+
+    /// The checks of [`Report::new`] that hold for one measurement and for two.
+    fn checked(
+        tool_version: String,
         input: InputFile,
         video: Video,
         viewing_condition: ViewingCondition,
@@ -96,7 +159,7 @@ impl Report {
         }
         Ok(Self {
             schema_version: SchemaVersion,
-            tool_version: tool_version.into(),
+            tool_version,
             input,
             video,
             presentation: None,
@@ -106,19 +169,6 @@ impl Report {
             rule_sets,
             time_range: None,
         })
-    }
-
-    /// Names the explicitly selected reconstruction and source identities.
-    ///
-    /// # Errors
-    /// Returns an error when identities or counts contradict the report.
-    pub fn with_presentation(
-        mut self,
-        presentation: PresentationReport,
-    ) -> Result<Self, ReportError> {
-        presentation.check(&self)?;
-        self.presentation = Some(presentation);
-        Ok(self)
     }
 
     /// The same report, with verdicts that cover `range` of the file only.
@@ -429,6 +479,109 @@ pub struct RuleSetResult {
 }
 
 impl RuleSetResult {
+    /// The result of one rule set for an interlaced file measured twice: `frames` measured the
+    /// frames as decoded, `fields` each field on its own. The rule set fails when either fails.
+    /// The failures and warnings of `frames` come first, then those of `fields`, each naming the
+    /// measurement that found it. The transition count is the higher of the two at each time.
+    /// Why: `docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReportError::Presentation`] when the two results are not of one rule set with the same
+    /// limits, window and photometric model, or when one already names its measurements.
+    pub fn measured_both_ways(frames: Self, fields: Self) -> Result<Self, ReportError> {
+        let same_rule_set = frames.id == fields.id
+            && frames.name == fields.name
+            && frames.short_name == fields.short_name
+            && frames.edition == fields.edition
+            && frames.kind == fields.kind
+            && frames.analysis_version == fields.analysis_version
+            && frames.count_limits == fields.count_limits
+            && frames.transition_counts_scope == fields.transition_counts_scope
+            && frames.window == fields.window
+            && frames.photometric_model == fields.photometric_model
+            && frames.pattern_rule == fields.pattern_rule;
+        if !same_rule_set {
+            return Err(ReportError::Presentation {
+                reason: "the frames and the fields must be measured against one rule set",
+            });
+        }
+        if frames
+            .measurements_named()
+            .chain(fields.measurements_named())
+            .any(|named| named)
+        {
+            return Err(ReportError::Presentation {
+                reason: "a result to combine must not name its measurement yet",
+            });
+        }
+        let either = |one: Verdict, other: Verdict| {
+            if one == Verdict::Fail || other == Verdict::Fail {
+                Verdict::Fail
+            } else {
+                Verdict::Pass
+            }
+        };
+        let tagged = |failures: Vec<Failure>, found_in| {
+            failures.into_iter().map(move |failure| Failure {
+                found_in: Some(found_in),
+                ..failure
+            })
+        };
+        let tagged_warnings = |warnings: Vec<Warning>, found_in| {
+            warnings.into_iter().map(move |warning| Warning {
+                found_in: Some(found_in),
+                ..warning
+            })
+        };
+        let transition_counts =
+            higher_counts(&frames.transition_counts, &fields.transition_counts)?;
+        let mut interpretations = frames.interpretations;
+        for interpretation in fields.interpretations {
+            if !interpretations
+                .iter()
+                .any(|listed| listed.id == interpretation.id)
+            {
+                interpretations.push(interpretation);
+            }
+        }
+        let mut evidence_notes = frames.evidence_notes;
+        for note in fields.evidence_notes {
+            if !evidence_notes.iter().any(|listed| listed.id == note.id) {
+                evidence_notes.push(note);
+            }
+        }
+        Ok(Self {
+            verdict: either(frames.verdict, fields.verdict),
+            verdict_under_lenient_readings: either(
+                frames.verdict_under_lenient_readings,
+                fields.verdict_under_lenient_readings,
+            ),
+            failures: tagged(frames.failures, FoundIn::Frames)
+                .chain(tagged(fields.failures, FoundIn::Fields))
+                .collect(),
+            warnings: tagged_warnings(frames.warnings, FoundIn::Frames)
+                .chain(tagged_warnings(fields.warnings, FoundIn::Fields))
+                .collect(),
+            interpretations,
+            transition_counts,
+            evidence_notes,
+            ..frames
+        })
+    }
+
+    /// For each failure and warning, whether it names the measurement that found it.
+    fn measurements_named(&self) -> impl Iterator<Item = bool> + '_ {
+        self.failures
+            .iter()
+            .map(|failure| failure.found_in.is_some())
+            .chain(
+                self.warnings
+                    .iter()
+                    .map(|warning| warning.found_in.is_some()),
+            )
+    }
+
     /// Checks that the lenient readings of each failure fit the classes of the interpretations
     /// and that the verdict under them fits the failures.
     fn check_lenient_readings(&self) -> Result<(), ReportError> {
@@ -627,6 +780,142 @@ impl RuleSetResult {
     }
 }
 
+/// Per kind, the higher of the two counts at each time, as stretches in which it is constant.
+/// Where the counts are equal, the stretch is a lower bound when either is. Each measurement's
+/// stretches of one kind do not overlap, so one pass over the times where a stretch starts or
+/// ends finds the stretch of each measurement that holds each piece.
+fn higher_counts(
+    one: &[CountStretch],
+    other: &[CountStretch],
+) -> Result<Vec<CountStretch>, ReportError> {
+    let mut kinds: Vec<FailureKind> = Vec::new();
+    for stretch in one.iter().chain(other) {
+        if !kinds.contains(&stretch.kind) {
+            kinds.push(stretch.kind);
+        }
+    }
+    let mut higher = Vec::new();
+    for kind in kinds {
+        let mut merged: Vec<CountStretch> = Vec::new();
+        let lasting = |stretches: &[CountStretch]| -> Vec<CountStretch> {
+            let mut of_kind: Vec<CountStretch> = stretches
+                .iter()
+                .filter(|stretch| stretch.kind == kind && stretch.end.is_after(stretch.start))
+                .cloned()
+                .collect();
+            of_kind.sort_by(|a, b| a.start.cmp_exact(b.start));
+            of_kind
+        };
+        let measurements = [lasting(one), lasting(other)];
+        let mut times: Vec<Time> = measurements
+            .iter()
+            .flatten()
+            .flat_map(|stretch| [stretch.start, stretch.end])
+            .collect();
+        times.sort_by(|a, b| a.cmp_exact(*b));
+        times.dedup_by(|a, b| a.cmp_exact(*b) == Ordering::Equal);
+        let mut next = [0, 0];
+        for pair in times.windows(2) {
+            let (start, end) = (pair[0], pair[1]);
+            let mut holding = Vec::new();
+            for (stretches, index) in measurements.iter().zip(&mut next) {
+                while stretches
+                    .get(*index)
+                    .is_some_and(|stretch| !stretch.end.is_after(start))
+                {
+                    *index += 1;
+                }
+                if let Some(stretch) = stretches
+                    .get(*index)
+                    .filter(|stretch| !stretch.start.is_after(start))
+                {
+                    holding.push(stretch);
+                }
+            }
+            let Some(count) = holding.iter().map(|stretch| stretch.count).max() else {
+                continue;
+            };
+            let lower_bound = holding
+                .iter()
+                .any(|stretch| stretch.count == count && stretch.lower_bound);
+            match merged.last_mut() {
+                Some(last)
+                    if last.end.cmp_exact(start) == Ordering::Equal
+                        && last.count == count
+                        && last.lower_bound == lower_bound =>
+                {
+                    last.end = end;
+                }
+                _ => merged.push(CountStretch {
+                    kind,
+                    start,
+                    end,
+                    count,
+                    lower_bound,
+                }),
+            }
+        }
+        add_instants(&mut merged, one, other, kind)?;
+        merged.sort_by(|a, b| a.start.cmp_exact(b.start));
+        higher.extend(merged);
+    }
+    Ok(higher)
+}
+
+/// Adds the stretches of `kind` without length in `one` and `other` to `merged`, the higher
+/// counts of that kind with length.
+///
+/// A stretch without length, such as one cut at the end of a time range, stays where no
+/// stretch with length holds its time. Both measurements are cut at the same end, so a lower
+/// stretch of one that holds the time of the other's instant can only come from results of two
+/// different ranges.
+fn add_instants(
+    merged: &mut Vec<CountStretch>,
+    one: &[CountStretch],
+    other: &[CountStretch],
+    kind: FailureKind,
+) -> Result<(), ReportError> {
+    let mut instants: Vec<&CountStretch> = one
+        .iter()
+        .chain(other)
+        .filter(|stretch| {
+            stretch.kind == kind && stretch.start.cmp_exact(stretch.end) == Ordering::Equal
+        })
+        .collect();
+    instants.sort_by(|a, b| {
+        a.start
+            .cmp_exact(b.start)
+            .then(b.count.cmp(&a.count))
+            .then(b.lower_bound.cmp(&a.lower_bound))
+    });
+    instants.dedup_by(|later, earlier| later.start.cmp_exact(earlier.start) == Ordering::Equal);
+    // The stretches with length are sorted and do not overlap, so the last one that starts by an
+    // instant's time is the only one that can hold it.
+    let lasting = merged.len();
+    for instant in instants {
+        let starts_by =
+            merged[..lasting].partition_point(|stretch| !stretch.start.is_after(instant.start));
+        match starts_by
+            .checked_sub(1)
+            .map(|index| &merged[index])
+            .filter(|stretch| stretch.end.is_after(instant.start))
+        {
+            None => merged.push(instant.clone()),
+            Some(holder)
+                if holder.count > instant.count
+                    || (holder.count == instant.count
+                        && (holder.lower_bound || !instant.lower_bound)) => {}
+            Some(_) => {
+                return Err(ReportError::Presentation {
+                    reason: "a count without length lies inside a lower count of the other \
+                             measurement",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The photometric model of a verdict: the curve from code values to light, and the brightest
 /// light it gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -764,6 +1053,21 @@ pub struct Failure {
     /// many transitions as one box has pixels, and null on any other. For each limit of a relaxed tier, the flash area here is the pixels
     /// over the flash limit. The numbers describe the failure and change nothing else of it.
     pub balanced_transitions: Option<BalancedTransitions>,
+    /// Which measurement found the failure, in a report whose `presentation` says that the
+    /// fields of an interlaced file were measured as well as its frames. Left out when the frames
+    /// as decoded were the only measurement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found_in: Option<FoundIn>,
+}
+
+/// The measurement of an interlaced file that found a failure or a warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FoundIn {
+    /// The frames as decoded, with the two fields of an interlaced frame woven into one picture.
+    Frames,
+    /// The fields, each shown on its own as the model in `presentation` reconstructs it.
+    Fields,
 }
 
 /// How many of a failure's transitions are balanced. The frame is cut into boxes, 128 pixels a
@@ -1128,6 +1432,9 @@ pub struct Warning {
     /// For an uncounted pattern: of the pixels of `area`, those the pattern check did not count
     /// for each reason. Null for any other kind.
     pub uncounted: Option<UncountedPixels>,
+    /// Which measurement raised the warning, as `found_in` of a failure says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found_in: Option<FoundIn>,
 }
 
 /// Why the stripes of an uncounted pattern were not counted, in pixels of the frame. A pixel can
@@ -1392,7 +1699,8 @@ impl JsonSchema for Number {
     }
 }
 
-/// The explicit presentation measured instead of stored pictures.
+/// The measurement of an interlaced file's fields, each shown on its own under a named model, and
+/// the source picture and field of each failure found in the fields.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct PresentationReport {
     /// Name of the selected reconstruction.
@@ -1413,8 +1721,22 @@ pub struct PresentationReport {
     pub samples: u64,
     /// Independent source of picture durations, including the final picture.
     pub interval_origin: PresentationIntervalOrigin,
-    /// Source correspondence for each reported failure.
+    /// Where and why the model stopped before the end of the file or of the time range, or null
+    /// when it measured the fields to the end. The fields after that time are not measured, and
+    /// `not_checked` names flashes between the fields.
+    pub stopped: Option<FieldsStopped>,
+    /// The source picture and field of each failure found in the fields.
     pub failures: Vec<PresentationFailure>,
+}
+
+/// Where the model stopped measuring the fields before the end.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct FieldsStopped {
+    /// The end of the last field measured.
+    pub at: Time,
+    /// What in the file the model could not measure, as the model's refusal or the decoder's
+    /// error says it.
+    pub reason: String,
 }
 
 /// Source identity of one reported presentation sample.
@@ -1519,25 +1841,18 @@ impl PresentationReport {
             }
         };
         if self.samples == 0
+            || self.source_field_order == PresentationOrder::Progressive
             || self.source_pictures != expected_pictures
             || self.analysis_field_order != PresentationOrder::Progressive
             || self.source_video.width != report.video.width
             || self.source_video.height != report.video.height
         {
             return Err(refuse(
-                "counts, full-height raster and progressive output must agree with the model",
+                "an interlaced source, counts, full-height raster and progressive output must agree \
+                 with the model",
             ));
         }
-        let expected_failures: usize = report
-            .rule_sets
-            .iter()
-            .map(|rule| rule.failures.len())
-            .sum();
-        if self.failures.len() != expected_failures {
-            return Err(refuse(
-                "every reported failure needs exactly one source identity",
-            ));
-        }
+        self.check_measurements(report)?;
         let mut seen = std::collections::BTreeSet::new();
         let mut times = std::collections::BTreeMap::new();
         for identity in &self.failures {
@@ -1553,9 +1868,19 @@ impl PresentationReport {
                         .ok()
                         .and_then(|index| rule.failures.get(index))
                 })
+                .filter(|failure| failure.found_in == Some(FoundIn::Fields))
                 .ok_or_else(|| {
-                    refuse("source identities must name existing rule sets and failures")
+                    refuse("source identities must name failures found in the fields")
                 })?;
+            if self
+                .stopped
+                .as_ref()
+                .is_some_and(|stopped| identity.last.time.is_after(stopped.at))
+            {
+                return Err(refuse(
+                    "a failure found in the fields must end before the model stopped",
+                ));
+            }
             if !self.valid_sample(&identity.first)
                 || !self.valid_sample(&identity.last)
                 || identity.first.sample > identity.last.sample
@@ -1593,6 +1918,34 @@ impl PresentationReport {
         {
             return Err(refuse(
                 "presentation times must increase with sample indices",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether every failure and warning names its measurement, and every failure found in the
+    /// fields has a source identity.
+    fn check_measurements(&self, report: &Report) -> Result<(), ReportError> {
+        let refuse = |reason| ReportError::Presentation { reason };
+        if report
+            .rule_sets
+            .iter()
+            .flat_map(RuleSetResult::measurements_named)
+            .any(|named| !named)
+        {
+            return Err(refuse(
+                "every failure and warning must name the measurement that found it",
+            ));
+        }
+        let expected_failures: usize = report
+            .rule_sets
+            .iter()
+            .flat_map(|rule| &rule.failures)
+            .filter(|failure| failure.found_in == Some(FoundIn::Fields))
+            .count();
+        if self.failures.len() != expected_failures {
+            return Err(refuse(
+                "every failure found in the fields needs exactly one source identity",
             ));
         }
         Ok(())

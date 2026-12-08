@@ -524,6 +524,7 @@ impl Mapping<'_> {
                 .balanced_transitions
                 .map(|balanced| self.balanced_transitions(balanced))
                 .transpose()?,
+            found_in: None,
         })
     }
 
@@ -739,6 +740,7 @@ impl Mapping<'_> {
             area,
             interpretations: Vec::new(),
             uncounted: None,
+            found_in: None,
         })
     }
 
@@ -842,6 +844,7 @@ impl Mapping<'_> {
                 even_pixels,
             }),
             balanced_transitions: None,
+            found_in: None,
         })
     }
 
@@ -887,6 +890,7 @@ impl Mapping<'_> {
             )?,
             interpretations: Vec::new(),
             uncounted,
+            found_in: None,
         })
     }
 }
