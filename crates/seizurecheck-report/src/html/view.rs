@@ -213,6 +213,8 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
     let origin = match presentation.interval_origin {
         PresentationIntervalOrigin::AviStreamHeader => "AVI stream header",
         PresentationIntervalOrigin::Mpeg2Sequence => "MPEG-2 sequence",
+        PresentationIntervalOrigin::MxfEditRate => "MXF track edit rate",
+        PresentationIntervalOrigin::Mp4SampleTable => "MP4 sample table",
         PresentationIntervalOrigin::CallerDeclared => "caller declaration",
     };
     let stopped = presentation
@@ -239,7 +241,16 @@ impl Page {
         let drawn = Drawn::of(report);
         Self {
             title: format!("seizurecheck report: {}", report.input.name),
-            presentation: report.presentation.as_ref().map(presentation_note),
+            presentation: report
+                .presentation
+                .as_ref()
+                .map(presentation_note)
+                .or_else(|| {
+                    report
+                        .fields_not_measured
+                        .as_ref()
+                        .map(|reason| format!("The fields were not measured: {reason}."))
+                }),
             counts: counts(&report.rule_sets),
             flashes: TRANSITIONS_MAKE_FLASHES,
             interpretations: interpretation_count(&report.rule_sets),

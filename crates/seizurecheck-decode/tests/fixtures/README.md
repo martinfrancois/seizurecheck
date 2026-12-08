@@ -628,6 +628,45 @@ These MPEG-2 fixtures have neutral chroma. They establish packet association, ti
 field-flash discriminator; the core's literal non-neutral chroma test checks same-field chroma
 row selection independently.
 
+The same field patch in the containers of broadcast deliveries: `mpeg2-field-patch-tff.mxf`,
+MPEG-2 4:2:2 with B pictures in MXF, timed by the edit rate of its track;
+`prores-field-patch-tff.mov` and `prores-field-patch-bff.mov`, ProRes 422 Proxy in MOV, and
+`h264-field-patch-tff.mp4`, interlaced H.264 in MP4, timed by sample tables that give every
+picture 512 ticks of 1/12800 s. FFmpeg's MOV writer states the opposite field order in the
+ProRes files' `fiel` atom; the decoder's order of each picture holds. The field model refuses
+`mpeg4-field-patch-tff.mov`, a codec whose fields it does not read,
+`prores-field-patch-two-durations.mov`, whose sample table gives picture 12 twice the duration
+of the others, and `h264-field-patch-fragmented.mp4`, written in fragments, each with the
+condition the file does not meet. `h264-field-colours-tff.mp4` holds two 64-by-32 pictures coded
+without loss, red in the top field and blue in the bottom one, so the chroma rows of interlaced
+4:2:0 H.264 show which field they belong to. `h264-strobe-1080i25.mxf` and
+`h264-strobe-1080i25.mov` hold a strobe of 24 flashes a second sampled as a 1080i25 camera takes
+its fields, 50 times a second: most frames weave a lit field with a dark one, so the woven frames
+pass and the fields fail. These ten files come out byte for byte the same from FFmpeg 8.1.3 and from the
+8.1.4 that Alpine 3.24.4 offers now. `mpeg2-field-patch-edit-rate-30.mxf` holds the packets of
+`mpeg2-field-patch-tff.mxf` in edit units of 1/30 s, while their sequence header states 25
+frames a second, so the field model refuses it. `damaged-sample-table-timing-24-of-25-pictures.mov` is
+`prores-field-patch-tff.mov` with the time-to-sample box timing 24 pictures where the sample
+size box holds 25, which no tool writes; seizurecheck refuses the file.
+
+Five files lay out their sample tables as cameras, phones, editors and DASH packagers do, and
+must open past seizurecheck's reading of those tables: `sample-table-beside-timecode-and-audio.mov`,
+H.264 with a timecode track and two PCM audio tracks; `sample-table-variable-rate-turned-with-audio.mp4`,
+59 pictures lasting 2970 and 3030 ticks of 1/90000 s in turn up to the last one, which lasts 3000
+ticks, AAC audio and a turn by 90 degrees; `sample-table-of-two-video-tracks.mp4`, 25 and 10
+pictures in two video tracks; `sample-table-in-dash-fragments.mp4`, fragments with an empty sample
+table in the moov box; and `sample-table-before-fragments.mp4`, whose moov box times its first 10
+pictures and whose fragments hold the other 40.
+
+Three copies contradict their sample tables, which no tool writes, and seizurecheck refuses them
+when it reads the damaged track. In
+`damaged-sample-table-before-fragments-timing-9-of-10-pictures.mp4` the table in the moov box of
+`sample-table-before-fragments.mp4` times 9 of the 10 pictures it holds. In
+`damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4` the table of the second
+video track of `sample-table-of-two-video-tracks.mp4` times 9 of its 10 pictures; the first track
+is intact. In `damaged-sample-table-sizes-26-stated-25-held.mp4` the sample size box of the first
+track of that file states 26 sizes and holds 25.
+
 ## MPEG coefficient error categories
 
 Four fixtures replace the first slice of the canonical `mpeg2.m2v`, retaining all headers
@@ -755,6 +794,8 @@ predicts from that I field alone.
 | `unproven-p-field-picture-after-a-sequence-end-code.m2v` | the first file twice: the first frame after the sequence end code is an I field with a P field, which may read the last frame before the code |
 | `mpeg2-field-pictures-top-first.mpg` | the packets of the first file in a program stream |
 | `mpeg2-field-pictures-bottom-first.ts` | the packets of the second file in a transport stream |
+| `mpeg2-field-pictures-top-first.mxf` | the packets of the first file in MXF, one frame to an edit unit |
+| `mpeg2-field-pictures-top-first.mov` | the packets of the first file in MOV |
 | `mpeg2-field-pictures-starting-with-an-open-group.m2v` | the second group and the third of a stream of 13 frames: the two B frames after its first I frame predict from the group that is gone and are left out, so 7 frames are shown |
 | `mpeg2-field-pictures-stopping-after-a-first-field.m2v` | the first file without the second field picture of its last frame in coded order and without the sequence end code: 9 frames are shown and the decoder notes the cut |
 | `damaged-field-picture-without-a-slice.m2v` | the second P field of the second frame in coded order has no slice on its first row |

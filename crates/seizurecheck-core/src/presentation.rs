@@ -19,6 +19,10 @@ pub enum IntervalOrigin {
     AviStreamHeader,
     /// The MPEG-2 sequence header and sequence extension.
     Mpeg2Sequence,
+    /// The edit rate of an MXF track, each picture one edit unit.
+    MxfEditRate,
+    /// The sample table of an MP4 or MOV track, which gives every sample the same duration.
+    Mp4SampleTable,
 }
 
 /// A positive source-picture duration, in ticks of its timestamp's time base.
@@ -35,8 +39,9 @@ pub struct PictureInterval {
 pub enum ChromaFieldLayout {
     /// No field assignment has been established for vertically subsampled planes.
     Unknown,
-    /// H.262 interlaced 4:2:0: even chroma rows belong to the top field, odd rows to the bottom.
-    Mpeg2Interlaced420,
+    /// Interlaced 4:2:0 as H.262 (6.1.1.8) and H.264 (6.2) lay out a frame of two fields: even
+    /// chroma rows belong to the top field, odd rows to the bottom.
+    AlternateFieldRows420,
 }
 
 /// Facts needed to admit a source picture to explicit presentation.
@@ -312,15 +317,15 @@ fn bob(
             y,
             cb,
             cr,
-        } if chroma_layout == ChromaFieldLayout::Mpeg2Interlaced420
+        } if chroma_layout == ChromaFieldLayout::AlternateFieldRows420
             && frame.width().is_multiple_of(2)
             && frame.height().is_multiple_of(4) =>
         {
             Pixels::PlanarYCbCr {
                 subsampling: ChromaSubsampling::Cs444,
                 y: repeat_rows(y, frame.width(), frame.height(), parity),
-                cb: repeat_mpeg2_chroma(cb, frame.width(), frame.height(), parity),
-                cr: repeat_mpeg2_chroma(cr, frame.width(), frame.height(), parity),
+                cb: repeat_field_chroma(cb, frame.width(), frame.height(), parity),
+                cr: repeat_field_chroma(cr, frame.width(), frame.height(), parity),
             }
         }
         Pixels::PlanarYCbCr { .. } => return Err(PresentationError::UnsupportedPixels),
@@ -346,12 +351,12 @@ fn field_row(row: usize, parity: usize) -> usize {
     }
 }
 
-fn repeat_mpeg2_chroma(source: &[u16], width: usize, height: usize, parity: usize) -> Vec<u16> {
+fn repeat_field_chroma(source: &[u16], width: usize, height: usize, parity: usize) -> Vec<u16> {
     let mut samples = Vec::with_capacity(width * height);
     let chroma_width = width / 2;
     for row in 0..height {
-        // H.262 6.1.1.3/6.1.1.8 assigns alternate chroma rows to fields. Progressive y/2
-        // would mix the fields; see docs/adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md.
+        // H.262 6.1.1.3/6.1.1.8 and H.264 6.2 assign alternate chroma rows to fields. Progressive
+        // y/2 would mix the fields; see docs/adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md.
         let chroma_row = 2 * (field_row(row, parity) / 4) + parity;
         for column in 0..width {
             samples.push(source[chroma_row * chroma_width + column / 2]);
@@ -392,7 +397,7 @@ impl std::fmt::Display for PresentationError {
             Self::RepeatedFields => "repeated fields are not supported; each interlaced picture must represent exactly two fields",
             Self::UnknownRowParity => "row 0 must be a known uncropped top-field row without rotation or row reordering",
             Self::ChangedSource => "source format, field order and duration must stay fixed",
-            Self::UnsupportedPixels => "field reconstruction needs even-height RGB, 4:4:4 or 4:2:2, or proven MPEG-2 field 4:2:0 with even width and height divisible by four",
+            Self::UnsupportedPixels => "field reconstruction needs even-height RGB, 4:4:4 or 4:2:2, or 4:2:0 with proven field chroma rows, even width and height divisible by four",
             Self::UnsupportedColour => "this presentation supports SDR; PQ and HLG require a separate reconstruction policy",
             Self::Overflow => "exact sample timing or source identity exceeds the supported integer range",
             Self::Frame(error) => return error.fmt(formatter),

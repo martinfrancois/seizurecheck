@@ -206,6 +206,60 @@ ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
   -vf "format=yuv420p,setfield=tff,$bt709" -c:v mpeg2video \
   -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 2 \
   "$media/mpeg2-field-patch-b-pictures.ts"
+# The same pattern in the files of broadcast deliveries: MPEG-2 4:2:2 in MXF, whose edit rate
+# times each picture, and ProRes in MOV and H.264 in MP4, whose sample tables do. FFmpeg's MOV
+# writer states the opposite field order in the ProRes files' `fiel` atom; the order the
+# decoder gives each picture holds.
+field_patch() {
+  local name=$1 format=$2 order=$3
+  shift 3
+  log "$name"
+  ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
+    -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+    -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "format=$format,setfield=$order,$bt709" "$@" "$media/$name"
+}
+field_patch mpeg2-field-patch-tff.mxf yuv422p tff -c:v mpeg2video \
+  -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 2
+# The same pictures in edit units of 1/30 s, while their sequence header states 25 frames a
+# second.
+log mpeg2-field-patch-edit-rate-30.mxf
+ff -r 30 -i "$media/mpeg2-field-patch-tff.mxf" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/mpeg2-field-patch-edit-rate-30.mxf"
+for order in tff bff; do
+  field_patch "prores-field-patch-$order.mov" yuv422p10le "$order" -c:v prores_ks \
+    -profile:v proxy -flags:v +ildct+bitexact
+done
+field_patch h264-field-patch-tff.mp4 yuv420p tff -c:v libx264 -preset medium -qp 10 \
+  -flags:v +ilme+ildct+bitexact -x264-params tff=1
+# Files the field model refuses: a codec whose fields it does not read, a sample table that
+# shows one picture twice as long as the others, and a fragmented file, whose fragments state
+# the durations.
+field_patch mpeg4-field-patch-tff.mov yuv420p tff -c:v mpeg4 -flags:v +ilme+ildct+bitexact -q:v 2
+field_patch prores-field-patch-two-durations.mov yuv422p10le tff -c:v prores_ks \
+  -profile:v proxy -flags:v +ildct+bitexact \
+  -bsf:v "setts=pts=PTS+gt(N\\,12):dts=DTS+gt(N\\,12)"
+field_patch h264-field-patch-fragmented.mp4 yuv420p tff -c:v libx264 -preset medium -qp 10 \
+  -flags:v +ilme+ildct+bitexact -x264-params tff=1 -movflags frag_keyframe+empty_moov
+# Each field of its own colour, red on top and blue below, coded without loss: the chroma rows
+# of interlaced 4:2:0 H.264 belong to the fields in turn.
+log h264-field-colours-tff.mp4
+ff -f lavfi -i "color=s=64x32:r=50:d=0.08,format=yuv444p,geq=lum='if(mod(N,2),41,81)':cb='if(mod(N,2),240,90)':cr='if(mod(N,2),110,240)'" \
+  -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "tinterlace=mode=interleave_top,setfield=tff,scale=interl=1,format=yuv420p" \
+  -c:v libx264 -preset medium -qp 0 -flags:v +ilme+ildct+bitexact -x264-params tff=1 \
+  "$media/h264-field-colours-tff.mp4"
+# A strobe of 24 flashes a second sampled as a 1080i25 camera takes its fields, 50 times a
+# second: most frames weave a lit field with a dark one. H.264 without B pictures, in MXF and in
+# MOV.
+for container in mxf mov; do
+  log "h264-strobe-1080i25.$container"
+  ff -f lavfi -i "color=s=1920x1080:r=50:d=1.1,format=yuv444p,geq=lum='if(between(T,0.05,1.05)*lt(mod(T*24,1),0.5),235,16)':cb=128:cr=128" \
+    -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "tinterlace=mode=interleave_top,setfield=tff,scale=interl=1,format=yuv420p" \
+    -c:v libx264 -preset medium -crf 30 -bf 0 -flags:v +ilme+ildct+bitexact -x264-params tff=1 \
+    "$media/h264-strobe-1080i25.$container"
+done
 
 # PES timestamps are optional on an individual picture. Copy $1 to $2 and leave its video PES
 # number $3 without PTS/DTS, using its existing optional-header space as stuffing. No picture
@@ -1133,6 +1187,62 @@ ff -i "$edit_source" -c copy -output_ts_offset 0.08 -map_metadata -1 -fflags +bi
 edited "$scratch/edit-list-two-entries.mp4" \
   edit-list-with-a-second-edit-starting-inside-a-frame.mp4 \
   "00 00 00 50 00 00 0e 10 00 01 00 00 00 00 00 c8 00 00 5b 68 00 01 00 00"
+# The ProRes field patch whose time-to-sample box times 24 of its 25 pictures, which no tool
+# writes. The count of the first entry follows the box type, the version, the flags and the
+# number of entries.
+log damaged-sample-table-timing-24-of-25-pictures.mov
+cp "$media/prores-field-patch-tff.mov" "$media/damaged-sample-table-timing-24-of-25-pictures.mov"
+written_over damaged-sample-table-timing-24-of-25-pictures.mov \
+  $(($(offsets_of "$media/prores-field-patch-tff.mov" "73 74 74 73") + 12)) '\x00\x00\x00\x18'
+# Files as cameras, phones, editors and DASH packagers lay them out, whose sample tables
+# seizurecheck reads when it opens them: a MOV file with a timecode track and two PCM audio tracks
+# beside the video; a phone-style MP4 file with a variable frame rate on a 90 kHz media clock,
+# AAC audio and a turn by 90 degrees; an MP4 file with two video tracks; DASH-style fragments,
+# whose moov box holds an empty sample table; and fragments after the first pictures, whose table
+# in the moov box times those.
+sample_tables=(-map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -threads 1)
+log sample-table-beside-timecode-and-audio.mov
+ff -f lavfi -i "testsrc=s=64x48:r=25:d=1" -f lavfi -i "sine=f=440:d=1" \
+  -f lavfi -i "sine=f=880:d=1" -map 0:v -map 1:a -map 2:a "${sample_tables[@]}" -c:v libx264 \
+  -preset medium -qp 20 -c:a pcm_s16le -timecode 10:00:00:00 \
+  "$media/sample-table-beside-timecode-and-audio.mov"
+log sample-table-variable-rate-turned-with-audio.mp4
+ff -f lavfi -i "testsrc=s=64x48:r=30:d=2" -f lavfi -i "sine=f=440:d=2" "${sample_tables[@]}" \
+  -bf 0 -vf "settb=1/90000,setpts=N*3000+mod(N\,2)*30" -fps_mode passthrough \
+  -enc_time_base:v 1/90000 -video_track_timescale 90000 -c:v libx264 -preset medium -qp 20 \
+  -c:a aac -b:a 64k -shortest "$scratch/phone.mp4"
+ff -display_rotation 90 -i "$scratch/phone.mp4" -map 0 -c copy "${sample_tables[@]}" \
+  "$media/sample-table-variable-rate-turned-with-audio.mp4"
+log sample-table-of-two-video-tracks.mp4
+ff -f lavfi -i "testsrc=s=64x48:r=25:d=1" -f lavfi -i "testsrc2=s=32x32:r=10:d=1" -map 0:v \
+  -map 1:v "${sample_tables[@]}" -c:v libx264 -preset medium -qp 20 \
+  "$media/sample-table-of-two-video-tracks.mp4"
+log sample-table-in-dash-fragments.mp4
+ff -f lavfi -i "testsrc=s=64x48:r=25:d=2" "${sample_tables[@]}" -c:v libx264 -preset medium \
+  -qp 20 -g 10 -movflags frag_keyframe+empty_moov+default_base_moof+separate_moof \
+  "$media/sample-table-in-dash-fragments.mp4"
+log sample-table-before-fragments.mp4
+ff -f lavfi -i "testsrc=s=64x48:r=25:d=2" "${sample_tables[@]}" -c:v libx264 -preset medium \
+  -qp 20 -g 10 -movflags frag_keyframe "$media/sample-table-before-fragments.mp4"
+# Copies whose sample tables contradict themselves, which no tool writes: the table in the moov
+# box of the fragmented file times 9 of its 10 pictures, the table of the second video track
+# times 9 of its 10, and the sample size box of the first video track states 26 sizes and holds 25.
+log damaged-sample-table-before-fragments-timing-9-of-10-pictures.mp4
+cp "$media/sample-table-before-fragments.mp4" \
+  "$media/damaged-sample-table-before-fragments-timing-9-of-10-pictures.mp4"
+written_over damaged-sample-table-before-fragments-timing-9-of-10-pictures.mp4 \
+  $(($(offsets_of "$media/sample-table-before-fragments.mp4" "73 74 74 73") + 12)) '\x00\x00\x00\x09'
+log damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4
+cp "$media/sample-table-of-two-video-tracks.mp4" \
+  "$media/damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4"
+written_over damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4 \
+  $(($(offsets_of "$media/sample-table-of-two-video-tracks.mp4" "73 74 74 73" | tail -n 1) + 12)) \
+  '\x00\x00\x00\x09'
+log damaged-sample-table-sizes-26-stated-25-held.mp4
+cp "$media/sample-table-of-two-video-tracks.mp4" "$media/damaged-sample-table-sizes-26-stated-25-held.mp4"
+written_over damaged-sample-table-sizes-26-stated-25-held.mp4 \
+  $(($(offsets_of "$media/sample-table-of-two-video-tracks.mp4" "73 74 73 7a" | head -n 1) + 12)) \
+  '\x00\x00\x00\x1a'
 # Copies a fragmented MP4 file, for which FFmpeg writes no edit list, and puts an edit list box
 # after the track header: one edit of no length, which runs to the end of the media, from 1,800
 # ticks after the start of frame 0. The fragments address their data from their own moof box, so
@@ -3480,6 +3590,13 @@ ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy "${fie
 log mpeg2-field-pictures-bottom-first.ts
 ff -fflags +genpts -i "$media/mpeg2-field-pictures-bottom-first.m2v" -c copy \
   "${field_pictures[@]}" -f mpegts "$media/mpeg2-field-pictures-bottom-first.ts"
+# The same packets in MXF and in MOV, whose containers time each frame. The field model refuses
+# MPEG-2 field pictures there as it does in a transport stream.
+for container in mxf mov; do
+  log "mpeg2-field-pictures-top-first.$container"
+  ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy \
+    "${field_pictures[@]}" "$media/mpeg2-field-pictures-top-first.$container"
+done
 
 rm -r "$scratch"
 ls -l "$media" >&2

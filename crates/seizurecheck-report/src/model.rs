@@ -35,6 +35,13 @@ pub struct Report {
     /// failure and warning then says in `found_in` which of the two found it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) presentation: Option<PresentationReport>,
+    /// Why the fields of an interlaced file were not measured: the condition of the field model
+    /// the file does not show and what in the file showed it, or why the analysis of the fields
+    /// did not run. Present only for an interlaced file whose fields were not measured; its
+    /// verdicts then rest on the frames as decoded alone, and `not_checked` names flashes
+    /// between the two fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fields_not_measured: Option<String>,
     /// The part of the file the verdicts cover, or null when they cover the whole file.
     pub(crate) time_range: Option<TimeRange>,
     pub(crate) viewing_condition: ViewingCondition,
@@ -163,12 +170,34 @@ impl Report {
             input,
             video,
             presentation: None,
+            fields_not_measured: None,
             viewing_condition,
             not_checked,
             what_a_pass_does_not_cover: WHAT_A_PASS_DOES_NOT_COVER.to_owned(),
             rule_sets,
             time_range: None,
         })
+    }
+
+    /// The same report of an interlaced file whose fields were not measured, with the reason.
+    ///
+    /// # Errors
+    ///
+    /// [`ReportError::Presentation`] when the report holds the measurement of the fields, or the
+    /// reason is empty.
+    pub fn with_fields_not_measured(mut self, reason: String) -> Result<Self, ReportError> {
+        if self.presentation.is_some() {
+            return Err(ReportError::Presentation {
+                reason: "a report whose fields were measured gives no reason they were not",
+            });
+        }
+        if reason.trim().is_empty() {
+            return Err(ReportError::Presentation {
+                reason: "the fields were not measured, and the reason is empty",
+            });
+        }
+        self.fields_not_measured = Some(reason);
+        Ok(self)
     }
 
     /// The same report, with verdicts that cover `range` of the file only.
@@ -1805,6 +1834,10 @@ pub enum PresentationIntervalOrigin {
     AviStreamHeader,
     /// Exact MPEG-2 sequence rate.
     Mpeg2Sequence,
+    /// The edit rate of an MXF track, each picture one edit unit.
+    MxfEditRate,
+    /// The sample table of an MP4 or MOV track, every sample of one duration.
+    Mp4SampleTable,
     /// Explicit contract supplied by a library caller.
     CallerDeclared,
 }

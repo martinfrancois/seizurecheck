@@ -186,6 +186,10 @@ refused  damaged-picture-ends-in-skipped-macroblocks-b.m2v
 refused  damaged-picture-ends-in-skipped-macroblocks-p.m1v
 refused  damaged-picture-ends-in-skipped-macroblocks-p.m2v
 refused  damaged-profile-that-is-no-zlib-stream.apng
+refused  damaged-sample-table-before-fragments-timing-9-of-10-pictures.mp4
+95b2e1d0b589f5feb3095099419d7cb79e003a423733d5eea0188832b55b57da  damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4
+refused  damaged-sample-table-sizes-26-stated-25-held.mp4
+refused  damaged-sample-table-timing-24-of-25-pictures.mov
 refused  damaged-second-field-picture-with-a-slice-cut-short.m2v
 refused  damaged-sequence-end-code-in-a-slice.m1v
 refused  damaged-sequence-end-code-in-a-slice.m2v
@@ -299,6 +303,9 @@ df0a5c751cd602acadd5bafb05a855d504f1c4f519af167967a1034837c2423c  gif-delays-of-
 8d78a784f8b3dada0472cdb65e078ded458a08585f35d3c7b6f9ad20f4c19064  h264-444-8.mkv
 7c231ed85443036e4476101303e5b3df958d155cbc2493ac3c7a6171a693191d  h264-at-30.h264
 7388197496ef3b5778abb5c8d1a64f0d82da834a9938b55982e4d5863a0d2300  h264-b-pictures.h264
+0bd51dd42fdf9970bb2ad5f5f3f1803c883981a509d0bb8fdba8a0a5cc3a3703  h264-field-colours-tff.mp4
+c15769902213dfb815ffadabffcdf82948d1e18297e5677404c24f7bc1b8b398  h264-field-patch-fragmented.mp4
+1079c55f1c3927a1036e2354c9e9bb39dd8dc6dc42bf6af4f7c0c1405ce16d16  h264-field-patch-tff.mp4
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
 67d6e68173f15296ac2a8c09e3b9da5c6d94054860e0972f1ce0fafde38c9934  h264-hlg-message-in-key-frames.mkv
@@ -318,6 +325,8 @@ c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc.mp4
 bdd89e3686c4afd51246480dff72ffd9410ca91210604e139a90eff1bb4429a2  h264-open-groups.h264
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
+239cd13586515d8dcf09c5c9ce67df87c6896ad7efe6653c6bee4928d0f96758  h264-strobe-1080i25.mov
+625a289ca98a65c7d6b23390c1e1c871736aabcb1174e3cb67f732f2f9885f7b  h264-strobe-1080i25.mxf
 2f136a2f50f1ac247414ee4ede53cc6da863ec895d98d24057a1cd33e30d5969  h264-transfer-message-twice.h264
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-unused-pps.h264
 9838882d7f8aaafe9f92f7a7a05188f6f2963c2e33ab915a21d8f552ae80ea19  h264-vfr.mkv
@@ -377,8 +386,10 @@ ea61564dd6b2757e8c42bce93604ea22f99f0f9407571feab858cf55b978c7fa  mpeg2-edit-lis
 c4d17dd92727b5aff48e10d5e615da774f86df121d9c2b4539fe9b716b344e06  mpeg2-field-patch-at-50-frames.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-b-pictures.ts
 0f2beeeb7b07be63156c655be188ccb0eff3b795a9c9475b7c7db28141ecb12e  mpeg2-field-patch-bff.ts
+3583897e93ef051f6a4086cc5a6d333d28f193490cdfc203cde4565faffec8d1  mpeg2-field-patch-edit-rate-30.mxf
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-a-late-pts.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-pts.ts
+70ff77d5fbc35abd6aa62fe7d0ecd8c05152ca9a473fd71b835ff8f7945fcc4c  mpeg2-field-patch-tff.mxf
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-tff.ts
 13cab8c1b190a23220f326d05b85ba9d57fdb239fd9d9e9c73a8f6a811e21369  mpeg2-field-pictures-422.m2v
 c0b56efe4e5434c4df9da29c87f154123b9f4530d4a74fe6886877f22853070f  mpeg2-field-pictures-bottom-first.m2v
@@ -387,7 +398,9 @@ c0b56efe4e5434c4df9da29c87f154123b9f4530d4a74fe6886877f22853070f  mpeg2-field-pi
 73f25f6f7f643f86f86fd99f4c30d221c9c750e922b1351e5ff6dd5ac2ddd831  mpeg2-field-pictures-starting-with-an-open-group.m2v
 d0882558a12de910583e437cf69d99268216936a600bd272aae2f1dbf28fc815  mpeg2-field-pictures-stopping-after-a-first-field.m2v
 ea991b48d46947fb14945339671b21cc3e8b5fc9ef4658ea0b6334f5c577073e  mpeg2-field-pictures-top-first.m2v
+ea991b48d46947fb14945339671b21cc3e8b5fc9ef4658ea0b6334f5c577073e  mpeg2-field-pictures-top-first.mov
 81e16a34dae4d0358f0342063582ef9205281eaff107e0f00703d5f738539d8a  mpeg2-field-pictures-top-first.mpg
+9f0b057278ef5b529a9d8223722599db03dcdc7b1bb550d6f5010f718c60a694  mpeg2-field-pictures-top-first.mxf
 a2e678b9e7b25c5041595f20b172aa6b1c56f4131c7ab493306513116bf089fc  mpeg2-field-pictures-with-i-fields.m2v
 347bb07d8e3798e09ef802b59c1fbe2befa54be46da46a2b329c214481f84b66  mpeg2-field-pictures-with-skipped-macroblocks.m2v
 3165bd1322fb44affc9ff4acc2af3be6561bc07288eae51ca4440ec1b2ec16a1  mpeg2-field-predicted-b-pictures-predicting-backward-in-a-closed-group.m2v
@@ -423,6 +436,7 @@ a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mpeg2.mxf
 7b25ed648586933cef5f0a1789e55c649cd03be394c92917d7c5ba7ba4e0ecf9  mpeg4-at-30000-over-1001.m4v
 3b83470b5510a2c54de0b731d39cfc5b2f2afea39785ce616411d6875a1fa2c4  mpeg4-bare.m4v
 6417c331fcad1b3da2c8ffd902da49f0d054e55e2dde4c68288ee7e74a0c7109  mpeg4-bframes.avi
+5e25cb6b5f25ae0967245533d12fefd88aed0e6d675a8f4de2f2ae71f3d5fb47  mpeg4-field-patch-tff.mov
 a1b85fbe810b4f3f7f2fbac2f1f3a37873457d1d083f0c9b466d38cc7f0a878b  mxf-unstated-footer.mxf
 refused  not-read-coefficient-saturation.m2v
 refused  not-read-idct-arithmetic.m2v
@@ -440,6 +454,9 @@ cd01001e233ebbb24071cd9d13b5e5d30fccf2343e6329e4eff2f08ceb1b7da7  portrait-flash
 e6908962dea706621af2191495c637fada6d22fbbfe7892e78b3d3a671772cfc  portrait-flash-stored-upright.mp4
 aa646472fb31ca2929142a60afd6294fb63912f7fe8b4ecc8c6e720488d5e0ce  prores-422-10.mov
 7ab6db7af3afa49f7e78b22c3f02296823f27e528e10cb95d0dc9e03db78eb00  prores-4444-alpha.mov
+f8d8d771ceeaee11b3bb521c45e8ed6eac0ffa6bd98da857e8ca17003639dcd1  prores-field-patch-bff.mov
+7c35e5afc24358684a8f4df789aa2d6ec6e6404d59e3a1058037ee822afad53c  prores-field-patch-tff.mov
+0e47b553f5858912ef389aeed9ebe26e694008340214b66ed3b332229c8cc080  prores-field-patch-two-durations.mov
 d79ce779e5b97e6ac296e3e22daa95d7f64333463eef383136fad4be804fd485  range-comment-twice.avi
 80a72545520ecfcf45bf43f39cab5333e23ac40f012aa5eae02cdc968dc3dcda  raw-0bgr.nut
 0546a15544f20867fe11dc934cf5abd8b9df2bfa551d839a4f336c1feda0cfe6  raw-abgr.nut
@@ -509,6 +526,11 @@ df0c7d8f74d260c41d5f7522e6f8dc33e5f9b9850e628c779c003f5fe8af532c  raw-yuv444p16l
 944e7c5c8c40cc1683e04d6f89d5fa17a528abee71026fc796724af3209396d3  raw-yuva420p.nut
 bbec4e2e85069c04c567cc6456d5a4800d1766637fc98e1e499fc4a303e73d47  raw-yuva444p10le.nut
 f42107351d82e07316258bcf565d8c90f82cc08116041766bb39d9837767f689  raw-yuyv422.nut
+003f6d5a845f23de310c8addc576f979c021528ba5fe1c994aff97979e3a76de  sample-table-before-fragments.mp4
+95b2e1d0b589f5feb3095099419d7cb79e003a423733d5eea0188832b55b57da  sample-table-beside-timecode-and-audio.mov
+003f6d5a845f23de310c8addc576f979c021528ba5fe1c994aff97979e3a76de  sample-table-in-dash-fragments.mp4
+95b2e1d0b589f5feb3095099419d7cb79e003a423733d5eea0188832b55b57da  sample-table-of-two-video-tracks.mp4
+22fac0b3bb4a1679fd1eaf50f1bdf3b3e196f9ce00919633e0667dd273c3d5f7  sample-table-variable-rate-turned-with-audio.mp4
 refused  size-changes.h264
 refused  size-changes.m2v
 40e8d8df949c78eaffd486af613840cd0bfe61c864f35eea79f2be4fa6b3eb69  starts-with-an-open-group.m2v

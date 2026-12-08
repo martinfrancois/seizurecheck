@@ -4,6 +4,13 @@
   "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.",
   "type": "object",
   "properties": {
+    "fields_not_measured": {
+      "description": "Why the fields of an interlaced file were not measured: the condition of the field model\nthe file does not show and what in the file showed it, or why the analysis of the fields\ndid not run. Present only for an interlaced file whose fields were not measured; its\nverdicts then rest on the frames as decoded alone, and `not_checked` names flashes\nbetween the two fields.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "input": {
       "$ref": "#/$defs/InputFile"
     },
@@ -990,6 +997,16 @@
           "description": "Exact MPEG-2 sequence rate.",
           "type": "string",
           "const": "mpeg2-sequence"
+        },
+        {
+          "description": "The edit rate of an MXF track, each picture one edit unit.",
+          "type": "string",
+          "const": "mxf-edit-rate"
+        },
+        {
+          "description": "The sample table of an MP4 or MOV track, every sample of one duration.",
+          "type": "string",
+          "const": "mp4-sample-table"
         },
         {
           "description": "Explicit contract supplied by a library caller.",

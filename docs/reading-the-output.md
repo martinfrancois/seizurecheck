@@ -338,23 +338,36 @@ player shows the fields, not a claim about your player. A still line one row hig
 only, so the fields can fail it where the frames pass. The summary and the reports name the
 assumption.
 
-The model measures FFV1 in an indexed AVI file with exact stream timing, and MPEG-2 frame
-pictures in an MPEG transport stream with a unique timestamp on every picture. Every interval
-must match the stated frame rate, the last picture's included. Any other interlaced file, such as
-MXF, MOV, an MPEG program stream or MPEG-2 field pictures, is measured as frames only, and the
-report names flashes between the two fields as not checked.
+The model measures a file whose time for each picture and field order it can read:
+
+| File | Where each picture's time comes from |
+| --- | --- |
+| MPEG-2, H.264, ProRes or DNxHD in MXF | The edit rate of the track, one picture per edit unit |
+| MPEG-2, H.264, ProRes or DNxHD in MOV or MP4 | The sample table of the track, every picture of one duration |
+| MPEG-2 frame pictures in an MPEG transport stream | A timestamp on every picture, matching the sequence's frame rate |
+| FFV1 in an indexed AVI file | The stream header's rate, one picture per chunk |
+
+The decoder's flag on each picture gives the field order. The container's field order is not
+used: FFmpeg's MOV writer can state the opposite order there. Any other interlaced file, such as
+a fragmented MP4 file, one whose pictures last for different times, an MPEG program stream, H.264
+in a transport stream or MPEG-2 field pictures, is measured as frames only.
+The report names flashes between the two fields as not checked, and the summary, the JSON report
+(`fields_not_measured`) and the HTML report say which condition the file does not meet, for
+example "the field model cannot prove the exact time of each picture", and what in the file
+showed it.
 
 When the model stops part way through the part of the file checked, for example at a picture
 without a timestamp, the failures the fields found up to there stay. The JSON report gives the
 time and the reason under `presentation.stopped`, and flashes between the two fields stay under
-not checked. When it stops before a time range starts, the fields are not measured, and only the
-summary says where and why.
+not checked. When it stops before a time range starts, the fields are not measured, and the
+reports say where and why.
 
 The fields take a second pass over the file at twice the frame rate, so an interlaced file the
 model measures takes longer: a 4 s clip of standard definition took 16 s instead of 5 s. When the fields would not fit in memory, the frames keep their verdict and
 the summary says the fields were not measured.
 [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) has the decision,
-[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) the model.
+[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) the model and
+[ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md) the files it reads.
 
 ## Checking a time range
 

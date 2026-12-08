@@ -39,6 +39,12 @@ fn a_frame_missing_from_a_constant_rate_leaves_its_slot_empty() {
     };
     assert_eq!(seconds(empty.first), (200, 1000));
     assert_eq!(empty.first, empty.last);
+    // Picture 12 starts at 6144 ticks of 1/12800 s and lasts 1024, so the slot at 6656 is empty.
+    let empty = empty_slots("prores-field-patch-two-durations.mov").expect("an empty slot");
+    assert_eq!(empty.count, 1);
+    let (ticks, per_second) = seconds(empty.first);
+    assert_eq!(ticks * 12_800, 6656 * per_second, "{ticks}/{per_second} s");
+    assert_eq!(empty.first, empty.last);
 }
 
 #[test]
@@ -71,6 +77,8 @@ fn only_the_fixtures_with_gaps_in_frame_times_have_empty_slots() {
             // Cut at both ends, and no packet holds the frame at 136,800 ticks.
             ("cut-at-both-ends.ts".to_owned(), 1),
             ("h264-missing-frame.mkv".to_owned(), 1),
+            // Picture 12 lasts two periods, so the slot after it holds no frame.
+            ("prores-field-patch-two-durations.mov".to_owned(), 1),
             // Two HLS segments of 9 frames joined without the one between them.
             ("times-gap-at-a-join.mp4".to_owned(), 9),
         ]

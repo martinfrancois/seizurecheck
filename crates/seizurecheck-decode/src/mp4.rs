@@ -44,6 +44,7 @@ pub(crate) fn statement<R: Read + Seek>(
 
 struct BoxHeader {
     kind: [u8; 4],
+    start: u64,
     body: u64,
     end: u64,
 }
@@ -111,6 +112,7 @@ impl BoxHeader {
         boxes.start = end;
         Ok(Some(Self {
             kind,
+            start: at,
             body: at + header_size,
             end,
         }))
@@ -429,6 +431,213 @@ fn run_has_negative_offset<R: Read + Seek>(file: &mut R, run: &BoxHeader) -> io:
     Ok(false)
 }
 
+/// What the sample table of a track states about how long its samples last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SampleDurations {
+    /// Every one of the `samples` samples lasts `delta` ticks of the media, which has
+    /// `timescale` ticks a second.
+    Equal {
+        delta: u32,
+        timescale: u32,
+        samples: u64,
+    },
+    /// Some samples last `one` ticks and others `other` ticks.
+    Several { one: u32, other: u32 },
+    /// The table contradicts itself, which no tool writes: the text says how.
+    Damaged(String),
+    /// The table states no duration: it has no `stts` entry or no sample, or the movie is
+    /// fragmented, so that its fragments state the durations.
+    Unstated,
+}
+
+/// How long the samples of the track whose `tkhd` box holds `track_id` last, as its time-to-sample
+/// box states (`stts`, ISO/IEC 14496-12:2015, 8.6.1.2).
+pub(crate) fn sample_durations<R: Read + Seek>(
+    file: &mut R,
+    length: u64,
+    track_id: u32,
+) -> io::Result<SampleDurations> {
+    let mut top = 0..length;
+    let Some(movie) = find_box(file, &mut top, length, *b"moov")? else {
+        return Ok(SampleDurations::Unstated);
+    };
+    // The table of a fragmented movie times the samples before the first fragment, and the
+    // fragments time theirs: it is checked all the same, and states no duration.
+    let fragmented = find_box(file, &mut movie.body(), length, *b"mvex")?.is_some();
+    let mut boxes = movie.body();
+    let mut found = None;
+    while let Some(trak) = find_box(file, &mut boxes, length, *b"trak")? {
+        let missing = |kind: &str| invalid(format!("an MP4 trak box has no {kind} box"));
+        let header =
+            find_box(file, &mut trak.body(), length, *b"tkhd")?.ok_or_else(|| missing("tkhd"))?;
+        let id_at = after_two_times(file, &header)?;
+        if u32::from_be_bytes(read_at(file, &header, id_at)?) != track_id {
+            continue;
+        }
+        let media =
+            find_box(file, &mut trak.body(), length, *b"mdia")?.ok_or_else(|| missing("mdia"))?;
+        let media_header =
+            find_box(file, &mut media.body(), length, *b"mdhd")?.ok_or_else(|| missing("mdhd"))?;
+        let timescale = timescale(file, &media_header)?;
+        let information =
+            find_box(file, &mut media.body(), length, *b"minf")?.ok_or_else(|| missing("minf"))?;
+        let samples = find_box(file, &mut information.body(), length, *b"stbl")?
+            .ok_or_else(|| missing("stbl"))?;
+        let table = only_box(file, &samples, length, *b"stts")?.ok_or_else(|| missing("stts"))?;
+        let sizes = match (
+            only_box(file, &samples, length, *b"stsz")?,
+            only_box(file, &samples, length, *b"stz2")?,
+        ) {
+            (Some(sizes), None) | (None, Some(sizes)) => sizes,
+            (None, None) => return Err(missing("stsz")),
+            (Some(_), Some(_)) => {
+                return Err(invalid(
+                    "an MP4 stbl box holds both an stsz and an stz2 box".to_owned(),
+                ));
+            }
+        };
+        let stored = match stored_samples(file, &sizes)? {
+            Ok(stored) => stored,
+            Err(damage) => return Ok(SampleDurations::Damaged(damage)),
+        };
+        if found.replace((timescale, table, stored)).is_some() {
+            return Err(invalid(format!(
+                "the MP4 file has two tracks with the number {track_id}"
+            )));
+        }
+    }
+    let Some((timescale, table, stored)) = found else {
+        return Ok(SampleDurations::Unstated);
+    };
+    let count = match time_entries(file, &table)? {
+        Ok(count) => count,
+        Err(damage) => return Ok(SampleDurations::Damaged(damage)),
+    };
+    let mut first = None;
+    let mut several = None;
+    let mut total = 0;
+    // The entries fill the rest of the box, as checked above. Read in turn they cost one seek
+    // in all; a phone video of two hours holds hundreds of thousands of them.
+    file.seek(SeekFrom::Start(table.body + 8))?;
+    for _ in 0..count {
+        let mut entry = [0; 8];
+        file.read_exact(&mut entry)?;
+        let [samples, delta] = [&entry[..4], &entry[4..]]
+            .map(|bytes| u32::from_be_bytes(bytes.try_into().expect("four bytes")));
+        total += u64::from(samples);
+        if samples == 0 {
+            continue;
+        }
+        match first {
+            None => first = Some(delta),
+            Some(one) if one != delta && several.is_none() => {
+                several = Some(SampleDurations::Several { one, other: delta });
+            }
+            Some(_) => {}
+        }
+    }
+    // The count comes first: a table that times another number of samples than the track holds
+    // is damaged, whatever durations it gives.
+    if total != stored {
+        return Ok(SampleDurations::Damaged(format!(
+            "the sample table of the video track times {total} pictures and holds {stored}"
+        )));
+    }
+    if fragmented {
+        return Ok(SampleDurations::Unstated);
+    }
+    Ok(several.unwrap_or_else(|| {
+        first.map_or(SampleDurations::Unstated, |delta| SampleDurations::Equal {
+            delta,
+            timescale,
+            samples: total,
+        })
+    }))
+}
+
+/// How many entries an `stts` box holds (8.6.1.2). The box must be version 0 without flags. A box
+/// whose length contradicts its count gives what is damaged.
+fn time_entries<R: Read + Seek>(
+    file: &mut R,
+    table: &BoxHeader,
+) -> io::Result<Result<u64, String>> {
+    let [version, flags @ ..] = read_at::<_, 4>(file, table, 0)?;
+    if version != 0 || flags != [0; 3] {
+        return Err(invalid(format!(
+            "an MP4 stts box has version {version} and flags {flags:?}, where 8.6.1.2 defines \
+             version 0 with no flags"
+        )));
+    }
+    let count = u64::from(u32::from_be_bytes(read_at(file, table, 4)?));
+    let held = table.end - table.body - 8;
+    if count.checked_mul(8) != Some(held) {
+        return Ok(Err(format!(
+            "the MP4 stts box at byte {} states {count} entries and holds {held} bytes for them",
+            table.start
+        )));
+    }
+    Ok(Ok(count))
+}
+
+/// How many samples an `stsz` or `stz2` box holds (8.7.3). The box must be version 0 without
+/// flags and hold one size of each sample, or, in an `stsz` box, one size for all of them. A box
+/// whose length contradicts its count gives what is damaged.
+fn stored_samples<R: Read + Seek>(
+    file: &mut R,
+    sizes: &BoxHeader,
+) -> io::Result<Result<u64, String>> {
+    let kind = String::from_utf8_lossy(&sizes.kind).into_owned();
+    let [version, flags @ ..] = read_at::<_, 4>(file, sizes, 0)?;
+    if version != 0 || flags != [0; 3] {
+        return Err(invalid(format!(
+            "an MP4 {kind} box has version {version} and flags {flags:?}, where 8.7.3 defines \
+             version 0 with no flags"
+        )));
+    }
+    let count = u64::from(u32::from_be_bytes(read_at(file, sizes, 8)?));
+    let field = read_at::<_, 4>(file, sizes, 4)?;
+    let bits = if sizes.kind == *b"stz2" {
+        let [.., bits] = field;
+        if ![4, 8, 16].contains(&bits) {
+            return Err(invalid(format!(
+                "an MP4 stz2 box states sizes of {bits} bits, where 8.7.3.3 allows 4, 8 and 16"
+            )));
+        }
+        u64::from(bits)
+    } else if u32::from_be_bytes(field) == 0 {
+        32
+    } else {
+        // One size for every sample, and no table.
+        0
+    };
+    let needed = (count * bits).div_ceil(8);
+    let held = sizes.end - sizes.body - 12;
+    if held != needed {
+        return Ok(Err(format!(
+            "the MP4 {kind} box at byte {} states {count} samples and holds {held} bytes of \
+             sizes, where they take {needed}",
+            sizes.start
+        )));
+    }
+    Ok(Ok(count))
+}
+
+/// The one box of `kind` in `parent`, or `None`; two of them are an error.
+fn only_box<R: Read + Seek>(
+    file: &mut R,
+    parent: &BoxHeader,
+    length: u64,
+    kind: [u8; 4],
+) -> io::Result<Option<BoxHeader>> {
+    let mut boxes = parent.body();
+    let first = find_box(file, &mut boxes, length, kind)?;
+    if first.is_some() && find_box(file, &mut boxes, length, kind)?.is_some() {
+        let kind = String::from_utf8_lossy(&kind).into_owned();
+        return Err(invalid(format!("an MP4 box holds two {kind} boxes")));
+    }
+    Ok(first)
+}
+
 /// The `N` bytes at `offset` in the body of a box, which must hold them.
 fn read_at<R: Read + Seek, const N: usize>(
     file: &mut R,
@@ -639,5 +848,213 @@ mod tests {
         assert!(negative(&with_both, 1).unwrap());
         let short = fragment(1, 0x0000_0900, 1, &[3600]);
         assert!(negative(&short, 1).is_err_and(|error| error.kind() == io::ErrorKind::InvalidData));
+    }
+
+    /// A movie with one video track whose sample table holds `tables`.
+    fn sampled(timescale: u32, tables: &[Vec<u8>]) -> Vec<u8> {
+        movie(&[sampled_track(timescale, tables)])
+    }
+
+    /// A fragmented movie, whose moov box holds `tables` and an mvex box.
+    fn fragmented(timescale: u32, tables: &[Vec<u8>]) -> Vec<u8> {
+        movie(&[sampled_track(timescale, tables), boxed(*b"mvex", &[])])
+    }
+
+    fn sampled_track(timescale: u32, tables: &[Vec<u8>]) -> Vec<u8> {
+        let table = boxed(*b"stbl", &tables.concat());
+        let media = boxed(
+            *b"mdia",
+            &[header(*b"mdhd", timescale), boxed(*b"minf", &table)].concat(),
+        );
+        boxed(*b"trak", &[header(*b"tkhd", 1), media].concat())
+    }
+
+    fn times(entries: &[(u32, u32)]) -> Vec<u8> {
+        let count = u32::try_from(entries.len()).unwrap();
+        let body: Vec<u8> = entries
+            .iter()
+            .flat_map(|(samples, delta)| [samples.to_be_bytes(), delta.to_be_bytes()].concat())
+            .collect();
+        boxed(
+            *b"stts",
+            &[&[0; 4][..], &count.to_be_bytes(), &body].concat(),
+        )
+    }
+
+    /// An `stsz` box of `count` samples of one size.
+    fn sizes(count: u32) -> Vec<u8> {
+        boxed(
+            *b"stsz",
+            &[&[0, 0, 0, 0, 0, 0, 4, 0][..], &count.to_be_bytes()].concat(),
+        )
+    }
+
+    /// An `stz2` box of `count` sizes of `bits` bits each, `held` bytes of them.
+    fn compact(bits: u8, count: u32, held: usize) -> Vec<u8> {
+        let fields = [0, 0, 0, 0, 0, 0, 0, bits];
+        boxed(
+            *b"stz2",
+            &[&fields[..], &count.to_be_bytes(), &vec![1; held]].concat(),
+        )
+    }
+
+    /// An `stsz` box that gives each of `count` samples a size, with `held` bytes of them.
+    fn listed(count: u32, held: usize) -> Vec<u8> {
+        boxed(
+            *b"stsz",
+            &[&[0; 8][..], &count.to_be_bytes(), &vec![0; held]].concat(),
+        )
+    }
+
+    fn durations(file: &[u8]) -> io::Result<SampleDurations> {
+        sample_durations(&mut Cursor::new(file), file.len() as u64, 1)
+    }
+
+    #[test]
+    fn the_sample_table_states_one_duration_only_for_every_sample_it_holds() {
+        let equal = SampleDurations::Equal {
+            delta: 512,
+            timescale: 12_800,
+            samples: 25,
+        };
+        let file = sampled(12_800, &[times(&[(20, 512), (0, 9), (5, 512)]), sizes(25)]);
+        assert_eq!(durations(&file).unwrap(), equal);
+        for table in [
+            listed(25, 100),
+            compact(4, 25, 13),
+            compact(8, 25, 25),
+            compact(16, 25, 50),
+        ] {
+            assert_eq!(
+                durations(&sampled(12_800, &[times(&[(25, 512)]), table])).unwrap(),
+                equal
+            );
+        }
+        assert_eq!(
+            durations(&sampled(
+                12_800,
+                &[times(&[(12, 512), (13, 1024)]), sizes(25)]
+            ))
+            .unwrap(),
+            SampleDurations::Several {
+                one: 512,
+                other: 1024
+            }
+        );
+        for (entries, timed) in [
+            (vec![(24, 512)], 24),
+            (vec![(26, 512)], 26),
+            (vec![(12, 512), (12, 1024)], 24),
+        ] {
+            let miscounted =
+                format!("the sample table of the video track times {timed} pictures and holds 25");
+            for file in [
+                sampled(12_800, &[times(&entries), sizes(25)]),
+                fragmented(12_800, &[times(&entries), sizes(25)]),
+            ] {
+                assert_eq!(
+                    durations(&file).unwrap(),
+                    SampleDurations::Damaged(miscounted.clone())
+                );
+            }
+        }
+        for file in [
+            sampled(12_800, &[times(&[]), sizes(0)]),
+            fragmented(12_800, &[times(&[]), sizes(0)]),
+            fragmented(12_800, &[times(&[(25, 512)]), sizes(25)]),
+        ] {
+            assert_eq!(durations(&file).unwrap(), SampleDurations::Unstated);
+        }
+    }
+
+    /// The stts box starts after ftyp and the headers of moov, mvhd, trak, tkhd, mdia, mdhd, minf
+    /// and stbl; the size box after an stts box of one entry.
+    #[test]
+    fn a_sample_table_box_whose_length_contradicts_its_count_is_damaged() {
+        let one = times(&[(25, 512)]);
+        let mut cut = one.clone();
+        cut[15] = 2;
+        let one_size_and_a_list = boxed(
+            *b"stsz",
+            &[&[0, 0, 0, 0, 0, 0, 4, 0][..], &25u32.to_be_bytes(), &[0; 4]].concat(),
+        );
+        for (tables, found) in [
+            (
+                vec![cut, sizes(25)],
+                "the MP4 stts box at byte 148 states 2 entries and holds 8 bytes for them",
+            ),
+            (
+                vec![one.clone(), compact(8, 25, 24)],
+                "the MP4 stz2 box at byte 172 states 25 samples and holds 24 bytes of sizes, \
+                 where they take 25",
+            ),
+            (
+                vec![one.clone(), listed(25, 96)],
+                "the MP4 stsz box at byte 172 states 25 samples and holds 96 bytes of sizes, \
+                 where they take 100",
+            ),
+            (
+                vec![one, one_size_and_a_list],
+                "the MP4 stsz box at byte 172 states 25 samples and holds 4 bytes of sizes, \
+                 where they take 0",
+            ),
+        ] {
+            for file in [sampled(12_800, &tables), fragmented(12_800, &tables)] {
+                assert_eq!(
+                    durations(&file).unwrap(),
+                    SampleDurations::Damaged(found.to_owned())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sample_table_seizurecheck_cannot_read_alike_to_ffmpeg_is_an_error() {
+        let one = times(&[(25, 512)]);
+        let mut version_1 = one.clone();
+        version_1[8] = 1;
+        let mut flagged = one.clone();
+        flagged[11] = 1;
+        let mut flagged_sizes = sizes(25);
+        flagged_sizes[11] = 1;
+        for (tables, found) in [
+            (
+                vec![version_1, sizes(25)],
+                "an MP4 stts box has version 1 and flags [0, 0, 0]",
+            ),
+            (
+                vec![flagged, sizes(25)],
+                "an MP4 stts box has version 0 and flags [0, 0, 1]",
+            ),
+            (
+                vec![one.clone(), one.clone(), sizes(25)],
+                "an MP4 box holds two stts boxes",
+            ),
+            (
+                vec![one.clone(), sizes(25), sizes(25)],
+                "an MP4 box holds two stsz boxes",
+            ),
+            (
+                vec![one.clone(), compact(8, 25, 25), compact(8, 25, 25)],
+                "an MP4 box holds two stz2 boxes",
+            ),
+            (
+                vec![one.clone(), sizes(25), compact(8, 25, 25)],
+                "an MP4 stbl box holds both an stsz and an stz2 box",
+            ),
+            (vec![one.clone()], "an MP4 trak box has no stsz box"),
+            (
+                vec![one.clone(), flagged_sizes],
+                "an MP4 stsz box has version 0 and flags [0, 0, 1]",
+            ),
+            (
+                vec![one.clone(), compact(7, 25, 22)],
+                "an MP4 stz2 box states sizes of 7 bits",
+            ),
+        ] {
+            let error = durations(&sampled(12_800, &tables)).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+            assert!(error.to_string().starts_with(found), "{error}");
+        }
     }
 }

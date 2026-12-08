@@ -1,7 +1,7 @@
 //! Per-picture facts remain available before explicit field presentation.
 
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::VideoFile;
+use seizurecheck_decode::{FieldCondition, VideoFile};
 
 use super::{once, open};
 
@@ -199,11 +199,194 @@ fn mpeg_ts_missing_pes_pts_keeps_raw_decoding_but_refuses_field_presentation() {
         Presentation::SpatialBobRepeat,
     )
     .unwrap();
-    assert!(matches!(
-        shown.next(),
-        Some(Err(PresentationDecodeError::UnprovedSource))
-    ));
+    let Some(Err(PresentationDecodeError::UnprovedSource(why))) = shown.next() else {
+        panic!("the model must refuse the first picture");
+    };
+    assert_eq!(why.condition, FieldCondition::ExactTiming);
     assert!(shown.next().is_none());
+}
+
+#[test]
+fn mxf_mov_and_mp4_field_presentation_takes_each_pictures_time_from_the_container() {
+    use super::fixture;
+    use seizurecheck_core::frame::{Pixels, TimeBase};
+    use seizurecheck_core::presentation::IntervalOrigin;
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    // The fields of a picture last half its period: 256 ticks of 1/12800 s, or in MXF one tick
+    // of 1/50 s. The luma limits are those of 8-bit and of 10-bit video, with room for the
+    // lossy coding of the patch's edges.
+    let (eight_bit, ten_bit) = ((40, 200), (160, 800));
+    for (name, bottom_first, step, base, (dark, light), origin) in [
+        (
+            "mpeg2-field-patch-tff.mxf",
+            false,
+            1,
+            50,
+            eight_bit,
+            IntervalOrigin::MxfEditRate,
+        ),
+        (
+            "prores-field-patch-tff.mov",
+            false,
+            256,
+            12_800,
+            ten_bit,
+            IntervalOrigin::Mp4SampleTable,
+        ),
+        (
+            "prores-field-patch-bff.mov",
+            true,
+            256,
+            12_800,
+            ten_bit,
+            IntervalOrigin::Mp4SampleTable,
+        ),
+        (
+            "h264-field-patch-tff.mp4",
+            false,
+            256,
+            12_800,
+            eight_bit,
+            IntervalOrigin::Mp4SampleTable,
+        ),
+    ] {
+        assert_eq!(
+            open(name, &once()).map(Result::unwrap).count(),
+            25,
+            "{name}"
+        );
+        let mut shown =
+            PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
+                .unwrap();
+        for index in 0..50 {
+            let frame = shown.next().expect("all fifty samples").unwrap();
+            assert_eq!(frame.timestamp().pts, index * step, "{name} sample {index}");
+            assert_eq!(frame.timestamp().time_base, TimeBase::new(1, base).unwrap());
+            assert_eq!(frame.format().field_order, FieldOrder::Progressive);
+            let Pixels::PlanarYCbCr { y, .. } = frame.pixels() else {
+                panic!("expected planar presentation");
+            };
+            // Column 5 is black in both fields; column 48 is white in every row of the field
+            // whose stored rows are white, and black in the other.
+            let bright = usize::try_from(index).unwrap() % 2 == usize::from(bottom_first);
+            for row in [32, 33] {
+                let outside = y[row * 100 + 5];
+                let patch = y[row * 100 + 48];
+                assert!(
+                    outside <= dark,
+                    "{name} sample {index} row {row}: {outside}"
+                );
+                assert!(
+                    if bright {
+                        patch >= light
+                    } else {
+                        patch <= dark
+                    },
+                    "{name} sample {index} row {row}: {patch}"
+                );
+            }
+        }
+        assert!(shown.next().is_none(), "{name}");
+        let state = shown.state().unwrap();
+        assert_eq!((state.samples, state.source_pictures), (50, 25), "{name}");
+        assert_eq!(state.interval_origin, origin, "{name}");
+    }
+}
+
+#[test]
+fn the_chroma_rows_of_interlaced_h264_belong_to_the_fields_in_turn() {
+    use super::fixture;
+    use seizurecheck_core::frame::Pixels;
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    // Red in the top field and blue in the bottom one, coded without loss.
+    let red = [81, 90, 240];
+    let blue = [41, 240, 110];
+    let shown: Vec<_> = PresentedVideo::open_with(
+        fixture("h264-field-colours-tff.mp4"),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap()
+    .map(Result::unwrap)
+    .collect();
+    assert_eq!(shown.len(), 4);
+    for (index, frame) in shown.iter().enumerate() {
+        let Pixels::PlanarYCbCr { y, cb, cr, .. } = frame.pixels() else {
+            panic!("expected planar presentation");
+        };
+        let expected = if index % 2 == 0 { red } else { blue };
+        for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {
+            assert!(
+                samples.iter().all(|&sample| sample == value),
+                "sample {index} plane {plane}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_field_model_names_the_condition_a_container_file_does_not_show() {
+    use super::fixture;
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    let field_pictures = "the MPEG-2 headers of a picture state no frame rate seizurecheck reads, a \
+                          display size other than the coded size or 4:2:0 chroma not laid out by \
+                          field, or the picture is coded as two field pictures";
+    for (name, frames, condition, found) in [
+        (
+            "mpeg4-field-patch-tff.mov",
+            25,
+            FieldCondition::ReadFormat,
+            "MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files",
+        ),
+        (
+            "prores-field-patch-two-durations.mov",
+            25,
+            FieldCondition::ExactTiming,
+            "gives some pictures 512 ticks and others 1024",
+        ),
+        (
+            "h264-field-patch-fragmented.mp4",
+            25,
+            FieldCondition::ExactTiming,
+            "as in a fragmented file",
+        ),
+        (
+            "mpeg2-field-patch-edit-rate-30.mxf",
+            25,
+            FieldCondition::ExactTiming,
+            "the MPEG-2 sequence header states another frame rate than the container",
+        ),
+        (
+            "mpeg2-field-pictures-top-first.mxf",
+            10,
+            FieldCondition::ReadFormat,
+            field_pictures,
+        ),
+        (
+            "mpeg2-field-pictures-top-first.mov",
+            10,
+            FieldCondition::ReadFormat,
+            field_pictures,
+        ),
+    ] {
+        assert_eq!(
+            open(name, &once()).map(Result::unwrap).count(),
+            frames,
+            "{name}"
+        );
+        let mut shown =
+            PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
+                .unwrap();
+        let Some(Err(PresentationDecodeError::UnprovedSource(why))) = shown.next() else {
+            panic!("{name}: the model must refuse the first picture");
+        };
+        assert_eq!(why.condition, condition, "{name}");
+        assert!(why.found.contains(found), "{name}: {why}");
+        assert!(shown.next().is_none(), "{name}");
+    }
 }
 
 #[test]
