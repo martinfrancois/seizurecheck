@@ -13,7 +13,7 @@ under which the three green platforms hold the first release, not the visibility
 
 ## Context and Problem Statement
 
-Private repositories on the owner's account have no GitHub Actions minutes, and the development
+Private repositories on martinfrancois's account have no GitHub Actions minutes, and the development
 machine runs Linux. [ADR 0024](0024-ffmpeg-built-in-behind-a-small-interface.md) made the three-platform FFmpeg
 build the first thing to build, and identical verdicts on Linux, macOS and Windows are part of the
 claim ([ADR 0019](0019-go-public-bar.md)). While seizurecheck is private, its macOS and Windows jobs cannot run as a
@@ -46,12 +46,12 @@ start without making seizurecheck public.
   one, are started by hand when minutes are available, and run on every pull request once the
   repository is public. [ADR
   0004](0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md) records how
-  those jobs are set up, and that making them mandatory takes a ruleset the owner sets at
+  those jobs are set up, and that making them mandatory takes a ruleset the maintainer sets at
   publication.
 - The go-public bar gains a fourth part: all three platforms green, with identical verdicts on the
   whole reference set.
 
-Origin: interview decision by the owner, Q18, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q18, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 19:00:02 UTC):
 
 > 1
@@ -98,8 +98,8 @@ macOS and Windows are first built and tested after the visibility switch.
 Publish seizurecheck now, so GitHub Actions run all three platforms on every change.
 
 * Good, because all three platforms run in CI on every change for free.
-* Bad, because the owner wants it private until it works well, and an unfinished tool that issues
-  verdicts on seizure risk should not be public early.
+* Bad, because martinfrancois wants it private until it works well, and an unfinished tool that
+  issues verdicts on seizure risk should not be public early.
 
 ## More Information
 

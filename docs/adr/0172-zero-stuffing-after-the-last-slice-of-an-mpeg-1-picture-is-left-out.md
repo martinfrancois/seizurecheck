@@ -1,7 +1,7 @@
 ---
 status: superseded by [ADR 0183](0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md)
 date: 2026-11-15
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13; he has yet to confirm it"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

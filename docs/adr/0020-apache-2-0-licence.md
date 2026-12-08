@@ -36,7 +36,7 @@ Chosen option: "Apache-2.0", because it is permissive, includes an explicit pate
 contributor, and states that contributions come in under the same licence, which gives a clean legal
 basis without the contributor agreement IRIS requires.
 
-Origin: interview decision by the owner, Q10, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q10, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:40:04 UTC):
 
 > 1
@@ -63,15 +63,15 @@ dependencies whose licences are not on the allowed list in `deny.toml`.
 
 ### Apache-2.0
 
-Permissive, with a patent grant and a contribution clause. The owner already uses it on two other
-public repositories.
+Permissive, with a patent grant and a contribution clause. martinfrancois already uses it on two
+other public repositories.
 
 * Good, because legal departments look for the patent grant and contribution clause.
 * Bad, because it is longer and has notice requirements.
 
 ### MIT
 
-The owner's usual choice, on 25 of his 32 licensed public repositories, and what Apple's flash
+martinfrancois's usual choice, on 25 of his 32 licensed public repositories, and what Apple's flash
 reduction code uses.
 
 * Good, because it is short and just as permissive.

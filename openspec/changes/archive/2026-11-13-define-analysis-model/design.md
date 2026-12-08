@@ -2,7 +2,7 @@
 
 ## Context
 
-The owner decided that a gap in a standard is filled by a named interpretation, settled by the
+martinfrancois decided that a gap in a standard is filled by a named interpretation, settled by the
 four-step procedure of `docs/adr/0015-four-step-procedure-for-interpretations.md`: a published
 source in a fixed order, then measurement on the reference set, then the stricter reading. The
 standards digests under `docs/standards/` list the gaps. This change runs step 1 for every gap in

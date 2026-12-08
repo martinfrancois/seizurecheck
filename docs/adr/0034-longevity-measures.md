@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, for the measures, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: [martinfrancois, "implementing coding agent, for the measures, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -11,9 +11,9 @@ informed: [Future maintainers and coding agents working on this repository]
 ## Context and Problem Statement
 
 The Trace Center's PEAT page says PEAT is "breaking in slow motion": its last release is from 2017,
-it runs only on Windows, it reads only AVI files, and its screen capture "does not always work". The
-owner quoted that phrase ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made),
-2026-11-13 18:01:23 UTC):
+it runs only on Windows, it reads only AVI files, and its screen capture "does not always work".
+martinfrancois quoted that phrase
+([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 2026-11-13 18:01:23 UTC):
 
 > Just to make sure, I want our tool to also be able to handle [typed: "ganlfe"] this aspect as well
 > "but it's breaking in slow motion". I don't want it to break in slow motion.
@@ -50,10 +50,10 @@ dependency updates", because each measure removes one way PEAT decayed.
 - Dependency updates are automated with Renovate ([ADR
   0005](0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md)).
 
-Origin: the goal is the owner's, from the interview message above. The measures are the agent's
-proposal from 18:04:20 UTC, "to confirm as we reach each part". They were never put to the owner as
-a question; several were later decided on their own (FFmpeg in Q13, the platform runs in Q18). The
-rest is an agent choice under the owner's autonomy rule
+Origin: the goal is martinfrancois's, from the interview message above. The measures are the agent's
+proposal from 18:04:20 UTC, "to confirm as we reach each part". They were never put to
+martinfrancois as a question; several were later decided on their own (FFmpeg in Q13, the platform
+runs in Q18). The rest is an agent choice under martinfrancois's autonomy rule
 ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)).
 
 ### Consequences
@@ -62,7 +62,7 @@ rest is an agent choice under the owner's autonomy rule
 * Bad, because the measures cost ongoing work: update pull requests to review, and three-platform
   runs to start by hand while private.
 * Neutral, because longevity also depends on people; the docs are written so a maintainer on another
-  machine can take over, as the owner asked at 19:24:21 UTC.
+  machine can take over, as martinfrancois asked at 19:24:21 UTC.
 
 ### Confirmation
 

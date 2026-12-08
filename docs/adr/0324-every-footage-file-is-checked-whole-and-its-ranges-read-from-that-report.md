@@ -17,7 +17,7 @@ rule sets, and WCAG's luminance analysis keeps turning points without an age lim
 ([ADR 0235](0235-wcag-luminance-transitions-follow-adjacent-extrema.md)), so every range run
 analyses its file from the start up to the end of the range. The 19 ranges of
 `tears_of_steel_720p.mov` end at times that add up to 6,964 s of a 734 s film. A full record
-needed both kinds of run, so it analysed the 26 files without ranges twice as well. The owner
+needed both kinds of run, so it analysed the 26 files without ranges twice as well. martinfrancois
 questioned the hours a record took, and
 [issue 275](https://github.com/martinfrancois/seizurecheck/issues/275) proposed sharing the analysis
 between ranges without changing any range report. What a record keeps of a range is the verdict

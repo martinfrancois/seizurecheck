@@ -30,10 +30,10 @@ define it. Which rule sets does version 1 give verdicts for?
 
 ## Decision Drivers
 
-* The owner wants the tool to "follow established requirements and standards in the industry" and to
-  work with any kind of content (opening brief).
+* martinfrancois wants the tool to "follow established requirements and standards in the industry"
+  and to work with any kind of content (opening brief).
 * Every verdict should be checkable against published test material where it exists.
-* The ISO text costs money, and the owner offered his own copies instead.
+* The ISO text costs money, and martinfrancois offered his own copies instead.
 * ITU-R and Ofcom verdicts on red flashes need ISO's red definition.
 
 ## Considered Options
@@ -44,16 +44,16 @@ define it. Which rule sets does version 1 give verdicts for?
 
 ## Decision Outcome
 
-Chosen option: "All six in version 1, ISO from public sources and the 2014 draft", because the owner
-chose it over both of the agent's recommendations.
+Chosen option: "All six in version 1, ISO from public sources and the 2014 draft", because
+martinfrancois chose it over both of the agent's recommendations.
 
-Origin: interview decision by the owner, Q2, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q2, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:41:13 UTC):
 
 > I would do all of them in version 1, with ISO being best effort from what we can do from public
 > resources. What I could also offer you if it helps is the 2010 version and a 2014 draft
 
-What followed: the owner supplied the German draft E DIN EN ISO 9241-391:2014-04. The file he
+What followed: martinfrancois supplied the German draft E DIN EN ISO 9241-391:2014-04. The file he
 offered as the "2010 version" turned out to be ISO 9241-210 (human-centred design), and the draft's
 own history shows there is no 2010 edition of Part 391 (agent, 18:04:20 UTC). The ISO text was not
 bought.
@@ -99,15 +99,15 @@ is translated with care".
 ### ITU-R, Ofcom, WCAG and ISO first, with the ISO text bought
 
 The agent's revised recommendation (17:32:33 and 17:40:00 UTC), after reading that ISO's red
-definition is what the broadcast standards lack. It needed the owner to buy the ISO document before
-the ISO verdict was released.
+definition is what the broadcast standards lack. It needed martinfrancois to buy the ISO document
+before the ISO verdict was released.
 
 * Good, because ISO verdicts would cite the published text.
 * Bad, because it costs the ISO price and leaves Trace 2024 and NHK/JBA for later.
 
 ### All six in version 1, ISO from public sources and the 2014 draft
 
-Every rule set from the start, with ISO built from the owner's 2014 draft and public summaries.
+Every rule set from the start, with ISO built from martinfrancois's 2014 draft and public summaries.
 
 * Good, because the tool covers every published standard and the Trace proposal at once.
 * Bad, because ISO verdicts are provisional and NHK/JBA verdicts have no outside test material.
@@ -118,8 +118,8 @@ Every rule set from the start, with ISO built from the owner's 2014 draft and pu
   [Ofcom](../standards/ofcom-annex-1-2017.md), [WCAG](../standards/wcag-2-3-1.md),
   [ISO](../standards/iso-9241-391-2016.md), [Trace
   2024](../standards/trace-2024-proposal.md), [NHK/JBA](../standards/nhk-jba-2020.md).
-- The JBA currency check, which the owner asked for at 18:10:50 UTC ("Also check if there's maybe a
-  new version of the Japanese standard to follow",
+- The JBA currency check, which martinfrancois asked for at 18:10:50 UTC ("Also check if there's
+  maybe a new version of the Japanese standard to follow",
   [copyedited](../design-interview-2026-11-13.md#how-this-page-was-made)), found the 2020 revision
   current; details in the NHK/JBA digest.
 - Why the ISO draft is never quoted: [ADR 0011](0011-standards-texts-stay-out-of-the-repository.md).

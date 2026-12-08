@@ -30,7 +30,7 @@ Does version 1 check regular patterns, or only flashes?
 
 * The verdict per standard should cover the whole standard
   ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)).
-* The owner wants the tool to work with any kind of content.
+* martinfrancois wants the tool to work with any kind of content.
 * Every rule the tool claims to check needs test evidence ([ADR 0019](0019-go-public-bar.md)).
 
 ## Considered Options
@@ -41,10 +41,10 @@ Does version 1 check regular patterns, or only flashes?
 
 ## Decision Outcome
 
-Chosen option: "Flashes and patterns in version 1", because the owner wants the tool as complete as
-it can be, against the agent's recommendation.
+Chosen option: "Flashes and patterns in version 1", because martinfrancois wants the tool as
+complete as it can be, against the agent's recommendation.
 
-Origin: interview decision by the owner, Q3, 2026-11-13. His answer was the last sentence of a
+Origin: interview decision by martinfrancois, Q3, 2026-11-13. His answer was the last sentence of a
 longer message ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:01:23
 UTC):
 
@@ -97,7 +97,7 @@ Full verdicts from the start, with the pattern half resting on test evidence sei
 A detector runs and reports "possible regular pattern at 00:01:12" without a pass or fail.
 
 * Good, because it gives users a hint without claiming more than the evidence supports.
-* Bad, because it hands the decision back to the user, the owner's complaint about IRIS.
+* Bad, because it hands the decision back to the user, martinfrancois's complaint about IRIS.
 
 ## More Information
 
@@ -106,7 +106,7 @@ A detector runs and reports "possible regular pattern at 00:01:12" without a pas
 - The pattern rules side by side: [Ofcom](../standards/ofcom-annex-1-2017.md),
   [ITU-R](../standards/itu-r-bt-1702-3.md), [ISO](../standards/iso-9241-391-2016.md),
   [NHK/JBA](../standards/nhk-jba-2020.md).
-- The same owner message also set the longevity goal ([ADR 0034](0034-longevity-measures.md)) and
-  asked to keep the standards texts out of the repository, because they may not be shared
-  ([ADR 0011](0011-standards-texts-stay-out-of-the-repository.md)).
+- The same message from martinfrancois also set the longevity goal ([ADR
+  0034](0034-longevity-measures.md)) and asked to keep the standards texts out of the repository,
+  because they may not be shared ([ADR 0011](0011-standards-texts-stay-out-of-the-repository.md)).
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q3.

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -193,8 +193,8 @@ after the one before.
 The decoder would stay as ADR 0171 left it.
 
 * Good, because nothing new is placed.
-* Bad, because a file whose times are fixed by its decoding order gets no verdict, and the
-  owner's goal is a tool that works with any kind of content.
+* Bad, because a file whose times are fixed by its decoding order gets no verdict, and
+  martinfrancois's goal is a tool that works with any kind of content.
 
 ## More Information
 

@@ -18,7 +18,7 @@ how does that stay true while several agents and people work on the issues?
 
 ## Decision Drivers
 
-* The owner wants to see the state and the priority of an issue without opening it.
+* martinfrancois wants to see the state and the priority of an issue without opening it.
 * The state must stay true while agents work, with as little work by hand as possible.
 * It must work for a contributor whose account may not label or assign.
 * GitHub offers a status on the issue itself, with Backlog, Todo, In progress, In review and the
@@ -33,8 +33,8 @@ how does that stay true while several agents and people work on the issues?
 
 ## Decision Outcome
 
-Chosen option: "The issue's own status field, with labels for everything else", because the owner
-asked for it: the status belongs to the issue and needs no board.
+Chosen option: "The issue's own status field, with labels for everything else", because
+martinfrancois asked for it: the status belongs to the issue and needs no board.
 
 * The status is GitHub's status field: Backlog, Todo, In progress, In review. No label and no
   project board repeats it.

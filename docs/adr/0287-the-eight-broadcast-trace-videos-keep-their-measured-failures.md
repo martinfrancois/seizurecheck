@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-29
-decision-makers: ["implementing coding agent; the owner delegated the call where the texts leave a choice open and can overrule it, and accepted all eight dispositions on 2026-12-01"]
+decision-makers: ["implementing coding agent; martinfrancois delegated the call where the texts leave a choice open and can overrule it, and accepted all eight dispositions on 2026-12-01"]
 consulted: []
 informed: [martinfrancois, Future maintainers]
 ---
@@ -47,7 +47,7 @@ videos.
 
 * The text of a standard decides before any tool or list
   ([ADR 0008](0008-standards-text-decides-over-harding.md)).
-* The owner's priority for a choice the texts leave open, stated on 2026-11-29: "what is most
+* martinfrancois's priority for a choice the texts leave open, stated on 2026-11-29: "what is most
   important is that it accurately detects material that triggers seizures in epileptic people",
   "without restricting video clips unnecessarily". Missing a hazard is the worse of the two
   errors.
@@ -175,10 +175,10 @@ whether a change of colour through a second red acts like one step. The distance
 has little evidence behind it. The margins are small: the reds have a red share of 0.802 or
 0.803 against the 0.8 of the definition, and the distance is 0.2014 against 0.2 in `001fl`. The
 upstream README states the intent, "delta u'v' just less than 0.2 for at least one flash". So
-for red the owner's priority decides: seizurecheck keeps one reading of a transition for luminance
-and red ([ADR 0043](0043-a-transition-reaches-the-critical-difference-within-66-ms.md)) and does
-not pass a sequence that reaches a colour more than 0.2 from a saturated red within two frames.
-This is the part of the record the owner is most likely to want to look at again.
+for red martinfrancois's priority decides: seizurecheck keeps one reading of a transition for
+luminance and red ([ADR 0043](0043-a-transition-reaches-the-critical-difference-within-66-ms.md))
+and does not pass a sequence that reaches a colour more than 0.2 from a saturated red within two
+frames. This is the part of the record martinfrancois is most likely to want to look at again.
 
 ### What a report says
 
@@ -192,11 +192,11 @@ neighbouring frames, because seizurecheck does not run that reading.
 [Issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) holds that second run. The
 disclosure is not what this record rests on. The sections above are.
 
-This is a project decision by the implementing agent under the owner's delegation, not a ruling
+This is a project decision by the implementing agent under martinfrancois's delegation, not a ruling
 by the ITU, Ofcom, ISO or the Trace Center. It gives every Trace disagreement a decision record
 and leaves the original lists and the literal agreement totals as they are.
 
-On 2026-12-01 the owner was asked whether to keep the eight measured failures, to keep the
+On 2026-12-01 martinfrancois was asked whether to keep the eight measured failures, to keep the
 luminance ones and look at red again, or to follow the lists. He chose to keep all eight.
 
 ### Consequences
@@ -208,7 +208,7 @@ luminance ones and look at red again, or to follow the lists. He chose to keep a
 * Bad, because 24 published expectations still disagree with seizurecheck, and a reader has to follow
   the evidence to see why.
 * Bad, because the twelve red comparisons rest on thinner evidence than the twelve luminance
-  comparisons, and on the owner's priority.
+  comparisons, and on martinfrancois's priority.
 * Neutral, because the upper bound of 66 ms stays as open as it was. Issue 181 holds it.
 * Neutral, because no detector code, verdict, analysis version or digest changes.
 

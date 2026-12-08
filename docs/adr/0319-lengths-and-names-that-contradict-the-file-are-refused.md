@@ -28,7 +28,7 @@ verdict on the pictures it read
   logs a warning, ` is not implemented. Update your FFmpeg version ...`, and decodes on without
   that part of the stream (`missing_feature_sample` in `libavutil/log.c`).
 
-The owner's policy of 2026-12-01
+martinfrancois's policy of 2026-12-01
 ([ADR 0317](0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)) asks
 seizurecheck to refuse, with the reason in plain words, a file that players would refuse or play with
 problems, and a file with structure that no tool writes where a check without large effort finds

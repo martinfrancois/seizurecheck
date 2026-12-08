@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -49,10 +49,10 @@ In particular: ISO and WCAG fail a red change of more than 0.2 and Trace 2024 on
 the 416 x 416 window applies to the Trace 2024 rule set only, and WCAG keeps its 341 x 256
 rectangle; each rule set applies its own comparison at the area limit.
 
-Origin: agent choice under the owner's autonomy rule of 2026-11-13 19:24:21 UTC
-([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). It was never put to the owner. It follows from
-the owner's choice of a verdict per named standard and is easy to change for one rule set at a time.
-It is on the list of agent choices reported to him.
+Origin: agent choice under martinfrancois's autonomy rule of 2026-11-13 19:24:21 UTC
+([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). It was never put to martinfrancois. It follows from
+martinfrancois's choice of a verdict per named standard and is easy to change for one rule set at a
+time. It is on the list of agent choices reported to him.
 
 ### Consequences
 

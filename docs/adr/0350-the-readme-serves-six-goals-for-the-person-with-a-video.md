@@ -15,7 +15,7 @@ Narrowed by [ADR 0360](0360-each-part-of-the-readme-takes-the-form-that-fits-it.
 Before the repository went public, the README opened with what seizurecheck measures and then
 listed its status, the coming release archives, usage and the standards. It had no demo, no
 comparison with other tools, no option reference, and an install section about archives that did
-not exist yet. The owner asked on 7 December 2026 (copyedited):
+not exist yet. martinfrancois asked on 7 December 2026 (copyedited):
 
 > The last thing I think could be improved would be the README. I feel like it doesn't achieve
 > the goals of a good README of an open source project like this. Check some other OSS projects
@@ -51,8 +51,8 @@ How should the README be built so that it meets these goals, and stays that way?
 
 ## Decision Drivers
 
-* The owner's six goals, in his order, and his main reader: a person with a video who is choosing
-  a tool.
+* martinfrancois's six goals, in his order, and his main reader: a person with a video who is
+  choosing a tool.
 * What well-known command-line tools whose documentation lives in the repository do, counted.
 * Nothing in the README may itself be a seizure risk.
 * The README states only what exists on the day; before the first release that is a build from
@@ -77,7 +77,7 @@ repository's container from `mise.toml`, and the demo, the option table and the 
 fail a check when they drift from the program.
 
 The rules are in [The README](../agents/readme.md), with one pointer in `AGENTS.md`. They name the
-main reader in the owner's words, the sections in order with what each must achieve, what must
+main reader in martinfrancois's words, the sections in order with what each must achieve, what must
 stay true, the rules for the comparison with other tools, how the demo is recorded and checked,
 and what a change elsewhere must update. [Releasing](../releasing.md#the-readme-at-the-first-release)
 lists what changes in the README at the first release.
@@ -142,14 +142,14 @@ terminal itself; earlier versions need ttyd and a headless Chrome.
 A picture of the terminal after the session.
 
 * Good, because nothing moves.
-* Bad, because the owner asked for a recording, and 7 of the 22 surveyed READMEs show an
+* Bad, because martinfrancois asked for a recording, and 7 of the 22 surveyed READMEs show an
   animation; the still is kept for readers who ask for less motion.
 
 ### Keep the README as it was and add the missing parts at its end
 
 The old order stays, and the demo, the comparison and the reference are appended.
 
-* Good, because the owner's wording stays where it was.
+* Good, because martinfrancois's wording stays where it was.
 * Bad, because a stranger meets the analysis details first and the demo and comparison last.
 
 ## More Information

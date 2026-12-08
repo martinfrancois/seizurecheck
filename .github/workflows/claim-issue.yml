@@ -2,7 +2,7 @@ name: Claim issue
 
 # `/take` on an issue with `help wanted` or `good first issue` assigns it to the commenter, up to
 # 3 open issues per contributor; see "Solve an issue" in CONTRIBUTING.md. The logic lives in the
-# owner's shared workflows in martinfrancois/.github. The reasons are in
+# shared workflows in martinfrancois/.github. The reasons are in
 # docs/adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md
 
 on:

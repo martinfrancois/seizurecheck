@@ -5,8 +5,8 @@
 The decoder, the analysis core and the report exist as three crates that nothing joins. The
 `seizurecheck` command still refuses every file with "analysis is not implemented yet", so nobody can
 check a video. This change makes `seizurecheck <file>` decode the file, analyse it under the selected
-rule sets, print the verdicts, write the reports on request and exit with 0, 1 or 2, as the owner
-decided in ADR 0027.
+rule sets, print the verdicts, write the reports on request and exit with 0, 1 or 2, as
+martinfrancois decided in ADR 0027.
 
 ## What Changes
 

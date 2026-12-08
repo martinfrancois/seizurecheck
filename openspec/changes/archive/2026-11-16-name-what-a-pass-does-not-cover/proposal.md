@@ -8,7 +8,7 @@ not. seizurecheck applies readings of the texts under which fewer videos fail th
 readings, open issues describe videos that pass though they should fail, and a player can show
 other pictures than the ones FFmpeg decodes. Those cases sit in decision records, a maintainer page
 and issues, and no report points to them
-([issue 165](https://github.com/martinfrancois/seizurecheck/issues/165)). The owner's rule is a
+([issue 165](https://github.com/martinfrancois/seizurecheck/issues/165)). martinfrancois's rule is a
 definite verdict per standard and version, never a claim that a video is harmless, so a reader of
 a pass must be able to find every known limit of it from the report.
 

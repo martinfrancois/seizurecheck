@@ -335,8 +335,8 @@ report gives `photometric_model`.
 
 ### Requirement: The summary says what the lenient readings do
 
-**Reason**: The owner directed that the summary hold no interpretation list and no lenient-reading
-sentences (ADR 0355).
+**Reason**: martinfrancois directed that the summary hold no interpretation list and no
+lenient-reading sentences (ADR 0355).
 
 **Migration**: The HTML and JSON reports say what the lenient readings do to each failure and
 whether a rule set would pass under them, as the report capability requires.

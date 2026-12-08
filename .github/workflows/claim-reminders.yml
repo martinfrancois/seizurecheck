@@ -2,7 +2,7 @@ name: Claim reminders
 
 # Once a day: reminds a contributor who holds an issue without a pull request after 14 days, and
 # unassigns them 7 days after that reminder if neither a reply nor a pull request came; see
-# "Solve an issue" in CONTRIBUTING.md. The logic lives in the owner's shared workflows in
+# "Solve an issue" in CONTRIBUTING.md. The logic lives in the shared workflows in
 # martinfrancois/.github. The reasons are in
 # docs/adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md
 

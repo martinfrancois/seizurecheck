@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated technical choices of the analysis on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated technical choices of the analysis on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -12,8 +12,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 seizurecheck checks six standards on every run unless the user selects fewer. Their limits overlap:
 for sRGB content, ITU-R, Ofcom, ISO and WCAG use the same critical difference. Standards get new
-editions, the owner wants an analysis version per standard, regular patterns will join the flash
-checks, and several measurement questions are still open until real footage has been measured.
+editions, martinfrancois wants an analysis version per standard, regular patterns will join the
+flash checks, and several measurement questions are still open until real footage has been measured.
 How is the analysis core structured so that all of this fits without rework?
 
 ## Decision Drivers
@@ -94,7 +94,7 @@ One implementation and one pass, with work shared wherever parameters are equal.
 ## More Information
 
 The analysis version of a rule set rises with a change to its data, to a detector or photometric
-model it uses, or to a stage before photometry. The reference-set fingerprint the owner asked for
-enforces this: a changed result without a raised version fails the build. Sharing detectors is a
+model it uses, or to a stage before photometry. The reference-set fingerprint martinfrancois asked
+for enforces this: a changed result without a raised version fails the build. Sharing detectors is a
 design choice for clarity of work done once; any further packing of state for speed needs a
 measurement before it is kept.

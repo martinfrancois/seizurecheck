@@ -33,8 +33,8 @@ Chosen option: "Command-line program with a reusable library inside", because it
 users and a front end can be added later on top of the same library. The user passes a video file
 and gets a JSON result and a self-contained HTML report with a timeline and marked frames.
 
-Origin: interview decision by the owner, Q4, 2026-11-13. His answer was the end of a message that
-also sent a link
+Origin: interview decision by martinfrancois, Q4, 2026-11-13. His answer was the end of a message
+that also sent a link
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:10:00 UTC):
 
 > Q4 1

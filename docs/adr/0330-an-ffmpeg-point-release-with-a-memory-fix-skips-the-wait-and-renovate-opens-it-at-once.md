@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-03
-decision-makers: ["implementing coding agent, under the owner's standing rule that security fixes skip the wait; the way they are found is the agent's choice"]
+decision-makers: ["implementing coding agent, under martinfrancois's standing rule that security fixes skip the wait; the way they are found is the agent's choice"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -61,8 +61,8 @@ waits seven days, which the person handling the pull request keeps, since Renova
 
 Narrows ADR 0321, under which the FFmpeg version inside the build waited seven days in the helper
 repository unless an advisory made it a security fix. Renovate has not run on the helper repository yet, so the rule in its
-`renovate.json` is untested; until it runs, the owner or an agent working for him checks FFmpeg's
-tags of the pinned line when he works on the build.
+`renovate.json` is untested; until it runs, the maintainer or an agent working for him checks
+FFmpeg's tags of the pinned line when he works on the build.
 
 ### Consequences
 
@@ -72,7 +72,7 @@ tags of the pinned line when he works on the build.
   filter kept 507, all of which the person reads. The filter can also miss a fix whose message
   names no memory error.
 * Bad, because nothing opens these pull requests until Renovate runs on the helper repository,
-  which is the owner's step. Until then the check runs only when someone sees the tag.
+  which is the maintainer's step. Until then the check runs only when someone sees the tag.
 * Bad, because the seven-day wait for other FFmpeg point releases rests on a person, not on
   Renovate.
 

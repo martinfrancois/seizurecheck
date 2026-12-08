@@ -161,7 +161,7 @@ status() {
   local number=$1
   load_issue "$number"
   if [ "$may_set" != true ]; then
-    echo "#$number: this account may not set a status. The owner sets it." >&2
+    echo "#$number: this account may not set a status. The maintainer sets it." >&2
     return
   fi
   backlog_when_blocked

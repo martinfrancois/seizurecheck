@@ -629,7 +629,7 @@ one window: `4 * 22,400 = 89,600 > 87,296`, fail. Mask `a002_on_341x256` has 20,
 Decision record: [ADR
 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md). The definition
 itself, saturated red with a red share of at least 0.8 and a chromaticity change on the CIE 1976
-diagram, is the owner's decision for ITU-R, Ofcom and NHK/JBA, whose texts give no number ([ADR
+diagram, is martinfrancois's decision for ITU-R, Ofcom and NHK/JBA, whose texts give no number ([ADR
 0016](../adr/0016-iso-red-flash-definition-for-broadcast-standards.md)).
 
 ```text
@@ -729,7 +729,7 @@ Each rule set below is data: the code holds one constant per row, with the claus
 | Critical difference, darker state 160 cd/m2 or above, SDR content | none: no transition exists | Annex 1, Guideline 1 |
 | Count | more than 6 transitions (three flashes) within any one second | Annex 1, Guideline 1 |
 | Area | more than 25% of the frame | Annex 1, Guideline 1 |
-| Red | transition to or from a saturated red, no number in the text | Annex 1, Guideline 1; owner's decision on the definition |
+| Red | transition to or from a saturated red, no number in the text | Annex 1, Guideline 1; martinfrancois's decision on the definition |
 | Screen | SDR white 200 cd/m2, HLG 1,000, PQ per code value | Annex 1 note 3, Annex 2 Table 1 |
 | Longer than five seconds | warning only | Annex 1, Guideline 1, last paragraph |
 
@@ -747,7 +747,7 @@ content has no transition between two images that are both at 160 cd/m2 or more.
 | Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17, the limit of ITU-R BT.1702-3 | none in the text; [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
 | Count | more than 6 transitions within any one second | paragraph 3.1.1 |
 | Area | more than one quarter of the frame | paragraph 3.1.1 |
-| Red | transition to or from a saturated red | paragraph 3; owner's decision on the definition |
+| Red | transition to or from a saturated red | paragraph 3; martinfrancois's decision on the definition |
 | Screen | gamma 2.2 table, peak white 200 cd/m2 | footnotes 1 and 2, voltage table |
 | Longer than five seconds | warning only | paragraph 2 |
 
@@ -811,7 +811,7 @@ limit.
 | Relaxed tier: count | up to 10 transitions (5 flashes) in one second | same | rule 1 (3) |
 | Relaxed tier: strength | no more than a quarter of the frame with transitions above 40 cd/m2 | same area, with 40 cd/m2 when the darker state is below 160 and 1/4 of the darker state otherwise | rule 1 (3) |
 | Relaxed tier: duration | at most 2 s | same | rule 1 (3) |
-| Red | no relaxed tier | same | rule 1 (1); owner's decision |
+| Red | no relaxed tier | same | rule 1 (1); martinfrancois's decision |
 | Scene change | more than 40 cd/m2 | darker below 160: more than 40 cd/m2; else more than 1/4 of the darker state | rule 2 |
 | Scene change count | more than 3 in one second | same | rule 2 |
 | Screen | 200 cd/m2 | HLG 1,000, PQ 10,000 | note 1 |
@@ -1282,7 +1282,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
 | Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex E; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
-| Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | owner's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
+| Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |

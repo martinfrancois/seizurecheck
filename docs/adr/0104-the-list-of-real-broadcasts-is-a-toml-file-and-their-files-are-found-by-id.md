@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -9,16 +9,16 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # The list of real broadcasts is a TOML file, and their files are found by id
 
 Narrowed by [ADR 0286](0286-privately-held-recordings-are-pinned-beside-the-files.md),
-under which a digest may come from a pins file beside the owner's files instead of the list.
+under which a digest may come from a pins file beside the maintainer's files instead of the list.
 
 ## Context and Problem Statement
 
 [ADR 0031](0031-reference-set-storage.md) keeps copyrighted broadcasts out of the repository: the
 repository holds a list of what each clip is, where it was documented, the time range, a checksum
-and the expected verdict, and tests over the owner's files are skipped elsewhere with a visible
+and the expected verdict, and tests over the maintainer's files are skipped elsewhere with a visible
 notice. The rebuilds of [ADR 0103](0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md)
 cite the same findings. Where does the list live, in what format, who reads it, and how does a
-test find the owner's file and tell a skip from a pass?
+test find the maintainer's file and tell a skip from a pass?
 
 ## Decision Drivers
 
@@ -27,7 +27,7 @@ test find the owner's file and tell a skip from a pass?
 * An established parser already in the workspace, no new dependency.
 * The test of real files decodes video, and `seizurecheck-core` never depends on FFmpeg.
 * A skipped test must never look like a pass, also on a run where every test passes.
-* The owner must be able to run the test with the same `ci/run` as every other check.
+* The maintainer must be able to run the test with the same `ci/run` as every other check.
 
 ## Considered Options
 
@@ -48,10 +48,10 @@ readable, and `toml` 1.2.1 is already in `Cargo.lock` through `xtask`.
 * A rebuild names its entry by id and takes the citation from there.
 * The test of real files is `crates/seizurecheck-decode/tests/broadcasts.rs`, in the crate that
   decodes; it uses the analysis of `seizurecheck-core` through the public interface.
-* The owner's files sit in one directory that the variable `SEIZURECHECK_BROADCASTS` names. A file is
+* The maintainer's files sit in one directory that the variable `SEIZURECHECK_BROADCASTS` names. A file is
   found by its name without the extension, which is the entry's id, so any container works.
 * A present file must match the SHA3-256 digest of its entry. A present file whose entry has no
-  digest fails and prints its digest, so the owner adds it after checking that the file is the
+  digest fails and prints its digest, so the maintainer adds it after checking that the file is the
   documented broadcast.
 * The test writes one line per entry, "checked" or "skipped" with the reason, straight to the
   standard error stream. The test harness captures `eprintln!` and shows it only for a failing
@@ -102,5 +102,5 @@ One row per clip, as the Trace Center's lists are.
 The entries as `const` items next to the rebuilds.
 
 * Good, because the compiler checks every field.
-* Bad, because a person who wants to obtain the clips would read Rust source, and the owner would
-  edit Rust to add a digest.
+* Bad, because a person who wants to obtain the clips would read Rust source, and the maintainer
+  would edit Rust to add a digest.

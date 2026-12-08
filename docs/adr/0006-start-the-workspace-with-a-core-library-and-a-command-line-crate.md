@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's instruction to decide alone what is easy to change"]
+decision-makers: ["implementing coding agent, under martinfrancois's instruction to decide alone what is easy to change"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -12,8 +12,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 seizurecheck will have an analysis part that decides the verdicts, a decoding part that links FFmpeg,
 a report part, the `seizurecheck` command and a generator for synthetic test videos. The analysis must
-give the same verdict on every platform, and the owner wants to keep the way open to run it in a
-browser later. FFmpeg can't go there, and decoder differences must not reach the verdict logic.
+give the same verdict on every platform, and martinfrancois wants to keep the way open to run it in
+a browser later. FFmpeg can't go there, and decoder differences must not reach the verdict logic.
 The first pull request contains none of that code. How should the Rust code be laid out from the
 start, and how much of the layout should exist before there is code to put in it?
 
@@ -50,8 +50,8 @@ the dependency graph from the first commit, and nothing empty has to be maintain
   nothing for an argument parser to do. The change that adds the first real option chooses a
   parser.
 * Neutral, because until analysis exists every call except `--version` exits with code 2, the
-  code the owner set for a file that could not be analysed. Code 1 would read as a failed standard,
-  and a code of its own would have to change again later. The requirement is in
+  code martinfrancois set for a file that could not be analysed. Code 1 would read as a failed
+  standard, and a code of its own would have to change again later. The requirement is in
   `openspec/specs/command-line/spec.md` and goes when analysis arrives.
 
 ### Confirmation
@@ -95,7 +95,7 @@ The workspace above plus empty `seizurecheck-decode`, `seizurecheck-report` and 
 ## More Information
 
 Where the decision comes from: the five-crate plan is the implementing coding agent's proposal
-from the planning interview of 2026-11-13. The owner chose Rust and a built-in FFmpeg behind a
+from the planning interview of 2026-11-13. martinfrancois chose Rust and a built-in FFmpeg behind a
 small interface, and did not rule on the crate layout. He told the agents in that interview
 (19:24 UTC) to work on their own and to decide and report later whatever is easy to change. This
 record is that report.

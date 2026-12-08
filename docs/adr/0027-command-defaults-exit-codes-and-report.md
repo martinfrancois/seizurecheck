@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: [martinfrancois, "implementing coding agent, for the report contents, proposed unless the owner objected"]
+decision-makers: [martinfrancois, "implementing coding agent, for the report contents, proposed unless martinfrancois objected"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -57,17 +57,17 @@ Report contents:
 - The report never plays the video or animates anything. Stills only, so reading a report about a
   hazardous video cannot itself trigger a seizure.
 
-Origin: the command behaviour is the owner's interview decision, Q16, 2026-11-13, with an addition
-([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:54:14 UTC):
+Origin: the command behaviour is martinfrancois's interview decision, Q16, 2026-11-13, with an
+addition ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:54:14 UTC):
 
 > 1 but allow the user to also specify multiple standards and make it clear in our report which are
 > violated why etc.
 
-The report contents are the agent's proposal, made with Q16 "unless you object" (18:52:31 UTC); the
-owner's answer did not object and added the requirement that the report make clear which standards
-are violated and why. The choice of SHA3-256 follows the owner's standing rule to prefer SHA-3 where
-the choice is seizurecheck's own, a rule not discussed in the interview. How the HTML report looks is in
-[ADR 0028](0028-html-report-follows-the-owners-ui-standards.md).
+The report contents are the agent's proposal, made with Q16 "unless you object" (18:52:31 UTC);
+martinfrancois's answer did not object and added the requirement that the report make clear which
+standards are violated and why. The choice of SHA3-256 follows martinfrancois's standing rule to
+prefer SHA-3 where the choice is seizurecheck's own, a rule not discussed in the interview. How the
+HTML report looks is in [ADR 0028](0028-html-report-follows-the-owners-ui-standards.md).
 
 ### Consequences
 

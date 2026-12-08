@@ -1,7 +1,7 @@
 ---
 status: superseded by [ADR 0194](0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

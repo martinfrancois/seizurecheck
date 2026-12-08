@@ -1,5 +1,5 @@
-//! The real broadcasts of `docs/reference-set/broadcasts.toml`, checked where the owner's files
-//! are present.
+//! The real broadcasts of `docs/reference-set/broadcasts.toml`, checked where the maintainer's
+//! files are present.
 //!
 //! The files are copyrighted and stay outside the repository. Set `SEIZURECHECK_BROADCASTS` to the
 //! directory that holds them, each named after its id in the list with any extension. For each
@@ -29,7 +29,7 @@ use seizurecheck_testgen::broadcasts::{Broadcast, Broadcasts, Kind};
 use seizurecheck_testgen::trace::{RuleSet as ListedRuleSet, Verdict};
 use sha3::{Digest, Sha3_256};
 
-/// The variable that names the directory with the owner's files.
+/// The variable that names the directory with the maintainer's files.
 const DIRECTORY: &str = "SEIZURECHECK_BROADCASTS";
 
 /// The file in that directory that pins the SHA3-256 digests of recordings whose identity stays

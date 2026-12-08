@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -91,4 +91,4 @@ The gate decides which transitions count. The count stays with the pixel.
 
 Whether the pixels above the limit must themselves cover the threshold area is not answered by the
 proposal or by its test sets. seizurecheck does not ask for it, which is the stricter reading. This is
-a point to put to the proposal's authors once the owner agrees to contact them.
+a point to put to the proposal's authors once martinfrancois agrees to contact them.

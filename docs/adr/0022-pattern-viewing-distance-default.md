@@ -1,7 +1,7 @@
 ---
 status: "superseded by [ADR 0339](0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)"
 date: 2026-11-13
-decision-makers: ["implementing coding agent, announced to the owner on 2026-11-13 and not confirmed on its own"]
+decision-makers: ["implementing coding agent, announced to martinfrancois on 2026-11-13 and not confirmed on its own"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -48,7 +48,7 @@ Origin: agent choice. The agent announced it twice without asking, at 19:14:21 U
 research ("The default would be ITU's design viewing distance for 1080p, 3.2 times the picture
 height, which is the strict end") and in the summary at 19:19:45 UTC ("Pattern checks use a viewing
 condition too. The default is 3.2 times the picture height, with the same override and warning as
-Q11. Say so if any is wrong."). The owner answered only "go ahead" (19:24:21 UTC); he did not
+Q11. Say so if any is wrong."). martinfrancois answered only "go ahead" (19:24:21 UTC); he did not
 confirm this point on its own.
 
 ### Consequences
@@ -97,4 +97,4 @@ Apply the pattern rules to stripe widths measured in the file's own pixels.
 - The distances and the calculation: [pattern hazards](../research/pattern-hazards.md).
 - The regularity limit and the area method have no published value and go to step 2 of
   [ADR 0015](0015-four-step-procedure-for-interpretations.md); the change that implements patterns settles them.
-- The owner can reverse this choice; a new record would supersede this one.
+- martinfrancois can reverse this choice; a new record would supersede this one.

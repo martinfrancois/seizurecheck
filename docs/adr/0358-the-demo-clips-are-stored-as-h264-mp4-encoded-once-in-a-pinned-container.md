@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-07
-decision-makers: ["implementing coding agent, with the agent that coordinates the README work, on the owner's goals of ADR 0350"]
+decision-makers: ["implementing coding agent, with the agent that coordinates the README work, on martinfrancois's goals of ADR 0350"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-The owner asked for the README's demo clips as the kind of file most people have, H.264 in MP4,
+martinfrancois asked for the README's demo clips as the kind of file most people have, H.264 in MP4,
 named like a user's files: `intro.mp4`, which passes every rule set, and `teaser.mp4`, which
 fails every one. Get started gives a first verdict on `intro.mp4`. `cargo xtask demo-clips`
 writes the two clips as lossless animated PNG, and the FFmpeg that seizurecheck links decodes

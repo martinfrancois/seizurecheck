@@ -16,7 +16,7 @@ reports. Until now a report was written only on request, with `--json PATH` or `
 ([ADR 0106](0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)),
 so a user who ran `seizurecheck video.mp4` had no detail at all once the summary got shorter.
 
-The owner's direction of 2026-12-07 for
+martinfrancois's direction of 2026-12-07 for
 [issue 406](https://github.com/martinfrancois/seizurecheck/issues/406): the terminal prints only a
 summary and the detail goes into a report file. That file is the HTML report, with the JSON report
 beside it, and no new format: no Markdown, text or PDF report. A run writes the HTML report by
@@ -39,8 +39,8 @@ record narrows ADR 0106, [ADR 0027](0027-command-defaults-exit-codes-and-report.
 * A run never leaves a report it did not finish, as ADR 0107 and
   [ADR 0336](0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md) say.
 * A script that reads `--json -` gets the JSON report alone and no file it did not ask for.
-* One format for people and one for programs: the owner asked for no new format. A PDF comes from
-  the browser's Print.
+* One format for people and one for programs: martinfrancois asked for no new format. A PDF comes
+  from the browser's Print.
 * Established practice before an own one
   ([dependencies](../agents/dependencies.md)).
 
@@ -143,7 +143,7 @@ No report is written unless `--json PATH` or `--html PATH` asks for it.
 
 * Good, because nothing is written that the user did not name.
 * Bad, because the short summary would leave a user without options with no detail at all, which
-  the owner ruled out.
+  martinfrancois ruled out.
 
 ## More Information
 

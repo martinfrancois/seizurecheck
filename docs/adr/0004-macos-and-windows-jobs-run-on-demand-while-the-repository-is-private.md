@@ -16,7 +16,7 @@ on the public repository a ruleset requires the three jobs before a merge.
 seizurecheck must give identical verdicts on Linux, macOS and Windows, and one condition for
 publishing it is that all three are green on the whole reference set. GitHub gives an account a
 monthly allowance of hosted minutes for its private repositories and counts macOS and Windows
-minutes at a higher rate than Linux ones. The owner's account regularly uses that allowance up,
+minutes at a higher rate than Linux ones. martinfrancois's account regularly uses that allowance up,
 and a job then fails without running a step. The development machine runs Linux. Which jobs
 should the workflow have, and when should each run, so that the platform evidence exists when it
 can be paid for and becomes mandatory when it is free?
@@ -76,7 +76,7 @@ The Linux entry calls `ci/run`, and the other two install Rust with the runner's
 `ci/check.sh platform`.
 
 * Good, because one file describes all three platforms and stays in review with every change.
-* Good, because the same pattern is in use in another of the owner's repositories.
+* Good, because the same pattern is in use in another of martinfrancois's repositories.
 * Bad, because the `exclude` expression is harder to read than a plain list.
 
 ### Linux only until publication
@@ -106,18 +106,18 @@ The plain matrix, with no condition.
 
 ## More Information
 
-The interview assumed that the owner's private repositories have no hosted minutes at all. On
+The interview assumed that martinfrancois's private repositories have no hosted minutes at all. On
 2026-11-13 the Linux job of the pull request that added the workflow ran and passed, so the
 allowance was not used up that day. The decision holds in both cases.
 
-Where the decision comes from: the planning interview of 2026-11-13. Of three options put to the
-owner (Linux locally with manual macOS and Windows runs, Linux only until publication, and a
-public repository from the start) he picked the first at 19:00 UTC. A public repository from the
+Where the decision comes from: the planning interview of 2026-11-13. Of three options put to
+martinfrancois (Linux locally with manual macOS and Windows runs, Linux only until publication, and
+a public repository from the start) he picked the first at 19:00 UTC. A public repository from the
 start was rejected because an unfinished tool that gives verdicts about seizure risk should not
 be public early. How the workflow expresses the choice, one matrix with an `exclude` expression,
 is the implementing coding agent's.
 
-The owner's decision says that the main repository is verified on Linux locally with every
+martinfrancois's decision says that the main repository is verified on Linux locally with every
 change, that its macOS and Windows jobs exist from the first day and run by manual dispatch when
 minutes are available, and that they become mandatory on every pull request when the repository
 goes public.

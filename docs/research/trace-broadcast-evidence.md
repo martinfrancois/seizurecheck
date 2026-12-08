@@ -159,7 +159,7 @@ red nor a distance. seizurecheck takes both from ISO, so without the borrowed de
 rule sets have no red check, and the listed passes come from the borrowed distance of 0.2 held
 against each step. Clause 5.2.3 of the ISO draft leaves the sampling open, as the published text does, and no source found
 says whether a change of colour through a second red acts like one step. ADR 0287 decides the
-twelve red comparisons on the owner's priority.
+twelve red comparisons on martinfrancois's priority.
 
 ## Event witnesses under both readings
 

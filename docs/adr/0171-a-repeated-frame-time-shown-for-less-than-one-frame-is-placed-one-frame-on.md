@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13; he has yet to confirm it"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -160,8 +160,8 @@ after it is placed one frame after the frame before, and the next frame confirms
 The decoder stays as ADR 0169 left it.
 
 * Good, because the analysis never uses times that both tested players contradict.
-* Bad, because a file that FFmpeg decodes in full gets no verdict, and the owner's goal is a tool
-  that works with any kind of content.
+* Bad, because a file that FFmpeg decodes in full gets no verdict, and martinfrancois's goal is a
+  tool that works with any kind of content.
 * Bad, because the exact repeat, where ffplay agrees with the place and mpv does not, is placed,
   while this shape, one tick away from it, is not. Two rules for nearly the same file are harder to
   explain and to keep right.

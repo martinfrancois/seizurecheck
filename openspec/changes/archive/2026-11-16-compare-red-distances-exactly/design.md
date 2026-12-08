@@ -43,4 +43,4 @@ for the pairs the rounding passed.
 - Cost: a few 128-bit multiplications per pixel and earlier frame where two 128-bit divisions per
   colour were. In 33 alternating pairs of `analysis_speed` runs on flashing red content, against
   `main`, the change was faster in 30, and the 95% confidence interval of the median difference
-  by the sign test is -7.8% to -4.9%, under the owner's limit of 2%. ADR 0210 has the runs.
+  by the sign test is -7.8% to -4.9%, under martinfrancois's limit of 2%. ADR 0210 has the runs.

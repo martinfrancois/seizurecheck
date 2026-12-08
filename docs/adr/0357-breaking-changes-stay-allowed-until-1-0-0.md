@@ -43,10 +43,10 @@ that a release breaks something?
 
 ## Decision Outcome
 
-Chosen option: "No compatibility until 1.0.0, with each breaking change marked", because the
-owner decided on 2026-12-07 that breaking changes stay allowed after the repository is public and
-after the first release, until he declares seizurecheck stable, and that he wants no compatibility
-or migration logic before then. Once stable, normal compatibility care applies.
+Chosen option: "No compatibility until 1.0.0, with each breaking change marked", because
+martinfrancois decided on 2026-12-07 that breaking changes stay allowed after the repository is
+public and after the first release, until he declares seizurecheck stable, and that he wants no
+compatibility or migration logic before then. Once stable, normal compatibility care applies.
 
 Until 1.0.0 the rules of ADR 0318 hold for every release: a change renames instead of adding an
 alias, removes instead of deprecating, and changes a format without reading the earlier one. A
@@ -68,9 +68,9 @@ that each breaking change says so:
   file of another format. A breaking change that alters no format and no verdict, such as a
   renamed option, raises none of these numbers.
 
-The owner declares 1.0.0. Until then the README's Status section says that 0.x may break at every
-minor release. With 1.0.0 the rule of this record ends, and a breaking change needs a major version
-and the usual care for released software.
+The maintainer declares 1.0.0. Until then the README's Status section says that 0.x may break at
+every minor release. With 1.0.0 the rule of this record ends, and a breaking change needs a major
+version and the usual care for released software.
 
 This narrows ADR 0318, whose rule now ends at 1.0.0 instead of the first release, and ADR 0329,
 whose numbers from the first release on mark a change of meaning but promise no reader of the
@@ -123,7 +123,7 @@ change reads the earlier format too.
 Old names keep working with a warning for one minor release, then go.
 
 * Good, because a user sees a warning before a name disappears.
-* Bad, because it is the compatibility logic the owner does not want before 1.0.0, and each
+* Bad, because it is the compatibility logic martinfrancois does not want before 1.0.0, and each
   deprecation needs code, a test and a later removal.
 
 ## More Information

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-03
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13 and his rule of 2026-12-01 against compatibility before the first release"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13 and his rule of 2026-12-01 against compatibility before the first release"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

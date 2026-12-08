@@ -34,16 +34,16 @@ until 2026-12-09?
 
 ## Considered Options
 
-* Adopt 2.3.0 now, as a one-time exception the owner allowed
+* Adopt 2.3.0 now, as a one-time exception martinfrancois allowed
 * Wait until 2.3.0 is seven days old
 
 ## Decision Outcome
 
-Chosen option: "Adopt 2.3.0 now, as a one-time exception the owner allowed", because the owner
-decided on 2026-12-07 to take 2.3.0 before its seventh day. The security rule of
+Chosen option: "Adopt 2.3.0 now, as a one-time exception martinfrancois allowed", because
+martinfrancois decided on 2026-12-07 to take 2.3.0 before its seventh day. The security rule of
 `docs/agents/dependencies.md` would allow the `cross-spawn` fix at once, but 2.3.0 also brings new
-features released five days earlier, which the rule does not cover; the owner's exception is what
-allows those. 2.1.0, 2.1.1 and 2.2.0 were already more than seven days old. The checks below
+features released five days earlier, which the rule does not cover; martinfrancois's exception is
+what allows those. 2.1.0, 2.1.1 and 2.2.0 were already more than seven days old. The checks below
 found nothing in the project that has to change.
 
 Checked on `main` (ec03c36) with 2.3.0:
@@ -79,7 +79,7 @@ advisory makes them a security fix.
 
 ## Pros and Cons of the Options
 
-### Adopt 2.3.0 now, as a one-time exception the owner allowed
+### Adopt 2.3.0 now, as a one-time exception martinfrancois allowed
 
 Raise the pin to 2.3.0 on 2026-12-07, five days after its release, regenerate the skills and
 compare the schema as `docs/agents/dependencies.md` says.

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13; he has yet to confirm it"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -116,7 +116,7 @@ SVT-AV1 and rav1e, and 46 AVIF pictures from other sources.
 
 For every other codec the damage stays as issue 193 describes it, and
 `docs/what-a-pass-does-not-cover.md` names it. Whether seizurecheck should refuse whole codecs whose
-damage it cannot see is left to the owner, because it would refuse ordinary files.
+damage it cannot see is left to martinfrancois, because it would refuse ordinary files.
 
 ### Consequences
 

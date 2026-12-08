@@ -2,8 +2,8 @@
 
 ## Context
 
-The workspace is new. The owner decided how the finished command behaves: exit code 0 when every
-selected standard passes, 1 when any fails, and 2 when the tool could not analyse the file, so
+The workspace is new. martinfrancois decided how the finished command behaves: exit code 0 when
+every selected standard passes, 1 when any fails, and 2 when the tool could not analyse the file, so
 that an unreadable file never looks like a pass. None of the analysis exists yet.
 
 ## Goals / Non-Goals

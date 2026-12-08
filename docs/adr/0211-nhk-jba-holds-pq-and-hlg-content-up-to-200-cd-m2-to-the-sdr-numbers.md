@@ -33,7 +33,7 @@ analysis know, when it learns the brightest part of a video only at its end?
 
 ## Decision Drivers
 
-* The owner decided the numbers by the strict reading of
+* martinfrancois decided the numbers by the strict reading of
   [ADR 0015](0015-four-step-procedure-for-interpretations.md): such a file gets the numbers for
   SDR content, under which more videos fail.
 * The verdict must be the one an analysis would give that knew the brightest part from the start.
@@ -142,8 +142,8 @@ cd/m2 or below, next to the reading for HDR content.
 
 * Good, because it needs one set of stages.
 * Bad, because it is exact only for dim content. On a file with a pixel above 200 cd/m2 it counts
-  changes in the band that the reading for HDR content does not, so it fails such files where the
-  owner's decision passes them.
+  changes in the band that the reading for HDR content does not, so it fails such files where
+  martinfrancois's decision passes them.
 
 ### Keep the reading for HDR content for all PQ and HLG content
 
@@ -151,7 +151,7 @@ Every PQ and HLG file keeps the reading for HDR content, as ADR 0050 decided.
 
 * Good, because nothing changes.
 * Bad, because it passes changes in the band that the guideline's numbers for such content fail,
-  the side the owner ruled out.
+  the side martinfrancois ruled out.
 
 ## More Information
 

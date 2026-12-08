@@ -1,7 +1,7 @@
 ---
 status: superseded by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md)
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

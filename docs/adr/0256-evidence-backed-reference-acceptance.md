@@ -21,13 +21,13 @@ Narrowed by [ADR 0287](0287-the-eight-broadcast-trace-videos-keep-their-measured
 which records a decision for the eight broadcast dispositions, so that every Trace disagreement has a decision record.
 
 Narrowed by [ADR 0297](0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md),
-under which the owner switches visibility after gates 1 to 3 and the emulated platform evidence, and gate 4 holds the first release.
+under which the maintainer switches visibility after gates 1 to 3 and the emulated platform evidence, and gate 4 holds the first release.
 
 Narrowed by [ADR 0345](0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md),
 which says that the whole reference set of gate 4 is the part every runner can fetch, so the privately held recordings count on Linux x86-64 only.
 
 Narrowed by [ADR 0347](0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md),
-which says that the recordings the owner holds, two today, complete gate 3 for the first release, with the limits of what they show stated beside the result.
+which says that the recordings the maintainer holds, two today, complete gate 3 for the first release, with the limits of what they show stated beside the result.
 
 ## Context and Problem Statement
 
@@ -86,7 +86,7 @@ This supersedes ADR 0019. All four gates must be met on the release candidate:
    Keep candidate revision, analysis versions and matching result fingerprints with the runs.
    A local Linux run or an older platform run does not establish this gate for the candidate.
 
-The owner switches visibility after reading the evidence for all four gates. Comparison with
+The maintainer switches visibility after reading the evidence for all four gates. Comparison with
 PEAT or Harding FPA remains optional. These gates govern acceptance; they change no rule-set
 threshold, analysis version, runtime verdict or original expected result.
 

@@ -14,7 +14,7 @@ which exempts a release of the own FFmpeg build from the wait when the pull requ
 tests the build.
 
 Narrowed by [ADR 0348](0348-openspec-2-3-0-is-adopted-before-its-seven-day-wait.md), which adopts
-OpenSpec 2.3.0 five days after its release, as a one-time exception the owner allowed.
+OpenSpec 2.3.0 five days after its release, as a one-time exception martinfrancois allowed.
 
 ## Context and Problem Statement
 
@@ -22,7 +22,7 @@ OpenSpec 2.3.0 five days after its release, as a one-time exception the owner al
 Renovate for the private repository: a seven-day wait for new releases, security fixes at once,
 and the updates bundled into two pull requests every Friday, because hosted minutes were scarce
 and a private repository should get few pull requests. It also said that the publication would
-switch `renovate.json` to the owner's pattern for public repositories. On the public repository
+switch `renovate.json` to martinfrancois's pattern for public repositories. On the public repository
 the standard runners cost nothing, and a bundle has a cost of its own: one update that fails a
 check holds back every other update in it until someone splits it. Which Renovate setup does the
 public repository use?
@@ -34,20 +34,20 @@ public repository use?
 * An update merges on evidence from checks that ran and passed, never on the absence of a
   failure.
 * One failing update must not hold back the others.
-* The owner's pattern for public repositories, so one set of habits applies to all of them.
+* martinfrancois's pattern for public repositories, so one set of habits applies to all of them.
 
 ## Considered Options
 
 * One pull request per update, no schedule, the seven-day wait kept
 * Keep the two weekly bundles of the private repository
-* The owner's public pattern unchanged, with GitHub's auto-merge and none of the rules for single
-  dependencies
+* martinfrancois's public pattern unchanged, with GitHub's auto-merge and none of the rules for
+  single dependencies
 
 ## Decision Outcome
 
 Chosen option: "One pull request per update, no schedule, the seven-day wait kept", because it is
-the owner's public pattern, it keeps each update apart, and it keeps the rules that the seven-day
-wait and this repository's own pins need.
+martinfrancois's public pattern, it keeps each update apart, and it keeps the rules that the
+seven-day wait and this repository's own pins need.
 
 What changes against ADR 0005:
 
@@ -72,7 +72,7 @@ This supersedes ADR 0005, whose seven-day wait and security exemption it restate
 * Good, because a failing update blocks only itself.
 * Good, because an update can arrive once it is seven days old, not on the next Friday.
 * Bad, because there are more pull requests, each with three hosted jobs.
-* Bad, because the configuration keeps one key that the owner's other public repositories leave
+* Bad, because the configuration keeps one key that martinfrancois's other public repositories leave
   out: `platformAutomerge: false`. Renovate's own merge waits for checks that ran, with or
   without the ruleset of ADR 0295.
 
@@ -87,12 +87,12 @@ describes the same pull requests.
 
 ### One pull request per update, no schedule, the seven-day wait kept
 
-The owner's public pattern plus the rules for single dependencies that this repository already
+martinfrancois's public pattern plus the rules for single dependencies that this repository already
 had, and Renovate's own merge after checks.
 
 * Good, because each update is reviewed and merged on its own.
 * Good, because the dependencies that need a person keep their notes.
-* Bad, because `renovate.json` stays longer than the owner's other public configurations.
+* Bad, because `renovate.json` stays longer than martinfrancois's other public configurations.
 
 ### Keep the two weekly bundles of the private repository
 
@@ -103,7 +103,7 @@ The configuration of ADR 0005 unchanged after publication.
 * Bad, because the bundles existed to save hosted minutes, which a public repository does not
   pay for.
 
-### The owner's public pattern unchanged, with GitHub's auto-merge and none of the rules for single dependencies
+### martinfrancois's public pattern unchanged, with GitHub's auto-merge and none of the rules for single dependencies
 
 Copy the configuration of his other public repositories as it is.
 
@@ -115,7 +115,7 @@ Copy the configuration of his other public repositories as it is.
 
 ## More Information
 
-The owner's public pattern was read from the `renovate.json` of his public repository
+martinfrancois's public pattern was read from the `renovate.json` of his public repository
 [martinfrancois/java-streams-skill](https://github.com/martinfrancois/java-streams-skill) on
 2026-11-29: `config:recommended`, `helpers:pinGitHubActionDigests`, `:rebaseStalePrs`, exact pins
 and digests, the seven-day wait with `timestamp-required`, `dependencyDashboardApproval: false`,

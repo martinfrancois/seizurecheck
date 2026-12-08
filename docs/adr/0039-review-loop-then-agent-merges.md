@@ -13,7 +13,7 @@ on the public repository the merge also waits for the three required platform ch
 
 ## Context and Problem Statement
 
-Agents write most of seizurecheck's code while the owner is away
+Agents write most of seizurecheck's code while martinfrancois is away
 ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)). Every change lands through a pull request.
 GitHub Actions do not run on the private repository, so CI runs locally ([ADR
 0003](0003-run-ci-checks-in-a-pinned-container-image.md)). Who reviews a pull request, and who
@@ -22,42 +22,42 @@ merges it?
 ## Decision Drivers
 
 * Each change should be reviewed against the repository's standards and against what was asked.
-* Work should not wait for the owner to merge.
+* Work should not wait for the maintainer to merge.
 * A merged change must have passed local CI.
 
 ## Considered Options
 
 * A review loop, then the agent merges
-* The owner reviews and merges every pull request
+* The maintainer reviews and merges every pull request
 * The agent merges after local CI, without a review
 
 ## Decision Outcome
 
-Chosen option: "A review loop, then the agent merges", because the owner asked for it.
+Chosen option: "A review loop, then the agent merges", because martinfrancois asked for it.
 
 Every pull request is reviewed in rounds by a Standards reviewer and a Spec reviewer, with findings
-fixed between rounds, until the review approves. Agents that have the owner's `code-review-loop`
-skill use it; `docs/agents/default-workflow.md` describes the rounds for everyone else. The agent
-then merges, once local CI passes, with a rebase or squash merge.
+fixed between rounds, until the review approves. Agents that have martinfrancois's
+`code-review-loop` skill use it; `docs/agents/default-workflow.md` describes the rounds for everyone
+else. The agent then merges, once local CI passes, with a rebase or squash merge.
 
-Origin: the owner's instruction at the end of the interview
+Origin: martinfrancois's instruction at the end of the interview
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 2026-11-13 19:24:21 UTC,
 first words of a longer message):
 
 > Go ahead and please have the PRs reviewed by our adapted sol-loop skill and once good merge them.
 
-"sol-loop" is a review-loop skill from the open-source tstack project. The agent read the owner's
-words as his `code-review-loop` skill, which is adapted from it (19:24:33 UTC), and the owner
-confirmed on 2026-11-15 that this is what he meant.
+"sol-loop" is a review-loop skill from the open-source tstack project. The agent read
+martinfrancois's words as his `code-review-loop` skill, which is adapted from it (19:24:33 UTC), and
+martinfrancois confirmed on 2026-11-15 that this is what he meant.
 
-Not discussed in the interview, from the owner's standing rules: one cohesive commit per change,
-Conventional Commits, rebase or squash merges and never merge commits, and no AI attribution
+Not discussed in the interview, from martinfrancois's standing rules: one cohesive commit per
+change, Conventional Commits, rebase or squash merges and never merge commits, and no AI attribution
 trailers.
 
 ### Consequences
 
 * Good, because every change gets two review axes before merging, and work continues.
-* Bad, because reviews by agents of agents' work can share blind spots; the owner reviews the
+* Bad, because reviews by agents of agents' work can share blind spots; martinfrancois reviews the
   records of agent choices after the fact.
 * Bad, because no GitHub check enforces the review; the merging agent does.
 
@@ -73,12 +73,12 @@ Each pull request states its review rounds and their outcome before it is merged
 The setup described above: `code-review-loop` rounds until approval, then the agent merges after
 local CI.
 
-* Good, because review and merging continue without the owner.
+* Good, because review and merging continue without the maintainer.
 * Bad, because of the shared blind spots.
 
-### The owner reviews and merges every pull request
+### The maintainer reviews and merges every pull request
 
-Each pull request waits for the owner to read and merge it.
+Each pull request waits for the maintainer to read and merge it.
 
 * Good, because a person sees every change.
 * Bad, because work stops while he is away.

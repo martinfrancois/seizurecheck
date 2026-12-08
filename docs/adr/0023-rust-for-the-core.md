@@ -13,8 +13,9 @@ informed: [Future maintainers and coding agents working on this repository]
 seizurecheck's core job is arithmetic on billions of pixels that must give the same verdict on every
 machine, shipped as one file people can download and run
 ([ADR 0018](0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md)). Agents write most of the code. A later
-browser front end should reuse the analysis. A language research run compared six options. The owner
-knows Java and Kotlin well and does not write Rust today. Which language does the core use?
+browser front end should reuse the analysis. A language research run compared six options.
+martinfrancois knows Java and Kotlin well and does not write Rust today. Which language does the
+core use?
 
 ## Decision Drivers
 
@@ -37,7 +38,7 @@ mistakes, which matters when agents write most of the code, it never contracts a
 into one instruction, so Intel and ARM give the same numbers, and it builds one self-contained
 program per platform and compiles to WebAssembly.
 
-Origin: interview decision by the owner, Q12, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q12, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:46:42 UTC):
 
 > 1
@@ -49,7 +50,7 @@ for you than download size and the browser route, Java is a sound second choice"
 
 * Good, because whole classes of agent mistakes fail to compile.
 * Good, because the analysis crate can be built for WebAssembly later.
-* Bad, because the owner reviews code in a language that is new to him.
+* Bad, because martinfrancois reviews code in a language that is new to him.
 * Bad, because stable Rust needs a crate for vector instructions (`std::simd` is nightly only), and
   floating-point functions from the standard library can differ between platforms; the rules for
   deterministic arithmetic are in `docs/agents/rust-style.md`.
@@ -67,14 +68,14 @@ fingerprints on the reference set must match on Linux, macOS and Windows ([ADR 0
 All analysis code in Rust, built as one self-contained program per platform.
 
 * Good, because of the reasons above, and because Renovate updates its dependencies.
-* Bad, because the owner does not write it today.
+* Bad, because martinfrancois does not write it today.
 
 ### Java or Kotlin
 
-The owner knows them. Java has strict floating-point semantics since JDK 17. The FFmpeg binding,
-bytedeco, is mature, with 8,352 stars.
+martinfrancois knows them. Java has strict floating-point semantics since JDK 17. The FFmpeg
+binding, bytedeco, is mature, with 8,352 stars.
 
-* Good, because the owner could review the code fluently.
+* Good, because martinfrancois could review the code fluently.
 * Bad, because each download carries a Java runtime.
 * Bad, because the vector API is still incubating in JDK 27, and there is no good route to the
   browser.

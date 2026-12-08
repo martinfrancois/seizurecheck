@@ -1,14 +1,14 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
 
 # Five release archives, with musl for Linux and the static C runtime for Windows
 
-Narrowed by [ADR 0294](0294-the-macos-and-windows-programs-ship-unsigned.md): the owner decided
+Narrowed by [ADR 0294](0294-the-macos-and-windows-programs-ship-unsigned.md): martinfrancois decided
 that the macOS and Windows programs stay unsigned, which settles the signing question this record
 leaves to [issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44).
 
@@ -65,10 +65,10 @@ form `cksum --check` of GNU coreutils reads, as the FFmpeg helper does. SHA3-256
 hash; the SHA-256 line is there because `sha256sum`, `shasum` on macOS, `Get-FileHash` on Windows
 and GNU coreutils before 9.8 cannot check SHA3.
 
-macOS archives are not signed or notarised, which needs the owner's Apple developer account.
+macOS archives are not signed or notarised, which needs martinfrancois's Apple developer account.
 `release/README.txt` says how to remove the quarantine mark, and
-[issue 44](https://github.com/martinfrancois/seizurecheck/issues/44) asks the owner to decide on
-signing.
+[issue 44](https://github.com/martinfrancois/seizurecheck/issues/44) asks martinfrancois to decide
+on signing.
 
 ### Consequences
 

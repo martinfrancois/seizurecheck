@@ -15,8 +15,8 @@ are marked. The research notes cite these sources row by row with VERIFIED and U
   of 1 February 2016, was read in full on 2026-12-07, and the ISO rule set follows it
   ([ADR 0351](../adr/0351-the-iso-rule-set-follows-the-published-2016-text.md), [ISO
   digest](../standards/iso-9241-391-2016.md)). The rule set was first built from the German draft
-  **E DIN EN ISO 9241-391:2014-04** (= ISO/DIS 9241-391:2014, 21 pages), which the owner holds and
-  may not share, plus public summaries of the standard (the Trace paper, WCAG 2.2's note). Every
+  **E DIN EN ISO 9241-391:2014-04** (= ISO/DIS 9241-391:2014, 21 pages), which martinfrancois holds
+  and may not share, plus public summaries of the standard (the Trace paper, WCAG 2.2's note). Every
   number in the draft that the rule set uses is the same in the 2016 text. Neither text is committed
   or quoted in this repository; the docs restate their rules in their own words and cite clause
   numbers only. A second edition is in preparation.
@@ -41,7 +41,7 @@ No standards PDF, and no text extract of one, is committed to this repository
 | ITU-R BT.1702-0, -1, -2 | 02/2005, 07/2018, 10/2019 | [-0 PDF](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-0-200502-I!!PDF-E.pdf), [-1 DOCX](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-1-201807-S!!MSW-E.docx), [-2 PDF](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-2-201910-I!!PDF-E.pdf) | Edition history; the red sentence in all four editions; -2 is the basis of the 2020 Japanese text and is accepted by the DPP; Appendix 1 of -0 gives the pacing allowance as nine frames at 50 Hz and ten frames at 60 Hz ([broadcast evidence](trace-broadcast-evidence.md#the-nine-frames-of-ofcom)) |
 | ITU-R BT.500-15 | 05/2023 | [PDF](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.500-15-202305-I!!PDF-E.pdf) | Design viewing distance 3.2H for 1920 x 1080 (pattern default) |
 | ITU-R BT.709, BT.1886, BT.2020, BT.2100 | current | [BT.709](https://www.itu.int/rec/R-REC-BT.709), [BT.1886](https://www.itu.int/rec/R-REC-BT.1886), [BT.2020](https://www.itu.int/rec/R-REC-BT.2020), [BT.2100](https://www.itu.int/rec/R-REC-BT.2100) | Colour and transfer functions for decoding |
-| Ofcom Broadcast Code guidance notes, Section 2, Annex 1 (Guidance Note on Flashing Images and Regular Patterns in Television) | Issue Twelve, 18 July 2017; Annex 1 text from ITC July 2001, editorial amendment June 2002, re-issued by Ofcom 25 July 2005 | [PDF](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf) (Ofcom's site blocked automated download; the owner supplied a copy) | Ofcom rule set; [digest](../standards/ofcom-annex-1-2017.md) |
+| Ofcom Broadcast Code guidance notes, Section 2, Annex 1 (Guidance Note on Flashing Images and Regular Patterns in Television) | Issue Twelve, 18 July 2017; Annex 1 text from ITC July 2001, editorial amendment June 2002, re-issued by Ofcom 25 July 2005 | [PDF](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf) (Ofcom's site blocked automated download; martinfrancois supplied a copy) | Ofcom rule set; [digest](../standards/ofcom-annex-1-2017.md) |
 | ITC Guidance Note on flashing images (`gn_flash.pdf`) | July 2001 | [archive copy](https://web.archive.org/web/20210402125242id_/https://www.ofcom.org.uk/__data/assets/pdf_file/0021/16248/gn_flash.pdf) | Text history; no red number |
 | Ofcom Broadcasting Code, Section 2 | current | [PDF](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/132077/Broadcast-Code-Section-2.pdf) | Rule 2.12 |
 | WCAG 2.2, Success Criterion 2.3.1, and its Understanding page | WCAG 2.2 (W3C Recommendation); Understanding page read 2026-11-13 | [WCAG 2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), [Understanding 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html) | WCAG rule set, 341 x 256 area, HDR fallback, red definition; [digest](../standards/wcag-2-3-1.md) |
@@ -162,5 +162,5 @@ therefore comes from the primary texts and the test definitions, never from the 
 | Source | Used for |
 | --- | --- |
 | [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec), [npm package](https://www.npmjs.com/package/@fission-ai/openspec), [openspec.dev docs](https://openspec.dev/) | OpenSpec 2.0.0 (released 2026-11-11): AGENTS.md behaviour, schema fork |
-| [intent-driven-dev/intent-driven-template](https://github.com/intent-driven-dev/intent-driven-template), [intent-driven-dev/openspec-schemas](https://github.com/intent-driven-dev/openspec-schemas) | The template the owner asked about; the `adr` step idea |
+| [intent-driven-dev/intent-driven-template](https://github.com/intent-driven-dev/intent-driven-template), [intent-driven-dev/openspec-schemas](https://github.com/intent-driven-dev/openspec-schemas) | The template martinfrancois asked about; the `adr` step idea |
 | [MADR](https://adr.github.io/madr/) | Decision record format |

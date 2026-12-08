@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent; the owner delegated technical choices of the analysis on 2026-11-13 and asked for identical verdicts on every platform"]
+decision-makers: ["implementing coding agent; martinfrancois delegated technical choices of the analysis on 2026-11-13 and asked for identical verdicts on every platform"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---

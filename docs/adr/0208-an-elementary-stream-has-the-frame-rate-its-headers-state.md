@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["orchestrating and implementing coding agents, under the owner's autonomy rule of 2026-11-13; the owner has yet to confirm it"]
+decision-makers: ["orchestrating and implementing coding agents, under martinfrancois's autonomy rule of 2026-11-13; he has yet to confirm it"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -51,7 +51,7 @@ whose headers state none?
   ([ADR 0077](0077-frame-times-are-exact-also-when-the-container-rounds-them.md)).
 * A stream timed at a lower rate than its own spreads its flashes apart, the side where a pass
   can be wrong.
-* seizurecheck has no option to give a frame rate, and adding one is a choice for the owner.
+* seizurecheck has no option to give a frame rate, and adding one is a choice for martinfrancois.
 * The rate the clock uses should be the one FFmpeg timed the frames by, so that the two agree.
 
 ## Considered Options
@@ -178,7 +178,7 @@ A command line option would give the rate of a stream that states none.
 
 * Good, because a stream without timing information could be checked directly.
 * Bad, because the frame times would then rest on what the user types rather than on the file.
-* Bad, because it is a new part of the command line, which needs the owner's decision and a
+* Bad, because it is a new part of the command line, which needs martinfrancois's decision and a
   record of its own.
 
 ## More Information

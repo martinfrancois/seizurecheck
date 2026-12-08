@@ -36,7 +36,7 @@ for the summary. The reports keep everything those records give them.
 * A pass fits one screen; each line of a failure fits 110 columns where the words allow. A film
   that fails hundreds of times does not print hundreds of failures.
 * Nothing is lost: what leaves the summary stays in the JSON and the HTML report.
-* The owner's direction of 2026-12-07: the terminal prints a summary and the detail goes into a
+* martinfrancois's direction of 2026-12-07: the terminal prints a summary and the detail goes into a
   report file; no interpretation list and no lenient-reading sentences on screen; one line on
   what a flash is; the assumed viewing condition, which a user can change and which can change a
   verdict, and how to change it. Under that direction the coordinator decided on 2026-12-07 that
@@ -140,7 +140,7 @@ and every warning with its values, and the facts a user can act on; the reports 
 The first line gives the counts and the rest stays.
 
 * Good, because nothing moves.
-* Bad, because a pass still takes 207 rows, and the owner asked for the detail in the report.
+* Bad, because a pass still takes 207 rows, and martinfrancois asked for the detail in the report.
 
 ### A summary flag: short by default, the old summary with `--verbose`
 

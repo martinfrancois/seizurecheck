@@ -8,8 +8,8 @@ June 2002, and re-issued as Ofcom notes on 25 July 2005.
 
 - Where to get it: free PDF from Ofcom,
   [section-2-guidance-notes.pdf](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf).
-  Ofcom's site blocks some automated downloads; the owner supplied the copy that was read. The 2001
-  ITC text is in an [archive
+  Ofcom's site blocks some automated downloads; martinfrancois supplied the copy that was read. The
+  2001 ITC text is in an [archive
   copy](https://web.archive.org/web/20210402125242id_/https://www.ofcom.org.uk/__data/assets/pdf_file/0021/16248/gn_flash.pdf).
 - Read in full on 2026-11-13. Quotes are short extracts from the free Ofcom text; the PDF is not in
   this repository.

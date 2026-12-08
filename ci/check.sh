@@ -58,6 +58,7 @@ test_memory_limit() {
 portable_checks() {
   step cargo fmt --all --check
   step cargo xtask check-adr
+  step cargo xtask check-wording
   step openspec validate --all --strict --no-interactive
   step cargo deny --locked check
   step third_party_is_current

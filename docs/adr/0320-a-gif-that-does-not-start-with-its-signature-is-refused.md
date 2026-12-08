@@ -22,8 +22,8 @@ Which viewer does a GIF that Chromium does not show get analysed for?
 
 ## Decision Drivers
 
-* The owner's policy of 2026-12-01: seizurecheck refuses, with the reason, a file that players or
-  browsers would not show, and a file that only crafting produces.
+* martinfrancois's policy of 2026-12-01: seizurecheck refuses, with the reason, a file that players
+  or browsers would not show, and a file that only crafting produces.
 * No tool is known to write a GIF behind an ID3 tag or other bytes; no such file was seen outside
   the tests.
 * A player built on FFmpeg's GIF reader keeps a delay of 10 ms, where seizurecheck analysed 100 ms,
@@ -37,7 +37,7 @@ Which viewer does a GIF that Chromium does not show get analysed for?
 
 ## Decision Outcome
 
-Chosen option: "Refuse it, with the byte where the signature starts", because the owner decided
+Chosen option: "Refuse it, with the byte where the signature starts", because martinfrancois decided
 so on [issue 347](https://github.com/martinfrancois/seizurecheck/issues/347) under the policy above:
 Chromium 156 does not show the file, and no tool is known to write one.
 

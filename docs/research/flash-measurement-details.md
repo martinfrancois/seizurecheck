@@ -26,9 +26,9 @@ Short names used in the tables:
 - "Luma paper": Topaloglu 2022, archived at
   https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf
 - "IRIS": https://github.com/electronicarts/IRIS (version 1.1.0)
-- "ISO draft": E DIN EN ISO 9241-391:2014-04, the owner's copy, not in this repo (clause numbers
-  only). Its rows hold for the published ISO 9241-391:2016 too, whose 5.2.1 c) has the same count;
-  see [the ISO digest](../standards/iso-9241-391-2016.md)
+- "ISO draft": E DIN EN ISO 9241-391:2014-04, martinfrancois's copy, not in this repo (clause
+  numbers only). Its rows hold for the published ISO 9241-391:2016 too, whose 5.2.1 c) has the same
+  count; see [the ISO digest](../standards/iso-9241-391-2016.md)
 
 ## 1. Transition speed and frame rate
 

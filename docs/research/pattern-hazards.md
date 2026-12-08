@@ -1,12 +1,12 @@
 # Regular pattern hazards
 
-Gathered on 2026-11-13, during the design interview, after the owner chose to check regular patterns
-in version 1 ([ADR 0012](../adr/0012-regular-patterns-in-version-1.md)). A research run read the medical literature on
-pattern-sensitive epilepsy (full texts where open copies existed, otherwise abstracts), the
-consensus guideline papers of 2005, the Harding FPA HD manual, the EA IRIS pattern detector source,
-PEAT's guide, vendor pages, ITU-R BT.500-15, the Ofcom notes, ITU-R BT.1702-3, the ISO 9241-391
-draft and Japanese broadcaster papers. It also scanned Ofcom broadcast bulletins for pattern
-rulings.
+Gathered on 2026-11-13, during the design interview, after martinfrancois chose to check regular
+patterns in version 1 ([ADR 0012](../adr/0012-regular-patterns-in-version-1.md)). A research run
+read the medical literature on pattern-sensitive epilepsy (full texts where open copies existed,
+otherwise abstracts), the consensus guideline papers of 2005, the Harding FPA HD manual, the EA IRIS
+pattern detector source, PEAT's guide, vendor pages, ITU-R BT.500-15, the Ofcom notes, ITU-R
+BT.1702-3, the ISO 9241-391 draft and Japanese broadcaster papers. It also scanned Ofcom broadcast
+bulletins for pattern rulings.
 
 Status marks: VERIFIED means the source was read and says what the row reports, with the extent
 noted (abstract only, full text). UNVERIFIED means no copy could be reached or the claim comes from
@@ -57,7 +57,7 @@ The two disagree on drifting patterns: Harding's consensus allows 8 pairs, Wilki
 |---|---|---|
 | Ofcom notes, ITU-R BT.1702-3 Annex 2 | Only the BT.500 "home viewing environment" for luminance (peak white 200 cd/m2). Neither sets a viewing distance | VERIFIED |
 | [ITU-R BT.500-15](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.500-15-202305-I!!PDF-E.pdf) Table 1-1 | Design viewing distance for 1920 x 1080 is 3.2H (31° horizontal) | VERIFIED |
-| ISO 9241-391 draft, Annex E (the owner's copy, not in this repo); Annex D of ISO 9241-391:2016 | Preferred viewing distance ranges from 160 to 450 cm | VERIFIED |
+| ISO 9241-391 draft, Annex E (martinfrancois's copy, not in this repo); Annex D of ISO 9241-391:2016 | Preferred viewing distance ranges from 160 to 450 cm | VERIFIED |
 
 Calculation made during the research for a 1920 x 1080 picture (H is the picture height):
 
@@ -110,11 +110,11 @@ Five parameters have no published value at all:
   area.
 - Viewing distance for HD screens.
 
-When this research was reported to the owner (19:14 UTC), regularity, the area measurement method
-and the viewing distance were named as the open points for step 2 of
+When this research was reported to martinfrancois (19:14 UTC), regularity, the area measurement
+method and the viewing distance were named as the open points for step 2 of
 [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md), measurement on the reference set. The viewing
 distance then got a stated default with an override ([ADR 0022](../adr/0022-pattern-viewing-distance-default.md)). The
-stripe definition and the duty cycle were not discussed with the owner; they are open, and the
+stripe definition and the duty cycle were not discussed with martinfrancois; they are open, and the
 change that specifies the pattern rules has to settle them through the same procedure.
 
 The [pattern model](../architecture/pattern-model.md) settled them on 2026-11-14, each with its

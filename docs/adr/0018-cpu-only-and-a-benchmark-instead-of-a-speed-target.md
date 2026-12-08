@@ -14,7 +14,7 @@ the head takes a quarter longer than the base.
 
 ## Context and Problem Statement
 
-The owner's brief asked that the tool "should have a good performance"
+martinfrancois's brief asked that the tool "should have a good performance"
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:13:31 UTC). The agent
 proposed a number (18:34:29 UTC): a 1080p video at 30 frames per second analysed at 5 times playback
 speed on a 4-core laptop. 1920 x 1080 x 30 is 62.2 million pixels per second, so 5 times is 311
@@ -38,8 +38,8 @@ million per second, about 78 million per core. That was an estimate, not a measu
 ## Decision Outcome
 
 Chosen option: "Processor only, a compiled language, straightforward fast code and a benchmark in
-CI", because the owner reframed the question as choosing the right platform and writing fast code
-without blowing up complexity, rather than meeting a number.
+CI", because martinfrancois reframed the question as choosing the right platform and writing fast
+code without blowing up complexity, rather than meeting a number.
 
 Rules that follow:
 
@@ -51,7 +51,7 @@ Rules that follow:
   a clear slowdown.
 - Identical verdicts on every platform rank above speed whenever the two conflict.
 
-Origin: interview decision by the owner, Q8, 2026-11-13. He did not pick an option; he answered
+Origin: interview decision by martinfrancois, Q8, 2026-11-13. He did not pick an option; he answered
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 18:37:22 UTC):
 
 > To me it's about choosing the right platform to build it, for example I think Python and
@@ -63,9 +63,9 @@ The agent then dropped the number and recorded the rules above (18:37:45 UTC). I
 question: plain Python loops are far too slow for per-pixel work and NumPy fits per-pixel state with
 branching badly; TypeScript has no good access to vector instructions and no solid FFmpeg binding.
 
-A further rule applies that was not discussed in the interview: the owner's standing rule that a
-performance change must be measured, keeping only measured wins and listing dropped attempts in the
-pull request.
+A further rule applies that was not discussed in the interview: martinfrancois's standing rule that
+a performance change must be measured, keeping only measured wins and listing dropped attempts in
+the pull request.
 
 ### Consequences
 
@@ -111,7 +111,7 @@ A graphics card path next to the processor path, used whenever a card is present
 
 ### Processor only, a compiled language, straightforward fast code and a benchmark in CI
 
-The owner's reframing as recorded above.
+martinfrancois's reframing as recorded above.
 
 * Good, because speed is measured and guarded without fixing a number in advance.
 * Bad, because there is no stated speed to advertise.

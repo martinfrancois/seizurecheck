@@ -22,7 +22,7 @@ dependencies. None of those choices can be read off the files they produced.
   workspace starts with `seizurecheck-core`, `seizurecheck-cli` and `xtask`, the command reads its
   arguments by hand until it has a real option, and it exits with code 2 until analysis exists.
 
-The meaning of the exit codes 0, 1 and 2 is the owner's product decision. The record for it is
+The meaning of the exit codes 0, 1 and 2 is martinfrancois's product decision. The record for it is
 written with the other product decisions.
 
 ## Records in force that this change relies on

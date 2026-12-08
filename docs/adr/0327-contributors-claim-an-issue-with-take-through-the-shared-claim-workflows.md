@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-12-02
-decision-makers: [martinfrancois, "implementing coding agent, for calling the shared workflows at their latest release with the inputs of the owner's other public repositories"]
+decision-makers: [martinfrancois, "implementing coding agent, for calling the shared workflows at their latest release with the inputs of martinfrancois's other public repositories"]
 consulted: []
 informed: [Future maintainers and coding agents working on this repository]
 ---
@@ -12,40 +12,40 @@ informed: [Future maintainers and coding agents working on this repository]
 
 On the public repository, outside contributors pick issues to work on. Two people who start on
 the same issue waste one person's work, and a pull request for an issue nobody agreed to costs
-its author time that the owner may not be able to repay with a merge. The owner's other public
-repositories solve this with one flow: a contributor comments `/take` on an issue and a bot
+its author time that martinfrancois may not be able to repay with a merge. His other
+public repositories solve this with one flow: a contributor comments `/take` on an issue and a bot
 assigns it at once, each person holds at most 3 issues, a holder without a pull request is
 reminded after 14 days and unassigned 7 days later, and a pull request that collides with
 someone else's claim is flagged. The logic lives once in reusable workflows in the public
 repository [martinfrancois/.github](https://github.com/martinfrancois/.github), and each
 repository keeps three short callers. The first draft of the publication asked contributors to
-comment and wait until the owner assigned them by hand. How does a contributor claim an issue
+comment and wait until the maintainer assigned them by hand. How does a contributor claim an issue
 here?
 
 ## Decision Drivers
 
 * No two people work on the same issue, and nobody opens a pull request for an issue they don't
   hold.
-* A claim gets its answer at once, without waiting for the owner.
-* A claim that goes quiet returns to the pool without the owner chasing it.
-* One mechanism for the owner across his public repositories, and an established tool before an
+* A claim gets its answer at once, without waiting for the maintainer.
+* A claim that goes quiet returns to the pool without the maintainer chasing it.
+* One mechanism for martinfrancois across his public repositories, and an established tool before an
   own one.
 
 ## Considered Options
 
-* The owner's shared claim workflows, called from three short workflows
+* martinfrancois's shared claim workflows, called from three short workflows
 * Assignment by hand after a comment, as in the first draft of the publication
 * A third-party action for `/take`
 
 ## Decision Outcome
 
-Chosen option: "The owner's shared claim workflows, called from three short workflows", because
-it is the flow the owner chose for this repository on 2026-12-01 and the one his other public
+Chosen option: "martinfrancois's shared claim workflows, called from three short workflows", because
+it is the flow martinfrancois chose for this repository on 2026-12-01 and the one his other public
 repositories already run, so a fix there reaches every repository through one Renovate pull
 request each.
 
 `.github/workflows/claim-issue.yml`, `claim-reminders.yml` and `pr-claim-check.yml` call the
-workflows of the same names at release v1.2.0, pinned by commit, with the inputs the owner's
+workflows of the same names at release v1.2.0, pinned by commit, with the inputs martinfrancois's
 other repositories use: at most 3 open claims per contributor, a reminder after 14 days and
 removal 7 days after it. Only an issue with `help wanted` or `good first issue` can be claimed,
 so an issue that still has `needs triage`, is blocked or is taken cannot be
@@ -56,7 +56,8 @@ unassigned. Renovate updates the pinned commit like any other action.
 
 * Good, because a contributor knows at once whether the issue is theirs.
 * Good, because quiet claims return to the pool by themselves.
-* Good, because the logic is maintained in one place for all of the owner's public repositories.
+* Good, because the logic is maintained in one place for all of martinfrancois's public
+  repositories.
 * Bad, because the flow depends on a repository outside this one. The pin to a commit keeps a
   change there out of this repository until a Renovate pull request for it merges here.
 * Bad, because the scheduled workflows run on GitHub's runners every hour and every day, and
@@ -72,29 +73,29 @@ with `help wanted` gets the bot's answer once the repository is public.
 
 ## Pros and Cons of the Options
 
-### The owner's shared claim workflows, called from three short workflows
+### martinfrancois's shared claim workflows, called from three short workflows
 
-Three workflows in this repository call the owner's reusable workflows for `/take`, the
+Three workflows in this repository call martinfrancois's reusable workflows for `/take`, the
 reminders and the pull request check, pinned to a release commit.
 
-* Good, because it already runs on the owner's other public repositories.
+* Good, because it already runs on martinfrancois's other public repositories.
 * Good, because the callers hold no logic, only the pin and the inputs.
-* Bad, because the repository depends on the owner's `.github` repository for this flow.
+* Bad, because the repository depends on martinfrancois's `.github` repository for this flow.
 
 ### Assignment by hand after a comment, as in the first draft of the publication
 
-A contributor comments that they would like the issue, and the owner assigns them when he reads
+A contributor comments that they would like the issue, and the maintainer assigns them when he reads
 it.
 
 * Good, because nothing runs.
-* Bad, because a claim waits until the owner reads it, and two people can ask in the meantime.
-* Bad, because quiet claims stay until the owner notices them.
+* Bad, because a claim waits until the maintainer reads it, and two people can ask in the meantime.
+* Bad, because quiet claims stay until the maintainer notices them.
 
 ### A third-party action for `/take`
 
 An action of another author that assigns the commenter of `/take`.
 
-* Good, because it would need no code of the owner's.
+* Good, because it would need no code of martinfrancois's.
 * Bad, because no action found on 2026-12-02 meets the bar of
   [Dependencies](../agents/dependencies.md) for an established tool: the most used,
   `bdougie/take-action`, has 55 stars and no release since 2023, and
@@ -104,5 +105,5 @@ An action of another author that assigns the commenter of `/take`.
 ## More Information
 
 The flow, its replies and its inputs are described in the
-[README of martinfrancois/.github](https://github.com/martinfrancois/.github#readme). The owner
+[README of martinfrancois/.github](https://github.com/martinfrancois/.github#readme). martinfrancois
 chose to add it to this repository in the pull request that prepares the publication.

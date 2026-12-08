@@ -27,7 +27,7 @@ request that adds the record changes the checklist and this page with it.
 The release's `reference-results.json` holds the outcomes on the Trace videos and the real
 footage, and the expectations of the pattern tests and the rebuilds. Its presence alone proves
 none of the four gates. A run with no verdict or incomplete coverage cannot be recorded as a
-complete pass. The owner makes the repository public after reading gates 1 to 3 and the
+complete pass. The maintainer makes the repository public after reading gates 1 to 3 and the
 emulated platform evidence. The identical-platforms gate runs once the repository is public, and no tag, release pull request
 merge or archive comes before it is green
 ([ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
@@ -102,7 +102,7 @@ numbers, which a release never changes.
    platform gate. A `ci/run` on a checkout of the branch is one machine's result and does not
    replace it. The run also gives the pull request the three checks the ruleset on `main`
    requires.
-3. Check the real broadcasts the owner holds, as [the reference set](reference-set/README.md)
+3. Check the real broadcasts the maintainer holds, as [the reference set](reference-set/README.md)
    says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
    [real footage](reference-set/real-footage.md#running-it) says:

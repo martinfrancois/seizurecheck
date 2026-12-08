@@ -23,8 +23,12 @@ wherever it is named to a user.
 ## For any reader on any machine
 
 Write for a maintainer who has a different computer, a different coding agent and no access to
-the conversation that produced the change. Say "the owner" for the person who owns the repository
-and "the user" for the person driving an agent. Describe a condition by its cause, such as "a
+the conversation that produced the change. Name martinfrancois where a text records what he
+decided or said ("martinfrancois decided on 2026-12-01 ..."). A rule for whoever does a job says
+"the maintainer" ("the maintainer merges"). Never write "the owner" for him:
+`cargo xtask check-wording` fails on it
+([ADR 0361](../adr/0361-the-docs-name-martinfrancois-for-his-decisions-and-the-maintainer-for-role-rules.md)).
+Say "the user" for the person driving an agent. Describe a condition by its cause, such as "a
 machine without a C compiler", never as "here" or "this host".
 
 ## Keep the docs true

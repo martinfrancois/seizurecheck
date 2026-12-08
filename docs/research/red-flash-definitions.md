@@ -1,7 +1,7 @@
 # Red flash definitions
 
-Gathered on 2026-11-13, during the design interview, to answer the owner's question of what other
-tools do about red flashes under the broadcast standards (Q6 in the [design
+Gathered on 2026-11-13, during the design interview, to answer martinfrancois's question of what
+other tools do about red flashes under the broadcast standards (Q6 in the [design
 interview](../design-interview-2026-11-13.md)). A research run read vendor manuals and data sheets,
 QC tool documentation, the UK DPP documents, the ITC and Ofcom texts, all four editions of ITU-R
 BT.1702, Japanese broadcaster papers on J-STAGE, the source of open-source tools, the W3C working

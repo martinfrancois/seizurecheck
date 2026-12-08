@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-13
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -10,7 +10,7 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 ## Context and Problem Statement
 
-The owner chose verdicts built to the rigor of a listed device such as Harding FPA
+martinfrancois chose verdicts built to the rigor of a listed device such as Harding FPA
 ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)). When the agent offered that level it warned that
 it "pushes the design toward matching Harding's verdicts on borderline cases, even where Harding and
 the standard's text disagree" (17:16:54 UTC). The interview never settled which side wins.
@@ -41,13 +41,15 @@ When the text of a standard and Harding FPA's behaviour disagree, which does sei
 ## Decision Outcome
 
 Chosen option: "The standard's text decides; Harding's published readings only fill gaps", because
-it keeps every verdict traceable to a clause and follows directly from the four-step procedure the
-owner chose, in which a tool maker's published reading is used only where the text is silent.
+it keeps every verdict traceable to a clause and follows directly from the four-step procedure
+martinfrancois chose, in which a tool maker's published reading is used only where the text is
+silent.
 
-Origin: agent choice. The coordinating agent made this ruling after the interview, under the owner's
-autonomy rule of 2026-11-13 19:24:21 UTC ([ADR 0038](0038-agent-choices-under-the-owners-autonomy-rule.md)),
-because it is more than 80% sure what the owner would choose and the choice follows from Q14. It was
-not put to the owner. It is on the list of agent choices reported to him.
+Origin: agent choice. The coordinating agent made this ruling after the interview, under
+martinfrancois's autonomy rule of 2026-11-13 19:24:21 UTC ([ADR
+0038](0038-agent-choices-under-the-owners-autonomy-rule.md)), because it is more than 80% sure what
+martinfrancois would choose and the choice follows from Q14. It was not put to him. It is
+on the list of agent choices reported to him.
 
 ### Consequences
 
@@ -95,5 +97,5 @@ Use only the standards' texts, Trace's material and the science; never use a Har
 ## More Information
 
 Harding's published behaviour is collected in [existing tools](../research/existing-tools.md) and
-[flash measurement details](../research/flash-measurement-details.md). The owner should confirm or
-reverse this ruling; reversing it would mean a new record that supersedes this one.
+[flash measurement details](../research/flash-measurement-details.md). martinfrancois should confirm
+or reverse this ruling; reversing it would mean a new record that supersedes this one.

@@ -10,8 +10,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 ## Context and Problem Statement
 
-What a tool claims about a video decides most of its design. The owner's first complaint about EA
-IRIS was its disclaimer. He wrote
+What a tool claims about a video decides most of its design. martinfrancois's first complaint about
+EA IRIS was its disclaimer. He wrote
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 2026-11-13 17:16:19 UTC):
 
 > The biggest problem for me with IRIS is this part: IRIS is not intended to guarantee, certify or
@@ -32,8 +32,8 @@ What should seizurecheck claim about a video?
 
 ## Decision Drivers
 
-* The owner's complaint: a tool that disclaims any verdict hands the decision back to the user.
-* The owner's model was the Trace Center's open-source tool project, whose stated aim is to say
+* martinfrancois's complaint: a tool that disclaims any verdict hands the decision back to the user.
+* martinfrancois's model was the Trace Center's open-source tool project, whose stated aim is to say
   where the hazard is instead of "this may have a hazard".
 * No standard supports a claim that a video is safe; a pass has never meant no viewer can have a
   seizure.
@@ -49,11 +49,11 @@ What should seizurecheck claim about a video?
 ## Decision Outcome
 
 Chosen option: "Conformance verdict built to the rigor of a listed device, without seeking a
-listing", because it is what the owner asked for: the definite verdict of level 1, built as
+listing", because it is what martinfrancois asked for: the definite verdict of level 1, built as
 carefully as a tool that broadcasters could accept in place of a Harding certificate, while leaving
 out the effort to get it listed by an outside body.
 
-Origin: interview decision by the owner, Q1, 2026-11-13. His answer
+Origin: interview decision by martinfrancois, Q1, 2026-11-13. His answer
 ([copyedited](../design-interview-2026-11-13.md#how-this-page-was-made), 17:19:45 UTC):
 
 > Could we go with level 2 but without going as far as having the tool listed - I just want it to
@@ -95,7 +95,7 @@ The report says, for example, "Fails ITU-R BT.1702-3: 5 flashes within 1 second 
 screen, at 00:02:14", with the standard, its version and the measurements. The tool's results on the
 Trace videos are published per release. This was the agent's recommendation.
 
-* Good, because it removes the disclaimer the owner objected to.
+* Good, because it removes the disclaimer martinfrancois objected to.
 * Good, because it can be checked against published test material.
 * Bad, because it sets no bar for how close the tool must come to the established commercial device.
 
@@ -118,7 +118,7 @@ The report says "this video is safe to watch".
 
 ### Conformance verdict built to the rigor of a listed device, without seeking a listing
 
-Level 2's rigor without its defining element, the listing. The owner proposed this variant.
+Level 2's rigor without its defining element, the listing. martinfrancois proposed this variant.
 
 * Good, because it keeps the definite verdict and aims as high as the established device.
 * Good, because nothing depends on an outside body.

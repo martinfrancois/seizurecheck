@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-16
-decision-makers: ["implementing coding agent; the owner delegated interpretations to the four-step interpretation procedure on 2026-11-13, and the coordinator chose the option on 2026-11-16"]
+decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13, and the coordinator chose the option on 2026-11-16"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -314,7 +314,7 @@ passes with a warning of the relaxed tier, and `f001_001p`, `f007_001p`, `f006_0
 
 The twelve join the errors in Trace's media that
 [the page on the media](../research/trace-test-media.md) lists, to be reported to Trace once the
-repository is public and the owner agrees.
+repository is public and martinfrancois agrees.
 
 Cases, all at the default viewing condition on the whole frame. One verdict stands for all six
 rule sets unless a cell says otherwise:

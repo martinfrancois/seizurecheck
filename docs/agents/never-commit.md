@@ -4,13 +4,13 @@ Git keeps what it is given. A file that should not be in the repository can't be
 by a later commit, and the repository is public. Check this page before adding any
 file you did not write yourself.
 
-## The owner's rule
+## The rule of martinfrancois
 
 Nothing that may not be shared goes into the repository, in any form: not as a file, an extract, a
 quote or a media file. Whether something may be shared depends on its licence, not on who supplied
-it. The owner set this rule on 2026-11-15, after asking in the design interview that the standards
-texts stay out ([ADR 0011](../adr/0011-standards-texts-stay-out-of-the-repository.md)). The
-sections below apply it to standards, media and private details. Where they are stricter, they
+it. martinfrancois set this rule on 2026-11-15, after asking in the design interview that the
+standards texts stay out ([ADR 0011](../adr/0011-standards-texts-stay-out-of-the-repository.md)).
+The sections below apply it to standards, media and private details. Where they are stricter, they
 win.
 
 ## Standards documents and text taken from them
@@ -38,7 +38,7 @@ however short. For copyrighted clips that matter as evidence, the repository hol
 and a digest only where the digest may be public. [Testing](testing.md) says where the reference
 set lives.
 
-The owner's recordings of documented broadcasts are held privately. Nothing about one of them
+The maintainer's recordings of documented broadcasts are held privately. Nothing about one of them
 enters the repository, an issue or a pull request: not where it came from, no address, name or
 date of a source, and no digest, size or measured interval of the file. Its digest goes into
 the `pins.toml` beside it, and the evidence that links it to its finding stays in the same
@@ -49,7 +49,7 @@ whether the recording got it.
 ## Private details
 
 - No token, key, password or other secret, in any file or commit message.
-- No email address of the owner or of any other person, apart from the author field Git writes.
+- No email address of the maintainer or of any other person, apart from the author field Git writes.
 - No path that exists on one machine only, and no wording such as "on this host". Docs, comments
   and scripts must work for a maintainer on a different machine. Name the condition, for example
   "on a machine without a C compiler".
@@ -58,5 +58,6 @@ whether the recording got it.
 ## If it happened anyway
 
 Stop before pushing. If the commit is only local, remove the file from the commit by rewriting
-your own branch. If it was pushed, tell the owner before doing anything else: a published secret
-must be revoked, and published text may need the history rewritten, which is the owner's call.
+your own branch. If it was pushed, tell the maintainer before doing anything else: a published
+secret must be revoked, and published text may need the history rewritten, which is the maintainer's
+call.

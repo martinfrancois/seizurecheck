@@ -1,6 +1,6 @@
 # Issues: status, labels and triage
 
-How an issue shows at a glance where it stands, and who keeps that true. It holds for the owner,
+How an issue shows at a glance where it stands, and who keeps that true. It holds for maintainers,
 for contributors and for coding agents alike. `ci/issue.sh` does the routine steps, and
 `ci/issue.sh audit` lists every open issue that breaks a rule of this page. Nothing runs that
 audit by itself yet, so the people and agents who work on issues run it.
@@ -54,8 +54,8 @@ the moment it happens, not at the end.
 
 1. Before the first change, take the issue: `ci/issue.sh start <number>`. It assigns the account
    you act as, sets In progress and removes `help wanted` and `good first issue`. A coding agent
-   assigns the account it acts as, so an agent that works for the owner assigns the owner. The
-   command refuses an issue that somebody else holds, that has `blocked`, or that waits for an
+   assigns the account it acts as, so an agent that works for the maintainer assigns the maintainer.
+   The command refuses an issue that somebody else holds, that has `blocked`, or that waits for an
    open issue.
 2. When your pull request is open and it finishes the issue, write `Closes #<number>` in its text
    and run `ci/issue.sh review <number>`. A pull request that does only part of an issue says
@@ -83,7 +83,7 @@ with the note on the next line. Put into the note what a reader should know, for
 coding agent does the work. `ci/issue.sh stop` writes a comment that you stopped. Add what you
 learned in a comment of your own.
 
-The claim bots change only the assignee. The owner, or a maintainer, does the rest: after the
+The claim bots change only the assignee. A maintainer does the rest: after the
 bot assigns a contributor, set In progress and remove `help wanted` and `good first issue`; after
 the reminder bot unassigns a contributor, or a contributor says they stopped, unassign them where
 the bot did not. Then, when nobody else is assigned, set Todo, or Backlog when the issue is
@@ -115,14 +115,14 @@ An issue that cannot start because of something outside the issues of this repos
 
 | Label | It waits for |
 | --- | --- |
-| `needs human review` | A decision or an action of the owner. |
+| `needs human review` | A decision or an action of the maintainer. |
 | `needs research` | A workable way. The attempts so far are recorded in the issue. |
 | `needs public repository` | The repository being public. |
 | `needs upstream` | A fix or a release of a dependency. |
 | `needs real media` | Real recordings that nobody has supplied yet. |
 
 - Say in the issue exactly what it waits for. With `needs human review`, write the question so the
-  owner can answer it without looking anything up: the options, what each one changes, and your
+  maintainer can answer it without looking anything up: the options, what each one changes, and your
   recommendation.
 - A wait for another issue of this repository is GitHub's "blocked by" relationship to that
   issue, and that wait alone does not get the `blocked` label. Such an issue may stay in Todo when
@@ -171,9 +171,9 @@ starts it. The audit lists it until it is triaged:
    order and fill every required field. A coding agent ticks the form's AI box
    (`An AI tool helped prepare this report` or `... this request`) and may fill in
    `AI prompts / session logs` as [Default workflow](default-workflow.md#the-ai-part-of-the-pull-request-template)
-   says for pull requests. An agent working for the owner leaves the understanding box under it
+   says for pull requests. An agent working for martinfrancois leaves the understanding box under it
    unticked and does not ask him about it. The form calls that box required once the AI box is
-   ticked; that is meant for reporters from outside, and the owner's rule makes his issues the
+   ticked; that is meant for reporters from outside, and martinfrancois's rule makes his issues the
    exception. No automation reads these boxes.
 3. Give `gh issue create` the whole label set of the table at the top:
    `--label "bug,missed hazard,decoder,priority medium,size M,help wanted"`. Leave `help wanted`
@@ -184,8 +184,8 @@ starts it. The audit lists it until it is triaged:
 6. Run `ci/issue.sh audit`.
 
 A problem you find that does not belong to your task gets its own issue this way, in the
-repository it lives in. So does every step that is left for the owner: assign it to the owner and
-link it from the pull request.
+repository it lives in. So does every step that is left for the maintainer: assign it to the
+maintainer and link it from the pull request.
 
 ## A triage sweep
 

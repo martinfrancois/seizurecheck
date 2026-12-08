@@ -84,30 +84,30 @@ Who ticks the boxes depends on who authored the pull request. These rules hold o
 `martinfrancois/seizurecheck`. In a fork or any other repository, the boxes belong to that pull
 request's human author.
 
-- On a pull request authored by the owner's account, opened by him or by an agent working under
+- On a pull request authored by martinfrancois's account, opened by him or by an agent working under
   it (`gh api user --jq .login` prints `martinfrancois`), the agent ticks both boxes itself and
-  does not wait for the owner: `AI-assisted pull request` when an agent wrote the change, and
-  `I understand and reviewed the change`. The owner gave that permission once for all his pull
+  does not wait for him: `AI-assisted pull request` when an agent wrote the change, and
+  `I understand and reviewed the change`. martinfrancois gave that permission once for all his pull
   requests, so the question the template comment asks before ticking does not apply to them.
 - On a pull request authored by anyone else, `I understand and reviewed the change` belongs to its
-  author, even when the owner or his agents push fixes to it. Neither the owner nor his agents
-  tick it. An agent working for that author ticks it only under the rule in the template comment
-  above the box and in [CONTRIBUTING.md](../../CONTRIBUTING.md#understanding-box).
+  author, even when martinfrancois or his agents push fixes to it. Neither he nor his
+  agents tick it. An agent working for that author ticks it only under the rule in the template
+  comment above the box and in [CONTRIBUTING.md](../../CONTRIBUTING.md#understanding-box).
 
-On the owner's pull requests, the agent also fills in the text block under
+On martinfrancois's pull requests, the agent also fills in the text block under
 `AI prompts / session logs`:
 
-- the owner's own prompts that caused the change, in his words rather than the brief an
+- martinfrancois's own prompts that caused the change, in his words rather than the brief an
   orchestrating agent wrote from them, with typos fixed for readability and the meaning kept;
 - the follow-up prompts that changed the scope, the constraints or the implementation;
 - a short trace in time order of what happened between the prompts: changes, decisions, commands,
   review rounds and their findings, fixes, and what was left open;
 - the verification: what was checked, how, and the result.
 
-The block is public text. Leave out paths that exist on one machine only, the names of the owner's
-other private repositories, tokens, and everything [What must never be committed](never-commit.md)
-keeps out of the repository. Where a prompt holds such a thing, keep the part that may be public
-and say in the block that something was left out.
+The block is public text. Leave out paths that exist on one machine only, the names of
+martinfrancois's other private repositories, tokens, and everything [What must never be
+committed](never-commit.md) keeps out of the repository. Where a prompt holds such a thing, keep the
+part that may be public and say in the block that something was left out.
 
 ## 8. Review, then merge
 
@@ -149,13 +149,13 @@ or empty review is not approval. Fix justified findings and rerun the affected c
 the next round. Record the engine, rounds and outcomes in the pull request.
 
 When the review ends in agreement, the complete local `ci/run` passes on the pull request's own
-final commit and the three required checks of `ci.yml` pass on GitHub, the pull request owner
-merges. An outside contributor's pull request is merged by the owner or his agent, under the rule
-in [Pull requests from outside contributors](#pull-requests-from-outside-contributors). A check
-of a branch that combines several pull requests counts for none of them. Rebase onto `main` first
-if it moved, and rerun `ci/run`; the ruleset on `main` refuses a branch that is behind it. Merge
-by rebase or squash. GitHub's auto-merge may be armed, because the ruleset holds
-the merge until the three checks pass
+final commit and the three required checks of `ci.yml` pass on GitHub, the pull request's author
+merges. An outside contributor's pull request is merged by the maintainer or an agent working for
+him, under the rule in [Pull requests from outside
+contributors](#pull-requests-from-outside-contributors). A check of a branch that combines several
+pull requests counts for none of them. Rebase onto `main` first if it moved, and rerun `ci/run`; the
+ruleset on `main` refuses a branch that is behind it. Merge by rebase or squash. GitHub's auto-merge
+may be armed, because the ruleset holds the merge until the three checks pass
 ([ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)).
 A review that ends without agreement leaves the pull request open, with a comment that states
 both sides.
@@ -165,10 +165,10 @@ After the merge, or when you stop before the issue is done, bring the issue up t
 
 ## Pull requests from outside contributors
 
-An outside contributor's pull request is one whose author is neither the owner nor a bot. These
-rules apply to the owner and to the agents that work for him on such a pull request. The review of
-the posted comments, the branch history and the description's edit history is the evidence; no
-automation checks them.
+An outside contributor's pull request is one whose author is neither martinfrancois nor a bot.
+These rules apply to martinfrancois and to the agents that work for him on such a pull request. The
+review of the posted comments, the branch history and the description's edit history is the
+evidence; no automation checks them.
 
 - Until the contributor's account has ticked `I understand and reviewed the change`, as the body
   as first posted or GitHub's edit history of it shows, leave the pull request alone: no review,
@@ -180,7 +180,7 @@ automation checks them.
   code, read every changed file for malicious content, including workflows, scripts, build
   scripts, dependency changes and test fixtures: code that sends data or secrets anywhere,
   downloads and runs code, weakens a permission or a check, or is obfuscated. If any of it looks
-  malicious, stop there: no review, push, ready or merge, whatever else holds. Tell the owner
+  malicious, stop there: no review, push, ready or merge, whatever else holds. Tell the maintainer
   without discussing it on the pull request.
 - Every comment on the pull request thanks the contributor and names what their change fixes, for
   example "Thanks for fixing the crash on a file without a video stream." This covers review
@@ -199,9 +199,9 @@ automation checks them.
 - When a draft is ready for review, mark it ready with `gh pr ready <n>` without asking the
   contributor first.
 - Once the review fixes are pushed and the checks of [Review, then merge](#8-review-then-merge)
-  pass on the final commit, merge it without waiting for the owner or the contributor, and
+  pass on the final commit, merge it without waiting for the maintainer or the contributor, and
   without asking the contributor to review the agent's changes again. Merge only when you are at
-  least 80% sure of all of these, meaning you would expect the owner to merge it as it stands
+  least 80% sure of all of these, meaning you would expect the maintainer to merge it as it stands
   after your fixes in at least four of five such cases:
   - It breaks no existing behaviour.
   - It does what its linked issue needs, not only what its description promises. A small fix
@@ -215,7 +215,7 @@ automation checks them.
   - It contains nothing malicious, checked again on the final commit.
 
   Before merging, comment with the confidence and the evidence for it: the review rounds, the
-  checks and the issue or problem it matches. Below 80%, leave it unmerged and ask the owner to look at the
+  checks and the issue or problem it matches. Below 80%, leave it unmerged and ask the maintainer to look at the
   code, naming what makes you unsure, in a pull request comment that mentions `@martinfrancois`.
 - `I understand and reviewed the change` stays the contributor's, even though you may edit the
   rest of the description.
@@ -225,9 +225,9 @@ records these rules and the AI part of the templates.
 
 ## Before version 1.0.0
 
-seizurecheck stays free to fix its design until the owner declares it stable with version 1.0.0,
-also once the repository is public and after the first release. The owner's rule, in his words
-(copyedited):
+seizurecheck stays free to fix its design until the maintainer declares it stable with version
+1.0.0, also once the repository is public and after the first release. martinfrancois's rule, in his
+words (copyedited):
 
 > Since we are not public yet, we should aim to make the code clean. If something is not needed
 > anymore, it should just be removed or renamed to be better. We don't need to keep compatibility

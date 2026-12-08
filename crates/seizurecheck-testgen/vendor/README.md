@@ -33,7 +33,7 @@ Why the media are vendored instead of fetched when the tests run:
    ```
 
 3. Change the commit and its date at the top of this file. If Trace changed its licence, stop and
-   ask the owner before going on.
+   ask the maintainer before going on.
 4. Run `ci/run`. A new set, a new field or a new column stops the reader with an error that names
    it. A new set needs an entry, with the standards it tests, in `SETS` in
    `crates/seizurecheck-testgen/src/trace/mod.rs`.

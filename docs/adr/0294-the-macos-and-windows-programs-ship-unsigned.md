@@ -17,8 +17,8 @@ refuses to open such a program after a browser downloads it, until the user remo
 mark. Windows SmartScreen may block it until the user unblocks it. `release/README.txt` gives the
 one command for each: `xattr -d com.apple.quarantine seizurecheck` and `Unblock-File seizurecheck.exe`.
 [Issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44)
-asked the owner to decide whether to sign and notarise, which needs an account only he can open.
-Do the release archives carry signed programs?
+asked martinfrancois to decide whether to sign and notarise, which needs an account only he can
+open. Do the release archives carry signed programs?
 
 ## Decision Drivers
 
@@ -27,8 +27,8 @@ Do the release archives carry signed programs?
 * The release workflows read no repository secret today, so a release cannot leak one.
 * A rebuild of a release must stay comparable with the published archive
   ([Releasing](../releasing.md#compare-an-archive-with-a-published-one)).
-* A yearly fee or a certificate in the owner's name is worth it only if users run into a problem
-  that one command does not solve.
+* A yearly fee or a certificate in martinfrancois's name is worth it only if users run into a
+  problem that one command does not solve.
 
 ## Considered Options
 
@@ -41,11 +41,11 @@ Do the release archives carry signed programs?
 Chosen option: "Unsigned programs, with the first-run steps in `release/README.txt`", because the
 users run a command-line program and can run one command. A program fetched with `curl`, `gh` or
 a Homebrew formula carries no quarantine mark at all. Widely used command-line tools ship the same
-way, too. Ten of the sixteen surveyed below have no signing step in their release process. The
-owner decided it on 2026-11-29, "in the likes of jq, ripgrep etc.". He has no Apple Developer
-Program membership.
+way, too. Ten of the sixteen surveyed below have no signing step in their release process.
+martinfrancois decided it on 2026-11-29, "in the likes of jq, ripgrep etc.". He has no Apple
+Developer Program membership.
 
-Users who prefer not to run the extra command get a Homebrew tap of the owner's, planned in
+Users who prefer not to run the extra command get a Homebrew tap of martinfrancois's, planned in
 [issue 310 about a Homebrew tap](https://github.com/martinfrancois/seizurecheck/issues/310). Homebrew
 downloads a formula's archive itself, without a quarantine mark. A tap needs public release
 archives, so it follows the first release.
@@ -82,13 +82,13 @@ to remove the quarantine mark on macOS and how to unblock the program on Windows
 
 ### Sign and notarise the macOS programs with a Developer ID certificate
 
-The owner joins the Apple Developer Program, creates a Developer ID Application certificate and a
-notarisation key, and stores both as repository secrets. The release workflow runs
+The maintainer joins the Apple Developer Program, creates a Developer ID Application certificate and
+a notarisation key, and stores both as repository secrets. The release workflow runs
 `codesign --timestamp --options runtime` and `xcrun notarytool submit --wait` on the two macOS
 programs before it writes their archives.
 
 * Good, because a browser download then opens without the `xattr` step.
-* Bad, because the membership costs 99 USD a year in the owner's name, and the certificate
+* Bad, because the membership costs 99 USD a year in martinfrancois's name, and the certificate
   expires and has to be renewed.
 * Bad, because the release workflow would hold secrets for the first time.
 * Bad, because signing changes the program's bytes. A comparison with a rebuild would first have
@@ -96,17 +96,17 @@ programs before it writes their archives.
 
 ### Sign the Windows program with an Authenticode certificate
 
-The owner buys a code-signing certificate or a cloud signing service, and the release workflow
+The maintainer buys a code-signing certificate or a cloud signing service, and the release workflow
 signs `seizurecheck.exe` with `signtool` before it writes the archive.
 
 * Good, because a signed program builds a SmartScreen reputation and the warning can go away.
-* Bad, because the certificate or the service is a recurring cost in the owner's name, and the
+* Bad, because the certificate or the service is a recurring cost in martinfrancois's name, and the
   release workflow would hold the credentials.
 * Bad, because signing changes the bytes of `seizurecheck.exe`, as on macOS.
 
 ## More Information
 
-The owner's decision of 2026-11-29 settles
+martinfrancois's decision of 2026-11-29 settles
 [issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44).
 The Windows half follows the same reasons.
 

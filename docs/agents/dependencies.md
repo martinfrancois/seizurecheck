@@ -38,7 +38,7 @@ at and the limitation that rules each one out, and write a decision record where
 asks for one. "Ours already works" is not such a limitation. When the search finds no established
 one, write your own and say in the pull request what you searched.
 
-The owner, on 1 December 2026 (copyedited): "I don't want you to handle things or solutions for
+martinfrancois, on 1 December 2026 (copyedited): "I don't want you to handle things or solutions for
 them that already exist established, unless there's a genuine improvement or limitation of an
 existing solution that we can only overcome this way."
 
@@ -211,10 +211,10 @@ reads. Among them were out of bounds writes in the MP4 reader and in the VVC and
 
 The helper repository's `renovate.json` opens the pull request for a point release of the pinned
 FFmpeg line on Renovate's first run after the tag, without the seven-day wait. Whoever handles the
-helper's Renovate pull requests, the owner or an agent working for him, checks the release the way
-the helper's `AGENTS.md` says, section "Security fixes in FFmpeg point releases": list the commits
-between the two tags whose message points at a memory error, read each, and decide whether it
-fixes a memory error in a part the build enables. The filter only shortens the list, so a fix
+helper's Renovate pull requests, the maintainer or an agent working for him, checks the release the
+way the helper's `AGENTS.md` says, section "Security fixes in FFmpeg point releases": list the
+commits between the two tags whose message points at a memory error, read each, and decide whether
+it fixes a memory error in a part the build enables. The filter only shortens the list, so a fix
 whose message names no memory error can slip through.
 
 - A memory fix in a part the build enables makes the release a security fix. The helper builds
@@ -229,10 +229,10 @@ whose message names no memory error can slip through.
   Renovate does not hold it back, so the person handling the pull request does not merge it
   before then.
 
-Renovate has not run on the helper repository yet: it has no Dependency Dashboard. Until the owner
-turns it on there, nothing opens these pull requests. In the meantime the owner, or an agent
-working on the FFmpeg build for him, looks for new tags of the pinned FFmpeg line whenever he
-works on the build, and checks a new one as above.
+Renovate has not run on the helper repository yet: it has no Dependency Dashboard. Until the
+maintainer turns it on there, nothing opens these pull requests. In the meantime the maintainer, or
+an agent working on the FFmpeg build for him, looks for new tags of the pinned FFmpeg line whenever
+he works on the build, and checks a new one as above.
 
 The reasons are in [ADR 0330](../adr/0330-an-ffmpeg-point-release-with-a-memory-fix-skips-the-wait-and-renovate-opens-it-at-once.md).
 
@@ -242,7 +242,7 @@ The helper repository applies patches of its own to FFmpeg, listed in
 `patches/ffmpeg-<version>/series` there. Every patch has an open seizurecheck issue that tracks its
 upstream state, titled "Offer the FFmpeg patch for ... upstream". Create the issue in the same step
 as the patch, and link in it what FFmpeg's tracker, mailing list and pull requests hold about the
-case. Sending a patch to FFmpeg is the owner's step.
+case. Sending a patch to FFmpeg is the maintainer's step.
 
 When an FFmpeg release carries the fix, the helper repository drops the patch, seizurecheck pins the
 build of that release, and the pull request that pins it closes the issue.

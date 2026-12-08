@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-14
-decision-makers: ["implementing coding agent, under the owner's autonomy rule of 2026-11-13; release-please and Conventional Commits are the owner's standing setup"]
+decision-makers: ["implementing coding agent, under martinfrancois's autonomy rule of 2026-11-13; release-please and Conventional Commits are his standing setup"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -11,8 +11,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 The tool version follows Conventional Commits and release-please
-([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)), the owner's standing setup.
-The workspace has six crates that share one version in `[workspace.package]` of the root
+([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)), martinfrancois's standing
+setup. The workspace has six crates that share one version in `[workspace.package]` of the root
 `Cargo.toml`, and the crates require each other with exact requirements such as
 `seizurecheck-core = { version = "=0.0.0", path = "../seizurecheck-core" }`. Two other numbers must
 never move with a release: the JSON report's `schema_version` and each rule set's analysis
@@ -25,7 +25,7 @@ how does its release start the build of the archives?
 * The release pull request raises every version the build checks, or `cargo build --locked`
   fails on it, and touches no other number.
 * A release is published only with all its files, and never half-filled.
-* No secret, token or app that the owner has to create.
+* No secret, token or app that the maintainer has to create.
 * While the repository is private, no hosted minute is spent without a person asking for it.
 
 ## Considered Options
@@ -116,7 +116,7 @@ release.
 
 * Good, because the two workflows would not depend on each other.
 * Bad, because events caused by a workflow's `GITHUB_TOKEN` start no other workflow, so the
-  release would need a personal access token or a GitHub App that the owner creates and renews.
+  release would need a personal access token or a GitHub App that the maintainer creates and renews.
 * Bad, because the release would be public before its files were attached.
 
 ## More Information

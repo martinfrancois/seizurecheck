@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-30
-decision-makers: ["implementing coding agent; the owner delegated the call where it can be changed easily, and accepts or rejects it by merging or not merging the pull request that adds it"]
+decision-makers: ["implementing coding agent; martinfrancois delegated the call where it can be changed easily, and accepts or rejects it by merging or not merging the pull request that adds it"]
 consulted: []
 informed: [martinfrancois, Future maintainers]
 ---
@@ -12,7 +12,7 @@ informed: [martinfrancois, Future maintainers]
 
 [ADR 0019](0019-go-public-bar.md) set four parts of a bar for making the repository public, and
 [ADR 0256](0256-evidence-backed-reference-acceptance.md) kept them as four release gates: "The
-owner switches visibility after reading the evidence for all four gates." Gate 4 asks for green
+maintainer switches visibility after reading the evidence for all four gates." Gate 4 asks for green
 Linux, macOS and Windows runs on the release candidate with identical verdicts on the whole
 reference set. Since [ADR 0290](0290-pin-the-report-digest-of-each-whole-footage-file.md) that is
 one run started by hand, `gh workflow run ci.yml --ref <candidate> -f footage=all`, which compares
@@ -56,7 +56,7 @@ Chosen option: "Gates 1 to 3 before the switch, the native comparison before the
 because it is the only option that gets native macOS and Windows results without billed minutes
 or new machines, and gate 4 still blocks every release.
 
-* Before the switch, the owner reads gates 1 to 3 of ADR 0256 on `main` (reference answers
+* Before the switch, the maintainer reads gates 1 to 3 of ADR 0256 on `main` (reference answers
   reviewed, own numeric thresholds, documented broadcasts) and the emulated platform evidence.
 * All four gates hold on the release candidate, the head of the release pull request, as ADR
   0256 says. Gates 1 to 3 are checked again there when it differs from the commit read before
@@ -73,8 +73,8 @@ evidence, ADR 0019, whose Confirmation asked for the three platform runs before 
 until the three platforms were green.
 All four gates still decide the first release.
 
-This is a project decision by the implementing agent under the owner's delegation. The owner
-accepts it by merging
+This is a project decision by the implementing agent under martinfrancois's delegation.
+martinfrancois accepts it by merging
 [pull request 316, which prepares the publication](https://github.com/martinfrancois/seizurecheck/pull/316),
 and rejects it by not merging it, in which case the native comparison runs on the private
 repository first.
@@ -124,8 +124,8 @@ says.
 Run `footage=all` when the account's monthly allowance for private repositories starts again.
 
 * Good, because it buys nothing.
-* Bad, because the allowance is shared with the owner's other private repositories, one `all` run
-  needs roughly 1,700 billed minutes of it, and a rerun after a fix waits for the next month.
+* Bad, because the allowance is shared with martinfrancois's other private repositories, one `all`
+  run needs roughly 1,700 billed minutes of it, and a rerun after a fix waits for the next month.
 
 ### Self-hosted macOS and Windows runners
 

@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-11-15
-decision-makers: ["implementing coding agent; the owner asked for a third attempt on 2026-11-15 and delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
+decision-makers: ["implementing coding agent; martinfrancois asked for a third attempt on 2026-11-15 and delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
@@ -13,8 +13,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 [ADR 0140](0140-motion-stays-in-the-flash-count.md) and
 [ADR 0156](0156-a-shift-test-with-a-return-test-is-not-adopted-either.md) keep motion in the flash
 count. [Issue 37](https://github.com/martinfrancois/seizurecheck/issues/37) is still open: of the 23
-harmless clips with a verdict, 2 fail ITU-R, Ofcom and ISO (provisional) and 7 fail WCAG. The owner
-asked for a third attempt and knew that it might change nothing.
+harmless clips with a verdict, 2 fail ITU-R, Ofcom and ISO (provisional) and 7 fail WCAG.
+martinfrancois asked for a third attempt and knew that it might change nothing.
 
 The third attempt began with a diagnosis the second did not make: which condition of the second
 reading kept the transitions of each false alarm that stayed

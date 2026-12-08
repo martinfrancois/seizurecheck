@@ -1,8 +1,8 @@
 # Repository settings
 
 Some of what this repository relies on is set on GitHub, not in a file. This page lists those
-settings, what in the repository depends on each one, and how to read them. The owner sets them.
-A pull request that changes something a setting serves, such as the job names of `ci.yml`,
+settings, what in the repository depends on each one, and how to read them. The maintainer sets
+them. A pull request that changes something a setting serves, such as the job names of `ci.yml`,
 updates the setting's row here in the same pull request.
 
 ## The settings
@@ -21,7 +21,7 @@ updates the setting's row here in the same pull request.
 | Advanced Security | Dependency graph and Dependabot alerts on | `vulnerabilityAlerts` in `renovate.json`: Renovate reads the alerts to open security pull requests, and it needs both settings for that |
 | Advanced Security | Dependabot security updates off | Renovate opens the security pull requests, so they follow `renovate.json` |
 | Advanced Security | Secret scanning and push protection on | No file may hold a secret ([what must never be committed](never-commit.md)). Push protection blocks a push that contains a secret of a kind GitHub recognises |
-| Actions, General | Actions on, all actions and reusable workflows allowed | The workflows use actions of GitHub, googleapis and the owner's shared claim workflows in `martinfrancois/.github`, each pinned by its commit, as [Dependencies](dependencies.md) says |
+| Actions, General | Actions on, all actions and reusable workflows allowed | The workflows use actions of GitHub, googleapis and martinfrancois's shared claim workflows in `martinfrancois/.github`, each pinned by its commit, as [Dependencies](dependencies.md) says |
 | Actions, General | Fork pull requests from first-time contributors wait for approval | No workflow uses a repository secret. The jobs that write use the workflow's own token, and none of them starts on a `pull_request` event |
 | Actions, General | Workflow permissions read-only, and "Allow GitHub Actions to create and approve pull requests" on | Every workflow sets the permissions it needs. release-please opens the release pull request with the workflow's token, as [Releasing](../releasing.md) says |
 | Actions, General | Artifact retention of at least 7 days | `release.yml` keeps the archives of a dry run for 7 days, as [Releasing](../releasing.md#dry-run) says |
@@ -71,5 +71,5 @@ gh api "repos/$repo/actions/permissions/artifact-and-log-retention" --jq .days
 # 7 or more
 ```
 
-The Renovate app's access shows only to the owner, at
+The Renovate app's access shows only to martinfrancois, at
 <https://github.com/settings/installations>, under Renovate, Configure.

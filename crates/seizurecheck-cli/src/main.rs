@@ -4,7 +4,7 @@
 //! verdict per rule set and writes the reports asked for. It exits with 0 when every selected
 //! rule set passes, 1 when at least one fails, and 2 when there is no verdict, whatever the
 //! reason: a file that could not be analysed in full must never exit with 0 or 1. The codes are
-//! the owner's decision in `docs/adr/0027-command-defaults-exit-codes-and-report.md`.
+//! martinfrancois's decision in `docs/adr/0027-command-defaults-exit-codes-and-report.md`.
 
 mod arguments;
 mod decoder;

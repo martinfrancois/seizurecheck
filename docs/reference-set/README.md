@@ -9,7 +9,7 @@ It has three kinds of video, and each lives where its licence allows
 | --- | --- | --- |
 | Synthetic threshold tests | Rendered when the tests run | The generator and the definitions in `crates/seizurecheck-testgen`, with a digest per video |
 | Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts seizurecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
-| Real broadcasts with a documented outcome, most of them failures | The owner's storage | The list [broadcasts.toml](broadcasts.toml) |
+| Real broadcasts with a documented outcome, most of them failures | The maintainer's storage | The list [broadcasts.toml](broadcasts.toml) |
 
 Openly licensed footage that flashes stays at its original sources. [real-footage.toml](real-footage.toml)
 names each file by address and digest, and [Real footage](real-footage.md) has the method, the
@@ -80,7 +80,7 @@ The broadcasts are copyrighted, so neither this repository nor the public media 
 hold them. [broadcasts.toml](broadcasts.toml) lists 26 of them: what each clip is, who judged it,
 in which bulletin or ruling, where the flashing is, and the verdict per rule set the finding
 supports. The header of the file describes every field. The SHA3-256 digest that identifies the
-owner's recording of a broadcast stays with the recording, in the pins file described below, so
+maintainer's recording of a broadcast stays with the recording, in the pins file described below, so
 the list carries no detail of a privately held recording
 ([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).
 
@@ -106,12 +106,12 @@ because nobody documented a verdict. Kanye West's video is listed because a Hard
 on it. Of the versions re-edited to pass, the list holds the one the studio names, with a named
 shot in a dated post: the broadcast version of the Demon Slayer: Mugen Train Arc opening.
 
-### Checking the owner's files
+### Checking the maintainer's files
 
 The test `crates/seizurecheck-decode/tests/broadcasts.rs` reads the list, looks for each broadcast in
 the directory the variable `SEIZURECHECK_BROADCASTS` names, and prints one line per entry: "checked"
 or "skipped" with the reason. Without the variable every entry is skipped, which is the normal
-case on every machine but the owner's.
+case on every machine but the maintainer's.
 
 The directory also holds `pins.toml`, which identifies each recording by its SHA3-256 digest:
 
@@ -123,7 +123,7 @@ ofcom-obb-287-the-voice-uk-2015 = "<64 lowercase hexadecimal digits>"
 The test reads it when it is there. A present file must match the digest pinned for its id,
 in `pins.toml` or in the list. The test fails when `pins.toml` names an id the list lacks,
 pins an entry that the list pins already, gives a digest that is not 64 lowercase hexadecimal
-digits, or holds anything but that one table. The owner keeps the evidence that links each
+digits, or holds anything but that one table. The maintainer keeps the evidence that links each
 recording to its finding in the same directory. Neither the pins nor that evidence enters the
 repository, because they identify a recording that is held privately
 ([ADR 0286](../adr/0286-privately-held-recordings-are-pinned-beside-the-files.md)).

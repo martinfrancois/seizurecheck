@@ -345,9 +345,9 @@ the [`cucumber` crate](https://github.com/cucumber-rs/cucumber) and the
 Star counts and versions come from the GitHub API. The published studies of spec-driven work with
 agents were also searched.
 
-Each decision rests on the benefit alone. The effort of moving the specs counts for little: the
-owner would take it if a proof of concept showed a benefit. The switch cost column is information
-only.
+Each decision rests on the benefit alone. The effort of moving the specs counts for little:
+martinfrancois would take it if a proof of concept showed a benefit. The switch cost column is
+information only.
 
 **Numbers.**
 

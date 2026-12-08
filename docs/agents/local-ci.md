@@ -31,7 +31,7 @@ only if the command failed because an FFmpeg header is missing; the absent file 
 establish the cause. The wrapper preserves the command's output and exit code. It prints no
 advice when `ci/run` alone fails, since that fetches the libraries in its own step.
 
-`SEIZURECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the owner's recordings of real
+`SEIZURECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the maintainer's recordings of real
 broadcasts read-only, for the test that checks them; see
 [the reference set](../reference-set/README.md).
 
@@ -77,6 +77,7 @@ The checks, in the order `ci/check.sh` runs them:
 | --- | --- |
 | Formatting | `cargo fmt --all --check` |
 | Decision record shape, and the index of records against each record's status and notes | `cargo xtask check-adr` |
+| No text calls a person "the owner" | `cargo xtask check-wording` |
 | Specs and changes | `openspec validate --all --strict --no-interactive` |
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
@@ -92,7 +93,7 @@ The checks, in the order `ci/check.sh` runs them:
 | The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/seizurecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
-to get a pass, unless the owner decides so and a decision record says why.
+to get a pass, unless the maintainer decides so and a decision record says why.
 
 ## Without a container
 
@@ -165,7 +166,7 @@ It downloads each file by its digest and compares the verdicts, the analysis ver
 report digests with `docs/reference-set/real-footage-results.toml`, which a Linux x86-64
 run recorded. A job fails on any difference and names the file. When the Linux job fails in the
 same way as the other two, the pins are stale: record them again as
-[Real footage](../reference-set/real-footage.md#when-the-results-change) says. The owner's
+[Real footage](../reference-set/real-footage.md#when-the-results-change) says. The maintainer's
 recordings of broadcasts are never on a runner, and the broadcast test prints a notice for each
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
