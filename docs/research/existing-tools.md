@@ -32,7 +32,9 @@ version 6, analysis algorithm FPA v3.5 (v2.5 for legacy SD)
 - Modes, per [hardingtest.com](https://www.hardingtest.com/): "Ofcom/ITC", "Japan/NAB 2006 (Japan
   Only)" and "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)". The HD manual 3.6.0
   treats Ofcom and ITU as one mode. "Japan NAB 2006" is the 2006 Japanese text, without the 2020 HDR
-  rules.
+  rules. Neither Harding page says what NAB stands for, so the README's comparison
+  gives the mode as their page names it, "Japan (NAB)", rather than as NHK/JBA (checked
+  2026-12-07).
 - Method, from its manuals and FAQ: per-pixel transitions of at least 20 cd/m2 "after compensation
   for motion and noise", then a search for the opposing transition; a per-pixel count of transitions
   in the most recent second; the verdict looks at "the most active 25% of the image frame"; all
@@ -218,7 +220,7 @@ same goal as seizurecheck. The owner pointed to it as the model for how good sei
 ## What a user gets from each tool
 
 Checked on 2026-12-07 at each tool's own page, repository or manual, for the comparison in the
-[README](../../README.md#why-seizurecheck-and-when-another-tool-fits-better). The README's table
+[README](../../README.md#choosing-a-tool). The README's table
 is a short extract of this section: a change to one changes the other in the same pull request.
 Prices are those the pages state, without VAT.
 
@@ -241,7 +243,11 @@ Prices are those the pages state, without VAT.
   files of at least 5 seconds, up to 1920 by 1080, and its
   certificate gives a [frame by frame analysis](https://www.onlineflashtest.com/HowItWorks.aspx)
   of a failure. Both test the uploaded file on the services' own systems. None of the three
-  Harding pages says whether the analyser's source is available.
+  Harding pages says whether the analyser's source is available. A search on 2026-12-07 of
+  hardingfpa.com, hardingtest.com and onlineflashtest.com, of GitHub's repositories and code
+  (HardingFPA, Harding FPA, hardingtest, onlineflashtest) and of GitLab's projects found no
+  published source, so the README gives all three "❌&nbsp;No" for open source: open source means
+  the source is published under an open licence.
 - **PEAT 1.6** (Trace Center). [Free](https://trace.umd.edu/peat/), Windows only, reads AVI, and
   states that it applies WCAG 2.0 Success Criterion 2.3.1. Its [user
   guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/) shows
@@ -260,6 +266,15 @@ Prices are those the pages state, without VAT.
   and gives timestamps and the measured value of each finding, which "Copy report" saves as
   text. Its README says it "has not been
   validated against clinical data or the official PEAT or Harding FPA tools".
+- **Formats in the README's "Reads" column** (checked 2026-12-07). HardingFPA Desktop: MXF, MOV,
+  AVI and MP4. PEAT: uncompressed bottom-up RGB (BI_RGB) AVI. OnlineFlashTest.com: MXF and MOV, with the codecs its
+  formats page lists. Video Audit: MP4, MOV, WEBM, MKV, AVI and M4V. Flash Lint's README: "formats
+  your browser can play", MP4 with H.264 or WebM working best. EA IRIS's README names no format;
+  its `vcpkg.json` builds OpenCV with FFmpeg, and its test videos are MP4 and AVI, so the README
+  gives "MP4, AVI (tested)". HardingTest.com's home page, FAQ and pricing page name no format, only lengths
+  from under 2 minutes to 4 hours, so the README gives "?".
+- **Pass certificates of PEAT and Flash Lint.** Neither PEAT's pages nor Flash Lint's README and
+  live tool offer a certificate (checked 2026-12-07), so the README gives both "❌&nbsp;No".
 - **Video Audit.** Its [free tool](https://video-audit.com/free-tool) runs in the browser:
   "Processing runs locally in your browser. Video data never leaves your device." It needs "No
   account, signup, or credit card", takes MP4, MOV, WEBM, MKV, AVI and M4V files "Up to ~1 GB

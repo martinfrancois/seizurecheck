@@ -4,7 +4,8 @@
 second, and then a red square changes between red and black as fast: it is made to fail every
 rule set. `intro.mp4` is the clip that passes: the same picture, changing once a second.
 
-The README's Get started checks `intro.mp4`. `clips.sh` writes both clips from the smoke test's
+The README shows the terminal only, never the clips, and `record.sh` fails unless each GIF of
+the recording passes every rule set. The README's Get started checks `intro.mp4`. `clips.sh` writes both clips from the smoke test's
 picture with `cargo xtask demo-clips` and encodes them as H.264 in MP4;
 `crates/seizurecheck-cli/tests/readme.rs` checks that `intro.mp4` still passes every rule set and
 that `teaser.mp4` still fails each one with the same kinds of failure as the animated PNG it was

@@ -143,10 +143,10 @@ exists ([The README](agents/readme.md)). In the pull request that follows the fi
 its archives are on the release page, change these places of `README.md` and nothing else:
 
 1. The opening's one command is `./target/release/seizurecheck my-video.mp4`, after "Once
-   built". Give the command for the unpacked archive instead, as in step 4 of the install text
-   below.
-2. The third of the "three things to know" says that no release exists. Replace it with the
-   state of the macOS and Windows comparison at that time, or remove it when gate 4 holds.
+   built", and the lead-in of Usage names the same path. Give the command for the unpacked archive
+   instead, as in step 4 of the install text below.
+2. The third item of "Before you rely on a result" says that no release exists. Replace it with
+   the state of the macOS and Windows comparison at that time, or remove it when gate 4 holds.
 3. "Get started": put the install from the archives first and keep the build from source after
    it, under a heading of its own. The install text, as the README had it before the restructure:
 
@@ -175,13 +175,12 @@ its archives are on the release page, change these places of `README.md` and not
    reader's own files take the archive's path too. The archive holds no demo clip, so the first
    verdict on `docs/demo/intro.mp4` stays with the build from source.
 4. The comparison table: the seizurecheck row's "Runs on" cell loses its footnote once gate 4
-   holds, and its "No install" cell stays "❌&nbsp;No", because the archive is downloaded and
-   unpacked. In "Another tool fits better when", reword "You need a result today without
+   holds, and stays "Installed", because the archive is downloaded and unpacked. In "Another tool fits better when", reword "You need a result today without
    installing anything": a download replaces the build, and the browser tools still need no
    install. Check the other rows again at their
    sources, as [The README](agents/readme.md#the-comparison-with-other-tools) says.
-5. Status: replace "Pre-release" and "No release exists yet" with its paragraph by the version and
-   a link to the release page, and keep what the platform comparison has and has not covered.
+5. Status: replace the "No release yet" item with one that names the version and links the
+   release page, and keep what the platform comparison has and has not covered.
 6. Licence: say that the release programs contain FFmpeg and the other code that each archive's
    `THIRD-PARTY.txt` and `ffmpeg/licenses/` list.
 7. `docs/agents/readme.md`: the first section's third fact and the "no release" examples.

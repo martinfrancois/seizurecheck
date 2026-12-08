@@ -14,20 +14,94 @@ tries to decide which tool to use for this purpose." A standards engineer and a 
 it too, further down. Check every section's wording against the main reader first: plain words,
 the standard's name where it matters, the clause in the linked docs.
 
+## Form before words
+
+martinfrancois, on 7 December 2026: "remember audience's time is precious and they shouldn't read
+things that they don't care about". Every rule below follows from it, and a change to the README
+is measured by it: shorter, not only reshaped.
+
+martinfrancois, on 7 December 2026 (copyedited), about the README as it was then: "it makes such
+heavy use of prose that just makes it hard to read instead of thinking about at every part how to
+structure or visualize it in the most appropriate way where people instantly understand things
+without needing to read a novel. And then sometimes there's a table followed by one or two
+sentences that most people probably will miss and things like that. It doesn't seem polished."
+[ADR 0360](../adr/0360-each-part-of-the-readme-takes-the-form-that-fits-it.md) records the change
+that followed.
+
+- Pick the form of each part before writing it: a table where readers compare rows, a short list
+  for two or three items or for steps, numbered steps for a procedure, a code block for commands,
+  a Mermaid diagram where boxes and arrows say it faster than words, a link where the reader needs
+  the detail rarely. Prose only where a sentence is clearly the best form, and then short: one or
+  two sentences a paragraph.
+- A table's lead-in line above it carries only what holds for the whole table: its legend, its
+  scope and, where its facts can go stale, their date. A fact about one row goes in that row,
+  repeated in each row it holds for (martinfrancois, 2026-12-08, on the exit codes: "why is this
+  sentence not under the option 2 as it's the only one it relates to?"). A table whose title says
+  all needs no lead-in.
+  Nothing loose follows a table: put the sentence in a cell, in the lead-in or on the linked page.
+  Footnotes marked in the cells may follow it. The test
+  `no_paragraph_follows_a_table_apart_from_its_footnotes` holds this.
+- Name things positively and say them positively: no column named "No install", and no double
+  negatives such as "never exits with 0 having checked nothing" (martinfrancois, 2026-12-07:
+  "don't use double negation").
+- A cell is a clause and a link, about 20 words at most. A reason goes in a cell or a "why" clause,
+  never in an extra paragraph.
+- Order sections, rows and items by importance to the reader, most important first, and know what
+  the order rests on. The sections follow the goals below. Rows and items follow the main reader
+  of [Who reads it](#who-reads-it): creators who publish online, then web and app developers, then
+  game developers, then broadcasters. Options run from the common (the rule sets, the screen, the
+  reports) to the rare. The rule sets run from the web to television, each with who it is for from
+  its digest under `docs/standards/` or the sources in `docs/research/`. The comparison lists
+  seizurecheck first, then the tools a reader is likeliest to know.
+- Link what a reader would want to follow: each rule set's name in the rule sets table to its
+  official public page (the digest stays in "Who it is for"), each tool, standard, quoted source
+  and named document to its official page or our doc, and each reason to its record. Link the
+  words themselves, never "here"; official sources over secondary ones; once per section at the
+  first mention, but in every row of a table where each row is read alone. No link to private
+  material, and none added by a sentence written only to carry it (martinfrancois, 2026-12-08:
+  "wouldn't it make sense for example in rule sets in the readme to link to the standards?" and
+  "also check if other things in the readme should have links").
+- One style throughout: sentence-case headings, bullets with `-`, the items of one list all with a
+  bold lead-in or all without, "✅&nbsp;Yes" and "❌&nbsp;No" in every yes or no cell.
+- Details that do not serve a first visitor move to a page under `docs/` and are linked, rather
+  than hidden in a `<details>` block. The demo's text of the recording is the exception.
+- Every sentence answers a question the main reader has. Test each one, captions, lead-ins,
+  footnotes and status lines included: would a person with a video miss it if it were gone? If
+  not, delete it, or move it to `docs/demo/README.md`, `CONTRIBUTING.md` or a page under `docs/`
+  when a contributor needs it. martinfrancois, on 7 December 2026, about a caption that said the
+  recording passes every rule set and how the clips are made: "why should the typical user of our
+  target audience even care about that?"
+
+## For the users of the program only
+
+martinfrancois, on 7 December 2026 (copyedited): "leave the things that only matter to users of
+the app in the readme except for the last part that is a reference to contributing and ensure all
+things that only concern developers who work on the code/repo itself put that in contributing.md".
+
+- The README holds what a user of seizurecheck needs: what it does, the comparison, how to build
+  and run it, the reference, the limits and the evidence that a user weighs.
+- Material only for people who work on the code or the repository goes in `CONTRIBUTING.md` or a
+  page under `docs/`: how the repository is checked and tested, the test layout, the decision
+  record and OpenSpec process, the working rules for agents, the release process, the crates.
+- The README's last section is a short one that links `CONTRIBUTING.md` and `SECURITY.md`.
+
 ## The sections, in order, and what each must achieve
 
 The owner listed goals 1 to 5 in order of importance and added goal 6. The README keeps this
 order:
 
-1. **Opening, demo and three things to know** (goal 1, the stranger). Within the first screen, about
-   40 lines of the rendered page: one or two sentences on what seizurecheck is, for whom and why,
-   in plain words; the demo; the one command that checks a file; and the three facts a reader must
-   know before relying on a result, which are that motion counts as flashing, that a pass is no
-   promise that a video is harmless to everyone, and that no release exists yet. The first screen
-   serves the two readers who come most: a creator who exported a video and wants to know before
-   posting it, and a web or game developer checking an animation. A broadcaster, who likely needs a
-   certificate from a listed device, finds that in the comparison.
-2. **Why seizurecheck, and when another tool fits better** (goal 6, the person choosing). It
+1. **Opening, demo and "Before you rely on a result"** (goal 1, the stranger). Within the first
+   screen, about 40 lines of the rendered page: one sentence on what seizurecheck is, with
+   "photosensitive epilepsy (PSE)"; a list of four lines on what it reads, what it gives, where it
+   runs and what it costs; the demo; the one command that checks a file; and the
+   three facts a reader must know before relying on a result, which are that motion counts as
+   flashing, that a pass is no promise that a video is harmless to everyone, and that no release
+   exists yet. The first screen serves the two readers who come most: a creator who exported a
+   video and wants to know before posting it, and a web or game developer checking an animation.
+   A broadcaster, who likely needs a certificate from a listed device, finds that in the
+   comparison.
+2. **Choosing a tool** (goal 6, the person choosing): the comparison table, a list of where
+   seizurecheck works differently, and a list of the cases where another tool fits better. It
    comes before getting started because, with no release, getting started means building from
    source, and the reader should be able to decide first. Among the surveyed READMEs that compare
    themselves, a one-line comparison in the opening is common (6 of 12) and the full one sits near
@@ -35,24 +109,22 @@ order:
    tool is better, puts it before install.
 3. **Get started** (goal 2, the interested reader). The shortest true path from landing on the
    page to a first verdict, as numbered commands that were run in a clean container, with the
-   measured time and the date. The first verdict is on `docs/demo/intro.mp4`, then come the files
-   people have, in this order: a video they made or exported (MP4 or MOV from a phone, an editor
-   or a screen recording), then a GIF or other animation for the web. Other formats get one
-   sentence. Every command shown works as written, apart from the name of the reader's own file,
-   which the text says to put in.
-4. **Usage, options, rule sets, exit codes, what to pay attention to** (goal 3, the user who
-   looks something up). Every option, every rule set identifier, the exit codes, the outputs, and
-   the conditions that change a result: screen size, memory for large frames, damaged files,
-   interlaced video, HDR, time ranges. Each item is a sentence or two and a link; the long
-   explanation stays in `docs/reading-the-output.md`.
-5. **What it checks and what it does not, how it was tested, decisions worth knowing, status**
-   (goal 4, the reader who weighs a result). What a pass means and does not mean, the documented
-   limits, the evidence with its numbers, and the decisions a user would want to know, each with
-   its record.
-6. **Contributing** (goal 5). A short section that points to `CONTRIBUTING.md`,
-   `AI_CONTRIBUTION_POLICY.md` and `SECURITY.md`, in the manner of the owner's symphony-trello
-   README, and names where the working rules are.
-7. **Licence.**
+   measured time and the date. The first verdict is on `docs/demo/intro.mp4`, then one command for
+   the reader's own file and a list of what it reads, in this order: a video they made or exported
+   (MP4 or MOV from a phone, an editor or a screen recording), a GIF or other animation for the
+   web, other video files. Every command shown works as written, apart from the name of the
+   reader's own file, which the text says to put in.
+4. **Usage** (goal 3, the user who looks something up): the examples, what a run writes, what can
+   change a result, the options and the exit codes. "What can change a result" is a table of the
+   conditions (screen size, viewing distance, memory, HDR, damaged files, time ranges, interlaced
+   video), each with what seizurecheck does by default and why, and the option that changes it.
+   The long explanation stays in `docs/reading-the-output.md`, or on the page that covers the
+   condition, linked from the condition's name.
+5. **What it checks** (goal 4, the reader who weighs a result): the rule sets with who each is
+   for, its limits, how to tell a failure that comes from motion, how it was tested,
+   and the status. Each limit has its record.
+6. **Licence.**
+7. **Contributing** (goal 5), last: two sentences that link `CONTRIBUTING.md` and `SECURITY.md`.
 
 The line of links under the three facts is the table of contents. GitHub's outline button lists
 every heading as well, so keep the line short and update it when a section's heading changes.
@@ -81,12 +153,14 @@ every heading as well, so keep the line short and update it when a section's hea
   - the broadcast evidence in the terms of
     [ADR 0347](../adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)
     and [ADR 0345](../adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md):
-    two recordings, Linux x86-64, the Ofcom fail, and the three limits;
+    two recordings and the Ofcom fail, with a link to ADR 0347 for the platform and the three
+    limits;
   - motion counts as flashing, at the top, as the owner decided for the first release in
     [issue 37](https://github.com/martinfrancois/seizurecheck/issues/37#issuecomment-7365871318).
 - A default, assumption, fixed number or behaviour a reader may ask why about has its reason in a
   few words from its decision record and a link to the record, or the link alone where the
-  sentence would get long.
+  sentence would get long. The reason goes in a cell or a clause, as [Form before
+  words](#form-before-words) says.
   A longer reason goes in `docs/reading-the-output.md`, and the README links there.
 - Long material lives in the docs and is linked. A fact stated in two places is stated in one and
   linked from the other, apart from the short extracts this page names.
@@ -96,7 +170,8 @@ every heading as well, so keep the line short and update it when a section's hea
 The comparison is there to save the reader the work of comparing, not to rank tools.
 
 - Each cell about another tool is a fact from that tool's own page, repository or manual, never a
-  judgement of its quality. The facts and their sources live in
+  judgement of its quality. Where those are silent on whether the source is published, a search
+  of GitHub and GitLab settles "Open source", and the lead-in says so. The facts and their sources live in
   [What a user gets from each tool](../research/existing-tools.md#what-a-user-gets-from-each-tool),
   with the date they were checked. The README's table is a short extract of that section: change
   both in the same pull request, and give both the same date.
@@ -111,9 +186,21 @@ The comparison is there to save the reader the work of comparing, not to rank to
 - Keep the invitation to report a wrong cell.
 - Tools are rows and facts are columns, one fact per column, a few words per cell, so the table
   fits GitHub's page width on a desktop and scrolls sideways on a phone with the tool names first.
-- A yes or no cell is "✅&nbsp;Yes" or "❌&nbsp;No", a symbol with its word. "?" means "not
-  stated on the tool's own page", said once in the legend under the table with the date. Use
-  "N/A" only where a column cannot apply to that tool, never for something unknown.
+- Phrase every yes or no column so that "Yes" is the better answer for the reader, such as "Free"
+  or "Open source"; where that is impossible, use a descriptive column instead, as "Runs on"
+  says "Installed", "In the browser, no upload" or "Website (upload)" (martinfrancois, 2026-12-07, on a column
+  "No install" and then on "✅ No": both read as double negation). Leave out a column that another
+  column already answers: "Website (upload)" says the video leaves the machine, so there is no
+  "Video stays local" column (2026-12-07). A yes or no cell is
+  "✅&nbsp;Yes" or "❌&nbsp;No", a symbol with its word. Settle each cell from public
+  information: a tool whose source is not published under an open licence is not open source, and
+  a certificate its pages do not offer is not offered (martinfrancois, 2026-12-07). Use "?" only
+  where public information cannot settle the fact, say in the lead-in what it means, and say why
+  on the research page. Use "N/A" only where a column cannot apply to that tool.
+- A cell shows its value as plainly as the other rows do: the same form in every row of a column,
+  such as "Rule sets" as the count followed by the names, with the same short names in every row
+  and in the order of the README's rule sets table. Where the tool's own page does not say which
+  rule set a name means, keep the page's name, such as "Japan (NAB)". No bold in the table.
 
 ## The demo
 
@@ -170,7 +257,7 @@ Nothing in the README may itself be a seizure risk:
   `docs/demo/record.sh check`, a step of `ci/check.sh`, fails while `demo.txt` differs from what
   the program prints.
 - An exit code: the exit code table, and `docs/reading-the-output.md`.
-- A limit found or fixed: the list in "What it checks and what it does not" when it is one a user
+- A limit found or fixed: the list in "Limits" when it is one a user
   would want to know, and always `docs/what-a-pass-does-not-cover.md`, as
   [Documentation and writing](documentation-and-writing.md#keep-the-docs-true) says.
 - A change of the build steps or their tools: run the Get started commands again in a clean

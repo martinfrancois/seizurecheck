@@ -696,9 +696,11 @@ How the work is run:
 - [ADR 0037](adr/0037-build-order.md): the build order
 - [ADR 0350](adr/0350-the-readme-serves-six-goals-for-the-person-with-a-video.md): the README
   serves six goals for the person with a video, in the order of [The README](agents/readme.md),
-  with a demo recorded from a script that passes every rule set
+  with a demo recorded from a script that passes every rule set, narrowed by ADR 0360
 - [ADR 0358](adr/0358-the-demo-clips-are-stored-as-h264-mp4-encoded-once-in-a-pinned-container.md):
   the demo clips are stored as H.264 MP4, encoded once in a pinned container
+- [ADR 0360](adr/0360-each-part-of-the-readme-takes-the-form-that-fits-it.md): each part of the
+  README takes the form that fits it, in the reader's order, for users of the program only
 
 ## Reference set
 
