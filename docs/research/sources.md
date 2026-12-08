@@ -84,6 +84,7 @@ These are secondary pages, used only for Q20 context.
 | [TV Tokyo, ITE Tech. Rep. 23(7), 1999](https://www.jstage.jst.go.jp/article/itetr/23.7/0/23.7_53/_pdf/-char/ja) | TV Tokyo's in-house flicker rule |
 | [JBA broadcast standards page](https://j-ba.or.jp/stance/jba101010.html), [iTSCOM programme standard](https://www.itscom.co.jp/corporate/info/bcstd.html), other broadcasters' programme standards | Currency check: they still cite the 2020 revision |
 | [NHK engineering article, 2020](https://www.nhk-fdn.or.jp/es/view/pdf/VIEW2020_39_6_11.pdf) | Background to the HDR reading |
+| [Morita (NHK STRL), JEITA flat-panel display symposium slides, 2007](https://home.jeita.or.jp/device/lirec/symposium/lcd_2007/doc/4C_morita070309.pdf), with the [ministry's summary of the same project](https://www.soumu.go.jp/menu_seisaku/ictseisaku/ictR-D/nw_human_int/pdf/nhi_seitaieikyou_2-3.pdf) | The two detectors it names, Harding FPA and NHK's reference instrument, assumed white at 200 cd/m2 and gamma 2.2; the project read the quarter-screen area as the visual angle of a quarter of a 25-inch screen at 2 m and scaled it to the real screen and distance; response grows with area up to 48 degrees (read 2026-12-07) |
 
 ## Science
 
@@ -100,9 +101,26 @@ These are secondary pages, used only for Q20 context.
 | Takahashi, Tsukahara 1976, EEG Clin Neurophysiol 41(2) ([doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7)) | Red flicker against other colours, blue light that stops the response, latencies (full text, read 2026-12-07) |
 | Shirakawa et al. 2001, Epilepsia 42(7) ([doi 10.1046/j.1528-1157.2001.042007922.x](https://doi.org/10.1046/j.1528-1157.2001.042007922.x)) | Red/cyan and red/black flicker on a CRT (full text, read 2026-12-07) |
 | Haigh, Cooper, Wilkins 2018, Neuropsychologia 108 ([doi 10.1016/j.neuropsychologia.2017.11.020](https://doi.org/10.1016/j.neuropsychologia.2017.11.020)) | Parra et al. 2007 replotted against u'v' separation (full text, read 2026-12-07) |
+| Parra et al. 2007, Brain 130(6) ([doi 10.1093/brain/awm103](https://doi.org/10.1093/brain/awm103)) | Colour modulation apart from luminance, isoluminant colour pairs, latencies; cited by ISO 9241-391:2016 (full text, free, read 2026-12-07) |
+| Takahashi, Tsukahara 1980, Tohoku J Exp Med 130(3) ([doi 10.1620/tjem.130.273](https://doi.org/10.1620/tjem.130.273)) | Red flicker against white flicker at 20 cd/m2 in 72 patients (full text, free, read 2026-12-07) |
+| Takahashi, Tsukahara, Kaneda 1981, Tohoku J Exp Med 133(2) ([doi 10.1620/tjem.133.129](https://doi.org/10.1620/tjem.133.129)) | Red flicker in 232 people with epilepsy (abstract only) |
+| Binnie et al. 1984, EEG Clin Neurophysiol 58(5) ([doi 10.1016/0013-4694(84)90134-2](https://doi.org/10.1016/0013-4694(84)90134-2)) | Cone-isolating flicker below 20 cd/m2 (abstract only) |
+| Takahashi Y et al. 1999, Epilepsia 40 suppl. 4 ([doi 10.1111/j.1528-1157.1999.tb00902.x](https://doi.org/10.1111/j.1528-1157.1999.tb00902.x)) | Which wavelengths count as red; cited by ISO 9241-391:2016 (abstract only, not free) |
+| Harding, Fylan 1999, Epilepsia 40(10) ([doi 10.1111/j.1528-1157.1999.tb02018.x](https://doi.org/10.1111/j.1528-1157.1999.tb02018.x)) | Contrast and two mechanisms of photosensitivity; cited by ISO 9241-391:2016 for screen luminance and room light (abstract only, not free) |
 | Harding, Jeavons 1994, *Photosensitive Epilepsy* (ISBN 1 898683 02 6) | Response by flash rate in 170 patients, television viewing, colour with matched luminance (chapters 2 to 5 and 8) |
 | Wilkins 1995, *Visual Stress* (ISBN 0 19 852174 X) | Duty cycle, profile, contrast, luminance, size and motion of patterns (chapters 2 and 7) |
 | [Epilepsy Action on online content](https://www.epilepsy.org.uk/press/photosensitive-epilepsy-and-online-content) | "Avoids fully saturated reds", no number |
+
+ISO 9241-391:2016 also cites four works that no doc uses, each judged from its abstract or
+catalogue record on 2026-12-07: Kasteleijn-Nolst Trenité et al. 1999, Epilepsia 40 suppl. 4
+([doi 10.1111/j.1528-1157.1999.tb00911.x](https://doi.org/10.1111/j.1528-1157.1999.tb00911.x)), a
+clinical photic stimulation method; Verrotti et al. 2005, Eur J Neurol 12(11)
+([doi 10.1111/j.1468-1331.2005.01085.x](https://doi.org/10.1111/j.1468-1331.2005.01085.x)), a
+clinical review; Takahashi Y and Fujiwara 2004, Neurology 62(6)
+([doi 10.1212/01.wnl.0000115391.40539.8b](https://doi.org/10.1212/01.wnl.0000115391.40539.8b)), a
+survey that judges the Japanese guidelines effective, with no stimulus numbers; and Wilkins and
+Lindsay 1985, a chapter in *Recent Advances in Epilepsy 2* (ISBN 0 443 03006 5) on text as a
+pattern for the most sensitive people, which would matter if note 2 to 5.3 ever needed a number.
 
 ## Trace Center papers
 

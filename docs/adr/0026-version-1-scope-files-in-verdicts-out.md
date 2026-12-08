@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Version 1 takes files in and gives verdicts out, nothing else
 
+Narrowed by [ADR 0366](0366-seizurecheck-finds-hazards-and-writes-no-corrected-copy-of-a-video.md):
+fixing videos is left out after version 1 too: seizurecheck writes no corrected copy of a video,
+and the question comes back only on clear demand once the project is in wide use.
+
 ## Context and Problem Statement
 
 The brief says the tool "should work with any kind of content". That could grow without limit: still

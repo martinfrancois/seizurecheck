@@ -108,14 +108,21 @@ No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use
 
 ## 10. Clinical studies of red and colour flicker
 
-Read in full on 2026-12-07. They bear on the 0.8 share, the 0.2 distance and a floor, though none
-sets a number for them.
+Read on 2026-12-07, in full where the row is VERIFIED; an UNVERIFIED row rests on the abstract
+alone. They bear on the 0.8 share, the 0.2 distance and a floor,
+though none sets a number for them.
 
 | Source | What it says | Status |
 |---|---|---|
 | Takahashi and Tsukahara 1976, [doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7) | 14 patients chosen because red flicker had provoked them. Flicker of 15 c/s at 20 cd/m2: red provoked all 14; white, yellow, green and blue at the same luminance none (pp. 127 to 128). The red filter passed only light above about 600 nm. Steady blue light of 1.9 cd/m2 added to the red stopped the response in all 14; blue of 1 cd/m2 stopped it in 1 from the start; steady red of 1.9 cd/m2 stopped none. Red flicker of 5 cd/m2 still provoked further patients (p. 134); an earlier study by the same authors found 4 cd/m2 activating (p. 125) | VERIFIED |
 | Shirakawa et al. 2001, [doi 10.1046/j.1528-1157.2001.042007922.x](https://doi.org/10.1046/j.1528-1157.2001.042007922.x) | 35 patients, a 21-inch CRT at 1 m. Red/cyan flicker at 3 to 30 Hz provoked a generalized response in 11.4% to 14.0% of stimulations. Red against black provoked 5 of 136; cyan, yellow and magenta against black none (p. 925). | VERIFIED |
 | Haigh, Cooper, Wilkins 2018, [doi 10.1016/j.neuropsychologia.2017.11.020](https://doi.org/10.1016/j.neuropsychologia.2017.11.020) | Replots the flicker results of Parra et al. 2007 against u'v' distance: four colour pairs from 0.33 to 0.56 apart, responses rising with distance (p. 4). No pair under 0.33 was tested | VERIFIED |
+| Parra, Lopes da Silva, Stroink, Kalitzin 2007, Brain 130(6), [doi 10.1093/brain/awm103](https://doi.org/10.1093/brain/awm103) (free on the publisher's site) | 43 patients sensitive to strobe and black-and-white patterns, 25 of them also to colour. LED field of up to 180 degrees at 30 cm, 10 to 30 Hz, modulation depth 25% to 100%, top level given only as 100 lux. Red was the single colour with the lowest depth threshold. Alternating red and blue described as isoluminant provoked all 25 colour-sensitive patients, blue and green only 7. Alternating colours worked best at 10 to 15 Hz, single colours at 20 to 30 Hz. Mean latency 0.55 s for white, 0.79 s for single colours, 1.44 s for alternating colours. The authors conclude that colour modulation acts apart from luminance. No number for saturation, colour difference or a floor | VERIFIED |
+| Takahashi and Tsukahara 1980, Tohoku J Exp Med 130(3), [doi 10.1620/tjem.130.273](https://doi.org/10.1620/tjem.130.273) (free on J-STAGE) | 72 patients chosen because red flicker or flickering patterns had provoked them. 15 Hz flicker at 20 cd/m2 on a screen of about 27 by 40 degrees (our arithmetic from 12 by 18 cm at 25 cm): red provoked 65 (90%), white 9 (13%), steady red none (Table 1, p. 276). Nothing darker than 20 cd/m2 was tested | VERIFIED |
+| Takahashi, Tsukahara, Kaneda 1981, Tohoku J Exp Med 133(2), [doi 10.1620/tjem.133.129](https://doi.org/10.1620/tjem.133.129) | Abstract: in 232 people with epilepsy, not chosen for photosensitivity, 15 Hz red flicker at 20 cd/m2 provoked a response in 8.1%, a white strobe in about 1% | UNVERIFIED |
+| Binnie et al. 1984, EEG Clin Neurophysiol 58(5), [doi 10.1016/0013-4694(84)90134-2](https://doi.org/10.1016/0013-4694(84)90134-2) | Abstract: 12 patients; flicker that stimulated one kind of cone, below 20 cd/m2, where white flicker had no effect, provoked discharges through the red or the green cones; red was not special | UNVERIFIED |
+| Takahashi Y, Fujiwara, Yagi, Seino 1999, Epilepsia 40 suppl. 4, [doi 10.1111/j.1528-1157.1999.tb00902.x](https://doi.org/10.1111/j.1528-1157.1999.tb00902.x) | Abstract: responses that depended on wavelength appeared only with light that contained about 700 nm. Bears on which reds count across display primaries ([ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md)) | UNVERIFIED |
+| Harding and Fylan 1999, Epilepsia 40(10), [doi 10.1111/j.1528-1157.1999.tb02018.x](https://doi.org/10.1111/j.1528-1157.1999.tb02018.x) | Abstract: responses grow in proportion to contrast, and isoluminant stimuli without colour opponency can provoke them. Nothing on red in the abstract | UNVERIFIED |
 | Harding and Jeavons 1994, ISBN 1 898683 02 6, pp. 58 to 61 | 16 patients, coloured flicker matched to white in luminance: red, green and white did not differ for the group and blue was less provocative; 5 patients reacted to a wider range of rates with red. The strong red effect of other studies is tied to deep red filters above about 600 nm | VERIFIED |
 
 ## What this adds up to
@@ -138,8 +145,17 @@ paper is paywalled.
 
 The clinical studies of section 10 support counting red apart from luminance and counting red
 against black. They give no direct test of 0.2 or 0.8: the closest colours of the replotted study were 0.33
-apart. No red below 4 cd/m2 was tested, so any floor for the red test between that level and
+apart. No study read in full tested red below 4 cd/m2 (Binnie et al. 1984 flickered single cones
+below 20 cd/m2 at levels its abstract does not give), so any floor for the red test between that level and
 display black is untested.
+
+The nearest thing to a test of the 0.8 share is in Takahashi and Tsukahara 1976: 1.9 cd/m2 of
+steady blue added to the 20 cd/m2 red flicker stopped the response in all 14 patients, and 1 cd/m2
+stopped it in one patient from the start.
+Read with BT.709 luminance weights, the mixture has a red share of about 0.78 with 1.9 cd/m2 of
+blue and about 0.87 with 1 cd/m2, which brackets the 0.8 share of ISO 9241-391:2016, Annex E, that the red rule of 5.2.3 uses. Their red filter passed only light above
+about 600 nm and their blue is not described as a BT.709 primary, so this is our arithmetic under
+an assumption the paper does not support, and neither confirms nor contradicts 0.8.
 
 In Japan, NHK says in print that the guideline leaves vivid red undefined and that it uses its own
 unpublished values. TV Tokyo published a vectorscope definition (hue 106° to 90°, saturation of 50%
