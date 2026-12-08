@@ -161,7 +161,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     let fields = if decoder::has_interlaced_frames(&info, &notes) {
         measure_fields(check, path, &options, &info, &input.name, &frames_fit)?
     } else {
-        FieldMeasurement::NotAdmitted
+        FieldMeasurement::NotInterlaced
     };
     let field_entries = match &fields {
         FieldMeasurement::Measured(fields) => Some(
@@ -173,7 +173,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
             )
             .map_err(NoVerdict::run)?,
         ),
-        FieldMeasurement::NotAdmitted | FieldMeasurement::NotMeasured(_) => None,
+        FieldMeasurement::NotInterlaced | FieldMeasurement::NotMeasured(_) => None,
     };
     let entries = match &field_entries {
         Some(field_entries) => both_ways(&frame_entries, field_entries)?,
@@ -223,6 +223,11 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         ),
     }
     .map_err(inconsistent)?;
+    if let FieldMeasurement::NotMeasured(reason) = &fields {
+        report = report
+            .with_fields_not_measured(reason.clone())
+            .map_err(inconsistent)?;
+    }
     let stated = limited.map(|(range, margins)| file_read.stated(range, margins));
     if let Some(stated) = stated {
         report = report.of_time_range(stated).map_err(inconsistent)?;
@@ -382,12 +387,11 @@ fn field_memory_warning<'fit>(
 
 /// What came of measuring the fields of an interlaced file.
 enum FieldMeasurement {
-    /// The field model refused the first pictures, or the file is not interlaced: the frames as
-    /// decoded are the only measurement.
-    NotAdmitted,
-    /// The model admitted the file but measured no field of it: why. The analysis of the fields,
-    /// at twice the frame rate, would not fit in memory, or the model stopped before the time
-    /// range.
+    /// The file is not interlaced: the frames as decoded are the only measurement.
+    NotInterlaced,
+    /// The fields of the interlaced file were not measured: why. The field model refused the
+    /// first pictures, the analysis of the fields, at twice the frame rate, would not fit in
+    /// memory, or the model stopped before the time range.
     NotMeasured(String),
     /// The fields were measured, from the start.
     Measured(Box<Fields>),
@@ -407,7 +411,7 @@ impl FieldMeasurement {
     /// What the summary says about the fields.
     fn notices(&self) -> Vec<String> {
         match self {
-            Self::NotAdmitted => Vec::new(),
+            Self::NotInterlaced => Vec::new(),
             Self::NotMeasured(reason) => vec![format!("The fields were not measured: {reason}.")],
             Self::Measured(fields) => std::iter::once(format!(
                 "Measured on the frames as decoded and on the fields, each on its own; a rule set \
@@ -428,8 +432,8 @@ impl FieldMeasurement {
 
 /// Measures the fields of the interlaced file `path`, each shown on its own as the
 /// spatial-bob-repeat model reconstructs it, over the time range of `check`. A file the model
-/// does not admit from its first pictures on is not measured. Where the model stops later, the
-/// fields before that point keep what they found.
+/// does not admit from its first pictures on is not measured, and the result says why. Where the
+/// model stops later, the fields before that point keep what they found.
 fn measure_fields(
     check: &Check,
     path: &Path,
@@ -443,14 +447,23 @@ fn measure_fields(
     let first = match video.next() {
         Some(Ok(first)) => first,
         Some(Err(error)) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
-        Some(Err(_)) | None => return Ok(FieldMeasurement::NotAdmitted),
+        Some(Err(error)) => return Ok(FieldMeasurement::NotMeasured(refusal_words(&error))),
+        None => {
+            return Ok(FieldMeasurement::NotMeasured(
+                "the field model found no picture".to_owned(),
+            ));
+        }
     };
     // A model that splits no picture into fields measures the frames again and checks no field.
     if video
         .state()
         .is_none_or(|state| state.field_order == FieldOrder::Progressive)
     {
-        return Ok(FieldMeasurement::NotAdmitted);
+        return Ok(FieldMeasurement::NotMeasured(
+            "the first picture is progressive, and the field model measures the fields from the \
+             first picture on"
+                .to_owned(),
+        ));
     }
     let fields_fit = memory_fit(check, info, 2);
     if let memory::Fit::Short(short) = fields_fit {
@@ -479,14 +492,16 @@ fn measure_fields(
         ));
     };
     if read.offers_one_frame {
-        return Ok(FieldMeasurement::NotAdmitted);
+        return Ok(FieldMeasurement::NotMeasured(
+            "the field model gave one picture only".to_owned(),
+        ));
     }
     let stopped = match (read.refused, read.decoded.end) {
         (None, _) => None,
         (Some(error), _) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
         (Some(error), Some(end)) => Some(report::FieldsStopped {
             at: report::Time::new(end.numerator(), end.denominator()),
-            reason: error.to_string(),
+            reason: refusal_words(&error),
         }),
         (Some(_), None) => {
             return Err(NoVerdict::run(
@@ -521,8 +536,17 @@ fn measure_fields(
 const fn model_refusal(error: &PresentationDecodeError) -> bool {
     matches!(
         error,
-        PresentationDecodeError::UnprovedSource | PresentationDecodeError::Prepare(_)
+        PresentationDecodeError::UnprovedSource(_) | PresentationDecodeError::Prepare(_)
     )
+}
+
+/// Why the field model refused a picture, in the words of the summary: the condition the file
+/// does not show and what showed it.
+fn refusal_words(error: &PresentationDecodeError) -> String {
+    match error {
+        PresentationDecodeError::UnprovedSource(why) => why.to_string(),
+        other => other.to_string(),
+    }
 }
 
 /// Each rule set's entry for an interlaced file measured as `frames` and as `fields`: the

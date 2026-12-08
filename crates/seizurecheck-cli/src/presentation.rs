@@ -90,6 +90,8 @@ pub fn report(
         interval_origin: match state.interval_origin {
             IntervalOrigin::AviStreamHeader => PresentationIntervalOrigin::AviStreamHeader,
             IntervalOrigin::Mpeg2Sequence => PresentationIntervalOrigin::Mpeg2Sequence,
+            IntervalOrigin::MxfEditRate => PresentationIntervalOrigin::MxfEditRate,
+            IntervalOrigin::Mp4SampleTable => PresentationIntervalOrigin::Mp4SampleTable,
             IntervalOrigin::CallerDeclared => PresentationIntervalOrigin::CallerDeclared,
         },
         failures,

@@ -6,8 +6,8 @@
 //! the packet with the third frame starts, and each `unstated-length-written-to-a-pipe` file
 //! holds three frames that FFmpeg wrote to a pipe.
 
-use crate::{decoded, error_of};
-use seizurecheck_decode::{DecodeError, UnstatedLength};
+use crate::{decoded, ending, error_of, once};
+use seizurecheck_decode::{DecodeError, Options, UnstatedLength};
 
 #[test]
 fn mxf_cut_in_fill_before_its_stated_footer_is_damaged() {
@@ -227,6 +227,74 @@ fn fragmented_mp4_with_a_broken_box_size_is_damaged() {
             panic!("{name} gives {error:?}");
         };
         assert_eq!((frames, found.as_str()), (count, message), "{name}");
+    }
+}
+
+/// No tool writes such a table, whether it times the pictures before the fragments of a
+/// fragmented file or those of the track it reads among two. Why the file is refused:
+/// `docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md`.
+#[test]
+fn an_mp4_or_mov_file_whose_sample_table_contradicts_itself_is_damaged() {
+    for (name, stream, message) in [
+        (
+            "damaged-sample-table-timing-24-of-25-pictures.mov",
+            None,
+            "the sample table of the video track times 24 pictures and holds 25",
+        ),
+        (
+            "damaged-sample-table-before-fragments-timing-9-of-10-pictures.mp4",
+            None,
+            "the sample table of the video track times 9 pictures and holds 10",
+        ),
+        (
+            "damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4",
+            Some(1),
+            "the sample table of the video track times 9 pictures and holds 10",
+        ),
+        (
+            "damaged-sample-table-sizes-26-stated-25-held.mp4",
+            None,
+            "the MP4 stsz box at byte 6183 states 26 samples and holds 100 bytes of sizes, where \
+             they take 104",
+        ),
+    ] {
+        let options = Options { stream, ..once() };
+        let (frames, error) = ending(name, &options);
+        let Some(DecodeError::Damaged { message: found, .. }) = error else {
+            panic!("{name}, stream {stream:?}: {error:?}");
+        };
+        assert_eq!(
+            (frames, found.as_str()),
+            (0, format!("{message}, which no tool writes").as_str()),
+            "{name}, stream {stream:?}"
+        );
+    }
+}
+
+/// Sample tables as real tools lay them out open past seizurecheck's reading of them, with every
+/// picture: other tracks beside the video, a variable frame rate with a turn, a second video
+/// track, DASH-style fragments with an empty table in the moov box and fragments after pictures
+/// the moov box times. A damaged table of a track seizurecheck does not read leaves the file
+/// open.
+#[test]
+fn mp4_and_mov_files_as_tools_write_them_open_past_their_sample_table() {
+    for (name, stream, pictures) in [
+        ("sample-table-beside-timecode-and-audio.mov", None, 25),
+        ("sample-table-variable-rate-turned-with-audio.mp4", None, 59),
+        ("sample-table-of-two-video-tracks.mp4", None, 25),
+        ("sample-table-of-two-video-tracks.mp4", Some(1), 10),
+        ("sample-table-in-dash-fragments.mp4", None, 50),
+        ("sample-table-before-fragments.mp4", None, 50),
+        (
+            "damaged-sample-table-of-second-video-track-timing-9-of-10-pictures.mp4",
+            None,
+            25,
+        ),
+    ] {
+        let options = Options { stream, ..once() };
+        let (decoded, error) = ending(name, &options);
+        assert!(error.is_none(), "{name}, stream {stream:?}: {error:?}");
+        assert_eq!(decoded, pictures, "{name}, stream {stream:?}");
     }
 }
 

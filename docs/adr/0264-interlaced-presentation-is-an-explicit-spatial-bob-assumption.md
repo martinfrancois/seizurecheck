@@ -10,7 +10,10 @@ informed: [Future maintainers]
 
 Narrowed by [ADR 0364](0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): the
 command measures the fields of every interlaced file the model admits, next to the stored
-pictures, and `--presentation` is gone.
+pictures, and `--presentation` is gone. Narrowed by
+[ADR 0368](0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the model also
+admits MXF, MP4 and MOV files, and takes the field order there from the decoder's flag on each
+picture.
 
 ## Context and Problem Statement
 

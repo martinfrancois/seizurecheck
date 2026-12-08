@@ -65,7 +65,7 @@ pub use info::{
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;
-pub use picture_metadata::{DecodedPicture, PictureFlags, PictureTiming};
+pub use picture_metadata::{DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved};
 pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
 

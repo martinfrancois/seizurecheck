@@ -13,7 +13,9 @@ use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFa
 use crate::frame_slots::FrameSlots;
 use crate::info::{Notes, PlacedFrames, PlayCount, UnstatedLength, VideoInfo};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
-use crate::picture_metadata::{DecodedPicture, PictureFlags, PictureTiming, matches_decoder_time};
+use crate::picture_metadata::{
+    DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved, matches_decoder_time,
+};
 use crate::plays;
 use crate::shown_delays::{self, ShownDelays};
 use crate::timing::{Clock, StoredTime};
@@ -554,6 +556,7 @@ impl VideoFile {
         let metadata = self
             .source
             .as_ref()
+            .ok_or_else(|| Unproved::new(FieldCondition::ReadFormat, "the file is closed"))
             .and_then(|source| source.presentation_proof(facts, self.decoded_pictures))
             .and_then(|proof| {
                 crate::picture_metadata::source_metadata(
@@ -582,7 +585,10 @@ impl VideoFile {
                     timestamp,
                 ),
             },
-            source_interval: metadata.and_then(|metadata| metadata.interval),
+            source_interval: metadata
+                .as_ref()
+                .ok()
+                .and_then(|metadata| metadata.interval),
             presentation_metadata: metadata,
         };
         self.decoded_pictures += 1;

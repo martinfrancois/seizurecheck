@@ -47,6 +47,7 @@ use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::orientation::DisplayMatrix;
+use crate::picture_metadata::{FieldCondition, Unproved};
 use crate::png::{AnimationGamma, ColourChunks, Gamma, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
@@ -126,6 +127,8 @@ const AVI: &str = "avi";
 
 /// FFmpeg's name for the reader of MXF files.
 const MXF: &str = "mxf";
+/// FFmpeg's name for the reader of an MPEG transport stream.
+const MPEG_TS: &str = "mpegts";
 
 /// Decoder options that make every platform produce the same samples from the same file. Why:
 /// `docs/adr/0083-decoders-run-bit-exact-with-frame-threads.md`, as narrowed by
@@ -527,10 +530,160 @@ pub(crate) struct SourcePresentationProof {
     pub(crate) chroma_field_layout: ChromaFieldLayout,
 }
 
+/// The formats whose field timing seizurecheck reads, in words.
+const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 video in an \
+    MPEG transport stream, and of MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files";
+
+/// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures. Their decoders
+/// keep row 0 of the stored picture and read each picture's field order from the stream.
+const FIELD_CODECS: [codec::Id; 4] = [
+    codec::Id::MPEG2VIDEO,
+    codec::Id::H264,
+    codec::Id::PRORES,
+    codec::Id::DNXHD,
+];
+
+/// The clock an MXF or MP4/MOV file states for the pictures of its video, which the field model
+/// times each picture by. Why: `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ContainerClock {
+    /// One picture per edit unit of the MXF track. FFmpeg's time base for the stream is the
+    /// inverse of the track's edit rate, so each picture lasts one tick, and FFmpeg times a
+    /// frame-wrapped picture by its edit unit, from the index table where the file has one.
+    Mxf,
+    /// Every sample of the MP4 or MOV video track lasts `delta` ticks of its media, as the
+    /// track's sample table states, and FFmpeg's time base is one tick of that media.
+    SampleTable { delta: i64 },
+    /// What keeps the model from timing the pictures of this file.
+    Unread(Unproved),
+}
+
+/// The clock of the video of an MXF or MP4/MOV file with `codec`, whose sample table states
+/// `durations` in MP4 and MOV, or `None` for another container.
+fn container_clock(
+    durations: Option<mp4::SampleDurations>,
+    facts: &StreamFacts,
+    codec: codec::Id,
+) -> Option<ContainerClock> {
+    let mov = facts.container.split(',').next() == Some("mov");
+    if !mov && facts.container != MXF {
+        return None;
+    }
+    let timing = |found: String| {
+        Some(ContainerClock::Unread(Unproved::new(
+            FieldCondition::ExactTiming,
+            found,
+        )))
+    };
+    if !FIELD_CODECS.contains(&codec) {
+        return Some(ContainerClock::Unread(Unproved::new(
+            FieldCondition::ReadFormat,
+            FIELD_FORMATS,
+        )));
+    }
+    let Some(base) = facts.time_base else {
+        return timing("the stream has no time base".to_owned());
+    };
+    if !mov {
+        return Some(mxf_clock(facts.frame_rate, base));
+    }
+    match durations {
+        // The file is refused when it opens.
+        Some(mp4::SampleDurations::Damaged(damage)) => timing(damage),
+        Some(mp4::SampleDurations::Equal {
+            delta, timescale, ..
+        }) if base.numerator == 1 && base.denominator == timescale => {
+            Some(ContainerClock::SampleTable {
+                delta: i64::from(delta),
+            })
+        }
+        Some(mp4::SampleDurations::Equal { .. }) => {
+            timing("FFmpeg's time base for the video is not the time scale of its media".to_owned())
+        }
+        Some(mp4::SampleDurations::Several { one, other }) => timing(format!(
+            "the sample table of the video track gives some pictures {one} ticks and others \
+             {other}, and the model needs one duration for all of them"
+        )),
+        Some(mp4::SampleDurations::Unstated) => timing(
+            "the sample table of the video track states no duration, as in a fragmented file, \
+             whose fragments seizurecheck does not read for the field model"
+                .to_owned(),
+        ),
+        None => timing(
+            "the container states that the file is cut short, so seizurecheck does not read its \
+             sample table for the field model"
+                .to_owned(),
+        ),
+    }
+}
+
+/// Whether two fractions have the same value.
+fn same_ratio(one: Rational, other: Rational) -> bool {
+    u64::from(one.numerator) * u64::from(other.denominator)
+        == u64::from(other.numerator) * u64::from(one.denominator)
+}
+
+/// The clock of an MXF track whose frame rate and time base FFmpeg gives: one picture per edit
+/// unit, or why not. FFmpeg's time base is the inverse of the edit rate, and it reads a
+/// field-wrapped track as two pictures per edit unit.
+fn mxf_clock(frame_rate: Option<Rational>, base: Rational) -> ContainerClock {
+    let timing =
+        |found: String| ContainerClock::Unread(Unproved::new(FieldCondition::ExactTiming, found));
+    let Some(rate) = frame_rate else {
+        return timing("the MXF track states no frame rate".to_owned());
+    };
+    // One picture per edit unit: the rate times the time base is one.
+    if same_ratio(
+        rate,
+        Rational {
+            numerator: base.denominator,
+            denominator: base.numerator,
+        },
+    ) {
+        return ContainerClock::Mxf;
+    }
+    timing(format!(
+        "the MXF track has {}/{} pictures a second and edit units of {}/{} s, not one picture \
+         per edit unit",
+        rate.numerator, rate.denominator, base.numerator, base.denominator
+    ))
+}
+
+/// Keeps, for MPEG-2 video timed by its container, the frame period the headers of the packet
+/// released last state, `stated`, or the first reason the headers fail the checks of the
+/// transport stream path.
+fn note_mpeg_headers(
+    container_mpeg: &mut Option<Result<Option<Rational>, Unproved>>,
+    stated: Option<MpegPresentation>,
+) {
+    let Some(Ok(declared)) = container_mpeg else {
+        return;
+    };
+    let refused = match stated {
+        None => Unproved::new(FieldCondition::ReadFormat, MPEG2_UNREAD),
+        Some(stated) if declared.is_some_and(|period| period != stated.period) => Unproved::new(
+            FieldCondition::ExactTiming,
+            "the MPEG-2 sequence headers change the frame rate",
+        ),
+        Some(stated) => {
+            *declared = Some(stated.period);
+            return;
+        }
+    };
+    *container_mpeg = Some(Err(refused));
+}
+
+/// Why the field model refuses an MPEG-2 picture whose headers fail the checks of
+/// `mpeg_video::Block::presentation`.
+const MPEG2_UNREAD: &str = "the MPEG-2 headers of a picture state no frame rate seizurecheck \
+                            reads, a display size other than the coded size or 4:2:0 chroma not \
+                            laid out by field, or the picture is coded as two field pictures";
+
 /// Joins source declarations to decoded pictures by unfilled PES-derived PTS.
 #[derive(Default)]
 struct MpegTimestamps {
-    invalid: bool,
+    /// The first condition a picture did not show. No later picture is admitted after it.
+    refused: Option<Unproved>,
     pending: Vec<(i64, MpegPresentation)>,
     next_output: u64,
     previous: Option<i64>,
@@ -538,8 +691,8 @@ struct MpegTimestamps {
 }
 
 impl MpegTimestamps {
-    fn invalidate(&mut self) {
-        self.invalid = true;
+    fn invalidate(&mut self, why: Unproved) {
+        self.refused.get_or_insert(why);
         self.pending.clear();
         self.latest = None;
     }
@@ -548,19 +701,33 @@ impl MpegTimestamps {
         // This is a bound on supported delayed output, not a guessed timing interval.
         // Exceeding it removes presentation proof and leaves raw decoding unchanged.
         const MAX_PENDING: usize = 16;
-        let (Some(pts), Some(presentation)) = (pts, presentation) else {
-            self.invalidate();
+        let timing = |found| Unproved::new(FieldCondition::ExactTiming, found);
+        let Some(pts) = pts else {
+            self.invalidate(timing(
+                "a packet of the video holds a picture and no PES time",
+            ));
             return;
         };
-        if self.invalid
-            || self.pending.len() == MAX_PENDING
-            || self.pending.iter().any(|(known, _)| *known == pts)
-            || self.previous.is_some_and(|previous| pts <= previous)
-        {
-            self.invalidate();
+        let Some(presentation) = presentation else {
+            self.invalidate(Unproved::new(FieldCondition::ReadFormat, MPEG2_UNREAD));
+            return;
+        };
+        if self.refused.is_some() {
             return;
         }
-        self.pending.push((pts, presentation));
+        if self.pending.len() == MAX_PENDING {
+            self.invalidate(timing(
+                "more than 16 pictures wait for their PES times to be shown",
+            ));
+        } else if self.pending.iter().any(|(known, _)| *known == pts)
+            || self.previous.is_some_and(|previous| pts <= previous)
+        {
+            self.invalidate(timing(
+                "a PES time repeats, or comes at or before a picture already shown",
+            ));
+        } else {
+            self.pending.push((pts, presentation));
+        }
     }
 
     fn output(&mut self, facts: FrameFacts) {
@@ -573,7 +740,10 @@ impl MpegTimestamps {
                 .position(|(known, _)| *known == pts)
                 .map(|position| (pts, position))
         }) else {
-            self.invalidate();
+            self.invalidate(Unproved::new(
+                FieldCondition::ExactTiming,
+                "the decoder gives a picture a time that no PES of the stream states",
+            ));
             return;
         };
         let (_, presentation) = self.pending.remove(position);
@@ -584,13 +754,39 @@ impl MpegTimestamps {
         } else {
             FieldOrder::BottomFieldFirst
         };
-        if self.invalid
-            || (facts.width, facts.height) != presentation.raster
-            || facts.repeated_fields != 0
-            || order != presentation.field_order
-            || self.previous.is_some_and(|previous| pts <= previous)
-        {
-            self.invalidate();
+        if self.refused.is_some() {
+            return;
+        }
+        let why = if (facts.width, facts.height) != presentation.raster {
+            Some(Unproved::new(
+                FieldCondition::UncroppedPicture,
+                format!(
+                    "the decoder gives a picture of {} by {} pixels, and the MPEG-2 sequence \
+                     header states {} by {}",
+                    facts.width, facts.height, presentation.raster.0, presentation.raster.1
+                ),
+            ))
+        } else if facts.repeated_fields != 0 {
+            Some(Unproved::new(
+                FieldCondition::ExactTiming,
+                "a picture repeats its first field",
+            ))
+        } else if order != presentation.field_order {
+            Some(Unproved::new(
+                FieldCondition::FieldOrder,
+                "the decoder marks a picture with another field order than its picture coding \
+                 extension states",
+            ))
+        } else if self.previous.is_some_and(|previous| pts <= previous) {
+            Some(Unproved::new(
+                FieldCondition::ExactTiming,
+                "the decoder gives a picture a time at or before the picture shown before it",
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.invalidate(why);
             return;
         }
         self.previous = Some(pts);
@@ -656,6 +852,13 @@ pub(crate) struct Source {
     /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
     avi_presentation: Option<stated_length::AviPresentation>,
     mpeg_timestamps: Option<MpegTimestamps>,
+    /// The clock of an MXF or MP4/MOV file that the field model times its pictures by, read only
+    /// when the file is opened for the field model.
+    container_clock: Option<ContainerClock>,
+    /// For MPEG-2 video timed by its container, the frame period the headers of every picture
+    /// sent so far state, or the first reason the headers of one did not pass the checks of the
+    /// transport stream path.
+    container_mpeg: Option<Result<Option<Rational>, Unproved>>,
     /// Where the file contradicts the lengths and names its container gives, past what FFmpeg
     /// read without an error.
     tail: Tail,
@@ -803,7 +1006,16 @@ impl Source {
         let opens_again = metadata.is_file();
         let sink = Box::new(Sink::default());
         let strays = log::strays();
-        let (mut input, decoder, facts, configured_by_the_container, indexed, stated, edits) = {
+        let (
+            mut input,
+            decoder,
+            facts,
+            configured_by_the_container,
+            indexed,
+            stated,
+            edits,
+            durations,
+        ) = {
             let _entered = sink.enter();
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
@@ -833,11 +1045,14 @@ impl Source {
             let stated = stated(path, &input, &stream, !indexed.is_empty());
             facts.length_unstated |= stated.unstated();
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
+            let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let decoder = unsafe { open_decoder(&stream, &sink) }?;
             let configured = header.configured.contains(&stream.index());
-            (input, decoder, facts, configured, indexed, stated, edits)
+            (
+                input, decoder, facts, configured, indexed, stated, edits, durations,
+            )
         };
         // Why: `docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
         discard_all_but(&mut input, facts.stream);
@@ -865,12 +1080,19 @@ impl Source {
             .then(|| stated_length::avi_presentation(path, facts.stream))
             .flatten();
         let mpeg_timestamps = (presentation
-            && facts.container == "mpegts"
+            && facts.container == MPEG_TS
             && codec == codec::Id::MPEG2VIDEO
             && tag == 2)
             .then(MpegTimestamps::default);
+        let container_clock = presentation
+            .then(|| container_clock(durations, &facts, codec))
+            .flatten();
+        let container_mpeg =
+            (container_clock.is_some() && codec == codec::Id::MPEG2VIDEO).then_some(Ok(None));
         let mut source = Self {
             mpeg_timestamps,
+            container_clock,
+            container_mpeg,
             edited: edits.map(EditedFrames::new),
             shown: VecDeque::new(),
             fault: None,
@@ -991,44 +1213,92 @@ impl Source {
         &self.facts
     }
 
-    /// Independent timing and raster evidence for the last delivered source picture.
+    /// Independent timing and raster evidence for the last delivered source picture, or the
+    /// condition of the field model the file does not show for it.
     pub(crate) fn presentation_proof(
         &self,
         facts: &FrameFacts,
         index: u64,
-    ) -> Option<SourcePresentationProof> {
+    ) -> Result<SourcePresentationProof, Unproved> {
         if let Some(timestamps) = &self.mpeg_timestamps {
-            let (output, recorded, proof) = timestamps.latest?;
-            return (output == index && recorded == *facts).then_some(proof);
+            return match (&timestamps.refused, timestamps.latest) {
+                (Some(why), _) => Err(why.clone()),
+                (None, Some((output, recorded, proof)))
+                    if output == index && recorded == *facts =>
+                {
+                    Ok(proof)
+                }
+                (None, _) => Err(Unproved::new(
+                    FieldCondition::ExactTiming,
+                    "the decoder gives a picture that no PES time of the stream was matched to",
+                )),
+            };
         }
-        let declaration = self.avi_presentation?;
-        let base = self.facts.time_base?;
-        let listed = self.index.as_ref()?;
-        let index = usize::try_from(index).ok()?;
+        if let Some(clock) = &self.container_clock {
+            return self.container_proof(clock, facts);
+        }
+        let Some(declaration) = self.avi_presentation else {
+            if self.facts.container == AVI && self.decoder.id() == codec::Id::FFV1 {
+                return Err(Unproved::new(
+                    FieldCondition::ExactTiming,
+                    "the AVI headers of the video state no rate or picture size, or a sample \
+                     size, a start or a display rectangle the field model does not read",
+                ));
+            }
+            return Err(Unproved::new(FieldCondition::ReadFormat, FIELD_FORMATS));
+        };
+        let timing = |found| Unproved::new(FieldCondition::ExactTiming, found);
+        let base = self
+            .facts
+            .time_base
+            .ok_or_else(|| timing("the AVI stream has no time base"))?;
+        let listed = self
+            .index
+            .as_ref()
+            .ok_or_else(|| timing("the AVI file has no index of its chunks"))?;
+        let index = usize::try_from(index).map_err(|_| timing("the picture count overflows"))?;
         // FFV1 emits one picture per packet without reordering (FFmpeg 9.0.2,
         // libavcodec/ffv1dec.c, decode_frame). Require that correspondence here as well.
-        if listed.next != index.checked_add(1)?
-            || self.packets_without_data != 0
-            || facts.repeated_fields != 0
-            || (facts.width, facts.height) != declaration.raster
-            || u64::from(base.numerator) * u64::from(declaration.period.denominator)
-                != u64::from(base.denominator) * u64::from(declaration.period.numerator)
-        {
-            return None;
+        if index.checked_add(1) != Some(listed.next) || self.packets_without_data != 0 {
+            return Err(timing(
+                "a picture does not come from the next chunk the AVI index lists",
+            ));
         }
-        let timestamp = i64::from(declaration.start).checked_add(i64::try_from(index).ok()?)?;
+        if facts.repeated_fields != 0 {
+            return Err(timing("a picture repeats its first field"));
+        }
+        if (facts.width, facts.height) != declaration.raster {
+            return Err(Unproved::new(
+                FieldCondition::UncroppedPicture,
+                format!(
+                    "the decoder gives a picture of {} by {} pixels, and the AVI bitmap header \
+                     states {} by {}",
+                    facts.width, facts.height, declaration.raster.0, declaration.raster.1
+                ),
+            ));
+        }
+        if u64::from(base.numerator) * u64::from(declaration.period.denominator)
+            != u64::from(base.denominator) * u64::from(declaration.period.numerator)
+        {
+            return Err(timing(
+                "FFmpeg's time base for the stream is not the period the AVI stream header states",
+            ));
+        }
+        let timestamp = i64::try_from(index)
+            .ok()
+            .and_then(|index| i64::from(declaration.start).checked_add(index))
+            .ok_or_else(|| timing("the picture count overflows"))?;
         // send_next has already matched this index entry to the packet's file position and
         // DTS. AVI's raw start and chunk ordinal establish time independently of best effort.
-        if listed.entries.get(index)?.time != timestamp
+        if listed.entries.get(index).map(|entry| entry.time) != Some(timestamp)
             || facts.pts.or(facts.best_effort) != Some(timestamp)
         {
-            return None;
+            return Err(timing(
+                "a picture's time is not the AVI start plus its place among the chunks",
+            ));
         }
-        let stream = self.input.stream(self.stream)?;
-        if has_display_transform(&stream.parameters()) {
-            return None;
-        }
-        Some(SourcePresentationProof {
+        self.unturned()?;
+        Ok(SourcePresentationProof {
             period: declaration.period,
             timestamp,
             origin: IntervalOrigin::AviStreamHeader,
@@ -1036,6 +1306,93 @@ impl Source {
             source_field_order: None,
             chroma_field_layout: ChromaFieldLayout::Unknown,
         })
+    }
+
+    /// The proof of a picture of an MXF or MP4/MOV file from the clock of its container: the
+    /// time the container stores for the picture, which must last one picture period, and the
+    /// field order the decoder reads from the stream.
+    fn container_proof(
+        &self,
+        clock: &ContainerClock,
+        facts: &FrameFacts,
+    ) -> Result<SourcePresentationProof, Unproved> {
+        let timing = |found| Unproved::new(FieldCondition::ExactTiming, found);
+        let (delta, origin) = match clock {
+            ContainerClock::Mxf => (1, IntervalOrigin::MxfEditRate),
+            ContainerClock::SampleTable { delta } => (*delta, IntervalOrigin::Mp4SampleTable),
+            ContainerClock::Unread(why) => return Err(why.clone()),
+        };
+        // seizurecheck's reading of an edit list shortens a picture the list shows in part.
+        if facts.duration != delta {
+            return Err(timing(
+                "a picture lasts another time than the one period the container states, as where \
+                 an edit list shows it in part",
+            ));
+        }
+        let base = self
+            .facts
+            .time_base
+            .ok_or_else(|| timing("the stream has no time base"))?;
+        let timestamp = facts
+            .pts
+            .ok_or_else(|| timing("the container gives a picture no time"))?;
+        if self.facts.container_crop.is_some() {
+            return Err(Unproved::new(
+                FieldCondition::UncroppedPicture,
+                "the container asks a player to crop the picture",
+            ));
+        }
+        self.unturned()?;
+        let period = u32::try_from(delta)
+            .ok()
+            .and_then(|delta| delta.checked_mul(base.numerator))
+            .map(|numerator| Rational {
+                numerator,
+                denominator: base.denominator,
+            })
+            .ok_or_else(|| timing("the picture period overflows"))?;
+        // The headers of every MPEG-2 picture sent so far, this one among them, pass the checks
+        // of the transport stream path and state the container's period.
+        match &self.container_mpeg {
+            Some(Err(why)) => return Err(why.clone()),
+            Some(Ok(declared)) if !declared.is_some_and(|stated| same_ratio(stated, period)) => {
+                return Err(timing(
+                    "the MPEG-2 sequence header states another frame rate than the container",
+                ));
+            }
+            _ => {}
+        }
+        // H.262 6.1.1.8 and H.264 6.2 lay out the chroma rows of an interlaced 4:2:0 frame by
+        // field, and FFmpeg's decoders of both give an interlaced frame in that layout. Other
+        // codecs get no 4:2:0 field chroma, which the model then refuses.
+        let chroma_field_layout = match self.decoder.id() {
+            codec::Id::MPEG2VIDEO | codec::Id::H264 => ChromaFieldLayout::AlternateFieldRows420,
+            _ => ChromaFieldLayout::Unknown,
+        };
+        Ok(SourcePresentationProof {
+            period,
+            timestamp,
+            origin,
+            known_row_parity: true,
+            source_field_order: None,
+            chroma_field_layout,
+        })
+    }
+
+    /// Fails when the stream asks a player to turn, mirror or crop the picture, which moves
+    /// row 0.
+    fn unturned(&self) -> Result<(), Unproved> {
+        let turned = self
+            .input
+            .stream(self.stream)
+            .is_none_or(|stream| has_display_transform(&stream.parameters()));
+        if turned {
+            return Err(Unproved::new(
+                FieldCondition::UncroppedPicture,
+                "the stream asks a player to turn, mirror or crop the picture",
+            ));
+        }
+        Ok(())
     }
 
     /// The byte offset of the last packet read.
@@ -1318,6 +1675,11 @@ impl Source {
     }
 
     /// Gives the decoder the stream's next packet, or tells it that the file has ended.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps the checks of a packet and what they note for the field model in the \
+                  order they apply before the packet is sent"
+    )]
     fn feed(&mut self) -> Result<(), Fault> {
         loop {
             if let Some((mut held, sending)) = self.held.release() {
@@ -1371,6 +1733,7 @@ impl Source {
                 if let Some(timestamps) = &mut self.mpeg_timestamps {
                     timestamps.sent(held.packet.pts(), self.held.released_presentation());
                 }
+                note_mpeg_headers(&mut self.container_mpeg, self.held.released_presentation());
                 self.awaited_grey_b =
                     self.grey_b_to_await(sending.grey_forward_reference, &held.packet)?;
                 let sent = self.decoder.send_packet(&held.packet);
@@ -1676,7 +2039,10 @@ impl Source {
                 .stream(self.stream)
                 .is_none_or(|stream| has_display_transform(&stream.parameters()));
             if transformed {
-                timestamps.invalidate();
+                timestamps.invalidate(Unproved::new(
+                    FieldCondition::UncroppedPicture,
+                    "the stream asks a player to turn, mirror or crop the picture",
+                ));
             }
             timestamps.output(facts);
         }
@@ -1775,7 +2141,7 @@ fn open_input(
             return Err(unreadable(opened));
         }
         let mut input = format::context::Input::wrap(context);
-        if presentation && input.format().name() == "mpegts" {
+        if presentation && input.format().name() == MPEG_TS {
             // Set before find_stream_info: its buffered packets must use the same timestamp
             // policy as later reads. NOFILLIN keeps parser-associated PES PTS; GENPTS would
             // synthesize missing values. Raw/default opening keeps FFmpeg's defaults.
@@ -2053,14 +2419,14 @@ fn edits_of(
     let file =
         std::fs::File::open(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
     let mut file = BufReader::new(file);
-    let Some(Some(stored)) = read_for_the_edits(mp4::edit_list(&mut file, length, track), stated)?
+    let Some(Some(stored)) = read_mp4_boxes(mp4::edit_list(&mut file, length, track), stated)?
     else {
         return Ok(None);
     };
     let avif = facts.major_brand.as_deref() == Some(AVIF_SEQUENCE_BRAND);
     let edits = Edits::of(&stored, facts.time_base, avif).map_err(not_read)?;
     if edits.is_some()
-        && read_for_the_edits(
+        && read_mp4_boxes(
             mp4::negative_composition_offset(&mut file, length, track),
             stated,
         )? == Some(true)
@@ -2075,9 +2441,44 @@ fn edits_of(
     Ok(edits)
 }
 
-/// What seizurecheck's reading of the MP4 boxes for the edit list gave. A file whose container
-/// states it is cut gives nothing and keeps the fault FFmpeg finds while decoding.
-fn read_for_the_edits<T>(
+/// What the sample table of the video track of an MP4 or MOV file states about the durations of
+/// its pictures, `None` for another container or a file whose container states it is cut. A
+/// table that contradicts itself, such as one that times another number of samples than it
+/// holds, or one seizurecheck cannot read, refuses the file: no tool writes one. Why:
+/// `docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md`.
+fn sample_durations_of(
+    path: &Path,
+    length: u64,
+    stream: &format::stream::Stream,
+    facts: &StreamFacts,
+    stated: &Statement,
+) -> Result<Option<mp4::SampleDurations>, OpenFault> {
+    if facts.container.split(',').next() != Some("mov") {
+        return Ok(None);
+    }
+    // `edits_of` refuses a track without a number first.
+    let Ok(track) = u32::try_from(stream.id()) else {
+        return Ok(None);
+    };
+    let file =
+        std::fs::File::open(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+    let durations = read_mp4_boxes(
+        mp4::sample_durations(&mut BufReader::new(file), length, track),
+        stated,
+    )?;
+    if let Some(mp4::SampleDurations::Damaged(damage)) = durations {
+        return Err(OpenFault::Stopped(Fault {
+            message: format!("{damage}, which no tool writes"),
+            byte: None,
+            not_read: false,
+        }));
+    }
+    Ok(durations)
+}
+
+/// What seizurecheck's reading of the MP4 boxes gave. A file whose container states it is cut
+/// gives nothing and keeps the fault FFmpeg finds while decoding.
+fn read_mp4_boxes<T>(
     result: std::io::Result<T>,
     stated: &Statement,
 ) -> Result<Option<T>, OpenFault> {
@@ -2879,7 +3280,7 @@ mod tests {
                 denominator: 25,
             },
             field_order: FieldOrder::TopFieldFirst,
-            chroma_field_layout: ChromaFieldLayout::Mpeg2Interlaced420,
+            chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
         }
     }
 
@@ -2927,10 +3328,56 @@ mod tests {
     }
 
     #[test]
+    fn an_mxf_track_is_timed_by_its_edit_units_only_with_one_picture_in_each() {
+        let rate = |numerator, denominator| Rational {
+            numerator,
+            denominator,
+        };
+        assert_eq!(
+            mxf_clock(Some(rate(25, 1)), rate(1, 25)),
+            ContainerClock::Mxf
+        );
+        assert_eq!(
+            mxf_clock(Some(rate(30_000, 1001)), rate(1001, 30_000)),
+            ContainerClock::Mxf
+        );
+        for (frame_rate, found) in [
+            (None, "the MXF track states no frame rate"),
+            (
+                Some(rate(50, 1)),
+                "the MXF track has 50/1 pictures a second and edit units of 1/25 s, not one \
+                 picture per edit unit",
+            ),
+            (
+                Some(rate(25, 2)),
+                "the MXF track has 25/2 pictures a second and edit units of 1/25 s, not one \
+                 picture per edit unit",
+            ),
+        ] {
+            assert_eq!(
+                mxf_clock(frame_rate, rate(1, 25)),
+                ContainerClock::Unread(Unproved::new(FieldCondition::ExactTiming, found))
+            );
+        }
+    }
+
+    #[test]
     fn mpeg_presentation_does_not_replace_missing_or_ambiguous_source_pts() {
         let facts = mpeg_test_facts();
         let declaration = mpeg_test_declaration();
-        for (first, duplicate) in [(None, false), (Some(129_600), true)] {
+        let refused = |times: &MpegTimestamps| times.refused.as_ref().map(|why| why.condition);
+        for (first, duplicate, found) in [
+            (
+                None,
+                false,
+                "a packet of the video holds a picture and no PES time",
+            ),
+            (
+                Some(129_600),
+                true,
+                "a PES time repeats, or comes at or before a picture already shown",
+            ),
+        ] {
             let mut times = MpegTimestamps::default();
             times.sent(first, Some(declaration));
             if duplicate {
@@ -2938,38 +3385,58 @@ mod tests {
             }
             times.output(facts);
             assert!(times.latest.is_none());
-            assert!(times.invalid);
+            let why = times.refused.unwrap();
+            assert_eq!(
+                (why.condition, &*why.found),
+                (FieldCondition::ExactTiming, found)
+            );
         }
-        for changed in [
-            FrameFacts {
-                pts: None,
-                best_effort: Some(129_600),
-                ..facts
-            },
-            FrameFacts {
-                pts: Some(133_200),
-                ..facts
-            },
-            FrameFacts { width: 63, ..facts },
-            FrameFacts {
-                repeated_fields: 1,
-                ..facts
-            },
-            FrameFacts {
-                top_field_first: false,
-                ..facts
-            },
+        for (changed, condition) in [
+            (
+                FrameFacts {
+                    pts: None,
+                    best_effort: Some(129_600),
+                    ..facts
+                },
+                FieldCondition::ExactTiming,
+            ),
+            (
+                FrameFacts {
+                    pts: Some(133_200),
+                    ..facts
+                },
+                FieldCondition::ExactTiming,
+            ),
+            (
+                FrameFacts { width: 63, ..facts },
+                FieldCondition::UncroppedPicture,
+            ),
+            (
+                FrameFacts {
+                    repeated_fields: 1,
+                    ..facts
+                },
+                FieldCondition::ExactTiming,
+            ),
+            (
+                FrameFacts {
+                    top_field_first: false,
+                    ..facts
+                },
+                FieldCondition::FieldOrder,
+            ),
         ] {
             let mut times = MpegTimestamps::default();
             times.sent(Some(129_600), Some(declaration));
             times.output(changed);
             assert!(times.latest.is_none());
+            assert_eq!(refused(&times), Some(condition), "{changed:?}");
         }
         let mut times = MpegTimestamps::default();
         times.sent(Some(129_600), Some(declaration));
         times.output(facts);
         times.sent(Some(129_600), Some(declaration));
-        assert!(times.invalid);
+        assert_eq!(refused(&times), Some(FieldCondition::ExactTiming));
         assert!(times.latest.is_none());
     }
 
@@ -3004,7 +3471,7 @@ mod tests {
                 assert_eq!(proof.source_field_order, Some(order));
                 assert_eq!(
                     proof.chroma_field_layout,
-                    ChromaFieldLayout::Mpeg2Interlaced420
+                    ChromaFieldLayout::AlternateFieldRows420
                 );
                 assert!(proof.known_row_parity);
                 count += 1;
@@ -3038,31 +3505,72 @@ mod tests {
             if count == 24 {
                 assert_eq!(proof.timestamp, 24);
             }
-            assert_eq!(source.presentation_proof(facts, count + 1), None);
-            for changed in [
-                FrameFacts {
-                    pts: Some(99),
-                    ..*facts
-                },
-                FrameFacts {
-                    pts: None,
-                    best_effort: None,
-                    ..*facts
-                },
-                FrameFacts {
-                    width: 99,
-                    ..*facts
-                },
-                FrameFacts {
-                    height: 63,
-                    ..*facts
-                },
-                FrameFacts {
-                    repeated_fields: 1,
-                    ..*facts
-                },
+            // The condition and the start of what showed it.
+            let refusal = |proof: Result<SourcePresentationProof, Unproved>| {
+                proof
+                    .err()
+                    .map(|why| (why.condition, why.found.into_owned()))
+            };
+            let refused = |proof, condition, found: &str| {
+                let refusal = refusal(proof);
+                assert!(
+                    refusal
+                        .as_ref()
+                        .is_some_and(|(by, why)| *by == condition && why.starts_with(found)),
+                    "{refusal:?}"
+                );
+            };
+            refused(
+                source.presentation_proof(facts, count + 1),
+                FieldCondition::ExactTiming,
+                "a picture does not come from the next chunk the AVI index lists",
+            );
+            let elsewhere = "a picture's time is not the AVI start plus its place among the chunks";
+            let size = "the decoder gives a picture of";
+            for (changed, condition, found) in [
+                (
+                    FrameFacts {
+                        pts: Some(99),
+                        ..*facts
+                    },
+                    FieldCondition::ExactTiming,
+                    elsewhere,
+                ),
+                (
+                    FrameFacts {
+                        pts: None,
+                        best_effort: None,
+                        ..*facts
+                    },
+                    FieldCondition::ExactTiming,
+                    elsewhere,
+                ),
+                (
+                    FrameFacts {
+                        width: 99,
+                        ..*facts
+                    },
+                    FieldCondition::UncroppedPicture,
+                    size,
+                ),
+                (
+                    FrameFacts {
+                        height: 63,
+                        ..*facts
+                    },
+                    FieldCondition::UncroppedPicture,
+                    size,
+                ),
+                (
+                    FrameFacts {
+                        repeated_fields: 1,
+                        ..*facts
+                    },
+                    FieldCondition::ExactTiming,
+                    "a picture repeats its first field",
+                ),
             ] {
-                assert_eq!(source.presentation_proof(&changed, count), None);
+                refused(source.presentation_proof(&changed, count), condition, found);
             }
             count += 1;
         }

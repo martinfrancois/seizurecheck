@@ -1163,24 +1163,29 @@ fn a_damaged_field_picture_gets_no_verdict() {
 
 #[test]
 fn an_interlaced_file_the_field_model_does_not_admit_is_measured_as_frames_with_the_field_note() {
-    for name in [
-        "mpeg2-field-pictures-bottom-first.ts",
-        "h264-in-mxf-1920-wide-interlaced.mxf",
-    ] {
-        let output = seizurecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
+    let output = seizurecheck([
+        fixture("mpeg2-field-pictures-bottom-first.ts").as_os_str(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
 
-        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
-        let report = support::json(&output);
-        assert!(report.get("presentation").is_none(), "{name}");
-        assert_eq!(
-            report["not_checked"],
-            serde_json::json!([
-                "flashes on an object that moves across the picture",
-                "flashes between the two fields of an interlaced frame"
-            ]),
-            "{name}"
-        );
-    }
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = support::json(&output);
+    assert!(report.get("presentation").is_none());
+    assert_eq!(
+        report["fields_not_measured"],
+        "seizurecheck does not read the field timing of this file (the MPEG-2 headers of a \
+         picture state no frame rate seizurecheck reads, a display size other than the coded \
+         size or 4:2:0 chroma not laid out by field, or the picture is coded as two field \
+         pictures)"
+    );
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!([
+            "flashes on an object that moves across the picture",
+            "flashes between the two fields of an interlaced frame"
+        ])
+    );
 }
 
 #[test]
@@ -1831,6 +1836,10 @@ fn an_interlaced_file_fails_a_flash_between_its_fields_without_an_option() {
         ("mpeg2-field-patch-tff.ts", "mpeg2-sequence"),
         ("mpeg2-field-patch-bff.ts", "mpeg2-sequence"),
         ("mpeg2-field-patch-b-pictures.ts", "mpeg2-sequence"),
+        ("mpeg2-field-patch-tff.mxf", "mxf-edit-rate"),
+        ("prores-field-patch-tff.mov", "mp4-sample-table"),
+        ("prores-field-patch-bff.mov", "mp4-sample-table"),
+        ("h264-field-patch-tff.mp4", "mp4-sample-table"),
     ] {
         let output = seizurecheck([
             fixture(name).as_os_str(),
@@ -1866,6 +1875,102 @@ fn an_interlaced_file_fails_a_flash_between_its_fields_without_an_option() {
             report["not_checked"],
             serde_json::json!(["flashes on an object that moves across the picture"]),
             "{name}"
+        );
+    }
+}
+
+/// A strobe of 24 flashes a second, sampled as a 1080i25 camera takes its fields and delivered
+/// in MXF or MOV: woven into frames, most frames hold a lit field and a dark one.
+#[test]
+fn a_strobe_near_the_frame_rate_in_a_1080i25_mxf_or_mov_file_fails_in_its_fields() {
+    for (name, origin) in [
+        ("h264-strobe-1080i25.mxf", "mxf-edit-rate"),
+        ("h264-strobe-1080i25.mov", "mp4-sample-table"),
+    ] {
+        let output = seizurecheck([
+            fixture(name).as_os_str(),
+            "--standard".as_ref(),
+            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
+        for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+            let rule_set = support::rule_set(&report, standard);
+            assert_eq!(rule_set["verdict"], "fail", "{name} {standard}");
+            let found: Vec<(&str, &str)> = rule_set["failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|failure| {
+                    (
+                        failure["kind"].as_str().unwrap(),
+                        failure["found_in"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(found, [("luminance_flash", "fields")], "{name} {standard}");
+        }
+    }
+}
+
+/// `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
+#[test]
+fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() {
+    for (name, reason) in [
+        (
+            "mpeg4-field-patch-tff.mov",
+            "seizurecheck does not read the field timing of this file (it reads the field \
+             timing of FFV1 video in AVI, of MPEG-2 video in an MPEG transport stream, and of \
+             MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)",
+        ),
+        (
+            "prores-field-patch-two-durations.mov",
+            "the field model cannot prove the exact time of each picture (the sample table of the \
+             video track gives some pictures 512 ticks and others 1024, and the model needs one \
+             duration for all of them)",
+        ),
+        (
+            "mpeg2-field-patch-missing-pts.ts",
+            "the field model cannot prove the exact time of each picture (a packet of the video \
+             holds a picture and no PES time)",
+        ),
+    ] {
+        let directory = scratch(&format!("fields-not-measured-{name}"));
+        let html_path = directory.join("report.html");
+        let output = seizurecheck([
+            fixture(name).as_os_str(),
+            "--json".as_ref(),
+            "-".as_ref(),
+            "--html".as_ref(),
+            html_path.as_os_str(),
+        ]);
+        let report = support::json(&output);
+        assert!(report.get("presentation").is_none(), "{name}");
+        assert_eq!(report["fields_not_measured"], reason, "{name}");
+        assert_eq!(
+            report["not_checked"],
+            serde_json::json!([
+                "flashes on an object that moves across the picture",
+                "flashes between the two fields of an interlaced frame"
+            ]),
+            "{name}"
+        );
+        let html = std::fs::read_to_string(&html_path).unwrap();
+        assert!(
+            html.contains(&format!("The fields were not measured: {reason}.")),
+            "{name}"
+        );
+        // The summary wraps its notes; the words are the same.
+        let summary = seizurecheck([fixture(name).as_os_str(), "--no-html".as_ref()]);
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words(&stdout(&summary))
+                .contains(&words(&format!("The fields were not measured: {reason}."))),
+            "{name}: {}",
+            stdout(&summary)
         );
     }
 }
@@ -1940,6 +2045,7 @@ fn a_progressive_file_is_measured_once_and_names_no_measurement() {
     let json = String::from_utf8(output.stdout).unwrap();
     assert!(!json.contains("\"presentation\""));
     assert!(!json.contains("\"found_in\""));
+    assert!(!json.contains("\"fields_not_measured\""));
 }
 
 #[test]
@@ -1959,12 +2065,10 @@ fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
     assert_eq!(report["presentation"]["samples"], 36);
     assert_eq!(stopped["at"]["numerator"], 64_800);
     assert_eq!(stopped["at"]["denominator"], 90_000);
-    assert!(
-        stopped["reason"]
-            .as_str()
-            .unwrap()
-            .contains("exact source timing"),
-        "{stopped}"
+    assert_eq!(
+        stopped["reason"],
+        "the field model cannot prove the exact time of each picture (a packet of the video holds \
+         a picture and no PES time)"
     );
     let wcag = support::rule_set(&report, "wcag-2-3-1");
     assert_eq!(wcag["verdict"], "fail");

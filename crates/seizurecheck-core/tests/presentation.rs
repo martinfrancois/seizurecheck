@@ -465,7 +465,7 @@ fn mpeg2_420_reconstruction_keeps_chroma_in_its_own_field() {
     let picture = SourcePicture {
         frame,
         metadata: PictureMetadata {
-            chroma_field_layout: ChromaFieldLayout::Mpeg2Interlaced420,
+            chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
             ..metadata(FieldOrder::TopFieldFirst, 1)
         },
     };

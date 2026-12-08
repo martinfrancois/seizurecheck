@@ -1136,7 +1136,7 @@ impl Block {
                 FieldOrder::BottomFieldFirst
             },
             chroma_field_layout: if self.chroma_420 && !coding.progressive_frame {
-                ChromaFieldLayout::Mpeg2Interlaced420
+                ChromaFieldLayout::AlternateFieldRows420
             } else {
                 ChromaFieldLayout::Unknown
             },
@@ -2886,7 +2886,7 @@ mod tests {
                     denominator: 25
                 },
                 field_order: FieldOrder::TopFieldFirst,
-                chroma_field_layout: ChromaFieldLayout::Mpeg2Interlaced420,
+                chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
             })
         );
         let other_display = Writer::after(code::EXTENSION)

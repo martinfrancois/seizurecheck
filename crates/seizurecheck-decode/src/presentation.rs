@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::{DecodeError, DisplayMatrix, Notes, Orientation, VideoFile, VideoInfo};
+use crate::{DecodeError, DisplayMatrix, Notes, Orientation, Unproved, VideoFile, VideoInfo};
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, Timestamp};
 use seizurecheck_core::presentation::{
     IntervalOrigin, PresentationError, PresentationSample, SampleOrigin, SourceField,
@@ -71,8 +71,9 @@ impl PresentationState {
 pub enum PresentationDecodeError {
     /// The unchanged decoder error.
     Decode(DecodeError),
-    /// The file is readable but its required presentation facts are unproved.
-    UnprovedSource,
+    /// The file is readable, and it does not show a condition the model needs: which one, and
+    /// what in the file showed it.
+    UnprovedSource(Unproved),
     /// Explicit presentation was selected after source pictures had already been read.
     AlreadyReadSource {
         /// Ordinal of the next source picture, counted from the file's beginning.
@@ -86,8 +87,14 @@ impl fmt::Display for PresentationDecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Decode(error) => error.fmt(formatter),
-            Self::UnprovedSource => formatter.write_str("cannot prepare presentation \"spatial-bob-repeat\": exact source timing, uncropped raster and positive field-order evidence are required"),
-            Self::AlreadyReadSource { picture } => write!(formatter, "cannot prepare presentation \"spatial-bob-repeat\": the source has already yielded {picture} pictures; open it again before selecting field presentation"),
+            Self::UnprovedSource(why) => write!(
+                formatter,
+                "cannot prepare presentation \"spatial-bob-repeat\": {why}"
+            ),
+            Self::AlreadyReadSource { picture } => write!(
+                formatter,
+                "cannot prepare presentation \"spatial-bob-repeat\": the source has already yielded {picture} pictures; open it again before selecting field presentation"
+            ),
             Self::Prepare(error) => error.fmt(formatter),
         }
     }
@@ -98,7 +105,7 @@ impl std::error::Error for PresentationDecodeError {
         match self {
             Self::Decode(error) => Some(error),
             Self::Prepare(error) => Some(error),
-            Self::UnprovedSource | Self::AlreadyReadSource { .. } => None,
+            Self::UnprovedSource(_) | Self::AlreadyReadSource { .. } => None,
         }
     }
 }
@@ -143,6 +150,9 @@ impl PresentedVideo {
     /// Explicit field presentation requires a source whose pictures have not yet been read;
     /// otherwise its first iteration returns [`PresentationDecodeError::AlreadyReadSource`].
     /// Stored-picture mode continues from the source's current position.
+    /// The field model proves the timing of an MXF, MP4, MOV or MPEG transport stream file only
+    /// when the source was opened for it, as [`Self::open_with`] does; such a file opened
+    /// otherwise is refused with [`PresentationDecodeError::UnprovedSource`].
     #[must_use]
     pub fn new(video: VideoFile, presentation: Presentation) -> Self {
         let orientation = match video.info().display_matrix {
@@ -202,7 +212,7 @@ impl PresentedVideo {
             }
             let metadata = picture
                 .presentation_metadata
-                .ok_or(PresentationDecodeError::UnprovedSource)?;
+                .map_err(PresentationDecodeError::UnprovedSource)?;
             let source_format = *picture.frame.format();
             let prepared = self
                 .adapter
