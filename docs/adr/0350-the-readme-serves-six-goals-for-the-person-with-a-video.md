@@ -10,6 +10,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0360](0360-each-part-of-the-readme-takes-the-form-that-fits-it.md): each part of the README takes the form that fits it, in the reader's order, for users of the program only, and the README's last section is Contributing.
 
+Narrowed by [ADR 0363](0363-the-demo-is-two-recordings-that-play-once.md): the demo is two recordings, of a clip that passes and of one that fails, that play once and stop on their last frame.
+
 ## Context and Problem Statement
 
 Before the repository went public, the README opened with what seizurecheck measures and then

@@ -1,6 +1,6 @@
 //! Keeps the README in step with the program: its option table and its rule set table name what
-//! `seizurecheck --help` names, it holds the text of the demo that `docs/demo/record.sh`
-//! recorded, and the clips under `docs/demo` keep their verdicts. Why: `docs/agents/readme.md`.
+//! `seizurecheck --help` names, it holds the text of the two recordings `docs/demo/record.sh` made,
+//! and the clips under `docs/demo` keep their verdicts. Why: `docs/agents/readme.md`.
 
 mod support;
 
@@ -91,15 +91,17 @@ fn the_rule_set_table_names_every_identifier_of_the_help_and_no_other() {
 }
 
 #[test]
-fn the_readme_holds_the_text_of_the_recorded_demo() {
-    let demo = repository_file("docs/demo/demo.txt");
+fn the_readme_holds_the_text_of_both_recordings() {
     let readme = repository_file("README.md");
 
-    assert!(
-        readme.contains(&format!("```text\n{demo}```")),
-        "the README's text of the recording differs from docs/demo/demo.txt; copy the file into \
-         the block under <summary>Text of the recording</summary>"
-    );
+    for name in ["pass", "fail"] {
+        let text = repository_file(&format!("docs/demo/{name}.txt"));
+        assert!(
+            readme.contains(&format!("```text\n{text}```")),
+            "the README's text of the {name} recording differs from docs/demo/{name}.txt; copy the \
+             file into its block under <summary>Text of the recordings</summary>"
+        );
+    }
 }
 
 /// The first line of each block that comes right after a table, outside fenced code. A line that

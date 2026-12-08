@@ -99,6 +99,7 @@ const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = ChromaticityDistance {
 pub const WCAG_2_3_1: RuleSet = RuleSet {
     id: RuleSetId::Wcag2_3_1,
     standard: "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
+    short_name: "WCAG 2.3.1",
     edition: "text of WCAG 2.2, measured with the current red definition",
     analysis_version: 1,
     // The Understanding page for 2.3.1 sends content outside sRGB to the

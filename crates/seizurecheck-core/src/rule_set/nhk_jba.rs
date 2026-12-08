@@ -146,6 +146,7 @@ const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = iso_9241_391::RED_CHROMA
 pub const NHK_JBA_2020: RuleSet = RuleSet {
     id: RuleSetId::NhkJba,
     standard: "NHK/JBA guideline",
+    short_name: "NHK/JBA",
     edition: "revision of 1 April 2020",
     analysis_version: 1,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives

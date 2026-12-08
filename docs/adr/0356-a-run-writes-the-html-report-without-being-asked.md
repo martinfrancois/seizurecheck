@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A run writes the HTML report without being asked
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the line labelled "Report" gives the path, or why there is
+none, and the line labelled "Help" follows it.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)
@@ -102,7 +105,7 @@ report looks.
 ### Confirmation
 
 In `crates/seizurecheck-cli/tests/reports.rs`:
-`a_run_writes_the_html_report_without_being_asked_and_names_it_last`,
+`a_run_writes_the_html_report_without_being_asked_and_names_it`,
 `the_summary_names_the_path_html_chose`, `no_html_writes_no_report_and_takes_no_html`,
 `json_on_standard_output_writes_no_html_report_unasked`,
 `a_working_directory_that_takes_no_report_sends_it_to_the_temporary_directory` and

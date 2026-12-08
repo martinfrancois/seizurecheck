@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The motion note says that a failure from motion alone may be a false alarm
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the summary gives the share and both outcomes in one sentence after the
+values of the failure.
+
 Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md): the summary gives the share and both outcomes on two lines under
 the failure, and the reports keep the words of the interpretation.
 

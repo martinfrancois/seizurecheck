@@ -8,79 +8,71 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
 - **Runs** on your own machine, uploads nothing and sends no telemetry.
 - **Costs** nothing: [free and open source](#licence).
 
+**Passes**
+
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-still.gif">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/demo-light-still.gif">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/demo-dark.gif">
-  <img src="docs/demo/demo-light.gif" alt="Terminal recording. seizurecheck checks intro.mp4, a clip in which half the picture and then a red square change once a second: 6 rule sets checked, 0 fail, 6 pass. It checks teaser.mp4, the same picture changing 12.5 times a second: 6 fail, 0 pass, and each rule set names its first failure with its time, the measured value and the limit, for example luminance flashes from 0:01.44 to 0:03.52, at least 7 transitions in one second where the limit is 6. WCAG 2.3.1, the Trace Center proposal and the NHK/JBA guideline, which fail more than once, add how many more failures the report holds. Each run ends with the name of its HTML report. The text of the recording is below the image.">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/demo/pass-dark-still.gif">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/pass-light-still.gif">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/pass-dark.gif">
+  <img src="docs/demo/pass-light.gif" alt="Terminal recording. seizurecheck checks intro.mp4, a clip in which half the picture and then a red square change once a second. It passes 6 of 6 rule sets with exit code 0, and lists each rule set with a green tick and the word pass. Then it names its HTML report. The text of both recordings is below the images.">
+</picture>
+
+**Fails**
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/demo/fail-dark-still.gif">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/fail-light-still.gif">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/fail-dark.gif">
+  <img src="docs/demo/fail-light.gif" alt="Terminal recording. seizurecheck checks teaser.mp4, a clip that changes 12.5 times a second. It fails 6 of 6 rule sets with exit code 1. Each rule set, marked with a red cross and the word fail, gives the time span of its first failure, what failed, and each measured value with its limit, such as 7+ transitions a second where the maximum is 6. Three of them say how many more failures the report holds. Then it names its HTML report. The text of both recordings is below the images.">
 </picture>
 
 <details>
-<summary>Text of the recording</summary>
+<summary>Text of the recordings</summary>
 
 ```text
 $ seizurecheck intro.mp4
-6 rule sets checked: 0 fail, 6 pass. Exit code 0.
+✔ Passes 6 of 6 rule sets  exit code 0
 
-ITU-R BT.1702-3 (11/2023), analysis version 1: pass
-Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: pass
-WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: pass
-ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: pass
-Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: pass
-NHK/JBA guideline (revision of 1 April 2020), analysis version 1: pass
+✔ WCAG 2.3.1           pass
+✔ Trace 2024 proposal  pass
+✔ ISO 9241-391         pass
+✔ ITU-R BT.1702-3      pass
+✔ Ofcom                pass
+✔ NHK/JBA              pass
 
-Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.
-Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.
-To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.
+Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711
+Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+Report       intro.mp4.seizurecheck.html
+Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
+```
 
-The verdicts rest on 51 interpretations of the standards; the reports list each with its lenient reading.
-seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.
-
-Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
-How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
-Full report:      intro.mp4.seizurecheck.html
+```text
 $ seizurecheck teaser.mp4
-6 rule sets checked: 6 fail, 0 pass. Exit code 1.
+✘ Fails 6 of 6 rule sets                                                               exit code 1
 
-ITU-R BT.1702-3 (11/2023), analysis version 1: fail (1 failure)
-  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, Guideline 1:
-    at least 7 transitions in one second (the limit is 6; more than 6 fails)
-    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
-Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: fail (1 failure)
-  Luminance flashes, 0:01.44 to 0:03.52, Annex 1, paragraph 3.1.1:
-    at least 7 transitions in one second (the limit is 6; more than 6 fails)
-    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
-WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: fail (2 failures)
-  Luminance flashes, 0:01.44 to 0:04.96, general flash and red flash thresholds:
-    at least 7 transitions in one second (the limit is 6; more than 6 fails)
-    Flash area: 100% of a 22 x 17 pixel window at column 0, row 0 (the limit is 25%; more than 25% fails)
-  and 1 more failure: see the report.
-ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: fail (1 failure)
-  Luminance flashes, 0:01.44 to 0:03.52, 5.2.1:
-    at least 7 transitions in one second (the limit is 6; more than 6 fails)
-    Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
-Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: fail (2 failures)
-  Luminance flashes, 0:01.44 to 0:04.96, main provision, luminance transitions:
-    at least 7 transitions in one second (the limit is 6; more than 6 fails)
-    Flash area: 56.2% of the frame (fails when any pixel exceeds the count)
-  and 1 more failure: see the report.
-NHK/JBA guideline (revision of 1 April 2020), analysis version 1: fail (3 failures)
-  Luminance flashes, 0:01.44 to 0:03.52, rule 1 (3):
-    Limit: the strength of the relaxed tier, a run of more than 40 cd/m2
-    at least 7 transitions in one second (the limit is 6; more than 6 fails)
-    Area with a stronger run: 55.4% of the frame (the limit is 25%; more than 25% fails)
-  and 2 more failures: see the report.
+✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
+                                              100% of a 22×17 px window (max 25%)  +1 more failure
+✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (any pixel over the count fails)
+                                              +1 more failure
+✘ ISO 9241-391         fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (max 25%)
+✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (max 25%)
+✘ Ofcom                fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (max 25%)
+✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 7+ transitions a
+                                              second (more than 6), runs of more than 40 cd/m2 on
+                                              55.4% of the frame (max 25%)  +2 more failures
 
-Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.
-Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.
-To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.
-
-The verdicts rest on 52 interpretations of the standards; the reports list each with its lenient reading.
-seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.
-
-Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
-How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
-Full report:      teaser.mp4.seizurecheck.html
+Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711
+Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+Report       teaser.mp4.seizurecheck.html
+Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
 ```
 
 </details>
@@ -252,6 +244,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | `--to <TIME>` | Check up to TIME, written as for `--from`. |
 | `--threads <N>` | Analyse on N threads; one per processor by default ([ADR 0125](docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md)). Same verdicts for every N. |
 | `--memory-mb <MEGABYTES>` | The memory the analysis may take. By default, what the system has available. |
+| `--color <WHEN>` | `auto` colours the summary when standard output is a terminal and `NO_COLOR` is unset or empty; `always` or `never` decide it. A verdict is a symbol and a word either way. |
 | `--presentation <MODEL>` | `spatial-bob-repeat` measures each field of [interlaced video](docs/reading-the-output.md#interlaced-video-and-field-presentation). |
 | `--help` | Print the help. Takes no other argument, so `--help` given with a file is an error, not a pass ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
 | `--version` | Print the name and version. Takes no other argument. |
@@ -293,8 +286,8 @@ red flashes, SDR and HDR.
 pass can be wrong. For now, seizurecheck leaves out
 ([ADR 0026](docs/adr/0026-version-1-scope-files-in-verdicts-out.md)):
 
-- Flashes on a moving object: it compares each pixel with itself and follows no object. Every
-  report names this case ([ADR 0159](docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)).
+- Flashes on an object that moves across the picture: it compares each pixel with itself and
+  follows no object. Every report names this case ([ADR 0159](docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)).
 - Live sources: screen capture, streams and cameras.
 - Games and apps while they run.
 - Still images and audio.

@@ -71,9 +71,9 @@ fn warned(analysis: &Analysis) -> Vec<(RuleSetId, &'static str)> {
 /// The three rule sets with a warning, each with the clause of its text that names extended
 /// flashing.
 const BROADCAST: [(RuleSetId, &str); 3] = [
+    (RuleSetId::Iso9241_391, "5.2.4"),
     (RuleSetId::ItuRBt1702, "Annex 1, Guideline 1"),
     (RuleSetId::OfcomAnnex1, "Annex 1, paragraph 2"),
-    (RuleSetId::Iso9241_391, "5.2.4"),
 ];
 
 #[test]

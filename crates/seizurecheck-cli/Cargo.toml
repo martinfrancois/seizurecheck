@@ -18,8 +18,12 @@ path = "src/main.rs"
 seizurecheck-core = { version = "=0.0.0", path = "../seizurecheck-core" } # x-release-please-version
 seizurecheck-decode = { version = "=0.0.0", path = "../seizurecheck-decode" } # x-release-please-version
 seizurecheck-report = { version = "=0.0.0", path = "../seizurecheck-report" } # x-release-please-version
-# Colours of the summary on a terminal. clap depends on it already.
+# Styles of the summary: bold, red and green. clap depends on it already.
 anstyle = { version = "=1.0.14", default-features = false, features = ["std"] }
+# Writes the summary with its styles to a terminal that shows them and strips them otherwise,
+# honouring NO_COLOR and --color; on Windows it turns the console's colours on. See
+# docs/adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md
+anstream = { version = "=1.0.0", default-features = false, features = ["auto", "wincon"] }
 # Parses the options. Its own --help and --version are switched off, see
 # docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md
 clap = { version = "=4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }

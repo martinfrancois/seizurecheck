@@ -37,14 +37,16 @@ pub use ofcom_annex_1::OFCOM_ANNEX_1;
 pub use trace_2024::TRACE_2024;
 pub use wcag_2_3_1::WCAG_2_3_1;
 
-/// Every rule set seizurecheck has, in the order the standards table of the
-/// README lists them.
+/// Every rule set seizurecheck has, in the order of the audience that uses it most: web content
+/// first, broadcasting last. The README's standards table lists them so, and every output takes
+/// this order: the summary, the HTML and JSON reports and the list under `--help`. Why:
+/// `docs/adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md`.
 pub const RULE_SETS: [RuleSet; 6] = [
+    WCAG_2_3_1,
+    TRACE_2024,
+    ISO_9241_391,
     ITU_R_BT1702_3,
     OFCOM_ANNEX_1,
-    WCAG_2_3_1,
-    ISO_9241_391,
-    TRACE_2024,
     NHK_JBA_2020,
 ];
 
@@ -868,6 +870,10 @@ pub struct RuleSet {
     pub id: RuleSetId,
     /// The standard's name with its version, as a report prints it.
     pub standard: &'static str,
+    /// The name a reader knows the rule set by, as short as it can be and still name one rule
+    /// set, such as "WCAG 2.3.1". The summary, the HTML report, the JSON report and `--help` use
+    /// it; the edition and the full name are in the reports.
+    pub short_name: &'static str,
     /// The edition of the text the limits come from.
     pub edition: &'static str,
     /// Goes up with every change that could alter a verdict against this

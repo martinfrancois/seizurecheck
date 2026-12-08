@@ -1,0 +1,257 @@
+//! The brief words of the terminal summary: a failure or a warning in a clause or two, with each
+//! measured value against its limit. The numbers are formatted as in the HTML report, so a value
+//! never reads on the wrong side of its limit. The reports keep the clause, the window's place,
+//! what the pattern check found and the other details. Why:
+//! `docs/adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md`.
+
+use super::format;
+use super::view::kind_label;
+use crate::model::{
+    Area, Comparison, Failure, Limit, Measurement, Number, Quantity, Region, TimeRange,
+    ViewingCondition, Warning, WarningKind,
+};
+
+/// A failure, for example "luminance flashes: 7+ transitions a second (max 6), 56.2% of the
+/// frame (max 25%)". A failure of a relaxed tier says so after its kind, since the limits it
+/// gives are the tier's.
+pub(crate) fn failure(failure: &Failure) -> String {
+    let tier = match failure.limit {
+        Limit::RelaxedFlashes | Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. } => {
+            " (relaxed tier)"
+        }
+        Limit::FlashLimit | Limit::SceneChanges | Limit::PatternArea => "",
+    };
+    let parts: Vec<String> = failure
+        .measurements
+        .iter()
+        .map(|measurement| against_limit(measurement, &failure.limit))
+        .chain([failure_area(failure)])
+        .collect();
+    format!(
+        "{}{tier}: {}",
+        lower_first(kind_label(failure.kind)),
+        parts.join(", ")
+    )
+}
+
+/// A warning, which changes no verdict, so its area is set against the limit it is over without
+/// saying what fails, for example "warning: flashing near the limits for a long stretch, on 100%
+/// of the frame (limit 25%); changes no verdict".
+pub(crate) fn warning(warning: &Warning) -> String {
+    let area = area_against(&warning.area, |limit| format!("limit {limit}"));
+    match warning.kind {
+        WarningKind::ExtendedFlashing => format!(
+            "warning: flashing near the limits for a long stretch, on {area}; changes no verdict"
+        ),
+        WarningKind::RelaxedTier => {
+            format!("warning: flashing within the limits only under the relaxed tier, on {area}")
+        }
+        WarningKind::PatternsAddUp => {
+            format!("warning: patterns that add up to {area}; each alone is within the limit")
+        }
+        WarningKind::UncountedPattern => format!(
+            "warning: stripes on {area} not counted, as they don't continue from line to line or \
+             cross like a checkerboard"
+        ),
+        WarningKind::FlowingPattern => format!(
+            "warning: a pattern on {area} flows smoothly in one direction, which the text exempts"
+        ),
+        WarningKind::ShortPattern => format!(
+            "warning: a pattern on {area} left before 0.5 s; the text gives no time, and \
+             seizurecheck counts a pattern from 0.5 s on"
+        ),
+    }
+}
+
+/// The viewing condition, for example "assumed 1920×1080 full screen, patterns seen from 3.2–9
+/// screen heights away", with the distances only when `patterns` is true, or "509×286 mm, seen
+/// from 711 mm, as you stated". The default measures flashes in a window of a 1920 x 1080
+/// display and patterns over a band of distances; a stated one takes one screen and one
+/// distance for both, see ADRs 0021, 0070 and 0339.
+pub(crate) fn viewing(condition: &ViewingCondition, patterns: bool) -> String {
+    match condition {
+        ViewingCondition::Default {
+            display_width_css_px,
+            display_height_css_px,
+            pattern_nearest_viewing_distance_picture_heights,
+            pattern_farthest_viewing_distance_picture_heights,
+        } => {
+            let screen =
+                format!("assumed {display_width_css_px}×{display_height_css_px} full screen");
+            if patterns {
+                format!(
+                    "{screen}, patterns seen from {}–{} screen heights away",
+                    format::number(*pattern_nearest_viewing_distance_picture_heights),
+                    format::number(*pattern_farthest_viewing_distance_picture_heights)
+                )
+            } else {
+                screen
+            }
+        }
+        ViewingCondition::Stated {
+            screen_width_mm,
+            screen_height_mm,
+            viewing_distance_mm,
+        } => format!(
+            "{}×{} mm, seen from {} mm, as you stated",
+            format::grouped(u64::from(*screen_width_mm)),
+            format::grouped(u64::from(*screen_height_mm)),
+            format::grouped(u64::from(*viewing_distance_mm))
+        ),
+    }
+}
+
+/// The time range, what the analysis read before it, and that the verdicts cover it only. Why
+/// the analysis reads before the range:
+/// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
+pub(crate) fn time_range(range: TimeRange) -> String {
+    format!(
+        "{}–{} only, read from {}; the verdicts say nothing about the rest of the file, and a \
+         check of the whole file can differ in this range",
+        format::time(range.from),
+        format::time(range.to),
+        format::time(range.from.saturating_sub(range.margin_before))
+    )
+}
+
+/// A measurement against its limit, such as "7+ transitions a second (max 6)". Under the strength
+/// or the duration limit of a relaxed tier the count is the one above which the tier applies,
+/// which no count limit of its own caps, so it reads "(more than 6)", and the duration says when
+/// the flashing began, since the failure starts only once it has lasted too long.
+fn against_limit(measurement: &Measurement, broken: &Limit) -> String {
+    let (measured, limit) = format::against(
+        measurement.measured.value(),
+        measurement.limit.value(),
+        format::NUMBER_PLACES,
+    );
+    let measured = if measurement.lower_bound {
+        format!("{measured}+")
+    } else {
+        measured
+    };
+    let allowed = |limit: &str| allowed(measurement.comparison, limit);
+    match measurement.quantity {
+        Quantity::TransitionsInOneSecond => match broken {
+            Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. } => format!(
+                "{measured} transitions a second ({})",
+                format::failing(measurement.comparison, &limit)
+            ),
+            Limit::FlashLimit
+            | Limit::RelaxedFlashes
+            | Limit::SceneChanges
+            | Limit::PatternArea => {
+                format!("{measured} transitions a second ({})", allowed(&limit))
+            }
+        },
+        Quantity::SceneChangesInOneSecond => {
+            format!("{measured} scene changes a second ({})", allowed(&limit))
+        }
+        Quantity::DurationSeconds => {
+            let since = match broken {
+                Limit::RelaxedDuration { since, .. } => {
+                    format!(" from {}", format::time(*since))
+                }
+                Limit::FlashLimit
+                | Limit::RelaxedFlashes
+                | Limit::RelaxedStrength { .. }
+                | Limit::SceneChanges
+                | Limit::PatternArea => String::new(),
+            };
+            format!(
+                "lasted {measured} s{since} ({})",
+                allowed(&format!("{limit} s"))
+            )
+        }
+        Quantity::StripePairs => {
+            format!("{measured} light-dark stripe pairs ({})", allowed(&limit))
+        }
+    }
+}
+
+/// What a limit allows: "max 6" where more than 6 fails, "below 25%" where 25% or more fails.
+fn allowed(comparison: Comparison, limit: &str) -> String {
+    match comparison {
+        Comparison::MoreThan => format!("max {limit}"),
+        Comparison::AtLeast => format!("below {limit}"),
+    }
+}
+
+/// The area of a failure, with what the limit it broke counts.
+fn failure_area(failure: &Failure) -> String {
+    let area = &failure.area;
+    match &failure.limit {
+        Limit::SceneChanges => format!(
+            "largest scene change {}",
+            area_against(area, |limit| format!("{limit} or more makes one"))
+        ),
+        Limit::RelaxedStrength {
+            change_cd_m2,
+            comparison,
+            darker_state_share,
+        } => {
+            let darker = darker_state_share
+                .map(|share| {
+                    format!(
+                        " (from a darker state of {} cd/m2 on, {} of it)",
+                        share.from_cd_m2,
+                        format::failing(
+                            *comparison,
+                            &format!("{}/{}", share.numerator, share.denominator)
+                        )
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "runs of {}{darker} on {}",
+                format::failing(*comparison, &format!("{change_cd_m2} cd/m2")),
+                failing_area(area)
+            )
+        }
+        Limit::FlashLimit
+        | Limit::RelaxedFlashes
+        | Limit::RelaxedDuration { .. }
+        | Limit::PatternArea => failing_area(area),
+    }
+}
+
+/// An area against the limit it broke. A limit of 0 that any pixel breaks, as in the Trace
+/// Center 2024 proposal, reads "any pixel over the count fails", not "max 0%": that proposal
+/// tests the area of each transition before it counts it.
+fn failing_area(area: &Area) -> String {
+    area_against(area, |limit| {
+        if area.limit == Number::from(0) {
+            "any pixel over the count fails".to_owned()
+        } else {
+            allowed(area.comparison, limit)
+        }
+    })
+}
+
+/// The area's share and region, with `limit_words` given the limit in percent in parentheses,
+/// such as "100% of a 22×17 px window (max 25%)".
+fn area_against(area: &Area, limit_words: impl Fn(&str) -> String) -> String {
+    let (share, limit) = format::against(
+        area.share.value() * 100.0,
+        area.limit.value() * 100.0,
+        format::PERCENT_PLACES,
+    );
+    let limit = limit_words(&format!("{limit}%"));
+    match area.region {
+        Region::WholeFrame => format!("{share}% of the frame ({limit})"),
+        Region::Window(window) => format!(
+            "{share}% of {} {}×{} px window ({limit})",
+            format::indefinite_article(window.width.get()),
+            window.width,
+            window.height
+        ),
+    }
+}
+
+/// `text` with its first letter in lower case, for a label that starts a sentence in the HTML
+/// report and follows a symbol in the summary.
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}

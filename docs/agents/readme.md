@@ -93,10 +93,11 @@ order:
 1. **Opening, demo and "Before you rely on a result"** (goal 1, the stranger). Within the first
    screen, about 40 lines of the rendered page: one sentence on what seizurecheck is, with
    "photosensitive epilepsy (PSE)"; a list of four lines on what it reads, what it gives, where it
-   runs and what it costs; the demo; the one command that checks a file; and the
-   three facts a reader must know before relying on a result, which are that motion counts as
-   flashing, that a pass is no promise that a video is harmless to everyone, and that no release
-   exists yet. The first screen serves the two readers who come most: a creator who exported a
+   runs and what it costs; and the start of the demo. Its two recordings together are taller
+   than a screen ([The demo](#the-demo)). Right after them: the one command that checks a file,
+   and the three facts a reader must know before relying on a result, which are that motion
+   counts as flashing, that a pass is no promise that a video is harmless to everyone, and that
+   no release exists yet. The first screen serves the two readers who come most: a creator who exported a
    video and wants to know before posting it, and a web or game developer checking an animation.
    A broadcaster, who likely needs a certificate from a listed device, finds that in the
    comparison.
@@ -204,16 +205,24 @@ The comparison is there to save the reader the work of comparing, not to rank to
 
 ## The demo
 
-`docs/demo/` holds the demo: `session.sh` is the terminal session, `record.sh` records it with
-asciinema and draws it with agg, both pinned in `mise.toml`. Record it again with:
+`docs/demo/` holds the demo: two recordings, `pass` of `seizurecheck intro.mp4` and `fail` of
+`seizurecheck teaser.mp4`, one under the other in the README with the labels "Passes" and
+"Fails" and no other words
+([ADR 0363](../adr/0363-the-demo-is-two-recordings-that-play-once.md)). `session.sh DIR CLIP CODE`
+is the terminal session of one clip, and `record.sh` records both with asciinema and draws them
+with agg, both pinned in `mise.toml`. Record them again with:
 
 ```sh
 ci/run docs/demo/record.sh
 ```
 
-It writes `demo.cast`, `demo.txt`, an animated GIF for GitHub's light and dark themes and a still
-of the last frame of each, which the README shows to readers who ask for less motion. The README's
-"Text of the recording" block must equal `demo.txt`; copy it in after a recording.
+For each recording it writes `NAME.cast`, `NAME.txt`, an animated GIF for GitHub's light and dark
+themes and a still of the last frame of each, which the README shows to readers who ask for less
+motion. Each animation plays once and stops on its last frame, so a reader has as long as they
+need to read the result; agg's `--no-loop` leaves out the GIF's loop extension, and `record.sh`
+fails when an animation has it. The two blocks
+under "Text of the recordings" in the README must equal `pass.txt` and `fail.txt`; copy them in
+after a recording.
 
 `docs/demo/intro.mp4` and `teaser.mp4` are the same picture as the session's clips, as H.264 in
 MP4, the kind of file most people have. `docs/demo/clips.sh` writes them, and the test
@@ -235,10 +244,10 @@ Nothing in the README may itself be a seizure risk:
 
 - The demo shows the terminal only, never a video, and keeps a contrast of at least 7:1 between
   text and background in both themes (about 16:1 with the colours in `record.sh`).
-- agg draws no blinking cursor, and the session prints its output in whole lines, with pauses of
-  seconds between commands.
-- `record.sh` makes the window as tall as the last command's output, so the last frame, which is
-  also the still, shows that whole result, and refuses more than 48 rows.
+- agg draws no blinking cursor, each session runs one command and prints its output in whole
+  lines, and each animation plays once.
+- `record.sh` makes each window as tall as its own command and output, so the last frame, which
+  is also the still, shows the whole result, and refuses more than 48 rows.
 - `record.sh` runs seizurecheck on each animated GIF and fails unless every rule set passes. Say
   in the pull request that it passed, with the command and the verdicts.
 - Keep the alt text a description of what happens, and the text block for screen readers and
@@ -254,8 +263,8 @@ Nothing in the README may itself be a seizure risk:
   seizurecheck row.
 - A change to the summary's wording, or to a verdict on the demo clips: record the demo again.
   A change to the clips' picture in `xtask/src/smoke.rs`: run `docs/demo/clips.sh` too.
-  `docs/demo/record.sh check`, a step of `ci/check.sh`, fails while `demo.txt` differs from what
-  the program prints.
+  `docs/demo/record.sh check`, a step of `ci/check.sh`, fails while `pass.txt` or `fail.txt`
+  differs from what the program prints.
 - An exit code: the exit code table, and `docs/reading-the-output.md`.
 - A limit found or fixed: the list in "Limits" when it is one a user
   would want to know, and always `docs/what-a-pass-does-not-cover.md`, as

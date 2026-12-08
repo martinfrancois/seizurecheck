@@ -58,10 +58,28 @@ where
         .expect("the seizurecheck binary starts")
 }
 
-/// The `seizurecheck` binary of this build, without `NO_COLOR` from the environment.
+/// Runs `seizurecheck` as [`seizurecheck`] does, with `environment` set.
+pub fn seizurecheck_with<I, S>(environment: &[(&str, &str)], arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = command();
+    command
+        .envs(environment.iter().copied())
+        .args(["--threads", &threads_per_test().to_string()])
+        .args(arguments);
+    in_a_directory_of_its_own(command)
+}
+
+/// The `seizurecheck` binary of this build, without the variables that switch colour on or off
+/// from the environment: `NO_COLOR`, and `CLICOLOR` and `CLICOLOR_FORCE`, which anstream reads.
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_seizurecheck"));
-    command.env_remove("NO_COLOR");
+    command
+        .env_remove("NO_COLOR")
+        .env_remove("CLICOLOR")
+        .env_remove("CLICOLOR_FORCE");
     command
 }
 
@@ -90,6 +108,99 @@ fn threads_per_test() -> NonZeroUsize {
         .and_then(|threads| threads.parse::<NonZeroUsize>().ok())
         .unwrap_or(processors);
     NonZeroUsize::new(processors.get() / tests_at_once.get()).unwrap_or(NonZeroUsize::MIN)
+}
+
+/// The rule sets of a summary with their verdict words, in the order the summary gives them, from
+/// each line after the first that starts with a verdict's symbol: ✘ before "fail", ✔ before
+/// "pass".
+pub fn summary_verdicts(summary: &str) -> Vec<(String, String)> {
+    summary
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let (symbol, rest) = line
+                .strip_prefix("✘ ")
+                .map(|rest| ("✘", rest))
+                .or_else(|| line.strip_prefix("✔ ").map(|rest| ("✔", rest)))?;
+            let (name, after) = rest.split_once("  ")?;
+            let verdict = after.trim_start().split(' ').next()?;
+            assert_eq!(
+                (symbol, verdict),
+                if symbol == "✘" {
+                    ("✘", "fail")
+                } else {
+                    ("✔", "pass")
+                },
+                "{line}"
+            );
+            Some((name.to_owned(), verdict.to_owned()))
+        })
+        .collect()
+}
+
+/// The values of a summary's footer lines labelled `label`, such as "Note", each with the lines
+/// that continue it joined by spaces, so a test reads a value whatever its wrap.
+pub fn labelled_values(summary: &str, label: &str) -> Vec<String> {
+    let head = format!("{label:13}");
+    let indent = " ".repeat(13);
+    let mut values: Vec<String> = Vec::new();
+    let mut inside = false;
+    for line in summary.lines() {
+        if let Some(value) = line.strip_prefix(&head).filter(|_| !label.is_empty()) {
+            values.push(value.to_owned());
+            inside = true;
+        } else if let Some(more) = line.strip_prefix(&indent).filter(|_| inside) {
+            if let Some(last) = values.last_mut() {
+                last.push(' ');
+                last.push_str(more);
+            }
+        } else {
+            inside = false;
+        }
+    }
+    values
+}
+
+/// The rows of the rule set `name` in a summary, one for each failure and warning it shows:
+/// the time span, and the words with the lines they wrap over joined by spaces.
+pub fn rows_of(summary: &str, name: &str) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let block = summary
+        .lines()
+        .skip_while(|line| {
+            !(line.starts_with(&format!("✘ {name} ")) || line.starts_with(&format!("✔ {name} ")))
+        })
+        .enumerate()
+        .take_while(|(index, line)| *index == 0 || line.starts_with(' '))
+        .map(|(_, line)| line);
+    for line in block {
+        let columns: Vec<&str> = line
+            .split("  ")
+            .map(str::trim)
+            .filter(|column| !column.is_empty())
+            .collect();
+        // A row starts with its span, two times with a dash between them.
+        match columns.iter().position(|column| {
+            column.contains('–') && column.starts_with(|first: char| first.is_ascii_digit())
+        }) {
+            Some(at) => rows.push((columns[at].to_owned(), columns[at + 1..].join("  "))),
+            None => {
+                if let Some((_, words)) = rows.last_mut() {
+                    words.push(' ');
+                    words.push_str(line.trim());
+                }
+            }
+        }
+    }
+    rows
+}
+
+/// The words of the row of the rule set `name` whose words start with `head`.
+pub fn row_of(summary: &str, name: &str, head: &str) -> (String, String) {
+    rows_of(summary, name)
+        .into_iter()
+        .find(|(_, words)| words.starts_with(head))
+        .unwrap_or_else(|| panic!("no row {head} under {name} in:\n{summary}"))
 }
 
 pub fn text(bytes: &[u8]) -> String {

@@ -18,9 +18,11 @@ use super::spans::OverTheLimit;
 /// A flash on an object that moves: the analysis compares each pixel with
 /// itself and follows no object, so a patch that flashes while it crosses
 /// the frame fast enough gives no pixel more transitions than the limit.
+/// The words say that the flash moves with an object across the picture, so
+/// they don't read as "motion", which does count as flashing (issue 571).
 /// Why the report names it:
 /// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`.
-const MOVING_FLASHES: &str = "flashes on a moving object";
+const MOVING_FLASHES: &str = "flashes on an object that moves across the picture";
 
 /// A flash between the two fields of an interlaced frame: the analysis
 /// measures the frame as decoded, both fields woven into one picture at the

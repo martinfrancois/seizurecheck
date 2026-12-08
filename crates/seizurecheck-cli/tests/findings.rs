@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use support::{
-    Apng, BLACK, Picture, WHITE, rule_set, scratch, seizurecheck, stderr, stdout, write_apng,
+    Apng, BLACK, Picture, WHITE, row_of, rule_set, scratch, seizurecheck, stderr, stdout,
+    summary_verdicts, write_apng,
 };
 
 /// sRGB 128 on a screen with white at 200 cd/m2: about 43.2 cd/m2.
@@ -182,35 +183,6 @@ fn failures<'a>(entry: &'a Value, limit: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// The summary's lines under the rule set whose line starts with `name`, up to the next rule
-/// set or the end of the verdicts.
-fn lines_under<'a>(summary: &'a str, name: &str) -> Vec<&'a str> {
-    summary
-        .lines()
-        .skip_while(|line| !line.starts_with(name))
-        .skip(1)
-        .take_while(|line| line.starts_with("  "))
-        .collect()
-}
-
-/// The lines of the first failure under the rule set `name` whose first line starts with `head`
-/// after its indent: that line and the lines indented under it.
-fn failure_under<'a>(summary: &'a str, name: &str, head: &str) -> Vec<&'a str> {
-    let under = lines_under(summary, name);
-    let start = under
-        .iter()
-        .position(|line| line.starts_with(&format!("  {head}")))
-        .unwrap_or_else(|| panic!("no failure {head} under {name} in:\n{summary}"));
-    std::iter::once(under[start])
-        .chain(
-            under[start + 1..]
-                .iter()
-                .copied()
-                .take_while(|line| line.starts_with("    ")),
-        )
-        .collect()
-}
-
 #[test]
 fn a_pass_through_the_relaxed_tier_is_a_warning() {
     let directory = scratch("a_pass_through_the_relaxed_tier_is_a_warning");
@@ -256,19 +228,18 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
         ),
         "the chart has no line for the start of the tier"
     );
-    // The warning gives one sentence per line.
-    let warning = failure_under(
-        &summary,
-        "NHK/JBA guideline (revision of 1 April 2020)",
-        "Warning: Relaxed tier, 0:00.",
+    // The summary gives the warning's span and its area against the limit it is over; the
+    // clause is in the reports.
+    let (span, words) = row_of(&summary, "NHK/JBA", "warning: ");
+    assert!(span.starts_with("0:00."), "{summary}");
+    assert_eq!(
+        words,
+        "warning: flashing within the limits only under the relaxed tier, on 100% of the frame \
+         (limit 25%)"
     );
-    assert!(
-        warning.iter().any(|line| line.contains("rule 1 (3)")),
-        "{summary}"
-    );
-    assert!(
-        warning.contains(&"    Area: 100% of the frame (the area limit is 25%)."),
-        "{summary}"
+    assert_eq!(
+        summary_verdicts(&summary),
+        [("NHK/JBA".to_owned(), "pass".to_owned())]
     );
 }
 
@@ -316,16 +287,23 @@ fn a_relaxed_tier_warning_under_a_fail_speaks_of_its_flashing_and_not_of_the_vid
         Some(0.0)
     );
     let start = "Relaxed tier, 0:00.";
+    let at = html
+        .find(start)
+        .unwrap_or_else(|| panic!("no relaxed-tier warning in:\n{html}"));
+    let sentence = &html[at..];
+    let words = sentence
+        .split_once(": ")
+        .map(|(_, words)| words)
+        .expect("the warning gives its span first");
+    assert!(words.starts_with(WITHIN_THE_TIER), "{sentence}");
+    // The summary speaks of the flashing of the warning's span too.
+    let (span, words) = row_of(&summary, "NHK/JBA", "warning: ");
+    assert!(span.starts_with("0:00."), "{summary}");
+    assert!(
+        words.starts_with("warning: flashing within the limits only under the relaxed tier"),
+        "{summary}"
+    );
     for text in [&html, &summary] {
-        let at = text
-            .find(start)
-            .unwrap_or_else(|| panic!("no relaxed-tier warning in:\n{text}"));
-        let sentence = &text[at..];
-        let words = sentence
-            .split_once(": ")
-            .map(|(_, words)| words)
-            .expect("the warning gives its span first");
-        assert!(words.starts_with(WITHIN_THE_TIER), "{sentence}");
         assert!(!text.contains("the video passes"), "{text}");
     }
 }
@@ -381,8 +359,17 @@ fn flashing_too_strong_for_the_relaxed_tier_names_the_strength_limit() {
         html.contains("Area with a stronger run: 50% of the frame"),
         "{html}"
     );
-    let under = lines_under(&summary, "NHK/JBA guideline (revision of 1 April 2020)");
-    assert!(under.iter().any(|line| line.contains(limit)), "{summary}");
+    // The summary marks the tier and gives the strength limit with the area of the stronger runs.
+    // The count is the one above which the tier applies, which caps nothing on its own.
+    let (span, words) = row_of(&summary, "NHK/JBA", "luminance flashes");
+    assert_eq!(span, "0:00.87–0:01.37", "{summary}");
+    assert!(
+        words.starts_with(
+            "luminance flashes (relaxed tier): 7+ transitions a second (more than 6), runs of \
+             more than 40 cd/m2 on 50% of the frame (max 25%)"
+        ),
+        "{summary}"
+    );
 }
 
 #[test]
@@ -434,7 +421,7 @@ fn flashing_too_long_for_the_relaxed_tier_gives_its_duration() {
         16,
     );
 
-    let (code, report, html, _) = nhk_jba(&directory, &video);
+    let (code, report, html, summary) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(1));
     let entry = rule_set(&report, "nhk-jba-2020");
@@ -460,6 +447,17 @@ fn flashing_too_long_for_the_relaxed_tier_gives_its_duration() {
         html.contains("Limit: the duration of the relaxed tier, flashing from 0:00."),
         "{html}"
     );
+    // The failure starts once the flashing has lasted too long, so the summary says when it
+    // began.
+    let (_, words) = row_of(&summary, "NHK/JBA", "luminance flashes");
+    assert!(
+        words.starts_with(
+            "luminance flashes (relaxed tier): 7+ transitions a second (more than 6), lasted "
+        ),
+        "{summary}"
+    );
+    assert!(words.contains(" s from 0:00."), "{summary}");
+    assert!(words.contains(" (max 2 s), "), "{summary}");
 }
 
 #[test]
@@ -511,17 +509,13 @@ fn scene_changes_fail_with_their_count_and_the_largest_scene_change() {
         )),
         "{html}"
     );
-    let failure = failure_under(
-        &summary,
-        "NHK/JBA guideline (revision of 1 April 2020)",
-        "Scene changes, 0:00.50 to 0:01.75, rule 2:",
-    );
-    assert_eq!(
-        failure[1..],
-        [
-            "    at least 4 scene changes in one second (the limit is 3; more than 3 fails)",
-            &format!("    Largest scene change: {area}")
-        ],
+    let (span, words) = row_of(&summary, "NHK/JBA", "scene changes");
+    assert_eq!(span, "0:00.50–0:01.75", "{summary}");
+    assert!(
+        words.starts_with(
+            "scene changes: 4+ scene changes a second (max 3), largest scene change 100% of the \
+             frame (80% or more makes one)"
+        ),
         "{summary}"
     );
     for text in [&html, &summary] {
@@ -696,17 +690,20 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     let iso_failure = &failures(rule_set(&report, "iso-9241-391"), "pattern_area")[0];
     assert_eq!(iso_failure["clause"], "5.3", "{iso_failure}");
     assert!(html.contains("<p>Clause: 5.3</p>"), "{html}");
-    for name in ["ITU-R BT.1702-3 (11/2023)", "NHK/JBA guideline"] {
-        failure_under(&summary, name, "Stationary pattern, 0:00.45 to ");
+    // The summary gives the pairs and the area against their limits: a pattern of 6 or more
+    // pairs counts under ITU-R, and 40% of the frame or more fails. What the check found and
+    // the clause are in the reports.
+    for name in ["ITU-R BT.1702-3", "Ofcom", "NHK/JBA"] {
+        let (span, words) = row_of(&summary, name, "stationary pattern");
+        assert!(span.starts_with("0:00.45–"), "{name}: {summary}");
+        assert_eq!(
+            words,
+            "stationary pattern: 64 light-dark stripe pairs (below 6), 100% of the frame (max 40%)",
+            "{name}: {summary}"
+        );
     }
-    let iso = failure_under(&summary, "ISO 9241-391", "Stationary pattern, 0:00.45 to ");
-    assert!(iso[0].ends_with(", 5.3:"), "{summary}");
-    assert_eq!(
-        iso.last(),
-        Some(
-            &"    The clause is a recommendation; seizurecheck reports a pattern over its limits \
-              as a failure."
-        ),
+    assert!(
+        !summary.contains("The clause is a recommendation"),
         "{summary}"
     );
 
@@ -758,10 +755,9 @@ fn a_pattern_shown_for_less_than_half_a_second_is_a_warning() {
     );
     assert_eq!(warning["area"]["limit"], 0.25);
     assert!(html.contains("Short pattern, 0:01.00 to "), "{html}");
-    assert!(
-        summary.contains("  Warning: Short pattern, 0:01.00 to "),
-        "{summary}"
-    );
+    let (span, words) = row_of(&summary, "ITU-R BT.1702-3", "warning: a pattern on ");
+    assert!(span.starts_with("0:01.00–"), "{summary}");
+    assert!(words.contains(" left before 0.5 s;"), "{summary}");
 }
 
 #[test]
@@ -805,24 +801,25 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
     assert_eq!(
         warned,
         [
+            ("iso-9241-391", "5.2.4"),
+            ("iso-9241-391", "5.2.4"),
             ("itu-r-bt1702-3", "Annex 1, Guideline 1"),
             ("itu-r-bt1702-3", "Annex 1, Guideline 1"),
             ("ofcom-annex-1", "Annex 1, paragraph 2"),
             ("ofcom-annex-1", "Annex 1, paragraph 2"),
-            ("iso-9241-391", "5.2.4"),
-            ("iso-9241-391", "5.2.4"),
         ]
     );
     let warning = &rule_set(&report, "itu-r-bt1702-3")["warnings"][0];
     assert_eq!(warning["area"]["share"], 0.5);
     assert_eq!(warning["area"]["limit"], 0.25);
     assert!(html.contains("Extended flashing, 0:0"), "{html}");
-    let under = lines_under(&summary, "ITU-R BT.1702-3");
+    let (span, words) = row_of(&summary, "ITU-R BT.1702-3", "warning: ");
+    assert!(span.starts_with("0:0"), "{summary}");
     assert!(
-        under.iter().any(|line| line
-            .trim_start()
-            .starts_with("Warning: Extended flashing, 0:0")),
-        "no warning line in:\n{summary}"
+        words.starts_with(
+            "warning: flashing near the limits for a long stretch, on 50% of the frame"
+        ),
+        "{summary}"
     );
 }
 
@@ -983,18 +980,15 @@ fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
         )),
         "{html}"
     );
-    let failure = failure_under(&summary, "ITU-R BT.1702-3", "Luminance flashes, ");
-    assert_eq!(failure[failure.len() - 2..], MOTION_NOTE, "{summary}");
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "luminance flashes");
+    assert!(words.contains(MOTION_NOTE), "{summary}");
     assert!(!summary.contains(MOTION_COUNTS_AS_FLASHING), "{summary}");
 }
 
-/// The two lines under a failure whose transitions are all balanced. Each fits 110 columns.
-const MOTION_NOTE: [&str; 2] = [
-    "    100% of the transitions of this failure are balanced, so it may be a false alarm if \
-     motion alone made them.",
-    "    It is real if an area flashes. Either way they count as flashing; the report's stills \
-     show which.",
-];
+/// What the summary says after the values of a failure whose transitions are all balanced.
+const MOTION_NOTE: &str = "100% of the transitions of this failure are balanced: it may be a \
+     false alarm if motion alone made them, real if an area flashes; they count as flashing either \
+     way, and the report's stills show which";
 
 /// Square dots of 2 pixels in a checkerboard, black on white, or white on black when
 /// `inverted`. The dots are bold text: they cover half of the frame and half of every box of 4
@@ -1056,8 +1050,8 @@ fn text_that_flashes_against_its_background_carries_the_note_in_every_report() {
     );
     // Inside the HTML report the stills are those of the report itself.
     assert!(!html.contains("the HTML report"), "{html}");
-    let failure = failure_under(&summary, "ITU-R BT.1702-3", "Luminance flashes, ");
-    assert_eq!(failure[failure.len() - 2..], MOTION_NOTE, "{summary}");
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "luminance flashes");
+    assert!(words.contains(MOTION_NOTE), "{summary}");
 }
 
 #[test]

@@ -265,9 +265,9 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
                         (Html::Off, _) | (Html::Automatic, None) => summary::FullReport::Off,
                     },
                 },
-                colour(),
             ),
         },
+        check.colour,
     )?;
     Ok(exit_code)
 }
@@ -607,13 +607,6 @@ fn wanted_stills(entries: &[Entry], clock: Clock) -> Result<Vec<Wanted>, mapping
     Ok(wanted)
 }
 
-/// Whether the summary gets colour: only on a terminal, and never when `NO_COLOR` is set to
-/// anything but the empty string (<https://no-color.org>).
-fn colour() -> bool {
-    let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
-    io::stdout().is_terminal() && !no_color
-}
-
 /// Where the automatic HTML report went, or why it went nowhere.
 type AutomaticPlaced = Result<PathBuf, String>;
 
@@ -628,6 +621,7 @@ fn write_everything(
     files: &[(PathBuf, String)],
     automatic: Option<Automatic<'_>>,
     standard_output: impl FnOnce(Option<AutomaticPlaced>) -> String,
+    colour: anstream::ColorChoice,
 ) -> Result<(), NoVerdict> {
     let mut placed: Vec<(PathBuf, File)> = Vec::new();
     let result = (|| {
@@ -647,7 +641,16 @@ fn write_everything(
         }
         let automatic = automatic.map(|automatic| place_automatic(&automatic, &mut placed));
         let text = standard_output(automatic);
-        let mut out = io::stdout().lock();
+        // anstream keeps the summary's styles for a terminal that shows them, with NO_COLOR
+        // unset, and strips them otherwise; on Windows it turns the console's colours on. auto
+        // colours a terminal only, so CLICOLOR_FORCE colours no pipe.
+        let stdout = io::stdout().lock();
+        let colour = if colour == anstream::ColorChoice::Auto && !stdout.is_terminal() {
+            anstream::ColorChoice::Never
+        } else {
+            colour
+        };
+        let mut out = anstream::AutoStream::new(stdout, colour);
         out.write_all(text.as_bytes())
             .and_then(|()| out.flush())
             .map_err(|error| NoVerdict::run(format!("cannot write to standard output: {error}")))
@@ -860,6 +863,7 @@ mod tests {
             ],
             None,
             |_| String::new(),
+            anstream::ColorChoice::Never,
         );
 
         assert_eq!(

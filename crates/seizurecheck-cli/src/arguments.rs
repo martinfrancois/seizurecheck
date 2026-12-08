@@ -54,6 +54,8 @@ pub struct Check {
     /// The bytes the analysis may hold, as `--memory-mb` states them, or `None` for what the
     /// system has available.
     pub memory: Option<u64>,
+    /// Whether the summary is coloured: on a terminal, or always, or never.
+    pub colour: anstream::ColorChoice,
 }
 
 /// Where the HTML report is written.
@@ -172,6 +174,12 @@ struct Arguments {
     #[arg(long, value_name = "MEGABYTES", value_parser = megabytes)]
     memory_mb: Option<u64>,
 
+    /// When to colour the summary: auto colours it when standard output is a terminal and the
+    /// environment variable `NO_COLOR` is unset or empty; always and never decide it for any
+    /// output. A verdict is a symbol and a word in every case.
+    #[arg(long, value_name = "WHEN", value_enum, default_value_t = clap::ColorChoice::Auto)]
+    color: clap::ColorChoice,
+
     /// Print this help. Takes no other argument.
     #[arg(long)]
     help: bool,
@@ -258,6 +266,11 @@ pub fn parse(arguments: &[OsString]) -> Request {
         memory: parsed
             .memory_mb
             .map(|megabytes| megabytes * memory::MEGABYTE),
+        colour: match parsed.color {
+            clap::ColorChoice::Auto => anstream::ColorChoice::Auto,
+            clap::ColorChoice::Always => anstream::ColorChoice::Always,
+            clap::ColorChoice::Never => anstream::ColorChoice::Never,
+        },
     })
 }
 
@@ -356,12 +369,17 @@ pub fn help(ffmpeg_version: &str) -> String {
         .max()
         .unwrap_or(0);
     for rule_set in &offered {
+        // The short name, as the summary gives it, then the full name where it says more.
+        let full = if rule_set.standard == rule_set.short_name {
+            rule_set.edition.to_owned()
+        } else {
+            format!("{}, {}", rule_set.standard, rule_set.edition)
+        };
         let _ = writeln!(
             after,
-            "  {:width$}  {}, {}",
+            "  {:width$}  {}: {full}",
             rule_set.id.as_str(),
-            rule_set.standard,
-            rule_set.edition
+            rule_set.short_name,
         );
     }
     let _ = write!(

@@ -179,11 +179,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
 - [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166 and ADR 0355
 - [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289 and ADR 0355
-- [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause, narrowed by ADR 0355
+- [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause, narrowed by ADR 0355 and ADR 0362
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
-  the report names flashes on a moving object, and on interlaced files flashes between the two
-  fields, as not checked
+  the report names flashes on an object that moves across the picture, and on interlaced files
+  flashes between the two fields, as not checked, narrowed by ADR 0362
 - [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing
 - [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
   report links one page of what a pass does not cover, and a test ties the page to the code
@@ -320,11 +320,12 @@ The program:
   the report is written to a new temporary file beside its destination
 - [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
   HTML report without being asked, in the working directory or else the temporary directory, and
-  `--no-html` turns it off
+  `--no-html` turns it off, narrowed by ADR 0362
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file, narrowed by ADR 0356
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
-  printed to a terminal replace control characters with their escapes, narrowed by ADR 0356
+  printed to a terminal replace control characters with their escapes, narrowed by ADR 0356 and
+  ADR 0362
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
@@ -338,16 +339,19 @@ The program:
 - [ADR 0113](adr/0113-only-the-selected-rule-sets-are-analysed.md): only the selected rule sets
   are analysed
 - [ADR 0114](adr/0114-the-summary-uses-the-words-of-the-html-report.md): the summary uses the
-  words of the HTML report, narrowed by ADR 0355
+  words of the HTML report, narrowed by ADR 0355 and ADR 0362
 - [ADR 0355](adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md):
   the summary gives the answer first, the first failure of each rule set with one value per line,
   and leaves the interpretations, the lenient readings, the evidence notes and the light model to
-  the reports
+  the reports, narrowed by ADR 0362
+- [ADR 0362](adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the
+  summary is one aligned row per rule set by short name, in the reader's order that every output
+  takes, with a bold answer, coloured symbols and a footer of labelled values
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
-  narrowed by ADR 0355
+  narrowed by ADR 0355 and ADR 0362
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md): the first name, superseded by ADR 0328
 - [ADR 0328](adr/0328-the-name-is-seizurecheck.md): the name is seizurecheck, with the tagline "find
@@ -698,13 +702,15 @@ How the work is run:
 - [ADR 0037](adr/0037-build-order.md): the build order
 - [ADR 0350](adr/0350-the-readme-serves-six-goals-for-the-person-with-a-video.md): the README
   serves six goals for the person with a video, in the order of [The README](agents/readme.md),
-  with a demo recorded from a script that passes every rule set, narrowed by ADR 0360
+  with a demo recorded from a script that passes every rule set, narrowed by ADR 0360 and ADR 0363
 - [ADR 0358](adr/0358-the-demo-clips-are-stored-as-h264-mp4-encoded-once-in-a-pinned-container.md):
   the demo clips are stored as H.264 MP4, encoded once in a pinned container
 - [ADR 0360](adr/0360-each-part-of-the-readme-takes-the-form-that-fits-it.md): each part of the
   README takes the form that fits it, in the reader's order, for users of the program only
 - [ADR 0361](adr/0361-the-docs-name-martinfrancois-for-his-decisions-and-the-maintainer-for-role-rules.md):
   the docs name martinfrancois for his decisions and the maintainer for role rules
+- [ADR 0363](adr/0363-the-demo-is-two-recordings-that-play-once.md): the demo is two recordings,
+  of a clip that passes and of one that fails, that play once and stop on their last frame
 
 ## Reference set
 

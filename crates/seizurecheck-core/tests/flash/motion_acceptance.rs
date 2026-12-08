@@ -134,7 +134,7 @@ fn new_noise_in_blocks_of_4_and_8_pixels_fails_every_rule_set() {
 /// `RULE_SETS`. The proposal admits a transition only where a quarter of a
 /// window changes the same way within 20 ms
 /// (`docs/adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md`).
-const ALL_BUT_THE_TRACE_PROPOSAL: OfEveryRuleSet = [true, true, true, true, false, true];
+const ALL_BUT_THE_TRACE_PROPOSAL: OfEveryRuleSet = [true, false, true, true, true, true];
 
 /// A quarter of 1920 by 1080 in each direction, 480 by 270. The windows and the limits
 /// follow the frame, so a square of 4 pixels here covers the share of the

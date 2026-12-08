@@ -36,15 +36,18 @@ pub struct Report {
     /// The part of the file the verdicts cover, or null when they cover the whole file.
     pub(crate) time_range: Option<TimeRange>,
     pub(crate) viewing_condition: ViewingCondition,
-    /// What seizurecheck does not check yet, for example flashes on a moving object. A pass says
-    /// nothing about these. They are some of the cases a pass does not cover, and
+    /// What seizurecheck does not check yet, for example flashes on an object that moves across
+    /// the picture. A pass says nothing about these. They are some of the cases a pass does not
+    /// cover, and
     /// `what_a_pass_does_not_cover` names the page that lists all of them.
     pub(crate) not_checked: Vec<String>,
     /// The page that lists every known case a pass does not cover, as a path in the seizurecheck
     /// repository at the release of `tool_version`, for example
     /// `docs/what-a-pass-does-not-cover.md`.
     pub(crate) what_a_pass_does_not_cover: String,
-    /// One entry per analysed rule set, in the order they were analysed.
+    /// One entry per analysed rule set. The command writes them in seizurecheck's order of rule
+    /// sets: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA. A caller that
+    /// looks for one rule set finds it by its `id`; the order is for reading.
     pub(crate) rule_sets: Vec<RuleSetResult>,
 }
 
@@ -376,8 +379,13 @@ pub enum ViewingCondition {
 pub struct RuleSetResult {
     /// Stable identifier of the rule set, for example `itu-r-bt1702-3`.
     pub id: String,
-    /// The standard and edition, or the proposal, as a reader knows it.
+    /// The standard, or the proposal, as a reader knows it.
     pub name: String,
+    /// The edition of the text the rule set follows, such as `issue of 18 July 2017`.
+    pub edition: String,
+    /// The short name a reader knows the rule set by, such as `WCAG 2.3.1`, as the summary, the
+    /// HTML report's list of verdicts and `--help` give it.
+    pub short_name: String,
     /// Whether the rule set is a published standard or a proposal.
     pub kind: RuleSetKind,
     /// The rule set's analysis version: it goes up whenever a change could alter any verdict

@@ -137,8 +137,6 @@ pub fn offered_rule_sets() -> Vec<RuleSet> {
 pub struct Entry {
     /// The entry of the report.
     pub result: report::RuleSetResult,
-    /// The edition of the rule set's text, for the summary.
-    pub edition: &'static str,
     /// For each failure of `result`, in its order, the frame its still shows and the part of the
     /// frame to outline.
     pub stills: Vec<StillOf>,
@@ -237,6 +235,8 @@ fn entry(
     let result = report::RuleSetResult {
         id: rule_set.id.as_str().to_owned(),
         name: rule_set.standard.to_owned(),
+        short_name: rule_set.short_name.to_owned(),
+        edition: rule_set.edition.to_owned(),
         kind: if rule_set.id.is_proposal() {
             report::RuleSetKind::Proposal
         } else {
@@ -260,11 +260,7 @@ fn entry(
         }],
         pattern_rule: rule_set.pattern.is_some(),
     };
-    Ok(Entry {
-        result,
-        edition: rule_set.edition,
-        stills,
-    })
+    Ok(Entry { result, stills })
 }
 
 /// What the lenient readings do to one failure, in the report's fields.
@@ -1350,7 +1346,8 @@ mod tests {
         ("Window", "height", "the window's size"),
         ("RuleSet", "id", "the identifier and the kind"),
         ("RuleSet", "standard", "the name"),
-        ("RuleSet", "edition", "the summary and the help"),
+        ("RuleSet", "short_name", "the short name"),
+        ("RuleSet", "edition", "the edition"),
         ("RuleSet", "analysis_version", "the analysis version"),
         (
             "RuleSet",

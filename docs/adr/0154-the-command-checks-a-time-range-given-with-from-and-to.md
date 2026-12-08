@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The command checks a time range given with --from and --to
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the summary gives the range in one value labelled "Checked".
+
 Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md):
 the summary gives the time range right after its first line, which counts the verdicts, one
 sentence per line, and says "seizurecheck read from" in place of "as if the file began at".

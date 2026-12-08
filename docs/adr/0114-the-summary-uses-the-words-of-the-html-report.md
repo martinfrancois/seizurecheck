@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The summary uses the words of the HTML report
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the summary takes brief words from the report crate, with each value
+against its limit, in place of the sentences of the HTML report.
+
 Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md), which keeps the words of the HTML report in the summary but
 puts each measurement of a failure on a line of its own and leaves the photometric model to the
 reports.

@@ -110,7 +110,7 @@ dl.about dd { margin: 0; }
 
 
 
-<p class="not-covered">seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them. These are not the only cases a pass does not cover. The page <a href="https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md">what a pass does not cover</a> lists every known one.</p>
+<p class="not-covered">seizurecheck does not check flashes on an object that moves across the picture yet, so a pass says nothing about them. These are not the only cases a pass does not cover. The page <a href="https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md">what a pass does not cover</a> lists every known one.</p>
 </header>
 <main>
 
@@ -123,19 +123,19 @@ dl.about dd { margin: 0; }
 <ul class="summary">
 
 <li>
+<p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-wcag-2-3-1">WCAG 2.3.1</a></p>
+<p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50.</p>
+<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p><p class="note">The video would still fail under the lenient readings seizurecheck evaluates for this rule set.</p>
+</li>
+
+<li>
 <p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-itu-r-bt1702-3">ITU-R BT.1702-3</a></p>
 <p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.2% of the frame (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50. 1 more failure below.</p>
 <p class="note">The video would still fail under the lenient readings seizurecheck evaluates for this rule set.</p>
 </li>
 
 <li>
-<p><span class="verdict fail">Fails</span> <a class="name" href="#rule-set-wcag-2-3-1">WCAG 2.2 Success Criterion 2.3.1</a></p>
-<p>Luminance flashes: 8 transitions in one second (the limit is 6; more than 6 fails), over 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails), from 0:02.23 to 0:03.50.</p>
-<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p><p class="note">The video would still fail under the lenient readings seizurecheck evaluates for this rule set.</p>
-</li>
-
-<li>
-<p><span class="verdict pass">Passes</span> <a class="name" href="#rule-set-nhk-jba-2020">NHK/JBA guideline, revision of 1 April 2020</a></p>
+<p><span class="verdict pass">Passes</span> <a class="name" href="#rule-set-nhk-jba-2020">NHK/JBA</a></p>
 <p>No failures, 1 warning.</p>
 
 </li>
@@ -146,13 +146,92 @@ dl.about dd { margin: 0; }
 <section aria-labelledby="disagree-heading">
 <h2 id="disagree-heading">Why rule sets can disagree</h2>
 <p>Each rule set has its own limits and measures flash area its own way. WCAG and the Trace proposal measure it within a small part of the viewer's vision, so a small flash area can fail them. Broadcast standards measure it against the whole frame. A video can pass one rule set and fail another, and seizurecheck gives no verdict across rule sets. A pass means the video meets that rule set's limits as seizurecheck measures them, nothing more.</p>
-<p>Two transitions, one up and one down in luminance or into and out of saturated red, make one flash. This report never plays the video and nothing in it moves; it shows still frames only.</p>
+<p>Two transitions, one up and one down in luminance or into and out of saturated red, make one flash. The verdicts rest on 3 interpretations, each listed under its rule set. This report never plays the video and nothing in it moves; it shows still frames only.</p>
+</section>
+
+<section class="rule-set" id="rule-set-wcag-2-3-1" aria-labelledby="rule-set-wcag-2-3-1-heading">
+<header>
+<h2 id="rule-set-wcag-2-3-1-heading">WCAG 2.2 Success Criterion 2.3.1</h2>
+<p><span class="verdict fail">Fails</span> <span class="note">text of WCAG 2.2, measured with the current red definition, analysis version 1</span></p>
+<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p><p class="note">The video would still fail under the lenient readings seizurecheck evaluates for this rule set.</p>
+<p>Window of the area limit: 341 x 256 pixels of the frame.</p>
+<p>Light measured with the sRGB curve, white at 200 cd/m2.</p>
+</header>
+
+<h3>Failures</h3>
+<div class="failures">
+
+<article class="card failure">
+<h3>Luminance flashes, 0:02.23 to 0:03.50</h3>
+<p>Clause: Success Criterion 2.3.1, general flash threshold</p>
+<ul class="measurements">
+<li>8 transitions in one second (the limit is 6; more than 6 fails)</li>
+<li>Flash area: 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails)</li>
+
+</ul>
+<p class="rests-on">seizurecheck evaluates no lenient reading for this kind of failure.</p>
+
+
+<div class="stills">
+
+<figure>
+<svg viewBox="0 0 64 36" role="img" aria-label="Frame at 0:02.33, flash area outlined">
+<image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkCAIAAAC2bqvFAAAATElEQVR4nO3PsQnAMBAEQcm4/5bfmVEHi2AmOi7bdx1m5t977yv+Z11OQE1ATUBNQE1ATUBNQE1ATUBNQE1ATUBNQE1ATUBNQE1A7QNDNBhI5SXWXQAAAABJRU5ErkJggg==" x="0" y="0" width="64" height="36"/>
+<rect class="outline-outer" x="8" y="4" width="32" height="20"/>
+<rect class="outline-inner" x="8" y="4" width="32" height="20"/>
+</svg>
+<figcaption>Frame at 0:02.33, flash area outlined</figcaption>
+</figure>
+
+</div>
+
+</article>
+
+</div>
+
+
+<div class="drawing">
+<h3>Timeline</h3>
+<svg class="timeline" viewBox="0 0 1000.0 40" preserveAspectRatio="none" role="img" aria-label="Failures and warnings over the video">
+<rect class="track" x="0" y="19" width="1000.0" height="2"/>
+<rect class="bar-fail" x="223.3" y="2" width="126.7" height="16"/>
+
+</svg>
+<div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
+<ul class="legend"><li><span class="swatch-fail"></span>Failures, top row</li><li><span class="swatch-warning"></span>Warnings, bottom row</li></ul>
+
+<ul class="entries"><li>0:02.23 to 0:03.50: luminance flashes fail</li></ul>
+
+</div>
+<div class="drawing">
+<h3>Transition count over time</h3>
+<p>Highest count: 8 transitions in one second, from 0:01.23 to 0:03.50.</p>
+<svg class="count-chart" viewBox="0 0 1000.0 200.0" preserveAspectRatio="none" role="img" aria-label="Transitions in the last second over the video, from 0 to 9">
+<line class="limit limit-first" x1="0" y1="73.3" x2="1000.0" y2="73.3"/>
+<polyline class="series-luminance" points="0.0,200.0 123.3,200.0 123.3,31.1 350.0,31.1 350.0,200.0 1000.0,200.0"/><polyline class="series-red" points="0.0,200.0 1000.0,200.0"/>
+</svg>
+<div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
+<p>The chart shows the count during the failures only. Counts at or below the limit are not recorded, so the line stays at zero there.</p>
+<p class="note">Vertical scale: 0 to 9 in one second. The rule set fails above its limit line when the flash area is large enough.</p>
+<ul class="legend">
+<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-luminance" x1="0" y1="6" x2="32" y2="6"/></svg>Luminance flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-red" x1="0" y1="6" x2="32" y2="6"/></svg>Red flashes</li>
+<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: 6; more than 6 fails</li>
+</ul>
+</div>
+<h3>Interpretations this verdict relies on</h3>
+<p>None.</p>
+
+<h3>Evidence behind the limits</h3>
+<ul class="entries">
+<li>The distance of 0.2 on the CIE 1976 u&#39;v&#39; diagram rests on thin evidence. <a href="https://github.com/martinfrancois/seizurecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Sources</a> <span class="note">(red-distance-has-thin-evidence)</span></li>
+</ul>
+
 </section>
 
 <section class="rule-set" id="rule-set-itu-r-bt1702-3" aria-labelledby="rule-set-itu-r-bt1702-3-heading">
 <header>
 <h2 id="rule-set-itu-r-bt1702-3-heading">ITU-R BT.1702-3</h2>
-<p><span class="verdict fail">Fails</span> <span class="note">analysis version 3</span></p>
+<p><span class="verdict fail">Fails</span> <span class="note">11/2023, analysis version 3</span></p>
 <p class="note">The video would still fail under the lenient readings seizurecheck evaluates for this rule set.</p>
 
 <p>Light measured with a BT.1886 display, white at 200 cd/m2.</p>
@@ -250,89 +329,10 @@ dl.about dd { margin: 0; }
 
 </section>
 
-<section class="rule-set" id="rule-set-wcag-2-3-1" aria-labelledby="rule-set-wcag-2-3-1-heading">
-<header>
-<h2 id="rule-set-wcag-2-3-1-heading">WCAG 2.2 Success Criterion 2.3.1</h2>
-<p><span class="verdict fail">Fails</span> <span class="note">analysis version 1</span></p>
-<p class="note">The text has no pattern rule, so this verdict says nothing about patterns.</p><p class="note">The video would still fail under the lenient readings seizurecheck evaluates for this rule set.</p>
-<p>Window of the area limit: 341 x 256 pixels of the frame.</p>
-<p>Light measured with the sRGB curve, white at 200 cd/m2.</p>
-</header>
-
-<h3>Failures</h3>
-<div class="failures">
-
-<article class="card failure">
-<h3>Luminance flashes, 0:02.23 to 0:03.50</h3>
-<p>Clause: Success Criterion 2.3.1, general flash threshold</p>
-<ul class="measurements">
-<li>8 transitions in one second (the limit is 6; more than 6 fails)</li>
-<li>Flash area: 25.7% of a 341 x 256 pixel window at column 800, row 400 (the limit is 25%; more than 25% fails)</li>
-
-</ul>
-<p class="rests-on">seizurecheck evaluates no lenient reading for this kind of failure.</p>
-
-
-<div class="stills">
-
-<figure>
-<svg viewBox="0 0 64 36" role="img" aria-label="Frame at 0:02.33, flash area outlined">
-<image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkCAIAAAC2bqvFAAAATElEQVR4nO3PsQnAMBAEQcm4/5bfmVEHi2AmOi7bdx1m5t977yv+Z11OQE1ATUBNQE1ATUBNQE1ATUBNQE1ATUBNQE1ATUBNQE1A7QNDNBhI5SXWXQAAAABJRU5ErkJggg==" x="0" y="0" width="64" height="36"/>
-<rect class="outline-outer" x="8" y="4" width="32" height="20"/>
-<rect class="outline-inner" x="8" y="4" width="32" height="20"/>
-</svg>
-<figcaption>Frame at 0:02.33, flash area outlined</figcaption>
-</figure>
-
-</div>
-
-</article>
-
-</div>
-
-
-<div class="drawing">
-<h3>Timeline</h3>
-<svg class="timeline" viewBox="0 0 1000.0 40" preserveAspectRatio="none" role="img" aria-label="Failures and warnings over the video">
-<rect class="track" x="0" y="19" width="1000.0" height="2"/>
-<rect class="bar-fail" x="223.3" y="2" width="126.7" height="16"/>
-
-</svg>
-<div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
-<ul class="legend"><li><span class="swatch-fail"></span>Failures, top row</li><li><span class="swatch-warning"></span>Warnings, bottom row</li></ul>
-
-<ul class="entries"><li>0:02.23 to 0:03.50: luminance flashes fail</li></ul>
-
-</div>
-<div class="drawing">
-<h3>Transition count over time</h3>
-<p>Highest count: 8 transitions in one second, from 0:01.23 to 0:03.50.</p>
-<svg class="count-chart" viewBox="0 0 1000.0 200.0" preserveAspectRatio="none" role="img" aria-label="Transitions in the last second over the video, from 0 to 9">
-<line class="limit limit-first" x1="0" y1="73.3" x2="1000.0" y2="73.3"/>
-<polyline class="series-luminance" points="0.0,200.0 123.3,200.0 123.3,31.1 350.0,31.1 350.0,200.0 1000.0,200.0"/><polyline class="series-red" points="0.0,200.0 1000.0,200.0"/>
-</svg>
-<div class="axis"><span>0:00.00</span><span>0:10.00</span></div>
-<p>The chart shows the count during the failures only. Counts at or below the limit are not recorded, so the line stays at zero there.</p>
-<p class="note">Vertical scale: 0 to 9 in one second. The rule set fails above its limit line when the flash area is large enough.</p>
-<ul class="legend">
-<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-luminance" x1="0" y1="6" x2="32" y2="6"/></svg>Luminance flashes</li><li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="series-red" x1="0" y1="6" x2="32" y2="6"/></svg>Red flashes</li>
-<li><svg viewBox="0 0 32 12" aria-hidden="true"><line class="limit limit-first" x1="0" y1="6" x2="32" y2="6"/></svg>Limit for luminance flashes and red flashes: 6; more than 6 fails</li>
-</ul>
-</div>
-<h3>Interpretations this verdict relies on</h3>
-<p>None.</p>
-
-<h3>Evidence behind the limits</h3>
-<ul class="entries">
-<li>The distance of 0.2 on the CIE 1976 u&#39;v&#39; diagram rests on thin evidence. <a href="https://github.com/martinfrancois/seizurecheck/blob/main/docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md">Sources</a> <span class="note">(red-distance-has-thin-evidence)</span></li>
-</ul>
-
-</section>
-
 <section class="rule-set" id="rule-set-nhk-jba-2020" aria-labelledby="rule-set-nhk-jba-2020-heading">
 <header>
 <h2 id="rule-set-nhk-jba-2020-heading">NHK/JBA guideline, revision of 1 April 2020</h2>
-<p><span class="verdict pass">Passes</span> <span class="note">analysis version 1</span></p>
+<p><span class="verdict pass">Passes</span> <span class="note">revision of 1 April 2020, analysis version 1</span></p>
 
 
 <p>Light measured with the PQ curve at the luminance it codes, up to 10,000 cd/m2.</p>

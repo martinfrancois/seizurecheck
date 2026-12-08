@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Messages printed to a terminal replace control characters
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the line labelled "Report" gives the path of the HTML
+report, escaped the same way, and keeps its spaces as they are.
+
 Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): the summary's last line gives the path of the HTML report, with
 each control character written as its escape by `terminal::line`.
 

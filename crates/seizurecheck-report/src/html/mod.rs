@@ -5,6 +5,7 @@
 //! from the input file can't add markup. Why it is built this way is in
 //! `docs/adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md`.
 
+mod brief;
 mod format;
 mod palette;
 mod view;
@@ -142,6 +143,14 @@ impl TimeRange {
         view::time_range_note(self)
     }
 
+    /// The time range in the brief words of the terminal summary, for example "0:02.00–0:05.00
+    /// only, read from 0:00.85; the verdicts say nothing about the rest of the file, and a
+    /// check of the whole file can differ in this range".
+    #[must_use]
+    pub fn in_brief_words(self) -> String {
+        brief::time_range(self)
+    }
+
     /// The sentences of [`TimeRange::in_words`], each on its own.
     #[must_use]
     pub fn in_sentences(self) -> [String; 4] {
@@ -194,6 +203,15 @@ impl ViewingCondition {
     #[must_use]
     pub fn assumption_in_words(&self, patterns: bool) -> Option<String> {
         view::viewing_assumption(self, patterns)
+    }
+
+    /// The viewing condition in the brief words of the terminal summary, for example "assumed
+    /// 1920×1080 full screen, patterns seen from 3.2–9 screen heights away", with the distances
+    /// of patterns only when `patterns` is true, or "509×286 mm, seen from 711 mm, as you
+    /// stated".
+    #[must_use]
+    pub fn in_brief_words(&self, patterns: bool) -> String {
+        brief::viewing(self, patterns)
     }
 }
 
@@ -250,6 +268,14 @@ impl Failure {
         view::lenient_readings(self, interpretations)
     }
 
+    /// The failure in the brief words of the terminal summary: its kind and each measured value
+    /// against its limit, for example "luminance flashes: 7+ transitions a second (max 6), 56.2%
+    /// of the frame (max 25%)".
+    #[must_use]
+    pub fn in_brief_words(&self) -> String {
+        brief::failure(self)
+    }
+
     /// What the HTML report says of a failure whose clause is a recommendation, or `None`.
     #[must_use]
     pub fn recommendation_in_words(&self) -> Option<&'static str> {
@@ -276,6 +302,14 @@ impl RuleSetResult {
 }
 
 impl Warning {
+    /// The warning in the brief words of the terminal summary: what it means and its area,
+    /// for example "warning: flashing within the limits only under the relaxed tier, on 100% of
+    /// the frame (limit 25%)".
+    #[must_use]
+    pub fn in_brief_words(&self) -> String {
+        brief::warning(self)
+    }
+
     /// The warning in the words of the HTML report: its kind, span, what it means, its clause
     /// and its area.
     #[must_use]
