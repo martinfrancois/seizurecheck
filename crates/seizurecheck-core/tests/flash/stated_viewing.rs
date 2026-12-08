@@ -134,7 +134,7 @@ fn a_length_can_be_one_kilometre_at_most() {
         ViewingCondition::stated(Screen::Diagonal(metres(1_000_000_000)), metres(1)).map(
             |condition| match condition {
                 ViewingCondition::Stated(stated) => Some(stated.screen()),
-                ViewingCondition::Default => None,
+                ViewingCondition::Default | ViewingCondition::ShownAt(_) => None,
             }
         ),
         Ok(Some(Screen::Diagonal(metres(1_000_000_000))))
@@ -150,7 +150,7 @@ fn a_length_can_be_one_kilometre_at_most() {
     assert_eq!(
         ViewingCondition::stated(sides, metres(1)).map(|condition| match condition {
             ViewingCondition::Stated(stated) => Some(stated.screen()),
-            ViewingCondition::Default => None,
+            ViewingCondition::Default | ViewingCondition::ShownAt(_) => None,
         }),
         Ok(Some(sides))
     );

@@ -33,7 +33,9 @@ use seizurecheck_core::rule_set::{
 use seizurecheck_core::time_range::Seconds;
 use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
+    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
     DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
+    DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, Screen, ViewingCondition,
 };
 use seizurecheck_decode::{EmptyFrameSlots, Notes};
@@ -1104,6 +1106,13 @@ pub fn viewing_condition(
                 DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
             ))?,
         }),
+        ViewingCondition::ShownAt(shown) => Ok(report::ViewingCondition::ShownAt {
+            shown_width_css_px: shown.width(),
+            shown_height_css_px: shown.height(),
+            pattern_nearest_viewing_distance_css_px: DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
+            pattern_farthest_viewing_distance_css_px:
+                DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
+        }),
         ViewingCondition::Stated(stated) => {
             let (width, height) = stated.picture(format.width, format.height);
             let (screen, diagonal) = match stated.screen() {
@@ -1794,7 +1803,8 @@ mod tests {
             .expect("a screen and a distance");
             match super::viewing_condition(condition, &format).expect("a viewing condition") {
                 report::ViewingCondition::Stated { screen, .. } => screen,
-                report::ViewingCondition::Default { .. } => panic!("a stated condition"),
+                report::ViewingCondition::Default { .. }
+                | report::ViewingCondition::ShownAt { .. } => panic!("a stated condition"),
             }
         };
         assert_eq!(
@@ -2294,7 +2304,7 @@ mod tests {
         ("AreaTest", &["FlashArea", "EachTransition"]),
         ("Region", &["WholeFrame", "Window"]),
         ("Comparison", &["MoreThan", "OrMore"]),
-        ("ViewingCondition", &["Default", "Stated"]),
+        ("ViewingCondition", &["Default", "Stated", "ShownAt"]),
         ("Screen", &["Diagonal", "Picture"]),
         (
             "PhotometricModel",

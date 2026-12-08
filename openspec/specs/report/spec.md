@@ -464,7 +464,8 @@ measured in, and no window for a rule set that measures the whole frame.
 
 #### Scenario: WCAG under the default viewing condition
 
-- **WHEN** a 1920 by 1080 video is analysed under WCAG 2.3.1 without a stated screen
+- **WHEN** a 1920 by 1080 video is analysed under WCAG 2.3.1 without a stated screen or a size
+  shown at
 - **THEN** the entry gives a window of 341 by 256 pixels
 
 #### Scenario: A rule set on the whole frame
@@ -1245,3 +1246,17 @@ was given in another unit than `mm` or as a diagonal, in millimetres to a tenth 
 - **WHEN** the user stated a screen of `23in` seen from `71cm` for a 16:9 video
 - **THEN** the summary reads "23in diagonal (509.2×286.4 mm), seen from 71cm (710 mm), as you
   stated"
+
+### Requirement: A size shown at recorded
+
+Under a size shown at, the JSON report's `viewing_condition` SHALL have `source` `shown_at`,
+`shown_width_css_px`, `shown_height_css_px`, `pattern_nearest_viewing_distance_css_px` and
+`pattern_farthest_viewing_distance_css_px`, and the HTML report SHALL name the size as stated.
+Refer to ADR 0370.
+
+#### Scenario: A full-screen viewport
+
+- **WHEN** a user runs `seizurecheck --shown-at 2560x1440px --json - video.mp4`
+- **THEN** `viewing_condition` is `{"source": "shown_at", "shown_width_css_px": 2560,
+  "shown_height_css_px": 1440, "pattern_nearest_viewing_distance_css_px": 3456,
+  "pattern_farthest_viewing_distance_css_px": 9720}`

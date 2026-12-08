@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::num::NonZeroU32;
+
 use base64::Engine as _;
 use seizurecheck_report::{
     CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
@@ -510,6 +512,48 @@ fn shows_a_stated_viewing_condition_without_a_warning() {
         )
     );
     assert!(!html.contains("class=\"viewing-warning\""));
+}
+
+#[test]
+fn shows_a_size_shown_at_without_a_warning() {
+    let shown_at = ViewingCondition::ShownAt {
+        shown_width_css_px: NonZeroU32::new(300).expect("above 0"),
+        shown_height_css_px: NonZeroU32::new(200).expect("above 0"),
+        pattern_nearest_viewing_distance_css_px: 3456,
+        pattern_farthest_viewing_distance_css_px: 9720,
+    };
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        shown_at.clone(),
+        Vec::new(),
+        vec![itu()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(
+        html.contains(
+            "Viewing condition: the video shown at 300×200 CSS pixels on a web page, with \
+             patterns seen from 3,456 to 9,720 CSS pixels away. The size is as you stated; the \
+             distances are those of the default."
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("class=\"viewing-warning\""));
+    assert!(html.contains("stated: the video shown at 300×200 CSS pixels"));
+    assert_eq!(
+        shown_at.in_brief_words(true),
+        "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,456–9,720 CSS pixels \
+         away"
+    );
+    assert_eq!(
+        shown_at.in_brief_words(false),
+        "shown at 300×200 CSS pixels, as you stated"
+    );
+    assert_eq!(shown_at.assumption_in_words(true), None);
 }
 
 #[test]

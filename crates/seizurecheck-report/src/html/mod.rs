@@ -199,7 +199,7 @@ impl ViewingCondition {
 
     /// What the default viewing condition assumes, for example "the video fills a 1920 x 1080
     /// CSS-pixel display; patterns are seen from 3.2 to 9 picture heights", the part on patterns
-    /// only when `patterns` is true, or `None` for a stated one.
+    /// only when `patterns` is true, or `None` for a stated screen or a stated size shown at.
     #[must_use]
     pub fn assumption_in_words(&self, patterns: bool) -> Option<String> {
         view::viewing_assumption(self, patterns)
@@ -207,8 +207,8 @@ impl ViewingCondition {
 
     /// The viewing condition in the brief words of the terminal summary, for example "assumed
     /// 1920×1080 full screen, patterns seen from 3.2–9 screen heights away", with the distances
-    /// of patterns only when `patterns` is true, or "23in diagonal (509.2×286.4 mm), seen from
-    /// 71cm (710 mm), as you stated".
+    /// of patterns only when `patterns` is true, "23in diagonal (509.2×286.4 mm), seen from
+    /// 71cm (710 mm), as you stated", or "shown at 300×200 CSS pixels, as you stated".
     #[must_use]
     pub fn in_brief_words(&self, patterns: bool) -> String {
         brief::viewing(self, patterns)

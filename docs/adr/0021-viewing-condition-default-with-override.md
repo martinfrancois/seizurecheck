@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # WCAG verdicts assume a stated default screen, which the user can override
 
+Narrowed by [ADR 0370](0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md): besides a
+stated screen, the user can state the size in CSS pixels at which a web page shows the file, and
+WCAG's 341 by 256 rectangle is then scaled from that size.
+
 ## Context and Problem Statement
 
 ITU-R, Ofcom, ISO and NHK/JBA measure flash area as a share of the screen, so any video file works.

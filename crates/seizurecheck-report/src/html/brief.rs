@@ -106,7 +106,37 @@ pub(crate) fn viewing(condition: &ViewingCondition, patterns: bool) -> String {
             }
         }
         ViewingCondition::Stated { .. } => format!("{}, as you stated", stated(condition)),
+        ViewingCondition::ShownAt {
+            pattern_nearest_viewing_distance_css_px,
+            pattern_farthest_viewing_distance_css_px,
+            ..
+        } => {
+            let shown = format!("{}, as you stated", shown_at(condition));
+            if patterns {
+                format!(
+                    "{shown}, patterns seen from {}–{} CSS pixels away",
+                    format::grouped(u64::from(*pattern_nearest_viewing_distance_css_px)),
+                    format::grouped(u64::from(*pattern_farthest_viewing_distance_css_px))
+                )
+            } else {
+                shown
+            }
+        }
     }
+}
+
+/// The size a page shows the video at, such as "shown at 300×200 CSS pixels". Empty for any
+/// other viewing condition.
+pub(crate) fn shown_at(condition: &ViewingCondition) -> String {
+    let ViewingCondition::ShownAt {
+        shown_width_css_px,
+        shown_height_css_px,
+        ..
+    } = condition
+    else {
+        return String::new();
+    };
+    format!("shown at {shown_width_css_px}×{shown_height_css_px} CSS pixels")
 }
 
 /// A stated screen and distance as the user gave them, each followed by what it is in

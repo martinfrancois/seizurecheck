@@ -219,6 +219,13 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
 - A result without a stated viewing condition lists the interpretation
   `pattern-default-viewing-distance` of ADR 0339, and the report names the assumed 3.2 to 9
   picture heights.
+- A size shown at, `--shown-at WxHpx`, keeps those distances, 3,456 to 9,720 CSS pixels of a
+  1920 x 1080 display, with the frame at W x H CSS pixels: the fine end of the band takes the
+  smaller of the frame's pixels per CSS pixel across and down, and the coarse end the larger, so a
+  stripe that is in the band in either direction of a stretched file counts. Its figures in
+  cycles per degree are then bounds, not the figure of the stripe's orientation. The result lists
+  `pattern-distance-at-a-size-shown-at`
+  ([ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md)).
 
 ## Scan
 

@@ -1,12 +1,14 @@
-//! Values that carry their unit on the command line, such as `70cm`, `27in` or `509x286mm`.
+//! Values that carry their unit on the command line, such as `70cm`, `27in`, `509x286mm` or
+//! `300x200px`.
 //!
 //! One parser reads them for every option that takes a unit, so each such option takes the same
 //! form and refuses a value with the same words: one number, or two joined by `x`, then the unit
 //! with no space. The unit is required, so a bare `23` is never read as one unit or another. Why:
-//! `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`.
+//! `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md` and, for the CSS
+//! pixel, `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
 
 use seizurecheck_core::viewing_condition::{
-    LONGEST_LENGTH_MICROMETRES, Length, LengthUnit, Screen,
+    LONGEST_LENGTH_MICROMETRES, Length, LengthUnit, Screen, ViewingCondition,
 };
 
 /// A number as written: its digits without the point, and how many of them follow the point.
@@ -79,6 +81,16 @@ impl Decimal {
         }
     }
 
+    /// The number rounded up to a whole number. Past 38 places the number is below 1, since its
+    /// digits fit 128 bits.
+    fn rounded_up(self) -> u128 {
+        10_u128
+            .checked_pow(self.places)
+            .map_or(u128::from(self.digits > 0), |divisor| {
+                self.digits.div_ceil(divisor)
+            })
+    }
+
     /// The number times `factor`, rounded half up to a whole number, when that is from 1 to
     /// [`LONGEST_LENGTH_MICROMETRES`]. Decimals past 18 places are dropped first: a factor of at
     /// most 10^6 cannot carry them to the first place, and dropping them never moves a value
@@ -116,6 +128,16 @@ impl Unit for LengthUnit {
     }
 }
 
+/// The CSS pixel, `px`: the unit of a size on a web page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CssPixel;
+
+impl Unit for CssPixel {
+    fn symbol(self) -> &'static str {
+        "px"
+    }
+}
+
 /// The numbers of a value and its unit, as [`read`] finds them.
 struct Quantity<U> {
     numbers: Vec<Number>,
@@ -123,21 +145,23 @@ struct Quantity<U> {
 }
 
 /// What one option reads: the units it takes, an example of its value, and the units that a
-/// value without one is shown with, for one number and, where the option takes two, for two.
+/// value without one is shown with, for one number and for two, where the option takes them.
 struct Form<U: 'static> {
+    /// Whether the option takes a value: it reads the value whole, its numbers included.
+    accepts: fn(&str) -> bool,
     units: &'static [U],
     example: &'static str,
-    example_of_one: &'static str,
+    example_of_one: Option<&'static str>,
     example_of_two: Option<&'static str>,
 }
 
 impl<U: Unit> Form<U> {
-    /// The symbols, as a message lists them: "mm, cm, m or in".
+    /// The symbols, as a message lists them: "one of mm, cm, m or in", or "px" for one.
     fn listed(&self) -> String {
         let symbols: Vec<&str> = self.units.iter().map(|unit| unit.symbol()).collect();
         match symbols.split_last() {
             Some((last, [])) => (*last).to_owned(),
-            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            Some((last, rest)) => format!("one of {} or {last}", rest.join(", ")),
             None => String::new(),
         }
     }
@@ -146,17 +170,16 @@ impl<U: Unit> Form<U> {
     /// no such value.
     fn unit_of(&self, count: usize) -> Option<&'static str> {
         match count {
-            1 => Some(self.example_of_one),
+            1 => self.example_of_one,
             2 => self.example_of_two,
             _ => None,
         }
     }
 
-    /// `fixed`, a value with one mistake put right, when the option reads it, else the option's
+    /// `fixed`, a value with one mistake put right, when the option takes it, else the option's
     /// own example, so that a message never suggests a value that is refused in turn.
     fn suggestion(&self, fixed: String) -> String {
-        let count = fixed.split('x').count();
-        if self.unit_of(count).is_some() && read(&fixed, self).is_ok() {
+        if (self.accepts)(&fixed) {
             fixed
         } else {
             self.example.to_owned()
@@ -202,17 +225,21 @@ fn read<U: Unit>(text: &str, form: &Form<U>) -> Result<Quantity<U>, String> {
     let (numbers, symbol) = text.split_at(end);
     let parts: Vec<&str> = numbers.split('x').collect();
     let unit = form.units.iter().find(|unit| unit.symbol() == symbol);
-    if let Some(known) = unit.map(|unit| unit.symbol())
-        && parts.len() > 1
-        && parts[..parts.len() - 1].iter().all(|part| {
-            part.strip_suffix(known)
-                .is_some_and(|number| matches!(Decimal::read(number), Number::Read(_)))
-        })
-    {
-        return Err(format!(
-            "write the unit once, after the last number, such as {}",
-            form.suggestion(text.replacen(known, "", parts.len() - 1))
-        ));
+    // A unit before an `x` as well as at the end, found whole, since `px` holds an `x` itself.
+    if let Some(known) = unit.map(|unit| unit.symbol()) {
+        let once = text.replace(&format!("{known}x"), "x");
+        if once != text
+            && once.strip_suffix(known).is_some_and(|numbers| {
+                numbers
+                    .split('x')
+                    .all(|number| matches!(Decimal::read(number), Number::Read(_)))
+            })
+        {
+            return Err(format!(
+                "write the unit once, after the last number, such as {}",
+                form.suggestion(once)
+            ));
+        }
     }
     let numbers: Vec<Number> = parts.iter().map(|part| Decimal::read(part)).collect();
     if numbers.contains(&Number::Malformed) {
@@ -223,14 +250,14 @@ fn read<U: Unit>(text: &str, form: &Form<U>) -> Result<Quantity<U>, String> {
     }
     if symbol.is_empty() {
         return Err(format!(
-            "{text} has no unit; write one of {} right after the number, such as {}",
+            "{text} has no unit; write {} right after the number, such as {}",
             form.listed(),
-            form.example(text, parts.len())
+            form.suggestion(form.example(text, parts.len()))
         ));
     }
     let Some(&unit) = unit else {
         return Err(format!(
-            "{symbol} is not a unit seizurecheck reads here; write one of {}, such as {}",
+            "{symbol} is not a unit seizurecheck reads here; write {}, such as {}",
             form.listed(),
             form.example
         ));
@@ -242,9 +269,10 @@ fn read<U: Unit>(text: &str, form: &Form<U>) -> Result<Quantity<U>, String> {
 /// micrometres.
 pub(crate) fn screen(text: &str) -> Result<Screen, String> {
     let form = Form {
+        accepts: |text| screen(text).is_ok(),
         units: &LengthUnit::ALL,
         example: "27in",
-        example_of_one: "in",
+        example_of_one: Some("in"),
         example_of_two: Some("mm"),
     };
     let quantity = read(text, &form)?;
@@ -264,9 +292,10 @@ pub(crate) fn screen(text: &str) -> Result<Screen, String> {
 /// Reads `--distance`: one length above 0 and at most 1 km, in whole micrometres.
 pub(crate) fn distance(text: &str) -> Result<Length, String> {
     let form = Form {
+        accepts: |text| distance(text).is_ok(),
         units: &LengthUnit::ALL,
         example: "70cm",
-        example_of_one: "cm",
+        example_of_one: Some("cm"),
         example_of_two: None,
     };
     let quantity = read(text, &form)?;
@@ -274,6 +303,59 @@ pub(crate) fn distance(text: &str) -> Result<Length, String> {
         [distance] => length(text, *distance, &quantity, &form),
         _ => Err("a distance is one length, such as 70cm".to_owned()),
     }
+}
+
+/// Reads `--shown-at`: a width and height in whole CSS pixels, each above 0, such as
+/// `300x200px`.
+pub(crate) fn shown_at(text: &str) -> Result<ViewingCondition, String> {
+    let form = Form {
+        accepts: |text| shown_at(text).is_ok(),
+        units: &[CssPixel],
+        example: "300x200px",
+        example_of_one: None,
+        example_of_two: Some("px"),
+    };
+    let quantity = read(text, &form)?;
+    let [width, height] = quantity.numbers.as_slice() else {
+        return Err(format!(
+            "{text} is not a width and a height, such as 300x200px"
+        ));
+    };
+    let side = |number: &Number| match number {
+        Number::Read(decimal) => decimal.times(1),
+        Number::Malformed | Number::TooLarge => Err(Inexact::TooLarge),
+    };
+    let sides = [side(width), side(height)];
+    if sides.contains(&Ok(0)) {
+        return Err(format!(
+            "{text}: a width and a height must be above 0, such as {}",
+            form.example
+        ));
+    }
+    if sides.contains(&Err(Inexact::NotWhole)) {
+        // A larger size draws each pixel of the frame larger, so the CSS-pixel window covers
+        // fewer of them and the limit is lower: rounding up is the strict side for a flash in one
+        // place.
+        let rounded = [width, height].map(|number| match number {
+            Number::Read(decimal) => decimal.rounded_up().to_string(),
+            Number::Malformed | Number::TooLarge => String::new(),
+        });
+        return Err(format!(
+            "{text} is not whole CSS pixels; round each side up, such as {}",
+            form.suggestion(format!("{}x{}px", rounded[0], rounded[1]))
+        ));
+    }
+    let [Some(width), Some(height)] =
+        sides.map(|side| side.ok().and_then(|side| u32::try_from(side).ok()))
+    else {
+        return Err(format!(
+            "{text} is larger than {}px a side, the largest size seizurecheck reads; write a \
+             smaller size, such as {}",
+            u32::MAX,
+            form.example
+        ));
+    };
+    ViewingCondition::shown_at(width, height).map_err(|error| error.to_string())
 }
 
 /// `number` of `unit` as a length, or why it is none: 0, finer than a micrometre or longer than

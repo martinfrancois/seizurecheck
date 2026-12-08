@@ -8,8 +8,8 @@
 
 use crate::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
-    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
-    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
+    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
+    DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS, ViewingCondition,
 };
 
 /// The finest stripes that count, in cycles per degree: where the risk curve of Wilkins,
@@ -70,20 +70,17 @@ impl Band {
             ViewingCondition::Default => {
                 let scale = (f64::from(width) / f64::from(DEFAULT_DISPLAY_WIDTH))
                     .max(f64::from(height) / f64::from(DEFAULT_DISPLAY_HEIGHT));
-                // 3,456 rows, exact in a float.
-                let nearest = f64::from(
-                    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS
-                        * DEFAULT_DISPLAY_HEIGHT,
-                ) / 10.0;
-                // 9,720 rows.
-                let farthest = f64::from(
-                    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS
-                        * DEFAULT_DISPLAY_HEIGHT,
-                );
-                (
-                    scale / degrees_of_one_pixel(nearest),
-                    Some(scale / degrees_of_one_pixel(farthest)),
-                )
+                from_the_default_distances(scale, scale)
+            }
+            // At a size shown at, the page is on the default display and seen from its default
+            // distances, which are in CSS pixels; only the pixels per CSS pixel change. A page
+            // can stretch the file, so the fine end takes the smaller scale and the coarse end
+            // the larger, and a stripe that is in the band in either direction counts, see
+            // docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md.
+            ViewingCondition::ShownAt(shown) => {
+                let across = f64::from(width) / f64::from(shown.width().get());
+                let down = f64::from(height) / f64::from(shown.height().get());
+                from_the_default_distances(across.min(down), across.max(down))
             }
             ViewingCondition::Stated(stated) => {
                 let (picture_width, picture_height) = stated.picture(width, height);
@@ -115,6 +112,22 @@ impl Band {
             tile: tile_side(width, height),
         }
     }
+}
+
+/// The pixels per degree of a frame with `near` pixels per CSS pixel seen from the nearest
+/// default distance and `far` pixels per CSS pixel seen from the farthest, both distances in
+/// CSS pixels of a 1920 x 1080 display.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "part of the band's one floating-point computation"
+)]
+fn from_the_default_distances(near: f64, far: f64) -> (f64, Option<f64>) {
+    let nearest = f64::from(DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS);
+    let farthest = f64::from(DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS);
+    (
+        near / degrees_of_one_pixel(nearest),
+        Some(far / degrees_of_one_pixel(farthest)),
+    )
 }
 
 /// `micrometres` in millimetres, exact for a whole number of millimetres.
@@ -174,6 +187,8 @@ mod tests {
             ViewingCondition::stated(Screen::millimetres(480, 270), Length::millimetres(distance))
                 .expect("a screen")
         };
+        let shown_at =
+            |width, height| ViewingCondition::shown_at(width, height).expect("a size above 0");
         let rows = [
             (
                 ViewingCondition::Default,
@@ -207,6 +222,27 @@ mod tests {
             ),
             (stated(432), 1920, 1080, [417, 18_831, 20_376, 16]),
             (stated(1728), 1920, 1080, [1669, 75_325, 81_505, 16]),
+            // A size shown at scales the frame to its CSS pixels as the default display does,
+            // with the default distances: two pixels per CSS pixel give the periods of a
+            // 3840 x 2160 frame by default, one pixel per CSS pixel those of 1920 x 1080. The
+            // tile follows the frame alone.
+            (shown_at(960, 540), 1920, 1080, [1669, 211_851, 229_230, 16]),
+            (
+                shown_at(1920, 1080),
+                1920,
+                1080,
+                [835, 105_925, 114_615, 16],
+            ),
+            (
+                shown_at(3840, 2160),
+                3840,
+                2160,
+                [835, 105_925, 114_615, 32],
+            ),
+            // Drawn at half its width, two pixels per CSS pixel across and one down: the fine
+            // end at one, the coarse end at two. At half its height the same, the other way.
+            (shown_at(960, 1080), 1920, 1080, [835, 211_851, 229_230, 16]),
+            (shown_at(1920, 540), 1920, 1080, [835, 211_851, 229_230, 16]),
         ];
         for (viewing_condition, width, height, expected) in rows {
             let band = Band::new(viewing_condition, width, height);

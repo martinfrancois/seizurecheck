@@ -589,6 +589,14 @@ Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.
   / 1080)` the WCAG window is `floor(341 * k)` by `floor(256 * k)` pixels and the Trace window
   `floor(416 * k)` square, each at least 1. A 1920 x 1080 file gets 341 x 256 (25% is 21,824
   pixels), a 3840 x 2160 file 682 x 512. Rounding down is the stricter reading for a compact area.
+- A size shown at, `--shown-at WxHpx`, replaces the 1920 x 1080 display by the CSS size at which
+  a web page draws the file's picture, each direction on its own: the WCAG window is
+  `floor(341 * width / W)` by `floor(256 * height / H)` and the Trace window `floor(416 * width
+  / W)` by `floor(416 * height / H)`, each at least 1, which is the page's block on a picture it
+  stretches to W x H
+  ([ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md)). A 1920 x
+  1080 file shown at 2560 x 1440 gets 255 x 192 (12,240 pixels), a 300 x 200 file shown at 300 x
+  200 gets 341 x 256, larger than the frame, and shown at 600 x 200 gets 170 x 256.
 - A stated viewing condition replaces the window by each rule set's field at that screen size
   and distance. For the Trace proposal it is a square with the pixel area of a 10 degree circle,
   which is how the proposal derives 416 from 0.0213 degrees per CSS pixel (step 1a). For WCAG it
@@ -1294,6 +1302,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | Windows scale with the frame and round down; a stated viewing condition gives Trace an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | A screen stated by its diagonal is taken in the video's own shape | the largest picture of that diagonal gives the smallest window, the stricter reading for flashes | [ADR 0369](../adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md) |
+| A size shown at scales the CSS-pixel window in each direction on its own | WCAG's own estimate for web content, on the picture as the page draws it | [ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md) |
 | On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 | step 1a, W3C's method for a known display | [ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |

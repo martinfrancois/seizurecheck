@@ -317,7 +317,7 @@ fn span(start: seizurecheck_report::Time, end: seizurecheck_report::Time) -> Str
 /// cycles per degree, so both depend on the screen and the distance.
 fn screen(text: &mut String, results: &[&RuleSetResult], condition: &ViewingCondition) {
     let patterns = results.iter().any(|result| result.pattern_rule);
-    let stated = matches!(condition, ViewingCondition::Stated { .. });
+    let stated = !matches!(condition, ViewingCondition::Default { .. });
     if !stated && !patterns && results.iter().all(|result| result.window.is_none()) {
         return;
     }
