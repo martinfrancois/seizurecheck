@@ -291,7 +291,10 @@ pass can be wrong. For now, seizurecheck leaves out
 - Live sources: screen capture, streams and cameras.
 - Games and apps while they run.
 - Still images and audio.
-- Fixing a video, and a graphical front end.
+- A graphical front end.
+
+seizurecheck finds hazards. It does not write a corrected copy of a video
+([ADR 0366](docs/adr/0366-seizurecheck-finds-hazards-and-writes-no-corrected-copy-of-a-video.md)).
 
 ### When a failure may come from motion
 

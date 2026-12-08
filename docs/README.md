@@ -72,7 +72,10 @@ What seizurecheck claims and checks:
   published ISO 9241-391:2016, cites its clause numbers and is no longer provisional
 - [ADR 0010](adr/0010-current-editions-only-one-wcag-choice.md): current editions only, one WCAG choice for 2.0 to 2.2
 - [ADR 0012](adr/0012-regular-patterns-in-version-1.md): regular patterns are checked in version 1
-- [ADR 0026](adr/0026-version-1-scope-files-in-verdicts-out.md): files in, verdicts out
+- [ADR 0026](adr/0026-version-1-scope-files-in-verdicts-out.md): files in, verdicts out, narrowed by
+  ADR 0366
+- [ADR 0366](adr/0366-seizurecheck-finds-hazards-and-writes-no-corrected-copy-of-a-video.md):
+  seizurecheck finds hazards and writes no corrected copy of a video, after version 1 too
 - [ADR 0160](adr/0160-a-verdict-judges-the-pictures-and-viewer-warnings-stay-out-of-the-report.md):
   a verdict judges the pictures, and the viewer warnings of Ofcom and ISO 9241-391 stay out of the
   report
@@ -787,6 +790,9 @@ UNVERIFIED marks.
 - [MPEG video samples of FFmpeg's test suite](research/mpeg-samples-of-ffmpegs-test-suite.md):
   what seizurecheck does with each MPEG-2 sample of FFmpeg's test suite, why each sample without a
   verdict has none, and how far its pictures agree with a second decoder
+- [Needing no FFmpeg build of our own](research/ffmpeg-own-build.md): what each of the six FFmpeg
+  patches needs upstream or in seizurecheck's own code, who publishes FFmpeg builds and why none fits
+  yet, and the plan for retiring the helper repository
 - [OpenSpec in this project](research/openspec-experiments/README.md): what OpenSpec costs and
   gives, a drift check, an overlap check, what the Spec reviewer finds, a trial of the generated
   skills, the alternatives, and a test of OpenSpec's verify step against the Spec reviewer, with
