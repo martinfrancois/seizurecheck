@@ -190,6 +190,15 @@ for order in tff bff; do
     -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 0 \
     "$media/mpeg2-field-patch-$order.ts"
 done
+# Fields more than 60 times a second, for an analysis of the fields that needs more memory than
+# the frames.
+log mpeg2-field-patch-at-50-frames.ts
+ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 50 \
+  -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "format=yuv420p,setfield=tff,$bt709" -c:v mpeg2video \
+  -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 0 \
+  "$media/mpeg2-field-patch-at-50-frames.ts"
 log mpeg2-field-patch-b-pictures.ts
 ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
   -i "$sources/field-patch-rgb24-100x64.raw" -frames:v 25 -an -threads 1 \
@@ -198,40 +207,47 @@ ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
   -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 2 \
   "$media/mpeg2-field-patch-b-pictures.ts"
 
-# PES timestamps are optional on an individual picture. Leave the second video PES without
-# PTS/DTS, using its existing optional-header space as stuffing. No picture bytes move.
+# PES timestamps are optional on an individual picture. Copy $1 to $2 and leave its video PES
+# number $3 without PTS/DTS, using its existing optional-header space as stuffing. No picture
+# bytes move.
+without_pts() {
+  local copy=$2 wanted=$3 pes_count=0 offset adaptation payload timestamp_flags timestamp_bytes flags i
+  local -a transport
+  cp "$1" "$copy"
+  for ((offset = 0; offset < $(stat -c %s "$copy"); offset += 188)); do
+    read -r -a transport < <(od -An -v -tu1 -j "$offset" -N 188 "$copy" | xargs)
+    [ "${transport[0]}" = 71 ] || exit 1
+    if (( (transport[1] & 64) == 0 )); then continue; fi
+    adaptation=$(((transport[3] >> 4) & 3))
+    if (( adaptation == 1 )); then payload=4
+    elif (( adaptation == 3 )); then payload=$((5 + transport[4]))
+    else continue
+    fi
+    if (( payload + 19 > 188 )); then continue; fi
+    if (( transport[payload] != 0 || transport[payload+1] != 0 || \
+          transport[payload+2] != 1 || transport[payload+3] != 224 )); then continue; fi
+    pes_count=$((pes_count + 1))
+    if (( pes_count != wanted )); then continue; fi
+    timestamp_flags=$((transport[payload+7] & 192))
+    if (( timestamp_flags == 192 )); then timestamp_bytes=10
+    elif (( timestamp_flags == 128 )); then timestamp_bytes=5
+    else exit 1
+    fi
+    flags=$((transport[payload+7] & 63))
+    printf '%b' "\\$(printf '%03o' "$flags")" | \
+      dd of="$copy" bs=1 seek=$((offset + payload + 7)) conv=notrunc status=none
+    for ((i = 0; i < timestamp_bytes; i++)); do
+      printf '\377'
+    done | dd of="$copy" bs=1 seek=$((offset + payload + 9)) conv=notrunc status=none
+    break
+  done
+  [ "$pes_count" = "$wanted" ] || exit 1
+}
 log mpeg2-field-patch-missing-pts.ts
-missing_pts="$media/mpeg2-field-patch-missing-pts.ts"
-cp "$media/mpeg2-field-patch-tff.ts" "$missing_pts"
-pes_count=0
-for ((offset = 0; offset < $(stat -c %s "$missing_pts"); offset += 188)); do
-  read -r -a transport < <(od -An -v -tu1 -j "$offset" -N 188 "$missing_pts" | xargs)
-  [ "${transport[0]}" = 71 ] || exit 1
-  if (( (transport[1] & 64) == 0 )); then continue; fi
-  adaptation=$(((transport[3] >> 4) & 3))
-  if (( adaptation == 1 )); then payload=4
-  elif (( adaptation == 3 )); then payload=$((5 + transport[4]))
-  else continue
-  fi
-  if (( payload + 19 > 188 )); then continue; fi
-  if (( transport[payload] != 0 || transport[payload+1] != 0 || \
-        transport[payload+2] != 1 || transport[payload+3] != 224 )); then continue; fi
-  pes_count=$((pes_count + 1))
-  if (( pes_count != 2 )); then continue; fi
-  timestamp_flags=$((transport[payload+7] & 192))
-  if (( timestamp_flags == 192 )); then timestamp_bytes=10
-  elif (( timestamp_flags == 128 )); then timestamp_bytes=5
-  else exit 1
-  fi
-  flags=$((transport[payload+7] & 63))
-  printf '%b' "\\$(printf '%03o' "$flags")" | \
-    dd of="$missing_pts" bs=1 seek=$((offset + payload + 7)) conv=notrunc status=none
-  for ((i = 0; i < timestamp_bytes; i++)); do
-    printf '\377'
-  done | dd of="$missing_pts" bs=1 seek=$((offset + payload + 9)) conv=notrunc status=none
-  break
-done
-[ "$pes_count" = 2 ] || exit 1
+without_pts "$media/mpeg2-field-patch-tff.ts" "$media/mpeg2-field-patch-missing-pts.ts" 2
+# The 20th packet holds picture 19; the model measures pictures 0 to 17, past the flash's start.
+log mpeg2-field-patch-missing-a-late-pts.ts
+without_pts "$media/mpeg2-field-patch-tff.ts" "$media/mpeg2-field-patch-missing-a-late-pts.ts" 20
 
 encode ffv1-420-8-bt601-625.mkv yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" "${ffv1[@]}"
 encode ffv1-420-8-bt601-525.mkv yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" "${ffv1[@]}"

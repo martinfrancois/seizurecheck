@@ -1324,22 +1324,23 @@ later frame, so that no frame number wraps.
 
 ### Requirement: The selected presentation is the measured sequence
 
-When a caller selects explicit field presentation, the analyzer SHALL receive the prepared
-progressive samples once, for both flash and pattern measurements. Default stored-picture
-results SHALL remain unchanged. The new measurement SHALL raise each affected rule set's
-analysis version under ADR0032, with the default reference-result fingerprints preserved.
+When the field presentation measures a file, the analyzer SHALL receive the prepared
+progressive samples once, for both flash and pattern measurements, in an analysis of its own
+next to that of the stored pictures. The stored-picture results SHALL not change. From the first
+release on, a change of verdict SHALL raise each affected rule set's analysis version under
+ADR0032.
 
 #### Scenario: A temporal field flash
 
 - **GIVEN** the same generated interlaced source and a supported exact source cadence
-- **WHEN** stored-picture analysis passes and explicit field presentation fails
-- **THEN** the report names the selected model and the rule set's new analysis version
+- **WHEN** stored-picture analysis passes and the field presentation fails
+- **THEN** the rule set fails and the report names the model and the measurement of the failure
 - **AND** no rule threshold or reference verdict is changed to obtain that result
 
 #### Scenario: A stationary pattern survives reconstruction
 
 - **GIVEN** equal source fields holding a stationary pattern in the supported spatial band
-- **WHEN** explicit field presentation is analyzed
+- **WHEN** the field presentation is analyzed
 - **THEN** the pattern failure is reported with the same source-identity contract as flash failures
 
 ### Requirement: The broadcast rule sets also count luminance transitions between turning points

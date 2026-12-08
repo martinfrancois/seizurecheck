@@ -35,8 +35,6 @@ pub enum Request {
 /// A check of one file.
 #[derive(Debug)]
 pub struct Check {
-    /// The explicitly selected presentation, or stored pictures by default.
-    pub presentation: seizurecheck_decode::Presentation,
     /// The file to check, as given.
     pub file: PathBuf,
     /// The selected rule sets, in seizurecheck's order, each once.
@@ -101,10 +99,6 @@ pub enum Destination {
     max_term_width = 100
 )]
 struct Arguments {
-    /// Measure a declared field reconstruction instead of stored pictures. This does not
-    /// identify the presentation used by an unknown player.
-    #[arg(long, value_name = "MODEL", value_parser = ["spatial-bob-repeat"])]
-    presentation: Option<String>,
     /// The video file or animated image to check.
     #[arg(value_name = "FILE")]
     file: PathBuf,
@@ -241,11 +235,6 @@ pub fn parse(arguments: &[OsString]) -> Request {
         }
     });
     Request::Check(Check {
-        presentation: if parsed.presentation.is_some() {
-            seizurecheck_decode::Presentation::SpatialBobRepeat
-        } else {
-            seizurecheck_decode::Presentation::StoredPictures
-        },
         file: parsed.file,
         rule_sets,
         viewing_condition,

@@ -1,16 +1,342 @@
-//! Presentation metadata is checked against final reported failures.
+//! The two measurements of an interlaced file combine into one result per rule set, and the
+//! field measurement's metadata is checked against the failures found in the fields.
 
 mod schema_check;
 #[expect(dead_code, reason = "shared fixtures serve other report tests")]
 mod support;
 
 use seizurecheck_report::{
-    FieldOrderOrigin, PresentationFailure, PresentationField, PresentationIntervalOrigin,
-    PresentationModel, PresentationOrder, PresentationReport, Report, SourceSample,
+    CountStretch, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FoundIn,
+    PresentationFailure, PresentationField, PresentationIntervalOrigin, PresentationModel,
+    PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult, SourceSample,
+    Verdict,
 };
 
-fn report() -> Report {
-    Report::new(
+/// `result` as a pass: no failure, no warning and no count.
+fn passing(mut result: RuleSetResult) -> RuleSetResult {
+    result.verdict = Verdict::Pass;
+    result.verdict_under_lenient_readings = Verdict::Pass;
+    result.failures.clear();
+    result.warnings.clear();
+    result.transition_counts.clear();
+    result
+}
+
+/// WCAG passing on the frames and failing on the fields.
+fn fields_fail() -> RuleSetResult {
+    RuleSetResult::measured_both_ways(passing(support::wcag()), support::wcag()).unwrap()
+}
+
+/// The report of a file measured both ways, with `rule_sets` and the field measurement
+/// `presentation`.
+fn both_ways(
+    rule_sets: Vec<RuleSetResult>,
+    presentation: PresentationReport,
+) -> Result<Report, ReportError> {
+    Report::measured_both_ways(
+        "test",
+        support::input(),
+        support::video(),
+        support::default_viewing_condition(),
+        vec![],
+        rule_sets,
+        presentation,
+    )
+}
+
+/// The report of WCAG passing on the frames and failing on the fields, with `presentation`.
+fn report(presentation: PresentationReport) -> Result<Report, ReportError> {
+    both_ways(vec![fields_fail()], presentation)
+}
+
+fn stretch(start: (u64, u64), end: (u64, u64), count: u32, lower_bound: bool) -> CountStretch {
+    CountStretch {
+        kind: FailureKind::LuminanceFlash,
+        start: support::time(start.0, start.1),
+        end: support::time(end.0, end.1),
+        count,
+        lower_bound,
+    }
+}
+
+fn with_counts(stretches: Vec<CountStretch>) -> RuleSetResult {
+    let mut result = passing(support::wcag());
+    result.transition_counts = stretches;
+    result
+}
+
+#[test]
+fn a_rule_set_fails_when_either_measurement_fails_and_each_failure_names_its_measurement() {
+    let wcag = support::wcag;
+    let cases = [
+        (passing(wcag()), passing(wcag()), Verdict::Pass, vec![]),
+        (
+            passing(wcag()),
+            wcag(),
+            Verdict::Fail,
+            vec![FoundIn::Fields],
+        ),
+        (
+            wcag(),
+            passing(wcag()),
+            Verdict::Fail,
+            vec![FoundIn::Frames],
+        ),
+        (
+            wcag(),
+            wcag(),
+            Verdict::Fail,
+            vec![FoundIn::Frames, FoundIn::Fields],
+        ),
+    ];
+    for (frames, fields, verdict, found_in) in cases {
+        let combined = RuleSetResult::measured_both_ways(frames, fields).unwrap();
+        assert_eq!(combined.verdict, verdict);
+        assert_eq!(combined.verdict_under_lenient_readings, verdict);
+        assert_eq!(
+            combined
+                .failures
+                .iter()
+                .map(|failure| failure.found_in)
+                .collect::<Vec<_>>(),
+            found_in.into_iter().map(Some).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn the_verdict_under_lenient_readings_combines_on_its_own() {
+    // Each measurement fails as applied and passes under the lenient readings.
+    let lenient_pass = || {
+        let mut result = support::wcag();
+        result.verdict_under_lenient_readings = Verdict::Pass;
+        result
+    };
+    for (frames, fields) in [
+        (lenient_pass(), passing(support::wcag())),
+        (passing(support::wcag()), lenient_pass()),
+    ] {
+        let combined = RuleSetResult::measured_both_ways(frames, fields).unwrap();
+        assert_eq!(combined.verdict, Verdict::Fail);
+        assert_eq!(combined.verdict_under_lenient_readings, Verdict::Pass);
+    }
+}
+
+#[test]
+fn a_result_measured_both_ways_keeps_each_interpretation_and_evidence_note_once() {
+    let note = |id: &str| EvidenceNote {
+        id: id.to_owned(),
+        summary: "A note only one measurement gives.".to_owned(),
+        record: "docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md"
+            .to_owned(),
+    };
+    let mut frames = support::itu();
+    frames.interpretations.pop();
+    frames.evidence_notes.push(note("frames-only-note"));
+    let mut fields = support::itu();
+    fields.interpretations.remove(0);
+    fields.evidence_notes.push(note("fields-only-note"));
+    let combined = RuleSetResult::measured_both_ways(frames, fields).unwrap();
+    let ids: Vec<&str> = combined
+        .interpretations
+        .iter()
+        .map(|interpretation| interpretation.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "flash-area-per-pixel",
+            "motion-counts-as-flashing",
+            "red-flash-by-the-iso-definition"
+        ]
+    );
+    let notes: Vec<&str> = combined
+        .evidence_notes
+        .iter()
+        .map(|note| note.id.as_str())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            support::red_distance_note().id.as_str(),
+            "frames-only-note",
+            "fields-only-note"
+        ]
+    );
+    assert_eq!(combined.failures.len(), 4);
+}
+
+#[test]
+fn each_warning_names_the_measurement_that_gave_it() {
+    let warnings = support::nhk().warnings.len();
+    let mut fields = support::nhk();
+    fields.warnings.clear();
+    let combined = RuleSetResult::measured_both_ways(support::nhk(), fields).unwrap();
+    assert_eq!(combined.warnings.len(), warnings);
+    assert!(
+        combined
+            .warnings
+            .iter()
+            .all(|warning| warning.found_in == Some(FoundIn::Frames))
+    );
+    let combined = RuleSetResult::measured_both_ways(support::nhk(), support::nhk()).unwrap();
+    let found_in: Vec<_> = combined
+        .warnings
+        .iter()
+        .map(|warning| warning.found_in)
+        .collect();
+    assert_eq!(
+        found_in,
+        [
+            vec![Some(FoundIn::Frames); warnings],
+            vec![Some(FoundIn::Fields); warnings]
+        ]
+        .concat()
+    );
+}
+
+#[test]
+fn two_results_of_different_rule_sets_do_not_combine() {
+    assert!(RuleSetResult::measured_both_ways(support::wcag(), support::itu()).is_err());
+}
+
+#[test]
+fn the_transition_count_of_both_measurements_is_the_higher_one_at_each_time() {
+    let cases = [
+        (
+            vec![stretch((0, 1), (1, 1), 3, false)],
+            vec![
+                stretch((1, 2), (3, 2), 5, false),
+                stretch((3, 2), (2, 1), 2, false),
+            ],
+            vec![
+                stretch((0, 1), (1, 2), 3, false),
+                stretch((1, 2), (3, 2), 5, false),
+                stretch((3, 2), (2, 1), 2, false),
+            ],
+        ),
+        (
+            vec![stretch((0, 1), (2, 1), 5, false)],
+            vec![stretch((1, 2), (1, 1), 3, false)],
+            vec![stretch((0, 1), (2, 1), 5, false)],
+        ),
+        (
+            vec![stretch((0, 1), (1, 1), 5, true)],
+            vec![stretch((0, 1), (1, 1), 5, false)],
+            vec![stretch((0, 1), (1, 1), 5, true)],
+        ),
+        (
+            vec![stretch((0, 1), (1, 1), 4, false)],
+            vec![stretch((2, 1), (3, 1), 4, false)],
+            vec![
+                stretch((0, 1), (1, 1), 4, false),
+                stretch((2, 1), (3, 1), 4, false),
+            ],
+        ),
+    ];
+    for (frames, fields, expected) in cases {
+        let combined =
+            RuleSetResult::measured_both_ways(with_counts(frames), with_counts(fields)).unwrap();
+        assert_eq!(combined.transition_counts, expected);
+    }
+}
+
+#[test]
+fn a_count_without_length_stays_where_no_count_of_the_other_measurement_holds_its_time() {
+    let cases = [
+        // Outside every stretch with length, the instant stays.
+        (
+            vec![stretch((0, 1), (1, 1), 3, false)],
+            vec![stretch((2, 1), (2, 1), 4, false)],
+            vec![
+                stretch((0, 1), (1, 1), 3, false),
+                stretch((2, 1), (2, 1), 4, false),
+            ],
+        ),
+        // Two instants at one time keep the higher reading, a lower bound before an exact count.
+        (
+            vec![stretch((2, 1), (2, 1), 4, false)],
+            vec![stretch((2, 1), (2, 1), 4, true)],
+            vec![stretch((2, 1), (2, 1), 4, true)],
+        ),
+        // Inside an equal or higher count, the instant adds nothing.
+        (
+            vec![stretch((0, 1), (1, 1), 5, false)],
+            vec![stretch((1, 2), (1, 2), 5, false)],
+            vec![stretch((0, 1), (1, 1), 5, false)],
+        ),
+        (
+            vec![stretch((0, 1), (1, 1), 5, true)],
+            vec![stretch((1, 2), (1, 2), 5, true)],
+            vec![stretch((0, 1), (1, 1), 5, true)],
+        ),
+    ];
+    for (frames, fields, expected) in cases {
+        let combined =
+            RuleSetResult::measured_both_ways(with_counts(frames), with_counts(fields)).unwrap();
+        assert_eq!(combined.transition_counts, expected);
+    }
+}
+
+#[test]
+fn a_count_without_length_inside_a_lower_count_of_the_other_measurement_is_refused() {
+    for instant in [
+        stretch((1, 2), (1, 2), 6, false),
+        stretch((1, 2), (1, 2), 5, true),
+    ] {
+        let combined = RuleSetResult::measured_both_ways(
+            with_counts(vec![stretch((0, 1), (1, 1), 5, false)]),
+            with_counts(vec![instant]),
+        );
+        assert!(combined.is_err());
+    }
+}
+
+#[test]
+fn a_report_with_both_measurements_names_the_measurement_of_each_failure() {
+    let combined = RuleSetResult::measured_both_ways(support::wcag(), support::wcag()).unwrap();
+    let mut metadata = presentation();
+    metadata.failures[0].failure = 1;
+    let json: serde_json::Value = serde_json::from_str(
+        &both_ways(vec![combined.clone()], metadata.clone())
+            .unwrap()
+            .to_json(),
+    )
+    .unwrap();
+    assert_eq!(json["rule_sets"][0]["failures"][0]["found_in"], "frames");
+    assert_eq!(json["rule_sets"][0]["failures"][1]["found_in"], "fields");
+    // A failure found in the frames has no field to name.
+    metadata.failures[0].failure = 0;
+    assert!(both_ways(vec![combined], metadata).is_err());
+}
+
+#[test]
+fn a_failure_without_its_measurement_contradicts_a_field_measurement() {
+    // No identity is missing: only the measurement the failures do not name is.
+    let mut fields = presentation();
+    fields.failures.clear();
+    assert!(both_ways(vec![support::wcag()], fields.clone()).is_err());
+    assert!(both_ways(vec![fields_fail(), support::itu()], fields).is_err());
+}
+
+#[test]
+fn a_report_that_names_a_measurement_without_the_field_measurement_is_refused() {
+    for rule_sets in [vec![fields_fail()], vec![fields_fail(), support::itu()]] {
+        let report = Report::new(
+            "test",
+            support::input(),
+            support::video(),
+            support::default_viewing_condition(),
+            vec![],
+            rule_sets,
+        );
+        assert!(report.is_err());
+    }
+}
+
+#[test]
+fn a_report_measured_one_way_names_no_measurement() {
+    let json = Report::new(
         "test",
         support::input(),
         support::video(),
@@ -19,6 +345,31 @@ fn report() -> Report {
         vec![support::wcag()],
     )
     .unwrap()
+    .to_json();
+    assert!(!json.contains("found_in"));
+    assert!(!json.contains("presentation"));
+}
+
+#[test]
+fn fields_measured_up_to_a_time_hold_no_failure_after_it() {
+    let mut stopped = presentation();
+    stopped.stopped = Some(FieldsStopped {
+        at: support::time(4, 1),
+        reason: "picture times must be exact".to_owned(),
+    });
+    let json: serde_json::Value =
+        serde_json::from_str(&report(stopped.clone()).unwrap().to_json()).unwrap();
+    assert_eq!(json["presentation"]["stopped"]["at"]["numerator"], 4);
+    assert_eq!(
+        json["presentation"]["stopped"]["reason"],
+        "picture times must be exact"
+    );
+    // The failure ends at 105/30 s, after 3 s.
+    stopped.stopped = Some(FieldsStopped {
+        at: support::time(3, 1),
+        reason: "picture times must be exact".to_owned(),
+    });
+    assert!(report(stopped).is_err());
 }
 
 fn presentation() -> PresentationReport {
@@ -38,6 +389,7 @@ fn presentation() -> PresentationReport {
         samples: 200,
         source_pictures: 100,
         interval_origin: PresentationIntervalOrigin::AviStreamHeader,
+        stopped: None,
         failures: vec![PresentationFailure {
             rule_set: "wcag-2-3-1".to_owned(),
             failure: 0,
@@ -56,7 +408,7 @@ fn presentation() -> PresentationReport {
 
 #[test]
 fn presentation_rejects_missing_duplicate_and_unknown_failure_identities() {
-    assert!(report().with_presentation(presentation()).is_ok());
+    assert!(report(presentation()).is_ok());
     let mut missing = presentation();
     missing.failures.clear();
     let mut duplicate = presentation();
@@ -66,7 +418,7 @@ fn presentation_rejects_missing_duplicate_and_unknown_failure_identities() {
     let mut unknown_failure = presentation();
     unknown_failure.failures[0].failure = 1;
     for invalid in [missing, duplicate, unknown_rule, unknown_failure] {
-        assert!(report().with_presentation(invalid).is_err());
+        assert!(report(invalid).is_err());
     }
 }
 
@@ -95,8 +447,23 @@ fn presentation_rejects_counts_indices_and_inconsistent_still_identity() {
         wrong_count,
         wrong_focus,
     ] {
-        assert!(report().with_presentation(invalid).is_err());
+        assert!(report(invalid).is_err());
     }
+}
+
+#[test]
+fn presentation_of_a_progressive_source_is_refused() {
+    // Counts and identities agree with a progressive source, so only its order is refused.
+    let mut progressive = presentation();
+    progressive.source_field_order = PresentationOrder::Progressive;
+    progressive.source_pictures = progressive.samples;
+    for failure in &mut progressive.failures {
+        for sample in [&mut failure.first, &mut failure.last, &mut failure.still] {
+            sample.picture = sample.sample;
+            sample.field = PresentationField::WholePicture;
+        }
+    }
+    assert!(report(progressive).is_err());
 }
 
 #[test]
@@ -104,12 +471,12 @@ fn presentation_compares_times_as_exact_fractions() {
     let mut metadata = presentation();
     metadata.failures[0].first.time = support::time(134, 60);
     metadata.failures[0].still.time = support::time(201, 90);
-    assert!(report().with_presentation(metadata).is_ok());
+    assert!(report(metadata).is_ok());
 }
 
 #[test]
 fn presentation_html_rejects_a_still_from_another_time() {
-    let report = report().with_presentation(presentation()).unwrap();
+    let report = report(presentation()).unwrap();
     let mut still = support::still("wcag-2-3-1", 0);
     assert!(report.to_html(&[still.clone()]).is_err());
     still.time = support::time(67, 30);
@@ -117,20 +484,25 @@ fn presentation_html_rejects_a_still_from_another_time() {
 }
 
 #[test]
-fn explicit_presentation_satisfies_the_schema_and_fixed_names_reject_typos() {
+fn the_field_measurement_satisfies_the_schema_and_fixed_names_reject_typos() {
     let schema: serde_json::Value =
         serde_json::from_str(&seizurecheck_report::json_schema()).unwrap();
-    let mut json: serde_json::Value = serde_json::from_str(
-        &report()
-            .with_presentation(presentation())
-            .unwrap()
-            .to_json(),
-    )
-    .unwrap();
+    let mut stopped = presentation();
+    stopped.stopped = Some(FieldsStopped {
+        at: support::time(4, 1),
+        reason: "picture times must be exact".to_owned(),
+    });
+    let mut json: serde_json::Value =
+        serde_json::from_str(&report(stopped).unwrap().to_json()).unwrap();
     let mut errors = vec![];
     schema_check::check(&schema, &schema, &json, "", &mut errors);
     assert_eq!(errors, [] as [String; 0]);
     json["presentation"]["model"] = serde_json::json!("spatial-bob-repeet");
+    schema_check::check(&schema, &schema, &json, "", &mut errors);
+    assert_ne!(errors, [] as [String; 0]);
+    errors.clear();
+    json["presentation"]["model"] = serde_json::json!("spatial-bob-repeat");
+    json["rule_sets"][0]["failures"][0]["found_in"] = serde_json::json!("field");
     schema_check::check(&schema, &schema, &json, "", &mut errors);
     assert_ne!(errors, [] as [String; 0]);
 }
@@ -140,12 +512,12 @@ fn presentation_rejects_two_times_for_one_sample() {
     let mut metadata = presentation();
     metadata.failures[0].last.sample = 67;
     metadata.failures[0].last.picture = 33;
-    assert!(report().with_presentation(metadata).is_err());
+    assert!(report(metadata).is_err());
 }
 
 #[test]
 fn presentation_html_names_counts_and_duration_provenance() {
-    let report = report().with_presentation(presentation()).unwrap();
+    let report = report(presentation()).unwrap();
     let mut still = support::still("wcag-2-3-1", 0);
     still.time = support::time(67, 30);
     let html = report.to_html(&[still]).unwrap();
@@ -155,29 +527,21 @@ fn presentation_html_names_counts_and_duration_provenance() {
 
 #[test]
 fn presentation_checks_sample_times_across_failures() {
-    let mut rule = support::wcag();
-    let mut later = rule.failures[0].clone();
+    let mut fields = support::wcag();
+    let mut later = fields.failures[0].clone();
     later.start = support::time(68, 30);
-    rule.failures.push(later);
-    let report = Report::new(
-        "test",
-        support::input(),
-        support::video(),
-        support::default_viewing_condition(),
-        vec![],
-        vec![rule],
-    )
-    .unwrap();
+    fields.failures.push(later);
+    let rule = RuleSetResult::measured_both_ways(passing(support::wcag()), fields).unwrap();
     let mut metadata = presentation();
     let mut later = metadata.failures[0].clone();
     later.failure = 1;
     later.first.time = support::time(68, 30);
     later.still.time = support::time(68, 30);
     metadata.failures.push(later);
-    assert!(report.clone().with_presentation(metadata.clone()).is_err());
+    assert!(both_ways(vec![rule.clone()], metadata.clone()).is_err());
     metadata.failures[1].first.sample = 68;
     metadata.failures[1].first.picture = 34;
     metadata.failures[1].first.field = PresentationField::Top;
     metadata.failures[1].still = metadata.failures[1].first.clone();
-    assert!(report.with_presentation(metadata).is_ok());
+    assert!(both_ways(vec![rule], metadata).is_ok());
 }

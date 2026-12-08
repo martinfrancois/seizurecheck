@@ -13,7 +13,7 @@ use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
-    Failure, FailureKind, Interpretation, Limit, Measurement, Number, PatternFound,
+    Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number, PatternFound,
     PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
     StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, ViewingCondition,
     Warning, WarningKind,
@@ -127,6 +127,8 @@ struct RuleSetView {
 struct FailureView {
     heading: String,
     clause: String,
+    /// Which measurement of an interlaced file found the failure, when both were made.
+    found_in: Option<&'static str>,
     recommendation: Option<&'static str>,
     limit: Option<String>,
     measurements: Vec<String>,
@@ -213,8 +215,21 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
         PresentationIntervalOrigin::Mpeg2Sequence => "MPEG-2 sequence",
         PresentationIntervalOrigin::CallerDeclared => "caller declaration",
     };
+    let stopped = presentation
+        .stopped
+        .as_ref()
+        .map(|stopped| {
+            format!(
+                " The fields were measured up to {} only, where the model stopped: {}.",
+                format::time(stopped.at),
+                stopped.reason
+            )
+        })
+        .unwrap_or_default();
     format!(
-        "{} {} source pictures; {} presentation samples. Duration provenance: {}.",
+        "Each rule set was measured on the frames as decoded and on the fields, and fails when \
+         either fails. {} {} source pictures; {} presentation samples. Duration provenance: \
+         {}.{stopped}",
         presentation.assumption, presentation.source_pictures, presentation.samples, origin
     )
 }
@@ -853,7 +868,18 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
              from 0.5 s on. Clause: {clause}."
         ),
     };
-    format!("{text} {over}")
+    match warning.found_in {
+        Some(measurement) => format!("{text} {over} {}", found_in(measurement)),
+        None => format!("{text} {over}"),
+    }
+}
+
+/// Which of the two measurements of an interlaced file found a failure or a warning.
+pub(crate) fn found_in(measurement: FoundIn) -> &'static str {
+    match measurement {
+        FoundIn::Frames => "Found in the frames as decoded, both fields woven into one picture.",
+        FoundIn::Fields => "Found in the fields, each shown on its own.",
+    }
 }
 
 fn failure_view(
@@ -881,6 +907,7 @@ fn failure_view(
             format::time(failure.end)
         ),
         clause: format!("Clause: {}", failure.clause),
+        found_in: failure.found_in.map(found_in),
         recommendation: failure.recommendation_in_words(),
         limit: limit(failure),
         measurements: failure.measurements.iter().map(measurement).collect(),

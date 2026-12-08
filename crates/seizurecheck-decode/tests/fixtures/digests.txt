@@ -358,8 +358,10 @@ e41dddc8a36412d840fb501ff7692f318edfc96578f841c805ed2a15357fcec0  mpeg2-dual-pri
 ea61564dd6b2757e8c42bce93604ea22f99f0f9407571feab858cf55b978c7fa  mpeg2-edit-list-hiding-b-pictures-predicting-backward-in-a-closed-group.mp4
 6cddbfde0e79089ca12a8e829b38067e14ec3a25ee76cbda61aacd5e167b4484  mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4
 5ce3f09f92242af36ed87e675bdbc67dca233fcd0f4738f548cc51ac0d2a9da7  mpeg2-ending-with-a-sequence-end-code.m2v
+c4d17dd92727b5aff48e10d5e615da774f86df121d9c2b4539fe9b716b344e06  mpeg2-field-patch-at-50-frames.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-b-pictures.ts
 0f2beeeb7b07be63156c655be188ccb0eff3b795a9c9475b7c7db28141ecb12e  mpeg2-field-patch-bff.ts
+8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-a-late-pts.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-pts.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-tff.ts
 13cab8c1b190a23220f326d05b85ba9d57fdb239fd9d9e9c73a8f6a811e21369  mpeg2-field-pictures-422.m2v

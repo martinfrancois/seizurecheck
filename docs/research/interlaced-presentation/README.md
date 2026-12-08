@@ -110,3 +110,22 @@ For a source rebuild, use the helper repository at the pinned revision and its d
 `scripts/build-linux.sh x86_64-unknown-linux-gnu` command. The released archive's `BUILD-INFO`
 also supplies all source hashes and build commands. No helper rebuild is required to run the
 probe against the verified archive.
+
+## Fields beside frames
+
+[ADR 0364](../../adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) compares the
+two measurements. The files in [fields-beside-frames](fields-beside-frames/) rebuild its numbers.
+
+All commands run from the repository root; `$D` stands for
+`docs/research/interlaced-presentation/fields-beside-frames`.
+
+| Step | Command |
+| --- | --- |
+| Generated files of point 1 | `FONT=<a font file> $D/make-media.sh <directory>` |
+| Both measurements of each file, with a command built from `bed6da1f` | `$D/compare.sh <command> <report directory> <files>` |
+| Flash tests of point 2 | `cp $D/exp_hook.rs crates/seizurecheck-core/tests/`, `git apply $D/flash-tests.patch`, then `ci/run bash -c 'SEIZURECHECK_EXP_OUT=/work/flash.tsv cargo test -p seizurecheck-core --test flash -- --skip trace'`; `ci/run` passes on only the variables it names, so the command sets this one inside the container, and `/work` is the repository root |
+| Tally of point 2 | `python3 $D/tally.py flash.tsv`, variant A |
+
+The hook passes each analysis's frames to the analyzer unchanged and, flagged top field first, to
+spatial-bob-repeat, and writes both verdicts with their failure kinds. Variant B weaves pairs of
+frames into one and was not used in the ADR.

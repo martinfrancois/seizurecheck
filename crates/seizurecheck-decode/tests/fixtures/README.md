@@ -593,13 +593,13 @@ own explanation in the pull request.
 to `h264.flv`. Both have malformed tag bounds; their metadata size still matches.
 The intact originals and their shortened copies remain controls.
 
-## Explicit field presentation
+## Interlaced files measured as frames and as fields
 
 `ffv1-field-patch-tff.avi` and `ffv1-field-patch-bff.avi` encode 25 identical
 100-by-64 RGB pictures at 25 Hz. Columns 30 through 69 are white on even rows and black
-on odd rows. The default stored-picture WCAG measurement passes; selecting
-`spatial-bob-repeat` reconstructs 50 alternating field samples and fails. These fixtures
-state a field order and an AVI chunk cadence; they do not identify a player's reconstruction.
+on odd rows. WCAG passes on the frames as decoded and fails on the 50 alternating fields that
+`spatial-bob-repeat` reconstructs. These fixtures state a field order and an AVI chunk cadence;
+they do not identify a player's reconstruction.
 
 `ffv1-field-stripes-tff.avi` holds equal fields with vertical black and white stripes,
 five pixels per stripe. Its stated 100-by-64 mm display at 1000 mm viewing distance places
@@ -609,10 +609,20 @@ pattern failures, independently of the field-flash control.
 `mpeg2-field-patch-tff.ts` and `mpeg2-field-patch-bff.ts` encode the same field patch as
 MPEG-2 frame pictures in transport streams. `mpeg2-field-patch-b-pictures.ts` adds reordered
 B pictures. Explicit PES timestamps and the sequence frame rate establish 25 consecutive
-picture intervals; each interval produces two field samples. The missing-PTS variant removes
-the second video PES timestamp flags and fills the existing timestamp bytes with stuffing,
-without changing its payload or length. Stored-picture decoding remains usable, while explicit
-presentation refuses the missing timestamp instead of accepting a synthesized one.
+picture intervals; each interval produces two field samples. The two missing-PTS variants
+remove the timestamp flags of one video PES and fill the existing timestamp bytes with
+stuffing, without changing its payload or length: `mpeg2-field-patch-missing-pts.ts` those of
+the second PES, `mpeg2-field-patch-missing-a-late-pts.ts` those of the twentieth, which hold
+pictures 1 and 19 counted from 0. The frames decode as usual, while the field model refuses
+to synthesize the missing time. The interval of the picture before the untimed one ends at that
+missing time, so the model measures no field of the first copy and the 36 fields of pictures
+0 to 17 of the second, after the field flash has started. `mpeg2-field-patch-at-50-frames.ts`
+holds the same 25 pictures at 50 frames a second, so its fields come 100 times a second and
+their analysis needs more memory than that of the frames. FFmpeg 8.1.4 encoded it, because the
+Alpine repository no longer offers the 8.1.3 that `generate.sh` pins. Run with 8.1.4, the script
+writes every other committed file byte for byte except four MP4 files:
+`container-crop-around-a-flash.mp4` and the three with an edit list that hides B pictures or
+starts at a B picture.
 
 These MPEG-2 fixtures have neutral chroma. They establish packet association, timing and the
 field-flash discriminator; the core's literal non-neutral chroma test checks same-field chroma

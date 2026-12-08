@@ -1162,16 +1162,39 @@ fn a_damaged_field_picture_gets_no_verdict() {
 }
 
 #[test]
-fn the_field_presentation_refuses_a_stream_of_field_pictures() {
+fn an_interlaced_file_the_field_model_does_not_admit_is_measured_as_frames_with_the_field_note() {
+    for name in [
+        "mpeg2-field-pictures-bottom-first.ts",
+        "h264-in-mxf-1920-wide-interlaced.mxf",
+    ] {
+        let output = seizurecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
+
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        let report = support::json(&output);
+        assert!(report.get("presentation").is_none(), "{name}");
+        assert_eq!(
+            report["not_checked"],
+            serde_json::json!([
+                "flashes on an object that moves across the picture",
+                "flashes between the two fields of an interlaced frame"
+            ]),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_presentation_option_is_gone() {
     let output = seizurecheck([
-        fixture("mpeg2-field-pictures-bottom-first.ts").as_os_str(),
+        fixture("mpeg2-field-patch-tff.ts").as_os_str(),
         "--presentation".as_ref(),
         "spatial-bob-repeat".as_ref(),
     ]);
 
-    assert_no_verdict(&output);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
     assert!(
-        stderr(&output).contains("cannot prepare presentation \"spatial-bob-repeat\""),
+        stderr(&output).contains("unexpected argument '--presentation'"),
         "stderr was: {}",
         stderr(&output)
     );
@@ -1761,7 +1784,7 @@ fn fcc_without_primaries_gets_no_verdict() {
 }
 
 #[test]
-fn explicit_field_presentation_measures_the_encoded_field_flash() {
+fn an_interlaced_file_fails_a_flash_between_its_fields_without_an_option() {
     for (name, origin) in [
         ("ffv1-field-patch-tff.avi", "avi-stream-header"),
         ("ffv1-field-patch-bff.avi", "avi-stream-header"),
@@ -1769,32 +1792,296 @@ fn explicit_field_presentation_measures_the_encoded_field_flash() {
         ("mpeg2-field-patch-bff.ts", "mpeg2-sequence"),
         ("mpeg2-field-patch-b-pictures.ts", "mpeg2-sequence"),
     ] {
-        let file = fixture(name);
-        let raw = seizurecheck([
-            file.as_os_str(),
+        let output = seizurecheck([
+            fixture(name).as_os_str(),
             "--standard".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
         ]);
-        assert_eq!(raw.status.code(), Some(0), "{}", stderr(&raw));
-        let shown = seizurecheck([
-            file.as_os_str(),
-            "--standard".as_ref(),
-            "wcag-2-3-1".as_ref(),
-            "--presentation".as_ref(),
-            "spatial-bob-repeat".as_ref(),
-            "--json".as_ref(),
-            "-".as_ref(),
-        ]);
-        assert_eq!(shown.status.code(), Some(1), "{}", stderr(&shown));
-        let report = support::json(&shown);
-        assert_eq!(report["presentation"]["model"], "spatial-bob-repeat");
-        assert_eq!(report["presentation"]["source_pictures"], 25);
-        assert_eq!(report["presentation"]["samples"], 50);
-        assert_eq!(report["presentation"]["interval_origin"], origin);
-        assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "fail");
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(
+            report["presentation"]["model"], "spatial-bob-repeat",
+            "{name}"
+        );
+        assert_eq!(report["presentation"]["source_pictures"], 25, "{name}");
+        assert_eq!(report["presentation"]["samples"], 50, "{name}");
+        assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
+        assert_eq!(
+            report["presentation"].get("stopped"),
+            Some(&serde_json::Value::Null),
+            "{name}"
+        );
+        let wcag = support::rule_set(&report, "wcag-2-3-1");
+        assert_eq!(wcag["verdict"], "fail", "{name}");
+        let found_in: Vec<&serde_json::Value> = wcag["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|failure| &failure["found_in"])
+            .collect();
+        assert_eq!(found_in, [&serde_json::json!("fields")], "{name}");
+        assert_eq!(
+            report["not_checked"],
+            serde_json::json!(["flashes on an object that moves across the picture"]),
+            "{name}"
+        );
     }
+}
+
+#[test]
+fn the_summary_names_the_measurement_of_a_failure_of_an_interlaced_file() {
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-tff.ts").as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--no-html".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        summary.contains("luminance flashes in the fields: "),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Measured on the frames as decoded and on the fields"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn each_failure_of_an_interlaced_file_names_the_measurement_that_found_it() {
+    let output = seizurecheck([
+        fixture("ffv1-field-patch-tff.avi").as_os_str(),
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    let found: Vec<(String, String)> = support::rule_set(&report, "itu-r-bt1702-3")["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            (
+                failure["kind"].as_str().unwrap().to_owned(),
+                failure["found_in"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    // The woven comb of the frames is a stationary pattern; the fields flash.
+    assert_eq!(
+        found,
+        [
+            ("stationary_pattern".to_owned(), "frames".to_owned()),
+            ("luminance_flash".to_owned(), "fields".to_owned()),
+        ]
+    );
+    let identities = report["presentation"]["failures"].as_array().unwrap();
+    assert_eq!(identities.len(), 1);
+    assert_eq!(identities[0]["failure"], 1);
+}
+
+#[test]
+fn a_progressive_file_is_measured_once_and_names_no_measurement() {
+    let directory = scratch("a_progressive_file_is_measured_once_and_names_no_measurement");
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        flashing_video(&directory).as_os_str(),
+    ]);
+    // A failure that would name its measurement if the file were measured twice.
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let json = String::from_utf8(output.stdout).unwrap();
+    assert!(!json.contains("\"presentation\""));
+    assert!(!json.contains("\"found_in\""));
+}
+
+#[test]
+fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-missing-a-late-pts.ts").as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    let stopped = &report["presentation"]["stopped"];
+    // The twentieth packet holds picture 19 without a time, which ends the interval of picture
+    // 18, so the model measured the 36 fields of pictures 0 to 17 and stopped at 18/25 s.
+    assert_eq!(report["presentation"]["samples"], 36);
+    assert_eq!(stopped["at"]["numerator"], 64_800);
+    assert_eq!(stopped["at"]["denominator"], 90_000);
+    assert!(
+        stopped["reason"]
+            .as_str()
+            .unwrap()
+            .contains("exact source timing"),
+        "{stopped}"
+    );
+    let wcag = support::rule_set(&report, "wcag-2-3-1");
+    assert_eq!(wcag["verdict"], "fail");
+    assert_eq!(wcag["failures"][0]["found_in"], "fields");
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!([
+            "flashes on an object that moves across the picture",
+            "flashes between the two fields of an interlaced frame"
+        ])
+    );
+}
+
+#[test]
+fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
+    // At 50 frames a second the fields come 100 times a second, and each one above 60 costs 4
+    // bytes a pixel: the fields need 167.104 MB and the frames 166.08 MB.
+    let json = scratch("the_fields_do_not_fit_in_memory").join("report.json");
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-at-50-frames.ts").as_os_str(),
+        "--memory-mb".as_ref(),
+        "167".as_ref(),
+        "--no-html".as_ref(),
+        "--json".as_ref(),
+        json.as_os_str(),
+    ]);
+    let summary = stdout(&output);
+    assert!(
+        summary.contains("The fields were not measured: the analysis of pictures"),
+        "{summary}{}",
+        stderr(&output)
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
+    assert!(report.get("presentation").is_none());
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!([
+            "flashes on an object that moves across the picture",
+            "flashes between the two fields of an interlaced frame"
+        ])
+    );
+    // The woven comb of the frames fails the pattern rules, and the field flash is not found.
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        support::summary_verdicts(&summary),
+        [
+            ("WCAG 2.3.1", "pass"),
+            ("Trace 2024 proposal", "pass"),
+            ("ISO 9241-391", "fail"),
+            ("ITU-R BT.1702-3", "fail"),
+            ("Ofcom", "fail"),
+            ("NHK/JBA", "fail"),
+        ]
+        .map(|(name, verdict)| (name.to_owned(), verdict.to_owned()))
+    );
+    // With more memory the fields are measured and find the flash. Video that flashes over the
+    // whole frame may need 169.056 MB as frames and 170.08 MB as fields: below both the user
+    // reads the same warning once, between them the warning of the fields.
+    for (memory, warnings) in [("169", 1), ("170", 1), ("171", 0)] {
+        let output = seizurecheck([
+            fixture("mpeg2-field-patch-at-50-frames.ts").as_os_str(),
+            "--memory-mb".as_ref(),
+            memory.as_ref(),
+            "--no-html".as_ref(),
+        ]);
+        assert!(!stdout(&output).contains("The fields were not measured"));
+        assert_eq!(
+            support::summary_verdicts(&stdout(&output))[0],
+            ("WCAG 2.3.1".to_owned(), "fail".to_owned())
+        );
+        assert_eq!(
+            stderr(&output).matches("seizurecheck: warning:").count(),
+            warnings,
+            "{memory}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn a_time_range_in_which_a_field_starts_and_no_frame_does_gets_no_verdict() {
+    // The frames start every 0.04 s; the bottom field of the frame from 0.12 s starts at 0.14 s.
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-tff.ts").as_os_str(),
+        "--from".as_ref(),
+        "0.14".as_ref(),
+        "--to".as_ref(),
+        "0.15".as_ref(),
+        "--no-html".as_ref(),
+    ]);
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("no frame of the video starts inside the time range"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_time_range_after_the_model_stopped_keeps_the_verdict_of_the_frames() {
+    // The model stops at 0.72 s, so no field starts in the range.
+    let json = scratch("a_time_range_after_the_model_stopped").join("report.json");
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-missing-a-late-pts.ts").as_os_str(),
+        "--from".as_ref(),
+        "0.80".as_ref(),
+        "--to".as_ref(),
+        "0.96".as_ref(),
+        "--no-html".as_ref(),
+        "--json".as_ref(),
+        json.as_os_str(),
+    ]);
+    let summary = stdout(&output);
+    assert!(
+        summary.contains(
+            "The fields were not measured: the model stopped at 0:00.72, before the time range"
+        ),
+        "{summary}{}",
+        stderr(&output)
+    );
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
+    assert!(report.get("presentation").is_none());
+    assert!(
+        report["not_checked"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(
+                "flashes between the two fields of an interlaced frame"
+            ))
+    );
+    // The woven comb of the frames fails the pattern rules; the frames found it, with no name.
+    assert_eq!(output.status.code(), Some(1), "{summary}");
+    let verdicts: Vec<(&str, &str)> = report["rule_sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule_set| {
+            (
+                rule_set["id"].as_str().unwrap(),
+                rule_set["verdict"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        verdicts,
+        [
+            ("wcag-2-3-1", "pass"),
+            ("trace-2024", "pass"),
+            ("iso-9241-391", "fail"),
+            ("itu-r-bt1702-3", "fail"),
+            ("ofcom-annex-1", "fail"),
+            ("nhk-jba-2020", "fail"),
+        ]
+    );
+    assert!(!serde_json::to_string(&report).unwrap().contains("found_in"));
 }
 
 #[test]

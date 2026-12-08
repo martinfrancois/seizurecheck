@@ -152,6 +152,9 @@ dl.about dd { margin: 0; }
 <article class="card failure">
 <h3>{{ failure.heading }}</h3>
 <p>{{ failure.clause }}</p>
+{%- if let Some(found_in) = failure.found_in %}
+<p class="found-in">{{ found_in }}</p>
+{%- endif %}
 {%- if let Some(recommendation) = failure.recommendation %}
 <p>{{ recommendation }}</p>
 {%- endif %}

@@ -7,13 +7,14 @@
 use super::format;
 use super::view::kind_label;
 use crate::model::{
-    Area, Comparison, Failure, Limit, Measurement, Number, Quantity, Region, TimeRange,
+    Area, Comparison, Failure, FoundIn, Limit, Measurement, Number, Quantity, Region, TimeRange,
     ViewingCondition, Warning, WarningKind,
 };
 
 /// A failure, for example "luminance flashes: 7+ transitions a second (max 6), 56.2% of the
 /// frame (max 25%)". A failure of a relaxed tier says so after its kind, since the limits it
-/// gives are the tier's.
+/// gives are the tier's, and one of an interlaced file measured both ways names the measurement
+/// that found it, for example "luminance flashes in the fields: ...".
 pub(crate) fn failure(failure: &Failure) -> String {
     let tier = match failure.limit {
         Limit::RelaxedFlashes | Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. } => {
@@ -28,10 +29,21 @@ pub(crate) fn failure(failure: &Failure) -> String {
         .chain([failure_area(failure)])
         .collect();
     format!(
-        "{}{tier}: {}",
+        "{}{tier}{}: {}",
         lower_first(kind_label(failure.kind)),
+        found_in(failure.found_in),
         parts.join(", ")
     )
+}
+
+/// The measurement that found a failure or a warning, as it follows the kind in the summary, or
+/// nothing for a file measured one way.
+const fn found_in(found_in: Option<FoundIn>) -> &'static str {
+    match found_in {
+        Some(FoundIn::Frames) => " in the frames",
+        Some(FoundIn::Fields) => " in the fields",
+        None => "",
+    }
 }
 
 /// A warning, which changes no verdict, so its area is set against the limit it is over without
@@ -39,7 +51,7 @@ pub(crate) fn failure(failure: &Failure) -> String {
 /// of the frame (limit 25%); changes no verdict".
 pub(crate) fn warning(warning: &Warning) -> String {
     let area = area_against(&warning.area, |limit| format!("limit {limit}"));
-    match warning.kind {
+    let words = match warning.kind {
         WarningKind::ExtendedFlashing => format!(
             "warning: flashing near the limits for a long stretch, on {area}; changes no verdict"
         ),
@@ -60,6 +72,11 @@ pub(crate) fn warning(warning: &Warning) -> String {
             "warning: a pattern on {area} left before 0.5 s; the text gives no time, and \
              seizurecheck counts a pattern from 0.5 s on"
         ),
+    };
+    match warning.found_in {
+        Some(FoundIn::Frames) => format!("{words}; found in the frames"),
+        Some(FoundIn::Fields) => format!("{words}; found in the fields"),
+        None => words,
     }
 }
 

@@ -134,10 +134,12 @@ Where some kind of hazard is not checked yet, the summary and both reports name 
   each pixel it crosses sees enough of its flashes. One that crosses the frame fast enough can
   pass, though it flashes over more than the area limit.
 - Flashes between the two fields of an interlaced frame, when a frame of the file or its stream
-  says it is interlaced.
-  seizurecheck measures such a frame as decoded, both fields woven into one picture at the frame's
-  time. It sees how each field changes from one frame to the next, and never a change from one
-  field to the other.
+  says it is interlaced and the field model did not measure the fields to the end.
+  seizurecheck then measures such a frame as decoded, both fields woven into one picture at the
+  frame's time. That shows how each field changes from one frame to the next, but not a change
+  from one field to the other. Where the model stopped part way, the fields before the stop were
+  measured and the rest were not. [Interlaced video](#interlaced-video) says which files get the
+  field measurement.
 
 A verdict rests on interpretations: where a standard does not say how to measure something,
 seizurecheck makes a documented choice. Each verdict lists them, and each links to the decision record
@@ -297,28 +299,42 @@ whole range of distances the default assumes for patterns.
 The fixed values of the photometric model, such as white at 200 cd/m2, are no assumption you can
 change, and only the reports give them.
 
-## Interlaced video and field presentation
+## Interlaced video
 
-The default measures stored pictures. Select `--presentation spatial-bob-repeat` to measure
-an explicit field reconstruction. Each field repeats its own rows to full height, in the
-stated field order. A 25-picture-per-second interlaced source produces 50 samples per second.
-This is a chosen measurement assumption, not a claim about an unknown player's output.
+An interlaced frame holds two fields, taken one after the other: at 1080i25, 50 fields a second.
+seizurecheck measures such a file in two ways and fails a rule set when either fails:
 
-The supported encoded domain includes FFV1 in indexed AVI with exact stream timing and
-MPEG-2 frame pictures in MPEG transport streams with explicit, unique presentation timestamps.
-Picture intervals must agree exactly with the declared source cadence, including the final
-picture. Reordered B pictures are supported when their timestamps and picture metadata match.
-Missing timestamps, repeated fields, cadence gaps, changing field order or format, unproved
-crop parity, unsupported chroma assignment and HDR return no verdict in this mode.
-MPEG-2 field-coded pictures remain unsupported.
+| Measurement | What it sees | What it misses |
+| --- | --- | --- |
+| The frames | Each frame as decoded, both fields woven into one picture at the frame's time | A flash from one field to the other, such as a strobe filmed at 50 pictures a second |
+| The fields | Each field on its own, its rows repeated to full height, at twice the frame rate | Some patterns and scene changes that only the woven frame shows |
 
-Flash and pattern analysis, time-range selection and HTML still replay use the same prepared
-samples. Reports name the assumption and timing provenance, distinguish source pictures from
-samples, and identify the source picture and field of each reported failure and still.
-Library callers use `PresentedVideo` for this model. Raw `VideoFile` iteration retains its
-stored-picture behavior. Explicit presentation requires a source that has not already been read.
-[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) has the
-decision.
+Each failure says which measurement found it: "in the frames" or "in the fields" in the summary,
+`found_in` in the JSON report and a sentence under the failure in the HTML report.
+
+The fields come from a model, spatial-bob-repeat: each field keeps its own rows and repeats them
+to fill the rows of the other field, in the stated field order. It is an assumption about how a
+player shows the fields, not a claim about your player. A still line one row high is in one field
+only, so the fields can fail it where the frames pass. The summary and the reports name the
+assumption.
+
+The model measures FFV1 in an indexed AVI file with exact stream timing, and MPEG-2 frame
+pictures in an MPEG transport stream with a unique timestamp on every picture. Every interval
+must match the stated frame rate, the last picture's included. Any other interlaced file, such as
+MXF, MOV, an MPEG program stream or MPEG-2 field pictures, is measured as frames only, and the
+report names flashes between the two fields as not checked.
+
+When the model stops part way through the part of the file checked, for example at a picture
+without a timestamp, the failures the fields found up to there stay. The JSON report gives the
+time and the reason under `presentation.stopped`, and flashes between the two fields stay under
+not checked. When it stops before a time range starts, the fields are not measured, and only the
+summary says where and why.
+
+The fields take a second pass over the file at twice the frame rate, so an interlaced file the
+model measures takes longer: a 4 s clip of standard definition took 16 s instead of 5 s. When the fields would not fit in memory, the frames keep their verdict and
+the summary says the fields were not measured.
+[ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) has the decision,
+[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) the model.
 
 ## Checking a time range
 

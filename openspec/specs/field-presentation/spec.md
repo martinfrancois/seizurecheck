@@ -8,8 +8,8 @@ by analysis, reports and still replay.
 
 ### Requirement: Explicit same-field presentation
 
-The library SHALL provide one opt-in `spatial-bob-repeat` presentation adapter, as the
-interpretation recorded in ADR0264. The default SHALL continue to measure stored pictures.
+The library SHALL provide one `spatial-bob-repeat` presentation adapter, as the
+interpretation recorded in ADR0264. Stored pictures SHALL stay the library's default.
 The adapter SHALL preserve full width, full height, colour values and sample aspect ratio.
 It SHALL retain every selected field row and fill missing rows by repeating the preceding
 row of that field, using the following row only at the top boundary. It MUST NOT blend fields or claim to recover an unknown display.
@@ -44,8 +44,12 @@ duration, or the last observed timestamp gap MUST NOT establish the last picture
 #### Scenario: Missing final duration provenance
 
 - **GIVEN** pictures with strictly increasing timestamps but no independently established duration
-- **WHEN** explicit field presentation is requested
-- **THEN** preparation refuses the input without a verdict or a fresh report
+  of one picture
+- **WHEN** the command measures the fields
+- **THEN** the model refuses that picture
+- **AND** when it is the first picture, the frames as decoded give the verdict alone
+- **AND** when it comes later, the fields before it keep what they found and the report says
+  where they stopped
 
 #### Scenario: Unsupported source state
 
@@ -63,7 +67,7 @@ and presentation-sample counts. The model MUST NOT claim universal interlace cov
 #### Scenario: A static comb has alternating fields under repeat bob
 
 - **GIVEN** identical stored pictures with alternating black and white rows
-- **WHEN** explicit repeat-bob presentation is selected
+- **WHEN** repeat-bob presentation measures them
 - **THEN** the measurements apply to alternating reconstructed fields
 - **AND** the report identifies this as a declared reconstruction, not inferred source motion
 
