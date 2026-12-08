@@ -16,7 +16,7 @@ decision. The guidance notes to Rule 2.12 of the Ofcom Broadcasting Code (Issue 
 point to Annex 1, which seizurecheck checks. Clause 5.2.5 of the 2014 draft of ISO 9241-391, which the
 provisional rule set is built from, requires a prior viewer warning when the images can't be changed
 to meet 5.2.1 and 5.2.3. The [Ofcom digest](../standards/ofcom-annex-1-2017.md) and the [ISO
-digest](../standards/iso-9241-391-provisional.md) left open whether the report mentions these
+digest](../standards/iso-9241-391-2016.md) left open whether the report mentions these
 routes, for the change that built the report. That change shipped without deciding it, so the report
 says nothing about them today. seizurecheck reads a video file. It cannot see whether a viewer warning
 is given before the video, or whether a broadcaster judged one justified. Does the report say
@@ -60,7 +60,7 @@ next to a failure would read as a way around a limit.
 
 `docs/reading-the-output.md`, section "What a verdict means", holds the sentence on viewer warnings.
 The rows "Rule 2.12" in `docs/standards/ofcom-annex-1-2017.md` and "Prior viewer warning (5.2.5)" in
-`docs/standards/iso-9241-391-provisional.md` link this record. A change that adds text about viewer
+`docs/standards/iso-9241-391-2016.md` link this record. A change that adds text about viewer
 warnings to `crates/seizurecheck-report/src/html/view.rs` or `crates/seizurecheck-cli/src/summary.rs`
 supersedes it.
 

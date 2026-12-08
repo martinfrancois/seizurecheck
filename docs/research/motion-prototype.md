@@ -39,7 +39,7 @@ number from an excerpt.
 
 The footage is the 24 harmless clips and the five flashing files of
 [the real-footage page](../reference-set/real-footage.md). Areas are the largest flash area of
-luminance flashes, as a share of the frame for ITU-R, Ofcom and ISO (provisional), and of the
+luminance flashes, as a share of the frame for ITU-R, Ofcom and ISO, and of the
 densest window for WCAG. Under the Trace proposal any admitted area fails. Bold marks a
 failure.
 

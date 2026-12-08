@@ -223,7 +223,7 @@ curve is an interpretation, recorded in ADR 0042.
 ### Requirement: Saturated-red flag
 
 The analysis core SHALL flag a pixel as a saturated red when its red share R/(R+G+B) is at least
-0.8 (ISO 9241-391, 2014 draft, Annex C; WCAG 2.2, definition of general flash and red flash
+0.8 (ISO 9241-391:2016, Annex E; WCAG 2.2, definition of general flash and red flash
 thresholds) on linear light, in the content's own primaries or in BT.709 primaries. A pixel
 without light is not a saturated red. The definition is an interpretation under
 ITU-R BT.1702-3, Ofcom and NHK/JBA (ADR 0016, ADR 0048), as is the choice of primaries under

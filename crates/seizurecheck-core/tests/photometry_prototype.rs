@@ -34,7 +34,7 @@ const CHROMATICITY_TOLERANCE_UNITS: f64 = 1.0;
 const BLACK: [u16; 3] = [0, 0, 0];
 
 /// The red share the fixture's rows are compared at: a saturated red has at
-/// least this share (ISO 9241-391 Annex C, 2014 draft).
+/// least this share (ISO 9241-391:2016 Annex E).
 const SATURATED_RED_SHARE: f64 = 0.8;
 
 struct Row {

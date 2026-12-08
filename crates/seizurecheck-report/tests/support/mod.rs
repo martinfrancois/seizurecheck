@@ -1,6 +1,6 @@
 //! Rule set results of each shape the tests need: a fail with failures across the whole frame,
-//! one of them resting on an interpretation alone, a fail inside a WCAG window, a pass with a
-//! warning, and a provisional pass.
+//! one of them resting on an interpretation alone, a fail inside a WCAG window, and a pass with a
+//! warning.
 
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -207,7 +207,6 @@ pub fn itu() -> RuleSetResult {
         analysis_version: 3,
         verdict: Verdict::Fail,
         verdict_under_lenient_readings: Verdict::Fail,
-        provisional: false,
         failures: vec![
             Failure {
                 focus: None,
@@ -296,7 +295,6 @@ pub fn wcag() -> RuleSetResult {
         analysis_version: 1,
         verdict: Verdict::Fail,
         verdict_under_lenient_readings: Verdict::Fail,
-        provisional: false,
         failures: vec![Failure {
             focus: None,
             kind: FailureKind::LuminanceFlash,
@@ -359,7 +357,6 @@ pub fn nhk() -> RuleSetResult {
         analysis_version: 1,
         verdict: Verdict::Pass,
         verdict_under_lenient_readings: Verdict::Pass,
-        provisional: false,
         failures: vec![],
         warnings: vec![Warning {
             kind: WarningKind::RelaxedTier,
@@ -507,16 +504,15 @@ pub fn nhk_failing() -> RuleSetResult {
     }
 }
 
-/// The ISO rule set gives a provisional verdict; here a pass with an extended-flashing warning.
+/// The ISO rule set; here a pass with an extended-flashing warning.
 pub fn iso() -> RuleSetResult {
     RuleSetResult {
         id: "iso-9241-391".to_owned(),
-        name: "ISO 9241-391".to_owned(),
+        name: "ISO 9241-391:2016".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Pass,
         verdict_under_lenient_readings: Verdict::Pass,
-        provisional: true,
         failures: vec![],
         warnings: vec![Warning {
             kind: WarningKind::ExtendedFlashing,

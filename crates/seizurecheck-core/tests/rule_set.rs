@@ -85,11 +85,8 @@ fn each_rule_set_names_its_standard_and_edition() {
         "Ofcom Guidance Notes, Section 2, Annex 1"
     );
     assert_eq!(OFCOM_ANNEX_1.edition, "issue of 18 July 2017");
-    assert_eq!(ISO_9241_391.standard, "ISO 9241-391");
-    assert_eq!(
-        ISO_9241_391.edition,
-        "provisional, from the 2014 draft ISO/DIS 9241-391"
-    );
+    assert_eq!(ISO_9241_391.standard, "ISO 9241-391:2016");
+    assert_eq!(ISO_9241_391.edition, "first edition of 1 February 2016");
     assert_eq!(NHK_JBA_2020.standard, "NHK/JBA guideline");
     assert_eq!(NHK_JBA_2020.edition, "revision of 1 April 2020");
 }
@@ -113,15 +110,6 @@ fn the_trace_rule_set_is_labelled_a_proposal() {
         TRACE_2024.edition,
         "proposal of 17 December 2024, not a standard"
     );
-}
-
-#[test]
-fn only_iso_9241_391_is_provisional() {
-    let provisional: Vec<bool> = RULE_SETS
-        .iter()
-        .map(|rule_set| rule_set.provisional)
-        .collect();
-    assert_eq!(provisional, [false, false, false, true, false, false]);
 }
 
 /// Every rule set starts at analysis version 1 with the first release

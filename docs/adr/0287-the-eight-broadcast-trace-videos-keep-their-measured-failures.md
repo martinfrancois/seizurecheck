@@ -13,6 +13,10 @@ transitions between turning points, so the controls change what the turning poin
 luminance control flattens the peak of the disputed excursion, and a red control gives every
 saturated red the colour (139, 50, 50). The dispositions stand.
 
+Narrowed by [ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md): the ISO rule set follows the published ISO 9241-391:2016,
+whose clauses for these videos hold the same numbers as the 2014 draft, and its verdicts are no
+longer provisional.
+
 ## Context and Problem Statement
 
 [Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) and

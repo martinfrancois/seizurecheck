@@ -55,11 +55,6 @@ that another decoder shows, so there is no verdict. For MPEG-1 and
 MPEG-2 video the layouts that are read form a stated set.
 _Avoid_: Damaged or corrupt, for a file that may be well formed
 
-**Provisional verdict**:
-A verdict against a standard whose published text the project has not read, built from secondary
-sources and drafts. ISO 9241-391:2016 is the only such standard.
-_Avoid_: Best-effort result, approximate verdict
-
 **Transition**:
 A change in luminance, or to or from saturated red, in one direction at one pixel, that reaches a
 rule set's critical difference. Every rule set but the Trace Center 2024 proposal follows
@@ -495,7 +490,7 @@ _Avoid_: Soft fail, caution, partial fail
 
 **Viewer warning**:
 A notice to the audience before a video that it holds flashing images or patterns. Ofcom's
-guidance on Rule 2.12 and the provisional ISO 9241-391 name it. seizurecheck can't see one, and it
+guidance on Rule 2.12 and ISO 9241-391:2016, 5.2.5, name it. seizurecheck can't see one, and it
 changes no verdict.
 _Avoid_: Warning, which is a finding of a rule set
 

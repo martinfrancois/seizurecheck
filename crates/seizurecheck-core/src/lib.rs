@@ -21,7 +21,7 @@
 //!
 //! The rule sets hold the limits for luminance flashes and red flashes of
 //! ITU-R BT.1702-3, of the Ofcom Guidance Notes, Section 2, Annex 1, of WCAG
-//! Success Criterion 2.3.1, of ISO 9241-391 (provisional), of the Trace
+//! Success Criterion 2.3.1, of ISO 9241-391:2016, of the Trace
 //! Center 2024 proposal, which is not a standard, and of the NHK/JBA
 //! guideline, with its relaxed tier and its limit on scene changes, for SDR
 //! and HDR content. ITU-R, Ofcom, ISO and NHK/JBA also hold their rules for

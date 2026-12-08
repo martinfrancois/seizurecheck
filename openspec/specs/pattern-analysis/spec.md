@@ -554,13 +554,13 @@ specified below under the applicable pattern rule. Ofcom Annex 1 (2017), paragra
 and ITU-R BT.1702-3, Annex 1, Guideline 2, include rows of repeated elements. ADR 0237 records
 the detector's interpretation and limits. ADR 0245 supplies its dot-row coherence decision.
 ADR 0093 supplies the NHK/JBA limits and the separate
-stationary pair count for provisional ISO 9241-391.
+stationary pair count for ISO 9241-391:2016.
 
 #### Scenario: Stationary rows between the scan directions
 
 - **WHEN** round white dots 10 pixels wide repeat every 20 pixels on black in a 1920 by 1080
   frame turned by 12 degrees for 16 frames at 30 frames per second
-- **THEN** ITU-R, Ofcom, provisional ISO and NHK/JBA each report a stationary pattern failure
+- **THEN** ITU-R, Ofcom, ISO and NHK/JBA each report a stationary pattern failure
 
 #### Scenario: Fine rows between the scan directions
 
@@ -609,7 +609,7 @@ stationary pair count for provisional ISO 9241-391.
 The analysis core SHALL report the full-frame fine gratings below as stationary pattern
 failures under all four pattern rule sets. Ofcom Annex 1 (2017), paragraphs 5 and 5.1,
 and ITU-R BT.1702-3, Annex 1, Guideline 2, include discernible regular patterns in any
-orientation. ADR 0093 supplies the NHK/JBA and provisional ISO readings.
+orientation. ADR 0093 supplies the NHK/JBA and ISO readings.
 ADR 0247 records the coherence measurement.
 
 #### Scenario: Fine grating at both reported phases

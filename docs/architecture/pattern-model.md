@@ -41,7 +41,7 @@ science and the tools are in [pattern hazards](../research/pattern-hazards.md).
   timestamp of a frame.
 - No public test video for patterns exists. Every expected result on this page is seizurecheck's
   own, derived from the texts and the interpretations named here.
-- ISO 9241-391 is restated in our own words with clause numbers of the 2014 draft and never
+- ISO 9241-391 is restated in our own words with clause numbers of the 2016 text and never
   quoted.
 
 ## Rule sets
@@ -49,10 +49,10 @@ science and the tools are in [pattern hazards](../research/pattern-hazards.md).
 Decision record:
 [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md).
 
-| Item | ITU-R BT.1702-3 | Ofcom Annex 1 | ISO 9241-391 (provisional) | NHK/JBA 2020 |
+| Item | ITU-R BT.1702-3 | Ofcom Annex 1 | ISO 9241-391:2016 | NHK/JBA 2020 |
 | --- | --- | --- | --- | --- |
-| Clause | Annex 1, Guideline 2; numbers in Attachment 1 to Annex 1 (informative) | paragraphs 5 and 5.1 | 5.3.1, a recommendation | rule 3, no numbers |
-| Orientation and shape | any orientation, parallel or radial, curved or straight, and rows of repeated elements such as dots (Guideline 2) | the same (paragraph 5) | any direction, parallel or radial, curved or straight (5.3.1) | stripes, spirals and concentric circles as examples (rule 3); otherwise as ITU-R (step 1a) |
+| Clause | Annex 1, Guideline 2; numbers in Attachment 1 to Annex 1 (informative) | paragraphs 5 and 5.1 | 5.3, a recommendation | rule 3, no numbers |
+| Orientation and shape | any orientation, parallel or radial, curved or straight, and rows of repeated elements such as dots (Guideline 2) | the same (paragraph 5) | any direction, parallel or radial, curved or straight (5.3 a)) | stripes, spirals and concentric circles as examples (rule 3); otherwise as ITU-R (step 1a) |
 | Stripe pairs, stationary pattern | more than 5 | more than 5 | more than 8 | more than 5 (step 1a) |
 | Stripe pairs, changing pattern | more than 5 | more than 5 | more than 5 | more than 5 (step 1a) |
 | Area, stationary pattern | more than 40% of the frame | more than 40% | more than 40% | more than 40% (step 1a) |
@@ -71,8 +71,8 @@ belongs to its flash rule and is in the analysis model.
 - NHK/JBA asks that regular patterns not occupy most of the screen. Every number in its column
   is ITU-R's, by step 1a. NHK's own detector of 1998 used 30% of the screen, a value its authors
   call in-house and empirical, which ranks after a standard's number.
-- A pattern over the limits of ISO 5.3.1 is a failure of the provisional ISO rule set. The
-  failure says that the clause is a recommendation.
+- A pattern over the limits of ISO 5.3 is a failure of the ISO rule set. The failure says that
+  the clause is a recommendation.
 
 ### Critical difference
 
@@ -106,13 +106,13 @@ between a dark bar and a light bar and ask for nothing more.
 | Wording | Encoded as |
 | --- | --- |
 | "more than five light-dark pairs of stripes" (Ofcom, paragraph 5); "more than five light and dark pairs" (ITU-R, Attachment 1 to Annex 1) | a chain of 12 or more edges: `pairs >= 6` |
-| more than 8 pairs when stationary (ISO 5.3.1, restated) | a chain of 18 or more edges: `pairs >= 9` |
+| more than 8 pairs when stationary (ISO 5.3 b), restated) | a chain of 18 or more edges: `pairs >= 9` |
 | "more than 40% of the displayed screen area" (Ofcom, paragraph 5.1 (i); ITU-R, Attachment 1 to Annex 1) | `5 * area > 2 * total` |
 | "more than twenty five per cent of screen area" (Ofcom, paragraph 5.1 (ii)); "more than 25% of the displayed screen area" (ITU-R, Attachment 1 to Annex 1) | `4 * area > total` |
 | "below 160 cd.m-2 and differs from the lighter bars by 20 cd.m-2 or more" (Ofcom, paragraph 5.1 (iii)) | `lo < 160` and `hi - lo >= 20` |
-| lasting 0.5 s or longer (ISO 5.3.1, restated) | `2 * (end - first) >= 1 s` on rational time |
+| lasting 0.5 s or longer (ISO 5.3 d), restated) | `2 * (end - first) >= 1 s` on rational time |
 
-ISO 5.3.1 has the same pair wording for a changing pattern, the same two area limits and the
+ISO 5.3 has the same pair wording for a changing pattern, the same two area limits and the
 same luminance limit as Ofcom, restated here and encoded the same way.
 
 ## The check in one pass
@@ -510,7 +510,7 @@ are the largest area of one pattern, as a share of the frame, in full runs of th
 
 | Content | What happens | Measured |
 | --- | --- | --- |
-| Text | Glyphs and the gaps between them give periods that do not stay similar over six pairs, and a line of text does not continue on the next scan line the way a stripe does. Text passes unless its lines are themselves at least six even stripes in the band, which ISO's note 2 to 5.3.1 says can provoke | pages of text-like blocks at three sizes: at most 0.99%; the reference clip with a credits crawl: 0.18% |
+| Text | Glyphs and the gaps between them give periods that do not stay similar over six pairs, and a line of text does not continue on the next scan line the way a stripe does. Text passes unless its lines are themselves at least six even stripes in the band, which ISO's note 2 to 5.3 says can provoke | pages of text-like blocks at three sizes: at most 0.99%; the reference clip with a credits crawl: 0.18% |
 | Fences, railings, blinds, shutters, brick, tiles, striped cloth | Nothing keeps them out. They are the regular patterns the texts mean. They count when they have more than five pairs that differ critically, lie in the band, cover more than the area limit and stay for 0.5 s. A smooth pan across boards and gaps of about equal width is a flowing pattern. Where the gaps are much narrower than the boards, part of the pan is changing, see the known limits | a brick wall over the whole frame fails with 100%; the same wall with joints under 20 cd/m2 from the bricks passes with 0%; the reference clip with a fence line across a prairie: 0.04% |
 | Foliage, grass, fur, gravel | Their edges come at uneven distances, so most chains break before six pairs, and the band, coherence and checkerboard tests drop most of the rest. The prototype did not measure the share of each test | the reference clips named for a forest and a meadow, both from an animated film: 0.15% and 0.10%; the clip of a prairie: 0.04% |
 | Water | Of the six clips that ran in full at wider tolerances, the sea is the first to fail, at 5/8. Generated negatives fail earlier, at 4/8, and they set the 3/8 | the reference clip of sea waves: 0.24% at a tolerance of 3/8, 9.56% at 4/8, and 40.28% at 5/8, which fails |
@@ -1046,7 +1046,7 @@ at which it has a changing failure, like a flash failure
 ([ADR 0066](../adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md)). The
 two kinds break different limits and make separate failures. A failure holds:
 
-- the clause, and for ISO the note that 5.3.1 is a recommendation;
+- the clause, and for ISO the note that 5.3 is a recommendation;
 - the kind, stationary or changing;
 - `start` and `end`, the first and last frame of the span, and `onset`, the smallest `first` of
   the failing pattern's pixels at `start`;
@@ -1384,12 +1384,12 @@ The prototype ran on sRGB content at 30 frames per second only. The implementati
 | --- | --- | --- |
 | ITU-R, Ofcom, ISO and NHK/JBA get a pattern verdict; WCAG and the Trace proposal do not | the texts | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
 | NHK/JBA's "most of the screen" is ITU-R's 40% and 25% with more than five pairs | step 1a | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
-| A pattern over ISO 5.3.1, a recommendation, is a failure | owner's decision that patterns are in the verdict (ADR 0012); agent choice for the wording | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
+| A pattern over ISO 5.3, a recommendation, is a failure | owner's decision that patterns are in the verdict (ADR 0012); agent choice for the wording | [ADR 0093](../adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md) |
 | Stripes count when they differ by the rule set's flash critical difference | the texts; step 1a for NHK/JBA | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
 | Every edge needs the critical difference, and the stripes of a pattern need not match each other in luminance | the texts | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md) |
 | "Clearly discernible" is the critical difference plus the band | the texts for the difference; step 1d for the band | [ADR 0094](../adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
 | Stripe pairs count between 0.41 and 18.5 cycles per degree | step 1d (Wilkins 2005), after step 1c gave two tools that disagree; step 2 on sampled frames found no clip near a limit with either band | [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
-| Pixels become degrees on a 1920 x 1080 display at 3.2 picture heights for the fine end of the band and at 9 for the coarse end | the published viewing distances, ITU-R BT.500 and Annex E of the ISO draft (ADR 0339) | [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
+| Pixels become degrees on a 1920 x 1080 display at 3.2 picture heights for the fine end of the band and at 9 for the coarse end | the published viewing distances, ITU-R BT.500 and Annex D of ISO 9241-391:2016 (ADR 0339) | [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md), [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
 | The band ends are widened by up to 8.6% for the scan directions and the rounding of the period | stricter reading | [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) |
 | Patterns are chains of edges along scan lines in four directions | agent choice among methods; the texts' own quantities | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |
 | Neighbouring periods may differ by 3/8 | steps 2 and 3 | [ADR 0096](../adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md) |

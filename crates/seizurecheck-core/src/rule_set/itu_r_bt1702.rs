@@ -98,7 +98,6 @@ pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     id: RuleSetId::ItuRBt1702,
     standard: "ITU-R BT.1702-3",
     edition: "11/2023",
-    provisional: false,
     analysis_version: 1,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,

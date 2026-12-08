@@ -104,7 +104,7 @@ A detector runs and reports "possible regular pattern at 00:01:12" without a pas
 - What the science and the tools say about patterns: [pattern
   hazards](../research/pattern-hazards.md).
 - The pattern rules side by side: [Ofcom](../standards/ofcom-annex-1-2017.md),
-  [ITU-R](../standards/itu-r-bt-1702-3.md), [ISO](../standards/iso-9241-391-provisional.md),
+  [ITU-R](../standards/itu-r-bt-1702-3.md), [ISO](../standards/iso-9241-391-2016.md),
   [NHK/JBA](../standards/nhk-jba-2020.md).
 - The same owner message also set the longevity goal ([ADR 0034](0034-longevity-measures.md)) and
   asked to keep the standards texts out of the repository, because they may not be shared

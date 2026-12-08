@@ -479,7 +479,7 @@
           ]
         },
         "recommendation": {
-          "description": "True when the clause is a recommendation, as ISO 9241-391 5.3.1 is: the text says the\ncontent should stay within it, and seizurecheck reports a breach as a failure.",
+          "description": "True when the clause is a recommendation, as ISO 9241-391:2016 5.3 is: the text says the\ncontent should stay within it, and seizurecheck reports a breach as a failure.",
           "type": "boolean"
         },
         "removed_under_lenient_readings": {
@@ -1179,10 +1179,6 @@
           "description": "How the analysis turned the stored colour values into light for this verdict.",
           "$ref": "#/$defs/PhotometricModel"
         },
-        "provisional": {
-          "description": "True for a provisional verdict: one against a standard whose published text seizurecheck has\nnot read.",
-          "type": "boolean"
-        },
         "transition_counts": {
           "description": "Per kind, the stretches of time in which the count this rule set compares with its limit\nwas above zero. The count is the number of transitions within the last second that the\nrule set's flash area reached. Stretches where it was zero are left out.",
           "type": "array",
@@ -1228,7 +1224,6 @@
         "analysis_version",
         "verdict",
         "verdict_under_lenient_readings",
-        "provisional",
         "failures",
         "warnings",
         "interpretations",

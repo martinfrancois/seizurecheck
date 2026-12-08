@@ -26,7 +26,7 @@ pub enum RuleSet {
     ItuR,
     /// Ofcom Guidance Notes, Section 2, Annex 1, issue of 18 July 2017.
     Ofcom,
-    /// ISO 9241-391, provisional: built from the 2014 draft and secondary sources.
+    /// ISO 9241-391:2016.
     Iso,
     /// WCAG Success Criterion 2.3.1, one check for WCAG 2.0, 2.1 and 2.2.
     Wcag,

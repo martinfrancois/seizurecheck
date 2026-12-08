@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Ofcom and ISO 9241-391 take the HDR flash limits of ITU-R BT.1702-3
 
+Narrowed by [ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md): the published ISO 9241-391:2016 has no rule for HDR content
+either, so this record holds for ISO as written, and ISO verdicts are no longer provisional.
+
 ## Context and Problem Statement
 
 Ofcom's Annex 1, paragraph 3, and ISO 9241-391, 5.2.1 of the 2014 draft, count a flash when two

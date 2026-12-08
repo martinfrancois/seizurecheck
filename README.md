@@ -26,7 +26,7 @@ $ seizurecheck intro.mp4
 ITU-R BT.1702-3 (11/2023), analysis version 1: pass
 Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: pass
 WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: pass
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: pass, provisional
+ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: pass
 Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: pass
 NHK/JBA guideline (revision of 1 April 2020), analysis version 1: pass
 
@@ -56,7 +56,7 @@ WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with 
     at least 7 transitions in one second (the limit is 6; more than 6 fails)
     Flash area: 100% of a 22 x 17 pixel window at column 0, row 0 (the limit is 25%; more than 25% fails)
   and 1 more failure: see the report.
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: fail, provisional (1 failure)
+ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: fail (1 failure)
   Luminance flashes, 0:01.44 to 0:03.52, 5.2.1:
     at least 7 transitions in one second (the limit is 6; more than 6 fails)
     Flash area: 56.2% of the frame (the limit is 25%; more than 25% fails)
@@ -264,7 +264,7 @@ in step with it.
 | `itu-r-bt1702-3` | ITU-R BT.1702 | BT.1702-3 (11/2023) | |
 | `ofcom-annex-1` | Ofcom Guidance Notes, Section 2, Annex 1 | Issue of 18 July 2017 | |
 | `wcag-2-3-1` | WCAG Success Criterion 2.3.1 | One check for WCAG 2.0, 2.1 and 2.2 | The binding text is the same in all three ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)) |
-| `iso-9241-391` | ISO 9241-391 | Provisional | Built from the 2014 draft and secondary sources, because the published 2016 text has not been read |
+| `iso-9241-391` | ISO 9241-391 | ISO 9241-391:2016, first edition of 1 February 2016 | |
 | `trace-2024` | Trace Center guidelines | 2024 proposal | A proposal, not a standard |
 | `nhk-jba-2020` | NHK/JBA guideline | Revision of 1 April 2020 | |
 
@@ -331,8 +331,8 @@ check ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)). Wit
 
 It checks luminance flashes and red flashes on SDR and HDR (PQ and HLG) content against ITU-R
 BT.1702-3, Ofcom's Guidance Notes Section 2 Annex 1, WCAG Success Criterion 2.3.1, the Trace
-Center 2024 proposal, the NHK/JBA guideline and, provisionally, ISO 9241-391, with the kind, the
-time span, the area, the limit and the place of every failure. The NHK/JBA guideline also limits
+Center 2024 proposal, the NHK/JBA guideline and ISO 9241-391:2016, with the kind, the time span,
+the area, the limit and the place of every failure. The NHK/JBA guideline also limits
 scene changes, and a pass that needed the relaxed tier of its rule 1 (3) gets a warning
 ([ADR 0087](docs/adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)).
 Under ITU-R BT.1702-3, Ofcom and ISO 9241-391, frames near the limit that fill at least 80% of a

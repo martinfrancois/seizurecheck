@@ -46,7 +46,7 @@ The command prints a short summary and writes the details into the
 ITU-R BT.1702-3 (11/2023), analysis version 1: pass
 Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version 1: pass
 WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version 1: pass
-ISO 9241-391 (provisional, from the 2014 draft ISO/DIS 9241-391), analysis version 1: pass, provisional
+ISO 9241-391:2016 (first edition of 1 February 2016), analysis version 1: pass
 Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version 1: pass
 NHK/JBA guideline (revision of 1 April 2020), analysis version 1: pass
 
@@ -101,9 +101,9 @@ harmless to everyone who watches it. Some people react to video that passes ever
 
 A verdict judges the pictures alone. Ofcom's guidance notes to Rule 2.12 of the Broadcasting Code
 (Issue Twelve, 2017) let an editorially justified viewer warning, a notice to the audience before
-the video, stand in for the guidelines. Clause 5.2.5 of the 2014 draft of ISO 9241-391, which the
-provisional rule set is built from, asks for one before images that can't be changed to meet its
-limits. seizurecheck can't see a viewer warning, and one changes no verdict.
+the video, stand in for the guidelines. Clause 5.2.5 of ISO 9241-391:2016 asks for one before
+images that can't be corrected to meet 5.2.1 to 5.2.3, or when not every possible sequence of them
+can be checked. seizurecheck can't see a viewer warning, and one changes no verdict.
 
 A verdict covers only what seizurecheck checks today, under the readings it applies, on the pictures
 FFmpeg decodes. [What a pass does not cover](what-a-pass-does-not-cover.md) lists every known case
@@ -136,7 +136,7 @@ Under each rule set the reports list every failure, and the summary its first on
 (luminance flashes, red flashes, scene changes, a stationary or a changing pattern), when, the
 clause, each measured value next to its limit, and the area. Where a failure breaks a limit other than the
 flash limit, the line names it, such as "Limit: the strength of the relaxed tier, a run of more
-than 40 cd/m2" under the NHK/JBA guideline. A failure of ISO 9241-391 5.3.1 says that the clause
+than 40 cd/m2" under the NHK/JBA guideline. A failure of ISO 9241-391:2016 5.3 says that the clause
 is a recommendation: seizurecheck reports a pattern over its limits there as a failure all the same.
 A pattern failure also gives the period of its stripes and when the pattern came on screen.
 
@@ -239,11 +239,10 @@ the share of a handful of pixels says nothing. The box is 128 pixels a side at 1
 [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
 the measurements behind the box, the share of one eighth and the floor.
 
-## Provisional verdicts and proposals
+## Proposals
 
-A provisional verdict is one against a standard whose published text seizurecheck has not read. The
-verdict under ISO 9241-391 is provisional: its limits come from the 2014 draft and from secondary
-sources. The Trace Center 2024 proposal is a proposal, not a standard.
+The Trace Center 2024 proposal is a proposal, not a standard, and the report says so next to its
+verdict.
 
 ## The viewing condition
 

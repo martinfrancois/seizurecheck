@@ -11,15 +11,15 @@ are marked. The research notes cite these sources row by row with VERIFIED and U
 - **ISO 9241-391:2016**, Ergonomics of human-system interaction, Part 391: Requirements, analysis
   and compliance test methods for the reduction of photosensitive seizures. Sold by ISO ([catalogue
   page](https://www.iso.org/standard/56350.html)); the catalogue page, the online preview and a
-  reseller sample all refused automated access (HTTP 403 or 404). Nobody on the project has read the
-  published 2016 text, which ISO reaffirmed in 2021. The ISO rule set is built from the German draft
+  reseller sample all refused automated access (HTTP 403 or 404). The published text, first edition
+  of 1 February 2016, was read in full on 2026-12-07, and the ISO rule set follows it
+  ([ADR 0351](../adr/0351-the-iso-rule-set-follows-the-published-2016-text.md), [ISO
+  digest](../standards/iso-9241-391-2016.md)). The rule set was first built from the German draft
   **E DIN EN ISO 9241-391:2014-04** (= ISO/DIS 9241-391:2014, 21 pages), which the owner holds and
-  may not share, plus public summaries of the standard (the Trace paper, WCAG 2.2's note). That
-  draft is never committed and never quoted in this repository; the docs restate its rules in their
-  own words and cite clause numbers only. For both reasons every ISO verdict is a provisional
-  verdict ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md), [ISO
-  digest](../standards/iso-9241-391-provisional.md)). The label can come off once someone reads the
-  published text and checks the rule set against it.
+  may not share, plus public summaries of the standard (the Trace paper, WCAG 2.2's note). Every
+  number in the draft that the rule set uses is the same in the 2016 text. Neither text is committed
+  or quoted in this repository; the docs restate their rules in their own words and cite clause
+  numbers only. A second edition is in preparation.
 - **Harding FPA manuals and data sheets** were free downloads from hardingfpa.com (listed below),
   but the Harding analysis itself is proprietary and unpublished. On 2026-12-07 their
   addresses answered HTTP 404. The list links a web.archive.org copy where one was found.
@@ -50,7 +50,7 @@ No standards PDF, and no text extract of one, is committed to this repository
 | アニメーション等の映像手法に関するガイドライン (NHK and JBA guideline on animation and similar visual techniques) | created 1998-04-08, revised 2006-04-01 and 2020-04-01 | [live page](https://j-ba.or.jp/stance/jba103852.html); [April 2025 archive](https://web.archive.org/web/20250403040424/https://j-ba.or.jp/category/broadcasting/jba103852) | NHK/JBA rule set; [digest](../standards/nhk-jba-2020.md) |
 | NHK/JBA guideline, 2006 text | 2006-04-01 | [cable operator's programme standard](https://www.tcnet.ne.jp/wp-content/uploads/community_ch/broadcasting-plan-standard/standard_Exhibit.pdf) | The pre-HDR text Harding's "Japan NAB 2006" mode follows |
 | Trace proposed PSE guidelines | 2024 (repository created 2024-12-17, commit 48d0c20) | [pseGuidelines](https://github.com/traceRERC/pseGuidelines): `pseGuidelines.md` (CC BY 4.0), `guidelinesFromPaper.md` (CC BY-ND 4.0) | Trace 2024 rule set; [digest](../standards/trace-2024-proposal.md) |
-| ISO 9241-391 | see above | see above | ISO rule set (provisional); [digest](../standards/iso-9241-391-provisional.md) |
+| ISO 9241-391 | see above | see above | ISO rule set; [digest](../standards/iso-9241-391-2016.md) |
 
 ## UK delivery rules
 

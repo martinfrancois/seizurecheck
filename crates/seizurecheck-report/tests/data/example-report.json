@@ -43,7 +43,6 @@
       "analysis_version": 3,
       "verdict": "fail",
       "verdict_under_lenient_readings": "fail",
-      "provisional": false,
       "failures": [
         {
           "kind": "luminance_flash",
@@ -267,7 +266,6 @@
       "analysis_version": 1,
       "verdict": "fail",
       "verdict_under_lenient_readings": "fail",
-      "provisional": false,
       "failures": [
         {
           "kind": "luminance_flash",
@@ -380,7 +378,6 @@
       "analysis_version": 1,
       "verdict": "pass",
       "verdict_under_lenient_readings": "pass",
-      "provisional": false,
       "failures": [],
       "warnings": [
         {

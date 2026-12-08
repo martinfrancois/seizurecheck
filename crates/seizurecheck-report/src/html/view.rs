@@ -404,12 +404,6 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
     if rule_set.kind == RuleSetKind::Proposal {
         notes.push("A proposal, not a standard.");
     }
-    if rule_set.provisional {
-        notes.push(
-            "Provisional verdict: built from drafts and secondary sources, not from the \
-             published text.",
-        );
-    }
     if !rule_set.pattern_rule {
         notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
     }

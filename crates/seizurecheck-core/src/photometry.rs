@@ -71,8 +71,10 @@ const HLG_SCENE_FRACTION_BITS: u32 = 24;
 const SYSTEM_GAMMA_STEP_BITS: u32 = 8;
 
 /// A saturated red has a red share R/(R+G+B) of at least 4/5 on linear light:
-/// ISO 9241-391 Annex C (2014 draft) and the WCAG 2.2 definition of general
-/// flash and red flash thresholds. The same definition applies under ITU-R
+/// the share of ISO 9241-391:2016 Annex E, which does not say whether the values
+/// are linear, and the WCAG 2.2 definition of general flash and red flash
+/// thresholds, see `docs/adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md`.
+/// The same definition applies under ITU-R
 /// BT.1702-3, Ofcom and NHK/JBA, whose texts give no number, see
 /// `docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md`.
 /// [`RedShareLight`] says in which primaries the share is read.

@@ -272,7 +272,7 @@ The listed results of these five agree with what the definitions contain.
 | Ofcom's screen | footnote 1: gamma 2.2 | its own voltage table, which is not a pure 2.2 power | the table |
 | ITU-R pacing at 60 Hz | 334 ms | 10 frames at 30,000/1,001 per second are 333.67 ms | the one-second rule decides; both pass |
 | NHK/JBA percentages | the guideline's HDR reading: 20 and 40 cd/m2 | Harding FPA: 20 IRE of the signal | the guideline |
-| Red share | Trace's combined-set README: "gamma corrected" | its colour table, ISO Annex C, WCAG: linear | linear |
+| Red share | Trace's combined-set README: "gamma corrected" | its colour table, WCAG: linear; ISO Annex E does not say | linear |
 
 ## Prototype
 

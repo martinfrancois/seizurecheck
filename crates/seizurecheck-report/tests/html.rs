@@ -294,7 +294,7 @@ fn links_each_interpretation_to_its_record() {
 }
 
 #[test]
-fn says_when_a_verdict_is_provisional_or_a_rule_set_is_a_proposal() {
+fn says_when_a_rule_set_is_a_proposal() {
     let mut trace = nhk();
     trace.id = "trace-2024".to_owned();
     trace.name = "Trace Center 2024 proposal".to_owned();
@@ -311,7 +311,6 @@ fn says_when_a_verdict_is_provisional_or_a_rule_set_is_a_proposal() {
     .to_html(&[])
     .expect("no stills");
 
-    assert!(html.contains("Provisional verdict"));
     assert!(html.contains("A proposal, not a standard."));
 }
 
@@ -1096,7 +1095,7 @@ fn says_when_the_clause_of_a_failure_is_a_recommendation() {
     recommended.verdict = seizurecheck_report::Verdict::Fail;
     recommended.verdict_under_lenient_readings = seizurecheck_report::Verdict::Fail;
     recommended.failures = itu_pattern().failures;
-    recommended.failures[0].clause = "5.3.1".to_owned();
+    recommended.failures[0].clause = "5.3".to_owned();
     recommended.failures[0].recommendation = true;
     recommended.pattern_rule = true;
     let html = Report::new(

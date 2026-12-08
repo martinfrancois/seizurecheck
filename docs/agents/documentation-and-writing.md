@@ -17,8 +17,8 @@ messages, pull request text, and the messages the tool prints.
 
 Use the terms in `CONTEXT.md` exactly, and none of the words it lists under "Avoid". A verdict is
 a pass or a fail of one video against one standard. seizurecheck never calls a video "safe" or
-"unsafe", in a doc, a message or a test name. The Trace Center 2024 text is a proposal, and the
-ISO 9241-391 verdict is provisional; say so wherever either is named to a user.
+"unsafe", in a doc, a message or a test name. The Trace Center 2024 text is a proposal; say so
+wherever it is named to a user.
 
 ## For any reader on any machine
 

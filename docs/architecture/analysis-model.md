@@ -31,7 +31,7 @@ with them.
 
 - A **rule set** holds the limits seizurecheck checks for one standard, as data: thresholds, clause
   references and interpretations. There are six: ITU-R BT.1702-3, Ofcom Guidance Notes Section 2
-  Annex 1 (issue of 18 July 2017), ISO 9241-391 (provisional, from the 2014 draft), WCAG 2.2
+  Annex 1 (issue of 18 July 2017), ISO 9241-391:2016, WCAG 2.2
   Success Criterion 2.3.1, the NHK/JBA guideline as revised on 1 April 2020, and the Trace Center
   2024 proposal, which is a proposal and not a standard.
 - Every interpretation names the step of the
@@ -48,7 +48,7 @@ with them.
 - Luminance is in cd/m2 on the screen a standard assumes. Time is exact: every frame has a
   presentation timestamp as a rational number of seconds, and no step rounds it.
 - "Clause" columns cite where a number comes from. ISO 9241-391 is restated in our own words with
-  clause numbers of the 2014 draft and never quoted.
+  clause numbers of the 2016 text and never quoted.
 
 ## The pipeline in one pass
 
@@ -158,9 +158,9 @@ Where the numbers come from:
   shows. Under Ofcom and ISO such content keeps the Ofcom table model, which rests on a gamma of
   2.2. A stated gamma of 2.8 stays SDR video, because the 2.4 power counts more transitions than
   a 2.8 power. ADR 0332 has the counts.
-- ISO 9241-391 uses the Ofcom table model for SDR video. Its Annex D is informative and only
-  draws a typical curve of luminance against signal voltage. The flash limits and the 200 cd/m2
-  screen are the same as Ofcom's (step 1a).
+- ISO 9241-391 uses the Ofcom table model for SDR video. Its informative Annex F gives the
+  typical relation of luminance against signal voltage as the same 31-row table as Ofcom's, and
+  says it can be used. The flash limits and the 200 cd/m2 screen are the same as Ofcom's.
 - WCAG, the Trace proposal and NHK/JBA follow ITU-R for video. WCAG's Understanding page for
   2.3.1 sends content outside sRGB to the ITU-R limits. The Trace proposal names BT.1886 at
   200 cd/m2 for SDR television. NHK/JBA note 1 sets the same nominal peaks as ITU-R: 200 cd/m2 for
@@ -649,12 +649,13 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
 
 - Red share on linear values. Trace's lists only come out with the share taken after the
   transfer function: 137 of 138 broadcast expectations, against 117 with the share of the stored
-  values. ISO Annex C and the WCAG definition say the same.
+  values. The WCAG definition says the same; ISO Annex E does not say
+  ([ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md)).
 - In the content's own primaries or in BT.709 primaries. A colour is a saturated red when its
   share is 0.8 or more in either, so that light that is a saturated red in a BT.709 file is one
   in a wide-gamut file too, up to the rounding of the light and of the conversion. These are two red tests. Content in BT.709 and 525-line primaries
   has the own test alone, because the other finds no further red there. Content in 625-line, P3
-  and BT.2020 primaries has both. WCAG defines the share on linear sRGB values, and ISO Annex C
+  and BT.2020 primaries has both. WCAG defines the share on linear sRGB values, and ISO Annex E
   draws one region for PAL and HDTV and one for NTSC. The XYZ matrix uses the primaries of the
   colour description
   ([ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md)).
@@ -750,15 +751,15 @@ content has no transition between two images that are both at 160 cd/m2 or more.
 | Screen | gamma 2.2 table, peak white 200 cd/m2 | footnotes 1 and 2, voltage table |
 | Longer than five seconds | warning only | paragraph 2 |
 
-### ISO 9241-391 (provisional)
+### ISO 9241-391:2016
 
-| Item | Value | Clause of the 2014 draft |
+| Item | Value | Clause |
 | --- | --- | --- |
-| Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | 5.2.1 i |
-| Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17, the limit of ITU-R BT.1702-3 | none in the draft; [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
-| Area | more than one quarter of the frame | 5.2.1 ii |
-| Count | more than 6 transitions within any one second; flashes at 65 per second or faster merge | 5.2.1 iii |
-| Red | saturated red (share at least 0.8) against a colour more than 0.2 away | 5.2.3, Annex C |
+| Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | 5.2.1 a) |
+| Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17, the limit of ITU-R BT.1702-3 | none in the text; [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
+| Area | more than one quarter of the frame | 5.2.1 b) |
+| Count | more than 6 transitions within any one second; flashes at 65 per second or faster merge | 5.2.1 c) |
+| Red | saturated red (share at least 0.8) against a colour more than 0.2 away | 5.2.3, Annex E |
 | Longer than five seconds | warning only | 5.2.4 |
 
 ### WCAG 2.2 Success Criterion 2.3.1
@@ -1049,7 +1050,7 @@ Detector         photometric model + critical difference + lookback + merge inte
 Analyzer         new(rule sets, viewing condition, first frame's description)
                  push(frame) -> () or an error
                  finish() -> Analysis or an error
-Analysis         per rule set: verdict, verdict under the lenient readings, provisional flag,
+Analysis         per rule set: verdict, verdict under the lenient readings,
                  analysis version,
                  failures (clause, kind, start, end, count, area in pixels and as a share,
                            window position, limit, lenient outcome), warnings,
@@ -1280,7 +1281,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
-| Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex C; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
+| Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex E; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
 | Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | owner's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |

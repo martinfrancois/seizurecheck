@@ -310,7 +310,6 @@ fn the_rule_set_names_its_edition_and_analysis_version() {
         result.rule_set.analysis_version,
         NHK_JBA_2020.analysis_version
     );
-    assert!(!result.rule_set.provisional);
 }
 
 /// The stages that analyse `video` against `rule_sets`, for luminance

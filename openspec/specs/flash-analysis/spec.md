@@ -10,12 +10,11 @@ capability of each standard.
 
 ### Requirement: One pass gives a result per selected rule set
 
-The analysis core SHALL take the frames of one video in presentation order and return one result
-per selected rule set, in selection order. A result SHALL hold the rule set with its
-analysis version and provisional flag, the verdict, the failures, the warnings, any pattern
-result, the photometric model, the interpretations relied on and any window. A verdict SHALL
-fail exactly when it has a failure or pattern failure. The analysis SHALL also return its
-viewing condition and colour description.
+The analysis core SHALL take the frames of one video in presentation order and return one result per
+selected rule set, in selection order. A result SHALL hold the rule set with its analysis version,
+the verdict, the failures, the warnings, any pattern result, the photometric model, the
+interpretations relied on and any window. A verdict SHALL fail exactly when it has a failure or
+pattern failure. The analysis SHALL also return its viewing condition and colour description.
 
 #### Scenario: Results in the order of selection
 
@@ -1020,7 +1019,7 @@ and ADR 0125.
 ### Requirement: Extended flashing draws a warning
 
 Under ITU-R BT.1702-3 (Annex 1, Guideline 1), Ofcom (issue of 18 July 2017, Annex 1, paragraph 2)
-and ISO 9241-391 (2014 draft, 5.2.4) the analysis SHALL warn of extended flashing when the frames
+and ISO 9241-391:2016 (5.2.4) the analysis SHALL warn of extended flashing when the frames
 near the limit last at least 4 s of a five-second span. A frame is near the limit when its pixels
 with four or more runs in the last second exceed the rule set's area limit. The texts give no
 number, so this measure is an interpretation, see ADR 0051. The warning SHALL NOT change the

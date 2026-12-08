@@ -67,13 +67,15 @@ What seizurecheck claims and checks:
 - [ADR 0008](adr/0008-standards-text-decides-over-harding.md): the standard's text decides where it disagrees with
   Harding FPA
 - [ADR 0009](adr/0009-six-rule-sets-in-version-1.md): verdicts for all six rule sets in version 1, with ISO
-  provisional
+  provisional, narrowed by ADR 0351
+- [ADR 0351](adr/0351-the-iso-rule-set-follows-the-published-2016-text.md): the ISO rule set follows the
+  published ISO 9241-391:2016, cites its clause numbers and is no longer provisional
 - [ADR 0010](adr/0010-current-editions-only-one-wcag-choice.md): current editions only, one WCAG choice for 2.0 to 2.2
 - [ADR 0012](adr/0012-regular-patterns-in-version-1.md): regular patterns are checked in version 1
 - [ADR 0026](adr/0026-version-1-scope-files-in-verdicts-out.md): files in, verdicts out
 - [ADR 0160](adr/0160-a-verdict-judges-the-pictures-and-viewer-warnings-stay-out-of-the-report.md):
-  a verdict judges the pictures, and the viewer warnings of Ofcom and the provisional ISO 9241-391
-  stay out of the report
+  a verdict judges the pictures, and the viewer warnings of Ofcom and ISO 9241-391 stay out of the
+  report
 
 How gaps in the standards are filled:
 
@@ -168,7 +170,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
-- [ADR 0333](adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md): Ofcom and ISO 9241-391 take ITU-R's limit for flashes and stripes between bright images of HDR content
+- [ADR 0333](adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md): Ofcom and ISO 9241-391 take ITU-R's limit for flashes and stripes between bright images of HDR content, narrowed by ADR 0351
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
 - [ADR 0140](adr/0140-motion-stays-in-the-flash-count.md): motion stays in the flash count until a reading keeps what flashes failing, narrowed by ADR 0158
 - [ADR 0156](adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md): a shift test with a return test keeps what flashes failing and is not adopted, and what a third attempt would need
@@ -613,7 +615,7 @@ Evidence and publication:
   they establish stated beside the result
 - [ADR 0266](adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md): source-backed dispositions for six Trace timing disagreements, narrowed by ADR 0287
 - [ADR 0268](adr/0268-resolve-two-trace-kind-disagreements-with-endpoint-controls.md): two Trace kind dispositions protected by endpoint controls, narrowed by ADR 0287
-- [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md): the eight broadcast Trace videos keep their measured failures, because the broadcast texts do not compare neighbouring frames only, narrowed by ADR 0325
+- [ADR 0287](adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md): the eight broadcast Trace videos keep their measured failures, because the broadcast texts do not compare neighbouring frames only, narrowed by ADR 0325 and ADR 0351
 - [ADR 0031](adr/0031-reference-set-storage.md): where each part of the reference set lives, narrowed by ADR 0286
 - [ADR 0103](adr/0103-rebuilds-of-documented-broadcasts-take-the-weakest-stimulus-the-finding-allows.md):
   rebuilds of documented broadcasts take the weakest stimulus the finding allows
@@ -722,7 +724,7 @@ text is stored in the repository; ISO is restated, never quoted.
 - [ITU-R BT.1702-3](standards/itu-r-bt-1702-3.md)
 - [Ofcom guidance notes, Section 2, Annex 1](standards/ofcom-annex-1-2017.md)
 - [WCAG Success Criterion 2.3.1](standards/wcag-2-3-1.md)
-- [ISO 9241-391, provisional](standards/iso-9241-391-provisional.md)
+- [ISO 9241-391:2016](standards/iso-9241-391-2016.md)
 - [Trace Center 2024 proposal](standards/trace-2024-proposal.md)
 - [NHK/JBA guideline, 2020 revision](standards/nhk-jba-2020.md)
 

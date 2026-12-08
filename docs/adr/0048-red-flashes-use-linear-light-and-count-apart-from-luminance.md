@@ -104,3 +104,7 @@ The Trace combined sets' README calls the share "gamma corrected". Its colour ta
 values: `#CD4E4E` has a share of 0.8003 only on linear values. The Trace authors write that there
 is limited information for choosing the 0.2 distance; the report must say so wherever a verdict
 rests on a red flash.
+
+2026-12-07: the draft's Annex C, cited here, is Annex E of the published ISO 9241-391:2016, with
+the same red share of 0.8 and the same regions for NTSC and for PAL and HDTV
+([ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md)).

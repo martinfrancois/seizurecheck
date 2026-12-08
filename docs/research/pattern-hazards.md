@@ -57,7 +57,7 @@ The two disagree on drifting patterns: Harding's consensus allows 8 pairs, Wilki
 |---|---|---|
 | Ofcom notes, ITU-R BT.1702-3 Annex 2 | Only the BT.500 "home viewing environment" for luminance (peak white 200 cd/m2). Neither sets a viewing distance | VERIFIED |
 | [ITU-R BT.500-15](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.500-15-202305-I!!PDF-E.pdf) Table 1-1 | Design viewing distance for 1920 x 1080 is 3.2H (31° horizontal) | VERIFIED |
-| ISO 9241-391 draft, Annex E (the owner's copy, not in this repo) | Preferred viewing distance ranges from 160 to 450 cm | VERIFIED |
+| ISO 9241-391 draft, Annex E (the owner's copy, not in this repo); Annex D of ISO 9241-391:2016 | Preferred viewing distance ranges from 160 to 450 cm | VERIFIED |
 
 Calculation made during the research for a 1920 x 1080 picture (H is the picture height):
 
@@ -96,9 +96,9 @@ launch, with no regulator involved.
 | Luminance | Ofcom has none; the proposal is a lightest stripe above 50 cd/m2 | Wilkins 2005, Harding 2005 |
 | Stripe count | More than 5 pairs (Ofcom). Proposal: 5 if changing, 8 if static, 8 or 12 if drifting | Ofcom; Harding 2005; Wilkins 2005 |
 | Area | 25% if changing, 40% if stationary, or 0.006 sr at the minimum viewing distance | Ofcom; Harding 2005 |
-| Duration | 0.5 s (proposals, ISO draft, Harding FPA, IRIS); Ofcom itself has none | Wilkins 2005, ISO draft clause 5.3.1 |
+| Duration | 0.5 s (proposals, ISO draft, Harding FPA, IRIS); Ofcom itself has none | Wilkins 2005, ISO draft clause 5.3.1, which is 5.3 d) in ISO 9241-391:2016 |
 | Motion | Oscillating is most provocative, drifting least; about a 2x risk ratio | Binnie 1985; Wilkins 2005 |
-| Orthogonal structure and checkerboards | Lower risk; the only rule-type statement is a note to ISO draft clause 5.3.1 | Wilkins 1979, 2005; ISO draft |
+| Orthogonal structure and checkerboards | Lower risk; the only rule-type statement is a note to ISO draft clause 5.3.1, note 2 to 5.3 in ISO 9241-391:2016 | Wilkins 1979, 2005; ISO draft |
 
 Five parameters have no published value at all:
 

@@ -778,8 +778,8 @@ pub(super) const NHK_JBA_PATTERN_NUMBERS_FROM_ITU_R: Interpretation = Interpreta
 
 pub(super) const PATTERN_RECOMMENDATION_IS_A_FAILURE: Interpretation = Interpretation {
     id: "pattern-recommendation-is-a-failure",
-    summary: "A pattern over the limits of 5.3.1, which is a recommendation, is a failure, and the failure says that the clause is a recommendation.",
-    applied_reading: "a breach of 5.3.1 is a failure",
+    summary: "A pattern over the limits of 5.3, which is a recommendation, is a failure, and the failure says that the clause is a recommendation.",
+    applied_reading: "a breach of 5.3 is a failure",
     record: ADR_0093,
     relied_on: ReliedOn::Always,
     lenient: Lenient::Evaluated(LenientReading::PatternBreachIsAWarning),
@@ -908,7 +908,7 @@ pub(super) const NO_KIND_OF_PICTURE_IS_EXEMPT: Interpretation = Interpretation {
 
 pub(super) const CHECKERBOARDS_ARE_NOT_COUNTED: Interpretation = Interpretation {
     id: "checkerboards-are-not-counted",
-    summary: "Checkerboards are not counted, as ISO 9241-391 says in a note to 5.3.1.",
+    summary: "Checkerboards are not counted, as ISO 9241-391 says in note 2 to 5.3.",
     applied_reading: "checkerboards are not counted",
     record: ADR_0097,
     relied_on: ReliedOn::Always,
@@ -928,7 +928,7 @@ pub(super) const A_CHECKERBOARD_HAS_CROSSING_CHAINS: Interpretation = Interpreta
 
 pub(super) const A_PATTERN_COUNTS_AFTER_HALF_A_SECOND: Interpretation = Interpretation {
     id: "a-pattern-counts-after-half-a-second",
-    summary: "A pattern counts once it has been on screen for 0.5 s, the time ISO 9241-391 states in 5.3.1.",
+    summary: "A pattern counts once it has been on screen for 0.5 s, the time ISO 9241-391 states in 5.3 d).",
     applied_reading: "a pattern counts after 0.5 s on screen",
     record: ADR_0098,
     relied_on: ReliedOn::Always,

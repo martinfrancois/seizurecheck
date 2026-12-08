@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Verdicts for all six rule sets in version 1, with ISO provisional
 
+Narrowed by [ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md): the ISO rule set follows the published ISO 9241-391:2016,
+and its verdicts are no longer provisional.
+
 ## Context and Problem Statement
 
 Six published texts set photosensitive epilepsy limits for video:
@@ -113,7 +116,7 @@ Every rule set from the start, with ISO built from the owner's 2014 draft and pu
 
 - Digests of each text: [ITU-R](../standards/itu-r-bt-1702-3.md),
   [Ofcom](../standards/ofcom-annex-1-2017.md), [WCAG](../standards/wcag-2-3-1.md),
-  [ISO](../standards/iso-9241-391-provisional.md), [Trace
+  [ISO](../standards/iso-9241-391-2016.md), [Trace
   2024](../standards/trace-2024-proposal.md), [NHK/JBA](../standards/nhk-jba-2020.md).
 - The JBA currency check, which the owner asked for at 18:10:50 UTC ("Also check if there's maybe a
   new version of the Japanese standard to follow",

@@ -1,9 +1,11 @@
-//! ISO 9241-391, provisional: luminance and red flashes on SDR, PQ and HLG
-//! content.
+//! ISO 9241-391:2016: luminance and red flashes and regular patterns on SDR,
+//! PQ and HLG content.
 //!
-//! The limits come from the 2014 draft and secondary sources, because the
-//! published 2016 text has not been read. The draft is restated here in our
-//! own words and never quoted.
+//! The limits come from the published text, first edition of 1 February 2016,
+//! restated here in our own words and never quoted, see
+//! `docs/adr/0351-the-iso-rule-set-follows-the-published-2016-text.md`. The text
+//! has no HDR rule; the HDR limits are those of ITU-R BT.1702-3, see
+//! `docs/adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md`.
 
 use super::interpretation::{
     A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
@@ -37,32 +39,30 @@ use super::{
 };
 use crate::photometry::SdrVideoDisplay;
 
-/// 5.2.1 i of the 2014 draft: opposing changes in luminance of at least
-/// 20 cd/m2.
+/// 5.2.1 a): opposing changes in luminance of at least 20 cd/m2.
 const LEAST_CHANGE_CD_M2: u32 = 20;
 
-/// 5.2.1 i of the 2014 draft: the darker image is below 160 cd/m2.
+/// 5.2.1 a): the darker image is below 160 cd/m2.
 const DARKER_STATE_BELOW_CD_M2: u32 = 160;
 
-/// 5.2.1 i of the 2014 draft: the two numbers above. The draft has no rule
-/// for a darker image at 160 cd/m2 or above.
+/// 5.2.1 a): the two numbers above. The text has no rule for a darker image
+/// at 160 cd/m2 or above.
 const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
     least_change_cd_m2: LEAST_CHANGE_CD_M2,
     darker_state_below_cd_m2: Some(DARKER_STATE_BELOW_CD_M2),
     bright_state_contrast: None,
 };
 
-/// 5.2.1 iii of the 2014 draft: more than 3 flashes in any one second.
+/// 5.2.1 c): more than 3 flashes in any one second.
 const FLASH_LIMIT: u32 = 3;
 
-/// 5.2.1 iii of the 2014 draft: and fewer than 65 flashes in that second.
+/// 5.2.1 c): and fewer than 65 flashes in that second.
 /// seizurecheck reads the upper limit as a merge: flashes this many per second or
 /// faster count as one flash, see
 /// `docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md`.
 const FASTEST_COUNTED_FLASHES_PER_SECOND: u32 = 65;
 
-/// 5.2.1 ii of the 2014 draft: the flashes together cover more than one
-/// quarter of the screen.
+/// 5.2.1 b): the flashes together cover more than one quarter of the screen.
 const AREA_LIMIT: AreaLimit = AreaLimit {
     region: Region::WholeFrame,
     numerator: 1,
@@ -70,8 +70,8 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
     comparison: Comparison::MoreThan,
 };
 
-/// 5.2.3 of the 2014 draft: a red flash changes between a saturated red and a
-/// colour more than 0.2 away on the CIE 1976 UCS diagram. The rule sets
+/// 5.2.3 a): a red flash changes between a saturated red and a colour more
+/// than 0.2 away on the CIE 1976 UCS diagram. The rule sets
 /// whose texts give no number for red use this constant.
 pub(super) const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = ChromaticityDistance {
     numerator: 1,
@@ -79,14 +79,13 @@ pub(super) const RED_CHROMATICITY_DISTANCE: ChromaticityDistance = ChromaticityD
     comparison: Comparison::MoreThan,
 };
 
-/// 5.3.1 of the 2014 draft: a stationary pattern counts with more than 8 pairs of stripes, so
-/// from 9 pairs.
+/// 5.3 b): a stationary pattern counts with more than 8 pairs of stripes, so from 9 pairs.
 const STATIONARY_PATTERN_PAIRS: u8 = 9;
 
-/// 5.3.1 of the 2014 draft: a pattern that changes counts with more than 5 pairs, so from 6.
+/// 5.3 b): a pattern that changes counts with more than 5 pairs, so from 6.
 const CHANGING_PATTERN_PAIRS: u8 = 6;
 
-/// 5.3.1 of the 2014 draft: a stationary pattern covers more than 40% of the screen.
+/// 5.3 b): a stationary pattern covers more than 40% of the screen.
 const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
     region: Region::WholeFrame,
     numerator: 2,
@@ -94,7 +93,7 @@ const STATIONARY_PATTERN_AREA: AreaLimit = AreaLimit {
     comparison: Comparison::MoreThan,
 };
 
-/// 5.3.1 of the 2014 draft: a changing pattern covers more than 25% of the screen.
+/// 5.3 b): a changing pattern covers more than 25% of the screen.
 const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
     region: Region::WholeFrame,
     numerator: 1,
@@ -102,15 +101,14 @@ const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
     comparison: Comparison::MoreThan,
 };
 
-/// ISO 9241-391, provisional, from the 2014 draft.
+/// ISO 9241-391:2016.
 pub const ISO_9241_391: RuleSet = RuleSet {
     id: RuleSetId::Iso9241_391,
-    standard: "ISO 9241-391",
-    edition: "provisional, from the 2014 draft ISO/DIS 9241-391",
-    provisional: true,
+    standard: "ISO 9241-391:2016",
+    edition: "first edition of 1 February 2016",
     analysis_version: 1,
-    // Annex D only draws a typical curve. The limits and the 200 cd/m2 screen
-    // are Ofcom's, so the display is Ofcom's too.
+    // Annex F, informative, gives the relation between signal voltage and
+    // screen luminance as the same 31-row table as Ofcom's voltage table.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     // The text sets no level of light for its numbers for HDR content.
     hdr_numbers_above_cd_m2: None,
@@ -149,20 +147,20 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     relaxed_tier: None,
     scene_change: None,
     pattern: Some(PatternRule {
-        clause: "5.3.1",
+        clause: "5.3",
         recommendation: true,
         stationary_pairs: STATIONARY_PATTERN_PAIRS,
         changing_pairs: CHANGING_PATTERN_PAIRS,
         stationary_area: STATIONARY_PATTERN_AREA,
         changing_area: CHANGING_PATTERN_AREA,
-        // 5.3.1 states the time: 0.5 s or longer.
+        // 5.3 d) states the time: 0.5 s or longer.
         time_on_screen: PATTERN_TIME_ON_SCREEN,
         text_states_time: true,
-        // Note 1 to 5.3.1: a pattern that flows smoothly in one direction is not harmful.
+        // Note 1 to 5.3: a pattern that flows smoothly in one direction is not harmful.
         flowing_exempt: true,
-        // Note 2 to 5.3.1: checkerboards are not counted.
+        // Note 2 to 5.3: checkerboards are not counted.
         checkerboards_exempt: true,
-        // 5.3.1 states its stripe pairs and areas.
+        // 5.3 b) states its stripe pairs and areas.
         limits_in_the_rule: true,
         interpretations: &[
             FOUR_RULE_SETS_JUDGE_PATTERNS,
