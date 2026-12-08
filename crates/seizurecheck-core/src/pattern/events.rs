@@ -726,7 +726,7 @@ fn combine(
     clippy::float_arithmetic,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "the frequency is reported and decides nothing; it is positive and far below 2^32"
+    reason = "the frequency is reported and decides nothing; it is positive, and the cast saturates at 2^32 - 1 for a frame shown at a tiny fraction of its size"
 )]
 fn period(sixteenths: u32, band: &Band) -> StripePeriod {
     let pixels = f64::from(sixteenths) / f64::from(CHAIN_PERIOD_UNITS);

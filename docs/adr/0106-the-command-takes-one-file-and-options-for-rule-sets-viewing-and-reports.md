@@ -14,6 +14,10 @@ directory or the temporary directory, and `--no-html` turns it off.
 Narrowed by [ADR 0369](0369-a-screen-and-a-distance-are-stated-with-their-units.md): the viewing
 condition is stated with `--screen` and `--distance`, each value with its unit.
 
+Narrowed by [ADR 0370](0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md): `--shown-at`
+states the size in CSS pixels at which a web page shows the file, in place of a screen and a
+distance.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the command does by

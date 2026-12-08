@@ -1630,6 +1630,47 @@
             "distance",
             "viewing_distance_mm"
           ]
+        },
+        {
+          "description": "The user stated the size in CSS pixels at which a web page draws the video's picture,\nsuch as `--shown-at 300x200px`, stretched where that size has another shape. WCAG and the\nTrace proposal measure their own window in CSS pixels, scaled to the frame in each\ndirection on its own, and patterns are seen from any distance between the two given, in\nCSS pixels of the default display. In the report since schema version 1.0\n(`docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`).",
+          "type": "object",
+          "properties": {
+            "pattern_farthest_viewing_distance_css_px": {
+              "description": "Farthest viewing distance for pattern checks, in CSS pixels, in the same way. The\ncoarse end of the band is taken from here.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "pattern_nearest_viewing_distance_css_px": {
+              "description": "Nearest viewing distance for pattern checks, in CSS pixels: the default's nearest\ndistance on its display. The fine end of the band of stripe periods is taken from\nhere.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "shown_height_css_px": {
+              "description": "Height at which the page draws the picture, in CSS pixels.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 1
+            },
+            "shown_width_css_px": {
+              "description": "Width at which the page draws the picture, in CSS pixels.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 1
+            },
+            "source": {
+              "type": "string",
+              "const": "shown_at"
+            }
+          },
+          "required": [
+            "source",
+            "shown_width_css_px",
+            "shown_height_css_px",
+            "pattern_nearest_viewing_distance_css_px",
+            "pattern_farthest_viewing_distance_css_px"
+          ]
         }
       ]
     },

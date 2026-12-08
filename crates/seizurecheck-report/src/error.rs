@@ -102,8 +102,8 @@ pub enum ReportError {
         rule_set: String,
     },
     /// A stripe period of a pattern failure lacks the figure from the farthest default distance
-    /// under the default viewing condition, or gives one under a stated viewing condition, which
-    /// has one distance.
+    /// under the default viewing condition or a size shown at, or gives one under a stated
+    /// viewing condition, which has one distance.
     StripePeriodContradictsViewingCondition {
         /// The rule set's identifier.
         rule_set: String,
@@ -203,8 +203,8 @@ impl fmt::Display for ReportError {
             Self::StripePeriodContradictsViewingCondition { rule_set } => write!(
                 formatter,
                 "rule set {rule_set} has a pattern failure whose stripe periods do not fit the \
-                 viewing condition: two figures in cycles per degree under the default one, one \
-                 under a stated one"
+                 viewing condition: two figures in cycles per degree under the default one or a \
+                 size shown at, one under a stated screen"
             ),
             Self::DuplicateCountLimit { rule_set } => write!(
                 formatter,

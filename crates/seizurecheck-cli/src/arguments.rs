@@ -120,6 +120,17 @@ struct Arguments {
     #[arg(long, value_name = "LENGTH", value_parser = quantity::distance)]
     distance: Option<Length>,
 
+    /// The size in CSS pixels at which a web page draws the file's picture, for content of a page:
+    /// 300x200px for a GIF in an img element shown at 300 by 200, 640x360px for a banner video
+    /// with no full-screen control. For a video with a full-screen control, the size of its
+    /// picture full screen on the largest screen it can fill, in CSS pixels at 100% zoom, such as
+    /// 2560x1440px. Whole CSS pixels with the unit px. At a browser zoom: the drawn size at that
+    /// zoom times the zoom; check each zoom the page allows. For a picture
+    /// letterboxed or cropped in its element, the picture's own size. Not with --screen or
+    /// --distance.
+    #[arg(long, value_name = "SIZE", value_parser = quantity::shown_at)]
+    shown_at: Option<ViewingCondition>,
+
     /// Write the JSON report to PATH, or to standard output in place of the summary when PATH
     /// is -.
     #[arg(long, value_name = "PATH")]
@@ -198,7 +209,8 @@ pub fn parse(arguments: &[OsString]) -> Request {
         Ok(rule_sets) => rule_sets,
         Err(message) => return refused(&message),
     };
-    let viewing_condition = match viewing_condition(parsed.screen, parsed.distance) {
+    let viewing_condition = match viewing_condition(parsed.screen, parsed.distance, parsed.shown_at)
+    {
         Ok(condition) => condition,
         Err(message) => return refused(&message),
     };
@@ -301,12 +313,24 @@ fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
         .collect())
 }
 
-/// The viewing condition `--screen` and `--distance` state, which come together, or the default
-/// when neither is given.
+/// The viewing condition `--screen` and `--distance` state, which come together, the size
+/// `--shown-at` states, which takes neither, or the default when none is given.
 fn viewing_condition(
     screen: Option<Screen>,
     distance: Option<Length>,
+    shown_at: Option<ViewingCondition>,
 ) -> Result<ViewingCondition, String> {
+    if let Some(shown_at) = shown_at {
+        return if screen.is_some() || distance.is_some() {
+            Err(
+                "--shown-at is the size a web page shows the file at, and --screen and \
+                 --distance describe a screen seen from a distance: give one or the other"
+                    .to_owned(),
+            )
+        } else {
+            Ok(shown_at)
+        };
+    }
     match (screen, distance) {
         (Some(screen), Some(distance)) => {
             ViewingCondition::stated(screen, distance).map_err(|error| error.to_string())
@@ -363,10 +387,12 @@ pub fn help(ffmpeg_version: &str) -> String {
     }
     let _ = write!(
         after,
-        "\nWithout --screen and --distance, the rule sets that limit flashes to a \
+        "\nWithout --shown-at, --screen and --distance, the rule sets that limit flashes to a \
          part of the field of view assume the video fills a display of {DEFAULT_DISPLAY_WIDTH} by \
          {DEFAULT_DISPLAY_HEIGHT} CSS pixels. For web content, whose viewers' screens are unknown, \
-         keep this default: its WCAG window is WCAG's own estimate, and a stated screen can allow \
+         measure in CSS pixels, where WCAG's window is WCAG's own estimate: keep this default, or \
+         give --shown-at for the size a page shows the file at, or for a full-screen viewport \
+         larger than the default, which makes the WCAG limit smaller. A stated screen can allow \
          a larger WCAG flash area, for example 2.5 times as large for a 14-inch laptop at \
          500 mm and 6.5 times for a phone at 300 mm. State a screen for a known \
          display only, from the closest distance a viewer can be.\n\

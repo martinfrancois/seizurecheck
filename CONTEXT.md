@@ -338,8 +338,9 @@ _Avoid_: Caveat, disclaimer, warning
 The screen size and viewing distance a verdict assumes. A check needs one when it measures flash
 area as a part of the viewer's vision, and when it looks for regular patterns. It is the default,
 a display of 1920 by 1080 CSS pixels that the video fills as far as its shape allows, seen from
-3.2 to 9 picture heights where a pattern check needs a distance, or a stated one: the screen's
-diagonal or its picture's width and height, and the viewing distance, each with its unit.
+3.2 to 9 picture heights where a pattern check needs a distance, a stated one: the screen's
+diagonal or its picture's width and height, and the viewing distance, each with its unit, or a
+size shown at: the width and height in CSS pixels at which a web page draws the file's picture.
 _Avoid_: Display profile, screen setup
 
 **Display focus**:

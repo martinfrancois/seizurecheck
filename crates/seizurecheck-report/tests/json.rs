@@ -6,7 +6,7 @@
 )]
 mod support;
 
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
     BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Report,
@@ -1291,6 +1291,12 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         distance: "864mm".to_owned(),
         viewing_distance_mm: 864.into(),
     };
+    let shown_at = || ViewingCondition::ShownAt {
+        shown_width_css_px: NonZeroU32::new(300).expect("above 0"),
+        shown_height_css_px: NonZeroU32::new(200).expect("above 0"),
+        pattern_nearest_viewing_distance_css_px: 3456,
+        pattern_farthest_viewing_distance_css_px: 9720,
+    };
     let report = |viewing_condition, rule_sets| {
         Report::new(
             "0.1.0",
@@ -1319,6 +1325,11 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         (stated(), ShortestOnly, false),
         (stated(), LongestOnly, false),
         (stated(), Both, false),
+        // A size shown at keeps the default's two distances.
+        (shown_at(), Both, true),
+        (shown_at(), ShortestOnly, false),
+        (shown_at(), LongestOnly, false),
+        (shown_at(), Neither, false),
     ] {
         let mut result = itu_pattern();
         let found = result.failures[0]

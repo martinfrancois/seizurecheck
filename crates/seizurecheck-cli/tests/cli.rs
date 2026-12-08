@@ -161,6 +161,11 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         "--standard",
         "--screen <SIZE>",
         "--distance <LENGTH>",
+        "--shown-at <SIZE>",
+        // A GIF, a banner video and a full-screen viewport.
+        "300x200px",
+        "640x360px",
+        "2560x1440px",
         "--json",
         "--html",
         "--from",
@@ -768,6 +773,238 @@ fn a_screen_needs_a_distance_and_a_distance_a_screen() {
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");
         assert_eq!(stdout(&output), "", "{arguments:?}");
         assert_eq!(stderr(&output), message, "{arguments:?}");
+    }
+}
+
+/// A 300 by 200 animation whose patch of `width` by `height` pixels at the top left flashes
+/// between black and white at 10 frames a second for 1.2 s: 11 transitions, more than three
+/// flashes in a second.
+fn flashing_patch(directory: &Path, width: u32, height: u32) -> PathBuf {
+    let black = Picture::filled(300, 200, BLACK);
+    let white_patch = black.clone().with_rectangle((0, 0, width, height), WHITE);
+    let path = directory.join(format!("patch-{width}x{height}.apng"));
+    write_apng(&path, 10, alternating(&black, &white_patch, 12).iter());
+    path
+}
+
+/// Shown at 300 by 200 CSS pixels, the whole 300 by 200 animation lies in one of WCAG's 341 by
+/// 256 blocks, whose quarter is 21,824 pixels: a patch of 150 by 120, 18,000 pixels, passes and
+/// one of 200 by 150, 30,000 pixels, fails. By default the animation fills a 1920 by 1080
+/// display and the smaller patch fails too.
+#[test]
+fn a_file_shown_at_a_size_on_a_page_is_measured_in_that_many_css_pixels() {
+    let directory = scratch("a_file_shown_at_a_size_on_a_page_is_measured_in_that_many_css_pixels");
+    for ((width, height), shown_at, code) in [
+        ((150, 120), Some("300x200px"), 0),
+        ((200, 150), Some("300x200px"), 1),
+        ((150, 120), None, 1),
+    ] {
+        let video = flashing_patch(&directory, width, height);
+        let video = video.to_str().expect("a UTF-8 path");
+        let mut arguments = vec!["--standard", "wcag-2-3-1"];
+        arguments.extend(shown_at.map(|size| ["--shown-at", size]).iter().flatten());
+        arguments.push(video);
+        let output = seizurecheck(&arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{width}x{height} at {shown_at:?}: {}",
+            stdout(&output)
+        );
+    }
+}
+
+/// The summary names the size shown at as stated, with no hint to state a screen, and the
+/// pattern distances where a pattern rule relies on them. The JSON report records the size.
+#[test]
+fn a_size_shown_at_replaces_the_default_in_the_summary_and_the_report() {
+    let directory = scratch("a_size_shown_at_replaces_the_default_in_the_summary_and_the_report");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for (standard, line) in [
+        ("wcag-2-3-1", "shown at 300×200 CSS pixels, as you stated"),
+        (
+            "itu-r-bt1702-3",
+            "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,456–9,720 CSS \
+             pixels\n             away",
+        ),
+    ] {
+        let output = seizurecheck(["--standard", standard, "--shown-at", "300x200px", video]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let summary = stdout(&output);
+        assert!(
+            summary.contains(&format!("\nScreen       {line}\n")),
+            "{summary}"
+        );
+        assert!(!summary.contains("set yours"), "{summary}");
+    }
+
+    let output = seizurecheck(["--shown-at", "2560x1440px", "--json", "-", video]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("a JSON report");
+    assert_eq!(
+        report["viewing_condition"],
+        serde_json::json!({
+            "source": "shown_at",
+            "shown_width_css_px": 2560,
+            "shown_height_css_px": 1440,
+            "pattern_nearest_viewing_distance_css_px": 3456,
+            "pattern_farthest_viewing_distance_css_px": 9720,
+        })
+    );
+}
+
+/// Each kind of refused value of `--shown-at`, with the reason the command gives, and nothing is
+/// checked.
+const REFUSED_SIZES: &[(&str, &str)] = &[
+    (
+        "300x200",
+        "300x200 has no unit; write px right after the number, such as 300x200px",
+    ),
+    (
+        "300",
+        "300 has no unit; write px right after the number, such as 300x200px",
+    ),
+    (
+        "300px",
+        "300px is not a width and a height, such as 300x200px",
+    ),
+    (
+        "300x200x100px",
+        "300x200x100px is not a width and a height, such as 300x200px",
+    ),
+    (
+        "300x200mm",
+        "mm is not a unit seizurecheck reads here; write px, such as 300x200px",
+    ),
+    (
+        "300pxx200px",
+        "write the unit once, after the last number, such as 300x200px",
+    ),
+    (
+        "0x200",
+        "0x200 has no unit; write px right after the number, such as 300x200px",
+    ),
+    // Rounded up past the largest size, and a number below 1 with more decimals than 128 bits
+    // hold.
+    (
+        "4294967295.1x1px",
+        "4294967295.1x1px is not whole CSS pixels; round each side up, such as 300x200px",
+    ),
+    (
+        "0.000000000000000000000000000000000000001x200px",
+        "0.000000000000000000000000000000000000001x200px is not whole CSS pixels; round each \
+         side up, such as 1x200px",
+    ),
+    (
+        "640 x 360px",
+        "write the unit right after the number, with no space, such as 640x360px",
+    ),
+    (
+        "640×360px",
+        "join the numbers with the letter x, such as 640x360px",
+    ),
+    // A comma is a decimal point to some and a thousands separator to others; neither is read.
+    (
+        "1,920x1,080px",
+        "write decimals with a point, such as 300x200px",
+    ),
+    (
+        "300.5x200.25px",
+        "300.5x200.25px is not whole CSS pixels; round each side up, such as 301x201px",
+    ),
+    (
+        "300x200.0001px",
+        "300x200.0001px is not whole CSS pixels; round each side up, such as 300x201px",
+    ),
+    (
+        "0x200px",
+        "0x200px: a width and a height must be above 0, such as 300x200px",
+    ),
+    (
+        "300x0.0px",
+        "300x0.0px: a width and a height must be above 0, such as 300x200px",
+    ),
+    (
+        "4294967296x1px",
+        "4294967296x1px is larger than 4294967295px a side, the largest size seizurecheck reads; \
+         write a smaller size, such as 300x200px",
+    ),
+    (
+        "x200px",
+        "x200px is not a number with a unit, such as 300x200px",
+    ),
+];
+
+#[test]
+fn a_size_shown_at_that_is_not_whole_css_pixels_is_refused() {
+    let directory = scratch("a_size_shown_at_that_is_not_whole_css_pixels_is_refused");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for &(value, reason) in REFUSED_SIZES {
+        let output = seizurecheck(["--shown-at", value, video]);
+        assert_eq!(output.status.code(), Some(2), "{value}");
+        assert_eq!(stdout(&output), "", "{value}");
+        assert!(
+            stderr(&output).starts_with(&format!(
+                "error: invalid value '{value}' for '--shown-at <SIZE>': {reason}\n"
+            )),
+            "{value}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+/// The smallest and the largest size a side can have are taken.
+#[test]
+fn a_size_shown_at_takes_each_side_from_1_to_the_largest() {
+    let directory = scratch("a_size_shown_at_takes_each_side_from_1_to_the_largest");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for (size, side) in [("1x1px", 1_u64), ("4294967295x4294967295px", 4_294_967_295)] {
+        let output = seizurecheck(["--shown-at", size, "--json", "-", video]);
+        assert_eq!(output.status.code(), Some(0), "{size}: {}", stderr(&output));
+        let report: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("a JSON report");
+        assert_eq!(
+            [
+                &report["viewing_condition"]["shown_width_css_px"],
+                &report["viewing_condition"]["shown_height_css_px"],
+            ],
+            [&serde_json::json!(side), &serde_json::json!(side)],
+            "{size}"
+        );
+    }
+}
+
+/// A size shown at describes a page, and a screen and a distance describe a screen seen from a
+/// distance: the command takes one or the other.
+#[test]
+fn a_size_shown_at_takes_no_screen_or_distance() {
+    let directory = scratch("a_size_shown_at_takes_no_screen_or_distance");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for given in [
+        &["--screen", "27in", "--distance", "70cm"][..],
+        &["--screen", "27in"],
+        &["--distance", "70cm"],
+    ] {
+        let mut arguments = vec!["--shown-at", "300x200px"];
+        arguments.extend(given);
+        arguments.push(video);
+        let output = seizurecheck(&arguments);
+        assert_eq!(output.status.code(), Some(2), "{given:?}");
+        assert_eq!(stdout(&output), "", "{given:?}");
+        assert_eq!(
+            stderr(&output),
+            "seizurecheck: --shown-at is the size a web page shows the file at, and --screen \
+             and --distance describe a screen seen from a distance: give one or the other\n",
+            "{given:?}"
+        );
     }
 }
 

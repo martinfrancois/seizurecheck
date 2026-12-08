@@ -273,7 +273,7 @@ verdict.
 WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the viewer's field of
 view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
 verdicts depend on how large the picture is and how far away the viewer sits. A
-file says neither. Without `--screen` and `--distance`, seizurecheck assumes the video fills a
+file says neither. Without `--shown-at`, `--screen` and `--distance`, seizurecheck assumes the video fills a
 display of 1920 by 1080 CSS pixels. For WCAG that is its own 341 by 256 pixel estimate
 of the field on the 1920 by 1080 frame of the Trace Center's WCAG test videos, and for the Trace
 Center proposal it is the screen of 1920 by 1080 pixels that the proposal works out its 416 by 416
@@ -286,7 +286,9 @@ from any distance in that range, and a pattern failure gives its stripe period i
 degree from both ends of it.
 
 For web content, and for any video whose viewers' screens you do not know, use the WCAG verdict
-of the default. WCAG technique G176 gives the 341 by 256 pixel estimate for general web content.
+in CSS pixels: of the default, or at the size a page shows the file, as
+[Checking content of a web page](#checking-content-of-a-web-page) says. WCAG technique G176 gives
+the 341 by 256 pixel estimate for general web content.
 State a screen only for a display you know, such as a screen in a shop window or a venue, with
 its size and the closest distance a viewer can be from it. WCAG then measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
 degrees high, and the Trace Center proposal the square with the area of a 10 degree circle
@@ -338,6 +340,53 @@ report has both in `viewing_condition`. The one distance you state replaces the 
 distances the default assumes for patterns.
 The fixed values of the photometric model, such as white at 200 cd/m2, are no assumption you can
 change, and only the reports give them.
+
+## Checking content of a web page
+
+WCAG's Understanding page for 2.3.1 says to check content at the largest size a user may view it.
+On a web page that size is in CSS pixels, and `--shown-at` states it: the width and height at
+which the page draws the file's picture at 100% zoom, in whole CSS pixels with the unit `px`
+([ADR 0370](adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md)). WCAG then
+measures its 341 by 256 CSS-pixel block and the Trace proposal its 416 by 416 square at that size,
+scaled to the file's pixels in each direction. Which size to state:
+
+| Content | What to state | Example |
+| --- | --- | --- |
+| An image: a GIF, an animated PNG or WebP | The size the page shows it at, from its `width` and `height` or its styles | `--shown-at 300x200px` |
+| A video with no full-screen control, such as a banner | The size of the video element's picture | `--shown-at 640x360px` |
+| A video with a full-screen control | Nothing for the default of 1920 by 1080, or the size the video's picture has full screen on the largest screen your viewers use, in CSS pixels at 100% zoom: a 16:9 video on a screen of 2560 by 1600 is drawn at 2560 by 1440 | `--shown-at 2560x1440px` |
+
+- **Browser zoom** makes a CSS pixel larger. An image drawn at 300 by 200 CSS pixels at a zoom of
+  200% covers what 600 by 400 cover at 100%: state its drawn size at that zoom, after the page
+  reflows, times the zoom, `--shown-at 600x400px`, also where the page then clips the image or
+  scrolls. The largest zoom the page allows is the strict choice for a flash in one place, since
+  it makes the window smallest. Flashes apart from one another can fail only at a zoom where one
+  window reaches them all and is still small, which can be any zoom in between, so check each
+  zoom the page allows at which the image's drawn size differs. A full-screen video fills the
+  screen at any zoom.
+- **A larger CSS viewport makes the WCAG limit smaller.** A 1920 by 1080 video full screen on a
+  display of 2560 by 1440 CSS pixels, such as a 1440p monitor at 100% scaling, gets a WCAG window
+  of 255 by 192 pixels of the frame and a limit of 12,240 flashing pixels, where the default's
+  window of 341 by 256 allows 21,824. A flash of between the two in one 255 by 192 window passes
+  by default and fails with `--shown-at 2560x1440px`.
+- **A small image gets the whole block.** A 300 by 200 GIF shown at 300 by 200 lies in one 341 by
+  256 block, and a quarter of the block, 21,824 pixels, may flash: a flashing patch of 150 by 120
+  passes and one of 200 by 150 fails. By default the same GIF fills a 1920 by 1080 display, 5.4
+  times as large, and the 150 by 120 patch fails.
+- **Another shape than the file's.** A size of another shape than the file is a picture the page
+  stretches, as an `img` does by default, and seizurecheck scales each direction on its own, as
+  the page does. When the page letterboxes the picture in its element (`object-fit: contain`) or
+  crops it (`cover`), state the picture's own drawn size, not the element's: the element's size
+  gives a window of another shape than the page's, which can pass a hazard as well as fail one.
+  For a pattern on a stretched picture, the cycles per degree a failure gives are bounds, from
+  the direction that holds fewer pixels and the one that holds more, not the figure of the
+  stripes' own direction.
+
+The patterns are seen from the default's distances, 3,456 to 9,720 CSS pixels, 3.2 to 9 heights
+of a 1080-pixel-high display. `--shown-at` takes no `--screen` or `--distance`: those describe a
+screen in millimetres seen from a distance, and WCAG then measures another field. The summary's
+line labelled "Screen" reads "shown at 300×200 CSS pixels, as you stated", and the JSON report's
+`viewing_condition` has `source` `shown_at` with the size.
 
 ## Interlaced video
 

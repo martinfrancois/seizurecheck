@@ -655,6 +655,13 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
             warning: false,
             text: format!("Viewing condition: {description}, as you stated."),
         },
+        ViewingCondition::ShownAt { .. } => Viewing {
+            warning: false,
+            text: format!(
+                "Viewing condition: {description}. The size is as you stated; the distances \
+                 are those of the default."
+            ),
+        },
     }
 }
 
@@ -701,6 +708,16 @@ pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
             format::number(*pattern_farthest_viewing_distance_picture_heights)
         ),
         ViewingCondition::Stated { .. } => format!("a screen of {}", brief::stated(condition)),
+        ViewingCondition::ShownAt {
+            pattern_nearest_viewing_distance_css_px,
+            pattern_farthest_viewing_distance_css_px,
+            ..
+        } => format!(
+            "the video {} on a web page, with patterns seen from {} to {} CSS pixels away",
+            brief::shown_at(condition),
+            format::grouped(u64::from(*pattern_nearest_viewing_distance_css_px)),
+            format::grouped(u64::from(*pattern_farthest_viewing_distance_css_px))
+        ),
     }
 }
 
@@ -728,7 +745,7 @@ pub(crate) fn viewing_assumption(condition: &ViewingCondition, patterns: bool) -
                 display
             })
         }
-        ViewingCondition::Stated { .. } => None,
+        ViewingCondition::Stated { .. } | ViewingCondition::ShownAt { .. } => None,
     }
 }
 
@@ -1399,7 +1416,7 @@ fn about(report: &Report) -> Vec<Fact> {
     let colour = &report.video.colour;
     let source = match report.viewing_condition {
         ViewingCondition::Default { .. } => "default",
-        ViewingCondition::Stated { .. } => "stated",
+        ViewingCondition::Stated { .. } | ViewingCondition::ShownAt { .. } => "stated",
     };
     let viewing = format!(
         "{source}: {}",

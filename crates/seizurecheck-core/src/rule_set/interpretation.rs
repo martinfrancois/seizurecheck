@@ -61,6 +61,9 @@ pub enum ReliedOn {
     DefaultViewingCondition,
     /// When the caller stated a viewing condition.
     StatedViewingCondition,
+    /// When the caller stated the size in CSS pixels at which a web page
+    /// shows the video.
+    ShownAt,
     /// When a transition was dropped as part of a fine, balanced pattern.
     FinePatternDropped,
     /// A reported mature pattern gained changing pixels from bounded stripe turns.
@@ -642,6 +645,16 @@ pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
     applies_to: Findings::FLASHES,
 };
 
+pub(super) const WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT: Interpretation = Interpretation {
+    id: "window-scales-with-the-size-shown-at",
+    summary: "With a size shown at, the video is taken to fill that many CSS pixels on a page: the rule set's window in CSS pixels is scaled from that size to the frame and rounded down, and every position of it is measured.",
+    applied_reading: "the window scaled to the size the page shows the video at",
+    record: "docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md",
+    relied_on: ReliedOn::ShownAt,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
+};
+
 pub(super) const TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE: Interpretation = Interpretation {
     id: "ten-degree-field-as-the-known-display-rectangle",
     summary: "With a stated viewing condition the window of the area limit is the rectangle that WCAG technique G176 gives for a display of known size and distance: 0.1745 times the viewing distance wide and 0.1309 times it high, 10 by 7.5 degrees, on the stated screen, which the video fills as far as its shape allows.",
@@ -842,6 +855,16 @@ pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretati
     applied_reading: "3.2 to 9 picture heights",
     record: "docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md",
     relied_on: ReliedOn::DefaultViewingCondition,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
+};
+
+pub(super) const PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT: Interpretation = Interpretation {
+    id: "pattern-distance-at-a-size-shown-at",
+    summary: "With a size shown at, the page is taken to be on a 1920 x 1080 display seen from 3.2 to 9 of its heights, 3,456 to 9,720 CSS pixels, and the video fills the size shown at. The fine end of the pattern band is taken from the nearest distance and the coarse end from the farthest.",
+    applied_reading: "3,456 to 9,720 CSS pixels",
+    record: "docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md",
+    relied_on: ReliedOn::ShownAt,
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
     applies_to: Findings::PATTERNS,
 };
@@ -1089,6 +1112,7 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     CLEARLY_DISCERNIBLE_IS_DIFFERENCE_AND_BAND,
     PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE,
     PATTERN_DEFAULT_VIEWING_DISTANCE,
+    PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT,
     PATTERN_BAND_ENDS_WIDENED,
     PATTERNS_ARE_CHAINS_OF_EDGES,
     PERIODS_MAY_DIFFER_BY_3_8,

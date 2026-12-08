@@ -11,13 +11,18 @@
 //! `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`, the
 //! geometry of a stated viewing condition in
 //! `docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md`,
-//! and the field WCAG gets on a stated screen in
-//! `docs/adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md`.
+//! the field WCAG gets on a stated screen in
+//! `docs/adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md`,
+//! the units of a stated screen and distance in
+//! `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`, and the size at which
+//! a web page shows the file in
+//! `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
 
 // The window sizes computed here decide verdicts.
 #![deny(clippy::float_arithmetic)]
 
 use core::fmt;
+use core::num::NonZeroU32;
 
 use crate::rule_set::VisualAngle;
 
@@ -38,6 +43,12 @@ pub const DEFAULT_DISPLAY_HEIGHT: u32 = 1080;
 /// Reports print it with the default viewing condition.
 pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 32;
 
+/// The nearest viewing distance for regular patterns in CSS pixels of the
+/// default display: 3.2 times its height, 3,456. A size shown at keeps it, see
+/// `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
+pub const DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS: u32 =
+    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS * DEFAULT_DISPLAY_HEIGHT / 10;
+
 /// The farthest viewing distance in picture heights that the default viewing
 /// condition assumes for regular patterns: 9, the longest that a text names,
 /// in section 2.1.2.1 of ITU-R BT.500-13 (01/2012) and in Annex D of ISO
@@ -45,6 +56,11 @@ pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 32;
 /// coarse end of the pattern band is taken from here, see the same record.
 /// Reports print it with the default viewing condition.
 pub const DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS: u32 = 9;
+
+/// The farthest viewing distance for regular patterns in CSS pixels of the
+/// default display: 9 times its height, 9,720. A size shown at keeps it.
+pub const DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS: u32 =
+    DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS * DEFAULT_DISPLAY_HEIGHT;
 
 /// The field of view in degrees that the area limits of WCAG 2.3.1 and of
 /// the Trace Center 2024 proposal are written for. An angle on a stated
@@ -271,6 +287,34 @@ pub enum ViewingCondition {
     /// fills that screen as far as its shape allows, and a 10 degree field
     /// is computed for it.
     Stated(StatedViewingCondition),
+    /// The caller stated the size in CSS pixels at which a web page draws
+    /// the video's picture, stretched where that size has another shape.
+    /// Each rule set uses its own estimate of a 10 degree field in CSS
+    /// pixels, as by default, scaled to the frame in each direction on its
+    /// own.
+    ShownAt(ShownAt),
+}
+
+/// The size in CSS pixels at which a web page draws the video's picture,
+/// both sides above 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShownAt {
+    width: NonZeroU32,
+    height: NonZeroU32,
+}
+
+impl ShownAt {
+    /// The width in CSS pixels.
+    #[must_use]
+    pub const fn width(self) -> NonZeroU32 {
+        self.width
+    }
+
+    /// The height in CSS pixels.
+    #[must_use]
+    pub const fn height(self) -> NonZeroU32 {
+        self.height
+    }
 }
 
 /// Why a stated viewing condition is refused.
@@ -283,6 +327,8 @@ pub enum ViewingConditionError {
     NoDistance,
     /// A length is longer than [`LONGEST_LENGTH_MICROMETRES`].
     TooLong,
+    /// A size shown at has no width or no height.
+    EmptyShownSize,
 }
 
 impl fmt::Display for ViewingConditionError {
@@ -291,6 +337,9 @@ impl fmt::Display for ViewingConditionError {
             Self::EmptyScreen => "the screen needs a size above 0 mm",
             Self::NoDistance => "the viewing distance must be above 0 mm",
             Self::TooLong => "a screen or a viewing distance can be at most 1 km",
+            Self::EmptyShownSize => {
+                "the size shown at needs a width and a height above 0 CSS pixels"
+            }
         })
     }
 }
@@ -338,6 +387,28 @@ impl Ratio {
         }
     }
 
+    /// `numerator / denominator`.
+    fn of(numerator: u32, denominator: u32) -> Self {
+        Self {
+            numerator: u128::from(numerator),
+            denominator: u128::from(denominator),
+        }
+    }
+
+    /// The smaller of `a / b` and `c / d`.
+    fn smaller(a: u64, b: u64, c: u64, d: u64) -> Self {
+        let (numerator, denominator) =
+            if u128::from(a) * u128::from(d) <= u128::from(c) * u128::from(b) {
+                (a, b)
+            } else {
+                (c, d)
+            };
+        Self {
+            numerator: u128::from(numerator),
+            denominator: u128::from(denominator),
+        }
+    }
+
     /// `factor` times this ratio, rounded down to a pixel count.
     fn times_rounded_down(self, factor: u128, divisor: u128) -> u32 {
         saturated(factor * self.numerator / (divisor * self.denominator))
@@ -353,6 +424,15 @@ impl Ratio {
 /// any frame, and every such size behaves alike.
 fn saturated(pixels: u128) -> u32 {
     u32::try_from(pixels).unwrap_or(u32::MAX)
+}
+
+/// A window of `css_width` by `css_height` CSS pixels at `scale` pixels of
+/// the frame per CSS pixel, rounded down.
+fn css_window(scale: Ratio, css_width: u32, css_height: u32) -> Window {
+    at_least_one_pixel(
+        scale.times_rounded_down(u128::from(css_width), 1),
+        scale.times_rounded_down(u128::from(css_height), 1),
+    )
 }
 
 /// A window of this size, at least one pixel each way.
@@ -392,21 +472,45 @@ impl ViewingCondition {
         Ok(Self::Stated(StatedViewingCondition { screen, distance }))
     }
 
+    /// The size in CSS pixels at which a web page shows the video.
+    ///
+    /// # Errors
+    ///
+    /// [`ViewingConditionError::EmptyShownSize`] when a side is 0.
+    pub const fn shown_at(width: u32, height: u32) -> Result<Self, ViewingConditionError> {
+        let (Some(width), Some(height)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else {
+            return Err(ViewingConditionError::EmptyShownSize);
+        };
+        Ok(Self::ShownAt(ShownAt { width, height }))
+    }
+
     /// Whether the caller stated the screen and the viewing distance.
     #[must_use]
     pub const fn is_stated(self) -> bool {
         matches!(self, Self::Stated(_))
     }
 
-    /// How many pixels of a frame one unit of the screen holds, when the
-    /// video is shown as large as it fits: CSS pixels of the default
-    /// display, or micrometres of a stated screen.
+    /// How many pixels of a frame one unit of the screen holds: CSS pixels
+    /// of the default display or micrometres of a stated screen when the
+    /// video is shown as large as it fits, or CSS pixels of the size shown
+    /// at in the direction that holds fewer, which a size of another shape
+    /// than the frame stretches. An angle is measured at that scale, so no
+    /// more pixels count as fine than in either direction, see
+    /// `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
     fn frame_pixels_per_screen_unit(self, frame_width: u32, frame_height: u32) -> Ratio {
         let (screen_width, screen_height) = match self {
             Self::Default => (
                 u64::from(DEFAULT_DISPLAY_WIDTH),
                 u64::from(DEFAULT_DISPLAY_HEIGHT),
             ),
+            Self::ShownAt(shown) => {
+                return Ratio::smaller(
+                    u64::from(frame_width),
+                    u64::from(shown.width.get()),
+                    u64::from(frame_height),
+                    u64::from(shown.height.get()),
+                );
+            }
             Self::Stated(stated) => stated.picture(frame_width, frame_height),
         };
         Ratio::larger(
@@ -420,7 +524,9 @@ impl ViewingCondition {
     /// The window of a frame that stands for a 10 degree field of view.
     ///
     /// By default it is a rule set's own estimate of `css_width` by
-    /// `css_height` CSS pixels, scaled to the frame. With a stated viewing
+    /// `css_height` CSS pixels, scaled to the frame from the display as far
+    /// as the frame's shape allows; at a size shown at the same estimate,
+    /// scaled in each direction on its own. With a stated viewing
     /// condition it is the rule set's `stated` field on the stated screen.
     /// Sizes are rounded down and are at least one pixel, so the window is
     /// never larger than the field it stands for unless that is under one
@@ -433,10 +539,20 @@ impl ViewingCondition {
         frame_width: u32,
         frame_height: u32,
     ) -> Window {
-        let Self::Stated(screen) = self else {
-            return Self::default_window(css_width, css_height, frame_width, frame_height);
-        };
+        if let Self::ShownAt(shown) = self {
+            // Each direction on its own: the page draws the picture at the
+            // stated size, stretched where it has another shape.
+            return at_least_one_pixel(
+                Ratio::of(frame_width, shown.width.get())
+                    .times_rounded_down(u128::from(css_width), 1),
+                Ratio::of(frame_height, shown.height.get())
+                    .times_rounded_down(u128::from(css_height), 1),
+            );
+        }
         let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
+        let Self::Stated(screen) = self else {
+            return css_window(scale, css_width, css_height);
+        };
         let pixels = |per_distance: u64| {
             scale.times_rounded_down(
                 u128::from(per_distance) * u128::from(screen.distance.micrometres),
@@ -457,17 +573,17 @@ impl ViewingCondition {
         frame_width: u32,
         frame_height: u32,
     ) -> Window {
-        let scale = Self::Default.frame_pixels_per_screen_unit(frame_width, frame_height);
-        at_least_one_pixel(
-            scale.times_rounded_down(u128::from(css_width), 1),
-            scale.times_rounded_down(u128::from(css_height), 1),
+        css_window(
+            Self::Default.frame_pixels_per_screen_unit(frame_width, frame_height),
+            css_width,
+            css_height,
         )
     }
 
     /// The pixels of a frame that `angle` covers, rounded down and up.
     ///
-    /// A 10 degree field is `css_field_width` CSS pixels wide by default,
-    /// the width of the rule set's own estimate, and `width_per_distance`
+    /// A 10 degree field is `css_field_width` CSS pixels wide by default and
+    /// at a size shown at, the width of the rule set's own estimate, and `width_per_distance`
     /// times the viewing distance on a stated screen.
     pub(crate) fn pixels_of_angle(
         self,
@@ -479,7 +595,7 @@ impl ViewingCondition {
     ) -> (u32, u32) {
         let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
         let (field, units) = match self {
-            Self::Default => (u128::from(css_field_width), 1),
+            Self::Default | Self::ShownAt(_) => (u128::from(css_field_width), 1),
             Self::Stated(screen) => (
                 u128::from(width_per_distance) * u128::from(screen.distance.micrometres),
                 GEOMETRY_UNITS,

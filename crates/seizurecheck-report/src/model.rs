@@ -74,7 +74,8 @@ impl Report {
     /// lenient reading that its interpretation's `lenient_reading` contradicts, the verdict under
     /// the lenient readings contradicts the failures, a failure's limit or findings do not fit its
     /// kind, a stripe period lacks the figure from the farthest default distance under the
-    /// default viewing condition or gives one under a stated viewing condition, two stretches of
+    /// default viewing condition or a size shown at, or gives one under a stated viewing
+    /// condition, two stretches of
     /// one kind overlap, a rule set gives two count limits with one kind and effect, a rule
     /// set appears twice, or a failure or warning names the measurement that found it, which
     /// only [`Report::measured_both_ways`] takes.
@@ -149,7 +150,7 @@ impl Report {
         if input.name.contains(['/', '\\']) {
             return Err(ReportError::NameHoldsDirectory { name: input.name });
         }
-        let two_distances = matches!(viewing_condition, ViewingCondition::Default { .. });
+        let two_distances = !matches!(viewing_condition, ViewingCondition::Stated { .. });
         let mut seen = std::collections::BTreeSet::new();
         for rule_set in &rule_sets {
             if !seen.insert(rule_set.id.as_str()) {
@@ -459,6 +460,25 @@ pub enum ViewingCondition {
         distance: String,
         /// Distance from the viewer's eyes to the screen in millimetres, to the micrometre.
         viewing_distance_mm: Number,
+    },
+    /// The user stated the size in CSS pixels at which a web page draws the video's picture,
+    /// such as `--shown-at 300x200px`, stretched where that size has another shape. WCAG and the
+    /// Trace proposal measure their own window in CSS pixels, scaled to the frame in each
+    /// direction on its own, and patterns are seen from any distance between the two given, in
+    /// CSS pixels of the default display. In the report since schema version 1.0
+    /// (`docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`).
+    ShownAt {
+        /// Width at which the page draws the picture, in CSS pixels.
+        shown_width_css_px: NonZeroU32,
+        /// Height at which the page draws the picture, in CSS pixels.
+        shown_height_css_px: NonZeroU32,
+        /// Nearest viewing distance for pattern checks, in CSS pixels: the default's nearest
+        /// distance on its display. The fine end of the band of stripe periods is taken from
+        /// here.
+        pattern_nearest_viewing_distance_css_px: u32,
+        /// Farthest viewing distance for pattern checks, in CSS pixels, in the same way. The
+        /// coarse end of the band is taken from here.
+        pattern_farthest_viewing_distance_css_px: u32,
     },
 }
 
