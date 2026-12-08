@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use schema_check::check;
-use seizurecheck_report::{Report, ViewingCondition};
+use seizurecheck_report::{Number, Report, ViewingCondition};
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, nhk, nhk_failing, video, wcag,
 };
@@ -63,9 +63,21 @@ fn reports_are_valid_against_the_schema() {
     let schema: Value =
         serde_json::from_str(&seizurecheck_report::json_schema()).expect("the schema is JSON");
     let stated = ViewingCondition::Stated {
-        screen_width_mm: 1210,
-        screen_height_mm: 680,
-        viewing_distance_mm: 2500,
+        screen: "121x68cm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 1210.into(),
+        screen_height_mm: 680.into(),
+        distance: "2.5m".to_owned(),
+        viewing_distance_mm: 2500.into(),
+    };
+    // A diagonal of 55 inches on a 16:9 picture.
+    let diagonal = ViewingCondition::Stated {
+        screen: "55in".to_owned(),
+        screen_diagonal_mm: Number::new(1397.0),
+        screen_width_mm: Number::new(1217.592).expect("a number"),
+        screen_height_mm: Number::new(684.895).expect("a number"),
+        distance: "2.5m".to_owned(),
+        viewing_distance_mm: 2500.into(),
     };
     let reports = [
         Report::new(
@@ -85,6 +97,7 @@ fn reports_are_valid_against_the_schema() {
             vec![itu_pattern(), nhk_failing()],
         ),
         Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![]),
+        Report::new("0.1.0", input(), video(), diagonal, Vec::new(), vec![]),
     ];
 
     for report in reports {

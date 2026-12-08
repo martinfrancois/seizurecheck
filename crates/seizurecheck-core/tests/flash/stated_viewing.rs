@@ -1,5 +1,5 @@
 //! A stated viewing condition: the caller gives the screen's width and
-//! height and the viewing distance in millimetres, and the analysis sizes
+//! height, or its diagonal, and the viewing distance, and the analysis sizes
 //! the window for a 10 degree field of view on that screen.
 //!
 //! Under WCAG the window is the rectangle that technique G176 gives for a
@@ -13,7 +13,9 @@
 
 use seizurecheck_core::analysis::{AnalysisError, Analyzer, RuleSetResult, Verdict, Window};
 use seizurecheck_core::rule_set::{RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1};
-use seizurecheck_core::viewing_condition::{ViewingCondition, ViewingConditionError};
+use seizurecheck_core::viewing_condition::{
+    Length, LengthUnit, Screen, ViewingCondition, ViewingConditionError,
+};
 use seizurecheck_testgen::VideoDefinition;
 
 use crate::support::{
@@ -24,20 +26,26 @@ use crate::support::{
 /// A screen of 23 inches across at 16:9, seen from 711 mm: the screen the
 /// Trace Center 2024 proposal derives its window of 416 pixels from.
 fn desktop() -> ViewingCondition {
-    ViewingCondition::stated(509, 286, 711).expect("a screen and a distance")
+    ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(711))
+        .expect("a screen and a distance")
 }
 
 /// The display that WCAG's CSS pixel stands for: 96 pixels per inch, so
 /// 1920 by 1080 pixels on 508 by 286 mm, seen from 711 mm, where one pixel
 /// spans about 0.0213 degrees.
 fn reference_display() -> ViewingCondition {
-    ViewingCondition::stated(508, 286, 711).expect("a screen and a distance")
+    ViewingCondition::stated(Screen::millimetres(508, 286), Length::millimetres(711))
+        .expect("a screen and a distance")
 }
 
 /// A screen of one metre by one metre, seen from two metres. A frame of
 /// 1000 by 1000 pixels has one pixel per millimetre on it.
 fn square_metre() -> ViewingCondition {
-    ViewingCondition::stated(1_000, 1_000, 2_000).expect("a screen and a distance")
+    ViewingCondition::stated(
+        Screen::millimetres(1_000, 1_000),
+        Length::millimetres(2_000),
+    )
+    .expect("a screen and a distance")
 }
 
 fn windowed(viewing_condition: ViewingCondition, definition: &VideoDefinition) -> WindowedVerdicts {
@@ -79,25 +87,89 @@ fn band(rows: u32) -> VideoDefinition {
 
 #[test]
 fn a_screen_needs_a_size_and_a_distance() {
+    let inches = |micrometres| Length::new(micrometres, LengthUnit::Inch);
     assert_eq!(
-        ViewingCondition::stated(0, 286, 711),
+        ViewingCondition::stated(Screen::millimetres(0, 286), Length::millimetres(711)),
         Err(ViewingConditionError::EmptyScreen)
     );
     assert_eq!(
-        ViewingCondition::stated(509, 0, 711),
+        ViewingCondition::stated(Screen::millimetres(509, 0), Length::millimetres(711)),
         Err(ViewingConditionError::EmptyScreen)
     );
     assert_eq!(
-        ViewingCondition::stated(509, 286, 0),
+        ViewingCondition::stated(Screen::Diagonal(inches(0)), Length::millimetres(711)),
+        Err(ViewingConditionError::EmptyScreen)
+    );
+    assert_eq!(
+        ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(0)),
         Err(ViewingConditionError::NoDistance)
     );
     assert_eq!(
         ViewingConditionError::EmptyScreen.to_string(),
-        "the screen needs a width and a height above 0 mm"
+        "the screen needs a size above 0 mm"
     );
     assert_eq!(
         ViewingConditionError::NoDistance.to_string(),
         "the viewing distance must be above 0 mm"
+    );
+}
+
+#[test]
+fn a_length_can_be_one_kilometre_at_most() {
+    let metres = |micrometres| Length::new(micrometres, LengthUnit::Metre);
+    let screen = Screen::millimetres(509, 286);
+    let distance_of = |condition| match condition {
+        Ok(ViewingCondition::Stated(stated)) => Some(stated.distance()),
+        _ => None,
+    };
+    assert_eq!(
+        distance_of(ViewingCondition::stated(screen, metres(1_000_000_000))),
+        Some(metres(1_000_000_000))
+    );
+    assert_eq!(
+        ViewingCondition::stated(screen, metres(1_000_000_001)),
+        Err(ViewingConditionError::TooLong)
+    );
+    assert_eq!(
+        ViewingCondition::stated(Screen::Diagonal(metres(1_000_000_000)), metres(1)).map(
+            |condition| match condition {
+                ViewingCondition::Stated(stated) => Some(stated.screen()),
+                ViewingCondition::Default => None,
+            }
+        ),
+        Ok(Some(Screen::Diagonal(metres(1_000_000_000))))
+    );
+    assert_eq!(
+        ViewingCondition::stated(Screen::Diagonal(metres(1_000_000_001)), metres(1)),
+        Err(ViewingConditionError::TooLong)
+    );
+    let sides = Screen::Picture {
+        width: metres(1_000_000_000),
+        height: metres(1_000_000_000),
+    };
+    assert_eq!(
+        ViewingCondition::stated(sides, metres(1)).map(|condition| match condition {
+            ViewingCondition::Stated(stated) => Some(stated.screen()),
+            ViewingCondition::Default => None,
+        }),
+        Ok(Some(sides))
+    );
+    for (width, height) in [(1, 1_000_000_001), (1_000_000_001, 1)] {
+        assert_eq!(
+            ViewingCondition::stated(
+                Screen::Picture {
+                    width: metres(width),
+                    height: metres(height)
+                },
+                metres(1)
+            ),
+            Err(ViewingConditionError::TooLong),
+            "{width} by {height}"
+        );
+    }
+    assert_eq!(
+        ViewingConditionError::TooLong.to_string(),
+        "a screen or a viewing distance can be at most 1 km"
     );
 }
 
@@ -113,13 +185,108 @@ fn the_result_records_the_viewing_condition() {
     let ViewingCondition::Stated(screen) = stated.viewing_condition else {
         panic!("a stated viewing condition expected");
     };
+    assert_eq!(screen.screen(), Screen::millimetres(509, 286));
+    assert_eq!(screen.distance(), Length::millimetres(711));
+}
+
+/// A 23-inch screen stated by its diagonal, 584.2 mm, seen from 711 mm.
+fn diagonal_of_23_inches() -> ViewingCondition {
+    ViewingCondition::stated(
+        Screen::Diagonal(Length::new(584_200, LengthUnit::Inch)),
+        Length::millimetres(711),
+    )
+    .expect("a screen and a distance")
+}
+
+#[test]
+fn a_diagonal_gives_a_picture_of_the_frame_s_own_shape() {
+    let ViewingCondition::Stated(screen) = diagonal_of_23_inches() else {
+        panic!("a stated viewing condition expected");
+    };
+    // 584.2 mm times 1920 / sqrt(1920^2 + 1080^2) is 509.1744 mm, and times 1080 / the same
+    // root 286.4106 mm, each rounded up to a micrometre.
+    assert_eq!(screen.picture(1920, 1080), (509_175, 286_411));
+    assert_eq!(screen.picture(64, 36), (509_175, 286_411));
+    assert_eq!(screen.picture(1080, 1920), (286_411, 509_175));
+    // A square frame: 584.2 mm / sqrt(2) = 413.0918 mm.
+    assert_eq!(screen.picture(100, 100), (413_092, 413_092));
+    // A side that is a whole number of micrometres is not rounded up: a 5 mm diagonal on a
+    // 4 by 3 frame is 4 by 3 mm.
+    let ViewingCondition::Stated(five) = ViewingCondition::stated(
+        Screen::Diagonal(Length::millimetres(5)),
+        Length::millimetres(711),
+    )
+    .expect("a screen and a distance") else {
+        panic!("a stated viewing condition expected");
+    };
+    assert_eq!(five.picture(4, 3), (4_000, 3_000));
+    assert_eq!(five.picture(400, 300), (4_000, 3_000));
+    // A frame of no pixels, which no analysis takes, gives a picture of none.
+    assert_eq!(five.picture(0, 0), (0, 0));
+    // A picture stated by its sides is used as it is.
+    let ViewingCondition::Stated(sides) = desktop() else {
+        panic!("a stated viewing condition expected");
+    };
+    assert_eq!(sides.picture(100, 100), (509_000, 286_000));
+}
+
+#[test]
+fn a_diagonal_sizes_the_windows_on_its_picture() {
+    // 1920 pixels on 509.175 mm are 3.7708 pixels per millimetre. 0.1745 and 0.1309 times
+    // 711 mm are 467.8 by 350.9 pixels, and the square of the circle 415.7.
+    let landscape = flashing_block((1920, 1080), (0, 0), 416, 1);
     assert_eq!(
-        (
-            screen.screen_width_mm(),
-            screen.screen_height_mm(),
-            screen.viewing_distance_mm()
-        ),
-        (509, 286, 711)
+        windows(diagonal_of_23_inches(), &landscape),
+        [rectangle(467, 350), square(415)]
+    );
+    // The rectangle stays 10 degrees wide on a portrait frame.
+    let portrait = flashing_block((1080, 1920), (0, 0), 416, 1);
+    assert_eq!(
+        windows(diagonal_of_23_inches(), &portrait),
+        [rectangle(467, 350), square(415)]
+    );
+    // A quarter of 467 by 350 is 40,862.5 pixels.
+    let wcag_largest = flashing_block((1920, 1080), (0, 0), 467, 40_862);
+    let wcag_smallest = flashing_block((1920, 1080), (0, 0), 467, 40_863);
+    assert_eq!(
+        verdict(diagonal_of_23_inches(), &WCAG_2_3_1, &wcag_largest),
+        Pass
+    );
+    assert_eq!(
+        verdict(diagonal_of_23_inches(), &WCAG_2_3_1, &wcag_smallest),
+        Fail
+    );
+}
+
+#[test]
+fn a_screen_and_a_distance_stated_to_the_micrometre_size_the_windows() {
+    // 50.91 by 28.65 cm from 0.711 m: 1920 pixels on 509.1 mm are 3.7714 pixels per millimetre, so the WCAG
+    // rectangle is 467.9 by 351.0 pixels and the square 415.8. Rounded to whole millimetres the
+    // screen would give 468 by 351 at 509 by 286 mm and 467 by 350 at 510 by 287 mm.
+    let screen = ViewingCondition::stated(
+        Screen::Picture {
+            width: Length::new(509_100, LengthUnit::Centimetre),
+            height: Length::new(286_500, LengthUnit::Centimetre),
+        },
+        Length::new(711_000, LengthUnit::Metre),
+    )
+    .expect("a screen and a distance");
+    let definition = flashing_block((1920, 1080), (0, 0), 416, 1);
+    assert_eq!(
+        windows(screen, &definition),
+        [rectangle(467, 351), square(415)]
+    );
+    // 509 by 286 mm from 71.25 cm: 1080 pixels on 286 mm are 3.7762 pixels per millimetre, so
+    // the rectangle is 469.5 by 352.2 pixels and the square 417.2. From 712 mm they would be
+    // 469.2 by 351.9 and 416.9.
+    let farther = ViewingCondition::stated(
+        Screen::millimetres(509, 286),
+        Length::new(712_500, LengthUnit::Centimetre),
+    )
+    .expect("a screen and a distance");
+    assert_eq!(
+        windows(farther, &definition),
+        [rectangle(469, 352), square(417)]
     );
 }
 
@@ -258,7 +425,11 @@ fn the_same_video_seen_from_further_away_can_pass() {
     // From four metres the windows of the square metre are 698 by 523 and
     // 620 by 620 pixels, and their quarters 91,263.5 and 96,100. From two
     // metres they are 349 by 261 and 310 by 310.
-    let far = ViewingCondition::stated(1_000, 1_000, 4_000).expect("a screen and a distance");
+    let far = ViewingCondition::stated(
+        Screen::millimetres(1_000, 1_000),
+        Length::millimetres(4_000),
+    )
+    .expect("a screen and a distance");
     let definition = flashing_block((1_000, 1_000), (100, 100), 620, 91_263);
     assert_eq!(
         windows(far, &definition),
@@ -294,7 +465,8 @@ fn a_field_larger_than_the_frame_counts_the_frame_against_a_quarter_of_the_field
     // metres: 0.629 pixels per millimetre, so windows of 439.3 by 329.5 and
     // 390.4 pixels. Their quarters are 36,107.75 and 38,025 pixels, of the
     // 57,600 the frame has.
-    let far = ViewingCondition::stated(509, 286, 4_000).expect("a screen and a distance");
+    let far = ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(4_000))
+        .expect("a screen and a distance");
     let wcag_largest = flashing_block((320, 180), (0, 0), 320, 36_107);
     let wcag_smallest = flashing_block((320, 180), (0, 0), 320, 36_108);
     assert_eq!(
@@ -397,7 +569,11 @@ fn what_counts_as_a_fine_pattern_follows_the_stated_screen() {
     // 2,860 mm 0.1 degree is 4.99 pixels, a hundredth of the rectangle's
     // width of 499.07: squares of 5 pixels are not fine. A hundredth of the
     // circle's diameter, 5.004 pixels, would have made them fine.
-    let screen = ViewingCondition::stated(1_920, 1_080, 2_860).expect("a screen and a distance");
+    let screen = ViewingCondition::stated(
+        Screen::millimetres(1_920, 1_080),
+        Length::millimetres(2_860),
+    )
+    .expect("a screen and a distance");
     assert_eq!(wcag(screen, 4), Pass);
     assert_eq!(wcag(screen, 5), Fail);
 }

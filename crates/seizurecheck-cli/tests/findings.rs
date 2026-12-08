@@ -709,7 +709,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
 
     // A stated viewing condition has one distance: 3.2 picture heights here, the nearest
     // default one.
-    let stated = ["--screen-mm", "480x270", "--viewing-distance-mm", "864"];
+    let stated = ["--screen", "480x270mm", "--distance", "864mm"];
     let (code, report, html, summary) = run(&directory, &video, &stated);
     assert_eq!(code, Some(1), "{summary}");
     let failure = &failures(rule_set(&report, "itu-r-bt1702-3"), "pattern_area")[0];

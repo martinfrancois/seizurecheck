@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use seizurecheck_core::analysis::{Analysis, RuleSetResult};
 use seizurecheck_core::frame::Frame;
 use seizurecheck_core::pattern::{PatternKind, PatternWarningKind};
-use seizurecheck_core::viewing_condition::ViewingCondition;
+use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::ColourEncoding;
 use seizurecheck_testgen::pattern::{ExpectedWarning, Motion, Pattern, PatternSet, PatternTest};
 use seizurecheck_testgen::trace::Verdict;
@@ -28,9 +28,8 @@ fn analyse_on_threads(test: &PatternTest, threads: NonZeroUsize) -> Analysis {
 fn viewing_condition(test: &PatternTest) -> ViewingCondition {
     test.viewing.map_or(ViewingCondition::Default, |viewing| {
         ViewingCondition::stated(
-            viewing.screen_width_mm,
-            viewing.screen_height_mm,
-            viewing.viewing_distance_mm,
+            Screen::millimetres(viewing.screen_width_mm, viewing.screen_height_mm),
+            Length::millimetres(viewing.viewing_distance_mm),
         )
         .expect("a screen of the set")
     })

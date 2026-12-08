@@ -11,7 +11,7 @@
 
 use seizurecheck_core::pattern::{PatternKind, PatternWarningKind};
 use seizurecheck_core::rule_set::ITU_R_BT1702_3;
-use seizurecheck_core::viewing_condition::ViewingCondition;
+use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
@@ -726,7 +726,9 @@ fn wide_stripes(motion: Option<Motion>) -> Verdicts {
         dark: 0,
         wave: None,
     };
-    let screen = ViewingCondition::stated(1_600, 900, 5_760).expect("a screen");
+    let screen =
+        ViewingCondition::stated(Screen::millimetres(1_600, 900), Length::millimetres(5_760))
+            .expect("a screen");
     Layered {
         width: 3_840,
         height: 2_160,

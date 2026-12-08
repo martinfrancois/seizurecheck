@@ -388,7 +388,9 @@ fn keep(
     let span = u64::try_from(edges[last].at - edges[first].at).expect("a line fits in 64 bits");
     let intervals = u64::try_from(length - 1).expect("a line fits in 64 bits");
     let twice_span = 2 * span * limits.step;
-    if twice_span > limits.coarsest * intervals {
+    // A stated screen of a micrometre seen from a kilometre makes the coarse limit so long that
+    // it times the intervals of a long line passes 64 bits.
+    if u128::from(twice_span) > u128::from(limits.coarsest) * u128::from(intervals) {
         return;
     }
     let period =
@@ -798,6 +800,25 @@ pub(crate) mod tests {
         let mut out = vec![ChainSample::default(); samples.len()];
         scan_line(samples, CRITICAL, ROWS, &mut edges, &mut out);
         out
+    }
+
+    #[test]
+    fn a_coarse_limit_near_the_largest_number_keeps_a_chain() {
+        let limits = ChainLimits {
+            step: 256,
+            longest: 160,
+            // Times the line's 21 intervals this passes 2^64 by 5: a 64-bit product would wrap
+            // to 5 and drop the chain.
+            coarsest: u64::MAX / 21 + 1,
+        };
+        let samples = stripes(2, 2, 2, 10);
+        let mut edges = Vec::new();
+        let mut out = vec![ChainSample::default(); samples.len()];
+        scan_line(&samples, CRITICAL, limits, &mut edges, &mut out);
+        // The 11 pairs of the chain at its first sample, and the same chain, sample by sample, as
+        // under the limits of rows at 1920 x 1080.
+        assert_eq!(out[2].pairs, 11);
+        assert_eq!(out, chains(&samples));
     }
 
     #[test]

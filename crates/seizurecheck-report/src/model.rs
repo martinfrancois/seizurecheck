@@ -442,14 +442,23 @@ pub enum ViewingCondition {
         /// from further away, so the coarse end of the band is taken from here.
         pattern_farthest_viewing_distance_picture_heights: Number,
     },
-    /// The user stated the screen and the viewing distance.
+    /// The user stated the screen and the viewing distance, each a number with its unit
+    /// (`docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`).
     Stated {
-        /// Width of the screen's picture in millimetres.
-        screen_width_mm: u32,
-        /// Height of the screen's picture in millimetres.
-        screen_height_mm: u32,
-        /// Distance from the viewer's eyes to the screen in millimetres.
-        viewing_distance_mm: u32,
+        /// The screen as the user gave it, with its unit: a diagonal such as `27in`, or the
+        /// width and height of its picture such as `509x286mm`.
+        screen: String,
+        /// The diagonal in millimetres when the user gave one, or null for a width and height.
+        screen_diagonal_mm: Option<Number>,
+        /// Width of the screen's picture in millimetres, to the micrometre: the width the user
+        /// gave, or for a diagonal the width of a picture of the video's own shape.
+        screen_width_mm: Number,
+        /// Height of the screen's picture in millimetres, in the same way.
+        screen_height_mm: Number,
+        /// The viewing distance as the user gave it, with its unit, such as `70cm`.
+        distance: String,
+        /// Distance from the viewer's eyes to the screen in millimetres, to the micrometre.
+        viewing_distance_mm: Number,
     },
 }
 

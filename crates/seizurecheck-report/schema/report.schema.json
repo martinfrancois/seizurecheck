@@ -1587,36 +1587,47 @@
           ]
         },
         {
-          "description": "The user stated the screen and the viewing distance.",
+          "description": "The user stated the screen and the viewing distance, each a number with its unit\n(`docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`).",
           "type": "object",
           "properties": {
+            "distance": {
+              "description": "The viewing distance as the user gave it, with its unit, such as `70cm`.",
+              "type": "string"
+            },
+            "screen": {
+              "description": "The screen as the user gave it, with its unit: a diagonal such as `27in`, or the\nwidth and height of its picture such as `509x286mm`.",
+              "type": "string"
+            },
+            "screen_diagonal_mm": {
+              "description": "The diagonal in millimetres when the user gave one, or null for a width and height.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "screen_height_mm": {
-              "description": "Height of the screen's picture in millimetres.",
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
+              "description": "Height of the screen's picture in millimetres, in the same way.",
+              "type": "number"
             },
             "screen_width_mm": {
-              "description": "Width of the screen's picture in millimetres.",
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
+              "description": "Width of the screen's picture in millimetres, to the micrometre: the width the user\ngave, or for a diagonal the width of a picture of the video's own shape.",
+              "type": "number"
             },
             "source": {
               "type": "string",
               "const": "stated"
             },
             "viewing_distance_mm": {
-              "description": "Distance from the viewer's eyes to the screen in millimetres.",
-              "type": "integer",
-              "format": "uint32",
-              "minimum": 0
+              "description": "Distance from the viewer's eyes to the screen in millimetres, to the micrometre.",
+              "type": "number"
             }
           },
           "required": [
             "source",
+            "screen",
             "screen_width_mm",
             "screen_height_mm",
+            "distance",
             "viewing_distance_mm"
           ]
         }

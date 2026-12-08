@@ -47,9 +47,10 @@ const MOTION_OR_FLASHING: &str = "it may be a false alarm if motion alone made t
 /// hundreds of times; the reports hold every failure, and the block counts the rest.
 const SHOWN_FAILURES: usize = 1;
 
-/// How to state a screen, with a 23-inch 16:9 screen seen from 71 cm as the example. A stated
-/// screen and distance check that one setup in place of the default's assumptions, see ADR 0070.
-const SET_YOURS: &str = "set yours (example): --screen-mm 509x286 --viewing-distance-mm 711";
+/// How to state a screen, with a 23-inch screen seen from 71 cm as the example. A stated screen
+/// and distance check that one setup in place of the default's assumptions, see ADRs 0070 and
+/// 0369.
+const SET_YOURS: &str = "set yours (example): --screen 23in --distance 71cm";
 
 /// Where the HTML report went.
 #[derive(Debug)]

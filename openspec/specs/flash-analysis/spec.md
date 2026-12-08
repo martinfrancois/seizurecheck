@@ -441,7 +441,7 @@ function.
 
 Every comparison that decides a verdict SHALL use integers: luminance in units of 1/65,536 cd/m2,
 chromaticity as exact fractions of integer tristimulus values, areas in pixels, window sizes
-from whole millimetres or CSS pixels, time as products of timestamps and the time base. A test
+from whole micrometres or CSS pixels, time as products of timestamps and the time base. A test
 SHALL pin, per rule set, a SHA3-256 digest of its verdicts, failures, warnings, windows and
 interpretations on the Trace Center test videos of its sets, next to its analysis version. See
 ADR 0053 and ADR 0032.

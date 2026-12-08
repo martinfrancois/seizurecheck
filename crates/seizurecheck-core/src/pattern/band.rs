@@ -86,12 +86,12 @@ impl Band {
                 )
             }
             ViewingCondition::Stated(stated) => {
-                let pixels_per_millimetre = (f64::from(width)
-                    / f64::from(stated.screen_width_mm()))
-                .max(f64::from(height) / f64::from(stated.screen_height_mm()));
+                let (picture_width, picture_height) = stated.picture(width, height);
+                let pixels_per_millimetre = (f64::from(width) / millimetres(picture_width))
+                    .max(f64::from(height) / millimetres(picture_height));
                 let pixels_per_degree = 1.0
                     / degrees_of_one_pixel(
-                        f64::from(stated.viewing_distance_mm()) * pixels_per_millimetre,
+                        millimetres(stated.distance().micrometres()) * pixels_per_millimetre,
                     );
                 (pixels_per_degree, None)
             }
@@ -115,6 +115,16 @@ impl Band {
             tile: tile_side(width, height),
         }
     }
+}
+
+/// `micrometres` in millimetres, exact for a whole number of millimetres.
+#[expect(
+    clippy::float_arithmetic,
+    clippy::cast_precision_loss,
+    reason = "part of the band's one floating-point computation; a length is at most 10^9 micrometres, exact in a float"
+)]
+fn millimetres(micrometres: u64) -> f64 {
+    micrometres as f64 / 1_000.0
 }
 
 /// The angle in degrees that one unit seen head-on from `distance` units subtends.
@@ -154,13 +164,16 @@ fn tile_side(width: u32, height: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::Band;
-    use crate::viewing_condition::ViewingCondition;
+    use crate::viewing_condition::{Length, Screen, ViewingCondition};
 
     /// The rows of the band table of `docs/architecture/pattern-model.md`, whose values were
     /// worked out outside this code base.
     #[test]
     fn the_band_and_the_tile_are_those_of_the_pattern_model() {
-        let stated = |distance| ViewingCondition::stated(480, 270, distance).expect("a screen");
+        let stated = |distance| {
+            ViewingCondition::stated(Screen::millimetres(480, 270), Length::millimetres(distance))
+                .expect("a screen")
+        };
         let rows = [
             (
                 ViewingCondition::Default,

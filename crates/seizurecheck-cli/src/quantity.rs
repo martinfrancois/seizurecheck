@@ -1,0 +1,579 @@
+//! Values that carry their unit on the command line, such as `70cm`, `27in` or `509x286mm`.
+//!
+//! One parser reads them for every option that takes a unit, so each such option takes the same
+//! form and refuses a value with the same words: one number, or two joined by `x`, then the unit
+//! with no space. The unit is required, so a bare `23` is never read as one unit or another. Why:
+//! `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`.
+
+use seizurecheck_core::viewing_condition::{
+    LONGEST_LENGTH_MICROMETRES, Length, LengthUnit, Screen,
+};
+
+/// A number as written: its digits without the point, and how many of them follow the point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Decimal {
+    digits: u128,
+    places: u32,
+}
+
+/// The number of a value read as [`Decimal::read`] reads it, or why it is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Number {
+    /// A number.
+    Read(Decimal),
+    /// Something other than digits with an optional point and more digits.
+    Malformed,
+    /// More digits than 128 bits hold.
+    TooLarge,
+}
+
+impl Decimal {
+    /// Reads `text`: digits, optionally a point and more digits.
+    fn read(text: &str) -> Number {
+        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+        let digits_only = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        if whole.is_empty()
+            || !digits_only(whole)
+            || !digits_only(fraction)
+            || (text.contains('.') && fraction.is_empty())
+        {
+            return Number::Malformed;
+        }
+        // Zeros at the end of the decimals change nothing, so `1.000m` is read as `1m`.
+        let fraction = fraction.trim_end_matches('0');
+        let (Ok(places), Ok(digits)) = (
+            u32::try_from(fraction.len()),
+            format!("{whole}{fraction}").parse::<u128>(),
+        ) else {
+            return Number::TooLarge;
+        };
+        Number::Read(Self { digits, places })
+    }
+
+    /// The number times `factor`, when that is a whole number.
+    fn times(self, factor: u64) -> Result<u128, Inexact> {
+        let Some(product) = self.digits.checked_mul(u128::from(factor)) else {
+            // Past 128 bits the number is too long, unless its whole part is in range, which
+            // leaves decimals finer than the step.
+            let whole = 10_u128
+                .checked_pow(self.places)
+                .map_or(0, |divisor| self.digits / divisor);
+            return Err(
+                if whole.saturating_mul(u128::from(factor))
+                    <= u128::from(LONGEST_LENGTH_MICROMETRES)
+                {
+                    Inexact::NotWhole
+                } else {
+                    Inexact::TooLarge
+                },
+            );
+        };
+        // More places than 10^38 holds leave a value below one unit, which is not whole.
+        let Some(divisor) = 10_u128.checked_pow(self.places) else {
+            return Err(Inexact::NotWhole);
+        };
+        if product.is_multiple_of(divisor) {
+            Ok(product / divisor)
+        } else {
+            Err(Inexact::NotWhole)
+        }
+    }
+
+    /// The number times `factor`, rounded half up to a whole number, when that is from 1 to
+    /// [`LONGEST_LENGTH_MICROMETRES`]. Decimals past 18 places are dropped first: a factor of at
+    /// most 10^6 cannot carry them to the first place, and dropping them never moves a value
+    /// below a half up to it.
+    fn nearest(self, factor: u64) -> Option<u64> {
+        let dropped = self.places.saturating_sub(18);
+        let digits = self.digits / 10_u128.checked_pow(dropped)?;
+        let divisor = 10_u128.pow(self.places - dropped);
+        let product = digits.checked_mul(u128::from(factor))?;
+        let nearest = product / divisor + u128::from(product % divisor >= divisor.div_ceil(2));
+        u64::try_from(nearest)
+            .ok()
+            .filter(|nearest| (1..=LONGEST_LENGTH_MICROMETRES).contains(nearest))
+    }
+}
+
+/// Why a number times a unit is no whole number of the smallest step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inexact {
+    /// The product has a fraction of the step.
+    NotWhole,
+    /// The product is longer than any length taken and does not fit 128 bits.
+    TooLarge,
+}
+
+/// A unit that a value can end in.
+trait Unit: Copy + 'static {
+    /// How the unit is written after the number, such as `mm`.
+    fn symbol(self) -> &'static str;
+}
+
+impl Unit for LengthUnit {
+    fn symbol(self) -> &'static str {
+        Self::symbol(self)
+    }
+}
+
+/// The numbers of a value and its unit, as [`read`] finds them.
+struct Quantity<U> {
+    numbers: Vec<Number>,
+    unit: U,
+}
+
+/// What one option reads: the units it takes, an example of its value, and the units that a
+/// value without one is shown with, for one number and, where the option takes two, for two.
+struct Form<U: 'static> {
+    units: &'static [U],
+    example: &'static str,
+    example_of_one: &'static str,
+    example_of_two: Option<&'static str>,
+}
+
+impl<U: Unit> Form<U> {
+    /// The symbols, as a message lists them: "mm, cm, m or in".
+    fn listed(&self) -> String {
+        let symbols: Vec<&str> = self.units.iter().map(|unit| unit.symbol()).collect();
+        match symbols.split_last() {
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    }
+
+    /// The unit of the examples for a value of `count` numbers, or `None` when the option takes
+    /// no such value.
+    fn unit_of(&self, count: usize) -> Option<&'static str> {
+        match count {
+            1 => Some(self.example_of_one),
+            2 => self.example_of_two,
+            _ => None,
+        }
+    }
+
+    /// `fixed`, a value with one mistake put right, when the option reads it, else the option's
+    /// own example, so that a message never suggests a value that is refused in turn.
+    fn suggestion(&self, fixed: String) -> String {
+        let count = fixed.split('x').count();
+        if self.unit_of(count).is_some() && read(&fixed, self).is_ok() {
+            fixed
+        } else {
+            self.example.to_owned()
+        }
+    }
+
+    /// `numbers` with the unit of the examples, such as `27in` or `509x286mm`, or the option's
+    /// own example when it takes no value of `count` numbers.
+    fn example(&self, numbers: &str, count: usize) -> String {
+        self.unit_of(count).map_or_else(
+            || self.example.to_owned(),
+            |unit| format!("{numbers}{unit}"),
+        )
+    }
+}
+
+/// Reads `text` as numbers joined by `x`, each digits with an optional point and more digits,
+/// followed by one of `units` with no space. A number that is none comes back as such, so that
+/// the option can say what it expected in its own words.
+fn read<U: Unit>(text: &str, form: &Form<U>) -> Result<Quantity<U>, String> {
+    if text.contains(',') {
+        return Err(format!(
+            "write decimals with a point, such as {}",
+            form.suggestion(text.replace(',', "."))
+        ));
+    }
+    if text.contains(char::is_whitespace) {
+        return Err(format!(
+            "write the unit right after the number, with no space, such as {}",
+            form.suggestion(text.replace(char::is_whitespace, ""))
+        ));
+    }
+    if text.contains('×') {
+        return Err(format!(
+            "join the numbers with the letter x, such as {}",
+            form.suggestion(text.replace('×', "x"))
+        ));
+    }
+    // The unit is what follows the last digit or point; `x` joins the numbers before it.
+    let end = text
+        .rfind(|character: char| character.is_ascii_digit() || character == '.')
+        .map_or(0, |last| last + 1);
+    let (numbers, symbol) = text.split_at(end);
+    let parts: Vec<&str> = numbers.split('x').collect();
+    let unit = form.units.iter().find(|unit| unit.symbol() == symbol);
+    if let Some(known) = unit.map(|unit| unit.symbol())
+        && parts.len() > 1
+        && parts[..parts.len() - 1].iter().all(|part| {
+            part.strip_suffix(known)
+                .is_some_and(|number| matches!(Decimal::read(number), Number::Read(_)))
+        })
+    {
+        return Err(format!(
+            "write the unit once, after the last number, such as {}",
+            form.suggestion(text.replacen(known, "", parts.len() - 1))
+        ));
+    }
+    let numbers: Vec<Number> = parts.iter().map(|part| Decimal::read(part)).collect();
+    if numbers.contains(&Number::Malformed) {
+        return Err(format!(
+            "{text} is not a number with a unit, such as {}",
+            form.example
+        ));
+    }
+    if symbol.is_empty() {
+        return Err(format!(
+            "{text} has no unit; write one of {} right after the number, such as {}",
+            form.listed(),
+            form.example(text, parts.len())
+        ));
+    }
+    let Some(&unit) = unit else {
+        return Err(format!(
+            "{symbol} is not a unit seizurecheck reads here; write one of {}, such as {}",
+            form.listed(),
+            form.example
+        ));
+    };
+    Ok(Quantity { numbers, unit })
+}
+
+/// Reads `--screen`: a diagonal or a width and height, each above 0 and at most 1 km, in whole
+/// micrometres.
+pub(crate) fn screen(text: &str) -> Result<Screen, String> {
+    let form = Form {
+        units: &LengthUnit::ALL,
+        example: "27in",
+        example_of_one: "in",
+        example_of_two: Some("mm"),
+    };
+    let quantity = read(text, &form)?;
+    match quantity.numbers.as_slice() {
+        [diagonal] => Ok(Screen::Diagonal(length(text, *diagonal, &quantity, &form)?)),
+        [width, height] => Ok(Screen::Picture {
+            width: length(text, *width, &quantity, &form)?,
+            height: length(text, *height, &quantity, &form)?,
+        }),
+        _ => Err(format!(
+            "{text} is neither a diagonal, such as 27in, nor a width and height, such as \
+             509x286mm"
+        )),
+    }
+}
+
+/// Reads `--distance`: one length above 0 and at most 1 km, in whole micrometres.
+pub(crate) fn distance(text: &str) -> Result<Length, String> {
+    let form = Form {
+        units: &LengthUnit::ALL,
+        example: "70cm",
+        example_of_one: "cm",
+        example_of_two: None,
+    };
+    let quantity = read(text, &form)?;
+    match quantity.numbers.as_slice() {
+        [distance] => length(text, *distance, &quantity, &form),
+        _ => Err("a distance is one length, such as 70cm".to_owned()),
+    }
+}
+
+/// `number` of `unit` as a length, or why it is none: 0, finer than a micrometre or longer than
+/// a kilometre.
+fn length(
+    text: &str,
+    number: Number,
+    quantity: &Quantity<LengthUnit>,
+    form: &Form<LengthUnit>,
+) -> Result<Length, String> {
+    let unit = quantity.unit;
+    let too_long = || format!("{text} is longer than 1000m, the longest length seizurecheck reads");
+    let Number::Read(number) = number else {
+        return Err(too_long());
+    };
+    let micrometres = match number.times(unit.micrometres()) {
+        Ok(micrometres) => micrometres,
+        Err(Inexact::NotWhole) => {
+            // Each number to the nearest micrometre in millimetres, which every unit's value can
+            // be written in, or the option's example when one rounds to none.
+            let example = quantity
+                .numbers
+                .iter()
+                .map(|number| match number {
+                    Number::Read(decimal) => decimal
+                        .nearest(unit.micrometres())
+                        .map(|nearest| exact(nearest, 1_000)),
+                    Number::Malformed | Number::TooLarge => None,
+                })
+                .collect::<Option<Vec<String>>>()
+                .map_or_else(
+                    || form.example.to_owned(),
+                    |numbers| format!("{}mm", numbers.join("x")),
+                );
+            return Err(format!(
+                "{text} is finer than a micrometre, the smallest step seizurecheck reads; write \
+                 it to the micrometre, such as {example}"
+            ));
+        }
+        Err(Inexact::TooLarge) => return Err(too_long()),
+    };
+    if micrometres == 0 {
+        return Err(format!(
+            "{text}: a length must be above 0, such as {}",
+            form.example
+        ));
+    }
+    u64::try_from(micrometres)
+        .ok()
+        .filter(|micrometres| *micrometres <= LONGEST_LENGTH_MICROMETRES)
+        .map(|micrometres| Length::new(micrometres, unit))
+        .ok_or_else(too_long)
+}
+
+/// `length` as it was given: the number in its unit, with as many decimals as it needs, and the
+/// unit's symbol, such as `0.711m` or `23in`.
+pub(crate) fn given(length: Length) -> String {
+    format!("{}{}", number(length), length.unit().symbol())
+}
+
+/// The number of `length` in its unit, as [`given`] writes it without the symbol.
+pub(crate) fn number(length: Length) -> String {
+    exact(length.micrometres(), length.unit().micrometres())
+}
+
+/// `numerator / denominator` written out in full. A length read by [`length`] is a decimal of
+/// its unit, so the expansion ends; 12 places cover any decimal that is a whole number of
+/// micrometres, whose unit holds at most 10^6 of them.
+fn exact(numerator: u64, denominator: u64) -> String {
+    let whole = numerator / denominator;
+    let mut remainder = numerator % denominator;
+    let mut text = whole.to_string();
+    if remainder > 0 {
+        text.push('.');
+        for _ in 0..12 {
+            if remainder == 0 {
+                break;
+            }
+            remainder *= 10;
+            text.push(char::from(
+                b'0' + u8::try_from(remainder / denominator).unwrap_or(0),
+            ));
+            remainder %= denominator;
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use seizurecheck_core::viewing_condition::{Length, LengthUnit, Screen};
+
+    use super::{distance, given, screen};
+
+    fn micrometres(length: Length) -> (u64, LengthUnit) {
+        (length.micrometres(), length.unit())
+    }
+
+    #[test]
+    fn a_distance_takes_each_unit_with_decimals() {
+        for (text, expected) in [
+            ("711mm", (711_000, LengthUnit::Millimetre)),
+            ("711.5mm", (711_500, LengthUnit::Millimetre)),
+            ("0.001mm", (1, LengthUnit::Millimetre)),
+            ("70cm", (700_000, LengthUnit::Centimetre)),
+            ("71.12cm", (711_200, LengthUnit::Centimetre)),
+            ("0.7m", (700_000, LengthUnit::Metre)),
+            ("1000m", (1_000_000_000, LengthUnit::Metre)),
+            ("28in", (711_200, LengthUnit::Inch)),
+            ("27.5in", (698_500, LengthUnit::Inch)),
+            ("23.125in", (587_375, LengthUnit::Inch)),
+            ("070cm", (700_000, LengthUnit::Centimetre)),
+            // 1 m with 40 zeros after the point, more digits than 128 bits hold: the zeros are
+            // dropped before the number is read.
+            (
+                "1.0000000000000000000000000000000000000000m",
+                (1_000_000, LengthUnit::Metre),
+            ),
+        ] {
+            assert_eq!(distance(text).map(micrometres), Ok(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_screen_is_a_diagonal_or_a_width_and_height() {
+        let Ok(Screen::Diagonal(diagonal)) = screen("23in") else {
+            panic!("a diagonal");
+        };
+        assert_eq!(micrometres(diagonal), (584_200, LengthUnit::Inch));
+        let Ok(Screen::Picture { width, height }) = screen("50.9x28.6cm") else {
+            panic!("a width and a height");
+        };
+        assert_eq!(micrometres(width), (509_000, LengthUnit::Centimetre));
+        assert_eq!(micrometres(height), (286_000, LengthUnit::Centimetre));
+        let Ok(Screen::Picture { width, height }) = screen("0.509x0.286m") else {
+            panic!("a width and a height");
+        };
+        assert_eq!(micrometres(width), (509_000, LengthUnit::Metre));
+        assert_eq!(micrometres(height), (286_000, LengthUnit::Metre));
+    }
+
+    /// Values of `--screen` that are refused, with the reason.
+    const REFUSED_SCREENS: &[(&str, &str)] = &[
+        (
+            "23",
+            "23 has no unit; write one of mm, cm, m or in right after the number, such as \
+             23in",
+        ),
+        (
+            "509x286",
+            "509x286 has no unit; write one of mm, cm, m or in right after the number, such \
+             as 509x286mm",
+        ),
+        (
+            "23inch",
+            "inch is not a unit seizurecheck reads here; write one of mm, cm, m or in, such \
+             as 27in",
+        ),
+        (
+            "23IN",
+            "IN is not a unit seizurecheck reads here; write one of mm, cm, m or in, such as \
+             27in",
+        ),
+        (
+            "23\"",
+            "\" is not a unit seizurecheck reads here; write one of mm, cm, m or in, such as \
+             27in",
+        ),
+        (
+            "509mmx286mm",
+            "write the unit once, after the last number, such as 509x286mm",
+        ),
+        (
+            "509x286mmx",
+            "mmx is not a unit seizurecheck reads here; write one of mm, cm, m or in, such as \
+             27in",
+        ),
+        (
+            "50,9x28,6cm",
+            "write decimals with a point, such as 50.9x28.6cm",
+        ),
+        (
+            "23 in",
+            "write the unit right after the number, with no space, such as 23in",
+        ),
+        (
+            "509×286mm",
+            "join the numbers with the letter x, such as 509x286mm",
+        ),
+        ("in", "in is not a number with a unit, such as 27in"),
+        ("23.in", "23.in is not a number with a unit, such as 27in"),
+        (".5in", ".5in is not a number with a unit, such as 27in"),
+        ("-5in", "-5in is not a number with a unit, such as 27in"),
+        ("x5in", "x5in is not a number with a unit, such as 27in"),
+        (
+            "1x2x3mm",
+            "1x2x3mm is neither a diagonal, such as 27in, nor a width and height, such as \
+             509x286mm",
+        ),
+        ("0in", "0in: a length must be above 0, such as 27in"),
+        ("0x286mm", "0x286mm: a length must be above 0, such as 27in"),
+        (
+            "1x2x3",
+            "1x2x3 has no unit; write one of mm, cm, m or in right after the number, such as \
+             27in",
+        ),
+        (
+            "1000.001m",
+            "1000.001m is longer than 1000m, the longest length seizurecheck reads",
+        ),
+        (
+            "99999999999999999999999999999999999999999in",
+            "99999999999999999999999999999999999999999in is longer than 1000m, the longest \
+             length seizurecheck reads",
+        ),
+        // 23.0625 in are 585,787.5 micrometres, rounded half up.
+        (
+            "23.0625in",
+            "23.0625in is finer than a micrometre, the smallest step seizurecheck reads; \
+             write it to the micrometre, such as 585.788mm",
+        ),
+        // Each side to the micrometre: 1.0005 mm is 1000.5 micrometres.
+        (
+            "2x1.0005mm",
+            "2x1.0005mm is finer than a micrometre, the smallest step seizurecheck reads; write \
+             it to the micrometre, such as 2x1.001mm",
+        ),
+        // A correction that still has an unknown unit gives the option's example.
+        ("2,5cmm", "write decimals with a point, such as 27in"),
+        // A unit after the first number that is not the last one's.
+        ("1cmx2m", "1cmx2m is not a number with a unit, such as 27in"),
+        (
+            "0.0000001in",
+            "0.0000001in is finer than a micrometre, the smallest step seizurecheck reads; \
+             write it to the micrometre, such as 27in",
+        ),
+    ];
+
+    #[test]
+    fn a_value_without_a_known_unit_is_refused_with_an_example() {
+        for &(text, reason) in REFUSED_SCREENS {
+            assert_eq!(screen(text).err().as_deref(), Some(reason), "{text}");
+        }
+        assert_eq!(
+            distance("70").err().as_deref(),
+            Some(
+                "70 has no unit; write one of mm, cm, m or in right after the number, such as \
+                 70cm"
+            )
+        );
+        assert_eq!(
+            distance("70x80cm").err().as_deref(),
+            Some("a distance is one length, such as 70cm")
+        );
+        // Corrections the option would refuse in turn give its own example.
+        assert_eq!(
+            distance("1×2cm").err().as_deref(),
+            Some("join the numbers with the letter x, such as 70cm")
+        );
+        // Just over 1 m, with more digits than the product holds.
+        assert_eq!(
+            distance("1.000000000000000000000000000000001m")
+                .err()
+                .as_deref(),
+            Some(
+                "1.000000000000000000000000000000001m is finer than a micrometre, the smallest \
+                 step seizurecheck reads; write it to the micrometre, such as 1000mm"
+            )
+        );
+        assert_eq!(
+            distance("70cmx80cm").err().as_deref(),
+            Some("write the unit once, after the last number, such as 70cm")
+        );
+        assert_eq!(
+            distance("70x80").err().as_deref(),
+            Some(
+                "70x80 has no unit; write one of mm, cm, m or in right after the number, such as \
+                 70cm"
+            )
+        );
+    }
+
+    #[test]
+    fn a_length_is_given_back_as_it_was_written() {
+        for text in [
+            "711mm",
+            "711.5mm",
+            "0.001mm",
+            "70cm",
+            "71.12cm",
+            "0.7m",
+            "0.000001m",
+            "28in",
+            "23.125in",
+            "0.005in",
+        ] {
+            assert_eq!(distance(text).map(given).as_deref(), Ok(text), "{text}");
+        }
+        // Zeros that say nothing are left out.
+        assert_eq!(distance("70.0cm").map(given).as_deref(), Ok("70cm"));
+        assert_eq!(distance("070cm").map(given).as_deref(), Ok("70cm"));
+    }
+}

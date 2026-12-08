@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): without `--html` a run writes the HTML report in the working
 directory or the temporary directory, and `--no-html` turns it off.
 
+Narrowed by [ADR 0369](0369-a-screen-and-a-distance-are-stated-with-their-units.md): the viewing
+condition is stated with `--screen` and `--distance`, each value with its unit.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the command does by

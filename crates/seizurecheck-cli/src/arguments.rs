@@ -14,10 +14,10 @@ use clap::{CommandFactory as _, Parser};
 use seizurecheck_core::rule_set::RuleSet;
 use seizurecheck_core::time_range::{Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::{
-    DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, ViewingCondition,
+    DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Length, Screen, ViewingCondition,
 };
 
-use crate::{mapping, memory, terminal, time_range};
+use crate::{mapping, memory, quantity, terminal, time_range};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -108,25 +108,17 @@ struct Arguments {
     #[arg(long, value_name = "ID", value_delimiter = ',')]
     standard: Vec<String>,
 
-    /// The width and height of the screen's picture in whole millimetres, for example 509x286.
-    /// Needs --viewing-distance-mm.
-    #[arg(
-        long,
-        value_name = "WIDTHxHEIGHT",
-        value_parser = screen,
-        requires = "viewing_distance_mm"
-    )]
-    screen_mm: Option<(u32, u32)>,
+    /// The screen: its diagonal, such as 27in, or the width and height of its picture, such as
+    /// 509x286mm or 50.9x28.6cm. Units: mm, cm, m or in, written right after the number. A
+    /// diagonal is taken as a screen of the video's own shape, the largest picture a screen of
+    /// that diagonal shows; state the width and height for the exact picture. Needs --distance.
+    #[arg(long, value_name = "SIZE", value_parser = quantity::screen)]
+    screen: Option<Screen>,
 
-    /// The distance from the viewer's eyes to the screen in whole millimetres. Needs
-    /// --screen-mm.
-    #[arg(
-        long,
-        value_name = "DISTANCE",
-        value_parser = millimetres,
-        requires = "screen_mm"
-    )]
-    viewing_distance_mm: Option<u32>,
+    /// The distance from the viewer's eyes to the screen, such as 70cm, 0.7m or 28in. Needs
+    /// --screen.
+    #[arg(long, value_name = "LENGTH", value_parser = quantity::distance)]
+    distance: Option<Length>,
 
     /// Write the JSON report to PATH, or to standard output in place of the summary when PATH
     /// is -.
@@ -206,15 +198,9 @@ pub fn parse(arguments: &[OsString]) -> Request {
         Ok(rule_sets) => rule_sets,
         Err(message) => return refused(&message),
     };
-    let viewing_condition = match (parsed.screen_mm, parsed.viewing_distance_mm) {
-        (Some((width, height)), Some(distance)) => {
-            match ViewingCondition::stated(width, height, distance) {
-                Ok(condition) => condition,
-                Err(error) => return refused(&error.to_string()),
-            }
-        }
-        // clap refuses one of the two without the other.
-        _ => ViewingCondition::Default,
+    let viewing_condition = match viewing_condition(parsed.screen, parsed.distance) {
+        Ok(condition) => condition,
+        Err(message) => return refused(&message),
     };
     let time_range = match time_range::range(parsed.from, parsed.to) {
         Ok(range) => range,
@@ -315,13 +301,25 @@ fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
         .collect())
 }
 
-/// A whole number of millimetres above 0.
-fn millimetres(text: &str) -> Result<u32, String> {
-    match text.parse::<u32>() {
-        Ok(0) | Err(_) => Err(format!(
-            "{text} is not a whole number of millimetres above 0"
-        )),
-        Ok(value) => Ok(value),
+/// The viewing condition `--screen` and `--distance` state, which come together, or the default
+/// when neither is given.
+fn viewing_condition(
+    screen: Option<Screen>,
+    distance: Option<Length>,
+) -> Result<ViewingCondition, String> {
+    match (screen, distance) {
+        (Some(screen), Some(distance)) => {
+            ViewingCondition::stated(screen, distance).map_err(|error| error.to_string())
+        }
+        (Some(_), None) => Err(
+            "--screen needs --distance, the distance from the viewer's eyes \
+                                to the screen, such as --distance 70cm"
+                .to_owned(),
+        ),
+        (None, Some(_)) => Err("--distance needs --screen, the screen's diagonal or its \
+                                picture's width and height, such as --screen 27in"
+            .to_owned()),
+        (None, None) => Ok(ViewingCondition::Default),
     }
 }
 
@@ -338,14 +336,6 @@ fn megabytes(text: &str) -> Result<u64, String> {
         .ok()
         .filter(|megabytes| (1..=most).contains(megabytes))
         .ok_or_else(|| format!("{text} is not a whole number of megabytes from 1 to {most}"))
-}
-
-/// A screen size as `WIDTHxHEIGHT`, each a whole number of millimetres above 0.
-fn screen(text: &str) -> Result<(u32, u32), String> {
-    let (width, height) = text
-        .split_once('x')
-        .ok_or_else(|| format!("{text} is not WIDTHxHEIGHT, for example 509x286"))?;
-    Ok((millimetres(width)?, millimetres(height)?))
 }
 
 /// The usage, with the rule sets the command knows and the FFmpeg it decodes with.
@@ -373,7 +363,7 @@ pub fn help(ffmpeg_version: &str) -> String {
     }
     let _ = write!(
         after,
-        "\nWithout --screen-mm and --viewing-distance-mm, the rule sets that limit flashes to a \
+        "\nWithout --screen and --distance, the rule sets that limit flashes to a \
          part of the field of view assume the video fills a display of {DEFAULT_DISPLAY_WIDTH} by \
          {DEFAULT_DISPLAY_HEIGHT} CSS pixels. For web content, whose viewers' screens are unknown, \
          keep this default: its WCAG window is WCAG's own estimate, and a stated screen can allow \

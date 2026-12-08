@@ -12,6 +12,10 @@ Narrowed by [ADR 0367](0367-wcag-gets-the-known-display-rectangle-of-technique-g
 on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 and takes 0.1
 degree as a hundredth of its width; the square of the circle holds for the Trace proposal only.
 
+Narrowed by [ADR 0369](0369-a-screen-and-a-distance-are-stated-with-their-units.md): the screen
+and the distance are stated with their units, to the micrometre, and a screen can be stated by
+its diagonal, taken in the video's own shape.
+
 ## Context and Problem Statement
 
 martinfrancois decided that a user can state the screen size and the viewing distance, and that

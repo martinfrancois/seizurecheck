@@ -159,8 +159,8 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
     for option in [
         "--color",
         "--standard",
-        "--screen-mm",
-        "--viewing-distance-mm",
+        "--screen <SIZE>",
+        "--distance <LENGTH>",
         "--json",
         "--html",
         "--from",
@@ -464,7 +464,7 @@ fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options
     assert!(
         summary.contains(
             "\nScreen       assumed 1920×1080 full screen\n             set yours (example): \
-             --screen-mm 509x286 --viewing-distance-mm 711\n"
+             --screen 23in --distance 71cm\n"
         ),
         "{summary}"
     );
@@ -498,72 +498,276 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
 fn a_stated_screen_replaces_the_default() {
     let directory = scratch("a_stated_screen_replaces_the_default");
     let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
 
-    let output = seizurecheck([
-        "--screen-mm".as_ref(),
-        "509x286".as_ref(),
-        "--viewing-distance-mm".as_ref(),
-        "711".as_ref(),
-        video.as_os_str(),
-    ]);
+    // Each value as given, then in millimetres where it was given otherwise or as a diagonal.
+    for (screen, distance, line) in [
+        (
+            "23in",
+            "71cm",
+            "23in diagonal (509.2×286.4 mm), seen from 71cm (710 mm), as you stated",
+        ),
+        (
+            "50.9x28.6cm",
+            "0.711m",
+            "50.9x28.6cm (509×286 mm), seen from 0.711m (711 mm), as you stated",
+        ),
+        (
+            "509x286mm",
+            "711mm",
+            "509x286mm, seen from 711mm, as you stated",
+        ),
+    ] {
+        let output = seizurecheck(["--screen", screen, "--distance", distance, video]);
 
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    let summary = stdout(&output);
-    assert!(
-        summary
-            .contains("\nScreen       509×286 mm, seen from 711 mm, as you stated\nNot checked "),
-        "{summary}"
-    );
-    assert!(!summary.contains("--screen-mm"), "{summary}");
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let summary = stdout(&output);
+        assert!(
+            summary.contains(&format!("\nScreen       {line}\nNot checked ")),
+            "{summary}"
+        );
+        assert!(!summary.contains("set yours"), "{summary}");
+    }
 }
 
+/// Each unit gives the screen and the distance in millimetres in the JSON report, with
+/// decimals, a diagonal or a width and height. The 64 by 36 test video has the shape 16:9.
 #[test]
-fn a_viewing_condition_needs_both_options_with_whole_numbers_above_zero() {
-    let directory = scratch("a_viewing_condition_needs_both_options_with_whole_numbers_above_zero");
+fn a_screen_and_a_distance_take_each_unit() {
+    let directory = scratch("a_screen_and_a_distance_take_each_unit");
     let video = still_video(&directory);
     let video = video.to_str().expect("a UTF-8 path");
 
-    for arguments in [
-        vec!["--screen-mm", "509x286", video],
-        vec!["--viewing-distance-mm", "711", video],
-        vec![
-            "--screen-mm",
-            "0x286",
-            "--viewing-distance-mm",
-            "711",
-            video,
-        ],
-        vec![
-            "--screen-mm",
-            "509x286",
-            "--viewing-distance-mm",
-            "0",
-            video,
-        ],
-        vec![
-            "--screen-mm",
-            "509.5x286",
-            "--viewing-distance-mm",
-            "711",
-            video,
-        ],
-        vec!["--screen-mm", "509", "--viewing-distance-mm", "711", video],
-        vec![
-            "--screen-mm",
-            "509x286",
-            "--viewing-distance-mm",
-            "-1",
-            video,
-        ],
+    for (screen, distance, expected) in [
+        (
+            "509x286mm",
+            "711mm",
+            [None, Some(509.0), Some(286.0), Some(711.0)],
+        ),
+        (
+            "508.5x286.25mm",
+            "711.5mm",
+            [None, Some(508.5), Some(286.25), Some(711.5)],
+        ),
+        (
+            "50.9x28.6cm",
+            "71.1cm",
+            [None, Some(509.0), Some(286.0), Some(711.0)],
+        ),
+        (
+            "0.509x0.286m",
+            "0.7m",
+            [None, Some(509.0), Some(286.0), Some(700.0)],
+        ),
+        (
+            "20x11.25in",
+            "28in",
+            [None, Some(508.0), Some(285.75), Some(711.2)],
+        ),
+        // 584.2 mm times 16 / sqrt(16^2 + 9^2), and times 9 / the same root, rounded up to a
+        // micrometre.
+        (
+            "23in",
+            "70cm",
+            [Some(584.2), Some(509.175), Some(286.411), Some(700.0)],
+        ),
+        (
+            "584.2mm",
+            "0.7m",
+            [Some(584.2), Some(509.175), Some(286.411), Some(700.0)],
+        ),
+        // 2 m times 16 / sqrt(337) = 1743.1511 mm, and times 9 / sqrt(337) = 980.5225 mm.
+        (
+            "2m",
+            "250cm",
+            [Some(2000.0), Some(1743.152), Some(980.523), Some(2500.0)],
+        ),
     ] {
-        let output = seizurecheck(&arguments);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
-        assert_eq!(stdout(&output), "", "{arguments:?}");
+        let output = seizurecheck([
+            "--screen",
+            screen,
+            "--distance",
+            distance,
+            "--json",
+            "-",
+            video,
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let report: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("a JSON report");
+        let condition = &report["viewing_condition"];
+        let fields = [
+            "screen_diagonal_mm",
+            "screen_width_mm",
+            "screen_height_mm",
+            "viewing_distance_mm",
+        ];
+        for (field, expected) in fields.into_iter().zip(expected) {
+            // Each field is written, the diagonal as null for a width and height.
+            let value = condition
+                .get(field)
+                .unwrap_or_else(|| panic!("{field} for {screen} {distance}"));
+            let found = if value.is_null() {
+                None
+            } else {
+                Some(value.as_f64().expect("a number"))
+            };
+            assert_eq!(found, expected, "{field} for {screen} {distance}");
+        }
+        assert_eq!(condition["screen"], screen);
+        assert_eq!(condition["distance"], distance);
+    }
+}
+
+/// Each kind of refused value of `--screen` or `--distance`, with the reason the command gives.
+const REFUSED_VALUES: &[(&str, &str, &str)] = &[
+    (
+        "--screen",
+        "23",
+        "23 has no unit; write one of mm, cm, m or in right after the number, such as 23in",
+    ),
+    (
+        "--screen",
+        "509x286",
+        "509x286 has no unit; write one of mm, cm, m or in right after the number, such as \
+         509x286mm",
+    ),
+    (
+        "--distance",
+        "70",
+        "70 has no unit; write one of mm, cm, m or in right after the number, such as 70cm",
+    ),
+    (
+        "--screen",
+        "23inch",
+        "inch is not a unit seizurecheck reads here; write one of mm, cm, m or in, such as \
+         27in",
+    ),
+    (
+        "--distance",
+        "70CM",
+        "CM is not a unit seizurecheck reads here; write one of mm, cm, m or in, such as 70cm",
+    ),
+    (
+        "--distance",
+        "2ft",
+        "ft is not a unit seizurecheck reads here; write one of mm, cm, m or in, such as 70cm",
+    ),
+    (
+        "--screen",
+        "509mmx286mm",
+        "write the unit once, after the last number, such as 509x286mm",
+    ),
+    (
+        "--screen",
+        "50,9x28,6cm",
+        "write decimals with a point, such as 50.9x28.6cm",
+    ),
+    (
+        "--distance",
+        "70x80cm",
+        "a distance is one length, such as 70cm",
+    ),
+    (
+        "--distance",
+        "70 cm",
+        "write the unit right after the number, with no space, such as 70cm",
+    ),
+    (
+        "--screen",
+        "509×286mm",
+        "join the numbers with the letter x, such as 509x286mm",
+    ),
+    (
+        "--screen",
+        "1x2x3mm",
+        "1x2x3mm is neither a diagonal, such as 27in, nor a width and height, such as \
+         509x286mm",
+    ),
+    (
+        "--screen",
+        "x5in",
+        "x5in is not a number with a unit, such as 27in",
+    ),
+    (
+        "--screen",
+        "0in",
+        "0in: a length must be above 0, such as 27in",
+    ),
+    (
+        "--distance",
+        "0.0m",
+        "0.0m: a length must be above 0, such as 70cm",
+    ),
+    (
+        "--distance",
+        "1000.001m",
+        "1000.001m is longer than 1000m, the longest length seizurecheck reads",
+    ),
+    (
+        "--screen",
+        "23.0625in",
+        "23.0625in is finer than a micrometre, the smallest step seizurecheck reads; write it to \
+         the micrometre, such as 585.788mm",
+    ),
+];
+
+/// A refusal of a value names what is wrong and gives an example to copy, and nothing is
+/// checked.
+#[test]
+fn a_screen_or_a_distance_without_a_unit_it_reads_is_refused() {
+    let directory = scratch("a_screen_or_a_distance_without_a_unit_it_reads_is_refused");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for &(option, value, reason) in REFUSED_VALUES {
+        let (screen, distance) = if option == "--screen" {
+            (value, "70cm")
+        } else {
+            ("23in", value)
+        };
+        let output = seizurecheck(["--screen", screen, "--distance", distance, video]);
+        assert_eq!(output.status.code(), Some(2), "{value}");
+        assert_eq!(stdout(&output), "", "{value}");
+        let value_name = if option == "--screen" {
+            "SIZE"
+        } else {
+            "LENGTH"
+        };
         assert!(
-            stderr(&output).starts_with("error: "),
-            "{arguments:?}: {}",
+            stderr(&output).starts_with(&format!(
+                "error: invalid value '{value}' for '{option} <{value_name}>': {reason}\n"
+            )),
+            "{value}: {}",
             stderr(&output)
         );
+    }
+}
+
+/// The screen and the distance come together: either alone is refused, naming the other with an
+/// example.
+#[test]
+fn a_screen_needs_a_distance_and_a_distance_a_screen() {
+    let directory = scratch("a_screen_needs_a_distance_and_a_distance_a_screen");
+    let video = still_video(&directory);
+    let video = video.to_str().expect("a UTF-8 path");
+
+    for (arguments, message) in [
+        (
+            ["--screen", "27in"],
+            "seizurecheck: --screen needs --distance, the distance from the viewer's eyes to the \
+             screen, such as --distance 70cm\n",
+        ),
+        (
+            ["--distance", "70cm"],
+            "seizurecheck: --distance needs --screen, the screen's diagonal or its picture's \
+             width and height, such as --screen 27in\n",
+        ),
+    ] {
+        let output = seizurecheck([arguments[0], arguments[1], video]);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert_eq!(stdout(&output), "", "{arguments:?}");
+        assert_eq!(stderr(&output), message, "{arguments:?}");
     }
 }
 

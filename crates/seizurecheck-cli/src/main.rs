@@ -13,6 +13,7 @@ mod memory;
 mod no_verdict;
 mod presentation;
 mod progress;
+mod quantity;
 mod run;
 mod stills;
 mod summary;

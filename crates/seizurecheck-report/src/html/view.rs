@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 use askama::Template;
 
 use super::Still;
+use super::brief;
 use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
@@ -699,16 +700,7 @@ pub(crate) fn viewing_description(condition: &ViewingCondition) -> String {
             format::number(*pattern_nearest_viewing_distance_picture_heights),
             format::number(*pattern_farthest_viewing_distance_picture_heights)
         ),
-        ViewingCondition::Stated {
-            screen_width_mm,
-            screen_height_mm,
-            viewing_distance_mm,
-        } => format!(
-            "a {} x {} mm screen seen from {} mm",
-            format::grouped(u64::from(*screen_width_mm)),
-            format::grouped(u64::from(*screen_height_mm)),
-            format::grouped(u64::from(*viewing_distance_mm))
-        ),
+        ViewingCondition::Stated { .. } => format!("a screen of {}", brief::stated(condition)),
     }
 }
 

@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The summary is one aligned line per rule set in the reader's order
 
+Narrowed by [ADR 0369](0369-a-screen-and-a-distance-are-stated-with-their-units.md): the hint
+reads "set yours (example): --screen 23in --distance 71cm", and a stated screen gives each value
+as the user gave it and in millimetres.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)

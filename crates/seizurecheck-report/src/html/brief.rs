@@ -81,10 +81,10 @@ pub(crate) fn warning(warning: &Warning) -> String {
 }
 
 /// The viewing condition, for example "assumed 1920×1080 full screen, patterns seen from 3.2–9
-/// screen heights away", with the distances only when `patterns` is true, or "509×286 mm, seen
-/// from 711 mm, as you stated". The default measures flashes in a window of a 1920 x 1080
-/// display and patterns over a band of distances; a stated one takes one screen and one
-/// distance for both, see ADRs 0021, 0070 and 0339.
+/// screen heights away", with the distances only when `patterns` is true, or "23in diagonal
+/// (509.2×286.4 mm), seen from 71cm (710 mm), as you stated". The default measures flashes in
+/// a window of a 1920 x 1080 display and patterns over a band of distances; a stated one takes
+/// one screen and one distance for both, see ADRs 0021, 0070, 0339 and 0369.
 pub(crate) fn viewing(condition: &ViewingCondition, patterns: bool) -> String {
     match condition {
         ViewingCondition::Default {
@@ -105,16 +105,52 @@ pub(crate) fn viewing(condition: &ViewingCondition, patterns: bool) -> String {
                 screen
             }
         }
-        ViewingCondition::Stated {
-            screen_width_mm,
-            screen_height_mm,
-            viewing_distance_mm,
-        } => format!(
-            "{}×{} mm, seen from {} mm, as you stated",
-            format::grouped(u64::from(*screen_width_mm)),
-            format::grouped(u64::from(*screen_height_mm)),
-            format::grouped(u64::from(*viewing_distance_mm))
-        ),
+        ViewingCondition::Stated { .. } => format!("{}, as you stated", stated(condition)),
+    }
+}
+
+/// A stated screen and distance as the user gave them, each followed by what it is in
+/// millimetres where the user gave another unit or a diagonal: "23in diagonal (509.2×286.4 mm),
+/// seen from 71cm (710 mm)", or "509x286mm, seen from 711mm". Empty for the default.
+pub(crate) fn stated(condition: &ViewingCondition) -> String {
+    let ViewingCondition::Stated {
+        screen,
+        screen_diagonal_mm,
+        screen_width_mm,
+        screen_height_mm,
+        distance,
+        viewing_distance_mm,
+    } = condition
+    else {
+        return String::new();
+    };
+    let millimetres = |value: Number| format::decimal(value.value(), 1);
+    // The mapping writes each value as numbers followed by the unit's symbol, and no other unit
+    // ends in "mm". A width in another unit than the height comes before the `x`.
+    let in_millimetres = |given: &str| {
+        given.strip_suffix("mm").is_some_and(|numbers| {
+            numbers
+                .chars()
+                .all(|character| character.is_ascii_digit() || matches!(character, '.' | 'x'))
+        })
+    };
+    let picture = format!(
+        "{}×{} mm",
+        millimetres(*screen_width_mm),
+        millimetres(*screen_height_mm)
+    );
+    let screen = match screen_diagonal_mm {
+        Some(_) => format!("{screen} diagonal ({picture})"),
+        None if in_millimetres(screen) => screen.clone(),
+        None => format!("{screen} ({picture})"),
+    };
+    if in_millimetres(distance) {
+        format!("{screen}, seen from {distance}")
+    } else {
+        format!(
+            "{screen}, seen from {distance} ({} mm)",
+            millimetres(*viewing_distance_mm)
+        )
     }
 }
 

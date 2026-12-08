@@ -78,32 +78,180 @@ pub const SQUARE_OF_A_TEN_DEGREE_CIRCLE: StatedField = StatedField {
     height_per_distance: CIRCLE_SQUARE_SIDE_PER_DISTANCE,
 };
 
-/// A screen and the distance it is seen from, in millimetres.
+/// The micrometres in a millimetre.
+const MICROMETRES_PER_MILLIMETRE: u64 = 1_000;
+
+/// The longest length a stated viewing condition takes, in micrometres: one
+/// kilometre. No screen or viewing distance comes near it, and it keeps the
+/// products of [`StatedViewingCondition::picture`] and of the window sizes
+/// within 128 bits for every frame size, see
+/// `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`.
+pub const LONGEST_LENGTH_MICROMETRES: u64 = 1_000_000_000;
+
+/// A unit a length is stated in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthUnit {
+    /// The millimetre, `mm`.
+    Millimetre,
+    /// The centimetre, `cm`.
+    Centimetre,
+    /// The metre, `m`.
+    Metre,
+    /// The inch, `in`: 25.4 mm exactly.
+    Inch,
+}
+
+impl LengthUnit {
+    /// Every unit, in the order a message lists them.
+    pub const ALL: [Self; 4] = [Self::Millimetre, Self::Centimetre, Self::Metre, Self::Inch];
+
+    /// The micrometres in one of this unit.
+    #[must_use]
+    pub const fn micrometres(self) -> u64 {
+        match self {
+            Self::Millimetre => MICROMETRES_PER_MILLIMETRE,
+            Self::Centimetre => 10_000,
+            Self::Metre => 1_000_000,
+            Self::Inch => 25_400,
+        }
+    }
+
+    /// The symbol written after a number, such as `in`.
+    #[must_use]
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Millimetre => "mm",
+            Self::Centimetre => "cm",
+            Self::Metre => "m",
+            Self::Inch => "in",
+        }
+    }
+}
+
+/// A stated length: a whole number of micrometres and the unit the caller
+/// gave it in, so that a report can say it as it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Length {
+    micrometres: u64,
+    unit: LengthUnit,
+}
+
+impl Length {
+    /// `micrometres`, given in `unit`.
+    #[must_use]
+    pub const fn new(micrometres: u64, unit: LengthUnit) -> Self {
+        Self { micrometres, unit }
+    }
+
+    /// A whole number of millimetres.
+    #[must_use]
+    pub fn millimetres(millimetres: u32) -> Self {
+        Self::new(
+            u64::from(millimetres) * MICROMETRES_PER_MILLIMETRE,
+            LengthUnit::Millimetre,
+        )
+    }
+
+    /// The length in micrometres.
+    #[must_use]
+    pub const fn micrometres(self) -> u64 {
+        self.micrometres
+    }
+
+    /// The unit the length was given in.
+    #[must_use]
+    pub const fn unit(self) -> LengthUnit {
+        self.unit
+    }
+
+    /// Whether the length is above 0 and at most [`LONGEST_LENGTH_MICROMETRES`].
+    const fn in_range(self) -> bool {
+        self.micrometres > 0 && self.micrometres <= LONGEST_LENGTH_MICROMETRES
+    }
+}
+
+/// How the caller states the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// The screen's diagonal. The picture is taken to have the frame's own
+    /// shape at that diagonal, the largest picture any screen of that
+    /// diagonal can show, see
+    /// `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`.
+    Diagonal(Length),
+    /// The width and height of the screen's picture area.
+    Picture {
+        /// The width.
+        width: Length,
+        /// The height.
+        height: Length,
+    },
+}
+
+impl Screen {
+    /// A picture area of `width` by `height` whole millimetres.
+    #[must_use]
+    pub fn millimetres(width: u32, height: u32) -> Self {
+        Self::Picture {
+            width: Length::millimetres(width),
+            height: Length::millimetres(height),
+        }
+    }
+}
+
+/// A screen and the distance it is seen from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatedViewingCondition {
-    /// In millimetres, like the two below.
-    screen_width: u32,
-    screen_height: u32,
-    viewing_distance: u32,
+    screen: Screen,
+    distance: Length,
 }
 
 impl StatedViewingCondition {
-    /// The width of the screen's picture area in millimetres.
+    /// The screen as the caller stated it.
     #[must_use]
-    pub const fn screen_width_mm(self) -> u32 {
-        self.screen_width
+    pub const fn screen(self) -> Screen {
+        self.screen
     }
 
-    /// The height of the screen's picture area in millimetres.
+    /// The distance between the viewer's eyes and the screen.
     #[must_use]
-    pub const fn screen_height_mm(self) -> u32 {
-        self.screen_height
+    pub const fn distance(self) -> Length {
+        self.distance
     }
 
-    /// The distance between the viewer's eyes and the screen in millimetres.
+    /// The width and height in micrometres of the screen's picture area on
+    /// which a frame of `frame_width` by `frame_height` pixels is shown as
+    /// large as it fits.
+    ///
+    /// A stated picture area is returned as it is. A diagonal `d` gives the
+    /// picture of the frame's own shape: `d * w / sqrt(w^2 + h^2)` wide and
+    /// `d * h / sqrt(w^2 + h^2)` high for a frame of `w` by `h` pixels, each
+    /// rounded up to a micrometre. A picture a little larger rather than
+    /// smaller makes a window a little smaller and its limit lower.
     #[must_use]
-    pub const fn viewing_distance_mm(self) -> u32 {
-        self.viewing_distance
+    pub fn picture(self, frame_width: u32, frame_height: u32) -> (u64, u64) {
+        match self.screen {
+            Screen::Picture { width, height } => (width.micrometres, height.micrometres),
+            Screen::Diagonal(diagonal) => {
+                let diagonal = u128::from(diagonal.micrometres);
+                let width = u128::from(frame_width);
+                let height = u128::from(frame_height);
+                // At most 10^18 times (2^32)^2, about 1.8 * 10^37, inside 128 bits. A frame of
+                // no pixels, which no analysis takes, gives a picture of none.
+                let squares = (width * width + height * height).max(1);
+                let side = |pixels: u128| {
+                    let square = (diagonal * diagonal * pixels * pixels).div_ceil(squares);
+                    let root = square.isqrt();
+                    let root = if root * root == square {
+                        root
+                    } else {
+                        root + 1
+                    };
+                    // A side is no longer than the diagonal, which fits 64 bits.
+                    u64::try_from(root).unwrap_or(u64::MAX)
+                };
+                (side(width), side(height))
+            }
+        }
     }
 }
 
@@ -133,13 +281,16 @@ pub enum ViewingConditionError {
     EmptyScreen,
     /// The viewing distance is zero.
     NoDistance,
+    /// A length is longer than [`LONGEST_LENGTH_MICROMETRES`].
+    TooLong,
 }
 
 impl fmt::Display for ViewingConditionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::EmptyScreen => "the screen needs a width and a height above 0 mm",
+            Self::EmptyScreen => "the screen needs a size above 0 mm",
             Self::NoDistance => "the viewing distance must be above 0 mm",
+            Self::TooLong => "a screen or a viewing distance can be at most 1 km",
         })
     }
 }
@@ -174,13 +325,13 @@ struct Ratio {
 
 impl Ratio {
     /// The larger of `a / b` and `c / d`.
-    fn larger(a: u32, b: u32, c: u32, d: u32) -> Self {
-        let (numerator, denominator) = if u64::from(a) * u64::from(d) >= u64::from(c) * u64::from(b)
-        {
-            (a, b)
-        } else {
-            (c, d)
-        };
+    fn larger(a: u64, b: u64, c: u64, d: u64) -> Self {
+        let (numerator, denominator) =
+            if u128::from(a) * u128::from(d) >= u128::from(c) * u128::from(b) {
+                (a, b)
+            } else {
+                (c, d)
+            };
         Self {
             numerator: u128::from(numerator),
             denominator: u128::from(denominator),
@@ -213,29 +364,32 @@ fn at_least_one_pixel(width: u32, height: u32) -> Window {
 }
 
 impl ViewingCondition {
-    /// A stated viewing condition: the width and height of the screen's
-    /// picture area and the distance of the viewer's eyes from it, all in
-    /// millimetres.
+    /// A stated viewing condition: the screen and the distance of the
+    /// viewer's eyes from it.
     ///
     /// # Errors
     ///
-    /// [`ViewingConditionError`] when a value is 0.
-    pub const fn stated(
-        screen_width_mm: u32,
-        screen_height_mm: u32,
-        viewing_distance_mm: u32,
-    ) -> Result<Self, ViewingConditionError> {
-        if screen_width_mm == 0 || screen_height_mm == 0 {
+    /// [`ViewingConditionError`] when a length is 0 or longer than
+    /// [`LONGEST_LENGTH_MICROMETRES`].
+    pub fn stated(screen: Screen, distance: Length) -> Result<Self, ViewingConditionError> {
+        let lengths = match screen {
+            Screen::Diagonal(diagonal) => [diagonal, diagonal],
+            Screen::Picture { width, height } => [width, height],
+        };
+        if lengths.iter().any(|length| length.micrometres == 0) {
             return Err(ViewingConditionError::EmptyScreen);
         }
-        if viewing_distance_mm == 0 {
+        if distance.micrometres == 0 {
             return Err(ViewingConditionError::NoDistance);
         }
-        Ok(Self::Stated(StatedViewingCondition {
-            screen_width: screen_width_mm,
-            screen_height: screen_height_mm,
-            viewing_distance: viewing_distance_mm,
-        }))
+        if !lengths
+            .iter()
+            .chain([&distance])
+            .all(|length| length.in_range())
+        {
+            return Err(ViewingConditionError::TooLong);
+        }
+        Ok(Self::Stated(StatedViewingCondition { screen, distance }))
     }
 
     /// Whether the caller stated the screen and the viewing distance.
@@ -246,13 +400,21 @@ impl ViewingCondition {
 
     /// How many pixels of a frame one unit of the screen holds, when the
     /// video is shown as large as it fits: CSS pixels of the default
-    /// display, or millimetres of a stated screen.
+    /// display, or micrometres of a stated screen.
     fn frame_pixels_per_screen_unit(self, frame_width: u32, frame_height: u32) -> Ratio {
         let (screen_width, screen_height) = match self {
-            Self::Default => (DEFAULT_DISPLAY_WIDTH, DEFAULT_DISPLAY_HEIGHT),
-            Self::Stated(stated) => (stated.screen_width, stated.screen_height),
+            Self::Default => (
+                u64::from(DEFAULT_DISPLAY_WIDTH),
+                u64::from(DEFAULT_DISPLAY_HEIGHT),
+            ),
+            Self::Stated(stated) => stated.picture(frame_width, frame_height),
         };
-        Ratio::larger(frame_width, screen_width, frame_height, screen_height)
+        Ratio::larger(
+            u64::from(frame_width),
+            screen_width,
+            u64::from(frame_height),
+            screen_height,
+        )
     }
 
     /// The window of a frame that stands for a 10 degree field of view.
@@ -277,7 +439,7 @@ impl ViewingCondition {
         let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
         let pixels = |per_distance: u64| {
             scale.times_rounded_down(
-                u128::from(per_distance) * u128::from(screen.viewing_distance),
+                u128::from(per_distance) * u128::from(screen.distance.micrometres),
                 GEOMETRY_UNITS,
             )
         };
@@ -319,7 +481,7 @@ impl ViewingCondition {
         let (field, units) = match self {
             Self::Default => (u128::from(css_field_width), 1),
             Self::Stated(screen) => (
-                u128::from(width_per_distance) * u128::from(screen.viewing_distance),
+                u128::from(width_per_distance) * u128::from(screen.distance.micrometres),
                 GEOMETRY_UNITS,
             ),
         };
