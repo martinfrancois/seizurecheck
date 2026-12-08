@@ -15,6 +15,7 @@ use seizurecheck_core::rule_set::{
     RuleSetId, ShareOfTheDarkerState, Stage, StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK,
     VisualAngle, WCAG_2_3_1,
 };
+use seizurecheck_core::viewing_condition::StatedField;
 
 /// The three rule sets with the limits of ITU-R BT.1702 on the whole frame:
 /// 20 cd/m2 or more with the darker state below 160 cd/m2, and nothing
@@ -282,11 +283,17 @@ fn every_rule_set_allows_three_flashes_which_are_six_transitions() {
 #[test]
 fn wcag_measures_more_than_a_quarter_of_a_341_by_256_window() {
     let rule = WCAG_2_3_1.luminance_flash;
+    // On a stated screen the window is the rectangle of technique G176 for
+    // a known display: 0.1745 by 0.1309 times the viewing distance.
     assert_eq!(
         rule.area.region,
         Region::Window {
             width: 341,
-            height: 256
+            height: 256,
+            stated: StatedField {
+                width_per_distance: 174_500_000_000,
+                height_per_distance: 130_900_000_000,
+            },
         }
     );
     assert_eq!(rule.area.comparison, Comparison::MoreThan);
@@ -299,11 +306,18 @@ fn wcag_measures_more_than_a_quarter_of_a_341_by_256_window() {
 #[test]
 fn the_trace_proposal_measures_a_quarter_or_more_of_a_416_by_416_window_per_transition() {
     let rule = TRACE_2024.luminance_flash;
+    // On a stated screen the window is the square with the area of a 10
+    // degree circle: `sqrt(pi) * tan(5 degrees)` = 0.155069618577100...
+    // times the viewing distance a side, rounded down.
     assert_eq!(
         rule.area.region,
         Region::Window {
             width: 416,
-            height: 416
+            height: 416,
+            stated: StatedField {
+                width_per_distance: 155_069_618_577,
+                height_per_distance: 155_069_618_577,
+            },
         }
     );
     assert_eq!(rule.area.comparison, Comparison::OrMore);
@@ -370,6 +384,7 @@ fn wcag_drops_fine_balanced_patterns() {
         WCAG_2_3_1.luminance_flash.admission,
         Admission::FinePattern(FinePatternTest {
             field_width_css_pixels: 341,
+            field_width_per_distance: 174_500_000_000,
             coarse_from: VisualAngle::degrees(1, 10),
             balance_box: VisualAngle::degrees(2, 10),
             balance: BalanceLimit::share(1, 4),

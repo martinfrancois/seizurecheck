@@ -589,19 +589,24 @@ Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.
   / 1080)` the WCAG window is `floor(341 * k)` by `floor(256 * k)` pixels and the Trace window
   `floor(416 * k)` square, each at least 1. A 1920 x 1080 file gets 341 x 256 (25% is 21,824
   pixels), a 3840 x 2160 file 682 x 512. Rounding down is the stricter reading for a compact area.
-- A stated viewing condition replaces the window by a square with the pixel area of a
-  10 degree circle at that screen size and distance, which is how the Trace proposal derives 416
-  from 0.0213 degrees per CSS pixel (step 1a). If the square is larger than the frame, the window
-  is clipped to the frame and the limit stays a quarter of the unclipped square. The same holds
-  for a default window on a frame that is narrower or lower than it.
+- A stated viewing condition replaces the window by each rule set's field at that screen size
+  and distance. For the Trace proposal it is a square with the pixel area of a 10 degree circle,
+  which is how the proposal derives 416 from 0.0213 degrees per CSS pixel (step 1a). For WCAG it
+  is the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5 high
+  (step 1a, [ADR
+  0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
+  If the window is larger than the frame, it is clipped to the frame and the limit stays a
+  quarter of the unclipped window. The same holds for a default window on a frame that is
+  narrower or lower than it.
 - The stated values are the width and height of the screen's picture area and the viewing
   distance in whole millimetres
   ([ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)).
   The video fills the screen as far as its shape allows, so a millimetre holds
   `s = max(width / screen width, height / screen height)` pixels. Seen head-on from the distance
-  `d`, the circle is `2 * tan(5 degrees) * d` across, and the square is
-  `floor(sqrt(pi) * tan(5 degrees) * d * s)` pixels a side, at least 1. A screen of 509 by 286 mm
-  seen from 711 mm gives 416 pixels on a 1920 x 1080 frame.
+  `d`, the Trace square is `floor(sqrt(pi) * tan(5 degrees) * d * s)` pixels a side, and the WCAG
+  rectangle `floor(0.1745 * d * s)` by `floor(0.1309 * d * s)`, G176's factors, each at least 1. A
+  screen of 509 by 286 mm seen from 711 mm gives 416 by 416 and 468 by 351 pixels on a 1920 x 1080
+  frame.
 - The 416 x 416 window belongs to the Trace 2024 rule set only (ADR 0017). It is the proposal's
   limit for a screen of unknown type and size, and Trace's own lists expect it (step 1b). A stated
   viewing condition selects the proposal's limit for a known screen. The proposal's limit of 25%
@@ -918,9 +923,9 @@ WCAG exempts flashing that is a fine, balanced pattern, such as white noise or a
 squares smaller than 0.1 degree. A 10 degree field is 341 pixels wide in WCAG's own estimate, so
 0.1 degree is 3.41 pixels at 1920 x 1080.
 
-Under a stated viewing condition 0.1 degree is a hundredth of the diameter of the 10 degree
-circle (ADR 0070), and `3.41 * k` and `6.82 * k` below are that length and twice that length in
-pixels.
+Under a stated viewing condition 0.1 degree is a hundredth of the width of G176's rectangle,
+`0.001745` times the viewing distance (ADR 0367), and `3.41 * k` and `6.82 * k` below are that
+length and twice that length in pixels.
 
 seizurecheck drops a transition from the WCAG flash area when it is fine and balanced. Two tests
 decide, for a pixel with a transition at frame `f`:
@@ -1109,7 +1114,7 @@ What the code has of this today, and where it differs:
   flashes only when a run merged, the rule for red against black only when a red transition against
   black was found
   ([ADR 0069](../adr/0069-a-result-names-what-the-red-rule-rests-on.md)), the scaled window or
-  the square of a stated screen, whichever sized the window, the fine pattern test only when
+  the field of a stated screen, whichever sized the window, the fine pattern test only when
   it dropped a transition, the rules of the relaxed tier only when the tier decided, the start
   of the tier's duration only when a pixel had more transitions in the tier's first second than
   its ring keeps, and that motion counts as flashing only when enough of a failure's
@@ -1284,8 +1289,9 @@ The test generator needs definitions for each, on both sides of the limit:
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
 | Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex E; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
-| Windows scale with the frame and round down; a stated viewing condition gives an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
+| Windows scale with the frame and round down; a stated viewing condition gives Trace an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
+| On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 | step 1a, W3C's method for a known display | [ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |
 | The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |

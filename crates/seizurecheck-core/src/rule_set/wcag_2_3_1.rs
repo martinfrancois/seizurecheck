@@ -13,7 +13,7 @@ use super::interpretation::{
     PQ_AT_ITS_ABSOLUTE_LUMINANCE, QUALIFIED_LUMINANCE_EXTREMA, RED_AGAINST_BLACK_COUNTS,
     RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
     RED_SHARE_IN_BT709_PRIMARIES, RED_TRANSITION_WITHIN_66_MS, RUNS_IN_A_HALF_OPEN_SECOND,
-    SDR_VIDEO_ON_A_BT1886_DISPLAY, TEN_DEGREE_FIELD_AS_A_SQUARE,
+    SDR_VIDEO_ON_A_BT1886_DISPLAY, TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE,
     WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL, WINDOW_SCALES_WITH_THE_FRAME,
 };
 use super::{
@@ -22,6 +22,7 @@ use super::{
     TRANSITION_LOOKBACK, VisualAngle,
 };
 use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
+use crate::viewing_condition::StatedField;
 
 /// Definition of a general flash: opposing changes in relative luminance of
 /// "10% or more of the maximum relative luminance (1.0)".
@@ -58,12 +59,24 @@ const FIELD_WIDTH_CSS_PIXELS: u32 = 341;
 /// See [`FIELD_WIDTH_CSS_PIXELS`].
 const FIELD_HEIGHT_CSS_PIXELS: u32 = 256;
 
+/// Technique G176, "Small Safe Area for Known Displays": on a display of
+/// known size seen from a known distance, a 10 degree field is a rectangle
+/// 10 degrees wide and 7.5 degrees high, the viewing distance times 0.1745
+/// by the viewing distance times 0.1309. A stated viewing condition is such
+/// a display, see
+/// `docs/adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md`.
+const KNOWN_DISPLAY_FIELD: StatedField = StatedField {
+    width_per_distance: 174_500_000_000,
+    height_per_distance: 130_900_000_000,
+};
+
 /// The definition of the thresholds: concurrent flashes pass when they
 /// occupy "no more than" 25% of any 10 degree field of view on the screen.
 const AREA_LIMIT: AreaLimit = AreaLimit {
     region: Region::Window {
         width: FIELD_WIDTH_CSS_PIXELS,
         height: FIELD_HEIGHT_CSS_PIXELS,
+        stated: KNOWN_DISPLAY_FIELD,
     },
     numerator: 25,
     denominator: 100,
@@ -127,6 +140,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         merge_interval: None,
         admission: Admission::FinePattern(FinePatternTest {
             field_width_css_pixels: FIELD_WIDTH_CSS_PIXELS,
+            field_width_per_distance: KNOWN_DISPLAY_FIELD.width_per_distance,
             coarse_from: FINE_SQUARES_BELOW,
             balance_box: BALANCE_BOX,
             balance: BALANCE,
@@ -163,7 +177,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL,
         MOTION_COUNTS_AS_FLASHING,
         WINDOW_SCALES_WITH_THE_FRAME,
-        TEN_DEGREE_FIELD_AS_A_SQUARE,
+        TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE,
         FINE_BALANCED_PATTERNS_DO_NOT_COUNT,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,
         RED_SHARE_IN_BT709_PRIMARIES,

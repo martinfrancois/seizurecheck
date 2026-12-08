@@ -19,6 +19,7 @@ use super::{
     Interval, MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
 };
 use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
+use crate::viewing_condition::SQUARE_OF_A_TEN_DEGREE_CIRCLE;
 
 /// "Critical transition difference", luminance: a difference of 10% of the
 /// reference luminance, which the main provision asks transitions to "equal
@@ -67,6 +68,10 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
     region: Region::Window {
         width: WINDOW_SIDE_CSS_PIXELS,
         height: WINDOW_SIDE_CSS_PIXELS,
+        // "Known screen size and typical viewing distance": 25% of a 10
+        // degree field, which the proposal sizes as the square with the area
+        // of a 10 degree circle.
+        stated: SQUARE_OF_A_TEN_DEGREE_CIRCLE,
     },
     numerator: 25,
     denominator: 100,

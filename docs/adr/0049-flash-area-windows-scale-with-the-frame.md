@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Flash area windows scale with the frame, round down, and are evaluated at every position
 
+Narrowed by [ADR 0367](0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
+on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176, and the square
+with the area of a 10 degree circle holds for the Trace proposal only.
+
 ## Context and Problem Statement
 
 WCAG limits the flash area to 25% of any 10 degree field and estimates the field as 341 x 256

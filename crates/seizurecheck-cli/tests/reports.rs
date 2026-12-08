@@ -1289,6 +1289,98 @@ fn a_stated_viewing_condition_is_recorded() {
     );
 }
 
+/// A white band across the whole width of a black 1920 by 1080 frame, shown on every second
+/// frame at 10 frames per second: 5 flashes a second for 1.2 s.
+fn flashing_band(directory: &Path, rows: u32) -> PathBuf {
+    let path = directory.join(format!("band-{rows}-rows.apng"));
+    let black = Picture::filled(1920, 1080, BLACK);
+    let band = black.clone().with_rectangle((0, 500, 1920, rows), WHITE);
+    write_apng(&path, 10, alternating(&black, &band, 12).iter());
+    path
+}
+
+/// The WCAG verdict, window and failures of a run with `options`.
+fn wcag_band(video: &Path, options: &[&str]) -> (Value, Value, Value) {
+    let mut arguments: Vec<&std::ffi::OsStr> = ["--json", "-", "--standard", "wcag-2-3-1"]
+        .iter()
+        .chain(options)
+        .map(std::ffi::OsStr::new)
+        .collect();
+    arguments.push(video.as_os_str());
+    let report = json(&seizurecheck(arguments));
+    let wcag = rule_set(&report, "wcag-2-3-1");
+    (
+        wcag["verdict"].clone(),
+        wcag["window"].clone(),
+        wcag["failures"].clone(),
+    )
+}
+
+/// The flashing pixels and the window of the only failure.
+fn only_area(failures: &Value) -> (Value, Value) {
+    assert_eq!(failures.as_array().map(Vec::len), Some(1), "{failures}");
+    let area = &failures[0]["area"];
+    (area["pixels"].clone(), area["region"].clone())
+}
+
+/// A window of `size` whose top left corner is at `y` on the left edge of the frame.
+fn window_at(y: u32, (width, height): (u32, u32)) -> Value {
+    serde_json::json!({ "type": "window", "x": 0, "y": y, "width": width, "height": height })
+}
+
+/// A size as the report gives it.
+fn size((width, height): (u32, u32)) -> Value {
+    serde_json::json!({ "width": width, "height": height })
+}
+
+/// The display of 96 pixels per inch that WCAG's CSS pixel stands for: 1920 by 1080 pixels on
+/// 508 by 286 mm, seen from 711 mm. Under WCAG technique G176 its 10 by 7.5 degree field is
+/// 0.1745 and 0.1309 times 711 mm, 468 by 351 pixels of the frame, and a quarter of it is 41,067
+/// pixels. A full-width band covers 468 pixels of each of its rows, so 87 rows pass and 88 fail.
+/// By default the window is 341 by 256 and a band over 64 rows fails. The band covers rows 500
+/// on, so the first window in row order that holds all its rows starts on row
+/// 500 + rows - height.
+#[test]
+fn a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_rectangle_fails_it() {
+    let directory = scratch(
+        "a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_rectangle_fails_it",
+    );
+    let stated = ["--screen-mm", "508x286", "--viewing-distance-mm", "711"];
+    let rectangle = (468, 351);
+    let block = (341, 256);
+
+    let wide = flashing_band(&directory, 96);
+    let (verdict, window, failures) = wcag_band(&wide, &stated);
+    assert_eq!((verdict, window), ("fail".into(), size(rectangle)));
+    assert_eq!(
+        only_area(&failures),
+        (44_928.into(), window_at(245, rectangle)),
+        "{failures}"
+    );
+    assert_eq!(failures[0]["area"]["region_pixels"], 164_268, "{failures}");
+    let (verdict, window, failures) = wcag_band(&wide, &[]);
+    assert_eq!((verdict, window), ("fail".into(), size(block)));
+    assert_eq!(
+        only_area(&failures),
+        (32_736.into(), window_at(340, block)),
+        "{failures}"
+    );
+
+    let narrow = flashing_band(&directory, 84);
+    let (verdict, window, failures) = wcag_band(&narrow, &stated);
+    assert_eq!(
+        (verdict, window, failures),
+        ("pass".into(), size(rectangle), serde_json::json!([]))
+    );
+    let (verdict, window, failures) = wcag_band(&narrow, &[]);
+    assert_eq!((verdict, window), ("fail".into(), size(block)));
+    assert_eq!(
+        only_area(&failures),
+        (28_644.into(), window_at(328, block)),
+        "{failures}"
+    );
+}
+
 #[test]
 fn a_flash_on_the_frame_before_a_repeated_time_is_counted() {
     // Frame 9 repeats the time of frame 8, and seizurecheck places it one frame on, so frame 8, the

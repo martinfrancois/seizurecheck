@@ -25,6 +25,7 @@ use crate::colour::Transfer;
 use crate::photometry::{
     ExactChromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay, SquaredDistance, wide_product,
 };
+use crate::viewing_condition::StatedField;
 
 pub use interpretation::{
     EvidenceNote, Findings, Interpretation, Lenient, LenientReading, Readings, ReliedOn, Stage,
@@ -315,6 +316,10 @@ pub struct FinePatternTest {
     /// the default viewing condition assumes. It turns the two angles into
     /// pixels when no viewing condition is stated.
     pub field_width_css_pixels: u32,
+    /// How wide a 10 degree field of view is on a stated screen, per unit
+    /// of viewing distance, in units of 10^-12. It turns the two angles
+    /// into pixels under a stated viewing condition.
+    pub field_width_per_distance: u64,
     /// A square of this side or more is not fine.
     pub coarse_from: VisualAngle,
     /// The side of the box in which rising and falling transitions are
@@ -415,13 +420,15 @@ pub enum Region {
     /// Any window of this size, at every position in the frame. The size is
     /// the rule set's estimate of a 10 degree field of view, in CSS pixels
     /// of the display the default viewing condition assumes. The analysis
-    /// scales it to the frame, and a stated viewing condition replaces it,
-    /// see `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
+    /// scales it to the frame, and a stated viewing condition replaces it by
+    /// `stated`, see `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
     Window {
         /// The width in CSS pixels.
         width: u32,
         /// The height in CSS pixels.
         height: u32,
+        /// The rule set's field on a stated screen.
+        stated: StatedField,
     },
 }
 

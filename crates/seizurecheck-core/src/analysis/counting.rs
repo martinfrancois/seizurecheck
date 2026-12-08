@@ -73,6 +73,7 @@ impl AdmissionRule {
                     viewing_condition.pixels_of_angle(
                         angle,
                         test.field_width_css_pixels,
+                        test.field_width_per_distance,
                         format.width,
                         format.height,
                     )
@@ -119,9 +120,11 @@ pub(super) fn window_of(
 ) -> Option<Window> {
     match region {
         Region::WholeFrame => None,
-        Region::Window { width, height } => {
-            Some(viewing_condition.window(width, height, format.width, format.height))
-        }
+        Region::Window {
+            width,
+            height,
+            stated,
+        } => Some(viewing_condition.window(width, height, stated, format.width, format.height)),
     }
 }
 

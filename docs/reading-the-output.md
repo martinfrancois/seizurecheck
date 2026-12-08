@@ -283,10 +283,30 @@ television at home
 ([ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)).
 Stripes look finer from further away, so a stripe pair counts when it is in the band of widths
 from any distance in that range, and a pattern failure gives its stripe period in cycles per
-degree from both ends of it. To get verdicts for your screen, state its picture size and your
-distance from it in millimetres. The example is a 23-inch screen seen from 711 mm, the one the
-Trace Center proposal works out its window for
-([ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)):
+degree from both ends of it.
+
+For web content, and for any video whose viewers' screens you do not know, use the WCAG verdict
+of the default. WCAG technique G176 gives the 341 by 256 pixel estimate for general web content.
+State a screen only for a display you know, such as a screen in a shop window or a venue, with
+its picture size and the closest distance a viewer can be from it, in millimetres. WCAG then
+measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
+degrees high, and the Trace Center proposal the square with the area of a 10 degree circle
+([ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md),
+[ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
+That WCAG window can be larger than the default's, so a flash that fails by default can pass
+for a stated screen. For a 1920 by 1080 video shown as large as the screen allows:
+
+| Stated screen | Distance | WCAG window in pixels | Area against the default's 341 by 256 |
+| --- | --- | --- | --- |
+| 27-inch monitor, 598 by 336 mm | 700 mm | 392 by 294 | 1.3 times |
+| 14-inch laptop, 310 by 174 mm | 500 mm | 541 by 406 | 2.5 times |
+| 55-inch television, 1218 by 685 mm | 2,500 mm | 687 by 515 | 4.1 times |
+| 6.1-inch phone held sideways, 141 by 65 mm | 300 mm | 869 by 652 | 6.5 times |
+
+The window gets smaller as the viewer comes closer or the screen gets larger: the 27-inch
+monitor gives a smaller one than the default from 608 mm or closer. The example below
+is the 23-inch screen seen from 711 mm that the Trace Center proposal works out its 416 by 416
+window for. There WCAG measures 468 by 351 pixels, and the Trace proposal its default window:
 
 ```sh
 seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
