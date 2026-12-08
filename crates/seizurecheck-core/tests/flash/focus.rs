@@ -217,13 +217,15 @@ fn a_time_range_focus_uses_its_first_reported_frame() {
 #[test]
 fn focus_uses_the_stated_viewing_window_and_is_independent_of_threads() {
     use crate::support::{analyse_frames_on_threads, colour_of, rendered};
-    use seizurecheck_core::viewing_condition::ViewingCondition;
+    use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
     use std::num::NonZeroUsize;
 
     let definition = later_cluster();
     // At 0.1 pixels per millimetre and a 2000 mm viewing distance, the
     // 10-degree square is 31 x 31 pixels, not the default 41 x 41.
-    let viewing = ViewingCondition::stated(1920, 1080, 2000).unwrap();
+    let viewing =
+        ViewingCondition::stated(Screen::millimetres(1920, 1080), Length::millimetres(2000))
+            .unwrap();
     let run = |threads| {
         analyse_frames_on_threads(
             viewing,

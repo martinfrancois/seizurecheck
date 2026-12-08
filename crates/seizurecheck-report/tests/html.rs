@@ -4,8 +4,8 @@ mod support;
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    CountStretch, Curve, FailureKind, PhotometricModel, Report, ReportError, Still, UnstatedLength,
-    Verdict, ViewingCondition,
+    CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
+    UnstatedLength, Verdict, ViewingCondition,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -492,16 +492,23 @@ fn warns_about_the_default_viewing_condition() {
 #[test]
 fn shows_a_stated_viewing_condition_without_a_warning() {
     let stated = ViewingCondition::Stated {
-        screen_width_mm: 1210,
-        screen_height_mm: 680,
-        viewing_distance_mm: 2500,
+        screen: "121x68cm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 1210.into(),
+        screen_height_mm: 680.into(),
+        distance: "2.5m".to_owned(),
+        viewing_distance_mm: 2500.into(),
     };
     let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
         .expect("consistent")
         .to_html(&[])
         .expect("no stills");
 
-    assert!(html.contains("a 1,210 x 680 mm screen seen from 2,500 mm, as you stated"));
+    assert!(
+        html.contains(
+            "a screen of 121x68cm (1210×680 mm), seen from 2.5m (2500 mm), as you stated"
+        )
+    );
     assert!(!html.contains("class=\"viewing-warning\""));
 }
 
@@ -804,9 +811,12 @@ fn gives_one_figure_in_cycles_per_degree_under_a_stated_viewing_condition() {
     found.longest_period.cycles_per_degree_from_farthest = None;
     // 3.2 picture heights, the distance the fixture's figures are worked out for.
     let stated = ViewingCondition::Stated {
-        screen_width_mm: 480,
-        screen_height_mm: 270,
-        viewing_distance_mm: 864,
+        screen: "480x270mm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 480.into(),
+        screen_height_mm: 270.into(),
+        distance: "864mm".to_owned(),
+        viewing_distance_mm: 864.into(),
     };
     let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![result])
         .expect("consistent")
@@ -866,6 +876,24 @@ fn says_when_the_chart_shows_the_failures_only() {
     ));
 }
 
+/// A width in metres and a height in millimetres, which only a caller of the core can give, are
+/// not taken as millimetres both.
+#[test]
+fn a_screen_in_two_units_is_followed_by_its_millimetres() {
+    let mixed = ViewingCondition::Stated {
+        screen: "1mx500mm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 1000.into(),
+        screen_height_mm: 500.into(),
+        distance: "2m".to_owned(),
+        viewing_distance_mm: 2000.into(),
+    };
+    assert_eq!(
+        mixed.in_words(),
+        "a screen of 1mx500mm (1000×500 mm), seen from 2m (2000 mm)"
+    );
+}
+
 #[test]
 fn a_summary_can_print_values_in_the_words_of_the_report() {
     let failure = &itu().failures[1];
@@ -911,23 +939,35 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
         model(Curve::Hlg, 1_000),
         "an HLG reference display with its peak at 1,000 cd/m2"
     );
+    let millimetres = ViewingCondition::Stated {
+        screen: "509x286mm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 509.into(),
+        screen_height_mm: 286.into(),
+        distance: "711mm".to_owned(),
+        viewing_distance_mm: 711.into(),
+    };
     assert_eq!(
-        ViewingCondition::Stated {
-            screen_width_mm: 509,
-            screen_height_mm: 286,
-            viewing_distance_mm: 711,
-        }
-        .in_words(),
-        "a 509 x 286 mm screen seen from 711 mm"
+        millimetres.in_words(),
+        "a screen of 509x286mm, seen from 711mm"
+    );
+    assert_eq!(millimetres.assumption_in_words(true), None);
+    // A diagonal and a distance in another unit are followed by their millimetres, to a tenth.
+    let diagonal = ViewingCondition::Stated {
+        screen: "23in".to_owned(),
+        screen_diagonal_mm: Number::new(584.2),
+        screen_width_mm: Number::new(509.175).expect("a number"),
+        screen_height_mm: Number::new(286.411).expect("a number"),
+        distance: "71cm".to_owned(),
+        viewing_distance_mm: 710.into(),
+    };
+    assert_eq!(
+        diagonal.in_words(),
+        "a screen of 23in diagonal (509.2×286.4 mm), seen from 71cm (710 mm)"
     );
     assert_eq!(
-        ViewingCondition::Stated {
-            screen_width_mm: 509,
-            screen_height_mm: 286,
-            viewing_distance_mm: 711,
-        }
-        .assumption_in_words(true),
-        None
+        diagonal.in_brief_words(false),
+        "23in diagonal (509.2×286.4 mm), seen from 71cm (710 mm), as you stated"
     );
     assert_eq!(
         default_viewing_condition()

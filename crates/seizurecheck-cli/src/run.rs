@@ -180,7 +180,8 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         None => frame_entries.clone(),
     };
     let viewing_condition =
-        mapping::viewing_condition(analysis.viewing_condition).map_err(NoVerdict::run)?;
+        mapping::viewing_condition(analysis.viewing_condition, &analysis.format)
+            .map_err(NoVerdict::run)?;
     let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
     let video = mapping::video(&analysis.format, duration, &notes, file_read.clock)
         .map_err(NoVerdict::run)?;

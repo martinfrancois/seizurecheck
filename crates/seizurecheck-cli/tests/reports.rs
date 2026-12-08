@@ -1260,20 +1260,47 @@ fn a_stated_viewing_condition_is_recorded() {
     let output = seizurecheck([
         "--json".as_ref(),
         "-".as_ref(),
-        "--screen-mm".as_ref(),
-        "509x286".as_ref(),
-        "--viewing-distance-mm".as_ref(),
-        "711".as_ref(),
+        "--screen".as_ref(),
+        "23in".as_ref(),
+        "--distance".as_ref(),
+        "71.1cm".as_ref(),
+        video.as_os_str(),
+    ]);
+    let sides = seizurecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--screen".as_ref(),
+        "50.9x28.6cm".as_ref(),
+        "--distance".as_ref(),
+        "711mm".as_ref(),
         video.as_os_str(),
     ]);
     let default = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
 
+    // 23 inches are 584.2 mm. A 64 by 36 frame has the shape 16:9, so its picture is 584.2 mm
+    // times 64 / sqrt(64^2 + 36^2) = 509.1744 mm wide and 286.4106 mm high, each rounded up to
+    // a micrometre.
     assert_eq!(
         json(&output)["viewing_condition"],
         serde_json::json!({
             "source": "stated",
+            "screen": "23in",
+            "screen_diagonal_mm": 584.2,
+            "screen_width_mm": 509.175,
+            "screen_height_mm": 286.411,
+            "distance": "71.1cm",
+            "viewing_distance_mm": 711,
+        })
+    );
+    assert_eq!(
+        json(&sides)["viewing_condition"],
+        serde_json::json!({
+            "source": "stated",
+            "screen": "50.9x28.6cm",
+            "screen_diagonal_mm": null,
             "screen_width_mm": 509,
             "screen_height_mm": 286,
+            "distance": "711mm",
             "viewing_distance_mm": 711,
         })
     );
@@ -1345,7 +1372,7 @@ fn a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_recta
     let directory = scratch(
         "a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_rectangle_fails_it",
     );
-    let stated = ["--screen-mm", "508x286", "--viewing-distance-mm", "711"];
+    let stated = ["--screen", "508x286mm", "--distance", "711mm"];
     let rectangle = (468, 351);
     let block = (341, 256);
 
@@ -1664,8 +1691,8 @@ fn as_upright(mut report: Value, file: &str) -> Value {
 /// 200 mm the block fails WCAG and Trace in both, in windows that must sit at the same place.
 #[test]
 fn a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright() {
-    let near = ["--screen-mm", "480x270", "--viewing-distance-mm", "200"];
-    let far = ["--screen-mm", "480x270", "--viewing-distance-mm", "600"];
+    let near = ["--screen", "480x270mm", "--distance", "200mm"];
+    let far = ["--screen", "480x270mm", "--distance", "600mm"];
     let directory =
         scratch("a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright");
     for (picture, options, verdicts_as_shown) in [
@@ -2491,10 +2518,10 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
         file.as_os_str(),
         "--standard".as_ref(),
         "itu-r-bt1702-3".as_ref(),
-        "--screen-mm".as_ref(),
-        "100x64".as_ref(),
-        "--viewing-distance-mm".as_ref(),
-        "1000".as_ref(),
+        "--screen".as_ref(),
+        "100x64mm".as_ref(),
+        "--distance".as_ref(),
+        "1000mm".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
         "--html".as_ref(),
@@ -2581,7 +2608,7 @@ const PASS_SUMMARY: &str = concat!(
     "✔ NHK/JBA              pass\n",
     "\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
-    "             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711\n",
+    "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
     "Report       grey.apng.seizurecheck.html\n",
@@ -2622,7 +2649,7 @@ const FAIL_SUMMARY: &str = concat!(
     "                                          100% of the frame (limit 25%); changes no verdict\n",
     "\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
-    "             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711\n",
+    "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
     "Report       flashing.apng.seizurecheck.html\n",

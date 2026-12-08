@@ -82,11 +82,11 @@ ADR 0049.
 
 ### Requirement: A stated viewing condition is a screen in millimetres seen head-on
 
-A stated viewing condition SHALL be the screen's picture width and height and the viewing
-distance, in whole millimetres above 0, with the video filling the screen as far as its shape
-allows. The WCAG 2.3.1 window SHALL be G176's known-display rectangle, 0.1745 by 0.1309 times the
-distance; the Trace proposal's the square with the area of a 10 degree circle; both rounded down,
-at least 1 pixel. A verdict SHALL list its interpretation (ADR 0367, ADR 0070).
+A stated viewing condition SHALL be a screen and the viewing distance, with the video filling
+the screen's picture as far as its shape allows. The WCAG 2.3.1 window SHALL be G176's
+known-display rectangle, 0.1745 by 0.1309 times the distance; the Trace proposal's the square
+with the area of a 10 degree circle; both rounded down, at least 1 pixel. A verdict SHALL list its
+interpretation (ADR 0367, ADR 0070).
 
 #### Scenario: The screen of the Trace Center 2024 proposal
 
@@ -145,7 +145,7 @@ at least 1 pixel. A verdict SHALL list its interpretation (ADR 0367, ADR 0070).
 
 #### Scenario: A screen without a width
 
-- **WHEN** a viewing condition is stated with a width, a height or a distance of 0 mm
+- **WHEN** a viewing condition is stated with a width, a height, a diagonal or a distance of 0
 - **THEN** it is refused with an error that says which value is missing
 
 ### Requirement: An angle on a stated screen follows the width of the WCAG field
@@ -191,3 +191,38 @@ is recorded in ADR 0049.
   4000 mm, where the windows are 439 by 329 and 390 by 390 pixels
 - **THEN** WCAG 2.3.1 passes a flash area of 36,107 pixels and fails 36,108
 - **AND** the Trace Center 2024 proposal passes 38,024 pixels and fails 38,025
+
+### Requirement: A stated screen can be a diagonal
+
+A stated screen SHALL be the width and height of its picture, or its diagonal. A diagonal SHALL
+give the picture of the frame's own shape at that diagonal, each side rounded up to a
+micrometre, the largest picture a screen of that diagonal shows. This is recorded in ADR 0369.
+
+#### Scenario: A diagonal of 23 inches
+
+- **WHEN** a 1920 by 1080 frame is analysed for a screen with a diagonal of 584.2 mm seen from
+  711 mm
+- **THEN** the picture is 509.175 by 286.411 mm, and a frame of 1080 by 1920 gets 286.411 by
+  509.175 mm
+- **AND** the windows are 467 by 350 and 415 by 415 pixels, for both frames
+- **AND** WCAG 2.3.1 passes a flash area of 40,862 pixels and fails 40,863
+
+### Requirement: A stated length is whole micrometres up to one kilometre
+
+Each length of a stated viewing condition SHALL be a whole number of micrometres above 0 and at
+most 1 km, so that every window size comes from integer arithmetic within 128 bits. This is
+recorded in ADR 0369.
+
+#### Scenario: A screen to the micrometre
+
+- **WHEN** a 1920 by 1080 frame is analysed for a screen of 509.1 by 286.5 mm seen from 711 mm
+- **THEN** the windows are 467 by 351 and 415 by 415 pixels, where 509 by 286 mm gives 468 by 351
+  and 416, and 510 by 287 mm gives 467 by 350 and 415
+- **AND** 509 by 286 mm seen from 712.5 mm gives 469 by 352 and 417 by 417 pixels, where 712 mm
+  gives 469 by 351 and 416 by 416
+
+#### Scenario: A length of one kilometre
+
+- **WHEN** a viewing condition is stated with a distance or a screen side of 1,000,000,000
+  micrometres
+- **THEN** it is taken, and with 1,000,000,001 micrometres it is refused as longer than 1 km

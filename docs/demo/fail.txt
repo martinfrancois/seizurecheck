@@ -17,7 +17,7 @@ $ seizurecheck teaser.mp4
                                               55.4% of the frame (max 25%)  +2 more failures
 
 Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
-             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711
+             set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
 Report       teaser.mp4.seizurecheck.html

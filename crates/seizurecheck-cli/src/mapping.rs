@@ -34,10 +34,12 @@ use seizurecheck_core::time_range::Seconds;
 use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
     DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
-    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, ViewingCondition,
+    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, Screen, ViewingCondition,
 };
 use seizurecheck_decode::{EmptyFrameSlots, Notes};
 use seizurecheck_report as report;
+
+use crate::quantity;
 
 /// The analysis gave something the report has no place for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -960,6 +962,15 @@ fn number(value: f64) -> Result<report::Number, MappingError> {
     report::Number::new(value).ok_or_else(|| error("a value is not a finite number"))
 }
 
+/// `micrometres` in millimetres.
+fn millimetres(micrometres: u64) -> Result<report::Number, MappingError> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a stated length is at most 10^9 micrometres, exact in a float, and the one division rounds once"
+    )]
+    number(micrometres as f64 / 1_000.0)
+}
+
 fn window_size(window: Window) -> Result<report::WindowSize, MappingError> {
     match (
         NonZeroU32::new(window.width),
@@ -1077,9 +1088,10 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
     }
 }
 
-/// The viewing condition the analysis used.
+/// The viewing condition the analysis used on frames of `format`'s size.
 pub fn viewing_condition(
     condition: ViewingCondition,
+    format: &FrameFormat,
 ) -> Result<report::ViewingCondition, MappingError> {
     match condition {
         ViewingCondition::Default => Ok(report::ViewingCondition::Default {
@@ -1092,11 +1104,32 @@ pub fn viewing_condition(
                 DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
             ))?,
         }),
-        ViewingCondition::Stated(stated) => Ok(report::ViewingCondition::Stated {
-            screen_width_mm: stated.screen_width_mm(),
-            screen_height_mm: stated.screen_height_mm(),
-            viewing_distance_mm: stated.viewing_distance_mm(),
-        }),
+        ViewingCondition::Stated(stated) => {
+            let (width, height) = stated.picture(format.width, format.height);
+            let (screen, diagonal) = match stated.screen() {
+                Screen::Diagonal(diagonal) => (
+                    quantity::given(diagonal),
+                    Some(millimetres(diagonal.micrometres())?),
+                ),
+                // The command reads one unit for both sides; a caller of the core can give two.
+                Screen::Picture { width, height } if width.unit() == height.unit() => (
+                    format!("{}x{}", quantity::number(width), quantity::given(height)),
+                    None,
+                ),
+                Screen::Picture { width, height } => (
+                    format!("{}x{}", quantity::given(width), quantity::given(height)),
+                    None,
+                ),
+            };
+            Ok(report::ViewingCondition::Stated {
+                screen,
+                screen_diagonal_mm: diagonal,
+                screen_width_mm: millimetres(width)?,
+                screen_height_mm: millimetres(height)?,
+                distance: quantity::given(stated.distance()),
+                viewing_distance_mm: millimetres(stated.distance().micrometres())?,
+            })
+        }
     }
 }
 
@@ -1731,11 +1764,53 @@ mod tests {
                 clock(),
             )
             .unwrap(),
-            super::viewing_condition(analysis.viewing_condition).unwrap(),
+            super::viewing_condition(analysis.viewing_condition, &analysis.format).unwrap(),
             Vec::new(),
             results.into_iter().map(|entry| entry.result).collect(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_picture_with_a_unit_per_side_writes_both() {
+        use seizurecheck_core::viewing_condition::{Length, LengthUnit, Screen};
+        let format = FrameFormat {
+            width: 64,
+            height: 36,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::Srgb,
+                matrix: Matrix::Identity,
+                range: Range::Full,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let screen = |width, height| {
+            let condition = ViewingCondition::stated(
+                Screen::Picture { width, height },
+                Length::new(700_000, LengthUnit::Centimetre),
+            )
+            .expect("a screen and a distance");
+            match super::viewing_condition(condition, &format).expect("a viewing condition") {
+                report::ViewingCondition::Stated { screen, .. } => screen,
+                report::ViewingCondition::Default { .. } => panic!("a stated condition"),
+            }
+        };
+        assert_eq!(
+            screen(
+                Length::new(1_000_000, LengthUnit::Metre),
+                Length::new(500_000, LengthUnit::Centimetre)
+            ),
+            "1mx50cm"
+        );
+        assert_eq!(
+            screen(
+                Length::new(1_000_000, LengthUnit::Metre),
+                Length::new(500_000, LengthUnit::Metre)
+            ),
+            "1x0.5m"
+        );
     }
 
     #[test]
@@ -2220,6 +2295,7 @@ mod tests {
         ("Region", &["WholeFrame", "Window"]),
         ("Comparison", &["MoreThan", "OrMore"]),
         ("ViewingCondition", &["Default", "Stated"]),
+        ("Screen", &["Diagonal", "Picture"]),
         (
             "PhotometricModel",
             &["Srgb", "Bt1886", "OfcomTable", "Gamma22", "Pq", "Hlg"],

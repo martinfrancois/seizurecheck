@@ -15,7 +15,7 @@ use seizurecheck_core::rule_set::{
     ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet,
 };
 use seizurecheck_core::time_range::{Margins, TimeRange};
-use seizurecheck_core::viewing_condition::ViewingCondition;
+use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::pattern::{Expected, Motion, Pattern, PatternLayer, PatternTest, Shape};
 use seizurecheck_testgen::trace::Verdict as Expectation;
 use seizurecheck_testgen::{ColourEncoding, Rational, Samples};
@@ -178,7 +178,8 @@ pub fn analyse_frames_on_threads(
 /// pixels a pair at 1920 x 1080, so coarse stripes are found along the scan lines near their
 /// normal only. The default's coarse end, from 9 picture heights, finds them along every line.
 pub fn from_3_2_picture_heights() -> ViewingCondition {
-    ViewingCondition::stated(480, 270, 864).expect("a screen")
+    ViewingCondition::stated(Screen::millimetres(480, 270), Length::millimetres(864))
+        .expect("a screen")
 }
 
 /// Analyses `frames` against `rule_sets` under `viewing_condition`, ending as `ending` says.

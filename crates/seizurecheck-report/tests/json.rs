@@ -129,9 +129,12 @@ fn names_a_proposal_as_a_proposal() {
 #[test]
 fn records_a_stated_viewing_condition() {
     let stated = ViewingCondition::Stated {
-        screen_width_mm: 1210,
-        screen_height_mm: 680,
-        viewing_distance_mm: 2500,
+        screen: "121x68cm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 1210.into(),
+        screen_height_mm: 680.into(),
+        distance: "2.5m".to_owned(),
+        viewing_distance_mm: 2500.into(),
     };
     let report = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
         .expect("consistent");
@@ -140,8 +143,11 @@ fn records_a_stated_viewing_condition() {
         json_value(&report)["viewing_condition"],
         serde_json::json!({
             "source": "stated",
+            "screen": "121x68cm",
+            "screen_diagonal_mm": null,
             "screen_width_mm": 1210,
             "screen_height_mm": 680,
+            "distance": "2.5m",
             "viewing_distance_mm": 2500
         })
     );
@@ -1278,9 +1284,12 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
     }
     use FarFigure::{Both, LongestOnly, Neither, ShortestOnly};
     let stated = || ViewingCondition::Stated {
-        screen_width_mm: 480,
-        screen_height_mm: 270,
-        viewing_distance_mm: 864,
+        screen: "480x270mm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 480.into(),
+        screen_height_mm: 270.into(),
+        distance: "864mm".to_owned(),
+        viewing_distance_mm: 864.into(),
     };
     let report = |viewing_condition, rule_sets| {
         Report::new(

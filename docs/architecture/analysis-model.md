@@ -598,11 +598,13 @@ Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.
   If the window is larger than the frame, it is clipped to the frame and the limit stays a
   quarter of the unclipped window. The same holds for a default window on a frame that is
   narrower or lower than it.
-- The stated values are the width and height of the screen's picture area and the viewing
-  distance in whole millimetres
-  ([ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)).
-  The video fills the screen as far as its shape allows, so a millimetre holds
-  `s = max(width / screen width, height / screen height)` pixels. Seen head-on from the distance
+- The stated values are the width and height of the screen's picture area, or its diagonal, and
+  the viewing distance, each in whole micrometres
+  ([ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md),
+  [ADR 0369](../adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md)). A diagonal
+  gives the picture of the frame's own shape, each side rounded up to a micrometre. The video
+  fills the picture as far as its shape allows, so a millimetre holds
+  `s = max(width / picture width, height / picture height)` pixels. Seen head-on from the distance
   `d`, the Trace square is `floor(sqrt(pi) * tan(5 degrees) * d * s)` pixels a side, and the WCAG
   rectangle `floor(0.1745 * d * s)` by `floor(0.1309 * d * s)`, G176's factors, each at least 1. A
   screen of 509 by 286 mm seen from 711 mm gives 416 by 416 and 468 by 351 pixels on a 1920 x 1080
@@ -1291,6 +1293,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex E; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
 | Windows scale with the frame and round down; a stated viewing condition gives Trace an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
+| A screen stated by its diagonal is taken in the video's own shape | the largest picture of that diagonal gives the smallest window, the stricter reading for flashes | [ADR 0369](../adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md) |
 | On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 | step 1a, W3C's method for a known display | [ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |

@@ -51,7 +51,7 @@ The command prints a short summary and writes the details into the
 ✔ NHK/JBA              pass
 
 Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
-             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711
+             set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
 Report       slow.apng.seizurecheck.html
@@ -273,8 +273,8 @@ verdict.
 WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the viewer's field of
 view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
 verdicts depend on how large the picture is and how far away the viewer sits. A
-file says neither. Without `--screen-mm` and `--viewing-distance-mm`, seizurecheck assumes the video
-fills a display of 1920 by 1080 CSS pixels. For WCAG that is its own 341 by 256 pixel estimate
+file says neither. Without `--screen` and `--distance`, seizurecheck assumes the video fills a
+display of 1920 by 1080 CSS pixels. For WCAG that is its own 341 by 256 pixel estimate
 of the field on the 1920 by 1080 frame of the Trace Center's WCAG test videos, and for the Trace
 Center proposal it is the screen of 1920 by 1080 pixels that the proposal works out its 416 by 416
 window for ([ADR 0021](adr/0021-viewing-condition-default-with-override.md)). For patterns it
@@ -288,8 +288,7 @@ degree from both ends of it.
 For web content, and for any video whose viewers' screens you do not know, use the WCAG verdict
 of the default. WCAG technique G176 gives the 341 by 256 pixel estimate for general web content.
 State a screen only for a display you know, such as a screen in a shop window or a venue, with
-its picture size and the closest distance a viewer can be from it, in millimetres. WCAG then
-measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
+its size and the closest distance a viewer can be from it. WCAG then measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
 degrees high, and the Trace Center proposal the square with the area of a 10 degree circle
 ([ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md),
 [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
@@ -304,18 +303,39 @@ for a stated screen. For a 1920 by 1080 video shown as large as the screen allow
 | 6.1-inch phone held sideways, 141 by 65 mm | 300 mm | 869 by 652 | 6.5 times |
 
 The window gets smaller as the viewer comes closer or the screen gets larger: the 27-inch
-monitor gives a smaller one than the default from 608 mm or closer. The example below
-is the 23-inch screen seen from 711 mm that the Trace Center proposal works out its 416 by 416
-window for. There WCAG measures 468 by 351 pixels, and the Trace proposal its default window:
+monitor gives a smaller one than the default from 608 mm or closer.
+
+`--screen` takes the diagonal, as screens are sold, or the width and height of the screen's
+picture, and `--distance` the distance from the viewer's eyes. Each value needs its unit, `mm`,
+`cm`, `m` or `in`, right after the number, and takes decimals
+([ADR 0369](adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md)):
+
+| Screen | Option | What seizurecheck takes |
+| --- | --- | --- |
+| A diagonal | `--screen 27in` | A screen of the video's own shape, the largest picture a 27-inch screen shows |
+| Width and height | `--screen 598x336mm` or `--screen 59.8x33.6cm` | That picture; the video fills it as far as its shape allows |
+| Distance | `--distance 70cm`, the same as `0.7m` or `700mm` | That distance |
+
+A diagonal gives the smallest windows, and so the lowest flash area limits, of any screen of that
+size. For patterns it can be less strict: on a screen of another shape than the video, such as a
+vertical video on a monitor, the real picture is smaller and its stripes finer, so stripes too
+coarse to count on the picture of the diagonal can count on the real one. State the width and
+height of the screen's picture for the exact verdict.
+
+The example below is the 23-inch screen seen from 711 mm that the Trace Center proposal works out
+its 416 by 416 window for. There WCAG measures 468 by 351 pixels, and the Trace proposal its
+default window. `--screen 23in --distance 71cm` states nearly the same screen by its diagonal:
 
 ```sh
-seizurecheck --screen-mm 509x286 --viewing-distance-mm 711 video.mp4
+seizurecheck --screen 509x286mm --distance 711mm video.mp4
 ```
 
 When a verdict rests on the default, the summary's line labelled "Screen" says what it assumed and
 gives an example of the two options, as shown in [The summary](#the-summary). With both options
-it reads "509×286 mm, seen from 711 mm, as you stated". The one distance you state replaces the
-whole range of distances the default assumes for patterns.
+it gives each value as you stated it and, where you gave another unit or a diagonal, in
+millimetres: "23in diagonal (509.2×286.4 mm), seen from 71cm (710 mm), as you stated". The JSON
+report has both in `viewing_condition`. The one distance you state replaces the whole range of
+distances the default assumes for patterns.
 The fixed values of the photometric model, such as white at 200 cd/m2, are no assumption you can
 change, and only the reports give them.
 

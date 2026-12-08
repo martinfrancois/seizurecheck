@@ -190,8 +190,8 @@ impl EmptyFrameSlots {
 }
 
 impl ViewingCondition {
-    /// The viewing condition in the words of the HTML report, for example "a 509 x 286 mm screen
-    /// seen from 711 mm".
+    /// The viewing condition in the words of the HTML report, for example "a screen of 23in
+    /// diagonal (509.2×286.4 mm), seen from 71cm (710 mm)".
     #[must_use]
     pub fn in_words(&self) -> String {
         view::viewing_description(self)
@@ -207,8 +207,8 @@ impl ViewingCondition {
 
     /// The viewing condition in the brief words of the terminal summary, for example "assumed
     /// 1920×1080 full screen, patterns seen from 3.2–9 screen heights away", with the distances
-    /// of patterns only when `patterns` is true, or "509×286 mm, seen from 711 mm, as you
-    /// stated".
+    /// of patterns only when `patterns` is true, or "23in diagonal (509.2×286.4 mm), seen from
+    /// 71cm (710 mm), as you stated".
     #[must_use]
     pub fn in_brief_words(&self, patterns: bool) -> String {
         brief::viewing(self, patterns)

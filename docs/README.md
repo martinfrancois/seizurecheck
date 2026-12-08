@@ -89,11 +89,15 @@ How gaps in the standards are filled:
 - [ADR 0017](adr/0017-each-rule-set-keeps-its-own-boundaries.md): each rule set keeps its own boundaries
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override
 - [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
-  stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367
+  stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367 and
+  ADR 0369
 - [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
   on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 for a known
   display, and the Trace proposal keeps the square with the area of a 10 degree circle; narrows
   ADR 0049 and ADR 0070
+- [ADR 0369](adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md): `--screen` and
+  `--distance` take a number with its unit, `mm`, `cm`, `m` or `in`, to the micrometre; a
+  diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362
 - [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks, superseded by ADR 0339
 - [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without a
   stated viewing condition the pattern band takes its fine end from 3.2 picture heights and its
@@ -326,6 +330,7 @@ The program:
   still frame, a white and a black stroke
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
   the command takes one file, and options for rule sets, viewing and reports, narrowed by ADR 0356
+  and ADR 0369
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336
   and ADR 0356
@@ -359,7 +364,8 @@ The program:
   the reports, narrowed by ADR 0362
 - [ADR 0362](adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the
   summary is one aligned row per rule set by short name, in the reader's order that every output
-  takes, with a bold answer, coloured symbols and a footer of labelled values
+  takes, with a bold answer, coloured symbols and a footer of labelled values, narrowed by
+  ADR 0369
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
