@@ -1,0 +1,24 @@
+$ seizurecheck teaser.mp4
+✘ Fails 6 of 6 rule sets                                                               exit code 1
+
+✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
+                                              100% of a 22×17 px window (max 25%)  +1 more failure
+✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (any pixel over the count fails)
+                                              +1 more failure
+✘ ISO 9241-391         fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (max 25%)
+✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (max 25%)
+✘ Ofcom                fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+                                              56.2% of the frame (max 25%)
+✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 7+ transitions a
+                                              second (more than 6), runs of more than 40 cd/m2 on
+                                              55.4% of the frame (max 25%)  +2 more failures
+
+Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711
+Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+Report       teaser.mp4.seizurecheck.html
+Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md

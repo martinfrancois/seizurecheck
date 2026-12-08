@@ -41,6 +41,14 @@ fn a_stationary_pattern_fails_the_rule_sets_with_a_pattern_rule_only() {
     assert_eq!(
         found,
         [
+            ("wcag-2-3-1", Verdict::Pass, 0, None),
+            ("trace-2024", Verdict::Pass, 0, None),
+            (
+                "iso-9241-391",
+                Verdict::Fail,
+                0,
+                Some(vec![(PatternKind::Stationary, "5.3", true)])
+            ),
             (
                 "itu-r-bt1702-3",
                 Verdict::Fail,
@@ -57,14 +65,6 @@ fn a_stationary_pattern_fails_the_rule_sets_with_a_pattern_rule_only() {
                     false
                 )])
             ),
-            ("wcag-2-3-1", Verdict::Pass, 0, None),
-            (
-                "iso-9241-391",
-                Verdict::Fail,
-                0,
-                Some(vec![(PatternKind::Stationary, "5.3", true)])
-            ),
-            ("trace-2024", Verdict::Pass, 0, None),
             (
                 "nhk-jba-2020",
                 Verdict::Fail,

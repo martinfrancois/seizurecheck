@@ -32,13 +32,129 @@
     "pattern_farthest_viewing_distance_picture_heights": 9
   },
   "not_checked": [
-    "flashes on a moving object"
+    "flashes on an object that moves across the picture"
   ],
   "what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md",
   "rule_sets": [
     {
+      "id": "wcag-2-3-1",
+      "name": "WCAG 2.2 Success Criterion 2.3.1",
+      "edition": "text of WCAG 2.2, measured with the current red definition",
+      "short_name": "WCAG 2.3.1",
+      "kind": "standard",
+      "analysis_version": 1,
+      "verdict": "fail",
+      "verdict_under_lenient_readings": "fail",
+      "failures": [
+        {
+          "kind": "luminance_flash",
+          "clause": "Success Criterion 2.3.1, general flash threshold",
+          "recommendation": false,
+          "limit": {
+            "type": "flash_limit"
+          },
+          "start": {
+            "seconds": 2.2333333333333334,
+            "numerator": 67,
+            "denominator": 30
+          },
+          "end": {
+            "seconds": 3.5,
+            "numerator": 105,
+            "denominator": 30
+          },
+          "measurements": [
+            {
+              "quantity": "transitions_in_one_second",
+              "measured": 8,
+              "lower_bound": false,
+              "limit": 6,
+              "comparison": "more_than"
+            }
+          ],
+          "area": {
+            "pixels": 22400,
+            "region": {
+              "type": "window",
+              "x": 800,
+              "y": 400,
+              "width": 341,
+              "height": 256
+            },
+            "region_pixels": 87296,
+            "share": 0.2565982404692082,
+            "limit": 0.25,
+            "comparison": "more_than"
+          },
+          "focus": null,
+          "interpretations": [],
+          "rests_on_interpretation": false,
+          "rests_on": [],
+          "removed_under_lenient_readings": false,
+          "lenient_readings_evaluated": [],
+          "lenient_readings_not_evaluated": [],
+          "pattern": null,
+          "balanced_transitions": {
+            "transitions": 390000,
+            "balanced": 7800,
+            "share": 0.02
+          }
+        }
+      ],
+      "warnings": [],
+      "interpretations": [],
+      "transition_counts": [
+        {
+          "kind": "luminance_flash",
+          "start": {
+            "seconds": 1.2333333333333334,
+            "numerator": 37,
+            "denominator": 30
+          },
+          "end": {
+            "seconds": 3.5,
+            "numerator": 105,
+            "denominator": 30
+          },
+          "count": 8,
+          "lower_bound": false
+        }
+      ],
+      "count_limits": [
+        {
+          "kind": "luminance_flash",
+          "limit": 6,
+          "effect": "fails"
+        },
+        {
+          "kind": "red_flash",
+          "limit": 6,
+          "effect": "fails"
+        }
+      ],
+      "transition_counts_scope": "failures_only",
+      "window": {
+        "width": 341,
+        "height": 256
+      },
+      "photometric_model": {
+        "curve": "srgb",
+        "peak_cd_m2": 200
+      },
+      "evidence_notes": [
+        {
+          "id": "red-distance-has-thin-evidence",
+          "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
+          "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
+        }
+      ],
+      "pattern_rule": false
+    },
+    {
       "id": "itu-r-bt1702-3",
       "name": "ITU-R BT.1702-3",
+      "edition": "11/2023",
+      "short_name": "ITU-R BT.1702-3",
       "kind": "standard",
       "analysis_version": 3,
       "verdict": "fail",
@@ -260,120 +376,10 @@
       "pattern_rule": true
     },
     {
-      "id": "wcag-2-3-1",
-      "name": "WCAG 2.2 Success Criterion 2.3.1",
-      "kind": "standard",
-      "analysis_version": 1,
-      "verdict": "fail",
-      "verdict_under_lenient_readings": "fail",
-      "failures": [
-        {
-          "kind": "luminance_flash",
-          "clause": "Success Criterion 2.3.1, general flash threshold",
-          "recommendation": false,
-          "limit": {
-            "type": "flash_limit"
-          },
-          "start": {
-            "seconds": 2.2333333333333334,
-            "numerator": 67,
-            "denominator": 30
-          },
-          "end": {
-            "seconds": 3.5,
-            "numerator": 105,
-            "denominator": 30
-          },
-          "measurements": [
-            {
-              "quantity": "transitions_in_one_second",
-              "measured": 8,
-              "lower_bound": false,
-              "limit": 6,
-              "comparison": "more_than"
-            }
-          ],
-          "area": {
-            "pixels": 22400,
-            "region": {
-              "type": "window",
-              "x": 800,
-              "y": 400,
-              "width": 341,
-              "height": 256
-            },
-            "region_pixels": 87296,
-            "share": 0.2565982404692082,
-            "limit": 0.25,
-            "comparison": "more_than"
-          },
-          "focus": null,
-          "interpretations": [],
-          "rests_on_interpretation": false,
-          "rests_on": [],
-          "removed_under_lenient_readings": false,
-          "lenient_readings_evaluated": [],
-          "lenient_readings_not_evaluated": [],
-          "pattern": null,
-          "balanced_transitions": {
-            "transitions": 390000,
-            "balanced": 7800,
-            "share": 0.02
-          }
-        }
-      ],
-      "warnings": [],
-      "interpretations": [],
-      "transition_counts": [
-        {
-          "kind": "luminance_flash",
-          "start": {
-            "seconds": 1.2333333333333334,
-            "numerator": 37,
-            "denominator": 30
-          },
-          "end": {
-            "seconds": 3.5,
-            "numerator": 105,
-            "denominator": 30
-          },
-          "count": 8,
-          "lower_bound": false
-        }
-      ],
-      "count_limits": [
-        {
-          "kind": "luminance_flash",
-          "limit": 6,
-          "effect": "fails"
-        },
-        {
-          "kind": "red_flash",
-          "limit": 6,
-          "effect": "fails"
-        }
-      ],
-      "transition_counts_scope": "failures_only",
-      "window": {
-        "width": 341,
-        "height": 256
-      },
-      "photometric_model": {
-        "curve": "srgb",
-        "peak_cd_m2": 200
-      },
-      "evidence_notes": [
-        {
-          "id": "red-distance-has-thin-evidence",
-          "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
-          "record": "docs/adr/0016-iso-red-flash-definition-for-broadcast-standards.md"
-        }
-      ],
-      "pattern_rule": false
-    },
-    {
       "id": "nhk-jba-2020",
       "name": "NHK/JBA guideline, revision of 1 April 2020",
+      "edition": "revision of 1 April 2020",
+      "short_name": "NHK/JBA",
       "kind": "standard",
       "analysis_version": 1,
       "verdict": "pass",

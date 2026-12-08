@@ -6,19 +6,30 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, scratch, seizurecheck,
-    seizurecheck_as_given, seizurecheck_in, stderr, stdout, write_apng,
+    BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, labelled_values, scratch,
+    seizurecheck, seizurecheck_as_given, seizurecheck_in, seizurecheck_with, stderr, stdout,
+    summary_verdicts, write_apng,
 };
 
 /// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
 /// script that names a rule set breaks when its identifier changes.
 const IDENTIFIERS: [&str; 6] = [
+    "wcag-2-3-1",
+    "trace-2024",
+    "iso-9241-391",
     "itu-r-bt1702-3",
     "ofcom-annex-1",
-    "wcag-2-3-1",
-    "iso-9241-391",
-    "trace-2024",
     "nhk-jba-2020",
+];
+
+/// The short names of the rule sets, in the order of `IDENTIFIERS`.
+const SHORT_NAMES: [&str; 6] = [
+    "WCAG 2.3.1",
+    "Trace 2024 proposal",
+    "ISO 9241-391",
+    "ITU-R BT.1702-3",
+    "Ofcom",
+    "NHK/JBA",
 ];
 
 /// Two frames of one grey: nothing changes.
@@ -127,7 +138,26 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         assert!(line.contains(name), "{line}");
         assert!(line.contains(edition), "{line}");
     }
+    // In seizurecheck's order, each with the short name the summary gives it.
+    let listed: Vec<&str> = help
+        .lines()
+        .filter_map(|line| {
+            IDENTIFIERS
+                .into_iter()
+                .find(|identifier| line.starts_with(&format!("  {identifier} ")))
+        })
+        .collect();
+    assert_eq!(listed, IDENTIFIERS, "{help}");
+    for (identifier, short_name) in IDENTIFIERS.into_iter().zip(SHORT_NAMES) {
+        assert!(
+            help.lines()
+                .any(|line| line.starts_with(&format!("  {identifier} "))
+                    && line.contains(&format!("  {short_name}: "))),
+            "{identifier} without {short_name} in:\n{help}"
+        );
+    }
     for option in [
+        "--color",
         "--standard",
         "--screen-mm",
         "--viewing-distance-mm",
@@ -216,15 +246,12 @@ fn the_nhk_jba_guideline_is_offered_and_checked_without_a_selection() {
     let every_rule_set = seizurecheck([video.as_os_str()]);
 
     assert_eq!(selected.status.code(), Some(0), "{}", stderr(&selected));
-    let lines: Vec<String> = stdout(&every_rule_set)
-        .lines()
-        .filter(|line| !line.starts_with(' ') && line.contains("analysis version"))
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(lines.len(), 6, "{lines:?}");
-    assert!(
-        lines[5].starts_with("NHK/JBA guideline (revision of 1 April 2020)"),
-        "the NHK/JBA guideline comes last: {lines:?}"
+    let verdicts = summary_verdicts(&stdout(&every_rule_set));
+    assert_eq!(verdicts.len(), 6, "{verdicts:?}");
+    assert_eq!(
+        verdicts[5],
+        ("NHK/JBA".to_owned(), "pass".to_owned()),
+        "the NHK/JBA guideline comes last: {verdicts:?}"
     );
 }
 
@@ -238,20 +265,16 @@ fn a_video_without_a_change_of_light_passes_every_rule_set() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stderr(&output), "", "a pipe gets no progress");
     let summary = stdout(&output);
-    for name in [
-        "ITU-R BT.1702-3 (11/2023)",
-        "Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017)",
-        "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
-        "ISO 9241-391:2016 (first edition of 1 February 2016)",
-        "Trace Center 2024 proposal",
-        "NHK/JBA guideline (revision of 1 April 2020)",
-    ] {
-        let line = summary
-            .lines()
-            .find(|line| line.starts_with(name))
-            .unwrap_or_else(|| panic!("no line for {name} in:\n{summary}"));
-        assert!(line.ends_with(": pass"), "{line}");
-    }
+    assert!(
+        summary.starts_with("✔ Passes 6 of 6 rule sets  exit code 0\n"),
+        "{summary}"
+    );
+    // Every rule set by its short name, in seizurecheck's order.
+    assert_eq!(
+        summary_verdicts(&summary),
+        SHORT_NAMES.map(|name| (name.to_owned(), "pass".to_owned())),
+        "{summary}"
+    );
     assert!(!summary.contains('\u{1b}'), "a pipe gets no colour");
     assert!(!summary.to_lowercase().contains("safe"), "{summary}");
 }
@@ -269,34 +292,29 @@ fn a_flashing_video_fails_and_the_summary_names_the_failure() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let summary = stdout(&output);
-    let verdicts: Vec<&str> = summary
-        .lines()
-        .filter(|line| line.contains("analysis version"))
-        .collect();
-    assert_eq!(verdicts.len(), 1, "{summary}");
-    assert!(verdicts[0].starts_with("ITU-R BT.1702-3 (11/2023), analysis version "));
     assert!(
-        verdicts[0].ends_with(": fail (1 failure)"),
-        "{}",
-        verdicts[0]
+        summary.starts_with("✘ Fails 1 of 1 rule set  "),
+        "{summary}"
     );
-    let lines: Vec<&str> = summary.lines().collect();
-    let failure = lines
-        .iter()
-        .position(|line| line.starts_with("  Luminance flashes, 0:00."))
-        .unwrap_or_else(|| panic!("no failure line in:\n{summary}"));
     assert!(
-        lines[failure].ends_with(", Annex 1, Guideline 1:"),
-        "{}",
-        lines[failure]
+        summary
+            .lines()
+            .next()
+            .is_some_and(|line| line.ends_with("  exit code 1"))
     );
     assert_eq!(
-        lines[failure + 1],
-        "    at least 7 transitions in one second (the limit is 6; more than 6 fails)"
+        summary_verdicts(&summary),
+        [("ITU-R BT.1702-3".to_owned(), "fail".to_owned())]
     );
-    assert_eq!(
-        lines[failure + 2],
-        "    Flash area: 100% of the frame (the limit is 25%; more than 25% fails)"
+    // The time span, then each measured value against its limit: more than 6 transitions and
+    // more than 25% of the frame fail.
+    assert!(
+        summary.contains(
+            "\n✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a \
+             second (max 6),\n                                          100% of the frame (max \
+             25%)\n"
+        ),
+        "{summary}"
     );
 }
 
@@ -313,12 +331,13 @@ fn a_rule_set_that_was_not_selected_does_not_change_the_exit_code() {
     ]);
 
     assert_eq!(every_rule_set.status.code(), Some(1));
-    let wcag = stdout(&every_rule_set)
-        .lines()
-        .find(|line| line.starts_with("WCAG 2.0, 2.1 and 2.2"))
-        .map(str::to_owned)
-        .expect("a WCAG line");
-    assert!(wcag.ends_with(": fail (1 failure)"), "{wcag}");
+    let verdicts = summary_verdicts(&stdout(&every_rule_set));
+    assert_eq!(
+        verdicts.first(),
+        Some(&("WCAG 2.3.1".to_owned(), "fail".to_owned())),
+        "{}",
+        stdout(&every_rule_set)
+    );
     assert_eq!(itu_only.status.code(), Some(0), "{}", stderr(&itu_only));
     assert!(!stdout(&itu_only).contains("WCAG"), "{}", stdout(&itu_only));
 }
@@ -357,6 +376,50 @@ const WHAT_A_PASS_DOES_NOT_COVER: &str =
 const READING_THE_OUTPUT: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md";
 
+/// The summary is coloured with `--color always`, also with `NO_COLOR` set, and not on a pipe,
+/// with `NO_COLOR` set or with `--color never`. A verdict is a symbol and a word either way, and
+/// only the symbol takes the colour.
+#[test]
+fn the_summary_is_coloured_only_where_asked() {
+    let directory = scratch("the_summary_is_coloured_only_where_asked");
+    let video = flashing_video(&directory);
+    let run = |environment: &[(&str, &str)], colour: &str| {
+        let output = seizurecheck_with(
+            environment,
+            [
+                "--no-html".as_ref(),
+                "--standard".as_ref(),
+                "ofcom-annex-1".as_ref(),
+                "--color".as_ref(),
+                colour.as_ref(),
+                video.as_os_str(),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        stdout(&output)
+    };
+
+    let plain = run(&[], "auto");
+    assert!(!plain.contains('\u{1b}'), "{plain}");
+    assert!(plain.starts_with("✘ Fails 1 of 1 rule set "), "{plain}");
+    assert!(plain.contains("\n✘ Ofcom  fail  "), "{plain}");
+    assert_eq!(run(&[], "never"), plain);
+    // auto colours a terminal only, whatever CLICOLOR_FORCE asks for.
+    assert_eq!(run(&[("CLICOLOR_FORCE", "1")], "auto"), plain);
+    for coloured in [run(&[], "always"), run(&[("NO_COLOR", "1")], "always")] {
+        // Red for the symbol alone, bold for the answer and the name.
+        assert!(
+            coloured.starts_with("\u{1b}[31m✘\u{1b}[0m \u{1b}[1mFails 1 of 1 rule set "),
+            "{coloured}"
+        );
+        assert!(
+            coloured.contains("\n\u{1b}[31m✘\u{1b}[0m \u{1b}[1mOfcom\u{1b}[0m  fail  "),
+            "{coloured}"
+        );
+        assert_eq!(anstream::adapter::strip_str(&coloured).to_string(), plain);
+    }
+}
+
 #[test]
 fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() {
     let directory =
@@ -373,9 +436,9 @@ fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() 
         let name = video.file_name().expect("a name").to_string_lossy();
         assert!(
             stdout(&output).ends_with(&format!(
-                "\nseizurecheck does not check flashes on a moving object yet, so a pass says nothing \
-                 about them.\n\nLimits of a pass: {WHAT_A_PASS_DOES_NOT_COVER}\nHow to read this: \
-                 {READING_THE_OUTPUT}\nFull report:      {name}.seizurecheck.html\n"
+                "\nNot checked  flashes on an object that moves across the picture; a pass says \
+                 nothing about them\n             {WHAT_A_PASS_DOES_NOT_COVER}\nReport       \
+                 {name}.seizurecheck.html\nHelp         {READING_THE_OUTPUT}\n"
             )),
             "{}",
             stdout(&output)
@@ -395,11 +458,13 @@ fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options
         video.as_os_str(),
     ]);
 
+    // WCAG has no pattern rule, so the line names no distance; the second line says how to
+    // state one setup, with an example.
     let summary = stdout(&output);
     assert!(
         summary.contains(
-            "\nAssumed: the video fills a 1920 x 1080 CSS-pixel display.\nTo check your own \
-             screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.\n"
+            "\nScreen       assumed 1920×1080 full screen\n             set yours (example): \
+             --screen-mm 509x286 --viewing-distance-mm 711\n"
         ),
         "{summary}"
     );
@@ -420,13 +485,12 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
     // ITU-R measures flash areas on the whole frame, but its pattern check turns stripes into
     // cycles per degree from the viewing distance.
     let summary = stdout(&output);
-    let note = summary
-        .lines()
-        .find(|line| line.starts_with("Assumed: "))
-        .unwrap_or_else(|| panic!("no assumed viewing condition in:\n{summary}"));
     assert!(
-        note.ends_with("; patterns are seen from 3.2 to 9 picture heights."),
-        "{note}"
+        summary.contains(
+            "\nScreen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen \
+             heights away\n"
+        ),
+        "{summary}"
     );
 }
 
@@ -447,7 +511,7 @@ fn a_stated_screen_replaces_the_default() {
     let summary = stdout(&output);
     assert!(
         summary
-            .contains("Viewing condition: a 509 x 286 mm screen seen from 711 mm, as you stated."),
+            .contains("\nScreen       509×286 mm, seen from 711 mm, as you stated\nNot checked "),
         "{summary}"
     );
     assert!(!summary.contains("--screen-mm"), "{summary}");
@@ -657,31 +721,35 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
     assert_eq!(summary.status.code(), Some(1), "{}", stderr(&summary));
     assert_eq!(stderr(&summary), "");
     let text = stdout(&summary);
-    let verdict = format!(
-        "ITU-R BT.1702-3 (11/2023), analysis version {}: fail (1 failure)",
-        seizurecheck_core::rule_set::ITU_R_BT1702_3.analysis_version
+    assert_eq!(
+        summary_verdicts(&text),
+        [("ITU-R BT.1702-3".to_owned(), "fail".to_owned())],
+        "{text}"
     );
-    assert_eq!(text.lines().nth(2), Some(verdict.as_str()), "{text}");
     assert!(!has_control_characters(&text), "{text:?}");
     // The summary names no file but the automatic report, whose name shows the control
-    // characters as escapes.
-    let (rest, last) = text
-        .trim_end_matches('\n')
-        .rsplit_once('\n')
-        .expect("several lines");
+    // characters as escapes; every other line is the one of the same video under a plain name.
+    let report_line = |text: &str| {
+        text.lines()
+            .find(|line| line.starts_with("Report       "))
+            .unwrap_or_else(|| panic!("no report line in:\n{text}"))
+            .to_owned()
+    };
+    let other_lines = |text: &str| {
+        text.lines()
+            .filter(|line| !line.starts_with("Report       "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        last,
-        format!("Full report:      {CONTROLS_ESCAPED}.apng.seizurecheck.html")
+        report_line(&text),
+        format!("Report       {CONTROLS_ESCAPED}.apng.seizurecheck.html")
     );
     let plain_text = stdout(&itu(&plain));
-    let (plain_rest, plain_last) = plain_text
-        .trim_end_matches('\n')
-        .rsplit_once('\n')
-        .expect("several lines");
-    assert_eq!(rest, plain_rest);
+    assert_eq!(other_lines(&text), other_lines(&plain_text));
     assert_eq!(
-        plain_last,
-        "Full report:      flashing.apng.seizurecheck.html"
+        report_line(&plain_text),
+        "Report       flashing.apng.seizurecheck.html"
     );
     assert_eq!(report.status.code(), Some(1), "{}", stderr(&report));
     let json = stdout(&report);
@@ -857,10 +925,9 @@ fn the_controls_of_forbidden_macroblock_syntax_get_a_verdict() {
         ]);
         assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
         let summary = stdout(&output);
-        assert!(
-            summary.lines().any(|line| line
-                .starts_with("WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1")
-                && line.ends_with(": pass")),
+        assert_eq!(
+            summary_verdicts(&summary),
+            [("WCAG 2.3.1".to_owned(), "pass".to_owned())],
             "{name}: {summary}"
         );
     }
@@ -890,14 +957,14 @@ fn a_frame_missing_from_a_constant_rate_is_named_and_the_verdict_stands() {
         "stderr was: {}",
         stderr(&output)
     );
-    assert!(
-        stdout(&output).contains(
-            "\nThe frames sit on the grid of 25 frames per second, and one slot of that grid \
-             holds no frame, at 0:00.20.\nEach such slot lost its frame, or shows the frame \
-             before it for longer.\nA file can lose a frame and still decode without an error, \
-             and a lost frame can be one that flashes, so a pass says nothing about these \
-             slots.\n"
-        ),
+    assert_eq!(
+        labelled_values(&stdout(&output), "Note"),
+        [
+            "The frames sit on the grid of 25 frames per second, and one slot of that grid holds \
+             no frame, at 0:00.20. Each such slot lost its frame, or shows the frame before it \
+             for longer. A file can lose a frame and still decode without an error, and a lost \
+             frame can be one that flashes, so a pass says nothing about these slots."
+        ],
         "stdout was: {}",
         stdout(&output)
     );
@@ -929,12 +996,13 @@ fn a_stream_cut_after_a_picture_shown_later_is_named_and_the_verdict_stands() {
         "stderr was: {}",
         stderr(&output)
     );
-    assert!(
-        stdout(&output).contains(
-            "\nseizurecheck has no verified total length or frame count for the selected video \
-             stream.\nThe order its frames are shown in skips 2 frames near its end, so the file \
-             was cut.\nA pass says nothing about the missing frames or any after them.\n"
-        ),
+    assert_eq!(
+        labelled_values(&stdout(&output), "Note"),
+        [
+            "seizurecheck has no verified total length or frame count for the selected video \
+             stream. The order its frames are shown in skips 2 frames near its end, so the file \
+             was cut. A pass says nothing about the missing frames or any after them."
+        ],
         "stdout was: {}",
         stdout(&output)
     );
@@ -962,12 +1030,13 @@ fn a_check_that_stops_before_the_end_names_no_hole() {
 fn a_complete_stream_without_a_verified_length_gets_the_note() {
     let file = fixture("h264-b-pictures.h264");
     let output = seizurecheck([file.as_os_str()]);
-    assert!(
-        stdout(&output).contains(
-            "\nseizurecheck has no verified total length or frame count for the selected video \
-             stream.\nA file cut at a frame boundary can look complete.\nA pass says nothing \
-             about frames after its end.\n"
-        ),
+    assert_eq!(
+        labelled_values(&stdout(&output), "Note"),
+        [
+            "seizurecheck has no verified total length or frame count for the selected video \
+             stream. A file cut at a frame boundary can look complete. A pass says nothing about \
+             frames after its end."
+        ],
         "stdout was: {}",
         stdout(&output)
     );
@@ -1056,7 +1125,7 @@ fn a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_strea
     };
 
     // In the order of `IDENTIFIERS`.
-    let expected = ["pass", "pass", "fail", "pass", "fail", "pass"];
+    let expected = ["fail", "fail", "pass", "pass", "pass", "pass"];
     for name in [
         "mpeg2-field-pictures-top-first.m2v",
         "mpeg2-field-pictures-top-first.mpg",
@@ -1158,10 +1227,9 @@ fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
     ]);
     assert_eq!(opaque.status.code(), Some(0), "{}", stderr(&opaque));
     let summary = stdout(&opaque);
-    assert!(
-        summary.lines().any(|line| line
-            .starts_with("WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1")
-            && line.ends_with(": pass")),
+    assert_eq!(
+        summary_verdicts(&summary),
+        [("WCAG 2.3.1".to_owned(), "pass".to_owned())],
         "{summary}"
     );
 }
@@ -1320,9 +1388,9 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
     );
     // The warning changes nothing in the verdicts.
     assert!(
-        stdout(&output)
-            .lines()
-            .any(|line| line.ends_with(": fail (1 failure)")),
+        summary_verdicts(&stdout(&output))
+            .iter()
+            .any(|(_, verdict)| verdict == "fail"),
         "{}",
         stdout(&output)
     );
@@ -1373,11 +1441,9 @@ fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_ver
 
         assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
         let report = stdout(&output);
-        let verdicts: Vec<&str> = report
-            .lines()
-            .filter_map(|line| line.split_once(", analysis version ").map(|(_, rest)| rest))
-            .map(|rest| rest.split_once(": ").map_or(rest, |(_, verdict)| verdict))
-            .map(|verdict| verdict.split_once(" (").map_or(verdict, |(words, _)| words))
+        let verdicts: Vec<String> = summary_verdicts(&report)
+            .into_iter()
+            .map(|(_, verdict)| verdict)
             .collect();
         assert_eq!(verdicts, ["fail"; 6], "{name}: {report}");
     }

@@ -892,7 +892,7 @@ fn a_change_after_a_pause_longer_than_the_counting_window_still_counts() {
 fn every_report_names_flashes_on_a_moving_object_as_not_checked() {
     assert_eq!(
         seizurecheck_core::analysis::not_checked(false),
-        ["flashes on a moving object"]
+        ["flashes on an object that moves across the picture"]
     );
 }
 
@@ -901,7 +901,7 @@ fn a_report_of_interlaced_frames_also_names_flashes_between_their_fields() {
     assert_eq!(
         seizurecheck_core::analysis::not_checked(true),
         [
-            "flashes on a moving object",
+            "flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"
         ]
     );

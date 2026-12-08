@@ -8,6 +8,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The summary gives the answer first and leaves the details to the reports
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the summary is one aligned row per rule set by short name, in the reader's
+order, with the values of a failure on its row and a footer of labelled values; the editions,
+analysis versions, clauses, the flash definition and the count of interpretations move to the
+reports.
+
 ## Context and Problem Statement
 
 The summary on standard output had grown with each record that added a sentence to it. On the

@@ -74,7 +74,7 @@ fn reports_are_valid_against_the_schema() {
             video(),
             default_viewing_condition(),
             Vec::new(),
-            vec![itu(), wcag(), nhk(), iso()],
+            vec![wcag(), iso(), itu(), nhk()],
         ),
         Report::new(
             "0.1.0",

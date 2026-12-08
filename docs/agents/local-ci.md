@@ -89,7 +89,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `SEIZURECHECK_TEST_MEMORY_MB` is unset |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, where it did not run beside the tests | `cargo xtask real-footage --offline harmless` |
-| The README's demo text, not in `ci/check.sh platform` | `docs/demo/record.sh check`: what the program prints for the demo's session equals `docs/demo/demo.txt` |
+| The README's demo text, not in `ci/check.sh platform` | `docs/demo/record.sh check`: what the program prints for the demo's two sessions equals `docs/demo/pass.txt` and `docs/demo/fail.txt` |
 | The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/seizurecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
 
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted

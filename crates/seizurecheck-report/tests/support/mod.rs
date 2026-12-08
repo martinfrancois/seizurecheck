@@ -57,7 +57,7 @@ pub fn video() -> Video {
 /// `the_example_reports_name_what_the_command_does_not_check_in_a_video_without_fields` compares
 /// the examples written from it with the reports the command writes.
 pub fn not_checked() -> Vec<String> {
-    vec!["flashes on a moving object".to_owned()]
+    vec!["flashes on an object that moves across the picture".to_owned()]
 }
 
 /// Nine slots of 25 frames per second without a frame, from 0.36 s to 0.68 s.
@@ -203,6 +203,8 @@ pub fn itu() -> RuleSetResult {
     RuleSetResult {
         id: "itu-r-bt1702-3".to_owned(),
         name: "ITU-R BT.1702-3".to_owned(),
+        short_name: "ITU-R BT.1702-3".to_owned(),
+        edition: "11/2023".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 3,
         verdict: Verdict::Fail,
@@ -291,6 +293,8 @@ pub fn wcag() -> RuleSetResult {
     RuleSetResult {
         id: "wcag-2-3-1".to_owned(),
         name: "WCAG 2.2 Success Criterion 2.3.1".to_owned(),
+        short_name: "WCAG 2.3.1".to_owned(),
+        edition: "text of WCAG 2.2, measured with the current red definition".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Fail,
@@ -353,6 +357,8 @@ pub fn nhk() -> RuleSetResult {
     RuleSetResult {
         id: "nhk-jba-2020".to_owned(),
         name: "NHK/JBA guideline, revision of 1 April 2020".to_owned(),
+        short_name: "NHK/JBA".to_owned(),
+        edition: "revision of 1 April 2020".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Pass,
@@ -509,6 +515,8 @@ pub fn iso() -> RuleSetResult {
     RuleSetResult {
         id: "iso-9241-391".to_owned(),
         name: "ISO 9241-391:2016".to_owned(),
+        short_name: "ISO 9241-391".to_owned(),
+        edition: "first edition of 1 February 2016".to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Pass,

@@ -20,7 +20,7 @@ fn example() -> Report {
         video(),
         default_viewing_condition(),
         not_checked(),
-        vec![itu_with_a_pattern_warning(), wcag(), nhk()],
+        vec![wcag(), itu_with_a_pattern_warning(), nhk()],
     )
     .expect("the example report is consistent")
 }
@@ -271,7 +271,7 @@ fn says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpr
     let json: serde_json::Value =
         serde_json::from_str(&example().to_json()).expect("the report is JSON");
     assert_eq!(
-        json["rule_sets"][0]["interpretations"][1]["title"],
+        json["rule_sets"][1]["interpretations"][1]["title"],
         MOTION_COUNTS_AS_FLASHING
     );
     // The failure under WCAG has 2% of its transitions balanced and names no interpretation,
@@ -587,13 +587,41 @@ fn never_calls_a_video_safe() {
     }
 }
 
+/// The summary leaves the count of interpretations to the reports; each counts once, however
+/// many rule sets rest on it.
+#[test]
+fn counts_the_interpretations_the_verdicts_rest_on_once_each() {
+    // WCAG rests on one interpretation of the three of ITU-R and on one of its own: 4 in all.
+    let mut own = itu().interpretations[1].clone();
+    own.id = "an-interpretation-of-wcag-alone".to_owned();
+    let mut shared = wcag();
+    shared.interpretations = vec![itu().interpretations[0].clone(), own];
+
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![shared, itu()],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills");
+
+    assert!(
+        html.contains("The verdicts rest on 4 interpretations, each listed under its rule set."),
+        "{html}"
+    );
+}
+
 #[test]
 fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
     assert!(html.contains("JSON schema version 1.0"));
-    assert!(html.contains("analysis version 3"));
+    assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
 }
@@ -680,7 +708,7 @@ fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cove
         video(),
         default_viewing_condition(),
         vec![
-            "flashes on a moving object".to_owned(),
+            "flashes on an object that moves across the picture".to_owned(),
             "flashes between the two fields of an interlaced frame".to_owned(),
         ],
         vec![nhk()],
@@ -691,10 +719,10 @@ fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cove
     // The example fails some rule sets and names one item, the other report passes its only one
     // and names two.
     for (html, named) in [
-        (html(), "flashes on a moving object"),
+        (html(), "flashes on an object that moves across the picture"),
         (
             passing,
-            "flashes on a moving object and flashes between the two fields of an interlaced frame",
+            "flashes on an object that moves across the picture and flashes between the two fields of an interlaced frame",
         ),
     ] {
         assert!(

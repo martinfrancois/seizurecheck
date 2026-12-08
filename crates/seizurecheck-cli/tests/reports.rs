@@ -12,9 +12,13 @@ use serde_json::Value;
 
 use support::{
     Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_no_verdict,
-    chunks, fixture, interpretation_ids, json, json_file, rule_set, rule_set_ids, scratch,
-    seizurecheck, seizurecheck_in, stderr, stdout, write_apng,
+    chunks, fixture, interpretation_ids, json, json_file, labelled_values, row_of, rows_of,
+    rule_set, rule_set_ids, scratch, seizurecheck, seizurecheck_in, stderr, stdout, write_apng,
 };
+
+/// Where the summary of a test build points for what a pass does not cover.
+const WHAT_A_PASS_DOES_NOT_COVER: &str =
+    "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
 
 /// The whole frame of 64 by 36 pixels switches between black and white on every frame at 20
 /// frames per second.
@@ -170,7 +174,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(report["video"]["height"], 36);
     assert_eq!(
         report["not_checked"],
-        serde_json::json!(["flashes on a moving object"])
+        serde_json::json!(["flashes on an object that moves across the picture"])
     );
     assert_eq!(
         report["what_a_pass_does_not_cover"],
@@ -182,9 +186,28 @@ fn json_to_standard_output_replaces_the_summary() {
         .iter()
         .map(|entry| &entry["pattern_rule"])
         .collect();
-    // ITU-R, Ofcom, WCAG, ISO, the Trace proposal and NHK/JBA, in the order the command analyses
-    // them.
-    assert_eq!(pattern_rules, [true, true, false, true, false, true]);
+    // WCAG, the Trace proposal, ISO, ITU-R, Ofcom and NHK/JBA, in the order of RULE_SETS.
+    assert_eq!(pattern_rules, [false, false, true, true, true, true]);
+    // Each rule set carries the short name the summary gives it.
+    let short_names: Vec<&serde_json::Value> = report["rule_sets"]
+        .as_array()
+        .expect("a list of rule sets")
+        .iter()
+        .map(|entry| &entry["short_name"])
+        .collect();
+    assert_eq!(
+        short_names,
+        [
+            "WCAG 2.3.1",
+            "Trace 2024 proposal",
+            "ISO 9241-391",
+            "ITU-R BT.1702-3",
+            "Ofcom",
+            "NHK/JBA"
+        ]
+    );
+    // The reports keep the edition the summary leaves out.
+    assert_eq!(report["rule_sets"][4]["edition"], "issue of 18 July 2017");
 }
 
 /// An example report of the report crate. The README names the HTML one.
@@ -258,7 +281,7 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
     assert_eq!(
         report["not_checked"],
         serde_json::json!([
-            "flashes on a moving object",
+            "flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"
         ])
     );
@@ -272,11 +295,12 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
         "ofcom-annex-1".as_ref(),
         video.as_os_str(),
     ]));
-    assert!(
-        summary.contains(
-            "seizurecheck does not check flashes on a moving object or flashes between the two \
-             fields of an interlaced frame yet, so a pass says nothing about them."
-        ),
+    assert_eq!(
+        labelled_values(&summary, "Not checked"),
+        [format!(
+            "flashes on an object that moves across the picture or flashes between the two fields \
+             of an interlaced frame; a pass says nothing about them {WHAT_A_PASS_DOES_NOT_COVER}"
+        )],
         "{summary}"
     );
 }
@@ -337,11 +361,11 @@ fn h264_beside_a_parameter_set_ffmpeg_made_up_gets_a_verdict_on_its_own_colours(
         assert_eq!(
             rule_set_ids(&report),
             [
+                "wcag-2-3-1",
+                "trace-2024",
+                "iso-9241-391",
                 "itu-r-bt1702-3",
                 "ofcom-annex-1",
-                "wcag-2-3-1",
-                "iso-9241-391",
-                "trace-2024",
                 "nhk-jba-2020"
             ],
             "{file}"
@@ -1033,11 +1057,11 @@ fn every_rule_set_is_reported_in_seizurecheck_s_order_once() {
     assert_eq!(
         rule_set_ids(&json(&all)),
         [
+            "wcag-2-3-1",
+            "trace-2024",
+            "iso-9241-391",
             "itu-r-bt1702-3",
             "ofcom-annex-1",
-            "wcag-2-3-1",
-            "iso-9241-391",
-            "trace-2024",
             "nhk-jba-2020"
         ]
     );
@@ -1145,6 +1169,31 @@ fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
     assert_eq!(area["share"], 1);
 }
 
+/// The Trace Center 2024 proposal tests the area of each transition before it counts it, so a
+/// failure of it has no area limit: any pixel over the count fails, and the summary says so in
+/// place of "max 0%".
+#[test]
+fn a_trace_failure_says_that_any_pixel_over_the_count_fails() {
+    let directory = scratch("a_trace_failure_says_that_any_pixel_over_the_count_fails");
+    let video = flashing_video(&directory);
+
+    let output = seizurecheck([
+        "--no-html".as_ref(),
+        "--standard".as_ref(),
+        "trace-2024".as_ref(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    let (_, words) = row_of(&summary, "Trace 2024 proposal", "luminance flashes");
+    assert!(
+        words.contains(" of the frame (any pixel over the count fails)"),
+        "{summary}"
+    );
+    assert!(!summary.contains("max 0%"), "{summary}");
+}
+
 #[test]
 fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
     let directory = scratch("a_window_of_11_pixels_reads_an_11_x_8_pixel_window");
@@ -1157,8 +1206,9 @@ fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
     ]);
 
     let summary = stdout(&output);
+    let (_, words) = row_of(&summary, "WCAG 2.3.1", "luminance flashes");
     assert!(
-        summary.contains("Flash area: 100% of an 11 x 8 pixel window at column 0, row 0"),
+        words.ends_with(", 100% of an 11×8 px window (max 25%)"),
         "{summary}"
     );
 }
@@ -1463,11 +1513,11 @@ fn dolby_vision_with_an_hdr10_base_layer_gets_a_verdict_on_that_base_layer() {
         assert_eq!(
             rule_set_ids(&report),
             [
+                "wcag-2-3-1",
+                "trace-2024",
+                "iso-9241-391",
                 "itu-r-bt1702-3",
                 "ofcom-annex-1",
-                "wcag-2-3-1",
-                "iso-9241-391",
-                "trace-2024",
                 "nhk-jba-2020"
             ],
             "{file}"
@@ -1970,7 +2020,7 @@ fn field_presentation_replays_the_reported_source_field() {
         assert_eq!(failure["still"], failure["first"]);
         assert_eq!(
             report["not_checked"],
-            serde_json::json!(["flashes on a moving object"])
+            serde_json::json!(["flashes on an object that moves across the picture"])
         );
         let html = std::fs::read_to_string(html_path).unwrap();
         assert!(html.contains("spatial-bob-repeat"));
@@ -2104,92 +2154,49 @@ fn still_video(directory: &Path) -> PathBuf {
     path
 }
 
-/// The whole summary of a video that passes every rule set: the counts and the exit code first,
-/// a line per verdict, and what the verdicts rest on, on one screen. The list of interpretations
-/// is in the reports only.
+/// The whole summary of a video that passes every rule set: the answer and the exit code first,
+/// one line per rule set by its short name in seizurecheck's order, and the footer of labelled
+/// lines, on one screen. The editions, the analysis versions and the interpretations are in the
+/// reports only.
 #[test]
-fn the_summary_of_a_pass_starts_with_the_counts_and_fits_one_screen() {
-    let directory = scratch("the_summary_of_a_pass_starts_with_the_counts_and_fits_one_screen");
+fn the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen() {
+    let directory = scratch("the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen");
     let video = still_video(&directory);
 
     let output = seizurecheck_in(&directory, [video.as_os_str()]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let summary = stdout(&output);
-    assert_eq!(summary, with_analysis_versions(PASS_SUMMARY));
-    assert_eq!(summary.lines().count(), 19);
-    // With the command above it and the prompt below it, the summary fits a terminal of 25 rows
-    // of 110 columns.
-    assert_eq!(rows_at_110_columns(&summary), 20);
-    // The count of interpretations is the JSON report's, each identifier once.
-    let report = json(&seizurecheck([
-        "--json".as_ref(),
-        "-".as_ref(),
-        video.as_os_str(),
-    ]));
-    let mut ids: Vec<String> = report["rule_sets"]
-        .as_array()
-        .expect("a list of rule sets")
-        .iter()
-        .flat_map(interpretation_ids)
-        .collect();
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), 51);
-}
-
-/// The rows `text` takes on a terminal 110 columns wide that wraps long lines.
-fn rows_at_110_columns(text: &str) -> usize {
-    text.lines()
-        .map(|line| line.chars().count().div_ceil(110).max(1))
-        .sum()
-}
-
-/// `summary` with each rule set's marker, such as `{ITU}`, replaced by its analysis version, which
-/// the core's rule set test pins.
-fn with_analysis_versions(summary: &str) -> String {
-    use seizurecheck_core::rule_set::{
-        ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, TRACE_2024, WCAG_2_3_1,
-    };
-    [
-        ("{ITU}", ITU_R_BT1702_3),
-        ("{OFCOM}", OFCOM_ANNEX_1),
-        ("{WCAG}", WCAG_2_3_1),
-        ("{ISO}", ISO_9241_391),
-        ("{TRACE}", TRACE_2024),
-        ("{NHK}", NHK_JBA_2020),
-    ]
-    .iter()
-    .fold(summary.to_owned(), |text, (marker, rule_set)| {
-        text.replace(marker, &rule_set.analysis_version.to_string())
-    })
+    assert_eq!(summary, PASS_SUMMARY);
+    assert_eq!(summary.lines().count(), 15);
+    // Every line but a web address fits a terminal 100 columns wide.
+    for line in summary.lines().filter(|line| !line.contains("https://")) {
+        assert!(line.chars().count() <= 100, "{line}");
+    }
 }
 
 /// A development build links `main`; a release links its tag.
 const PASS_SUMMARY: &str = concat!(
-    "6 rule sets checked: 0 fail, 6 pass. Exit code 0.\n",
+    "✔ Passes 6 of 6 rule sets  exit code 0\n",
     "\n",
-    "ITU-R BT.1702-3 (11/2023), analysis version {ITU}: pass\n",
-    "Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version {OFCOM}: pass\n",
-    "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1 (text of WCAG 2.2, measured with the current red definition), analysis version {WCAG}: pass\n",
-    "ISO 9241-391:2016 (first edition of 1 February 2016), analysis version {ISO}: pass\n",
-    "Trace Center 2024 proposal (proposal of 17 December 2024, not a standard), analysis version {TRACE}: pass\n",
-    "NHK/JBA guideline (revision of 1 April 2020), analysis version {NHK}: pass\n",
+    "✔ WCAG 2.3.1           pass\n",
+    "✔ Trace 2024 proposal  pass\n",
+    "✔ ISO 9241-391         pass\n",
+    "✔ ITU-R BT.1702-3      pass\n",
+    "✔ Ofcom                pass\n",
+    "✔ NHK/JBA              pass\n",
     "\n",
-    "Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.\n",
-    "Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.\n",
-    "To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.\n",
-    "\n",
-    "The verdicts rest on 51 interpretations of the standards; the reports list each with its lenient reading.\n",
-    "seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.\n",
-    "\n",
-    "Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
-    "How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md\n",
-    "Full report:      grey.apng.seizurecheck.html\n",
+    "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
+    "             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711\n",
+    "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
+    "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
+    "Report       grey.apng.seizurecheck.html\n",
+    "Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md\n",
 );
 
-/// The whole summary of a video that fails two rule sets: each failure under its rule set, its
-/// kind, time span and clause on one line and each measurement on a line of its own.
+/// The whole summary of a video that fails two rule sets: under each its first failure with the
+/// time span and each measured value against its limit, then its warning, in aligned columns
+/// that wrap between the parts of a failure.
 #[test]
 fn the_summary_of_a_fail_names_each_failure_under_its_rule_set() {
     let directory = scratch("the_summary_of_a_fail_names_each_failure_under_its_rule_set");
@@ -2205,65 +2212,48 @@ fn the_summary_of_a_fail_names_each_failure_under_its_rule_set() {
     );
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    assert_eq!(stdout(&output), with_analysis_versions(FAIL_SUMMARY));
+    assert_eq!(stdout(&output), FAIL_SUMMARY);
 }
 
 const FAIL_SUMMARY: &str = concat!(
-    "2 rule sets checked: 2 fail, 0 pass. Exit code 1.\n",
+    "✘ Fails 2 of 2 rule sets                                                               exit code 1\n",
     "\n",
-    "ITU-R BT.1702-3 (11/2023), analysis version {ITU}: fail (1 failure)\n",
-    "  Luminance flashes, 0:00.35 to 0:05.95, Annex 1, Guideline 1:\n",
-    "    at least 7 transitions in one second (the limit is 6; more than 6 fails)\n",
-    "    Flash area: 100% of the frame (the limit is 25%; more than 25% fails)\n",
-    "  Warning: Extended flashing, 0:00.20 to 0:05.95: flashing near the limits over a long stretch.\n",
-    "    The text names it without a limit, so it doesn't change the verdict.\n",
-    "    Clause: Annex 1, Guideline 1.\n",
-    "    Area near the limit: 100% of the frame (the area limit is 25%).\n",
-    "Ofcom Guidance Notes, Section 2, Annex 1 (issue of 18 July 2017), analysis version {OFCOM}: fail (1 failure)\n",
-    "  Luminance flashes, 0:00.35 to 0:05.95, Annex 1, paragraph 3.1.1:\n",
-    "    at least 7 transitions in one second (the limit is 6; more than 6 fails)\n",
-    "    Flash area: 100% of the frame (the limit is 25%; more than 25% fails)\n",
-    "  Warning: Extended flashing, 0:00.20 to 0:05.95: flashing near the limits over a long stretch.\n",
-    "    The text names it without a limit, so it doesn't change the verdict.\n",
-    "    Clause: Annex 1, paragraph 2.\n",
-    "    Area near the limit: 100% of the frame (the area limit is 25%).\n",
+    "✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a second (max 6),\n",
+    "                                          100% of the frame (max 25%)\n",
+    "                         0:00.20–0:05.95  warning: flashing near the limits for a long stretch, on\n",
+    "                                          100% of the frame (limit 25%); changes no verdict\n",
+    "✘ Ofcom            fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a second (max 6),\n",
+    "                                          100% of the frame (max 25%)\n",
+    "                         0:00.20–0:05.95  warning: flashing near the limits for a long stretch, on\n",
+    "                                          100% of the frame (limit 25%); changes no verdict\n",
     "\n",
-    "Two transitions, one up and one down in luminance or into and out of saturated red, make one flash.\n",
-    "Assumed: the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 picture heights.\n",
-    "To check your own screen, add --screen-mm <width>x<height> --viewing-distance-mm <distance>, in mm.\n",
-    "\n",
-    "The verdicts rest on 39 interpretations of the standards; the reports list each with its lenient reading.\n",
-    "seizurecheck does not check flashes on a moving object yet, so a pass says nothing about them.\n",
-    "\n",
-    "Limits of a pass: https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
-    "How to read this: https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md\n",
-    "Full report:      flashing.apng.seizurecheck.html\n",
+    "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
+    "             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711\n",
+    "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
+    "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
+    "Report       flashing.apng.seizurecheck.html\n",
+    "Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md\n",
 );
 
-/// The first line counts the rule sets that pass and fail, in the words the HTML report opens
-/// with, and gives the exit code; one rule set takes the singular.
+/// The first line is the answer: a symbol and the words for a fail or a pass, how many rule sets
+/// fail of how many, and the exit code; one rule set takes the singular.
 #[test]
-fn the_first_line_counts_passes_and_fails_and_gives_the_exit_code() {
-    let directory = scratch("the_first_line_counts_passes_and_fails_and_gives_the_exit_code");
+fn the_first_line_gives_the_answer_and_the_exit_code() {
+    let directory = scratch("the_first_line_gives_the_answer_and_the_exit_code");
     let flashing = flashing_video(&directory);
     let grey = still_video(&directory);
 
-    for (arguments, first_line) in [
-        (
-            vec![flashing.as_os_str()],
-            "6 rule sets checked: 6 fail, 0 pass. Exit code 1.",
-        ),
-        (
-            vec![grey.as_os_str()],
-            "6 rule sets checked: 0 fail, 6 pass. Exit code 0.",
-        ),
+    for (arguments, answer, exit) in [
+        (vec![flashing.as_os_str()], "✘ Fails 6 of 6 rule sets", 1),
+        (vec![grey.as_os_str()], "✔ Passes 6 of 6 rule sets", 0),
         (
             vec![
                 "--standard".as_ref(),
                 "ofcom-annex-1".as_ref(),
                 flashing.as_os_str(),
             ],
-            "1 rule set checked: 1 fails, 0 pass. Exit code 1.",
+            "✘ Fails 1 of 1 rule set",
+            1,
         ),
         (
             vec![
@@ -2271,20 +2261,26 @@ fn the_first_line_counts_passes_and_fails_and_gives_the_exit_code() {
                 "ofcom-annex-1".as_ref(),
                 grey.as_os_str(),
             ],
-            "1 rule set checked: 0 fail, 1 passes. Exit code 0.",
+            "✔ Passes 1 of 1 rule set",
+            0,
         ),
     ] {
         let output = seizurecheck(&arguments);
 
-        assert_eq!(stdout(&output).lines().next(), Some(first_line));
+        assert_eq!(output.status.code(), Some(exit));
+        let summary = stdout(&output);
+        let first = summary.lines().next().expect("a first line");
+        let (words, code) = first.rsplit_once("  ").expect("two columns");
+        assert_eq!(words.trim_end(), answer, "{summary}");
+        assert_eq!(code, format!("exit code {exit}"), "{summary}");
     }
 }
 
 /// Without `--html` a run that prints the summary writes the HTML report into the working
-/// directory, under the file's name with `.seizurecheck.html` added, and the summary's last line
-/// gives its path.
+/// directory, under the file's name with `.seizurecheck.html` added, and the summary's line
+/// labelled "Report" gives its path.
 #[test]
-fn a_run_writes_the_html_report_without_being_asked_and_names_it_last() {
+fn a_run_writes_the_html_report_without_being_asked_and_names_it() {
     let directory = scratch("a_run_writes_the_html_report_without_being_asked");
     let video = flashing_video(&directory);
     let working = directory.join("working");
@@ -2299,8 +2295,8 @@ fn a_run_writes_the_html_report_without_being_asked_and_names_it_last() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
-        stdout(&output).lines().last(),
-        Some("Full report:      flashing.apng.seizurecheck.html")
+        labelled_values(&stdout(&output), "Report"),
+        ["flashing.apng.seizurecheck.html"]
     );
     let html = fs::read_to_string(working.join("flashing.apng.seizurecheck.html"))
         .expect("the automatic HTML report exists");
@@ -2347,11 +2343,37 @@ fn the_summary_names_the_path_html_chose() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
-        stdout(&output).lines().last(),
-        Some(format!("Full report:      {}", html.display()).as_str())
+        labelled_values(&stdout(&output), "Report"),
+        [html.display().to_string()]
     );
     assert!(html.exists());
     assert_eq!(entries(&working), Vec::<String>::new());
+}
+
+/// A path with a space at its start and two in a row stays as it was given, since without them
+/// it names another file.
+#[test]
+fn the_summary_keeps_the_spaces_of_the_path() {
+    let directory = scratch("the_summary_keeps_the_spaces_of_the_path");
+    let video = flashing_video(&directory);
+    let working = directory.join("working");
+    fs::create_dir(&working).expect("the working directory is created");
+
+    let output = seizurecheck_in(
+        &working,
+        [
+            "--html".as_ref(),
+            " chosen  report.html".as_ref(),
+            video.as_os_str(),
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        labelled_values(&stdout(&output), "Report"),
+        [" chosen  report.html"]
+    );
+    assert!(working.join(" chosen  report.html").exists());
 }
 
 /// `--no-html` writes no HTML report, and the summary says so; with `--html` it is refused.
@@ -2366,8 +2388,8 @@ fn no_html_writes_no_report_and_takes_no_html() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
-        stdout(&output).lines().last(),
-        Some("Full report:      not written, as --no-html asked.")
+        labelled_values(&stdout(&output), "Report"),
+        ["not written, as --no-html asked; run again with --json - to list every failure"]
     );
     assert_eq!(entries(&working), Vec::<String>::new());
 
@@ -2454,8 +2476,8 @@ fn a_working_directory_that_takes_no_report_sends_it_to_the_temporary_directory(
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = temporary.join("flashing.apng.seizurecheck.html");
     assert_eq!(
-        stdout(&output).lines().last(),
-        Some(format!("Full report:      {}", report.display()).as_str())
+        labelled_values(&stdout(&output), "Report"),
+        [report.display().to_string()]
     );
     assert!(
         fs::read_to_string(&report)
@@ -2491,18 +2513,20 @@ fn a_report_no_directory_takes_keeps_the_verdict() {
     let output = seizurecheck_with_temporary(&working, &temporary, &video);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-    let last = stdout(&output)
-        .lines()
-        .last()
-        .map(str::to_owned)
-        .expect("a summary");
+    let values = labelled_values(&stdout(&output), "Report");
+    assert_eq!(values.len(), 1, "{values:?}");
+    let report = &values[0];
     assert!(
-        last.starts_with(
-            "Full report:      not written, because no directory took it (flashing.apng.seizurecheck.html: "
-        ),
-        "{last}"
+        report
+            .starts_with("not written, as no directory took it (flashing.apng.seizurecheck.html: "),
+        "{report}"
     );
-    assert!(last.ends_with("). Give one with --html PATH."), "{last}");
+    assert!(
+        report.ends_with(
+            "); give one with --html PATH; run again with --json - to list every failure"
+        ),
+        "{report}"
+    );
     assert_eq!(entries(&working), ["flashing.apng.seizurecheck.html"]);
     assert_eq!(entries(&temporary), ["flashing.apng.seizurecheck.html"]);
 }
@@ -2520,29 +2544,6 @@ fn bursts(directory: &Path, bursts: usize) -> PathBuf {
         .collect();
     write_apng(&path, 20, frames.iter());
     path
-}
-
-/// The lines under the ITU-R BT.1702-3 verdict line `verdict` of `summary`.
-fn under_itu<'summary>(summary: &'summary str, verdict: &str) -> Vec<&'summary str> {
-    let verdict = format!(
-        "ITU-R BT.1702-3 (11/2023), analysis version {}: {verdict}",
-        seizurecheck_core::rule_set::ITU_R_BT1702_3.analysis_version
-    );
-    summary
-        .lines()
-        .skip_while(|line| *line != verdict)
-        .skip(1)
-        .take_while(|line| line.starts_with("  "))
-        .collect()
-}
-
-/// The first line of each failure in `under`.
-fn failure_heads<'summary>(under: &[&'summary str]) -> Vec<&'summary str> {
-    under
-        .iter()
-        .copied()
-        .filter(|line| line.starts_with("  Luminance flashes, "))
-        .collect()
 }
 
 /// A rule set that fails many times shows its count of failures, its first failure in time, and
@@ -2575,16 +2576,14 @@ fn a_rule_set_that_fails_more_than_once_shows_its_first_failure_and_counts_the_r
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let summary = stdout(&output);
-    let under = under_itu(&summary, "fail (4 failures)");
-    let heads = failure_heads(&under);
-    assert_eq!(heads.len(), 1, "{summary}");
-    assert!(
-        heads[0].starts_with("  Luminance flashes, 0:05."),
-        "{summary}"
-    );
+    let rows = rows_of(&summary, "ITU-R BT.1702-3");
+    assert_eq!(rows.len(), 1, "{summary}");
+    let (span, words) = &rows[0];
+    assert!(span.starts_with("0:05."), "{summary}");
+    assert!(words.ends_with("  +3 more failures"), "{summary}");
     assert_eq!(
-        under.last(),
-        Some(&"  and 3 more failures: see the report."),
+        labelled_values(&summary, "Report"),
+        ["4-bursts.apng.seizurecheck.html"],
         "{summary}"
     );
 }
@@ -2607,11 +2606,12 @@ fn without_an_html_report_the_rest_of_the_failures_are_one_option_away() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let summary = stdout(&output);
-    let under = under_itu(&summary, "fail (2 failures)");
-    assert_eq!(failure_heads(&under).len(), 1, "{summary}");
+    let rows = rows_of(&summary, "ITU-R BT.1702-3");
+    assert_eq!(rows.len(), 1, "{summary}");
+    assert!(rows[0].1.ends_with("  +1 more failure"), "{summary}");
     assert_eq!(
-        under.last(),
-        Some(&"  and 1 more failure: run again with --json - to list every failure."),
+        labelled_values(&summary, "Report"),
+        ["not written, as --no-html asked; run again with --json - to list every failure"],
         "{summary}"
     );
 }
@@ -2633,12 +2633,8 @@ fn a_rule_set_that_fails_once_shows_that_failure_and_nothing_more() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let summary = stdout(&output);
-    let under = under_itu(&summary, "fail (1 failure)");
-    let heads = failure_heads(&under);
-    assert_eq!(heads.len(), 1, "{summary}");
-    assert!(
-        heads[0].starts_with("  Luminance flashes, 0:05."),
-        "{summary}"
-    );
+    let rows = rows_of(&summary, "ITU-R BT.1702-3");
+    assert_eq!(rows.len(), 1, "{summary}");
+    assert!(rows[0].0.starts_with("0:05."), "{summary}");
     assert!(!summary.contains("more failure"), "{summary}");
 }

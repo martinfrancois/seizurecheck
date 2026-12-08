@@ -314,8 +314,9 @@ release's, as ADR 0329 records. ADR 0351 records that the rule set follows the 2
 #### Scenario: The name and the edition
 
 - **WHEN** a video is analysed against ISO 9241-391
-- **THEN** the summary line starts with "ISO 9241-391:2016 (first edition of 1 February 2016)" and
-  ends with the verdict
+- **THEN** the summary names it "ISO 9241-391" on its row, with the verdict
+- **AND** both reports name "ISO 9241-391:2016" with the edition "first edition of 1 February
+  2016"
 
 #### Scenario: A pattern failure names the clause of the 2016 text
 

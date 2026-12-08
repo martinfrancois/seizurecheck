@@ -25,7 +25,7 @@ fn example() -> Report {
         video(),
         default_viewing_condition(),
         not_checked(),
-        vec![itu_with_a_pattern_warning(), wcag(), nhk()],
+        vec![wcag(), itu_with_a_pattern_warning(), nhk()],
     )
     .expect("the example report is consistent")
 }
@@ -433,7 +433,7 @@ fn refuses_a_verdict_under_the_lenient_readings_that_contradicts_the_failures() 
 #[test]
 fn a_failure_says_what_the_lenient_readings_do_to_it() {
     let value = json_value(&example());
-    let rule_set = &value["rule_sets"][0];
+    let rule_set = &value["rule_sets"][1];
     assert_eq!(rule_set["verdict_under_lenient_readings"], "fail");
     let red = &rule_set["failures"][1];
     assert_eq!(red["rests_on_interpretation"], true);
@@ -766,7 +766,7 @@ fn never_calls_a_video_safe() {
 fn lists_what_seizurecheck_does_not_check_yet() {
     assert_eq!(
         json_value(&example())["not_checked"],
-        serde_json::json!(["flashes on a moving object"])
+        serde_json::json!(["flashes on an object that moves across the picture"])
     );
 }
 
@@ -835,7 +835,7 @@ fn states_the_slots_of_the_frame_rate_that_hold_no_frame() {
 #[test]
 fn lists_the_evidence_notes_of_each_rule_set() {
     assert_eq!(
-        json_value(&example())["rule_sets"][0]["evidence_notes"],
+        json_value(&example())["rule_sets"][1]["evidence_notes"],
         serde_json::json!([{
             "id": "red-distance-has-thin-evidence",
             "summary": "The distance of 0.2 on the CIE 1976 u'v' diagram rests on thin evidence.",
@@ -848,9 +848,9 @@ fn lists_the_evidence_notes_of_each_rule_set() {
 fn gives_the_window_of_a_rule_set_and_none_for_the_whole_frame() {
     let value = json_value(&example());
 
-    assert_eq!(value["rule_sets"][0]["window"], serde_json::Value::Null);
+    assert_eq!(value["rule_sets"][1]["window"], serde_json::Value::Null);
     assert_eq!(
-        value["rule_sets"][1]["window"],
+        value["rule_sets"][0]["window"],
         serde_json::json!({ "width": 341, "height": 256 })
     );
 }
@@ -860,7 +860,7 @@ fn names_the_photometric_model_of_each_verdict() {
     let value = json_value(&example());
 
     assert_eq!(
-        value["rule_sets"][0]["photometric_model"],
+        value["rule_sets"][1]["photometric_model"],
         serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200 })
     );
     assert_eq!(
@@ -872,7 +872,7 @@ fn names_the_photometric_model_of_each_verdict() {
 #[test]
 fn says_when_a_measured_count_is_a_lower_bound() {
     let value = json_value(&example());
-    let failures = &value["rule_sets"][0]["failures"];
+    let failures = &value["rule_sets"][1]["failures"];
 
     assert_eq!(failures[0]["measurements"][0]["lower_bound"], false);
     assert_eq!(failures[1]["measurements"][0]["lower_bound"], true);
@@ -883,11 +883,11 @@ fn says_whether_the_count_stretches_cover_the_video_or_the_failures() {
     let value = json_value(&example());
 
     assert_eq!(
-        value["rule_sets"][0]["transition_counts_scope"],
+        value["rule_sets"][1]["transition_counts_scope"],
         "whole_video"
     );
     assert_eq!(
-        value["rule_sets"][1]["transition_counts_scope"],
+        value["rule_sets"][0]["transition_counts_scope"],
         "failures_only"
     );
 }
@@ -1232,7 +1232,7 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
 #[test]
 fn a_failure_for_luminance_flashes_says_how_many_of_its_transitions_are_balanced() {
     let value = json_value(&example());
-    let failures = &value["rule_sets"][0]["failures"];
+    let failures = &value["rule_sets"][1]["failures"];
 
     assert_eq!(
         failures[0]["balanced_transitions"],
@@ -1247,7 +1247,7 @@ fn a_failure_for_luminance_flashes_says_how_many_of_its_transitions_are_balanced
     // A red flash has none.
     assert_eq!(failures[1]["balanced_transitions"], serde_json::Value::Null);
     // With 2% balanced the numbers are there and the failure names nothing.
-    let under_wcag = &value["rule_sets"][1]["failures"][0];
+    let under_wcag = &value["rule_sets"][0]["failures"][0];
     assert_eq!(
         under_wcag["balanced_transitions"],
         serde_json::json!({ "transitions": 390_000, "balanced": 7_800, "share": 0.02 })
@@ -1415,7 +1415,7 @@ fn refuses_findings_that_do_not_fit_the_kind() {
 fn each_interpretation_gives_the_reading_seizurecheck_applies() {
     let value = json_value(&example());
 
-    let interpretation = &value["rule_sets"][0]["interpretations"][2];
+    let interpretation = &value["rule_sets"][1]["interpretations"][2];
     assert_eq!(interpretation["id"], "red-flash-by-the-iso-definition");
     assert_eq!(
         interpretation["applied_reading"],

@@ -105,6 +105,7 @@ const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
 pub const ISO_9241_391: RuleSet = RuleSet {
     id: RuleSetId::Iso9241_391,
     standard: "ISO 9241-391:2016",
+    short_name: "ISO 9241-391",
     edition: "first edition of 1 February 2016",
     analysis_version: 1,
     // Annex F, informative, gives the relation between signal voltage and

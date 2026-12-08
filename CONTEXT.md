@@ -40,8 +40,8 @@ that can't be written. The command exits with code 2 and leaves no report.
 _Avoid_: Unknown verdict, inconclusive, error verdict
 
 **Not checked**:
-Said of a kind of flashing that seizurecheck does not look for yet, such as flashes on a moving
-object. Every report names what is not checked in the video, and a pass says nothing about it.
+Said of a kind of flashing that seizurecheck does not look for yet, such as flashes on an object
+that moves across the picture. Every report names what is not checked in the video, and a pass says nothing about it.
 It is one group of the cases a pass does not cover, which `docs/what-a-pass-does-not-cover.md`
 lists in full.
 _Avoid_: Unsupported, out of scope, the whole list of what a pass leaves out

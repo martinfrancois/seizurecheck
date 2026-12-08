@@ -8,7 +8,7 @@
       "$ref": "#/$defs/InputFile"
     },
     "not_checked": {
-      "description": "What seizurecheck does not check yet, for example flashes on a moving object. A pass says\nnothing about these. They are some of the cases a pass does not cover, and\n`what_a_pass_does_not_cover` names the page that lists all of them.",
+      "description": "What seizurecheck does not check yet, for example flashes on an object that moves across\nthe picture. A pass says nothing about these. They are some of the cases a pass does not\ncover, and\n`what_a_pass_does_not_cover` names the page that lists all of them.",
       "type": "array",
       "items": {
         "type": "string"
@@ -26,7 +26,7 @@
       ]
     },
     "rule_sets": {
-      "description": "One entry per analysed rule set, in the order they were analysed.",
+      "description": "One entry per analysed rule set. The command writes them in seizurecheck's order of rule\nsets: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA. A caller that\nlooks for one rule set finds it by its `id`; the order is for reading.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/RuleSetResult"
@@ -1138,6 +1138,10 @@
             "$ref": "#/$defs/CountLimit"
           }
         },
+        "edition": {
+          "description": "The edition of the text the rule set follows, such as `issue of 18 July 2017`.",
+          "type": "string"
+        },
         "evidence_notes": {
           "description": "Statements that a limit of this rule set has little published evidence behind it.",
           "type": "array",
@@ -1168,7 +1172,7 @@
           "$ref": "#/$defs/RuleSetKind"
         },
         "name": {
-          "description": "The standard and edition, or the proposal, as a reader knows it.",
+          "description": "The standard, or the proposal, as a reader knows it.",
           "type": "string"
         },
         "pattern_rule": {
@@ -1178,6 +1182,10 @@
         "photometric_model": {
           "description": "How the analysis turned the stored colour values into light for this verdict.",
           "$ref": "#/$defs/PhotometricModel"
+        },
+        "short_name": {
+          "description": "The short name a reader knows the rule set by, such as `WCAG 2.3.1`, as the summary, the\nHTML report's list of verdicts and `--help` give it.",
+          "type": "string"
         },
         "transition_counts": {
           "description": "Per kind, the stretches of time in which the count this rule set compares with its limit\nwas above zero. The count is the number of transitions within the last second that the\nrule set's flash area reached. Stretches where it was zero are left out.",
@@ -1220,6 +1228,8 @@
       "required": [
         "id",
         "name",
+        "edition",
+        "short_name",
         "kind",
         "analysis_version",
         "verdict",

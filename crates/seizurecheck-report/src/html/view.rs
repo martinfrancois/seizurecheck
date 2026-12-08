@@ -62,6 +62,7 @@ pub(crate) struct Page {
     title: String,
     counts: String,
     flashes: &'static str,
+    interpretations: String,
     time_range: Option<String>,
     empty_frame_slots: Option<String>,
     unstated_length: Option<String>,
@@ -109,6 +110,7 @@ struct Viewing {
 struct RuleSetView {
     anchor: String,
     name: String,
+    edition: String,
     verdict: VerdictView,
     notes: Vec<&'static str>,
     analysis_version: u32,
@@ -225,6 +227,7 @@ impl Page {
             presentation: report.presentation.as_ref().map(presentation_note),
             counts: counts(&report.rule_sets),
             flashes: TRANSITIONS_MAKE_FLASHES,
+            interpretations: interpretation_count(&report.rule_sets),
             time_range: report.time_range.map(time_range_note),
             empty_frame_slots: report
                 .video
@@ -442,7 +445,9 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
     };
     SummaryRow {
         anchor: anchor(rule_set),
-        name: rule_set.name.clone(),
+        // The list of verdicts names each rule set as the summary does; its section gives the
+        // full name.
+        name: rule_set.short_name.clone(),
         verdict: verdict(rule_set.verdict),
         notes: notes(rule_set),
         reason,
@@ -709,6 +714,29 @@ pub(crate) fn viewing_assumption(condition: &ViewingCondition, patterns: bool) -
     }
 }
 
+/// How many interpretations the verdicts rest on, each counted once across the rule sets, such
+/// as "The verdicts rest on 51 interpretations, each listed under its rule set."
+fn interpretation_count(rule_sets: &[RuleSetResult]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for interpretation in rule_sets
+        .iter()
+        .flat_map(|rule_set| &rule_set.interpretations)
+    {
+        if !seen.contains(&interpretation.id.as_str()) {
+            seen.push(&interpretation.id);
+        }
+    }
+    let noun = if seen.len() == 1 {
+        "interpretation"
+    } else {
+        "interpretations"
+    };
+    format!(
+        "The verdicts rest on {} {noun}, each listed under its rule set.",
+        seen.len()
+    )
+}
+
 fn rule_set_view(
     rule_set: &RuleSetResult,
     drawn: Drawn,
@@ -717,6 +745,7 @@ fn rule_set_view(
     RuleSetView {
         anchor: anchor(rule_set),
         name: rule_set.name.clone(),
+        edition: rule_set.edition.clone(),
         verdict: verdict(rule_set.verdict),
         notes: notes(rule_set),
         analysis_version: rule_set.analysis_version,

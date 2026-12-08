@@ -97,6 +97,7 @@ pub(super) const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
 pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     id: RuleSetId::ItuRBt1702,
     standard: "ITU-R BT.1702-3",
+    short_name: "ITU-R BT.1702-3",
     edition: "11/2023",
     analysis_version: 1,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.

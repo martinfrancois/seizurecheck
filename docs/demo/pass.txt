@@ -1,0 +1,16 @@
+$ seizurecheck intro.mp4
+✔ Passes 6 of 6 rule sets  exit code 0
+
+✔ WCAG 2.3.1           pass
+✔ Trace 2024 proposal  pass
+✔ ISO 9241-391         pass
+✔ ITU-R BT.1702-3      pass
+✔ Ofcom                pass
+✔ NHK/JBA              pass
+
+Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+             set yours (example): --screen-mm 509x286 --viewing-distance-mm 711
+Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
+Report       intro.mp4.seizurecheck.html
+Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md

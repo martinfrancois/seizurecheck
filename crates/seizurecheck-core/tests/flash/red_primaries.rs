@@ -31,7 +31,7 @@ const ALL_SIX_FAIL: SixVerdicts = [Fail; 6];
 /// The rule sets that measure SDR video on a BT.1886 display fail: ITU-R
 /// BT.1702-3, WCAG 2.3.1, the Trace Center 2024 proposal and NHK/JBA. Ofcom
 /// and ISO 9241-391 measure with the curve of Ofcom's voltage table.
-const ONLY_BT1886: SixVerdicts = [Fail, Pass, Fail, Pass, Fail, Fail];
+const ONLY_BT1886: SixVerdicts = [Fail, Fail, Pass, Fail, Pass, Fail];
 
 /// What the six rule sets find on a full frame that changes seven times
 /// within a quarter of a second between `first` and `other`, rendered as
@@ -275,7 +275,7 @@ fn a_gradual_display_p3_flash_counts_on_the_share_of_its_own_primaries() {
         Video::full_frame((120, 1), cycle.cycle().take(8 * 20 + 1).collect()).definition();
     assert_eq!(
         found_on(&definition, Primaries::P3D65),
-        ([Fail, Fail, Fail, Fail, Pass, Fail], vec![Red])
+        ([Fail, Pass, Fail, Fail, Fail, Fail], vec![Red])
     );
 }
 

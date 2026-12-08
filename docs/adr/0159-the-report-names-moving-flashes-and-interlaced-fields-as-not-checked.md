@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report names moving flashes and interlaced fields as not checked
 
+Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the case reads "flashes on an object that moves across the picture",
+so that nobody takes it for motion, which counts as flashing.
+
 ## Context and Problem Statement
 
 `docs/reading-the-output.md` promised that the summary and both reports name each kind of hazard

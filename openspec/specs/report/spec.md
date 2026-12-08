@@ -306,7 +306,7 @@ Refer to ADR 0027 (`docs/adr/0027-command-defaults-exit-codes-and-report.md`).
 ### Requirement: The first screen says what failed and why
 
 The HTML report SHALL open with a summary that gives, before any detail, the number of rule sets
-that pass and fail and, for each rule set in the order analysed, its verdict and, for a fail, its
+that pass and fail and, for each rule set in the order analysed, by its short name, its verdict and, for a fail, its
 first failure in numbers: what failed, the measurement against the limit, the share of the area
 and the time span.
 
@@ -695,7 +695,7 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 ### Requirement: The report names what seizurecheck does not check
 
 The report SHALL list what seizurecheck does not check yet in the video, and the HTML report SHALL say
-so next to the verdicts. Every report SHALL name flashes on a moving object. A stored-picture report of a video
+so next to the verdicts. Every report SHALL name flashes on an object that moves across the picture. A stored-picture report of a video
 with a frame that holds two interlaced fields, or whose stream says it does, SHALL also name flashes
 between the two fields of an interlaced frame. Refer to ADR 0159
 (`docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`).
@@ -709,12 +709,12 @@ between the two fields of an interlaced frame. Refer to ADR 0159
 #### Scenario: A progressive video
 
 - **WHEN** the command writes a report of a video whose frames are all progressive
-- **THEN** its list of what seizurecheck does not check yet is `flashes on a moving object`
+- **THEN** its list of what seizurecheck does not check yet is `flashes on an object that moves across the picture`
 
 #### Scenario: An interlaced video
 
 - **WHEN** the command writes a stored-picture report of a video whose first frame holds two fields
-- **THEN** its list is `flashes on a moving object` and `flashes between the two fields of an
+- **THEN** its list is `flashes on an object that moves across the picture` and `flashes between the two fields of an
   interlaced frame`
 
 #### Scenario: A progressive video with interlaced frames later
@@ -1086,8 +1086,8 @@ field. Default fields SHALL retain their meanings; from the first release on, op
 ### Requirement: The HTML report says what a flash is
 
 The HTML report SHALL say, before the details of the rule sets, that two transitions, one up and
-one down in luminance or into and out of saturated red, make one flash, in the words the summary
-gives.
+one down in luminance or into and out of saturated red, make one flash, and how many
+interpretations the verdicts rest on, each counted once. The summary leaves both to the reports.
 
 #### Scenario: The sentence on flashes
 
@@ -1095,11 +1095,18 @@ gives.
 - **THEN** it says "Two transitions, one up and one down in luminance or into and out of
   saturated red, make one flash."
 
+#### Scenario: The count of interpretations
+
+- **WHEN** an HTML report is written for rule sets whose verdicts rest on 51 interpretations
+- **THEN** it says "The verdicts rest on 51 interpretations, each listed under its rule set."
+
 ### Requirement: Each rule set gets its own verdict and the report gives none across them
 
-The report SHALL give one entry per analysed rule set, in the order the rule sets were analysed,
-each with its identifier, its name, whether it is a standard or a proposal, its verdict `pass` or
-`fail`. Each rule set SHALL appear at most once. The report SHALL NOT hold a verdict across rule
+The report SHALL give one entry per analysed rule set, in the order the command passes them, which
+is the order of `RULE_SETS`: WCAG 2.3.1,
+Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA. Each SHALL have its identifier, its
+short name, its name, its edition, whether it is a standard or a proposal, and its verdict `pass`
+or `fail`. Each rule set SHALL appear at most once. The report SHALL NOT hold a verdict across rule
 sets.
 
 #### Scenario: Two rule sets disagree
@@ -1107,6 +1114,15 @@ sets.
 - **WHEN** a video fails WCAG 2.2 Success Criterion 2.3.1 and passes ITU-R BT.1702-3
 - **THEN** the report has one entry with verdict `fail` and one with verdict `pass`
 - **AND** the report has no field that combines the two
+
+#### Scenario: Every rule set
+
+- **WHEN** a video is checked under every rule set
+- **THEN** the entries' identifiers are `wcag-2-3-1`, `trace-2024`, `iso-9241-391`,
+  `itu-r-bt1702-3`, `ofcom-annex-1` and `nhk-jba-2020`, in this order, with the short names "WCAG
+  2.3.1", "Trace 2024 proposal", "ISO 9241-391", "ITU-R BT.1702-3", "Ofcom" and "NHK/JBA"
+- **AND** the Ofcom entry's edition is "issue of 18 July 2017", and the HTML report shows it next
+  to the name
 
 #### Scenario: A rule set is given twice
 

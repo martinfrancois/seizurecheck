@@ -49,29 +49,52 @@ const NHK_JBA_HDR_STRENGTH: StrengthLimit = StrengthLimit {
     }),
 };
 
+/// One order for every output, the README's: the audience that uses a rule set most comes
+/// first, web content before broadcasting (issue 575).
 #[test]
 fn the_rule_sets_come_in_the_order_of_the_readme() {
     let ids: Vec<RuleSetId> = RULE_SETS.iter().map(|rule_set| rule_set.id).collect();
     assert_eq!(
         ids,
         [
+            RuleSetId::Wcag2_3_1,
+            RuleSetId::Trace2024,
+            RuleSetId::Iso9241_391,
             RuleSetId::ItuRBt1702,
             RuleSetId::OfcomAnnex1,
-            RuleSetId::Wcag2_3_1,
-            RuleSetId::Iso9241_391,
-            RuleSetId::Trace2024,
             RuleSetId::NhkJba,
         ]
     );
     assert_eq!(
         RULE_SETS,
         [
+            WCAG_2_3_1,
+            TRACE_2024,
+            ISO_9241_391,
             ITU_R_BT1702_3,
             OFCOM_ANNEX_1,
-            WCAG_2_3_1,
-            ISO_9241_391,
-            TRACE_2024,
             NHK_JBA_2020,
+        ]
+    );
+}
+
+/// The short names, as the summary, the HTML report's list of verdicts and `--help` give them
+/// and as the README's table names the rule sets.
+#[test]
+fn each_rule_set_has_the_short_name_of_the_readme() {
+    let names: Vec<&str> = RULE_SETS
+        .iter()
+        .map(|rule_set| rule_set.short_name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "WCAG 2.3.1",
+            "Trace 2024 proposal",
+            "ISO 9241-391",
+            "ITU-R BT.1702-3",
+            "Ofcom",
+            "NHK/JBA",
         ]
     );
 }
@@ -860,11 +883,11 @@ fn each_rule_set_has_a_stable_identifier_for_the_command_line_and_reports() {
     assert_eq!(
         identifiers,
         [
+            "wcag-2-3-1",
+            "trace-2024",
+            "iso-9241-391",
             "itu-r-bt1702-3",
             "ofcom-annex-1",
-            "wcag-2-3-1",
-            "iso-9241-391",
-            "trace-2024",
             "nhk-jba-2020",
         ]
     );
@@ -876,7 +899,7 @@ fn only_the_trace_rule_set_is_a_proposal() {
         .iter()
         .map(|rule_set| rule_set.id.is_proposal())
         .collect();
-    assert_eq!(proposals, [false, false, false, false, true, false]);
+    assert_eq!(proposals, [false, true, false, false, false, false]);
 }
 
 /// The record that gives every interpretation the class of its lenient reading.
@@ -953,7 +976,7 @@ fn record_rows() -> Vec<RecordRow> {
 }
 
 /// One row of the table: an interpretation, the class of its lenient reading, the file name
-/// of its record, and the rule sets it has that class under, in the order of `RULE_SETS`.
+/// of its record, and the rule sets it has that class under.
 type ClassRow = (String, String, String, Vec<String>);
 
 #[test]
@@ -990,7 +1013,12 @@ fn the_record_gives_every_interpretation_the_class_the_code_gives_it() {
             (row.id, row.class, file, row.rule_sets)
         })
         .collect();
+    // The table names the rule sets of a row in the order the record was written in, which
+    // need not be `RULE_SETS`'s, so the rows are compared as sets.
     let sorted = |mut rows: Vec<ClassRow>| {
+        for (_, _, _, sets) in &mut rows {
+            sets.sort();
+        }
         rows.sort();
         rows
     };
@@ -1030,6 +1058,9 @@ fn the_record_gives_every_interpretation_the_applied_reading_the_code_gives_it()
         .map(|row| (row.id, row.applied_reading, row.rule_sets))
         .collect();
     let sorted = |mut rows: Vec<ReadingRow>| {
+        for (_, _, sets) in &mut rows {
+            sets.sort();
+        }
         rows.sort();
         rows
     };

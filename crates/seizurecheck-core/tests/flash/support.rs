@@ -63,7 +63,7 @@ pub const ONLY_WCAG_FAILS: WindowedVerdicts = [Fail, Pass];
 pub const BOTH_FAIL: WindowedVerdicts = [Fail, Fail];
 
 /// The kinds of flash that the failures of the five rule sets have, in the
-/// order of `RULE_SETS`.
+/// order of `WITHOUT_A_TIER`.
 pub type Kinds = [Vec<FlashKind>; 5];
 
 /// The same kinds of flash under each of the five rule sets.
@@ -780,9 +780,23 @@ fn verdicts_with<const N: usize>(
 /// They are analysed together with the NHK/JBA guideline, which shares work
 /// with them and must change none of their results.
 pub fn verdicts(definition: &VideoDefinition) -> Verdicts {
-    let [itu_r, ofcom, wcag, iso, trace, _nhk_jba] =
-        verdicts_of(ViewingCondition::Default, definition, &RULE_SETS);
-    [itu_r, ofcom, wcag, iso, trace]
+    without_a_tier(verdicts_of(
+        ViewingCondition::Default,
+        definition,
+        &RULE_SETS,
+    ))
+}
+
+/// The verdicts of `WITHOUT_A_TIER` among `all`, the verdicts of `RULE_SETS`. Each is found by
+/// its identifier, so the order of `RULE_SETS` does not matter here.
+fn without_a_tier(all: [Verdict; 6]) -> Verdicts {
+    WITHOUT_A_TIER.map(|wanted| {
+        let at = RULE_SETS
+            .iter()
+            .position(|rule_set| rule_set.id == wanted.id)
+            .expect("each rule set is in RULE_SETS");
+        all[at]
+    })
 }
 
 /// The verdicts of the three rule sets that measure the whole frame.
@@ -1023,9 +1037,7 @@ pub fn analyse_at_milliseconds(
 /// The verdicts of the five rule sets on the frames of `definition` shown at
 /// `times`, analysed like those of [`verdicts`].
 pub fn verdicts_at_milliseconds(definition: &VideoDefinition, times: &[i64]) -> Verdicts {
-    let [itu_r, ofcom, wcag, iso, trace, _nhk_jba] =
-        verdicts_of_at_milliseconds(definition, times, &RULE_SETS);
-    [itu_r, ofcom, wcag, iso, trace]
+    without_a_tier(verdicts_of_at_milliseconds(definition, times, &RULE_SETS))
 }
 
 /// The verdicts of `rule_sets` on the frames of `definition` shown at

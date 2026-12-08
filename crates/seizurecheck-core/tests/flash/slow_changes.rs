@@ -31,7 +31,7 @@ use crate::support::{
 };
 
 /// The six verdicts when only the Trace Center's proposal, with its 66 ms, passes.
-const ONLY_THE_PROPOSAL_PASSES: [Verdict; 6] = [Fail, Fail, Fail, Fail, Pass, Fail];
+const ONLY_THE_PROPOSAL_PASSES: [Verdict; 6] = [Fail, Pass, Fail, Fail, Fail, Fail];
 
 /// The verdicts of all six rule sets on a full frame that shows `pattern`,
 /// one grey per frame, `times` times over.
@@ -270,7 +270,7 @@ fn a_slow_rise_before_three_flashes_counts_as_their_first_transition() {
     levels.extend([0, 149, 0, 149, 0, 149]);
     levels.extend(vec![149; 48]);
     let video = Video::full_frame((24, 1), levels.into_iter().map(grey).collect());
-    assert_eq!(all_six(&video), [Fail, Fail, Fail, Fail, Pass, Fail]);
+    assert_eq!(all_six(&video), [Fail, Pass, Fail, Fail, Fail, Fail]);
     // The flashes alone are scene changes under NHK/JBA rule 2; the rise
     // makes them break rule 1 too, which within 66 ms alone they do not.
     let breaks_rule_1 = |rule_set: RuleSet| {
@@ -339,7 +339,7 @@ fn one_slow_change_counts_when_the_other_changes_are_fast() {
     // and the flashing lasts less than its limit.
     assert_eq!(
         six_verdicts((30, 1), &[0, 14, 28, 41, 55, 69, 83, 96, 110], 30),
-        [Fail, Fail, Fail, Fail, Pass, Pass]
+        [Fail, Pass, Fail, Fail, Fail, Pass]
     );
 }
 
@@ -459,7 +459,7 @@ fn a_slow_rise_less_than_a_second_before_a_burst_leaves_the_seven_changes_failin
     };
     assert_eq!(
         verdicts(a_rise_before_a_burst(&slow)),
-        [Fail, Fail, Pass, Fail, Fail, Fail]
+        [Pass, Fail, Fail, Fail, Fail, Fail]
     );
     // A rise in one frame is a transition under both readings, and the
     // burst's first change continues its run: six in the second.

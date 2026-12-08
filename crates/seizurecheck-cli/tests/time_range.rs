@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, fixture, json, rule_set, scratch, seizurecheck,
-    stderr, stdout, write_apng,
+    BLACK, GREY, Picture, WHITE, alternating, fixture, json, labelled_values, row_of, rule_set,
+    scratch, seizurecheck, stderr, stdout, write_apng,
 };
 
 /// Frames per second of the test video.
@@ -174,8 +174,12 @@ fn a_scene_change_failure_that_starts_before_the_range_keeps_the_area_of_its_sce
     let largest = "Largest scene change: 100% of the frame";
     let page = std::fs::read_to_string(&html).expect("the HTML report is written");
     assert!(page.contains(largest), "{page}");
-    let summary = stdout(&output);
-    assert!(summary.contains(largest), "{summary}");
+    let (span, words) = row_of(&stdout(&output), "NHK/JBA", "scene changes");
+    assert_eq!(span, "0:04.70–0:04.80");
+    assert!(
+        words.contains(", largest scene change 100% of the frame (80% or more makes one)"),
+        "{words}"
+    );
 }
 
 #[test]
@@ -187,16 +191,25 @@ fn a_time_range_before_the_flashing_passes_and_says_it_covers_the_range_only() {
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let summary = stdout(&output);
+    let mut lines = summary.lines();
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("✔ Passes 6 of 6 rule sets  ")),
+        "{summary}"
+    );
+    // The range comes right after the answer, before the rule sets.
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("Checked      0:00.00–0:02.50 only")),
+        "{summary}"
+    );
     assert_eq!(
-        summary.lines().take(6).collect::<Vec<_>>(),
+        labelled_values(&summary, "Checked"),
         [
-            "6 rule sets checked: 0 fail, 6 pass. Exit code 0.",
-            "Only part of the file was checked: from 0:00.00 to 0:02.50.",
-            "seizurecheck read from 0:00.00, so that the flashes and patterns just before the \
-             range count.",
-            "Each verdict covers this time range only and says nothing about the rest of the file.",
-            "A check of the whole file can give another result in this time range.",
-            "",
+            "0:00.00–0:02.50 only, read from 0:00.00; the verdicts say nothing about the rest of \
+          the file, and a check of the whole file can differ in this range"
         ],
         "{summary}"
     );
