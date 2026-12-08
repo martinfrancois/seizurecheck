@@ -33,6 +33,7 @@ mod macroblock_syntax;
 mod made_up_sets;
 mod motion_codes;
 mod mpeg_set;
+mod orientation;
 mod other_streams;
 mod presentation;
 mod quantisers;

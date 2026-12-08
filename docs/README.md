@@ -434,7 +434,7 @@ Platform, language and decoding:
   damaged file, the existing ones stay, and crafting that only a large effort could detect is a
   documented limit
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
-  pixel shape and container cropping are not applied; narrowed by ADR 0204 and ADR 0212
+  pixel shape and container cropping are not applied; narrowed by ADR 0204, ADR 0212 and ADR 0365
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
 - [ADR 0083](adr/0083-decoders-run-bit-exact-with-frame-threads.md): bit-exact decoding with frame
   threads, and the measured speed; narrowed by ADR 0200
@@ -613,6 +613,10 @@ Platform, language and decoding:
   GStreamer's `flvmux` do, gets a verdict where seizurecheck reads the metadata whole and it states
   the size of the file; an FLV file of FFmpeg's writer to a pipe with a keyframe index and a NUT
   file without an index stay refused as damaged; narrowed by ADR 0251
+- [ADR 0365](adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md): the picture is
+  turned and mirrored as the container's display matrix asks, read as the `ffmpeg` program reads
+  it, so a phone video stored on its side is judged as shown; a turn by an angle that is no
+  multiple of 90 degrees gets no verdict; narrows ADR 0081
 
 Evidence and publication:
 

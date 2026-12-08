@@ -3,7 +3,7 @@
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{Notes, Options, PlayCount, VideoInfo};
+use seizurecheck_decode::{DisplayMatrix, Notes, Options, Orientation, PlayCount, VideoInfo};
 use seizurecheck_report::{Interpretation, LenientReading, Time};
 
 use crate::mapping::Clock;
@@ -100,7 +100,8 @@ pub fn interpretations(
         ));
     }
     found.extend(one_of_several_streams(info));
-    found.extend(picture_as_stored(info));
+    found.extend(picture_turned(info));
+    found.extend(pixels_as_stored(info));
     found
 }
 
@@ -211,25 +212,58 @@ fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
     })
 }
 
-/// A rotation or a pixel shape the file asks for, which the analysis did not apply.
-fn picture_as_stored(info: &VideoInfo) -> Option<Interpretation> {
-    let turned = info
-        .rotation
-        .is_some_and(|degrees| degrees.rem_euclid(360) != 0);
-    let stretched = info
-        .sample_aspect_ratio
-        .is_some_and(|ratio| ratio.numerator != ratio.denominator);
-    (turned || stretched).then(|| {
-        interpretation(
-            "rotation-and-pixel-shape-not-applied",
-            "the picture as stored, neither turned nor stretched",
-            "The file asks for its picture to be turned or its pixels to be stretched, and the \
-             analysis used the picture as stored, because neither changes a share of the frame \
-             or a luminance."
-                .to_owned(),
-            "docs/adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md",
-        )
-    })
+/// The turn or mirror image the file asks for, which the analysis applied.
+fn picture_turned(info: &VideoInfo) -> Option<Interpretation> {
+    let Some(DisplayMatrix::Orientation(orientation)) = info.display_matrix else {
+        return None;
+    };
+    Some(interpretation(
+        "picture-turned-as-the-file-asks",
+        "the picture turned and mirrored as the file asks",
+        format!(
+            "The file asks for its picture to be {}, and the analysis used the picture as a \
+             player shows it, so the windows, the stripes and the places in this report are \
+             those of the picture as shown.",
+            in_words(orientation)
+        ),
+        "docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md",
+    ))
+}
+
+/// What a player does to the stored picture, in the words of the `transpose`, `hflip` and
+/// `vflip` filters of FFmpeg that do it.
+fn in_words(orientation: Orientation) -> &'static str {
+    match (
+        orientation.transposed,
+        orientation.columns_reversed,
+        orientation.rows_reversed,
+    ) {
+        (false, false, false) => "shown as stored",
+        (false, true, false) => "mirrored left to right",
+        (false, false, true) => "mirrored top to bottom",
+        (false, true, true) => "turned by 180 degrees",
+        (true, false, false) => "turned by 90 degrees counter-clockwise and mirrored top to bottom",
+        (true, false, true) => "turned by 90 degrees clockwise",
+        (true, true, false) => "turned by 90 degrees counter-clockwise",
+        (true, true, true) => "turned by 90 degrees clockwise and mirrored top to bottom",
+    }
+}
+
+/// A pixel shape the file states, which the analysis did not apply.
+fn pixels_as_stored(info: &VideoInfo) -> Option<Interpretation> {
+    info.sample_aspect_ratio
+        .is_some_and(|ratio| ratio.numerator != ratio.denominator)
+        .then(|| {
+            interpretation(
+                "pixel-shape-not-applied",
+                "the stored pixels, not stretched to the shape the file states",
+                "The file states pixels that are not square, and the analysis measured the \
+                 stored pixels as square ones. A stretch changes no share of the frame and no \
+                 luminance, but stripes can measure finer or coarser than they are shown."
+                    .to_owned(),
+                "docs/adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md",
+            )
+        })
 }
 
 /// Whether the file may hold two interlaced fields in a frame: the first frame, which every frame
@@ -256,6 +290,27 @@ pub fn container_crop_refusal(info: &VideoInfo) -> Option<String> {
             crop.top, crop.bottom, crop.left, crop.right
         )
     })
+}
+
+/// Why a file whose display matrix asks for more than a turn by a multiple of 90 degrees and a
+/// mirror gets no verdict, or `None` for any other file. Only a resampling shows such a picture,
+/// so the analysis cannot get it as shown. Why:
+/// `docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md`.
+pub fn turn_refusal(info: &VideoInfo) -> Option<String> {
+    let asks = match info.display_matrix {
+        Some(DisplayMatrix::Angle(degrees)) => {
+            format!("to turn the picture by {degrees} degrees counter-clockwise")
+        }
+        Some(DisplayMatrix::Distortion) => "to stretch or slant the picture, or to turn it by a \
+                                            fraction of a degree off a quarter turn"
+            .to_owned(),
+        Some(DisplayMatrix::Orientation(_)) | None => return None,
+    };
+    Some(format!(
+        "the file asks a player {asks}. seizurecheck turns a picture only by a multiple of 90 \
+         degrees, which moves its pixels without changing them, so it cannot analyse the picture \
+         as shown"
+    ))
 }
 
 /// What the summary says about a file with more than one video stream, or `None`.

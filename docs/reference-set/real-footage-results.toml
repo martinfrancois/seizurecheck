@@ -444,7 +444,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 1 }
 
 [report_digests]
 "Arm-Stroboscope_RaumZeitPiraten.mp4" = "dc9ef9e509b44090da7ae1aca81e90fc799752685e4b816acfbf7c7f640880c7"
-"DOD_100849516-720x406-800k.mp4" = "e0163afe5cab49e11297098a10ad8023d424d0eaa73d6323d29d0654bb7cc980"
+"DOD_100849516-720x406-800k.mp4" = "b6df17187d78bbbd7790df24c7218aae9b0464e0b1e19b3abd0f6fa66938390c"
 "Lightningblackout1.webm" = "d9e3b0394d45d8cccd079f08cec2622fa1e18c29e58bca3c84e11d2c245d7e64"
 "Lightningstorm01.webm" = "cb85b800d7c56fbc753d672c6c8dc11333c332a3dc07b73e703bbb96982ad125"
 "arctic-ice-graphics-50fps.webm" = "c23a79a050ba023c43c1d142f81eb58ab281da57463669dbbd6708b4ac28a847"
@@ -456,9 +456,9 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 1 }
 "bouncing-beach-ball.png" = "a597ae5af5acba7ee7e50029c9009ebc2986708069aec9d8f2ddb09edaad66f7"
 "car-park-portrait-25fps.mpg" = "909886d6da177172817c180ee53c70f27f37f508d8284b88b8d19d9a7d1a752c"
 "cosmos-laundromat-4k-10bit.mp4" = "b7ac181b8784ac4c4966abd4908aadee90fd48c7ad0dcc198df31d92debdc238"
-"dog-cart-1947-4x3.mpg" = "2162f10f28fe55db9f1e3e1659f33051085da6f308fde5db4152fe4a141aed9f"
+"dog-cart-1947-4x3.mpg" = "7dbb40ede635b4c30e20a64fe6fc24e554658b5533da960078912d90f6456f97"
 "fence-line-prairie.webm" = "84f44289b91a76b66e86b6078db4259f18a2de84a67d92e0007276382fc4712e"
-"iss-lab-interlaced-sd.mpg" = "ec02f3966c3b9cdc7023c372a5f453d7b5d3f1794b12e574cadda21d8c37c26a"
+"iss-lab-interlaced-sd.mpg" = "8d6528bd795603f3b251c073c9e0d825b9f2ac2274f669e096a05a174163bb39"
 "jwst-structure.gif" = "33f5ef45424b4656b56af2d00453f769c284c3214cdd93a1f1284c9e6617d030"
 "lucy-dinkinesh-approach-10fps.mp4" = "9e70f2cb8fbede069608132c7c94e5230a6334a166c8c1e53fc18fe0dde923e0"
 "lucy-dinkinesh-approach.avif" = "08e6092c82928b78957a7621b47f906cf603448192de4e9f24bdf206a88eb7e7"

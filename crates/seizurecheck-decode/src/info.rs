@@ -6,6 +6,7 @@ use std::time::Duration;
 use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
 
 use crate::colour::ColourTags;
+use crate::orientation::DisplayMatrix;
 
 /// A crop of the stored picture, in pixels off each edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +81,10 @@ pub struct VideoInfo {
     /// The width of a pixel over its height, when the file states a shape. The frames are not
     /// resampled to square pixels.
     pub sample_aspect_ratio: Option<Rational>,
-    /// The angle in whole degrees, counter-clockwise, by which the file asks a player to turn
-    /// the picture. The frames are not turned.
-    pub rotation: Option<i32>,
+    /// How the file asks a player to turn or mirror the picture, when it asks for more than
+    /// showing it as stored. [`VideoFile`](crate::VideoFile) hands out the frames as stored, and
+    /// [`PresentedVideo`](crate::PresentedVideo) turns and mirrors them as a player does.
+    pub display_matrix: Option<DisplayMatrix>,
     /// The crop the container asks a player to make, when it states one: a Matroska file's
     /// `PixelCrop` elements or an MP4 file's clean aperture. The frames are not cropped.
     pub container_crop: Option<Crop>,

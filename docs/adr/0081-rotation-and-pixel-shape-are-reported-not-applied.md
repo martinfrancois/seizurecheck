@@ -14,6 +14,10 @@ a container states is reported, and a file that states one gets no verdict.
 Narrowed by [ADR 0212](0212-the-crop-a-stream-states-is-applied-exactly.md): FFmpeg applies the
 crop a stream states exactly also at the left edge, where it kept up to 63 columns before.
 
+Narrowed by [ADR 0365](0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md): the turn
+and mirror a container's display matrix asks for are applied, and a matrix that asks for more
+gets no verdict, while the pixel shape stays reported and not applied.
+
 ## Context and Problem Statement
 
 A file can ask a player to change the stored picture before showing it: turn it by a multiple of

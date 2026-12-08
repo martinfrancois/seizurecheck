@@ -834,3 +834,20 @@ source, so it decodes to the frames of `vp9-420-8.webm` as well.
 `vp9-alpha-after-opaque-frames.mkv` is the three frames of `vp9-420-8.webm` and then the three
 of `vp9-alpha.webm`, joined by FFmpeg in a Matroska file that is no WebM. Its first three frames
 decode, and the packet of the fourth frame, at byte 848, is refused.
+
+## Turned and mirrored pictures
+
+`display-rotation-90.mp4`, `-180`, `-270`, `-90-hflip`, `-180-hflip`, `-270-hflip` and
+`display-rotation-0-hflip.mp4` hold the same 16-by-8 yuv444p picture, coded losslessly, under a
+display matrix that the `ffmpeg` program 8.1.3 wrote with `-display_rotation` and `-display_hflip`.
+Each `-autorotated.mkv` beside it is the FFV1 picture that program shows for it, and the tests
+compare every sample with it. `display-rotation-45.mp4` asks for a turn by 45 degrees, which only
+a resampling shows, and `display-rotation-89.6.mp4` for one by 89.6 degrees, which the `ffmpeg`
+program shows turned by 90.
+
+`portrait-flash`, `portrait-fine-stripes` and `portrait-coarse-stripes` are 30 frames of 540 by
+960 at 25 frames per second: a block of 120 by 120 pixels flashing, horizontal stripes 2 pixels a
+pair and vertical stripes 70 pixels a pair. Each comes as `-stored-upright.mp4` and as
+`-stored-on-its-side.mp4` and `.mov`, the same frames turned clockwise to 960 by 540 with a
+display matrix that turns them back
+([ADR 0365](../../../../docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md)).

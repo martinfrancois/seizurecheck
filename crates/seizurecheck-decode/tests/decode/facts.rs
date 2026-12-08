@@ -6,7 +6,8 @@ use std::time::Duration;
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, Pixels, TimeBase};
 use seizurecheck_decode::{
-    ColourTags, Crop, DecodeError, Options, PlayCount, Rational, VideoFile, VideoInfo,
+    ColourTags, Crop, DecodeError, DisplayMatrix, Options, Orientation, PlayCount, Rational,
+    VideoFile, VideoInfo,
 };
 
 use crate::{fixture, frames, once, open};
@@ -74,7 +75,7 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
             frame_count: Some(9),
             stated_field_order: Some(FieldOrder::Progressive),
             sample_aspect_ratio: None,
-            rotation: None,
+            display_matrix: None,
             container_crop: None,
             animated_image: false,
             play_count: None,
@@ -361,7 +362,15 @@ fn interlaced_video_reports_which_field_is_first() {
 #[test]
 fn rotation_and_pixel_shape_are_reported_and_the_frames_keep_their_size() {
     let info = info("h264-rotated-90-sar-4-3.mp4");
-    assert_eq!(info.rotation, Some(90));
+    // A turn by 90 degrees counter-clockwise: the last stored column is the top row.
+    assert_eq!(
+        info.display_matrix,
+        Some(DisplayMatrix::Orientation(Orientation {
+            transposed: true,
+            columns_reversed: true,
+            rows_reversed: false,
+        }))
+    );
     assert_eq!(
         info.sample_aspect_ratio,
         Some(Rational {
