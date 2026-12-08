@@ -505,23 +505,32 @@ impl Line {
     }
 }
 
-/// The chain samples of the four directions of a frame, in the order of the pixels.
+/// The chain samples of one direction of a frame, in the order of the pixels, and what the frame
+/// map keeps of the directions before it. The map is built one direction at a time, so a frame
+/// holds the samples of one direction at once, see
+/// `docs/adr/0326-the-frame-map-is-built-one-direction-at-a-time.md`.
 #[derive(Debug)]
 pub(crate) struct Chains {
     width: usize,
-    samples: [Vec<ChainSample>; 4],
+    /// The direction whose samples [`Self::samples`] holds.
+    direction: Direction,
+    samples: Vec<ChainSample>,
     /// The lines of each direction but rows, whose lines are the rows of the bands.
     lines: [StagedLines; 3],
+    /// Per pixel, what the frame map keeps between directions.
+    pub(super) partial: Vec<super::frame_map::Partial>,
 }
 
 /// Scratch planes shared by detectors, which scan one after the other. Planes of its own would
-/// cost each detector after the first 33 bytes per pixel, see
+/// cost each detector after the first 19 bytes per pixel, the chains and what each pixel keeps of
+/// them, the returned flags and the new tracks, see
 /// `docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md`.
 #[derive(Debug, Default)]
 pub(crate) struct Staging {
-    /// The chains of the frame the detector scans last. A scan writes every sample of every
+    /// The chains of the frame the detector scans last. A scan writes every sample of a
     /// direction and the detector reads them only to build its frame map, before the next
-    /// detector scans, so one set of chains serves every detector. `None` until the first scan.
+    /// direction or detector scans, so one set of chains serves every detector. `None` until the
+    /// first scan.
     pub(super) chains: Option<Chains>,
     /// One direction with its lines end to end, before the scan reads them into its chains.
     pub(super) samples: Vec<ChainSample>,
@@ -652,19 +661,36 @@ impl Chains {
         let [_, columns, down_right, down_left] = DIRECTIONS;
         Self {
             width,
-            samples: DIRECTIONS.map(|_| vec![ChainSample::default(); width * height]),
+            direction: Direction::Rows,
+            samples: vec![ChainSample::default(); width * height],
             lines: [columns, down_right, down_left]
                 .map(|direction| StagedLines::new(direction, width, height)),
+            partial: vec![super::frame_map::Partial::default(); width * height],
         }
     }
 
-    /// The sample of `direction` at the pixel at `column` and `row`.
-    pub(crate) fn at(&self, direction: Direction, column: usize, row: usize) -> ChainSample {
-        self.samples[direction.index()][row * self.width + column]
+    /// The direction of the samples the chains hold.
+    pub(crate) fn direction(&self) -> Direction {
+        self.direction
     }
 
-    /// Finds the chains of every line of the four directions over the luminance plane
-    /// `luminance`.
+    /// The width of the frames.
+    pub(crate) fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The samples of the direction the chains hold, in the order of the pixels.
+    pub(crate) fn samples(&self) -> &[ChainSample] {
+        &self.samples
+    }
+
+    /// The sample at the pixel at `column` and `row` of the direction the chains hold.
+    pub(crate) fn at(&self, column: usize, row: usize) -> ChainSample {
+        self.samples[row * self.width + column]
+    }
+
+    /// Finds the chains of every line of `direction` over the luminance plane `luminance`, in
+    /// place of the samples of the direction scanned before.
     ///
     /// Each line reads the plane and finds its chains on its own, and every pixel lies on one
     /// line of each direction, so each sample comes from one line, whichever thread scanned it.
@@ -676,6 +702,7 @@ impl Chains {
     // docs/adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md.
     pub(crate) fn scan(
         &mut self,
+        direction: Direction,
         luminance: &[u32],
         critical: CriticalDifference,
         band: &Band,
@@ -684,38 +711,43 @@ impl Chains {
     ) {
         let width = self.width;
         assert_eq!(bands.width(), width, "bands of this frame");
-        let [rows, others @ ..] = &mut self.samples;
-        let limits = ChainLimits::new(Direction::Rows, band);
-        bands.map(rows, |first, of_band| {
-            let mut edges = Vec::new();
-            let luminance = luminance[first..first + of_band.len()].chunks(width);
-            for (row, of_row) in luminance.zip(of_band.chunks_mut(width)) {
-                if !scan_line(row, critical, limits, &mut edges, of_row) {
-                    of_row.fill(ChainSample::default());
+        self.direction = direction;
+        let limits = ChainLimits::new(direction, band);
+        let Some(lines) = self
+            .lines
+            .iter_mut()
+            .find(|lines| lines.direction == direction)
+        else {
+            bands.map(&mut self.samples, |first, of_band| {
+                let mut edges = Vec::new();
+                let luminance = luminance[first..first + of_band.len()].chunks(width);
+                for (row, of_row) in luminance.zip(of_band.chunks_mut(width)) {
+                    if !scan_line(row, critical, limits, &mut edges, of_row) {
+                        of_row.fill(ChainSample::default());
+                    }
                 }
-            }
-        });
-        staged.resize(luminance.len(), ChainSample::default());
-        for (lines, samples) in self.lines.iter_mut().zip(others) {
-            let limits = ChainLimits::new(lines.direction, band);
-            lines.scan(luminance, width, critical, limits, bands, staged);
-            let (lines, staged) = (&*lines, staged.as_slice());
-            if !lines.edged.contains(&true) {
-                bands.map(samples, |_, of_band| of_band.fill(ChainSample::default()));
-                continue;
-            }
-            bands.map(samples, |first, of_band| {
-                lines.read_band(staged, width, first / width, of_band);
             });
+            return;
+        };
+        staged.resize(luminance.len(), ChainSample::default());
+        lines.scan(luminance, width, critical, limits, bands, staged);
+        let (lines, staged) = (&*lines, staged.as_slice());
+        if !lines.edged.contains(&true) {
+            bands.map(&mut self.samples, |_, of_band| {
+                of_band.fill(ChainSample::default());
+            });
+            return;
         }
+        bands.map(&mut self.samples, |first, of_band| {
+            lines.read_band(staged, width, first / width, of_band);
+        });
     }
 
-    /// Chains whose samples of each direction are `samples`, on frames `width` pixels wide.
+    /// Holds `samples` as the samples of `direction`, on frames as wide as these chains.
     #[cfg(test)]
-    pub(crate) fn of(width: usize, samples: [Vec<ChainSample>; 4]) -> Self {
-        let mut chains = Self::new(width, samples[0].len() / width);
-        chains.samples = samples;
-        chains
+    pub(crate) fn hold(&mut self, direction: Direction, samples: &[ChainSample]) {
+        self.direction = direction;
+        self.samples.copy_from_slice(samples);
     }
 }
 

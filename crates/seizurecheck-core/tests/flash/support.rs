@@ -428,7 +428,7 @@ impl AnalysisMemory {
     /// of each pixel's last transition
     /// (`docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`).
     /// Each pattern detector adds 55. A detector allocates 38 and the
-    /// detectors share 39 more, so two allocate 115, but an analysis of
+    /// detectors share 25 more, so two allocate 101, but an analysis of
     /// sRGB frames of 1920 by 1080 under the four rule sets with a pattern
     /// rule peaked at 622 MB on a flashing pattern, below the 896 MB of
     /// this estimate. See

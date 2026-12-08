@@ -180,20 +180,18 @@ impl PatternDetector {
             super::dot_rows::plane(luminance, &self.band, bands, dot_rows);
         let chains =
             chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
-        chains.scan(
-            pattern_plane,
-            self.key.critical_difference,
-            &self.band,
-            bands,
-            samples,
-        );
         let has_before = number > 1;
         if has_before {
             core::mem::swap(&mut self.map, &mut self.before);
             self.map.resize(self.before.len(), MapPixel::default());
         }
+        let critical = self.key.critical_difference;
+        let band = &self.band;
         let dropped = frame_map::build(
             chains,
+            |chains, direction| {
+                chains.scan(direction, pattern_plane, critical, band, bands, samples);
+            },
             self.tiles,
             MapRule {
                 strong_pairs: self.key.least_pairs,

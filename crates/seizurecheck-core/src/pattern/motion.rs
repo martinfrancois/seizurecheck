@@ -2821,10 +2821,12 @@ mod tests {
                     cd * LUMINANCE_UNITS_PER_CD_M2
                 })
                 .collect();
-            chains.scan(&luminance, CRITICAL, &band, &bands, &mut staged);
             let mut map = vec![MapPixel::default(); width * height];
             frame_map::build(
-                &chains,
+                &mut chains,
+                |chains: &mut Chains, direction| {
+                    chains.scan(direction, &luminance, CRITICAL, &band, &bands, &mut staged);
+                },
                 tiles,
                 MapRule {
                     strong_pairs: 6,
@@ -3019,10 +3021,19 @@ mod tests {
                 })
                 .collect();
             let mut chains = Chains::new(width, height);
-            chains.scan(&luminance, CRITICAL, &band, &bands, &mut Vec::new());
             let mut map = vec![MapPixel::default(); width * height];
             frame_map::build(
-                &chains,
+                &mut chains,
+                |chains: &mut Chains, direction| {
+                    chains.scan(
+                        direction,
+                        &luminance,
+                        CRITICAL,
+                        &band,
+                        &bands,
+                        &mut Vec::new(),
+                    );
+                },
                 tiles,
                 MapRule {
                     strong_pairs: 6,

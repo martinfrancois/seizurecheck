@@ -409,7 +409,9 @@ the chain with more pairs, and on a tie the one that started first.
 
 ## Frame map
 
-The four directions are combined per pixel, then tested per tile.
+The four directions are combined per pixel, then tested per tile. The analysis reads the
+directions one after the other and keeps per pixel what these formulas need
+([ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)).
 
 ```text
 strong[d] = pairs[d] >= 6            weak[d] = pairs[d] >= 2
@@ -1206,17 +1208,20 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   ([ADR 0315](../adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md)). The sums over the window,
   the sign tests and the class of each tile, joining tiles into patterns and measuring each
   pattern run on the analysis thread alone.
-- Memory per detector, from the types of its fields: 24 bytes per pixel for the chains of the
-  four directions, six per direction; 6 for the frame map and 6 for the map of the frame before;
-  8 for `first` and `last`; 1 for `returned`; 2 for the moves of its stripe's ends; and 12 for
-  the level it follows, the frame of its last step and that step's way. The previous frame's
-  tracks add 12 bytes per pixel. That is 71 bytes per
-  pixel. Per tile and frame of the window it keeps 22 counters and 16 edge moves of 4 bytes each,
-  152 bytes. The readings, ways and marks per tile are kept for the newest frame only. At
-  1920 x 1080 and 30 frames per second, with 8,160 tiles and 15 frames in the window, that is
-  147 MB for the pixels and 19 MB for the tiles. The detectors share one staging plane of six
-  bytes per pixel, 12 MB at that size. These figures come from the types, and only the 12 bytes
-  of the level were measured: 24 MiB more at that size
+- Memory per detector, from the types of its fields: 6 bytes per pixel for the frame map and 6
+  for the map of the frame before; 8 for `first` and `last`; 2 for the moves of its stripe's
+  ends; and 8 for its track, the level it follows and the frame of its last step, with that
+  step's way in the frame's top bit. That is 30 bytes per pixel. Per tile and frame of the window
+  it keeps 22 counters and 16 edge moves of 4 bytes each, 152 bytes. The readings, ways and marks
+  per tile are kept for the newest frame only. At 1920 x 1080 and 30 frames per second, with
+  8,160 tiles and 15 frames in the window, that is 62 MB for the pixels and 19 MB for the tiles.
+  The detectors share the chains of one direction, 6 bytes per pixel, what each pixel keeps of
+  the directions before, 4, the staging plane, 6, whether each pixel returned to the pattern, 1,
+  and the plane the motion window writes its new tracks into, 8: 25 bytes per pixel, 52 MB at
+  that size, and 4 more for joined dot rows where a lattice matches
+  ([ADR 0302](../adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md),
+  [ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)). These figures come
+  from the types. Only the track was measured, when it took 12 bytes: 24 MiB more at that size
   ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
 - The stage for stripes that the grey code values show unchanged keeps 7 more bytes per pixel,
   1 for the held polarity and 6 for the grey code values of three frames, and 28 bytes per tile

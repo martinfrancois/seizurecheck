@@ -56,18 +56,21 @@ impl Dots {
             dot_rows::plane(&panel.pixels, band, &bands, &mut staged.dot_rows);
         let pitch = pitch?;
         let mut chains = Chains::new(width, height);
-        chains.scan(
-            projection,
-            key.critical_difference,
-            band,
-            &bands,
-            &mut staged.samples,
-        );
         let tiles = Tiles::new(band.tile, width, height);
         let mut map = vec![MapPixel::default(); size];
         let mut roles = Vec::new();
         frame_map::build(
-            &chains,
+            &mut chains,
+            |chains: &mut Chains, direction| {
+                chains.scan(
+                    direction,
+                    projection,
+                    key.critical_difference,
+                    band,
+                    &bands,
+                    &mut staged.samples,
+                );
+            },
             tiles,
             MapRule {
                 strong_pairs: key.least_pairs,

@@ -32,10 +32,19 @@ fn scanned(period: usize, shift: usize, remove_neighbour: bool) -> (Vec<MapPixel
     let band = Band::new(ViewingCondition::Default, 128, 64);
     let bands = Bands::new(WIDTH);
     let mut chains = Chains::new(WIDTH, HEIGHT);
-    chains.scan(&luminance, CRITICAL, &band, &bands, &mut Vec::new());
     let mut map = vec![MapPixel::default(); WIDTH * HEIGHT];
     frame_map::build(
-        &chains,
+        &mut chains,
+        |chains: &mut Chains, direction| {
+            chains.scan(
+                direction,
+                &luminance,
+                CRITICAL,
+                &band,
+                &bands,
+                &mut Vec::new(),
+            );
+        },
         Tiles::new(band.tile, WIDTH, HEIGHT),
         MapRule {
             strong_pairs: 6,

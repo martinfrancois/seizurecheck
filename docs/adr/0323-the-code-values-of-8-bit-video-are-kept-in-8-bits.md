@@ -8,6 +8,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The code values of 8-bit video are kept in 8 bits
 
+Narrowed by [ADR 0359](0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md):
+by martinfrancois's decision of 2026-12-07, the frame map built one direction at a time may take the
+2.6% more time measured on four threads on the fast cuts clip, and the 1% rule stays for every
+other change.
+
 ## Context and Problem Statement
 
 The analysis keeps the R'G'B' code values of the newest frames, so that a red transition can read
