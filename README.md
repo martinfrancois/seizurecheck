@@ -180,7 +180,8 @@ Then check your own file, with its name in place of `my-video.mp4`:
 
 It reads:
 
-- a video you made or exported: MP4 or MOV from a phone, a video editor or a screen recording;
+- a video you made or exported: MP4 or MOV from a phone, filmed upright or sideways, a video
+  editor or a screen recording;
 - an animation for a website or a game: GIF, animated WebP, APNG or AVIF;
 - other video files, such as WebM, MKV and AVI.
 

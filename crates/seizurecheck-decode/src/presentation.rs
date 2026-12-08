@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::{DecodeError, Notes, VideoFile, VideoInfo};
+use crate::{DecodeError, DisplayMatrix, Notes, Orientation, VideoFile, VideoInfo};
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, Timestamp};
 use seizurecheck_core::presentation::{
     IntervalOrigin, PresentationError, PresentationSample, SampleOrigin, SourceField,
@@ -103,11 +103,15 @@ impl std::error::Error for PresentationDecodeError {
     }
 }
 
-/// Decoding followed by the explicitly selected presentation model.
+/// Decoding followed by the explicitly selected presentation model, with every frame then
+/// turned and mirrored as the file's display matrix asks.
 ///
 /// This iterator is also used for still replay. It retains at most one prepared source picture.
 pub struct PresentedVideo {
     video: VideoFile,
+    /// How a player turns or mirrors the picture, when the file asks for a multiple of 90
+    /// degrees. A turn by another angle leaves the frames as stored.
+    orientation: Option<Orientation>,
     presentation: Presentation,
     adapter: SpatialBobRepeat,
     pending: VecDeque<PresentationSample>,
@@ -141,8 +145,13 @@ impl PresentedVideo {
     /// Stored-picture mode continues from the source's current position.
     #[must_use]
     pub fn new(video: VideoFile, presentation: Presentation) -> Self {
+        let orientation = match video.info().display_matrix {
+            Some(DisplayMatrix::Orientation(orientation)) => Some(orientation),
+            Some(DisplayMatrix::Angle(_) | DisplayMatrix::Distortion) | None => None,
+        };
         Self {
             video,
+            orientation,
             presentation,
             adapter: SpatialBobRepeat::default(),
             pending: VecDeque::new(),
@@ -152,7 +161,8 @@ impl PresentedVideo {
         }
     }
 
-    /// The unchanged source description.
+    /// The unchanged source description. Its format is the one of the stored frames, before
+    /// the turn.
     #[must_use]
     pub fn info(&self) -> &VideoInfo {
         self.video.info()
@@ -239,6 +249,20 @@ impl Iterator for PresentedVideo {
     type Item = Result<Frame, PresentationDecodeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let frame = self.next_as_stored()?;
+        // Without the turn, the windows and the pattern band of a phone video stored on its side
+        // would be those of another shape. Why:
+        // docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md.
+        Some(frame.map(|frame| match self.orientation {
+            Some(orientation) => orientation.show(&frame),
+            None => frame,
+        }))
+    }
+}
+
+impl PresentedVideo {
+    /// The next frame of the selected presentation, before the turn.
+    fn next_as_stored(&mut self) -> Option<Result<Frame, PresentationDecodeError>> {
         if self.failed {
             return None;
         }

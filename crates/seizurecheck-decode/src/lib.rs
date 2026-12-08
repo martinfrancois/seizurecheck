@@ -44,6 +44,7 @@ mod mpeg4;
 mod mpeg_start_codes;
 mod mpeg_video;
 mod mxf;
+mod orientation;
 mod picture;
 mod picture_metadata;
 mod plays;
@@ -62,6 +63,7 @@ pub use info::{
     Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, UnstatedLength, VideoInfo,
     ZeroStuffing,
 };
+pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;
 pub use picture_metadata::{DecodedPicture, PictureFlags, PictureTiming};
 pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};

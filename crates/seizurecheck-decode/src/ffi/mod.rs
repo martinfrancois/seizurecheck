@@ -46,6 +46,7 @@ use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
+use crate::orientation::DisplayMatrix;
 use crate::png::{AnimationGamma, ColourChunks, Gamma, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
@@ -285,9 +286,8 @@ pub(crate) struct StreamFacts {
     /// Whether the stream says its frames are interlaced, and which field is first, when it
     /// says.
     pub(crate) field_order: Option<FieldOrder>,
-    /// The angle in whole degrees, counter-clockwise, by which the stream's display matrix turns
-    /// the picture.
-    pub(crate) rotation: Option<i32>,
+    /// What the stream's display matrix asks a player to do with the picture.
+    pub(crate) display_matrix: Option<DisplayMatrix>,
     /// The crop the container asks a player to make.
     pub(crate) container_crop: Option<Crop>,
     /// The brand of an ISO base media file, for example `avis` for an AVIF image sequence.
@@ -1999,7 +1999,7 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         frames: stream.frames(),
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),
-        rotation: rotation(&parameters),
+        display_matrix: display_matrix(&parameters),
         container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
     }
@@ -2512,8 +2512,8 @@ fn has_display_transform(parameters: &codec::Parameters) -> bool {
     }
 }
 
-/// The angle of the stream's display matrix, when it has one that is a rotation.
-fn rotation(parameters: &codec::Parameters) -> Option<i32> {
+/// What the stream's display matrix asks for, when it has one that turns or mirrors the picture.
+fn display_matrix(parameters: &codec::Parameters) -> Option<DisplayMatrix> {
     /// A display matrix is nine 32-bit numbers.
     const NUMBERS: usize = 9;
     const NUMBER_BYTES: usize = size_of::<i32>();
@@ -2528,6 +2528,8 @@ fn rotation(parameters: &codec::Parameters) -> Option<i32> {
     }
     // SAFETY: the function reads nine numbers, which `matrix` holds.
     let angle = unsafe { sys::av_display_rotation_get(matrix.as_ptr()) };
+    // A matrix that maps the picture onto a line or a point has no angle. The `ffmpeg` program
+    // then turns nothing and shows the picture as stored, and so does the analysis.
     if !angle.is_finite() {
         return None;
     }
@@ -2535,7 +2537,7 @@ fn rotation(parameters: &codec::Parameters) -> Option<i32> {
         clippy::cast_possible_truncation,
         reason = "FFmpeg returns an angle from -180 to 180"
     )]
-    Some(angle.round() as i32)
+    DisplayMatrix::of(angle.round() as i32, &matrix)
 }
 
 /// The crop the container states for the stream: Matroska's `PixelCrop` elements or an MP4

@@ -448,6 +448,60 @@ encode "$scratch/sar.mp4" yuv420p 16x8 3 -vf "setsar=4/3,$bt709" "${x264[@]}"
 log h264-rotated-90-sar-4-3.mp4
 ff -display_rotation 90 -i "$scratch/sar.mp4" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/h264-rotated-90-sar-4-3.mp4"
+# A display matrix for each of the seven ways to turn or mirror a picture, on the test picture in
+# 4:4:4, and next to each the picture as the ffmpeg program shows it: it turns and mirrors a
+# picture as the matrix asks. A turn by 45 degrees, which no player shows without resampling,
+# and one by 89.6 degrees, which the ffmpeg program shows turned by 90.
+encode "$scratch/to-turn.mp4" yuv444p 16x8 3 -vf "$bt709" "${x264[@]}"
+for rotation in 0 90 180 270; do
+  for mirror in "" hflip; do
+    if [ "$rotation$mirror" = 0 ]; then
+      continue
+    fi
+    turned="display-rotation-$rotation${mirror:+-$mirror}"
+    display_flags=(-display_rotation "$rotation")
+    if [ -n "$mirror" ]; then
+      display_flags+=(-display_hflip)
+    fi
+    log "$turned.mp4"
+    ff "${display_flags[@]}" -i "$scratch/to-turn.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+      "$media/$turned.mp4"
+    log "$turned-autorotated.mkv"
+    ff -i "$media/$turned.mp4" -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+      "${ffv1[@]}" "$media/$turned-autorotated.mkv"
+  done
+done
+log display-rotation-45.mp4
+ff -display_rotation 45 -i "$scratch/to-turn.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/display-rotation-45.mp4"
+log display-rotation-89.6.mp4
+ff -display_rotation 89.6 -i "$scratch/to-turn.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/display-rotation-89.6.mp4"
+# Phone video: grey pictures 540 by 960 as shown, 1.2 s at 25 a second, stored upright and stored
+# on their side, 960 by 540 with a display matrix that turns them back by 90 degrees
+# counter-clockwise, in MP4 and MOV. A block of 120 by 120 pixels that turns black and white
+# every two frames, horizontal stripes of 1 white and 1 black row, and vertical stripes of 35
+# white and 35 black columns.
+portrait() {
+  # The name, then the luma of a sample of the picture as shown from X, Y and N.
+  local shown="format=yuv420p,geq=lum='$2':cb=128:cr=128,$bt709"
+  log "portrait-$1-stored-upright.mp4"
+  ff -f lavfi -i color=black:size=540x960:rate=25 -frames:v 30 -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact -vf "$shown" "${x264[@]}" \
+    "$media/portrait-$1-stored-upright.mp4"
+  ff -f lavfi -i color=black:size=540x960:rate=25 -frames:v 30 -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact -vf "$shown,transpose=clock" "${x264[@]}" \
+    "$scratch/portrait-$1-on-its-side.mp4"
+  local container
+  for container in mp4 mov; do
+    log "portrait-$1-stored-on-its-side.$container"
+    ff -display_rotation 90 -i "$scratch/portrait-$1-on-its-side.mp4" -c copy -map_metadata -1 \
+      -fflags +bitexact "$media/portrait-$1-stored-on-its-side.$container"
+  done
+}
+portrait flash 'if(between(X\,60\,179)*between(Y\,100\,219)*not(mod(floor(N/2)\,2))\,235\,16)'
+portrait fine-stripes 'if(mod(Y\,2)\,16\,235)'
+portrait coarse-stripes 'if(lt(mod(X\,70)\,35)\,235\,16)'
 # Two video streams: the first is 16 by 8, the second 64 by 32 and marked as the default.
 log two-video-streams.mkv
 mapfile -t first < <(raw yuv420p 16x8)

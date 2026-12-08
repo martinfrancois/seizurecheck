@@ -101,6 +101,12 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
     }
+    // Without this, a verdict could rest on a picture that a player turns, stretches or slants
+    // in a way the analysis cannot follow. Why:
+    // docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md.
+    if let Some(refusal) = decoder::turn_refusal(&info) {
+        return Err(NoVerdict::file(path, refusal));
+    }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
     let frames_fit = memory_fit(check, &info, 1);

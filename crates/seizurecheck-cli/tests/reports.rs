@@ -4,11 +4,13 @@
 mod schema_check;
 mod support;
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use serde_json::Value;
+use sha3::{Digest as _, Sha3_256};
 
 use support::{
     Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_no_verdict,
@@ -1435,8 +1437,9 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
         ("two-video-streams.mkv", "one-of-several-video-streams"),
         (
             "h264-rotated-90-sar-4-3.mp4",
-            "rotation-and-pixel-shape-not-applied",
+            "picture-turned-as-the-file-asks",
         ),
+        ("h264-rotated-90-sar-4-3.mp4", "pixel-shape-not-applied"),
     ] {
         let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
 
@@ -1466,6 +1469,233 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
             !ids.contains(&"animated-image-repeated-as-a-loop".to_owned()),
             "{ids:?}"
         );
+    }
+}
+
+/// The rule sets in the order of the cases below.
+const EVERY_RULE_SET: [&str; 6] = [
+    "wcag-2-3-1",
+    "trace-2024",
+    "iso-9241-391",
+    "itu-r-bt1702-3",
+    "ofcom-annex-1",
+    "nhk-jba-2020",
+];
+
+/// The interpretation a report of a file that asks for a turn names, and only such a report.
+const TURNED: &str = "picture-turned-as-the-file-asks";
+
+/// The JSON report of `file` checked with `options`, the command's exit code and the still frames
+/// of its HTML report. The report must name the file by its name, size and SHA3-256 digest.
+fn reports_of(directory: &Path, file: &str, options: &[&str]) -> (Value, Option<i32>, Vec<String>) {
+    let html = directory.join(format!("{file}.html"));
+    let mut arguments: Vec<&std::ffi::OsStr> = options.iter().map(std::ffi::OsStr::new).collect();
+    let path = fixture(file);
+    arguments.extend([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        path.as_os_str(),
+    ]);
+    let output = seizurecheck(arguments);
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{file}: {}",
+        stderr(&output)
+    );
+    let report = json(&output);
+    let bytes = fs::read(&path).expect("the fixture is readable");
+    let mut digest = String::new();
+    for byte in Sha3_256::digest(&bytes) {
+        write!(digest, "{byte:02x}").expect("a string takes any text");
+    }
+    assert_eq!(
+        (
+            &report["input"]["name"],
+            &report["input"]["size_bytes"],
+            &report["input"]["sha3_256"]
+        ),
+        (
+            &Value::from(file),
+            &Value::from(bytes.len()),
+            &Value::from(digest)
+        ),
+        "{file}"
+    );
+    let page = fs::read_to_string(&html).expect("the HTML report exists");
+    let stills = page
+        .split("data:image/png;base64,")
+        .skip(1)
+        .map(|rest| rest.split('"').next().expect("an image").to_owned())
+        .collect();
+    (report, output.status.code(), stills)
+}
+
+/// `report` without the file it names and without the interpretation that the picture was
+/// turned, which every entry must hold and every failure must name among the readings whose
+/// lenient verdict was not evaluated.
+fn as_upright(mut report: Value, file: &str) -> Value {
+    report["input"] = Value::Null;
+    for entry in report["rule_sets"].as_array_mut().expect("a list") {
+        let id = entry["id"].clone();
+        let interpretations = entry["interpretations"].as_array_mut().expect("a list");
+        let before = interpretations.len();
+        interpretations.retain(|interpretation| interpretation["id"] != TURNED);
+        assert_eq!(
+            interpretations.len() + 1,
+            before,
+            "{file}: {id} names {TURNED} once"
+        );
+        for failure in entry["failures"].as_array_mut().expect("a list") {
+            let readings = failure["lenient_readings_not_evaluated"]
+                .as_array_mut()
+                .expect("a list");
+            let before = readings.len();
+            readings.retain(|reading| reading != TURNED);
+            assert_eq!(readings.len() + 1, before, "{file}: {id} {failure}");
+        }
+    }
+    report
+}
+
+/// A phone video stored on its side gets the verdicts, findings, windows, positions and still
+/// frames of the same pictures stored upright, in MP4 and in MOV. The pictures are 540 by 960 as
+/// shown and 960 by 540 as stored on their side, which the default display shows at 8/9 and at
+/// 1/2 of their pixels. Under the default viewing condition the flashing block of 14,400 pixels
+/// is under a quarter of the WCAG window of the picture as shown, 303 by 227, and over a quarter
+/// of the 170 by 128 one of the picture as stored, and stripes of a period of 2 pixels are finer
+/// than the band of the picture as shown, 2.9 pixels, and inside the one of the picture as
+/// stored, 1.63. On a stated screen 480 by 270 mm seen from 600 mm, stripes of a period of 70
+/// pixels are inside the band of the picture as shown, which reaches to 90.8 pixels, and outside
+/// the one of the picture as stored, 51.1, so they fail as shown and passed as stored. From
+/// 200 mm the block fails WCAG and Trace in both, in windows that must sit at the same place.
+#[test]
+fn a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright() {
+    let near = ["--screen-mm", "480x270", "--viewing-distance-mm", "200"];
+    let far = ["--screen-mm", "480x270", "--viewing-distance-mm", "600"];
+    let directory =
+        scratch("a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright");
+    for (picture, options, verdicts_as_shown) in [
+        (
+            "flash",
+            &[][..],
+            ["pass", "pass", "pass", "pass", "pass", "pass"],
+        ),
+        (
+            "fine-stripes",
+            &[][..],
+            ["pass", "pass", "pass", "pass", "pass", "pass"],
+        ),
+        (
+            "coarse-stripes",
+            &far[..],
+            ["pass", "pass", "pass", "fail", "fail", "fail"],
+        ),
+        (
+            "flash",
+            &near[..],
+            ["fail", "fail", "pass", "pass", "pass", "pass"],
+        ),
+    ] {
+        let upright_file = format!("portrait-{picture}-stored-upright.mp4");
+        let exit_code = Some(i32::from(verdicts_as_shown.contains(&"fail")));
+        let (upright, code, upright_stills) = reports_of(&directory, &upright_file, options);
+        assert_eq!(
+            verdicts(&upright, &EVERY_RULE_SET),
+            verdicts_as_shown,
+            "{upright_file}"
+        );
+        assert_eq!(code, exit_code, "{upright_file}");
+        // One still frame for each failure, so a fail compares stills.
+        let failures: usize = upright["rule_sets"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|entry| entry["failures"].as_array().expect("a list").len())
+            .sum();
+        assert_eq!(upright_stills.len(), failures, "{upright_file}");
+        assert_eq!(failures == 0, !verdicts_as_shown.contains(&"fail"));
+        assert_eq!(
+            (&upright["video"]["width"], &upright["video"]["height"]),
+            (&540.into(), &960.into())
+        );
+        for entry in upright["rule_sets"].as_array().expect("a list") {
+            assert!(
+                !interpretation_ids(entry).contains(&TURNED.to_owned()),
+                "{upright_file}"
+            );
+        }
+        let mut upright = upright;
+        upright["input"] = Value::Null;
+        for container in ["mp4", "mov"] {
+            let file = format!("portrait-{picture}-stored-on-its-side.{container}");
+            let (turned, code, stills) = reports_of(&directory, &file, options);
+            assert_eq!(code, exit_code, "{file}");
+            assert_eq!(as_upright(turned, &file), upright, "{file} {options:?}");
+            assert_eq!(stills, upright_stills, "{file} {options:?}");
+        }
+    }
+}
+
+/// The interpretation of a turned file names what a player does to the stored picture, worked
+/// out by hand for each display matrix the `ffmpeg` program writes: `-display_rotation` turns
+/// counter-clockwise, and `-display_hflip` with a turn of 90 degrees gives the turn the other way
+/// with the rows mirrored.
+#[test]
+fn the_interpretation_of_a_turned_file_says_how_the_picture_is_turned() {
+    for (file, words) in [
+        ("display-rotation-0-hflip.mp4", "mirrored left to right"),
+        (
+            "display-rotation-90.mp4",
+            "turned by 90 degrees counter-clockwise",
+        ),
+        (
+            "display-rotation-90-hflip.mp4",
+            "turned by 90 degrees clockwise and mirrored top to bottom",
+        ),
+        ("display-rotation-180.mp4", "turned by 180 degrees"),
+        ("display-rotation-180-hflip.mp4", "mirrored top to bottom"),
+        ("display-rotation-270.mp4", "turned by 90 degrees clockwise"),
+        (
+            "display-rotation-270-hflip.mp4",
+            "turned by 90 degrees counter-clockwise and mirrored top to bottom",
+        ),
+    ] {
+        let report = json(&seizurecheck([
+            "--json".as_ref(),
+            "-".as_ref(),
+            fixture(file).as_os_str(),
+        ]));
+        let entries = report["rule_sets"].as_array().expect("a list");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry["id"].as_str().expect("an id"))
+                .collect::<Vec<_>>(),
+            EVERY_RULE_SET,
+            "{file}"
+        );
+        for entry in entries {
+            let interpretations = entry["interpretations"].as_array().expect("a list");
+            let turned: Vec<_> = interpretations
+                .iter()
+                .filter(|interpretation| interpretation["id"] == TURNED)
+                .collect();
+            assert_eq!(turned.len(), 1, "{file}");
+            assert!(
+                turned[0]["title"]
+                    .as_str()
+                    .expect("a title")
+                    .starts_with(&format!("The file asks for its picture to be {words}, ")),
+                "{file}: {}",
+                turned[0]["title"]
+            );
+            assert!(
+                !interpretation_ids(entry).contains(&"pixel-shape-not-applied".to_owned()),
+                "{file}"
+            );
+        }
     }
 }
 

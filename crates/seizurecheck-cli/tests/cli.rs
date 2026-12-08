@@ -1283,6 +1283,46 @@ fn a_file_whose_container_states_a_crop_gets_no_verdict() {
 }
 
 #[test]
+fn a_file_that_asks_for_a_turn_by_45_degrees_gets_no_verdict() {
+    let file = fixture("display-rotation-45.mp4");
+
+    let output = seizurecheck([file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the file asks a player to turn the picture by 45 degrees \
+             counter-clockwise. seizurecheck turns a picture only by a multiple of 90 degrees, \
+             which moves its pixels without changing them, so it cannot analyse the picture as \
+             shown. There is no verdict.\n",
+            file.display()
+        )
+    );
+}
+
+#[test]
+fn a_file_that_asks_for_a_turn_by_89_6_degrees_gets_no_verdict() {
+    // The `ffmpeg` program turns this picture by 90 degrees; a player that applies the whole
+    // display matrix turns it by 89.6.
+    let file = fixture("display-rotation-89.6.mp4");
+
+    let output = seizurecheck([file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the file asks a player to stretch or slant the picture, or to turn \
+             it by a fraction of a degree off a quarter turn. seizurecheck turns a picture only by \
+             a multiple of 90 degrees, which moves its pixels without changing them, so it cannot \
+             analyse the picture as shown. There is no verdict.\n",
+            file.display()
+        )
+    );
+}
+
+#[test]
 fn the_same_flashing_border_without_a_crop_fails() {
     let output = seizurecheck([fixture("flashing-border.mkv").as_os_str()]);
 
