@@ -89,7 +89,11 @@ How gaps in the standards are filled:
 - [ADR 0017](adr/0017-each-rule-set-keeps-its-own-boundaries.md): each rule set keeps its own boundaries
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override
 - [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
-  stated viewing condition is a screen in millimetres seen head-on
+  stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367
+- [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
+  on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 for a known
+  display, and the Trace proposal keeps the square with the area of a 10 degree circle; narrows
+  ADR 0049 and ADR 0070
 - [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks, superseded by ADR 0339
 - [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without a
   stated viewing condition the pattern band takes its fine end from 3.2 picture heights and its
@@ -162,7 +166,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   rule rests on
 - [ADR 0210](adr/0210-red-distances-are-compared-on-the-exact-fractions.md): a red distance is
   compared on the exact fractions u' and v' are, not on their rounding
-- [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame
+- [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame, narrowed by ADR 0367
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211 and ADR 0338
 - [ADR 0338](adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md): a scene
   change continues the one before only when at least 80% of the frame goes the same way in both,

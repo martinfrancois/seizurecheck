@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A stated viewing condition is a screen in millimetres seen head-on
 
+Narrowed by [ADR 0367](0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
+on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 and takes 0.1
+degree as a hundredth of its width; the square of the circle holds for the Trace proposal only.
+
 ## Context and Problem Statement
 
 martinfrancois decided that a user can state the screen size and the viewing distance, and that

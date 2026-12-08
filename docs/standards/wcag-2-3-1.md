@@ -75,7 +75,7 @@ one-second period, and the concurrent flashing area is more than 25% of some 10�
 
 | Gap | Where seizurecheck settles it |
 | --- | --- |
-| Screen size and viewing distance for a video file | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md): 341 x 256 CSS px scaled to the file at full screen on 1920 x 1080 by default, or the real 10° field when the user states screen size and distance |
+| Screen size and viewing distance for a video file | [ADR 0021](../adr/0021-viewing-condition-default-with-override.md): 341 x 256 CSS px scaled to the file at full screen on 1920 x 1080 by default, or the 10° by 7.5° rectangle of technique G176 for a known display when the user states screen size and distance ([ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)) |
 | Which boundary applies at exactly 25% of the 10° field | WCAG passes "no more than" 25%, so more than 25% fails ([ADR 0017](../adr/0017-each-rule-set-keeps-its-own-boundaries.md)) |
 | "and / or" in the count condition | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): luminance and red transitions are counted apart, as Trace's lists expect |
 | How a transition is measured, how slow it may be | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): per pixel, a new extreme reached within 66 ms of the first frame that shows the change; the whole model is in the [analysis model](../architecture/analysis-model.md), the sources in [flash measurement details](../research/flash-measurement-details.md) |

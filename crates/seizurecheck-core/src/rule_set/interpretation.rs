@@ -642,6 +642,16 @@ pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
     applies_to: Findings::FLASHES,
 };
 
+pub(super) const TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE: Interpretation = Interpretation {
+    id: "ten-degree-field-as-the-known-display-rectangle",
+    summary: "With a stated viewing condition the window of the area limit is the rectangle that WCAG technique G176 gives for a display of known size and distance: 0.1745 times the viewing distance wide and 0.1309 times it high, 10 by 7.5 degrees, on the stated screen, which the video fills as far as its shape allows.",
+    applied_reading: "the 10 by 7.5 degree rectangle of technique G176",
+    record: "docs/adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md",
+    relied_on: ReliedOn::StatedViewingCondition,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
+};
+
 pub(super) const TEN_DEGREE_FIELD_AS_A_SQUARE: Interpretation = Interpretation {
     id: "ten-degree-field-as-a-square",
     summary: "With a stated viewing condition the window of the area limit is a square with the pixel area of a circle of 10 degrees, seen head-on at the stated distance on the stated screen, which the video fills as far as its shape allows.",

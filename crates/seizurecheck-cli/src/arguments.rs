@@ -375,7 +375,11 @@ pub fn help(ffmpeg_version: &str) -> String {
         after,
         "\nWithout --screen-mm and --viewing-distance-mm, the rule sets that limit flashes to a \
          part of the field of view assume the video fills a display of {DEFAULT_DISPLAY_WIDTH} by \
-         {DEFAULT_DISPLAY_HEIGHT} CSS pixels.\n\
+         {DEFAULT_DISPLAY_HEIGHT} CSS pixels. For web content, whose viewers' screens are unknown, \
+         keep this default: its WCAG window is WCAG's own estimate, and a stated screen can allow \
+         a larger WCAG flash area, for example 2.5 times as large for a 14-inch laptop at \
+         500 mm and 6.5 times for a phone at 300 mm. State a screen for a known \
+         display only, from the closest distance a viewer can be.\n\
          \n\
          Exit codes: 0 when every checked rule set passes, 1 when at least one fails, and 2 when \
          there is no verdict, for example because the file could not be read in full or the time \

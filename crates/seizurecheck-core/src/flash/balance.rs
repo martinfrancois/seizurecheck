@@ -124,14 +124,13 @@ impl Boxes {
         // condition and is rounded down the same way, see
         // docs/adr/0049-flash-area-windows-scale-with-the-frame.md. It is no
         // part of the viewer's vision, so a stated screen does not change it.
-        let side = ViewingCondition::Default
-            .window(
-                BOX_SIDE_AT_1920_BY_1080,
-                BOX_SIDE_AT_1920_BY_1080,
-                width,
-                height,
-            )
-            .width;
+        let side = ViewingCondition::default_window(
+            BOX_SIDE_AT_1920_BY_1080,
+            BOX_SIDE_AT_1920_BY_1080,
+            width,
+            height,
+        )
+        .width;
         let in_pixels = |number: u32| usize::try_from(number).expect("a frame fits in usize");
         let (width, height, side) = (in_pixels(width), in_pixels(height), in_pixels(side));
         Self {

@@ -8,9 +8,11 @@
 //! so the analysis takes a viewing condition as input and records it in the
 //! result. The default and the override are decided in
 //! `docs/adr/0021-viewing-condition-default-with-override.md`, the windows in
-//! `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`, and the
+//! `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`, the
 //! geometry of a stated viewing condition in
-//! `docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md`.
+//! `docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md`,
+//! and the field WCAG gets on a stated screen in
+//! `docs/adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md`.
 
 // The window sizes computed here decide verdicts.
 #![deny(clippy::float_arithmetic)]
@@ -45,23 +47,36 @@ pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 32;
 pub const DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS: u32 = 9;
 
 /// The field of view in degrees that the area limits of WCAG 2.3.1 and of
-/// the Trace Center 2024 proposal are written for. The two geometry
-/// constants below are worked out for this angle and change with it.
+/// the Trace Center 2024 proposal are written for. An angle on a stated
+/// screen is a share of a field this many degrees wide.
 const FIELD_OF_VIEW_DEGREES: u32 = 10;
 
-/// The denominator of the two geometry constants below.
+/// The denominator of a length per unit of viewing distance.
 const GEOMETRY_UNITS: u128 = 1_000_000_000_000;
 
-/// The diameter of a 10 degree circle on a flat screen seen head-on, per
-/// unit of viewing distance: `2 * tan(5 degrees)` = 0.174977327051848...,
-/// in units of 10^-12.
-const FIELD_DIAMETER_PER_DISTANCE: u128 = 174_977_327_052;
+/// A rule set's 10 degree field on a stated screen: its width and height
+/// per unit of viewing distance, in units of 10^-12. A screen seen from
+/// 711 mm with a width of 0.2 gives a field 142.2 mm wide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatedField {
+    /// The width per unit of viewing distance, in units of 10^-12.
+    pub width_per_distance: u64,
+    /// The height per unit of viewing distance, in units of 10^-12.
+    pub height_per_distance: u64,
+}
 
-/// The side of the square with the area of that circle, per unit of viewing
-/// distance: `sqrt(pi) * tan(5 degrees)` = 0.155069618577100..., in units of
-/// 10^-12. The Trace Center 2024 proposal derives its 416 pixel window the
-/// same way, as the square with the area of a 10 degree circle.
-const FIELD_SQUARE_SIDE_PER_DISTANCE: u128 = 155_069_618_577;
+/// The side of the square with the area of a 10 degree circle seen head-on,
+/// per unit of viewing distance: `sqrt(pi) * tan(5 degrees)` =
+/// 0.155069618577100..., rounded down, in units of 10^-12.
+const CIRCLE_SQUARE_SIDE_PER_DISTANCE: u64 = 155_069_618_577;
+
+/// The square with the area of a 10 degree circle seen head-on. The Trace
+/// Center 2024 proposal derives its 416 pixel window the same way, see
+/// `docs/adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md`.
+pub const SQUARE_OF_A_TEN_DEGREE_CIRCLE: StatedField = StatedField {
+    width_per_distance: CIRCLE_SQUARE_SIDE_PER_DISTANCE,
+    height_per_distance: CIRCLE_SQUARE_SIDE_PER_DISTANCE,
+};
 
 /// A screen and the distance it is seen from, in millimetres.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +204,14 @@ fn saturated(pixels: u128) -> u32 {
     u32::try_from(pixels).unwrap_or(u32::MAX)
 }
 
+/// A window of this size, at least one pixel each way.
+fn at_least_one_pixel(width: u32, height: u32) -> Window {
+    Window {
+        width: width.max(1),
+        height: height.max(1),
+    }
+}
+
 impl ViewingCondition {
     /// A stated viewing condition: the width and height of the screen's
     /// picture area and the distance of the viewer's eyes from it, all in
@@ -236,55 +259,67 @@ impl ViewingCondition {
     ///
     /// By default it is a rule set's own estimate of `css_width` by
     /// `css_height` CSS pixels, scaled to the frame. With a stated viewing
-    /// condition it is the square with the pixel area of a 10 degree circle
-    /// on the stated screen. Sizes are rounded down, which never makes the
-    /// window larger than the field it stands for, and are at least one
+    /// condition it is the rule set's `stated` field on the stated screen.
+    /// Sizes are rounded down and are at least one pixel, so the window is
+    /// never larger than the field it stands for unless that is under one
     /// pixel.
     pub(crate) fn window(
         self,
         css_width: u32,
         css_height: u32,
+        stated: StatedField,
         frame_width: u32,
         frame_height: u32,
     ) -> Window {
-        let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
-        let (width, height) = match self {
-            Self::Default => (
-                scale.times_rounded_down(u128::from(css_width), 1),
-                scale.times_rounded_down(u128::from(css_height), 1),
-            ),
-            Self::Stated(stated) => {
-                let side = scale.times_rounded_down(
-                    FIELD_SQUARE_SIDE_PER_DISTANCE * u128::from(stated.viewing_distance),
-                    GEOMETRY_UNITS,
-                );
-                (side, side)
-            }
+        let Self::Stated(screen) = self else {
+            return Self::default_window(css_width, css_height, frame_width, frame_height);
         };
-        Window {
-            width: width.max(1),
-            height: height.max(1),
-        }
+        let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
+        let pixels = |per_distance: u64| {
+            scale.times_rounded_down(
+                u128::from(per_distance) * u128::from(screen.viewing_distance),
+                GEOMETRY_UNITS,
+            )
+        };
+        at_least_one_pixel(
+            pixels(stated.width_per_distance),
+            pixels(stated.height_per_distance),
+        )
+    }
+
+    /// A window of `css_width` by `css_height` CSS pixels of the default
+    /// display, scaled to the frame as [`Self::window`] does by default.
+    pub(crate) fn default_window(
+        css_width: u32,
+        css_height: u32,
+        frame_width: u32,
+        frame_height: u32,
+    ) -> Window {
+        let scale = Self::Default.frame_pixels_per_screen_unit(frame_width, frame_height);
+        at_least_one_pixel(
+            scale.times_rounded_down(u128::from(css_width), 1),
+            scale.times_rounded_down(u128::from(css_height), 1),
+        )
     }
 
     /// The pixels of a frame that `angle` covers, rounded down and up.
     ///
-    /// By default a 10 degree field is `css_field_width` CSS pixels wide,
-    /// the width of the rule set's own estimate. With a stated viewing
-    /// condition it is the diameter of a 10 degree circle on the stated
-    /// screen.
+    /// A 10 degree field is `css_field_width` CSS pixels wide by default,
+    /// the width of the rule set's own estimate, and `width_per_distance`
+    /// times the viewing distance on a stated screen.
     pub(crate) fn pixels_of_angle(
         self,
         angle: VisualAngle,
         css_field_width: u32,
+        width_per_distance: u64,
         frame_width: u32,
         frame_height: u32,
     ) -> (u32, u32) {
         let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
         let (field, units) = match self {
             Self::Default => (u128::from(css_field_width), 1),
-            Self::Stated(stated) => (
-                FIELD_DIAMETER_PER_DISTANCE * u128::from(stated.viewing_distance),
+            Self::Stated(screen) => (
+                u128::from(width_per_distance) * u128::from(screen.viewing_distance),
                 GEOMETRY_UNITS,
             ),
         };
