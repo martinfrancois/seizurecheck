@@ -26,8 +26,9 @@ pub enum Request {
     Help,
     /// Print the name and version.
     Version,
-    /// Check a file.
-    Check(Check),
+    /// Check a file. Boxed, because on Windows a path is larger and the variant would make every
+    /// `Request` over 200 bytes.
+    Check(Box<Check>),
     /// The arguments can't be run. The message says why, ready for standard error.
     Refused(String),
 }
@@ -232,7 +233,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
             Destination::File(path)
         }
     });
-    Request::Check(Check {
+    Request::Check(Box::new(Check {
         file: parsed.file,
         rule_sets,
         viewing_condition,
@@ -258,7 +259,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
             clap::ColorChoice::Always => anstream::ColorChoice::Always,
             clap::ColorChoice::Never => anstream::ColorChoice::Never,
         },
-    })
+    }))
 }
 
 /// The refusal `message`, which can quote an argument, on one line.
