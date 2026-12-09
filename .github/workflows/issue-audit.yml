@@ -1,0 +1,90 @@
+name: Issue audit
+
+# Sets the status of an issue where docs/agents/issue-triage.md leaves one choice
+# (`ci/issue.sh correct`), then lists every open issue that still breaks a rule there and fails on
+# one (`ci/issue.sh audit`). The reasons are in
+# docs/adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md
+
+on:
+  issues:
+    types: [opened, edited, labeled, unlabeled, assigned, unassigned, closed, reopened]
+  # pull_request_target, so that a pull request from a fork gets a token that may write issues.
+  # For this event GitHub runs the workflow of the default branch and actions/checkout checks out
+  # that branch, never the pull request's head, so the job runs nothing of the pull request.
+  pull_request_target:
+    types: [opened, edited, reopened, closed]
+  # The claim workflows assign and unassign with their GITHUB_TOKEN, and an assignment made with
+  # that token starts no workflow. Without this trigger a claimed issue would wait for the daily
+  # run.
+  workflow_run:
+    workflows: [Claim issue, Claim reminders]
+    types: [completed]
+  schedule:
+    - cron: "47 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, so that two runs never write an issue from two readings of it. Each run reads
+# every open issue, so the newest one waiting covers the ones it replaces. When a run for a pull
+# request replaces one for an issue, a finding only warns there, and a later run that is not for a
+# pull request fails on it.
+concurrency:
+  group: issue-audit
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  audit:
+    name: Correct and audit the issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set the status where the rules leave one choice
+        run: |
+          ci/issue.sh correct | tee "$RUNNER_TEMP/corrections.txt"
+          {
+            echo '## Corrections'
+            echo '```'
+            cat "$RUNNER_TEMP/corrections.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # A run for a pull request shows on that pull request, whose author cannot fix other issues.
+      # There a finding goes to the log, the summary and a warning, and the run passes. The audit
+      # prints its findings on standard output and an error of gh on standard error, so a run whose
+      # audit failed without a finding still fails.
+      - name: List every open issue that breaks a rule
+        run: |
+          status=0
+          ci/issue.sh audit >"$RUNNER_TEMP/audit.txt" || status=$?
+          # Issue titles in the audit are plain text in the runner log.
+          resume=$(uuidgen)
+          echo "::stop-commands::$resume"
+          cat "$RUNNER_TEMP/audit.txt"
+          echo "::$resume::"
+          {
+            echo '## Audit'
+            echo '```'
+            cat "$RUNNER_TEMP/audit.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 1 ] && [ -s "$RUNNER_TEMP/audit.txt" ] &&
+            [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
+            echo "::warning::An open issue breaks a rule of docs/agents/issue-triage.md; see the summary."
+            status=0
+          fi
+          exit "$status"

@@ -2,8 +2,10 @@
 
 How an issue shows at a glance where it stands, and who keeps that true. It holds for maintainers,
 for contributors and for coding agents alike. `ci/issue.sh` does the routine steps, and
-`ci/issue.sh audit` lists every open issue that breaks a rule of this page. Nothing runs that
-audit by itself yet, so the people and agents who work on issues run it.
+`ci/issue.sh audit` lists every open issue that breaks a rule of this page. A workflow runs the
+audit whenever an issue changes and once a day, and sets the status itself where this page leaves
+one choice, as [What the workflow corrects](#what-the-workflow-corrects) says. The people and
+agents who work on issues still run the audit before they call their work done.
 [ADR 0301](../adr/0301-an-issue-shows-its-state-through-its-status-field.md) has the reasons.
 
 ## What every open issue carries
@@ -83,13 +85,43 @@ with the note on the next line. Put into the note what a reader should know, for
 coding agent does the work. `ci/issue.sh stop` writes a comment that you stopped. Add what you
 learned in a comment of your own.
 
-The claim bots change only the assignee. A maintainer does the rest: after the
-bot assigns a contributor, set In progress and remove `help wanted` and `good first issue`; after
-the reminder bot unassigns a contributor, or a contributor says they stopped, unassign them where
-the bot did not. Then, when nobody else is assigned, set Todo, or Backlog when the issue is
-blocked, and add `help wanted` again unless the issue is blocked or waits for an open issue.
-`ci/issue.sh audit` lists a claimed issue that still has `help wanted`, and a released one that is
-still In progress, or that is ready and unassigned without `help wanted`.
+The claim bots change only the assignee, and the workflow of
+[What the workflow corrects](#what-the-workflow-corrects) does the rest in the run that follows
+theirs, as the table there says: a claimed issue goes to In progress and loses `help wanted` and
+`good first issue`, and an issue In progress whose last assignee the reminder bot removed goes back
+to Todo, or Backlog when it is blocked, with `help wanted` again unless it is blocked or waits for
+an open issue. An issue with `needs triage`, or one that an open pull request closes, stays as it
+is. When a contributor says they stopped, a maintainer unassigns them where the bot did
+not, and the workflow does the same for that issue.
+
+## What the workflow corrects
+
+`.github/workflows/issue-audit.yml` runs `ci/issue.sh correct` and then `ci/issue.sh audit`:
+
+- when an issue is opened, edited, labelled, unlabelled, assigned, unassigned, closed or reopened;
+- when a pull request is opened, edited, reopened or closed, merged ones included;
+- after each run of the claim workflows, because an assignment made with their token starts no
+  workflow;
+- once a day, and by hand from the Actions tab.
+
+`correct` reads every open issue as it is at that moment, whatever event started the run, and
+sets the status where this page leaves one choice. Here an issue can start when it is not blocked,
+no issue that blocks it is open and it does not have `needs triage`.
+
+| The issue | Becomes |
+| --- | --- |
+| Assigned, Backlog or Todo, can start, and no open pull request closes it | In progress, without `help wanted` and `good first issue` |
+| Assigned, Backlog, Todo or In progress, can start, and an open pull request closes it | In review, without `help wanted` and `good first issue` |
+| In progress, nobody assigned, without `needs triage`, and no open pull request closes it | Todo, or Backlog when it is blocked; with `help wanted` when it can start, and without `help wanted` and `good first issue` when it waits |
+
+Everything else the audit lists stays as it is. The run lists it in its summary and fails, so a
+failed run of this workflow means that an issue needs a person, or that the run itself failed;
+its log says which. A run that a pull request started shows on that pull request, so there a
+finding goes to the summary and a warning, and the run passes unless a step failed. A later run
+that is not for a pull request, at the latest the daily one, fails on such a finding.
+
+Because `correct` follows the assignee, assign yourself only to an issue you work on: an
+assigned issue that can start is In progress.
 
 ## Priority
 
@@ -185,7 +217,8 @@ starts it. The audit lists it until it is triaged:
 
 A problem you find that does not belong to your task gets its own issue this way, in the
 repository it lives in. So does every step that is left for the maintainer: assign it to the
-maintainer and link it from the pull request.
+maintainer, add `blocked` and `needs human review`, and link it from the pull request. Without
+`blocked`, the workflow would set it In progress as soon as he is assigned.
 
 ## A triage sweep
 
