@@ -244,50 +244,68 @@ pub(super) struct FrameTransitions<'a> {
 impl DetectionStage {
     /// Detects qualifying extrema with constant state per pixel, from
     /// `before`, the luminance of the frame before, `None` at the first
-    /// frame, to `now`.
+    /// frame, to `now`. The origins, when a rule set asks for them, are taken on the same bands,
+    /// since each pixel's origin reads only that pixel's state and transition.
     fn detect_extrema(&mut self, before: Option<&[u32]>, now: &[u32], bands: &Bands) {
         self.extrema.resize(now.len(), Extrema::default());
         self.transitions.resize(now.len(), None);
-        let critical = self.critical_difference;
-        let any = bands.map_two(
-            &mut self.extrema,
-            &mut self.transitions,
-            |first, extrema, transitions| {
-                let mut any = false;
-                let now = &now[first..][..extrema.len()];
-                if let Some(before) = before {
-                    let before = &before[first..][..extrema.len()];
-                    for (((state, transition), &value), &before) in
-                        extrema.iter_mut().zip(transitions).zip(now).zip(before)
-                    {
-                        *transition = state.advance(Some(before), value, critical);
-                        any |= transition.is_some();
-                    }
-                } else {
-                    for ((state, transition), &value) in
-                        extrema.iter_mut().zip(transitions).zip(now)
-                    {
-                        *transition = state.advance(None, value, critical);
-                        any |= transition.is_some();
-                    }
-                }
-                any
-            },
-        );
-        self.any_transition = any.contains(&true);
         if self.measures_origins {
-            self.origins.clear();
-            self.origins
-                .extend(self.extrema.iter().zip(&self.transitions).zip(now).map(
-                    |((state, transition), &value)| {
-                        if transition.is_some() {
-                            state.origin()
-                        } else {
-                            value
-                        }
-                    },
-                ));
+            self.origins.resize(now.len(), 0);
         }
+        let critical = self.critical_difference;
+        let width = bands.width();
+        // Without origins to measure, every band gets `None` in their place.
+        let mut origins = self
+            .measures_origins
+            .then(|| bands.of_mut(&mut self.origins))
+            .into_iter()
+            .flatten();
+        let jobs = bands
+            .of_mut(&mut self.extrema)
+            .zip(bands.of_mut(&mut self.transitions))
+            .enumerate()
+            .map(|(band, (extrema, transitions))| (band, extrema, transitions, origins.next()))
+            .collect();
+        let any = bands.run(jobs, |(band, extrema, transitions, origins)| {
+            let first = Bands::first_row(band) * width;
+            let mut any = false;
+            let now = &now[first..][..extrema.len()];
+            if let Some(before) = before {
+                let before = &before[first..][..extrema.len()];
+                for (((state, transition), &value), &before) in extrema
+                    .iter_mut()
+                    .zip(transitions.iter_mut())
+                    .zip(now)
+                    .zip(before)
+                {
+                    *transition = state.advance(Some(before), value, critical);
+                    any |= transition.is_some();
+                }
+            } else {
+                for ((state, transition), &value) in
+                    extrema.iter_mut().zip(transitions.iter_mut()).zip(now)
+                {
+                    *transition = state.advance(None, value, critical);
+                    any |= transition.is_some();
+                }
+            }
+            if let Some(origins) = origins {
+                for (((origin, state), transition), &value) in origins
+                    .iter_mut()
+                    .zip(&*extrema)
+                    .zip(&*transitions)
+                    .zip(now)
+                {
+                    *origin = if transition.is_some() {
+                        state.origin()
+                    } else {
+                        value
+                    };
+                }
+            }
+            any
+        });
+        self.any_transition = any.contains(&true);
     }
 
     pub(super) fn frame_transitions(&self) -> FrameTransitions<'_> {
@@ -535,7 +553,7 @@ fn detect_red<C: CodeValues>(
         if let Some(gradual) = &mut stage.gradual {
             let shares = RedShares { photometer, test };
             stage.any_transition = false;
-            stage.transitions.fill(None);
+            bands.fill(&mut stage.transitions, None);
             if let Some(before) = earlier.first() {
                 let found = match gradual {
                     GradualRed::SingleChannel(legs) => {

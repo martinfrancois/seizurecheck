@@ -136,6 +136,27 @@ impl Bands {
         self.run(jobs, |(band, of_band)| work(band * pixels, of_band))
     }
 
+    /// Makes `target` a copy of `source`, a plane of the frame, copying each band on the
+    /// threads, so that the threads share the copy of a whole plane, see
+    /// `docs/adr/0371-whole-frame-steps-of-the-flash-analysis-run-on-the-bands.md`.
+    pub(crate) fn copy<T>(&self, source: &[T], target: &mut Vec<T>)
+    where
+        T: Copy + Default + Send + Sync,
+    {
+        target.resize(source.len(), T::default());
+        self.map(target, |first, of_band| {
+            of_band.copy_from_slice(&source[first..][..of_band.len()]);
+        });
+    }
+
+    /// Sets every value of `plane`, a plane of the frame, to `value`, each band on the threads.
+    pub(crate) fn fill<T>(&self, plane: &mut [T], value: T)
+    where
+        T: Copy + Send + Sync,
+    {
+        self.map(plane, |_, of_band| of_band.fill(value));
+    }
+
     /// Like [`Self::map`], for two planes of the same frame at once: `work`
     /// gets the same band of both.
     pub(crate) fn map_two<T, U, R>(
@@ -178,6 +199,31 @@ mod tests {
             let bands = Bands::with_threads(5, threads(count)).expect("threads");
             let found = bands.map(&mut plane, |first, band| (first, band.len()));
             assert_eq!(found, [(0, 80), (80, 80), (160, 15)]);
+        }
+    }
+
+    #[test]
+    fn a_copy_and_a_fill_reach_every_value_whatever_the_threads() {
+        // Planes 5 pixels wide: no row, 3 rows (lower than one band), and 35 rows (two whole
+        // bands and one of 3 rows). The target starts with 200 values, then with 3, longer and
+        // then shorter than the source of 15 or 175 values, so that the copy takes the source's
+        // length either way.
+        for rows in [0, 3, 35] {
+            let source: Vec<usize> = (0..5 * rows).map(|value| value * 7 + 1).collect();
+            for count in [1, 2, 3, 16] {
+                let bands = Bands::with_threads(5, threads(count)).expect("threads");
+                for start in [vec![9; 5 * 40], vec![9; 3]] {
+                    let mut target = start;
+                    bands.copy(&source, &mut target);
+                    assert_eq!(target, source, "a copy of {rows} rows on {count} threads");
+                    bands.fill(&mut target, 4);
+                    assert_eq!(
+                        target,
+                        vec![4; 5 * rows],
+                        "a fill of {rows} rows on {count} threads"
+                    );
+                }
+            }
         }
     }
 

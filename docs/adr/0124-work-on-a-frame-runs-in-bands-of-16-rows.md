@@ -14,7 +14,10 @@ carried down from band to band, so they no longer stay on one thread. Narrowed b
 [ADR 0182](0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md): the pattern
 detector's per-pixel steps after its frame map run on the bands too. Narrowed by
 [ADR 0315](0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md): the reading of bounded
-flat stripes runs on the bands too.
+flat stripes runs on the bands too. Narrowed by
+[ADR 0371](0371-whole-frame-steps-of-the-flash-analysis-run-on-the-bands.md): the copies and clears
+of whole planes, the origins of the turning-point stages, the scene changes and the densest window
+run on the bands too.
 
 ## Context and Problem Statement
 

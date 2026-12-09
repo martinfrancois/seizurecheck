@@ -60,8 +60,8 @@ impl FinePatternFilter {
         admitted: &mut Vec<Option<Direction>>,
         bands: &Bands,
     ) -> bool {
-        admitted.clear();
         admitted.resize(transitions.len(), None);
+        bands.fill(admitted, None);
         let side = usize::try_from(self.block).unwrap_or(usize::MAX);
         if side > frame.width || side > frame.height {
             return false;
@@ -114,8 +114,7 @@ impl FinePatternFilter {
         admitted: &mut Vec<Option<Direction>>,
         bands: &Bands,
     ) -> bool {
-        admitted.clear();
-        admitted.extend_from_slice(transitions);
+        bands.copy(transitions, admitted);
         let has = |direction| transitions.contains(&Some(direction));
         // A box without a transition in one of the two directions is never
         // in balance, because a balance limit is below 1.
@@ -289,18 +288,18 @@ impl<T: Copy> SynchronyGate<T> {
         }
     }
 
-    /// Takes the transitions of the frame `number`. `synchronised_from` is
-    /// the oldest frame within the synchrony interval before it.
+    /// Takes the transitions of the frame `number`, copied on the threads of `bands`.
+    /// `synchronised_from` is the oldest frame within the synchrony interval before it.
     pub(crate) fn push(
         &mut self,
         number: FrameNumber,
         synchronised_from: FrameNumber,
         payload: T,
         transitions: &[Option<Direction>],
+        bands: &Bands,
     ) {
         let mut plane = self.spare.pop().unwrap_or_default();
-        plane.clear();
-        plane.extend_from_slice(transitions);
+        bands.copy(transitions, &mut plane);
         self.frames.push_back(GateFrame {
             number,
             synchronised_from,
@@ -339,8 +338,8 @@ impl<T: Copy> SynchronyGate<T> {
             return None;
         }
 
-        admitted.clear();
         admitted.resize(frame.width * frame.height, None);
+        bands.fill(admitted, None);
         for direction in DIRECTIONS {
             if !has[direction.index()] {
                 continue;

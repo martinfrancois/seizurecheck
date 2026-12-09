@@ -1304,3 +1304,75 @@ c /b/pattern_speed --threads 4 --picture "binary noise per pixel" --frames 30
 c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --frames 30
 c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```
+
+### Whole-frame steps of the flash analysis on the bands
+
+Issue 584 asks for a 90-minute film at 1920 by 1080 in 30 minutes or less, about 72 frames per
+second. The film used here is Sintel (Blender Foundation, CC BY 3.0), the 1080p release, 1920 by
+818 at 24 frames per second, checked with all six rule sets on 8 threads, behind `taskset -c 0-7`
+(the 8 performance cores of an Intel Core Ultra 9 285).
+
+A profile of `main` at 33929125 on the first 150 s (about 3,600 frames), sampling the cycles in
+user mode with call chains from frame pointers, took 313.9 s, about 11.5 frames per second. Each of
+the 8 threads of the bands was on a processor for 69% to 76% of the wall time, the analysis thread
+for about 70 s, a fifth of it, and the decoding thread for about 31 s. The threads of the bands get
+their work only from the analysis thread, which waits for them to finish, so they have none while
+it runs a step of its own. The largest steps on the analysis thread:
+
+| Step on the analysis thread | Time |
+| --- | --- |
+| copies and clears of whole planes (`memmove` and `memset`) | 19.5 s |
+| per-tile sums of the pattern motion window | 9.5 s |
+| the origins of the turning-point stages | 9.3 s |
+| the densest window | 8.9 s |
+| red cohorts | 7.2 s |
+| counts of the scene changes | 4.0 s |
+| digest of the input file | 3.9 s |
+
+A counter of the calls to `memcpy`, `memmove` and `memset` of 64 KiB or more, loaded with
+`LD_PRELOAD` on the first 20 s, named the copies: the counting stages that admit every transition
+copied each frame's transitions (4.8 calls per frame), the red stages with a gradual reading
+cleared theirs (4 per frame), and the synchrony gate copied each frame and cleared its admitted
+plane (2 per frame each). Issue 584 has the share of all cycles per step.
+
+[ADR 0371](adr/0371-whole-frame-steps-of-the-flash-analysis-run-on-the-bands.md) moves the copies
+and clears, the origins, the counts of the scene changes and the densest window onto the bands.
+The flash area of a counting limit without lenient readings is also counted a row at a time: one
+count of the row's pixels inside the window and its first and last of them, in place of adding
+each pixel to the count and the rectangle.
+
+Release builds, alternated run after run, on the first 60 s of Sintel (about 1,440 frames), three
+rounds of each, on 2026-12-09 with a load average of 1.4 to 7.8. The change was built in three steps, and the last step once more without the row
+count, to see each part:
+
+| Build | Wall time, fewest | Median | Each run against the `main` run of its round | Cycles in user mode, fewest | Median | Peak, highest |
+| --- | --- | --- | --- | --- | --- | --- |
+| `main` at 33929125 | 123.76 s | 126.61 s | | 2,861.7 billion | 2,867.6 billion | 1,327,544 KiB |
+| origins and scene changes on the bands, area by rows | -3.1% | -5.2% | -3.1%, -5.2%, -5.4% | -0.8% | -1.0% | -0.1% |
+| and copies and clears on the bands | -6.6% | -8.6% | -6.4%, -8.7%, -9.0% | -0.7% | -0.9% | -0.0% |
+| and the densest window on the bands: the change | -9.6% | -11.6% | -9.6%, -11.5%, -11.9% | -0.6% | -0.7% | -0.2% |
+| the change without the row count | -8.5% | -10.5% | -8.4%, -10.6%, -10.7% | +0.6% | +0.4% | -0.2% |
+
+All 15 JSON reports were the same bytes. Each step took 3.1% to 3.6% less wall time than the build
+before it at the fewest, and the row count 1.2% less wall time and 1.1% fewer cycles than the
+change without it. The change without the row count runs 2.0% more instructions in user mode than
+`main` (9,860 billion against 9,666 billion), and the change 0.7% fewer (9,602 billion). The change runs at about
+12.9 frames per second where `main` runs at about 11.6.
+
+Three earlier sets, one per step and each against its own runs of `main`, gave -1.2%, -4.7% and
+-9.0% at the fewest; during the last of them tests ran on the other processors. No attempt was
+dropped.
+
+The commands, from the repository's root. `perf` runs in a container that has it, with the
+release binaries in `target/perfbin/<build>/` and the film in `film/`:
+
+```sh
+ci/run cargo build --locked --release -p seizurecheck-cli
+taskset -c 0-7 perf stat -e cpu_core/cycles/u,cpu_core/instructions/u -- \
+  target/perfbin/<build>/seizurecheck --no-html --json out.json --threads 8 --to 60 film/Sintel.2010.1080p.mkv
+taskset -c 0-7 perf record -F 999 -g --user-callchains -e cpu_core/cycles/u -- \
+  target/perfbin/main-prof/seizurecheck --no-html --json out.json --threads 8 --to 150 film/Sintel.2010.1080p.mkv
+```
+
+The profiled build adds frame pointers and line tables:
+`--config 'build.rustflags=["-C","force-frame-pointers=yes"]' --config 'profile.prof.inherits="release"' --config 'profile.prof.debug="line-tables-only"' --profile prof`.

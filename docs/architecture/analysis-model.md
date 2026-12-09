@@ -1043,7 +1043,11 @@ A verdict must be identical on x86-64 and ARM64 and on Linux, macOS and Windows.
   The pattern detector's per-pixel steps after its frame map count each band's tiles and
   add them up in band order
   ([ADR 0182](../adr/0182-the-pattern-detectors-per-pixel-steps-run-on-the-bands.md)).
-  The rest of admission, the densest window and scene changes run on one thread.
+  The copies and clears of whole planes, the origins of the turning-point stages, the counts of
+  the scene changes and the search for the densest window run on the bands too; the densest window
+  joins groups of 16 rows of positions in row order, so its place is the first in row order
+  ([ADR 0371](../adr/0371-whole-frame-steps-of-the-flash-analysis-run-on-the-bands.md)).
+  The rest of admission and of the red cohorts runs on one thread.
   [Performance](../performance.md) holds the measured speed.
 
 ## Shape of the core

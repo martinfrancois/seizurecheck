@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Sums over the whole frame are counted on the bands and carried down
 
+Narrowed by [ADR 0371](0371-whole-frame-steps-of-the-flash-analysis-run-on-the-bands.md): the
+densest window of a frame is searched on the bands too, in groups of 16 rows of positions joined
+in row order.
+
 ## Context and Problem Statement
 
 [ADR 0124](0124-work-on-a-frame-runs-in-bands-of-16-rows.md) put the work on each pixel on bands

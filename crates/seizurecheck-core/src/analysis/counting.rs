@@ -213,8 +213,7 @@ impl CountingStage {
         match &mut self.admitter {
             Admitter::All => {
                 if found.any {
-                    self.admitted.clear();
-                    self.admitted.extend_from_slice(found.of_pixels);
+                    bands.copy(found.of_pixels, &mut self.admitted);
                 }
                 self.waiting = Some(waiting);
             }
@@ -230,6 +229,7 @@ impl CountingStage {
                 synchronised_from.expect("the gate has a synchrony interval"),
                 arrival,
                 found.of_pixels,
+                bands,
             ),
         }
     }
@@ -375,7 +375,7 @@ impl CountedFrame<'_> {
                 .counter
                 .has_runs(runs, self.counted.arrival.window_from, readings),
         );
-        set.densest_window(window.width, window.height)
+        set.densest_window(window.width, window.height, self.bands)
     }
 }
 

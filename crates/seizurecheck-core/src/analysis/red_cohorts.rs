@@ -70,8 +70,7 @@ impl CohortAdmission {
     ) -> bool {
         match self {
             Self::EveryPixel => {
-                admitted.clear();
-                admitted.extend_from_slice(transitions);
+                bands.copy(transitions, admitted);
                 transitions.iter().any(Option::is_some)
             }
             Self::CoarseBlocks(filter) => {
@@ -374,9 +373,10 @@ impl Settings {
         scratch
             .set
             .fill(frame.width, frame.height, bands, |i| selected[i]);
-        let (pixels, place) = scratch
-            .set
-            .densest_window(self.window.width, self.window.height);
+        let (pixels, place) =
+            scratch
+                .set
+                .densest_window(self.window.width, self.window.height, bands);
         for span in spans {
             selected[span.clone()].fill(false);
         }

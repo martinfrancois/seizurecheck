@@ -55,6 +55,12 @@ impl SceneChanges {
     /// darken, so it continues no scene change and none continues it. With the direction of its larger
     /// part, a picture with equal parts that inverts would be one run and
     /// pass at any rate, see ADR 0338.
+    ///
+    /// The pixels are counted on the threads of `bands`; counts add up the same in any order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the planes of one frame, its size and number, the window and the threads"
+    )]
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
@@ -63,19 +69,36 @@ impl SceneChanges {
         frame_pixels: u64,
         now: FrameNumber,
         window_from: FrameNumber,
+        bands: &Bands,
     ) -> Option<u64> {
         let strength = self.strength;
-        let mut rising: u64 = 0;
-        let mut falling: u64 = 0;
-        for ((transition, &origin), &luminance) in transitions.iter().zip(origins).zip(luminance) {
-            match transition {
-                Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => rising += 1,
-                Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
-                    falling += 1;
+        let jobs = bands
+            .of(transitions)
+            .zip(bands.of(origins))
+            .zip(bands.of(luminance))
+            .collect();
+        let counts = bands.run(jobs, |((transitions, origins), luminance)| {
+            let (mut rising, mut falling): (u64, u64) = (0, 0);
+            for ((transition, &origin), &luminance) in
+                transitions.iter().zip(origins).zip(luminance)
+            {
+                match transition {
+                    Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => {
+                        rising += 1;
+                    }
+                    Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
+                        falling += 1;
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
+            (rising, falling)
+        });
+        let (rising, falling) = counts
+            .into_iter()
+            .fold((0, 0), |(rising, falling), (r, f)| {
+                (rising + r, falling + f)
+            });
         let taking_part = rising + falling;
         if !self.rule.area.is_exceeded(taking_part, frame_pixels) {
             return None;

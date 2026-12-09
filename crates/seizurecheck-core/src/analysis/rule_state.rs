@@ -635,6 +635,7 @@ impl Analyzer {
                     newest.frame_pixels,
                     number,
                     newest.window_from,
+                    &self.bands,
                 )
             });
             let found = Found {

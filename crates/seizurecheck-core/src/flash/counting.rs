@@ -624,15 +624,9 @@ impl Counter {
                     },
                 );
             } else {
-                visit_runs_from(
-                    runs_of_band,
-                    width,
-                    first_row,
-                    window_from,
-                    |_, column, row, _| {
-                        area.include(column, row);
-                    },
-                );
+                for (row, runs_of_row) in (first_row..).zip(runs_of_band.chunks_exact(width)) {
+                    include_row(&mut area, runs_of_row, row, window_from);
+                }
                 area.under = [area.pixels; RunReadings::COUNT];
             }
             area
@@ -774,6 +768,30 @@ impl<'a> WithRuns<'a> {
         // are.
         self.place[index].frame() >= self.window_from
     }
+}
+
+/// Adds to `area` the pixels of row `row` whose run in `runs`, the row's runs at one ring place, is
+/// from `window_from` on: one count and one rectangle from the first and the last of them, the
+/// same as [`FlashArea::include`] for each pixel.
+fn include_row(area: &mut FlashArea, runs: &[Run], row: usize, window_from: FrameNumber) {
+    let inside = |run: &Run| run.frame() >= window_from;
+    let pixels = runs.iter().filter(|run| inside(run)).count();
+    if pixels == 0 {
+        return;
+    }
+    let column = |at: Option<usize>| {
+        u32::try_from(at.expect("a row with a pixel inside has a first and a last"))
+            .expect("a column fits in 32 bits")
+    };
+    let row = u32::try_from(row).expect("a row fits in 32 bits");
+    let bounds = Bounds {
+        left: column(runs.iter().position(inside)),
+        top: row,
+        right: column(runs.iter().rposition(inside)) + 1,
+        bottom: row + 1,
+    };
+    area.pixels += u64::try_from(pixels).expect("a count of pixels fits in 64 bits");
+    area.bounds = Some(area.bounds.map_or(bounds, |before| before.union(bounds)));
 }
 
 /// Calls `visit` with the index in `runs`, the column, the row and the run of

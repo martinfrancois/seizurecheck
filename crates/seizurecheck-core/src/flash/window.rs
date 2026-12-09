@@ -7,7 +7,7 @@
 //! see `docs/adr/0049-flash-area-windows-scale-with-the-frame.md`.
 
 use super::counting::Bounds;
-use crate::bands::Bands;
+use crate::bands::{BAND_ROWS, Bands};
 
 /// How many pixels of a set lie above and left of each grid corner.
 #[derive(Clone, Debug, Default)]
@@ -123,18 +123,35 @@ impl Integral {
     /// The window of `width` by `height` pixels that holds the most pixels
     /// of the set: the count, and the place of the first such window in row
     /// order.
-    pub(crate) fn densest_window(&self, width: u32, height: u32) -> (u32, Bounds) {
+    ///
+    /// The rows of positions are searched in groups of [`BAND_ROWS`] on the threads of `bands`. Each
+    /// group keeps its first place with the most pixels, if any holds one; the groups are joined in
+    /// row order, a later one's place kept only when it holds more, so the place is the first in row
+    /// order on any number of threads (ADR 0371).
+    pub(crate) fn densest_window(&self, width: u32, height: u32, bands: &Bands) -> (u32, Bounds) {
         let positions = self.positions(width, height);
-        let mut best = (0, 0, 0);
-        for top in 0..positions.rows {
-            for left in 0..positions.columns {
-                let count = self.count(left, top, left + positions.width, top + positions.height);
-                if count > best.0 {
-                    best = (count, left, top);
+        let groups = (0..positions.rows)
+            .step_by(BAND_ROWS)
+            .map(|top| top..(top + BAND_ROWS).min(positions.rows))
+            .collect();
+        let of_groups = bands.run(groups, |tops| {
+            let mut best = (0, 0, 0);
+            for top in tops {
+                for left in 0..positions.columns {
+                    let count =
+                        self.count(left, top, left + positions.width, top + positions.height);
+                    if count > best.0 {
+                        best = (count, left, top);
+                    }
                 }
             }
-        }
-        let (count, left, top) = best;
+            best
+        });
+        let (count, left, top) =
+            of_groups.into_iter().fold(
+                (0, 0, 0),
+                |best, group| if group.0 > best.0 { group } else { best },
+            );
         let edge = |pixels: usize| u32::try_from(pixels).expect("a frame edge fits in 32 bits");
         (
             count,
@@ -268,6 +285,89 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_densest_window_is_the_first_in_row_order_whatever_the_threads() {
+        // A case: which pixels are members, the window's width and height, and the count and
+        // place expected.
+        type Case<'a> = (
+            &'a (dyn Fn(usize) -> bool + Sync),
+            (u32, u32),
+            (u32, Bounds),
+        );
+        // A frame 5 pixels wide and 40 high has 39 rows of positions for a window 2 high, in
+        // groups of 16 rows: 0 to 15, 16 to 31 and 32 to 38. Three blocks of 2 x 2 members, at
+        // column 1 and row 3 and at column 2 and row 10 in the first group, and at column 2 and
+        // row 30 in the second, hold 4 members each: the first in row order wins, within its group
+        // and across the groups. A block of 3 x 2 at row 30 holds 6 in a window of 3 x 2, more
+        // than the block at row 3, so it wins from the later group, and one at row 36 wins from
+        // the last group, which has fewer rows. Of two blocks of 2 x 2 at column 3 and row 5 and
+        // at column 0 and row 8, the one in the earlier row wins although it lies further right,
+        // and of two at columns 0 and 3 of row 20, the one further left.
+        // A window as large as the frame has one place.
+        let block = |left: usize, top: usize, width: usize| {
+            move |index: usize| {
+                let (row, column) = (index / 5, index % 5);
+                (top..top + 2).contains(&row) && (left..left + width).contains(&column)
+            }
+        };
+        let (first, same_group, later) = (block(1, 3, 2), block(2, 10, 2), block(2, 30, 2));
+        let (wider, last_group) = (block(1, 30, 3), block(2, 36, 3));
+        let (right_above, left_below) = (block(3, 5, 2), block(0, 8, 2));
+        let (left, right) = (block(0, 20, 2), block(3, 20, 2));
+        let at = |left, top, right, bottom| Bounds {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let cases: [Case<'_>; 7] = [
+            (
+                &|index| first(index) || same_group(index) || later(index),
+                (2, 2),
+                (4, at(1, 3, 3, 5)),
+            ),
+            (
+                &|index| first(index) || wider(index),
+                (3, 2),
+                (6, at(1, 30, 4, 32)),
+            ),
+            (
+                &|index| first(index) || last_group(index),
+                (3, 2),
+                (6, at(2, 36, 5, 38)),
+            ),
+            (
+                &|index| right_above(index) || left_below(index),
+                (2, 2),
+                (4, at(3, 5, 5, 7)),
+            ),
+            (
+                &|index| left(index) || right(index),
+                (2, 2),
+                (4, at(0, 20, 2, 22)),
+            ),
+            (&|_| false, (2, 2), (0, at(0, 0, 2, 2))),
+            (
+                &|index| first(index) || later(index),
+                (5, 40),
+                (8, at(0, 0, 5, 40)),
+            ),
+        ];
+        let mut set = Integral::default();
+        for (members, (window_width, window_height), expected) in cases {
+            for count in [1, 2, 3, 16] {
+                let threads = NonZeroUsize::new(count).expect("at least one thread");
+                let bands = Bands::with_threads(5, threads).expect("threads");
+                set.fill(5, 40, &bands, members);
+                assert_eq!(
+                    set.densest_window(window_width, window_height, &bands),
+                    expected,
+                    "window {window_width} x {window_height} on {count} threads"
+                );
             }
         }
     }
