@@ -6,6 +6,8 @@ name: Issue audit
 # docs/adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md
 
 on:
+  push:
+    branches: [probe/issue-audit-318]
   issues:
     types: [opened, edited, labeled, unlabeled, assigned, unassigned, closed, reopened]
   # pull_request_target, so that a pull request from a fork gets a token that may write issues.
