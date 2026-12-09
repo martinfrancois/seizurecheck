@@ -16,7 +16,9 @@
         { "type": "generic", "path": "crates/seizurecheck-core/Cargo.toml" },
         { "type": "generic", "path": "crates/seizurecheck-decode/Cargo.toml" },
         { "type": "generic", "path": "xtask/Cargo.toml" },
-        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" }
+        { "type": "generic", "path": "crates/seizurecheck-decode/fuzz/Cargo.toml" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" },
+        { "type": "toml", "path": "crates/seizurecheck-decode/fuzz/Cargo.lock", "jsonpath": "$.package[?(!@.source)].version" }
       ]
     }
   }

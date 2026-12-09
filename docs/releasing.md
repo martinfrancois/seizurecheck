@@ -420,6 +420,14 @@ crates. A new crate that requires another one, such as
 `release-please-config.json`. The test `release_please_raises_every_version_of_the_workspace`
 fails until both are there.
 
+The fuzz target of `crates/seizurecheck-decode/fuzz` is a workspace of its own, with its own
+`Cargo.lock` that records the versions of `seizurecheck-core` and `seizurecheck-decode`. So its
+`version` line carries the marker too, and `extra-files` raises the crates of both lock files.
+The same test finds each `Cargo.lock` under the repository root, outside dot directories and
+build output, and fails when `extra-files` does not list it, because `ci/check.sh` runs
+`cargo fetch --locked` on the fuzz target. The test reads the configuration and does not run
+release-please.
+
 ## Not done yet
 
 - [Issue 43](https://github.com/martinfrancois/seizurecheck/issues/43): what the first hosted run
