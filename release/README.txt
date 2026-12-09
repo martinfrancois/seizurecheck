@@ -7,6 +7,15 @@ where, when and why. A pass means the video stays within that standard's
 limits as seizurecheck measures them, and nothing more. seizurecheck never says that a
 video is safe.
 
+Install with Homebrew
+---------------------
+
+Homebrew installs the program on Linux and macOS.
+
+  brew install martinfrancois/tap/seizurecheck
+
+To use the downloaded archive directly, see "Before the first run" below.
+
 Run it
 ------
 
@@ -19,8 +28,12 @@ Run it
 Exit code 0: every checked rule set passes. 1: at least one fails. 2: no
 verdict, for example because the file is damaged.
 
-The program is one file with FFmpeg built in. Copy it into a directory on
-your PATH; it needs nothing else.
+To use these commands from any folder, put the program on your PATH. Homebrew
+does this at installation. To run the downloaded copy directly, open a terminal
+in the extracted folder and pass the path to your video.
+
+  Linux or macOS:       ./seizurecheck /path/to/video.mp4
+  Windows PowerShell:   .\seizurecheck.exe 'C:\path to\video.mp4'
 
 Before the first run
 --------------------

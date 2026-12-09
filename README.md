@@ -77,10 +77,10 @@ Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/readi
 
 </details>
 
-Once built ([Get started](#get-started)), one command checks a file:
+Once [installed](#get-started), check a video in a terminal.
 
 ```sh
-./target/release/seizurecheck my-video.mp4
+seizurecheck my-video.mp4
 ```
 
 Before you rely on a result:
@@ -90,7 +90,6 @@ Before you rely on a result:
 - **A pass is no promise.** A pass means the video meets that standard's limits as seizurecheck
   measures them. Some people react to video that passes every standard.
   [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists the known gaps.
-- **No release exists yet.** You build it from source. See [Status](#status).
 
 [Choosing a tool](#choosing-a-tool) · [Get started](#get-started) · [Usage](#usage) ·
 [What it checks](#what-it-checks) · [Status](#status) · [Licence](#licence) ·
@@ -99,26 +98,28 @@ Before you rely on a result:
 ## Choosing a tool
 
 Each cell about another tool comes from that tool's own pages and repository, checked on
-2026-12-07, and "Open source" also from a search of GitHub and GitLab; "?" means the pages do not
+2026-12-09, and "Open source" also from a search of GitHub and GitLab; "?" means the pages do not
 say. The [sources](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) give each
 tool's formats; please [report a cell](https://github.com/martinfrancois/seizurecheck/issues) that is wrong
 or out of date.
 
+Bold marks every Yes, the widest platform coverage and the most rule sets.
+
 | Tool | Free | Open source | Runs on | Reads | Rule sets | Pass certificate |
 | --- | --- | --- | --- | --- | --- | --- |
-| seizurecheck | ✅&nbsp;Yes | ✅&nbsp;Yes | Installed: Linux, macOS, Windows&nbsp;¹ | MP4, MOV, GIF [and&nbsp;more](#get-started) | 6: [WCAG, Trace 2024 proposal, ISO, BT.1702, Ofcom, NHK/JBA](#rule-sets) | ❌&nbsp;No |
-| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB) | ✅&nbsp;Yes |
-| [PEAT 1.6](https://trace.umd.edu/peat/) | ✅&nbsp;Yes&nbsp;² | ❌&nbsp;No | Installed: Windows | AVI (uncompressed RGB) | 1: WCAG | ❌&nbsp;No |
-| [EA IRIS](https://github.com/electronicarts/IRIS) | ✅&nbsp;Yes | ✅&nbsp;Yes | Installed: cross-platform | MP4, AVI (tested) | 0: none named | ❌&nbsp;No |
-| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | Website (upload) | ? | 3: BT.1702, Ofcom, Japan (NAB) | ✅&nbsp;Yes |
-| [OnlineFlashTest.com](https://www.onlineflashtest.com/) | ❌&nbsp;No | ❌&nbsp;No | Website (upload) | MOV, MXF | 1: Ofcom | ✅&nbsp;Yes |
-| [Video Audit](https://video-audit.com/free-tool) | ✅&nbsp;Yes&nbsp;³ | ❌&nbsp;No | In the browser, no upload&nbsp;³ | MP4, MOV, WebM +3&nbsp;more | 4: WCAG, Trace 2024 proposal, Ofcom, NHK/JBA | ❌&nbsp;No&nbsp;³ |
-| [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | ✅&nbsp;Yes | ✅&nbsp;Yes | In the browser, no upload | What your browser plays | 1: WCAG | ❌&nbsp;No |
+| seizurecheck | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: Linux, macOS, Windows | MP4, MOV, MKV, WebM, AVI, MXF, GIF [and&nbsp;more](#what-it-reads) | **6: [WCAG, Trace 2024 proposal, ISO, BT.1702, Ofcom, NHK/JBA](#rule-sets)** | ❌&nbsp;No |
+| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB) | **✅&nbsp;Yes** |
+| [PEAT 1.6](https://trace.umd.edu/peat/) | **✅&nbsp;Yes**&nbsp;¹ | ❌&nbsp;No | Installed: Windows | AVI, uncompressed or with a codec installed on the computer | 1: WCAG | ❌&nbsp;No |
+| [EA IRIS](https://github.com/electronicarts/IRIS) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: cross-platform | None named; its tests use MP4, AVI | 0: none named | ❌&nbsp;No |
+| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | ? | 3: BT.1702, Ofcom, Japan (NAB) | **✅&nbsp;Yes** |
+| [OnlineFlashTest.com](https://www.onlineflashtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | MXF, MOV, [others through FFmpeg or DirectShow](https://www.onlineflashtest.com/AcceptedFormats.aspx) | 1: Ofcom | **✅&nbsp;Yes** |
+| [Video Audit](https://video-audit.com/free-tool) | **✅&nbsp;Yes**&nbsp;² | ❌&nbsp;No | **In the browser, no upload**&nbsp;² | MP4, MOV, WebM, MKV, AVI, M4V | 4: WCAG, Trace 2024 proposal, Ofcom, NHK/JBA | ❌&nbsp;No&nbsp;² |
+| [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | **In the browser, no upload** | What your browser plays | 1: WCAG | ❌&nbsp;No |
 
-¹ Verdicts from a build on macOS or Windows are not yet compared with Linux, see [Status](#status).<br>
-² Not for material made commercially for television, film, home entertainment or games.<br>
-³ The free tool in the browser. Its cloud tiers, from $29 a month as early access, upload the
-video, and the Pro tier adds a pass certificate.
+¹ Not for material made commercially for television, film, home entertainment or games.<br>
+² The free tool in the browser; its [pricing page](https://video-audit.com/pricing#plans) lists
+fewer rule sets for it: WCAG, Trace 2024 proposal and part of Ofcom. Its cloud tiers, from $29 a
+month as early access, upload the video, and the Pro tier adds a pass certificate.
 
 ### Where seizurecheck works differently
 
@@ -133,20 +134,70 @@ The evidence for each point is on
 
 ### When another tool fits better
 
-No tool's pass is a guarantee: Ofcom calls automatic testing devices ["not a guarantee of
-compliance"](https://www.thedpp.com/downloads). Another tool fits better when:
+No tool's pass is a guarantee. The UK broadcasters' list of test devices notes: ["Ofcom has stated
+that use of automatic testing devices is not a guarantee of compliance with the Broadcasting
+Code"](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf#page=1).
+Another tool fits better when:
 
-- **You need a result today without installing anything.** [Video Audit's free tool](https://video-audit.com/free-tool) and
-  [Flash Lint](https://github.com/rajathtirumangalam/flashlint) run in the browser, and the video stays on your device.
-- **You deliver to a UK broadcaster.** [ITV](https://assets.ctfassets.net/870j9u9p7ed7/2OA0ey8lWCqz7Ofk5seQRW/9f7485edc3188709cee3cf8e7b74415c/ITV_AS11_PROGRAMME_DELIVERY_SPECIFICATION_Version_6.4_AUGUST_2024.pdf), for example, asks for a pass certificate from a device
-  that meets Ofcom's guidance, such as [HardingFPA](https://www.hardingfpa.com/). seizurecheck is
-  not on the [UK list of test devices](https://www.thedpp.com/downloads).
+- **You want to check a file in your browser.**
+  [Video Audit's free tool](https://video-audit.com/free-tool) and
+  [Flash Lint's live tool](https://rajathtirumangalam.github.io/flashlint/) run in the browser, and
+  the video stays on your device.
+- **You deliver to a UK broadcaster.**
+  [ITV](https://assets.ctfassets.net/870j9u9p7ed7/2OA0ey8lWCqz7Ofk5seQRW/9f7485edc3188709cee3cf8e7b74415c/ITV_AS11_PROGRAMME_DELIVERY_SPECIFICATION_Version_6.4_AUGUST_2024.pdf#page=23),
+  for example, asks for a pass certificate from a device that meets Ofcom's guidance, such as
+  [HardingFPA Desktop](https://www.hardingfpa.com/hardingfpa-for-broadcast/broadcast-industry/hardingfpa-desktop/).
+  seizurecheck is not on the
+  [UK list of test devices](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf#page=2).
 - **You check a live source.** HardingFPA takes live SDI or HDMI; seizurecheck checks files only.
 
 ## Get started
 
-No release exists yet, so you build seizurecheck from source, here on Debian or Ubuntu. Steps 1 to
-4 took about 2 minutes in a Debian 13 container on 8 processors, downloads included (2026-12-07):
+On macOS or Linux, install with [Homebrew](https://github.com/martinfrancois/homebrew-tap#install-seizurecheck) and check your video in a terminal.
+
+```sh
+brew install martinfrancois/tap/seizurecheck
+seizurecheck video.mp4
+```
+
+Replace `video.mp4` with your file's path. You can drag the file into the terminal to enter its path.
+On Linux x86-64 the Homebrew install and the first verdict on the [demo clip](docs/demo/intro.mp4)
+took 7.8 seconds on 2026-12-10.
+
+**Install from a release archive**
+
+1. Download your [v0.1.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.1.0)
+   archive and [checksums.txt][checksums] into the same folder.
+   - Linux: [x86-64][linux-x64] or [ARM64][linux-arm].
+   - macOS: [Apple silicon][mac-arm] or [Intel][mac-intel].
+   - Windows: [x86-64][windows].
+2. Check the archive before opening it. On Linux run `sha256sum seizurecheck-*.tar.gz`, on
+   macOS `shasum -a 256 seizurecheck-*.tar.gz`, or in Windows PowerShell
+   `Get-FileHash -Algorithm SHA256 seizurecheck-*.tar.gz | Select-Object -ExpandProperty Hash`.
+   The digest must match the `SHA256` line for that filename, ignoring letter case. To check who
+   built it, run [`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify)
+   on the archive with `--repo martinfrancois/seizurecheck`.
+3. Extract the archive and open a terminal in the folder it creates. On macOS or Windows, if the
+   system blocks the program, follow [Before the first run][first-run] in the archive's README.
+4. Run `./seizurecheck /path/to/video.mp4` on Linux or macOS, or
+   `.\seizurecheck.exe 'C:\path to\video.mp4'` in PowerShell. Replace the example path with
+   your video's path. The terminal shows the verdicts and names the [HTML report](docs/reading-the-output.md).
+
+On Linux x86-64, downloading v0.1.0, checking it, extracting it and analysing the project's
+[short demo clip](docs/demo/intro.mp4) took 1.5 seconds on 2026-12-09.
+
+[checksums]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/checksums.txt
+[linux-x64]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-x86_64-unknown-linux-musl.tar.gz
+[linux-arm]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-aarch64-unknown-linux-musl.tar.gz
+[mac-arm]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-aarch64-apple-darwin.tar.gz
+[mac-intel]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-x86_64-apple-darwin.tar.gz
+[windows]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-x86_64-pc-windows-msvc.tar.gz
+[first-run]: https://github.com/martinfrancois/seizurecheck/blob/v0.1.0/release/README.txt#L25-L44
+
+### Build from source
+
+On Debian or Ubuntu, run the commands below. Steps 1 to 4 took about two minutes in a Debian 13
+container on eight processors, including downloads, on 2026-12-07.
 
 ```sh
 # 1. The tools the build needs: a C compiler, libclang, curl, git, and xz for the FFmpeg download
@@ -172,26 +223,22 @@ cargo build --release --locked -p seizurecheck-cli
 On another system, install [rustup](https://rustup.rs), a C compiler, libclang, and `curl` and
 `tar` with xz support, then run steps 3 to 5.
 
-Then check your own file, with its name in place of `my-video.mp4`:
+### What it reads
 
-```sh
-./target/release/seizurecheck my-video.mp4
-```
+- A video you made or exported: MP4 or MOV from a phone, filmed upright or sideways, a video
+  editor or a screen recording.
+- An animation for a website or a game: GIF, animated WebP, APNG or AVIF.
+- Other video files: MKV, WebM, AVI, MXF, MPEG transport and program streams (TS, MPG), FLV, ASF,
+  Ogg, NUT and IVF.
+- Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 and MPEG-4 Part 2 streams.
 
-It reads:
-
-- a video you made or exported: MP4 or MOV from a phone, filmed upright or sideways, a video
-  editor or a screen recording;
-- an animation for a website or a game: GIF, animated WebP, APNG or AVIF;
-- other video files, such as WebM, MKV and AVI.
-
-The terminal shows the verdicts, and the HTML report holds the details;
-[Reading the output](docs/reading-the-output.md) explains both.
+A still PNG, JPEG or WebP image opens, but with one frame it has no flashes to count, so
+seizurecheck refuses it with [exit code 2](docs/reading-the-output.md#exit-codes).
 
 ## Usage
 
-The examples write `seizurecheck` for `./target/release/seizurecheck`. Copy the program into a
-directory on your PATH to run it by that name from anywhere.
+The examples use `seizurecheck` on your PATH. From the extracted folder, use `./seizurecheck`
+on Linux or macOS, or `.\seizurecheck.exe` in Windows PowerShell.
 
 ```sh
 seizurecheck video.mp4                                   # every rule set, summary on screen, HTML report
@@ -225,9 +272,9 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | --- | --- | --- |
 | [Screen size](docs/reading-the-output.md#the-viewing-condition) | WCAG and the Trace proposal assume a 1920 by 1080 CSS-pixel display, the Trace Center's test video size; the summary names it ([ADR 0021](docs/adr/0021-viewing-condition-default-with-override.md)). For [content of a web page](docs/reading-the-output.md#checking-content-of-a-web-page), state the size the page shows it at. | `--shown-at`, `--screen`, `--distance` |
 | [Viewing distance](docs/reading-the-output.md#the-viewing-condition) | Patterns are seen from 3.2 to 9 picture heights, the two published for home television; the summary names it ([ADR 0339](docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)). | `--screen`, `--distance` |
-| [Memory](docs/reading-the-output.md#how-many-threads-the-analysis-takes) | About 2 GB at 1920 by 1080, 8 GB at 3840 by 2160; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0337](docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)). | `--memory-mb`, fewer rule sets |
-| [HDR](docs/what-makes-seizurecheck-different.md) | Measures SDR, PQ and HLG in cd/m2; refuses a colour description it has no model for ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)). | |
-| [Damaged file](docs/reading-the-output.md#a-file-without-errors-is-no-proof-that-it-is-complete) | No verdict for damage it finds, with the reason and the place: a verdict could miss lost pictures ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)). | |
+| [Memory](docs/reading-the-output.md#how-much-memory-the-analysis-takes) | About 2 GB at 1920 by 1080, 8 GB at 3840 by 2160; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0337](docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)). | `--memory-mb`, fewer rule sets |
+| [HDR](docs/architecture/analysis-model.md#which-display-each-rule-set-assumes) | Measures SDR, PQ and HLG in cd/m2; refuses a colour description it has no model for ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)). | |
+| [Damaged file](docs/reading-the-output.md#damaged-and-cut-files) | No verdict for damage it finds, with the reason and the place: a verdict could miss lost pictures ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)). | |
 | [Time range](docs/reading-the-output.md#checking-a-time-range) | Checks the whole file; with a range, a pass covers that range only ([ADR 0154](docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md)). | `--from`, `--to` |
 | [Interlaced video](docs/reading-the-output.md#interlaced-video) | Measures the frames as decoded and, where the field model admits the file, each field on its own; a rule set fails when either fails ([ADR 0364](docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md)). | |
 
@@ -273,11 +320,11 @@ red flashes, SDR and HDR.
 
 | Identifier | Rule set and edition | Who it is for | Patterns | Also |
 | --- | --- | --- | --- | --- |
-| `wcag-2-3-1` | [WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html), one check for all three ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | |
-| `trace-2024` | [Trace Center 2024 proposal](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
+| `wcag-2-3-1` | Success Criterion 2.3.1 of [WCAG 2.0](https://www.w3.org/TR/WCAG20/#seizure-does-not-violate), [2.1](https://www.w3.org/TR/WCAG21/#three-flashes-or-below-threshold) and [2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), one check for all three ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | |
+| `trace-2024` | [Trace Center 2024 proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
 | `iso-9241-391` | [ISO 9241-391:2016](https://www.iso.org/standard/56350.html), first edition of 1 February 2016 | Any screen content; it names games ([digest](docs/standards/iso-9241-391-2016.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `itu-r-bt1702-3` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `ofcom-annex-1` | [Ofcom Guidance Notes, Section 2, Annex 1](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf), issue of 18 July 2017 | UK television ([digest](docs/standards/ofcom-annex-1-2017.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `itu-r-bt1702-3` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702-3-202311-I/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `ofcom-annex-1` | [Ofcom Guidance Notes, Section 2, Annex 1](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf#page=19), issue of 18 July 2017 | UK television ([digest](docs/standards/ofcom-annex-1-2017.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
 | `nhk-jba-2020` | [NHK/JBA guideline](https://j-ba.or.jp/stance/jba103852.html), revision of 1 April 2020 | Japanese television, animation included ([digest](docs/standards/nhk-jba-2020.md)) | ✅&nbsp;Yes | Scene changes |
 
 ¹ When flashing near the limit fills 80% of any five seconds; it changes no verdict
@@ -321,18 +368,22 @@ To tell:
   analysis gives the listed verdict.
   [Reference dispositions](docs/reference-set/trace-disagreements.md) give the evidence for the
   other 21.
-- **Two broadcasts Ofcom ruled on.** The maintainer's recordings of both get the
-  Ofcom fail that [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668)
-  and [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf)
-  record ([what this shows and what it does not](docs/adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)).
+- **Two broadcasts Ofcom ruled on.** The maintainer's recordings of both get the Ofcom fail that
+  [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668#page=5)
+  and
+  [bulletin 287](https://www.ofcom.org.uk/__data/assets/pdf_file/0020/51662/issue_287.pdf#page=7)
+  record
+  ([what this shows and what it does not](docs/adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)).
 - **NHK/JBA.** No published test videos exist; tests the project generates hold its limits.
 
 ## Status
 
-- **No release yet.** You build from source ([Get started](#get-started)).
-- **Linux only compared so far.** Verdicts from macOS and Windows builds are not yet compared with
-  Linux on a native machine
-  ([ADR 0297](docs/adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
+- **First release.** [v0.1.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.1.0)
+  ships binaries for five targets. [Get started](#get-started) lists the downloads.
+- **Platform comparison.** For v0.1.0, Linux, Windows and macOS gave the same verdicts and
+  report digests on [55 public footage checks](https://github.com/martinfrancois/seizurecheck/pull/631#issuecomment-7565443522).
+  The main macOS run covered 53. A [separate run](https://github.com/martinfrancois/seizurecheck/actions/runs/48353993795)
+  checked the two 4K files on both Apple silicon and Intel.
 - **Breaking changes until 1.0.0.** Any minor release may change options, the report, the exit
   codes or the library; the changelog lists each change and what to do instead
   ([ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)).
@@ -342,9 +393,9 @@ To tell:
 - seizurecheck: Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 - The [FFmpeg](https://ffmpeg.org) inside the program:
   [LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Its source with
-  the changes is on the releases of
-  [ffmpeg-decode-static](https://github.com/martinfrancois/ffmpeg-decode-static/releases);
-  [docs/releasing.md](docs/releasing.md) says how to build seizurecheck with a changed FFmpeg.
+  the changes is on the [FFmpeg build used in v0.1.0](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.3-3), and you
+  can [build seizurecheck with a changed FFmpeg](docs/releasing.md#build-with-a-changed-ffmpeg).
+- Each archive lists the other code it ships and its licences in `THIRD-PARTY.txt` and `ffmpeg/licenses/`.
 
 ## Contributing
 

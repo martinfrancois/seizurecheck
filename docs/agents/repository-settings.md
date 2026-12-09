@@ -27,6 +27,7 @@ updates the setting's row here in the same pull request.
 | Actions, General | Artifact retention of at least 7 days | `release.yml` keeps the archives of a dry run for 7 days, as [Releasing](../releasing.md#dry-run) says |
 | GitHub Apps | Renovate has access to the repository, with read access to Dependabot alerts | `renovate.json` and [ADR 0296](../adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md) |
 | About | The description of [ADR 0328](../adr/0328-the-name-is-seizurecheck.md) | What a visitor reads first |
+| About | Website `https://seizurecheck.com` | The link beside the description. The domain of [ADR 0328](../adr/0328-the-name-is-seizurecheck.md) and `www.seizurecheck.com`, with or without a path, answer with a 302 redirect to the repository, which martinfrancois set up at Cloudflare, outside GitHub |
 
 Wiki and projects are off. Nothing in the repository uses them.
 
@@ -43,10 +44,14 @@ gh api "repos/$repo" --jq '{visibility, default_branch, has_issues, has_discussi
   has_projects, allow_merge_commit, allow_squash_merge, allow_rebase_merge,
   squash_merge_commit_title, squash_merge_commit_message, allow_update_branch, allow_auto_merge,
   secret_scanning: .security_and_analysis.secret_scanning.status,
-  push_protection: .security_and_analysis.secret_scanning_push_protection.status, description}'
+  push_protection: .security_and_analysis.secret_scanning_push_protection.status, description,
+  homepage}'
 # visibility "public", default_branch "main", has_issues and has_discussions true, has_wiki,
 # has_projects and allow_merge_commit false, the other allow_ keys true, "PR_TITLE", "PR_BODY",
-# secret_scanning and push_protection "enabled", and the description of ADR 0328
+# secret_scanning and push_protection "enabled", the description of ADR 0328, and
+# homepage "https://seizurecheck.com"
+curl -sI https://seizurecheck.com/any/path | grep -i -E '^(HTTP|location)'
+# HTTP/2 302 and location: https://github.com/martinfrancois/seizurecheck
 gh api graphql -f query='{repository(owner: "martinfrancois", name: "seizurecheck") {
   discussionCategory(slug: "ideas") {name}}}' --jq .data.repository.discussionCategory.name
 # Ideas

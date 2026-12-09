@@ -61,6 +61,15 @@ that followed.
   material, and none added by a sentence written only to carry it (martinfrancois, 2026-12-08:
   "wouldn't it make sense for example in rule sets in the readme to link to the standards?" and
   "also check if other things in the readme should have links").
+- A table cell states its facts and does not hand them to a link: the comparison's "Reads" cell
+  names the formats. Where the full list is too long, the cell names the common items and links
+  the list itself. A link lands on exactly what its text promises, the heading or the paragraph
+  about that thing, never only near it, such as the top of a page or a section on something else
+  (martinfrancois, 2026-12-09). An outside link leads to the source of what its text says as
+  directly as the source allows: a section anchor, `#page=N` on a PDF, a line link pinned to a
+  commit for code, never a home or downloads page where a deeper link exists. Where none exists,
+  the text says where on the page to look. This holds for the README and for every page a reader
+  reaches from it (martinfrancois, 2026-12-09).
 - One style throughout: sentence-case headings, bullets with `-`, the items of one list all with a
   bold lead-in or all without, "✅&nbsp;Yes" and "❌&nbsp;No" in every yes or no cell.
 - Details that do not serve a first visitor move to a page under `docs/` and are linked, rather
@@ -95,26 +104,26 @@ order:
    "photosensitive epilepsy (PSE)"; a list of four lines on what it reads, what it gives, where it
    runs and what it costs; and the start of the demo. Its two recordings together are taller
    than a screen ([The demo](#the-demo)). Right after them: the one command that checks a file,
-   and the three facts a reader must know before relying on a result, which are that motion
-   counts as flashing, that a pass is no promise that a video is harmless to everyone, and that
-   no release exists yet. The first screen serves the two readers who come most: a creator who exported a
+   and two limits a reader needs to interpret the result. Motion counts as flashing, and some
+   people react to video that passes every standard. The first screen serves a creator who exported a
    video and wants to know before posting it, and a web or game developer checking an animation.
    A broadcaster, who likely needs a certificate from a listed device, finds that in the
    comparison.
 2. **Choosing a tool** (goal 6, the person choosing): the comparison table, a list of where
    seizurecheck works differently, and a list of the cases where another tool fits better. It
-   comes before getting started because, with no release, getting started means building from
-   source, and the reader should be able to decide first. Among the surveyed READMEs that compare
+   comes before installation so the reader can decide which tool fits their video. Among the surveyed READMEs that compare
    themselves, a one-line comparison in the opening is common (6 of 12) and the full one sits near
    the end, around install or right after the demo; ripgrep, the one that says when the other
    tool is better, puts it before install.
 3. **Get started** (goal 2, the interested reader). The shortest true path from landing on the
    page to a first verdict, as numbered commands that were run in a clean container, with the
-   measured time and the date. The first verdict is on `docs/demo/intro.mp4`, then one command for
-   the reader's own file and a list of what it reads, in this order: a video they made or exported
-   (MP4 or MOV from a phone, an editor or a screen recording), a GIF or other animation for the
-   web, other video files. Every command shown works as written, apart from the name of the
-   reader's own file, which the text says to put in.
+   measured time and the date. List each available package-manager command first, followed by the published installer or
+   archive and a command for the reader's own video. Use the same order in `release/README.txt`.
+   Only list a channel after it installs a published release. Run the demo clip in the build-from-source instructions, where the
+   checkout contains it. Under "What it reads", list the formats in this order: a video they made or exported (MP4 or MOV from a phone, an editor or a
+   screen recording), a GIF or other animation for the web, other video files, bare streams. The
+   comparison's "Reads" cell links that heading. Every command shown works as written, apart from
+   the name of the reader's own file, which the text says to put in.
 4. **Usage** (goal 3, the user who looks something up): the examples, what a run writes, what can
    change a result, the options and the exit codes. "What can change a result" is a table of the
    conditions (screen size, viewing distance, memory, HDR, damaged files, time ranges, interlaced
@@ -149,8 +158,7 @@ every heading as well, so keep the line short and update it when a section's hea
     ([ADR 0007](../adr/0007-definite-verdict-per-standard-and-version.md));
   - the "not yet" list of what seizurecheck does not do
     ([ADR 0026](../adr/0026-version-1-scope-files-in-verdicts-out.md));
-  - in Status, that no release exists and that macOS and Windows verdicts are not yet compared
-    natively ([ADR 0297](../adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md));
+  - in Status, link the published release and give the scope and results of the native comparison ([ADR 0297](../adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md));
   - the broadcast evidence in the terms of
     [ADR 0347](../adr/0347-the-recordings-the-owner-holds-complete-the-broadcast-gate-for-the-first-release.md)
     and [ADR 0345](../adr/0345-the-platform-comparison-covers-the-files-every-runner-can-fetch.md):
@@ -201,7 +209,12 @@ The comparison is there to save the reader the work of comparing, not to rank to
 - A cell shows its value as plainly as the other rows do: the same form in every row of a column,
   such as "Rule sets" as the count followed by the names, with the same short names in every row
   and in the order of the README's rule sets table. Where the tool's own page does not say which
-  rule set a name means, keep the page's name, such as "Japan (NAB)". No bold in the table.
+  rule set a name means, keep the page's name, such as "Japan (NAB)".
+- Bold marks the best value of each column, whichever tool has it, also where another tool wins,
+  such as "Pass certificate". In a yes or no column every "Yes" is bold. In "Runs on", "Reads" and
+  "Rule sets" the widest value wins. A column with no clear best has no bold. One short line above
+  the table says what bold means (martinfrancois, 2026-12-09, asked whether the best value in each
+  column should be bold again: "Bring it back").
 
 ## The demo
 
@@ -261,6 +274,8 @@ Nothing in the README may itself be a seizure risk:
 - A rule set added or renamed: the rule set table, held to `--help` by
   `the_rule_set_table_names_every_identifier_of_the_help_and_no_other`, and the comparison table's
   seizurecheck row.
+- A container added to or removed from `CONTAINERS` in `crates/seizurecheck-decode/src/ffi/mod.rs`:
+  the list under "What it reads", and the comparison's "Reads" cell for a common format.
 - A change to the summary's wording, or to a verdict on the demo clips: record the demo again.
   A change to the clips' picture in `xtask/src/smoke.rs`: run `docs/demo/clips.sh` too.
   `docs/demo/record.sh check`, a step of `ci/check.sh`, fails while `pass.txt` or `fail.txt`
@@ -271,5 +286,5 @@ Nothing in the README may itself be a seizure risk:
   [Documentation and writing](documentation-and-writing.md#keep-the-docs-true) says.
 - A change of the build steps or their tools: run the Get started commands again in a clean
   container and update the time and the date.
-- The first release: [Releasing](../releasing.md#the-readme-at-the-first-release) lists the
-  lines that change.
+- A new release: check the download links, checksums, platform list and version. Link each
+  archive of the new version before changing the install commands.

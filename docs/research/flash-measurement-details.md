@@ -120,7 +120,7 @@ Short names used in the tables:
 |---|---|---|
 | Harding manual | Warnings of 0.3 or 0.4 "for at least 80% of the most recent 5 seconds" | VERIFIED |
 | Harding FAQ | "persists for more than 4 seconds … deactivated during a full failure" | VERIFIED |
-| [PEAT user guide](https://trace.umd.edu/?p=719) | "at least one third of that required for ITC/Ofcom failure in at least 80% of the images" over any 5 s | VERIFIED |
+| [PEAT user guide, section 8](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/) | "at least one third of that required for ITC/Ofcom failure in at least 80% of the images" over any 5 s | VERIFIED |
 | IRIS config and README | Frames with 4 to 6 transitions per second must fill at least 4 s of a 5 s window | VERIFIED |
 | Trace paper | The three standards "mention extended flashing … but none give any thresholds" | VERIFIED |
 | Takahashi and Tsukahara 1976, [doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7), Tables I to III | Responses to red flicker of 15 c/s began 0.4 to 4.2 s after the flicker started, on average 1.4 to 1.6 s | VERIFIED (read 2026-12-07) |

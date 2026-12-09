@@ -30,10 +30,10 @@ and the HTML report as one file that never animates;
 [`example-report.html`](../crates/seizurecheck-report/tests/data/example-report.html) shows one.
 The `seizurecheck-decode` crate reads a video file or an animated image through a decode-only
 FFmpeg build and hands out its frames with exact timestamps and the colour description. Its tests
-pass on Linux. On macOS and Windows they passed on an earlier state of the crate, and
-[local CI](agents/local-ci.md) says what is unverified there. The `seizurecheck-testgen` crate
-renders test definitions, the Trace Center's among them, to frames in memory with the expected
-verdict per standard, and `seizurecheck-cli` is the command.
+pass on Linux, macOS and Windows, as
+[Local CI and platforms](agents/local-ci.md#the-decoder-on-macos-and-windows) records. The
+`seizurecheck-testgen` crate renders test definitions, the Trace Center's among them, to frames in
+memory with the expected verdict per standard, and `seizurecheck-cli` is the command.
 
 ## Decision records
 
@@ -838,7 +838,7 @@ UNVERIFIED marks.
 ## Releases
 
 - [Releasing](releasing.md): what a release holds, how to cut one, how to rebuild an archive and
-  compare it with a published one, and what the first release run must still confirm
+  compare it with a published one, and the results of the first release
 - [First-release checklist](first-release-checklist.md): each gate of the first release with its
   evidence on a named commit, its open work or a change of the requirement that is not in
   force yet, and the commands that refresh the evidence

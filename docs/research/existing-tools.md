@@ -14,27 +14,31 @@ and [pattern hazards](pattern-hazards.md).
 
 ## Harding FPA
 
-Commercial analyser by Cambridge Research Systems (CRS) with Whitedot, sold "since 2001", product
-version 6, analysis algorithm FPA v3.5 (v2.5 for legacy SD)
-([hardingfpa.com](https://www.hardingfpa.com/)).
+Commercial analyser by Cambridge Research Systems (CRS) with Whitedot, sold "since 2001"
+([hardingfpa.com](https://www.hardingfpa.com/)). Its
+[Desktop page](https://www.hardingfpa.com/hardingfpa-for-broadcast/broadcast-industry/hardingfpa-desktop/)
+names "Version 7"; in January 2026 the same page named product version 6 with the analysis algorithm
+FPA v3.5, v2.5 for SD tape
+(["Technical Features" under Overview, archived](https://web.archive.org/web/20260113024325/https://www.hardingfpa.com/hardingfpa-for-broadcast/broadcast-industry/hardingfpa-desktop/)).
 
-- Status in the UK: its site calls it "an allowable PSE device according to DPP Technical Standards
-  v4.0 and later". The UK broadcasters' delivery body granted that status; Harding could not declare
-  it for itself. The [DPP device list
-  v3.4.1](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf)
-  lists products and algorithm versions only, with no test protocol or test material. [DPP012
-  v2.0](https://cdn-2.4sales.com/staging/2025-11/dpp012-production-and-post-production-commercial-guidance-v2.0[43].pdf)
+- Status in the UK: its
+  [Desktop page of January 2026](https://web.archive.org/web/20260113024325/https://www.hardingfpa.com/hardingfpa-for-broadcast/broadcast-industry/hardingfpa-desktop/)
+  called it "an allowable PSE device according to DPP Technical Standards v4.0 and later". The UK
+  broadcasters' delivery body granted that status; Harding could not declare it for itself. The
+  [DPP device list v3.4.1](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf)
+  lists products and algorithm versions only, with no test protocol or test material.
+  [DPP012 v2.0](https://cdn-2.4sales.com/staging/2025-11/dpp012-production-and-post-production-commercial-guidance-v2.0[43].pdf#page=4)
   asks for a certificate "to prevent multiple tests with different results".
 - Output: PDF pass certificates and heat maps.
 - Formats: base support is 1080p60 SDR; UHD, 8K and HDR (HLG, PQ, Dolby Vision) are paid extensions.
   Runs on Windows 10 and 11 and on macOS. Products: Desktop, Server, UK Digital, an FX plug-in, and
   a Viewer. A separate "legaliser" product changes footage to pass.
-- Modes, per [hardingtest.com](https://www.hardingtest.com/): "Ofcom/ITC", "Japan/NAB 2006 (Japan
-  Only)" and "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)". The HD manual 3.6.0
-  treats Ofcom and ITU as one mode. "Japan NAB 2006" is the 2006 Japanese text, without the 2020 HDR
-  rules. Neither Harding page says what NAB stands for, so the README's comparison
-  gives the mode as their page names it, "Japan (NAB)", rather than as NHK/JBA (checked
-  2026-12-07).
+- Modes, per [hardingtest.com's FAQ](https://www.hardingtest.com/#headingEight): "Ofcom/ITC",
+  "Japan/NAB 2006 (Japan Only)" and "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)".
+  The HD manual 3.6.0 treats Ofcom and ITU as one mode. "Japan NAB 2006" is the 2006 Japanese text,
+  without the 2020 HDR rules. Neither Harding page says what NAB stands for, so the README's
+  comparison gives the mode as their page names it, "Japan (NAB)", rather than as NHK/JBA (checked
+  2026-12-09).
 - Method, from its manuals and FAQ: per-pixel transitions of at least 20 cd/m2 "after compensation
   for motion and noise", then a search for the opposing transition; a per-pixel count of transitions
   in the most recent second; the verdict looks at "the most active 25% of the image frame"; all
@@ -42,30 +46,37 @@ version 6, analysis algorithm FPA v3.5 (v2.5 for legacy SD)
   transition, which lowers the allowed transitions from 6 to 3; extended-flash warnings for
   near-limit activity in at least 80% of the most recent 5 s; a pattern detector for stationary,
   regular patterns with an unpublished regularity limit.
-- What it does not publish: its red definition, its motion compensation, its accumulation rule,
-  its luminance mapping, and its warning thresholds in physical units. A licensee's manual gives
-  a red share. The [Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122) (page 110, read 2026-12-03), whose PSE analysis
-  uses the HardingFPA OEM interface library that Cerify licenses from CRS, defines a saturated red
-  as red exceeding 80% of the total colour content, and gives no colour-difference threshold. A CRS
-  paper, quoted second-hand, gives R/(R+G+B) ≥ 0.8 ([red flash
-  definitions](red-flash-definitions.md)). The [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) reports
-  Harding failing a video when flashing is "close to the guideline limit in more than 80% of video
-  frames in the last 5 s"; the Harding manual itself calls this a warning.
+- What it does not publish: its red definition, its motion compensation, its accumulation rule, its
+  luminance mapping, and its warning thresholds in physical units. A licensee's manual gives a red
+  share. The
+  [Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)
+  (page 110, read 2026-12-03), whose PSE analysis uses the HardingFPA OEM interface library that
+  Cerify licenses from CRS, defines a saturated red as red exceeding 80% of the total colour
+  content, and gives no colour-difference threshold. A CRS paper, quoted second-hand, gives
+  R/(R+G+B) ≥ 0.8 ([red flash definitions](red-flash-definitions.md)). The
+  [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/#S33) reports Harding failing a
+  video when flashing is "close to the guideline limit … in more than 80% of video frames in the
+  last 5 s"; the Harding manual itself calls this a warning.
 
 ## PEAT (Trace Center)
 
 The Photosensitive Epilepsy Analysis Tool, published by the Trace Center at the University of
-Maryland ([PEAT page](https://trace.umd.edu/peat/), [user guide](https://trace.umd.edu/?p=719)).
+Maryland ([PEAT page](https://trace.umd.edu/peat/),
+[user guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/)).
 
 - Version 1.6, dated 2017-02-15. Windows only. Reads AVI files only; screen capture "does not always
-  work". It needs an uncompressed bottom-up BI_RGB AVI.
+  work". Under Wine it opened only bottom-up uncompressed RGB24, MS Video 1 and Cinepak AVIs, and
+  MS Video 1 turned two near-limit passes into fails, so uncompressed input is the safe choice
+  ([issue 484](https://github.com/martinfrancois/seizurecheck/issues/484)).
 - Its analysis engine (PSEe) is copyright Cambridge Research Systems. Its licence bans commercial
   broadcast, film, home entertainment and game use. It was funded by NIDRR grants.
 - It applies the WCAG 2.0 rule: a 341 x 256 px area at 1024 x 768, and the WCAG 2.0 red formula (R −
   G − B) x 320. It reports general flash, red flash and extended-flash warnings (at least one third
   of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
   analysis.
-- Trace's page says PEAT is "breaking in slow motion": it is decaying with age. martinfrancois
+- Trace's page on its [open-source
+  tool](https://trace.umd.edu/open-source-photosensitive-epilepsy-analysis-tool/) says PEAT is
+  "breaking in slow motion": it is decaying with age. martinfrancois
   quoted this as the thing seizurecheck must avoid ([ADR 0034](../adr/0034-longevity-measures.md)).
 
 ## EA IRIS
@@ -137,12 +148,18 @@ no red rule.
 
 ## FFmpeg photosensitivity filter
 
-[`vf_photosensitivity.c`](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c),
-part of FFmpeg's libavfilter, LGPL. FFmpeg's filter documentation describes it as reducing "various
-flashes in video, so to help users with epilepsy". Options: `frames` (default 30), `threshold`,
-`skip`, `bypass` and `blend`. It averages an 8 x 8 grid of cells (`GRID_SIZE 8`) and sums RGB
-differences. It has no red rule and names no standard. Like Apple's code it changes footage; it does
-not give a verdict.
+[`vf_photosensitivity.c`](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavfilter/vf_photosensitivity.c)
+(FFmpeg 9.1), part of FFmpeg's libavfilter,
+[LGPL](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavfilter/vf_photosensitivity.c#L7). FFmpeg's
+[filter documentation](https://ffmpeg.org/ffmpeg-filters.html#photosensitivity) describes it as
+reducing "various flashes in video, so to help users with epilepsy".
+[Options](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavfilter/vf_photosensitivity.c#L58-L66):
+`frames` (default 30), `threshold`, `skip`, `bypass` and `blend`. It averages an 8 x 8 grid of cells
+([`GRID_SIZE 8`](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavfilter/vf_photosensitivity.c#L30))
+and
+[sums RGB differences](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavfilter/vf_photosensitivity.c#L178-L192).
+It has no red rule and names no standard. Like Apple's code it changes footage; it does not give a
+verdict.
 
 ## Luma (Includia)
 
@@ -164,12 +181,15 @@ claims conformance with WCAG 2.3.1 and ITU-R BT.1702-2.
 ## Other commercial QC tools
 
 Tektronix Cerify uses the HardingFPA OEM interface library under licence from CRS, as the front
-matter of its manual says. The PSE section of the [Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122) (page 110, read
-2026-12-03) offers an "Ofcom 2009 (UK)" and a "NAB 2006 (Japan)" mode and describes the red, flash and
-pattern failures against the UK limits. A red flash is a luminance flash whose flashing goes to and from a saturated
-red, and a saturated red is red exceeding 80% of the total colour content. The manual gives no
-colour-difference threshold. It also states the rules for luminance flashes, regular patterns and
-extended failures. The [7.5 manual](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.5.pdf) (page 89) says the same.
+matter of its manual says. The PSE section of the
+[Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)
+(page 110, read 2026-12-03) offers an "Ofcom 2009 (UK)" and a "NAB 2006 (Japan)" mode and describes
+the red, flash and pattern failures against the UK limits. A red flash is a luminance flash whose
+flashing goes to and from a saturated red, and a saturated red is red exceeding 80% of the total
+colour content. The manual gives no colour-difference threshold. It also states the rules for
+luminance flashes, regular patterns and extended failures. The
+[7.5 manual](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.5.pdf#page=101)
+(page 89) says the same.
 
 Interra BATON, Venera (which uses the CRS engine), Vidchecker (Telestream; see Vidcheck patent
 US10911797B2), Telestream Aurora and Vantage, Hybrik and Hitachi Flicker Check all report against
@@ -204,97 +224,119 @@ should be.
 - Published so far ([traceRERC on GitHub](https://github.com/traceRERC)): test media and proposed
   guidelines, no analysis code.
   - [pse-test-media](https://github.com/traceRERC/pse-test-media): a Python/OpenCV generator and
-    per-video definitions with expected results, BSD-3-Clause, last commit ef78542 on 2026-09-09.
+    per-video definitions with expected results, BSD-3-Clause. seizurecheck reads it at commit
+    ef78542 of 2026-09-09; its last commit is 5ab24fe of 2026-12-08.
     How seizurecheck uses it is described in [Trace test media](trace-test-media.md).
   - [pseGuidelines](https://github.com/traceRERC/pseGuidelines): the 2024 proposal
     (`pseGuidelines.md`, CC BY 4.0) and the original text from the paper (`guidelinesFromPaper.md`,
-    CC BY-ND 4.0), created 2024-12-17, last commit 48d0c20 on that day. Digest: [Trace 2024
+    CC BY-ND 4.0), created 2024-01-24, last commit 48d0c20 on 2024-12-17. Digest: [Trace 2024
     proposal](../standards/trace-2024-proposal.md).
 - Papers: Jordan and Vanderheiden 2024, the gap analysis behind the proposal
-  ([ACM](https://doi.org/10.1145/3694790), [author
-  manuscript](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/)); Jordan 2025, which describes how
-  the test videos are built ([DOI](https://doi.org/10.1007/978-3-031-93848-1_7),
+  ([ACM](https://doi.org/10.1145/3694790),
+  [author manuscript](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/)); Jordan 2025, which
+  describes how the test videos are built ([DOI](https://doi.org/10.1007/978-3-031-93848-1_7),
   [PMC](https://pmc.ncbi.nlm.nih.gov/articles/PMC12249941/)). The 2025 paper lists the existing
-  tools and says none of three it names strictly follows the standards, but it scores no tool. No
-  published per-tool score on Trace's videos was found, so seizurecheck publishing its own would be new.
+  tools and says none of the three open-source tools it names follows any published PSE standard
+  ([section 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC12249941/#S2)), but it scores no tool. No
+  published per-tool score on Trace's videos was found, so seizurecheck publishing its own would be
+  new.
 
 ## What a user gets from each tool
 
-Checked on 2026-12-07 at each tool's own page, repository or manual, for the comparison in the
+Checked on 2026-12-09 at each tool's own page, repository or manual, for the comparison in the
 [README](../../README.md#choosing-a-tool). The README's table
 is a short extract of this section: a change to one changes the other in the same pull request.
 Prices are those the pages state, without VAT.
 
-- **HardingFPA** (Cambridge Research Systems). Sold with an annual or perpetual licence, or
-  rented in the UK for a week or more; [no prices
-  published](https://www.hardingfpa.com/support/how-to-get-a-hardingfpa-system/). The
+- **HardingFPA** (Cambridge Research Systems). Sold with an annual or perpetual licence, or rented
+  in the UK for a week or more;
+  [no prices published](https://www.hardingfpa.com/support/how-to-get-a-hardingfpa-system/). The
   [Desktop](https://www.hardingfpa.com/hardingfpa-for-broadcast/broadcast-industry/hardingfpa-desktop/)
   runs on Windows 10 22H2 or later and macOS 13.6 or later, names "Version 7", checks "Ofcom, Japan
   NAB and ITU-R BT.1702 variants", reads MXF, MOV, AVI and MP4 files with file analysis depending on
   the licence, takes live SDI or HDMI, and shows "frame-by-frame results, colour-coded masks" and a
-  PDF certificate. Its method is not published. The UK broadcasters' [list of PSE test
-  devices](https://www.thedpp.com/downloads) (V3.4.1, last changed 28 February 2020) names it.
+  PDF certificate. Its method is not published. The UK broadcasters'
+  [list of PSE test devices](https://clearcast.co.uk/wp-content/uploads/2024/02/DPP-Supplement-PSE-Test-Devices-v3.4.1-1.pdf#page=2)
+  (V3.4.1, last changed 28 February 2020) names it.
 - **Online tests with the Harding analyser.** [HardingTest.com](https://hardingtest.com/pricing),
-  run by Vanderquest Limited, takes an upload and tests under Ofcom (ITC), Japan NAB 2006 or
-  ITU-R BT.1702-3 from £30, and "automatically emails you your pass or fail certificate"; page 2
-  of its report gives the "problem timecodes". [OnlineFlashTest.com](https://www.onlineflashtest.com/RateCard.aspx),
-  by Clearcast and Cambridge Research Systems, takes an upload of up to 4 GB and tests under
-  Ofcom's guidance for £50 (under 2 minutes) to £350 (under 240 minutes); its
-  [formats](https://www.onlineflashtest.com/AcceptedFormats.aspx) are MXF, QuickTime MOV and other
-  files of at least 5 seconds, up to 1920 by 1080, and its
-  certificate gives a [frame by frame analysis](https://www.onlineflashtest.com/HowItWorks.aspx)
-  of a failure. Both test the uploaded file on the services' own systems. None of the three
-  Harding pages says whether the analyser's source is available. A search on 2026-12-07 of
-  hardingfpa.com, hardingtest.com and onlineflashtest.com, of GitHub's repositories and code
-  (HardingFPA, Harding FPA, hardingtest, onlineflashtest) and of GitLab's projects found no
-  published source, so the README gives all three "❌&nbsp;No" for open source: open source means
-  the source is published under an open licence.
+  run by Vanderquest Limited, takes an upload and tests under Ofcom (ITC), Japan NAB 2006 or ITU-R
+  BT.1702-3 from £30, and its FAQ, under
+  ["What happens after I upload my video?"](https://hardingtest.com/#headingFour), says it
+  "automatically emails you your pass or fail certificate" and that page 2 of the report gives the
+  "problem timecodes". [OnlineFlashTest.com](https://www.onlineflashtest.com/Default.aspx), by
+  Clearcast and Cambridge Research Systems, takes an upload of
+  [up to 4 GB](https://www.onlineflashtest.com/HowItWorks.aspx) and tests under Ofcom's guidance for
+  [£50 (under 2 minutes) to £350 (under 240 minutes)](https://www.onlineflashtest.com/RateCard.aspx);
+  its [formats](https://www.onlineflashtest.com/AcceptedFormats.aspx) are MXF, QuickTime MOV and
+  other files of at least 5 seconds, up to 1920 by 1080, and its certificate gives a
+  [frame by frame analysis](https://www.onlineflashtest.com/HowItWorks.aspx) of a failure. Both test
+  the uploaded file on the services' own systems. None of the three Harding pages says whether the
+  analyser's source is available. A search on 2026-12-07 of hardingfpa.com, hardingtest.com and
+  onlineflashtest.com, of GitHub's repositories and code (HardingFPA, Harding FPA, hardingtest,
+  onlineflashtest) and of GitLab's projects found no published source, and a search of GitHub's
+  repositories and GitLab's projects for the same names on 2026-12-09 found none either, so the
+  README gives all three "❌&nbsp;No" for open source: open source means the source is published
+  under an open licence.
 - **PEAT 1.6** (Trace Center). [Free](https://trace.umd.edu/peat/), Windows only, reads AVI, and
-  states that it applies WCAG 2.0 Success Criterion 2.3.1. Its [user
-  guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/) shows
-  luminance and red flash activity as lines on a graph over time, marks failing areas in red, and
-  prints reports of the failures;
-  [issue 484](https://github.com/martinfrancois/seizurecheck/issues/484) records where its
-  measured behaviour differs. Its download is dated 2017-02-15, its analysis engine is
-  proprietary, and "Use of PEAT to assess material commercially produced for television
-  broadcast, film, home entertainment, or gaming industries is prohibited".
-- **EA IRIS.** [Free, BSD-3-Clause](https://github.com/electronicarts/IRIS), a C++ library, "The cross-platform library", with an
-  example console app, built from source with CMake and vcpkg. Its last tagged release is 1.1.0
-  of 2024-04-21; EA merged newer code on 2026-12-02 without a tag (commit 6b901dee). It names no standard, writes per-frame CSV or JSON results, and its README says it
-  "is not intended to guarantee, certify or otherwise validate" compliance.
-- **Flash Lint.** [Free, GPL-3.0](https://github.com/rajathtirumangalam/flashlint), runs in the
-  browser with nothing uploaded at its [live tool](https://rajathtirumangalam.github.io/flashlint/), applies WCAG 2.3.1 and 2.3.2 on a copy 128 to 256 pixels wide,
-  and gives timestamps and the measured value of each finding, which "Copy report" saves as
-  text. Its README says it "has not been
-  validated against clinical data or the official PEAT or Harding FPA tools".
-- **Formats in the README's "Reads" column** (checked 2026-12-07). HardingFPA Desktop: MXF, MOV,
-  AVI and MP4. PEAT: uncompressed bottom-up RGB (BI_RGB) AVI. OnlineFlashTest.com: MXF and MOV, with the codecs its
-  formats page lists. Video Audit: MP4, MOV, WEBM, MKV, AVI and M4V. Flash Lint's README: "formats
-  your browser can play", MP4 with H.264 or WebM working best. EA IRIS's README names no format;
-  its `vcpkg.json` builds OpenCV with FFmpeg, and its test videos are MP4 and AVI, so the README
-  gives "MP4, AVI (tested)". HardingTest.com's home page, FAQ and pricing page name no format, only lengths
-  from under 2 minutes to 4 hours, so the README gives "?".
+  states that it applies WCAG 2.0 Success Criterion 2.3.1. Its
+  [user guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/), in its
+  sections 1, 6 and 7, shows luminance and red flash activity as lines on a graph over time, marks
+  failing areas in red, and prints reports of the failures;
+  [issue 484](https://github.com/martinfrancois/seizurecheck/issues/484) records where its measured
+  behaviour differs. Its download is dated 2017-02-15, its analysis engine is proprietary, and "Use
+  of PEAT to assess material commercially produced for television broadcast, film, home
+  entertainment, or gaming industries is prohibited".
+- **EA IRIS.** [Free](https://github.com/electronicarts/IRIS),
+  [BSD-3-Clause](https://github.com/electronicarts/IRIS/blob/6b901dee2a3c9f1f22f2ac3848154e9dc8853f48/LICENSE.txt),
+  a C++ library, "The cross-platform library", with an example console app, built from source with
+  CMake and vcpkg. Its last tagged release is 1.1.0 of 2024-04-21; EA merged newer code on
+  2026-12-02 without a tag (commit 6b901dee). It names no standard, writes per-frame CSV or JSON
+  results, and its
+  [README](https://github.com/electronicarts/IRIS/blob/6b901dee2a3c9f1f22f2ac3848154e9dc8853f48/README.md?plain=1#L3)
+  says it "is not intended to guarantee, certify or otherwise validate" compliance.
+- **Flash Lint.**
+  [Free, GPL-3.0](https://github.com/rajathtirumangalam/flashlint/blob/3369d37f1fc1695ef79d342b2a48027c8d6e7a41/README.md?plain=1#L104),
+  runs in the browser with nothing uploaded at its
+  [live tool](https://rajathtirumangalam.github.io/flashlint/), applies WCAG 2.3.1 and 2.3.2 on a
+  copy 128 to 256 pixels wide, and gives timestamps and the measured value of each finding, which
+  "Copy report" saves as text. Its
+  [README](https://github.com/rajathtirumangalam/flashlint/blob/3369d37f1fc1695ef79d342b2a48027c8d6e7a41/README.md?plain=1#L55)
+  says it "has not been validated against clinical data or the official PEAT or Harding FPA tools".
+- **Formats in the README's "Reads" column** (checked 2026-12-09). HardingFPA Desktop: MXF, MOV,
+  AVI and MP4. PEAT: AVI; its user guide, section 9, asks for "AVI file format (uncompressed, or
+  compressed with a codec that's installed on your computer)", and under Wine compression changed
+  near-limit verdicts (issue 484), so the README gives the guide's own words. OnlineFlashTest.com:
+  MXF and MOV, and other files through its FFmpeg library or else its DirectShow library, with the
+  codecs its formats page lists. Video Audit: MP4, MOV, WEBM, MKV, AVI and M4V. Flash Lint's README:
+  "formats your browser can play", MP4 with H.264 or WebM working best. EA IRIS's README names no
+  format; its `vcpkg.json` builds OpenCV with FFmpeg, and its test videos are MP4 and AVI, so the
+  README gives "None named; its tests use MP4, AVI". HardingTest.com's home page, FAQ and pricing
+  page name no format, only lengths from under 2 minutes to 4 hours, so the README gives "?".
 - **Pass certificates of PEAT and Flash Lint.** Neither PEAT's pages nor Flash Lint's README and
-  live tool offer a certificate (checked 2026-12-07), so the README gives both "❌&nbsp;No".
+  live tool offer a certificate (checked 2026-12-09), so the README gives both "❌&nbsp;No".
 - **Video Audit.** Its [free tool](https://video-audit.com/free-tool) runs in the browser:
   "Processing runs locally in your browser. Video data never leaves your device." It needs "No
   account, signup, or credit card", takes MP4, MOV, WEBM, MKV, AVI and M4V files "Up to ~1 GB
-  (browser memory limit)", and lets you choose between "WCAG 2.2 (Web), Ofcom 2017 (UK
-  Broadcast), Trace24 (Consensus), and NHK/JBA (Japan Broadcast)". Its results show a timeline,
-  frame previews with the flashing areas marked, and a log of "precise timecodes, failing
-  standards, and hazard sizes". Its [pricing](https://video-audit.com/pricing) offers cloud
-  tiers at $29 and $69 a month as an early access pilot, which add ITU-R and ISO, "Moving pattern
-  checks" and PDF reports; the $69 Pro tier adds an "Official Compliance Pass Certificate". Its [terms](https://video-audit.com/terms) call the analysis engine
-  proprietary and forbid reverse engineering it, and say that a result with "zero detected
-  violations does NOT warrant or guarantee" that media will not provoke seizures. Its
-  [About page](https://video-audit.com/about) names one independent software engineer as its
-  creator. None of the pages read (home, free tool, pricing, roadmap, terms, about, and the blog
-  post [comparing the standards](https://video-audit.com/blog/seizure-safety-standards-compared))
-  describes its method or how it was validated. It is in W3C's [list of evaluation
-  tools](https://www.w3.org/WAI/test-evaluate/tools/list/), whose page says that inclusion "does
-  not indicate endorsement by W3C". Nobody has run it on this project's test material.
+  (browser memory limit)", and lets you choose between "WCAG 2.2 (Web), Ofcom 2017 (UK Broadcast),
+  Trace24 (Consensus), and NHK/JBA (Japan Broadcast)". Its pricing page lists less for the free
+  tier, "WCAG 2.2 and Trace24 standards, plus partial Ofcom (flash checks)"; the README follows the
+  free tool's own page. Its results show a timeline, frame previews with the flashing areas marked,
+  and a log of "precise timecodes, failing standards, and hazard sizes". Its
+  [pricing](https://video-audit.com/pricing#plans) offers cloud tiers at $29 and $69 a month as an
+  early access pilot, which add ITU-R and ISO, "Moving pattern checks" and PDF reports; the $69 Pro
+  tier adds an "Official Compliance Pass Certificate". Its [terms](https://video-audit.com/terms),
+  sections 1 to 3, call the analysis engine proprietary and forbid reverse engineering it, and say
+  that a result with "zero detected violations does NOT warrant or guarantee" that media will not
+  provoke seizures. Its [About page](https://video-audit.com/about), under "Meet the Creator", names
+  one independent software engineer as its creator. None of the pages read (home, free tool,
+  pricing, roadmap, terms, about, and the blog post
+  [comparing the standards](https://video-audit.com/blog/seizure-safety-standards-compared))
+  describes its method or how it was validated. It is in W3C's
+  [list of evaluation tools](https://www.w3.org/WAI/test-evaluate/tools/list/#video-accessibility-audit),
+  whose page says that inclusion "does not indicate endorsement by W3C". Nobody has run it on this
+  project's test material.
 - **UK delivery.** ITV's [AS-11 delivery
-  specification](https://assets.ctfassets.net/870j9u9p7ed7/2OA0ey8lWCqz7Ofk5seQRW/9f7485edc3188709cee3cf8e7b74415c/ITV_AS11_PROGRAMME_DELIVERY_SPECIFICATION_Version_6.4_AUGUST_2024.pdf)
+  specification](https://assets.ctfassets.net/870j9u9p7ed7/2OA0ey8lWCqz7Ofk5seQRW/9f7485edc3188709cee3cf8e7b74415c/ITV_AS11_PROGRAMME_DELIVERY_SPECIFICATION_Version_6.4_AUGUST_2024.pdf#page=23)
   (version 6.4, August 2024, section 3.2.1) asks for a PDF pass certificate with every programme,
   from a device that meets Ofcom's guidance, and points to the list above. The list says that
   Ofcom has stated that automatic testing devices are "not a guarantee of compliance".

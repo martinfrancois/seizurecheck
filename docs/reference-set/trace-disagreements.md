@@ -145,7 +145,8 @@ every pixel the second layer could cover. Both recorded failures follow from the
 
 ### D4: the synchrony list reverses its own source descriptions
 
-The pinned upstream [synchrony-set README](https://github.com/traceRERC/pse-test-media/blob/ef78542aad496827f25064f57aaf13d6a741ba75/video_creation/trace24_30fps_sync01/README.md)
+The pinned upstream
+[synchrony-set README](https://github.com/traceRERC/pse-test-media/blob/ef78542aad496827f25064f57aaf13d6a741ba75/video_creation/trace24_30fps_sync01/README.md?plain=1#L15-L24)
 places `05m70f007_05n30ff007` in its out-of-sync group and `05m90f033_05n10f033` in its failing
 group. Their JSON metadata agrees; the CSV states the reverse.
 
@@ -222,10 +223,13 @@ competing reading; external adjudication is not required. An unresolved source a
 open. If the trace exposes an implementation defect, correct it without replacing the original
 expectation. The questions a publisher could still answer are in the
 [broadcast evidence](../research/trace-broadcast-evidence.md#what-would-change-the-decision).
-[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) stays open for the upper bound
-of a transition's duration outside WCAG luminance and for WCAG red, and
-[release acceptance issue 245](https://github.com/martinfrancois/seizurecheck/issues/245) for the
-four gates.
+[ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)
+and [ADR 0291](../adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md)
+settled the upper bound of a flash transition's duration under ITU-R, Ofcom, ISO and NHK/JBA and
+for WCAG red, which [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) asked
+for. The Trace proposal and NHK/JBA scene changes keep the 66 ms.
+The [first-release checklist](../first-release-checklist.md#the-evidence) records the results
+for all four gates in [release acceptance issue 245](https://github.com/martinfrancois/seizurecheck/issues/245).
 
 ## Reproduction and regression protection
 

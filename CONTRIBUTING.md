@@ -79,7 +79,7 @@ for people and coding agents alike. In short:
   ISO 9241-391 or add any standards document; [what must never be committed](docs/agents/never-commit.md)
   has the rules for texts and media.
 - Commit messages and pull request titles follow
-  [Conventional Commits](https://www.conventionalcommits.org/).
+  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 Each pull request from before the repository was published has an entry under its number that
 names the commit it became on `main`.

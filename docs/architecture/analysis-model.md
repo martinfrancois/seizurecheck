@@ -346,7 +346,7 @@ Why this form, and what decided it:
   [ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)).
 - The 66 ms run from the first frame that shows the change. The proposal takes the number from
   section 6.4.1 and Figure 8 of
-  [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/), where a
+  [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/#S25), where a
   transition "may take place over one or two frames" at 24, 25 and 30 frames per second, over up
   to four at 50 and 60 and up to eight at 120. Measured between the time stamps of two frames, 66
   ms hold one frame less at each of those rates, and a flicker with one blended frame on each
@@ -1288,7 +1288,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | --- | --- | --- |
 | sRGB content is decoded with sRGB at 200 cd/m2 under every rule set | step 1b, Trace lists | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
 | SDR video: BT.1886 under ITU-R, the table model under Ofcom and ISO | the standards' own tables; step 1a for ISO | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md) |
-| Outside WCAG luminance, a transition must reach the critical difference within 66 ms of the first frame that shows the change | step 1a (the Trace proposal's number, as its source measures it) | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
+| For sampled red comparisons, the Trace proposal, one of the two luminance counts of ITU-R, Ofcom, ISO and NHK/JBA, and NHK/JBA scene changes, a transition must reach the critical difference within 66 ms of the first frame that shows the change | step 1a (the Trace proposal's number, as its source measures it) | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md), [ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md) |
 | A transition is a new extreme among the earlier samples | stricter reading | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) |
 | A transition is dated at the frames in which the pixel changes | step 1b (Trace's synchrony set), kept at every frame rate | [ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md) |
 | Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
