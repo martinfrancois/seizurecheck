@@ -5,6 +5,7 @@ mod benchmark;
 mod dist;
 mod ffmpeg;
 mod footage;
+mod installers;
 mod release;
 mod results;
 mod smoke;

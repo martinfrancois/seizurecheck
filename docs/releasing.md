@@ -38,9 +38,11 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `seizurecheck-<version>-aarch64-apple-darwin.tar.gz` | macOS 11.0 or newer, Apple silicon |
 | `seizurecheck-<version>-x86_64-apple-darwin.tar.gz` | macOS 11.0 or newer, Intel |
 | `seizurecheck-<version>-x86_64-pc-windows-msvc.tar.gz` | Windows x86-64, static C runtime |
+| `install.sh` | the install script for Linux and macOS, with this version filled in |
+| `install.ps1` | the install script for Windows, with this version filled in |
 | `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next |
 | `reference-results.json` | per-video reference-set results and expectations, with the analysis versions, Trace digests and changes since the release before |
-| `provenance.sigstore.json` | the build provenance attestation of the archives and both files |
+| `provenance.sigstore.json` | the build provenance attestation of the archives, the install scripts and both files |
 
 Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE`,
 `THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), on Linux `musl-COPYRIGHT` (from
@@ -53,6 +55,16 @@ dav1d's files, and the changes made to FFmpeg's source. `cargo xtask dist` stops
 build lacks one of the two notices files. It fills in `README.txt` with the tag and with the
 release page of the FFmpeg build, which holds the source archives of FFmpeg, dav1d and zlib and
 the patch archive; `sources` in `crates/seizurecheck-decode/ffmpeg-pin.toml` names that page.
+
+`install.sh` and `install.ps1` are `release/install.sh` and `release/install.ps1` with the
+version, the repository and the release's download address filled in by
+`cargo xtask installers`. `releases/latest/download/install.sh` and `install.ps1` are the
+scripts of the newest release. Each picks the archive of the machine, refuses it unless its
+SHA-256 equals its line in `checksums.txt`, checks the attestation when the GitHub CLI is
+installed, unpacks it into the user's folders and puts the program on `PATH`
+([ADR 0378](adr/0378-each-release-publishes-an-install-script-for-each-system.md)). A change to
+the archive names, the top directory in an archive or the format of `checksums.txt` needs the
+same change in both scripts; `cargo test -p xtask installers` fails until they match.
 
 The release notes end with a paragraph that `cargo xtask release-notes` writes from the same pin:
 FFmpeg's licence, a link to that page, and where to find how to build seizurecheck with a
@@ -188,9 +200,10 @@ generates and compares the JSON report with the digest pinned in `xtask/src/smok
 that alters a result or the report on purpose, replace `REPORT_DIGEST` with the digest it
 prints, in the same change.
 
-The other two release files:
+The other release files:
 
 ```sh
+ci/run cargo xtask installers dist
 ci/run cargo xtask reference-results [--previous old/reference-results.json] dist/reference-results.json
 ci/run cargo xtask checksums dist
 ```

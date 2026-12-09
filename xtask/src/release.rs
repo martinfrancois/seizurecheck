@@ -1,5 +1,5 @@
-//! The tasks of a release: `dist`, `checksums`, `smoke-test`, `reference-results` and
-//! `release-notes`.
+//! The tasks of a release: `dist`, `installers`, `checksums`, `smoke-test`,
+//! `reference-results` and `release-notes`.
 //! `docs/releasing.md` says when each runs.
 
 use std::fmt::Write as _;
@@ -11,11 +11,14 @@ use sha2::Sha256;
 use sha3::{Digest, Sha3_256};
 
 use crate::ffmpeg::{Pin, cannot, hex};
-use crate::{EXIT_USAGE, dist, results, smoke};
+use crate::{EXIT_USAGE, dist, installers, results, smoke};
 
 /// The usage lines of the release tasks.
 pub const USAGE: &str = "  dist --target TARGET [--out DIR]
                 build the release archive for TARGET into DIR, by default dist/
+  installers DIR
+                write install.sh and install.ps1 of this version into DIR, the scripts that
+                download, check and install the release archive of the user's machine
   checksums DIR
                 write DIR/checksums.txt with the SHA-256 and SHA3-256 of every other file in DIR
   smoke-test [--program PATH | --archive PATH]
@@ -59,6 +62,9 @@ enum Call {
         target: String,
         out: Option<PathBuf>,
     },
+    Installers {
+        directory: PathBuf,
+    },
     Checksums {
         directory: PathBuf,
     },
@@ -76,8 +82,9 @@ enum Call {
 }
 
 /// The names of the release tasks, which `main` hands to [`run`].
-pub const TASKS: [&str; 5] = [
+pub const TASKS: [&str; 6] = [
     "dist",
+    "installers",
     "checksums",
     "smoke-test",
     "reference-results",
@@ -108,6 +115,9 @@ fn parse(task: &str, arguments: Vec<String>) -> Result<Call, String> {
         "dist" => Call::Dist {
             target: take("--target").ok_or("dist needs --target")?,
             out: take("--out").map(PathBuf::from),
+        },
+        "installers" => Call::Installers {
+            directory: PathBuf::from(positional.pop().ok_or("installers needs a directory")?),
         },
         "checksums" => Call::Checksums {
             directory: PathBuf::from(positional.pop().ok_or("checksums needs a directory")?),
@@ -151,6 +161,14 @@ impl Call {
                 let digest = crate::ffmpeg::sha3_256_of(&archive)
                     .map_err(|error| cannot("read", &archive, &error))?;
                 Ok(format!("{}: SHA3-256 {digest}", archive.display()))
+            }
+            Self::Installers { directory } => {
+                let written = installers::write(repository, &directory)?;
+                Ok(written
+                    .iter()
+                    .map(|path| format!("wrote {}", path.display()))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
             }
             Self::Checksums { directory } => {
                 let path = write_checksums(&directory)?;
@@ -267,6 +285,13 @@ mod tests {
         assert!(parse("dist", arguments("--out x")).is_err());
         assert!(parse("dist", arguments("--target a --colour red")).is_err());
         assert!(parse("checksums", arguments("a b")).is_err());
+        assert_eq!(
+            parse("installers", arguments("dist")),
+            Ok(Call::Installers {
+                directory: PathBuf::from("dist")
+            })
+        );
+        assert!(parse("installers", arguments("")).is_err());
         assert!(parse("smoke-test", arguments("--archive")).is_err());
         assert_eq!(
             parse("release-notes", arguments("notes.md")),

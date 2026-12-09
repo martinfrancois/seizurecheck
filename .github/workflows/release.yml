@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the release archives, checks each on the platform it is for, and publishes them with
-# the checksum file, the reference-set results and a build provenance attestation.
+# the install scripts, the checksum file, the reference-set results and a build provenance
+# attestation.
 #
 # - release-please.yml calls this workflow with the tag of the draft release it has just created.
 #   The run fills that release and publishes it.
@@ -132,7 +133,9 @@ jobs:
             gh release download "$previous" --repo "$REPOSITORY" --pattern reference-results.json --dir previous
           fi
 
-      - name: Write the reference-set results and the checksum file
+      # install.sh and install.ps1 download the archive of the user's machine from this release
+      # and check it against checksums.txt, so they are written first and listed in it too.
+      - name: Write the install scripts, the reference-set results and the checksum file
         shell: bash
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -141,6 +144,7 @@ jobs:
           if [ -f previous/reference-results.json ]; then
             previous=(--previous previous/reference-results.json)
           fi
+          ci/run cargo xtask installers dist
           ci/run cargo xtask reference-results ${previous[@]+"${previous[@]}"} dist/reference-results.json
           ci/run cargo xtask checksums dist
 
@@ -200,6 +204,8 @@ jobs:
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/install.sh
+            dist/install.ps1
             dist/checksums.txt
             dist/reference-results.json
 

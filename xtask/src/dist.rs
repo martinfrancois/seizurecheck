@@ -171,6 +171,17 @@ pub fn target(rust: &str) -> Result<&'static ReleaseTarget, String> {
         })
 }
 
+/// The file name of the archive whose top directory is `top`.
+pub fn archive_name(top: &str) -> String {
+    format!("{top}.tar.gz")
+}
+
+/// The top directory of the archive of `version` for the Rust target `rust`, which is also the
+/// archive's name without `.tar.gz`. The install scripts in `release/` build the same name.
+pub fn top_directory(version: &str, rust: &str) -> String {
+    format!("{PROGRAM}-{version}-{rust}")
+}
+
 /// The file name of the program for a name that contains its Rust target, such as the target
 /// itself or the name of its archive.
 pub fn program_file(rust: &str) -> String {
@@ -343,7 +354,7 @@ pub fn contents(
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Contents {
-        top: format!("{PROGRAM}-{version}-{}", target.rust),
+        top: top_directory(version, target.rust),
         files,
     })
 }
@@ -571,7 +582,7 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
         &pin.sources(),
     )?;
     fs::create_dir_all(out).map_err(|error| cannot("create", out, &error))?;
-    let path = out.join(format!("{}.tar.gz", contents.top));
+    let path = out.join(archive_name(&contents.top));
     write_archive(&contents, archive_time(repository)?, &path)?;
     Ok(path)
 }
