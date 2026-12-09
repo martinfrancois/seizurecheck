@@ -55,8 +55,9 @@ jobs:
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
-    # The footage takes longer than the checks: ADR 0290 has the estimated times.
-    timeout-minutes: ${{ inputs.footage == 'all' && 300 || inputs.footage == 'harmless' && 120 || 30 }}
+    # The checks alone take more than an hour on the macOS runner, and the footage adds the
+    # times ADR 0290 estimates.
+    timeout-minutes: ${{ inputs.footage == 'all' && 480 || inputs.footage == 'harmless' && 240 || 180 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
