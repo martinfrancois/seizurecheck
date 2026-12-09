@@ -82,7 +82,8 @@ The checks, in the order `ci/check.sh` runs them:
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh`, the script that generates the decoder fixtures, the Trace vendoring script and the three scripts of the README's demo |
+| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh` and its tests, the script that generates the decoder fixtures, the Trace vendoring script and the three scripts of the README's demo |
+| The issue script's corrections and audit | `bats ci/tests`, against a stand-in for `gh` that answers from the issues each test writes |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline harmless` |

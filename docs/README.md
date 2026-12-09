@@ -860,7 +860,10 @@ committed.
   decoding as not read, separate from damage
 
 - [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
-  state through GitHub's status field, and labels say its priority, its size and why it waits
+  state through GitHub's status field, and labels say its priority, its size and why it waits,
+  narrowed by ADR 0372
+- [ADR 0372](adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md): a
+  workflow runs the issue audit and sets the status itself where the rules leave one choice
 - [ADR 0310](adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md): long
   functions are split where each part can be checked alone, and Clippy's cognitive complexity
   lint stays off

@@ -15,6 +15,7 @@ usage: ci/issue.sh start <number> [note]         take an issue: assign yourself,
        ci/issue.sh review <number>               a pull request that closes it is open: In review
        ci/issue.sh stop <number> backlog|todo    give an issue back: unassign yourself, set the status
        ci/issue.sh status <number> backlog|todo  set the status of an issue nobody works on
+       ci/issue.sh correct                       set the status where the rules leave one choice
        ci/issue.sh audit                         list every open issue that breaks a rule
 
 An account that may not change the issue gets a comment on it from `start` and `stop` instead.
@@ -24,7 +25,7 @@ EOF
 }
 
 case "${1:-} $#" in
-  "start 2" | "start 3" | "review 2" | "audit 1") ;;
+  "start 2" | "start 3" | "review 2" | "correct 1" | "audit 1") ;;
   "stop 3" | "status 3")
     case $3 in
       backlog) waiting_status=Backlog ;;
@@ -34,7 +35,7 @@ case "${1:-} $#" in
     ;;
   *) usage ;;
 esac
-if [ "$1" != audit ] && ! [[ $2 =~ ^[0-9]+$ ]]; then
+if [ "$1" != audit ] && [ "$1" != correct ] && ! [[ $2 =~ ^[0-9]+$ ]]; then
   usage
 fi
 
@@ -169,15 +170,20 @@ status() {
   echo "#$number: $waiting_status"
 }
 
-audit() {
-  local found
-  found=$(gh api graphql --paginate -f owner="$owner" -f name="$name" -f query='
+# Runs the jq program it is given on every open issue, with these facts of the issue bound:
+# $labels, $status ("none" when it has none), $blocked (the label), $waits_for_an_issue (an issue
+# that blocks it is open), $assigned, $started (In progress or In review), $offered (`help wanted`
+# or `good first issue`) and $pull_request_open (an open pull request closes it).
+# closedByPullRequestsReferences lists open pull requests only, unless asked for closed ones too.
+open_issues() {
+  gh api graphql --paginate -f owner="$owner" -f name="$name" -f query='
     query($owner: String!, $name: String!, $endCursor: String) {
       repository(owner: $owner, name: $name) {
         issues(states: OPEN, first: 50, after: $endCursor) {
           pageInfo { hasNextPage endCursor }
           nodes {
             number
+            id
             title
             status { name }
             assignees { totalCount }
@@ -188,18 +194,81 @@ audit() {
         }
       }
     }' --jq '
-    def rule(broken; text): if broken then text else empty end;
     .data.repository.issues.nodes[]
-    | . as $issue
     | [.labels.nodes[].name] as $labels
     | (.status.name // "none") as $status
     | ($labels | index("blocked") != null) as $blocked
-    | ([$labels[] | select(IN("needs human review", "needs research", "needs public repository",
-        "needs upstream", "needs real media"))] | length) as $reasons
     | ((.issueDependenciesSummary.blockedBy // 0) > 0) as $waits_for_an_issue
     | (.assignees.totalCount > 0) as $assigned
     | ($status == "In progress" or $status == "In review") as $started
-    | ([$labels[] | select(IN("help wanted", "good first issue"))] | length > 0) as $offered
+    | ([$labels[] | select(IN("help wanted", "good first issue"))]) as $offered_labels
+    | ($offered_labels | length > 0) as $offered
+    | ([.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN")] | length > 0)
+      as $pull_request_open
+    | '"$1"
+}
+
+# Sets the status of each open issue for which docs/agents/issue-triage.md leaves one choice, from
+# the issue's state as it is now, whatever event led here. An issue can start when it is not
+# blocked, no issue that blocks it is open and it does not have `needs triage`.
+# - assigned, Backlog or Todo, can start, no open pull request closes it: In progress, without
+#   `help wanted` and `good first issue`;
+# - assigned, Backlog, Todo or In progress, can start, an open pull request closes it: In review,
+#   without those labels;
+# - In progress, nobody assigned, triaged, no open pull request closes it: Todo, or Backlog when
+#   blocked, with `help wanted` when it can start and without both labels when it waits.
+# The labels change before the status, so that a run that stops between the two leaves a state the
+# next run corrects. The workflow .github/workflows/issue-audit.yml runs this before the audit. See
+# docs/adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md
+correct() {
+  local corrections number wanted remove add
+  local -a edit
+  # One line per issue to correct: number, id, status, labels to remove, label to add. The
+  # separator is the unit separator, so that an empty field stays a field for `read`.
+  corrections=$(open_issues '
+    ($labels | index("needs triage") != null) as $untriaged
+    | ($blocked or $waits_for_an_issue) as $waiting
+    | ($waiting or $untriaged | not) as $can_start
+    | ($offered_labels | join(",")) as $remove_offer
+    | if $assigned and $can_start and $pull_request_open
+        and IN($status; "Backlog", "Todo", "In progress")
+      then [.number, .id, "In review", $remove_offer, ""]
+      elif $assigned and $can_start and IN($status; "Backlog", "Todo")
+      then [.number, .id, "In progress", $remove_offer, ""]
+      elif ($assigned | not) and $status == "In progress" and ($untriaged | not)
+        and ($pull_request_open | not)
+      then [.number, .id, (if $blocked then "Backlog" else "Todo" end),
+        (if $waiting then $remove_offer else "" end),
+        (if $waiting or ($labels | index("help wanted") != null) then "" else "help wanted" end)]
+      else empty end
+    | map(tostring) | join("\u001f")')
+  if [ -z "$corrections" ]; then
+    echo "no open issue of $repo needed a correction"
+    return
+  fi
+  while IFS=$'\x1f' read -r number issue_id wanted remove add; do
+    edit=()
+    if [ -n "$remove" ]; then
+      edit+=(--remove-label "$remove")
+    fi
+    if [ -n "$add" ]; then
+      edit+=(--add-label "$add")
+    fi
+    if [ "${#edit[@]}" -gt 0 ]; then
+      gh issue edit "$number" --repo "$repo" "${edit[@]}" >/dev/null
+    fi
+    set_status "$wanted"
+    echo "#$number: $wanted${remove:+; removed ${remove//,/, }}${add:+; added $add}"
+  done <<<"$corrections"
+}
+
+audit() {
+  local found
+  found=$(open_issues '
+    def rule(broken; text): if broken then text else empty end;
+    . as $issue
+    | ([$labels[] | select(IN("needs human review", "needs research", "needs public repository",
+        "needs upstream", "needs real media"))] | length) as $reasons
     | ($blocked or $waits_for_an_issue or $assigned or $started) as $taken_or_waiting
     | [
         rule($status == "none"; "has no status"),
@@ -220,8 +289,7 @@ audit() {
           "is blocked, so its status is Backlog, not \($status)"),
         rule($waits_for_an_issue and $started; "is \($status) while an issue that blocks it is open"),
         rule($started and ($assigned | not); "is \($status) without an assignee"),
-        rule($status == "In review"
-          and ([.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN")] | length == 0);
+        rule($status == "In review" and ($pull_request_open | not);
           "is In review without an open pull request that closes it"),
         rule($offered and $taken_or_waiting;
           "has help wanted or good first issue although nobody can take it now"),
@@ -240,6 +308,7 @@ audit() {
 case $1 in
   start) start "$2" "${3:-}" ;;
   review) review "$2" ;;
+  correct) correct ;;
   stop) stop "$2" ;;
   status) status "$2" ;;
   audit) audit ;;

@@ -8,6 +8,9 @@ informed: [Future maintainers]
 
 # An issue shows its state through its status field
 
+Narrowed by [ADR 0372](0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md):
+a workflow runs the audit and sets the status itself where the rules leave one choice.
+
 ## Context and Problem Statement
 
 The repository had 40 open issues with three labels between them: `bug`, `enhancement` and
