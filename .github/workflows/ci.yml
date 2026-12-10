@@ -91,8 +91,8 @@ jobs:
         shell: bash
         run: echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
 
-      # Every part of a platform compiles the same workspace, so they share one cache, which
-      # part 0 writes because it also runs Clippy. The action leaves its input `key` out when
+      # Part 0 compiles every workspace crate and runs Clippy. Its cache holds the compiled
+      # dependencies the other parts need. The action leaves its input `key` out when
       # `shared-key` is set, so the digests are in `shared-key`: a new FFmpeg pin needs new
       # libraries, and a change to the code that fetches them must fetch them again to be checked.
       # The Linux job builds in the container's volumes and has no cache. See

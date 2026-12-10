@@ -170,13 +170,15 @@ part_tests() {
 
 platform_checks() {
   local part=${1:-} platform=${2:-}
-  if [ "$part" = remainder ]; then
-    test_memory_limit
-    part_tests 0
-    return
-  fi
-  if [ -n "$part" ] && [ "$part" -gt 0 ]; then
-    test_memory_limit
+  if [ -n "$part" ] && [ "$part" != 0 ]; then
+    # xtask reads Linux /proc to choose a limit. On both native runners it returns the core
+    # tests' own default. Skip building xtask there, and keep any limit the caller supplied.
+    if [[ "$platform" != macos-15 && "$platform" != windows-2025 ]]; then
+      test_memory_limit
+    fi
+    if [ "$part" = remainder ]; then
+      part=0
+    fi
     part_tests "$part"
     return
   fi
