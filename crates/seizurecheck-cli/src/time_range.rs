@@ -9,7 +9,8 @@
 
 use std::num::NonZeroU64;
 
-use seizurecheck_core::analysis::{AnalysisError, Analyzer};
+use seizurecheck_core::analysis::AnalysisError;
+use seizurecheck_core::analysis::ParallelAnalyzer;
 use seizurecheck_core::rule_set::RuleSet;
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_report as report;
@@ -87,7 +88,7 @@ pub fn range(from: Option<Seconds>, to: Option<Seconds>) -> Result<Option<TimeRa
 
 /// Limits `analyzer` to `range`, with the margins `rule_sets` need, and gives the margins.
 pub fn limit(
-    analyzer: &mut Analyzer,
+    analyzer: &mut ParallelAnalyzer,
     range: TimeRange,
     rule_sets: &[RuleSet],
 ) -> Result<Margins, AnalysisError> {

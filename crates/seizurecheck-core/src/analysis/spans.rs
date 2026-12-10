@@ -172,6 +172,13 @@ pub(super) struct Spans {
 }
 
 impl Spans {
+    pub(super) fn recent_starts(&self) -> impl Iterator<Item = super::FrameTime> + '_ {
+        self.open
+            .iter()
+            .chain(self.closed.last())
+            .map(|span| span.failure.start)
+    }
+
     /// Takes the failure of the next frame, or `None` when the limit holds
     /// there, and opens, extends or closes a span.
     pub(super) fn track(&mut self, newest: Option<Failure>) {

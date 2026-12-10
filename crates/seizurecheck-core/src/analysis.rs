@@ -34,6 +34,8 @@ use crate::viewing_condition::ViewingCondition;
 mod counting;
 mod finish;
 mod join;
+mod parallel;
+pub use parallel::ParallelAnalyzer;
 mod red_cohorts;
 mod result;
 mod rule_state;
@@ -115,6 +117,9 @@ impl PatternStage {
 /// Checks the frames of one video against the selected rule sets.
 #[derive(Debug)]
 pub struct Analyzer {
+    pass: MeasurementPass,
+    unresolved: bool,
+    offered_end: Option<Timestamp>,
     format: FrameFormat,
     frame: FrameSize,
     viewing_condition: ViewingCondition,
@@ -163,6 +168,18 @@ pub struct Analyzer {
     margin_end: Option<Timestamp>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The stages included in this measurement.
+enum MeasurementPass {
+    #[default]
+    /// Measure flashes and patterns.
+    Both,
+    /// Measure flash and scene changes.
+    Flash,
+    /// Prove area limits from the spatial and temporal bounds.
+    Bounds,
+}
+
 /// What [`Analyzer::offer`] did with a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Offered {
@@ -177,6 +194,110 @@ pub enum Offered {
 }
 
 impl Analyzer {
+    /// The first pictures of open and recently closed flash spans.
+    fn flash_starts(&self) -> impl Iterator<Item = FrameTime> + '_ {
+        self.rules.iter().flat_map(|rule| {
+            rule.kinds
+                .iter()
+                .flat_map(|kind| kind.spans.recent_starts())
+                .chain(
+                    rule.scene
+                        .iter()
+                        .flat_map(|scene| scene.spans.recent_starts()),
+                )
+                .chain(rule.tier.iter().flat_map(tier::TierState::recent_starts))
+        })
+    }
+
+    /// Whether every frame evaluated by the bounds pass is fully decided.
+    fn pattern_bounds_resolved(&self) -> bool {
+        !self.unresolved
+    }
+
+    fn check_pattern_bounds(&mut self, timestamp: Timestamp) {
+        let timeline = self
+            .timeline
+            .get_or_insert_with(|| Timeline::new(timestamp.time_base));
+        timeline.push(timestamp.pts);
+        let number = timeline.frames();
+        if self.unresolved {
+            return;
+        }
+        self.part_from_pattern_stand_ins();
+        let timeline = self
+            .timeline
+            .as_ref()
+            .expect("the newest timestamp was pushed");
+        let pixels = frame_pixels(self.frame);
+        let limits: Vec<_> = self
+            .rules
+            .iter()
+            .filter_map(|r| r.rule_set.pattern)
+            .flat_map(|p| [p.stationary_area, p.changing_area])
+            .collect();
+        let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
+        let mut frame_drops = Vec::<crate::pattern::Dropped>::new();
+        for stage in &mut self.patterns {
+            let dropped = if let Some(detector) = stage.detector.as_mut() {
+                let photo = &self.photometries[stage.key.photometry];
+                let Some(dropped) = detector.check_bound(
+                    number,
+                    timeline,
+                    self.offered_end
+                        .filter(|t| t.time_base == timestamp.time_base && t.pts > timestamp.pts)
+                        .map(|t| i128::from(t.pts)),
+                    photo.luminance.now(),
+                    (photo.frame_min_luminance, photo.frame_max_luminance),
+                    photo.same_luminance_as_before,
+                    &self.bands,
+                    &mut self.pattern_staging,
+                    exceeds,
+                ) else {
+                    self.unresolved = true;
+                    return;
+                };
+                dropped
+            } else {
+                frame_drops[stage
+                    .stand_in
+                    .expect("an inactive detector has a stand-in")
+                    .index]
+            };
+            frame_drops.push(dropped);
+        }
+        let reported = self.gate.reports(FrameTime {
+            frame: self.gate.position(number),
+            timestamp,
+        });
+        for rule in &mut self.rules {
+            if let Some(state) = &mut rule.pattern {
+                state.track_dropped(number, frame_drops[state.detector], pixels, reported);
+            }
+        }
+    }
+
+    /// Chooses which stages this worker measures.
+    fn measure_part(&mut self, pass: MeasurementPass) {
+        self.pass = pass;
+        if pass == MeasurementPass::Flash {
+            self.patterns.clear();
+            for rule in &mut self.rules {
+                rule.pattern = None;
+            }
+        }
+    }
+
+    /// Transfers the pattern history of these same rules and frames.
+    fn receive_patterns(&mut self, source: Self) {
+        assert!(source.pattern_bounds_resolved());
+        self.patterns = source.patterns;
+        self.timeline = source.timeline;
+        for (rule, other) in self.rules.iter_mut().zip(source.rules) {
+            assert_eq!(rule.rule_set.id, other.rule_set.id);
+            rule.pattern = other.pattern;
+        }
+    }
+
     /// Drops the states that measure HDR content with the numbers for SDR
     /// content, and the stages only they read, once some pixel went above
     /// the level of each of them: no such state can give a result any more.
@@ -269,6 +390,14 @@ impl Analyzer {
         frame: &Frame,
         next: Option<Timestamp>,
     ) -> Result<Offered, AnalysisError> {
+        if self.pass == MeasurementPass::Bounds
+            && self
+                .offered_end
+                .is_some_and(|expected| expected != frame.timestamp())
+        {
+            self.unresolved = true;
+        }
+        self.offered_end = next;
         let Some(limits) = &mut self.limits else {
             self.analyse(frame)?;
             return Ok(Offered::Analysed);
@@ -333,6 +462,11 @@ impl Analyzer {
         let keep_from = self.oldest_frame_reached();
         self.measure(frame, number, keep_from);
         self.drop_the_sdr_numbers_once_exceeded();
+        if self.pass == MeasurementPass::Bounds {
+            self.check_pattern_bounds(frame.timestamp());
+            self.frames += 1;
+            return Ok(());
+        }
         self.detect_transitions(number);
         let at = FrameTime {
             frame: position,

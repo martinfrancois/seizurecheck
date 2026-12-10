@@ -6,6 +6,7 @@
 //! measured when the next frame arrives, because a pattern pixel is on screen once the frame
 //! that shows it has ended 0.5 s or more after the pixel became one.
 
+mod bounds;
 mod held;
 pub(super) mod plateau;
 
@@ -109,6 +110,7 @@ pub(crate) struct PatternDetector {
     band: Band,
     tiles: Tiles,
     map: Vec<MapPixel>,
+    recent: bounds::RecentPlanes,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
     /// What the tile tests dropped on the most recently scanned frame.
@@ -155,6 +157,7 @@ impl PatternDetector {
             band,
             tiles,
             map: vec![MapPixel::default(); pixels],
+            recent: bounds::RecentPlanes::default(),
             roles: Vec::new(),
             last_dropped: Dropped::default(),
             both_maps_empty: false,

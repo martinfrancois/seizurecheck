@@ -163,6 +163,30 @@ written; a figure is that of the code of its day, and a later change can move it
 
 ## Figures
 
+### Complete Tears of Steel with all six rules
+
+The 720p reference file contains 17,620 frames at 24 fps, 1280 × 534. The film's
+SHA3-256 is `3f205b2b9fcf73e1b41f8b78d3b9b0fe59432b8568b2c553be49448f1f43c3a5`.
+Each run used the x86-64 Linux musl release build on the Intel Core Ultra 9 285,
+all 24 CPUs and the default viewing condition. From an empty results directory:
+
+```sh
+seizurecheck --json report.json --html report.html /path/to/tears_of_steel_720p.mov
+```
+
+| Revision or configuration | Elapsed through report writing | Frames/s | Peak RSS | RAM available before launch | CPU idle over the preceding 30 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Release candidate `daf5e6e6` | 13m44.797s | 21.363 | 682.5 MiB | 24.78 GiB | 99.42% |
+| Area bounds and retained stills, run 1 | 4m40.257s | 62.871 | 1387.5 MiB | 24.75 GiB | 99.12% |
+| Area bounds and retained stills, run 2 | 4m41.252s | 62.648 | 1385.9 MiB | 24.79 GiB | 99.70% |
+
+All three commands returned exit code 1 and all six rules reported failures. The complete
+JSON matches the pinned report digest
+`2d85b4ff77f98c08b5bc796d58cab5df1bee5ba1ff0666cbe45e49647ddd51f7`.
+Background work used an estimated 0.18 CPU cores on average in the baseline
+and zero in both runs of the new code. The JSON and HTML matched byte for byte after accounting for the release version printed in each report. The architecture and its fallback conditions are
+recorded in [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md).
+
 ### Before the performance work
 
 These figures are for the analysis of commit `56331e0` of `main`. The example and the pictures of

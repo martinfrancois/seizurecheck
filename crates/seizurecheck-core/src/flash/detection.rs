@@ -96,6 +96,83 @@ fn measured_at(
     }
 }
 
+/// Measures the newest picture against one or two earlier pictures using an absolute threshold.
+fn short_absolute(
+    now: &[u32],
+    earlier: &[&[u32]],
+    critical: CriticalDifference,
+    transitions: &mut [Option<Direction>],
+    origins: Option<&mut [u32]>,
+) -> Option<bool> {
+    let (first, second, two) = match earlier {
+        [first] => (*first, *first, false),
+        [first, second] => (*first, *second, true),
+        _ => return None,
+    };
+    if critical.bright_state_contrast.is_some() {
+        return None;
+    }
+    let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+    let max_dark = critical
+        .darker_state_below_cd_m2
+        .map_or(u64::MAX, |c| u64::from(c) * units)
+        .checked_sub(1);
+    let change = u32::try_from(u64::from(critical.least_change_cd_m2) * units).ok();
+    let (Some(change), Some(max_dark)) = (change, max_dark) else {
+        transitions.fill(None);
+        if let Some(out) = origins {
+            out.copy_from_slice(now);
+        }
+        return Some(false);
+    };
+    let max_dark = u32::try_from(max_dark).unwrap_or(u32::MAX);
+    // The nearest sample sets the direction. With two samples only the extremum in
+    // that direction can move the origin, so the second sample needs no search loop.
+    let measure = |v: u32, before: u32, older: u32| {
+        let up = before < v;
+        let from = if !two {
+            before
+        } else if up {
+            before.min(older)
+        } else {
+            before.max(older)
+        };
+        let present = before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
+        let dir = if up {
+            Direction::Rising
+        } else {
+            Direction::Falling
+        };
+        (
+            present.then_some(dir),
+            if present { from } else { v },
+            present,
+        )
+    };
+    let mut any = false;
+    match origins {
+        Some(out) => {
+            for ((((&v, &before), &older), dir), origin) in
+                now.iter().zip(first).zip(second).zip(transitions).zip(out)
+            {
+                let (d, o, active) = measure(v, before, older);
+                *dir = d;
+                *origin = o;
+                any |= active;
+            }
+        }
+        None => {
+            for (((&v, &before), &older), dir) in now.iter().zip(first).zip(second).zip(transitions)
+            {
+                let (d, _, active) = measure(v, before, older);
+                *dir = d;
+                any |= active;
+            }
+        }
+    }
+    Some(any)
+}
+
 /// The transition of every pixel of a band of the newest frame.
 ///
 /// `now` holds the luminance of the band at the newest frame and `earlier`
@@ -108,6 +185,9 @@ pub(crate) fn detect(
     critical: CriticalDifference,
     transitions: &mut [Option<Direction>],
 ) -> bool {
+    if let Some(any) = short_absolute(now, earlier, critical, transitions, None) {
+        return any;
+    }
     let Some(&first) = earlier.first() else {
         transitions.fill(None);
         return false;
@@ -152,6 +232,9 @@ pub(crate) fn detect_with_origins(
     transitions: &mut [Option<Direction>],
     origins: &mut [u32],
 ) -> bool {
+    if let Some(any) = short_absolute(now, earlier, critical, transitions, Some(origins)) {
+        return any;
+    }
     if earlier.is_empty() {
         transitions.fill(None);
         origins.copy_from_slice(now);
@@ -258,6 +341,73 @@ impl Extrema {
         match self.direction {
             Some(Direction::Rising) | None => self.low,
             Some(Direction::Falling) => self.high,
+        }
+    }
+}
+
+#[cfg(test)]
+mod short_lookback_tests {
+    use super::{detect, detect_with_origins, measured_at};
+    use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+    use crate::rule_set::CriticalDifference;
+
+    #[test]
+    fn one_and_two_frame_lookbacks_keep_the_exact_transition_and_origin() {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let levels = [0, 1, cd - 1, cd, cd + 1, 2 * cd, u32::MAX - 1, u32::MAX];
+        let mut now = Vec::new();
+        let mut before = Vec::new();
+        let mut older = Vec::new();
+        for &one in &levels {
+            for &two in &levels {
+                for &three in &levels {
+                    now.push(one);
+                    before.push(two);
+                    older.push(three);
+                }
+            }
+        }
+        for cutoff in [None, Some(0), Some(1), Some(2), Some(u32::MAX)] {
+            for change in [0, 1, 2, u32::MAX] {
+                let critical = CriticalDifference {
+                    least_change_cd_m2: change,
+                    darker_state_below_cd_m2: cutoff,
+                    bright_state_contrast: None,
+                };
+                for earlier in [
+                    vec![before.as_slice()],
+                    vec![before.as_slice(), older.as_slice()],
+                ] {
+                    let expected: Vec<_> = now
+                        .iter()
+                        .enumerate()
+                        .map(|(index, &v)| measured_at(v, index, &earlier, critical))
+                        .collect();
+                    let directions: Vec<_> = expected
+                        .iter()
+                        .map(|found| found.map(|x| x.direction))
+                        .collect();
+                    let origins: Vec<_> = expected
+                        .iter()
+                        .zip(&now)
+                        .map(|(found, &v)| found.map_or(v, |x| x.origin))
+                        .collect();
+                    let mut found = vec![None; now.len()];
+                    let mut from = vec![0; now.len()];
+                    assert_eq!(
+                        detect_with_origins(&now, &earlier, critical, &mut found, &mut from),
+                        directions.iter().any(Option::is_some)
+                    );
+                    assert_eq!(found, directions);
+                    assert_eq!(from, origins);
+                    found.fill(None);
+                    assert_eq!(
+                        detect(&now, &earlier, critical, &mut found),
+                        directions.iter().any(Option::is_some)
+                    );
+                    assert_eq!(found, directions);
+                }
+            }
         }
     }
 }
