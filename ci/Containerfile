@@ -2,32 +2,22 @@
 # machine and in the Linux job of .github/workflows/ci.yml alike. Why local CI
 # runs in a container: docs/adr/0003-run-ci-checks-in-a-pinned-container-image.md
 
-FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS rust-toolchain
 
-# clang is the C compiler and the linker driver rustc calls. libclang-dev and
-# pkg-config are what a build against the FFmpeg libraries needs: bindgen loads
-# libclang to read the C headers, and pkg-config finds the libraries. curl and
-# xz-utils are what `cargo xtask fetch-ffmpeg` downloads and unpacks those
-# libraries with. cargo-deny calls git to fetch the advisory database. minisign
-# checks the mise download below. agg draws the README's demo in DejaVu Sans Mono
-# (docs/demo/record.sh).
+# clang is the C compiler and the linker driver rustc calls. curl and ca-certificates download
+# rustup and crates. The core-only CI parts stop after the pinned Rust toolchain below; the full
+# image adds FFmpeg build tools, musl, mise, and the text/demo/fuzz tools.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       ca-certificates \
       clang \
       curl \
-      fonts-dejavu-core \
-      git \
       libc6-dev \
-      libclang-dev \
-      minisign \
-      pkg-config \
-      xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
-    PATH=/usr/local/share/mise/shims:/usr/local/cargo/bin:$PATH
+    PATH=/usr/local/cargo/bin:$PATH
 
 # rustup publishes no signature, so each rustup-init is checked against a
 # SHA-256 written here. A version update must replace both values with the
@@ -55,6 +45,36 @@ RUN set -eu; \
 COPY rust-toolchain.toml /opt/seizurecheck/rust-toolchain.toml
 RUN cd /opt/seizurecheck && rustup toolchain install \
     && rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+
+# Lightweight stage for Linux CI parts that only compile and run seizurecheck-core tests.
+FROM rust-toolchain AS core-checks
+
+ENV CARGO_HOME=/var/cache/seizurecheck/cargo \
+    CARGO_TARGET_DIR=/var/cache/seizurecheck/target \
+    FFMPEG_DIR=/var/cache/seizurecheck/target/ffmpeg
+
+WORKDIR /work
+CMD ["ci/check.sh"]
+
+# Full CI image used by local `ci/run` and Linux Part 0.
+# libclang-dev and pkg-config are what a build against the FFmpeg libraries needs: bindgen loads
+# libclang to read the C headers, and pkg-config finds the libraries. xz-utils is what
+# `cargo xtask fetch-ffmpeg` unpacks those libraries with. cargo-deny calls git to fetch the
+# advisory database. minisign checks the mise download below. agg draws the README's demo in
+# DejaVu Sans Mono (docs/demo/record.sh).
+FROM rust-toolchain AS full
+
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      fonts-dejavu-core \
+      git \
+      libclang-dev \
+      minisign \
+      pkg-config \
+      xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV PATH=/usr/local/share/mise/shims:/usr/local/cargo/bin:$PATH
 
 # The release archive for Linux is built for musl, so that one file runs on any distribution
 # (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md). Only the
