@@ -343,6 +343,58 @@ const COLUMN_AXIS: u8 = 2;
 /// A pixel that both its row and its column claim.
 pub(in crate::pattern) const BOTH_AXES: u8 = ROW_AXIS | COLUMN_AXIS;
 
+/// Checks the current raw runs for a row and column that meet. The moving parts of
+/// a tracked run lie within its outer two edges, so a turn needs such a crossing.
+pub(super) fn possible_cross(
+    plane: &[u32],
+    width: usize,
+    critical: CriticalDifference,
+    bands: &Bands,
+) -> bool {
+    let rows: Vec<_> = plane.chunks_exact(width).collect();
+    let row_ranges: Vec<Vec<_>> = bands.run_init(rows, LineScan::default, |scan, samples| {
+        scan.raw.clear();
+        scan.read_slice_into_raw(samples, critical);
+        scan.raw
+            .runs
+            .iter()
+            .map(|run| {
+                let positions = &scan.raw.positions[run.range()];
+                positions[0] as usize..*positions.last().unwrap() as usize
+            })
+            .collect()
+    });
+    let mut columns = vec![false; width];
+    for range in row_ranges.iter().flatten() {
+        columns[range.clone()].fill(true);
+    }
+    let cols = columns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &candidate)| candidate.then_some(i))
+        .collect();
+    bands
+        .run_init(
+            cols,
+            || (LineScan::default(), Vec::new()),
+            |(scan, samples), col| {
+                samples.clear();
+                samples.extend(plane.chunks_exact(width).map(|r| r[col]));
+                scan.raw.clear();
+                scan.read_slice_into_raw(samples, critical);
+                scan.raw.runs.iter().any(|run| {
+                    let positions = &scan.raw.positions[run.range()];
+                    row_ranges[positions[0] as usize..*positions.last().unwrap() as usize]
+                        .iter()
+                        .flatten()
+                        .any(|r| r.contains(&col))
+                })
+            },
+        )
+        .into_iter()
+        .any(|x| x)
+}
+
 impl PlateauMotion {
     /// Clears runs and claims for a frame that cannot contain any critical edge.
     pub(super) fn observe_empty(&mut self, pixels: usize) {

@@ -88,6 +88,7 @@ impl Analyzer {
         reason = "finishes the shared stages once, then assembles each rule's findings and count timeline"
     )]
     fn finish_with(mut self, stated: Option<Timestamp>) -> Result<Analysis, AnalysisError> {
+        debug_assert!(self.pattern_bounds_resolved());
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
         }

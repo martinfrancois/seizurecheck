@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use seizurecheck_core::analysis::{Analysis, AnalysisError, Analyzer, Offered, not_checked};
+use seizurecheck_core::analysis::{Analysis, AnalysisError, Offered, not_checked};
 use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{
@@ -33,6 +33,7 @@ use crate::stills::{self, Wanted};
 use crate::summary;
 use crate::terminal;
 use crate::time_range;
+use seizurecheck_core::analysis::ParallelAnalyzer;
 
 /// Runs the command with the arguments that follow the program name and gives the exit code.
 pub fn main(arguments: &[OsString]) -> u8 {
@@ -85,14 +86,18 @@ fn decoder_options() -> Options {
 }
 
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
+fn check(check: &Check) -> Result<u8, NoVerdict> {
+    refuse_clashing_report_paths(check)?;
+    let input = input_file(&check.file)?;
+    check_using(check, input, true)
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "keeps decoding, range validation, analysis and report writing in their execution order"
+    reason = "keeps decoding, range validation, analysis and report writing in execution order"
 )]
-fn check(check: &Check) -> Result<u8, NoVerdict> {
+fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, NoVerdict> {
     let path = &check.file;
-    refuse_clashing_report_paths(check)?;
-    let input = input_file(path)?;
     let options = decoder_options();
     let mut video = PresentedVideo::open_with(path, &options, Presentation::StoredPictures)
         .map_err(|error| NoVerdict::file(path, error))?;
@@ -124,8 +129,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         &input.name,
         info.frame_count.filter(|_| !info.animated_image),
     );
-    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, *first.format())
-        .and_then(|analyzer| analyzer.with_threads(check.threads))
+    let mut analyzer = analyzer_for(check, *first.format(), &info, parallel)
         .map_err(|error| NoVerdict::file(path, error))?;
     let limited = check
         .time_range
@@ -136,6 +140,10 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         .transpose()
         .map_err(NoVerdict::run)?;
     let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    if !analyzer.resolved() {
+        drop(analyzer);
+        return check_using(check, input, false);
+    }
     if let Some(error) = read.refused {
         return Err(NoVerdict::file(path, error));
     }
@@ -149,6 +157,7 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
     {
         return Err(NoVerdict::file(path, beyond));
     }
+    let captured = analyzer.take_pictures();
     let analysis = file_read
         .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?;
@@ -249,7 +258,14 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         progress.step("reading the still frames");
         let wanted =
             wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
-        let mut stills = stills::read(path, &options, Presentation::StoredPictures, None, &wanted)?;
+        let mut stills = stills::read_with_cache(
+            path,
+            &options,
+            Presentation::StoredPictures,
+            None,
+            &wanted,
+            &captured,
+        )?;
         if let (FieldMeasurement::Measured(fields), Some(field_entries)) = (&fields, &field_entries)
         {
             let wanted = wanted_stills(field_entries, Some(&frame_entries), fields.decoded.clock)
@@ -348,6 +364,51 @@ fn unchecked(info: &VideoInfo, notes: &Notes) -> Vec<String> {
 /// Whether an analysis of pictures of the file at `rate_factor` times its frame rate fits in the
 /// memory it may take. Without this, a picture too large for the machine ends the run with the
 /// system's kill or an aborted allocation, and no message that says why.
+fn analyzer_for(
+    check: &Check,
+    format: seizurecheck_core::frame::FrameFormat,
+    info: &VideoInfo,
+    parallel: bool,
+) -> Result<ParallelAnalyzer, AnalysisError> {
+    let bytes = check.memory.or_else(memory::available).unwrap_or(0);
+    let fps = info
+        .frame_rate
+        .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator)));
+    let estimate = memory::needed_at_most(format.width, format.height, fps, &check.rule_sets);
+    let pixels = u64::from(format.width) * u64::from(format.height);
+    // Each pattern rule can use two detectors. Each keeps 32 recent luminance planes
+    // and each work queue holds up to 16 input pictures, at six bytes per pixel.
+    let rules = u64::try_from(check.rule_sets.len()).expect("the selected rules fit in 64 bits");
+    let queues = pixels
+        .saturating_mul(rules)
+        .saturating_mul(2 * 32 * 4 + 2 * (16 + 32) * 6);
+    let reserve = estimate.saturating_mul(2).saturating_add(queues);
+    let parallel = parallel
+        && check.time_range.is_none()
+        && bytes >= reserve
+        && format.field_order == seizurecheck_core::frame::FieldOrder::Progressive
+        && matches!(
+            format.colour.transfer,
+            seizurecheck_core::colour::Transfer::SdrVideo
+                | seizurecheck_core::colour::Transfer::Srgb
+        );
+    let capture = check.html.path().is_some()
+        || (check.html == Html::Automatic && check.json != Some(Destination::StandardOutput));
+    let image_bytes = if capture && parallel {
+        (bytes - reserve).min(2 * 1024 * 1024 * 1024)
+    } else {
+        0
+    };
+    ParallelAnalyzer::new(
+        &check.rule_sets,
+        check.viewing_condition,
+        format,
+        check.threads,
+        parallel,
+        image_bytes,
+    )
+}
+
 fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
     let Some(allowed) = check
         .memory
@@ -479,8 +540,7 @@ fn measure_fields(
             .filter(|_| !info.animated_image)
             .map(|frames| frames.saturating_mul(2)),
     );
-    let mut analyzer = Analyzer::new(&check.rule_sets, check.viewing_condition, *first.format())
-        .and_then(|analyzer| analyzer.with_threads(check.threads))
+    let mut analyzer = analyzer_for(check, *first.format(), info, false)
         .map_err(|error| NoVerdict::file(path, error))?;
     if let Some(range) = check.time_range {
         time_range::limit(&mut analyzer, range, &check.rule_sets).map_err(NoVerdict::run)?;
@@ -610,11 +670,10 @@ impl Decoded {
     /// Ends the analysis with the last frame shown as long as the file says. After a time range
     /// stopped the run, the analysis ends it at the end of the margin after the range
     /// (`docs/adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md`).
-    fn finish(&self, analyzer: Analyzer) -> Result<Analysis, AnalysisError> {
-        match self.last_frame_ends {
-            Some(end) => analyzer.finish_at(end),
-            None => analyzer.finish(),
-        }
+    fn finish(&self, analyzer: ParallelAnalyzer) -> Result<Analysis, AnalysisError> {
+        analyzer
+            .finish(self.last_frame_ends)
+            .map(|result| result.expect("pattern bounds were checked after decoding"))
     }
 
     /// The time range `range`, read with `margins`, as the report states it. Without --to the
@@ -636,7 +695,7 @@ impl Decoded {
 fn decode(
     mut video: PresentedVideo,
     first: Frame,
-    analyzer: &mut Analyzer,
+    analyzer: &mut ParallelAnalyzer,
     progress: &mut Progress,
     path: &Path,
 ) -> Result<Read, NoVerdict> {
@@ -658,7 +717,10 @@ fn decode(
                 presentation = state;
                 frame
             }));
-        let offered = offer(frames, analyzer, progress, path);
+        let offered = analyzer
+            .feed(|worker| offer(frames, worker, progress, path))
+            .map_err(|error| NoVerdict::file(path, error))
+            .and_then(|offered| offered);
         drop(decoded);
         (offered, decoding.join())
     });
@@ -743,7 +805,7 @@ impl Offers {
 /// frames end or the analysis has read the margin after its time range.
 fn offer(
     frames: impl Iterator<Item = Result<Frame, PresentationDecodeError>>,
-    analyzer: &mut Analyzer,
+    worker: &mut dyn FnMut(Frame, Option<Timestamp>) -> Result<Offered, AnalysisError>,
     progress: &mut Progress,
     path: &Path,
 ) -> Result<Offers, NoVerdict> {
@@ -767,18 +829,17 @@ fn offer(
             .peek()
             .and_then(|next| next.as_ref().ok())
             .map(Frame::timestamp);
-        first.get_or_insert(frame.timestamp());
-        let offered = analyzer
-            .offer(&frame, next)
-            .map_err(|error| NoVerdict::file(path, error))?;
+        let timestamp = frame.timestamp();
+        first.get_or_insert(timestamp);
+        let offered = worker(frame, next).map_err(|error| NoVerdict::file(path, error))?;
         if offered == Offered::Ended {
             stopped = true;
             break;
         }
         if offered == Offered::Analysed {
-            first_read.get_or_insert(frame.timestamp());
+            first_read.get_or_insert(timestamp);
         }
-        last = Some(frame.timestamp());
+        last = Some(timestamp);
         frames_offered += 1;
         progress.analysed(frames_offered);
     }

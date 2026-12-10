@@ -324,14 +324,16 @@ fn period(edges: &[Edge], index: usize) -> usize {
     edges[index].at - edges[index - 2].at
 }
 
-/// Splits the edges into chains and writes each chain that is kept to `out`, one entry per
-/// sample of the line. Returns whether any chain was written.
-fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) -> bool {
+/// Visits regular runs of edges in their order along the line.
+fn regular_runs(
+    edges: &[Edge],
+    limits: ChainLimits,
+    mut visit: impl FnMut(usize, usize, [bool; 2]),
+) {
     let count = edges.len();
     if count == 0 {
-        return false;
+        return;
     }
-    let mut wrote = false;
     // A stripe that the frame's edge cuts shows at most its whole width, so the period that
     // holds it may be the shorter of two neighbours and not the longer.
     let joins = |next: usize| {
@@ -367,31 +369,34 @@ fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) ->
         }
         if let Some(restart) = restart {
             let last = if last_cut { next } else { end };
-            wrote |= keep(edges, start, last, [first_cut, last_cut], limits, out);
+            visit(start, last, [first_cut, last_cut]);
             (start, first_cut) = (restart, false);
         }
         end = next;
     }
-    wrote |= keep(edges, start, end, [first_cut, false], limits, out);
-    wrote
+    visit(start, end, [first_cut, false]);
 }
 
-/// Writes the chain of edges `start..=end` to the samples from its first edge up to and not
-/// including its last, when it has [`LEAST_PAIRS`] or more and its mean period is not above the
-/// coarse limit. Returns whether the chain was kept.
-fn keep(
+/// A regular run that fits the spatial band. Its end stripes can be cut by the picture.
+struct Chain {
+    first: usize,
+    last: usize,
+    pairs: u8,
+    period: u16,
+}
+
+fn in_band(
     edges: &[Edge],
     start: usize,
     end: usize,
     cut: [bool; 2],
     limits: ChainLimits,
-    out: &mut [ChainSample],
-) -> bool {
+) -> Option<Chain> {
     let (first, last) = (start + usize::from(cut[0]), end - usize::from(cut[1]));
     let length = last - first + 1;
     let pairs = length / 2;
     if pairs < LEAST_PAIRS {
-        return false;
+        return None;
     }
     let span = u64::try_from(edges[last].at - edges[first].at).expect("a line fits in 64 bits");
     let intervals = u64::try_from(length - 1).expect("a line fits in 64 bits");
@@ -399,35 +404,69 @@ fn keep(
     // A stated screen of a micrometre seen from a kilometre makes the coarse limit so long that
     // it times the intervals of a long line passes 64 bits.
     if u128::from(twice_span) > u128::from(limits.coarsest) * u128::from(intervals) {
-        return false;
+        return None;
     }
     let period =
         u16::try_from(twice_span / ((PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * intervals))
             .unwrap_or(u16::MAX);
-    let even = (first + 3..=last).all(|index| {
-        within(
-            self::period(edges, index),
-            self::period(edges, index - 1),
-            EVEN_TOLERANCE,
-        )
-    });
-    let pairs = u8::try_from(pairs).unwrap_or(u8::MAX);
-    for stripe in start..end {
-        let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
-        let flags = if edges[stripe].rising { LIGHT } else { 0 } | if even { EVEN } else { 0 };
-        for (offset, sample) in out[from..to].iter_mut().enumerate() {
-            if pairs > sample.pairs {
-                *sample = ChainSample {
-                    pairs,
-                    flags,
-                    to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
-                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
-                    period,
-                };
+    Some(Chain {
+        first,
+        last,
+        pairs: u8::try_from(pairs).unwrap_or(u8::MAX),
+        period,
+    })
+}
+
+fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) -> bool {
+    let mut wrote = false;
+    regular_runs(edges, limits, |start, end, cut| {
+        let Some(Chain {
+            first,
+            last,
+            pairs,
+            period,
+        }) = in_band(edges, start, end, cut, limits)
+        else {
+            return;
+        };
+        wrote = true;
+        let even = (first + 3..=last).all(|index| {
+            within(
+                self::period(edges, index),
+                self::period(edges, index - 1),
+                EVEN_TOLERANCE,
+            )
+        });
+        for stripe in start..end {
+            let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+            let flags = if edges[stripe].rising { LIGHT } else { 0 } | if even { EVEN } else { 0 };
+            for (offset, sample) in out[from..to].iter_mut().enumerate() {
+                if pairs > sample.pairs {
+                    *sample = ChainSample {
+                        pairs,
+                        flags,
+                        to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
+                        to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
+                        period,
+                    };
+                }
             }
         }
-    }
-    true
+    });
+    wrote
+}
+
+/// The union of the parts of a line covered by chains reaching the selected pair count.
+fn covered_by_chains(edges: &[Edge], limits: ChainLimits, least: u8) -> usize {
+    let (mut pixels, mut previous_end) = (0, 0);
+    regular_runs(edges, limits, |start, end, cut| {
+        if in_band(edges, start, end, cut, limits).is_some_and(|chain| chain.pairs >= least) {
+            let to = edges[end].at;
+            pixels += to.saturating_sub(previous_end.max(edges[start].at));
+            previous_end = previous_end.max(to);
+        }
+    });
+    pixels
 }
 
 /// The chains of one line of samples, written to `out`, one entry per sample, and whether the
@@ -446,6 +485,78 @@ fn scan_line(
     }
     out.fill(ChainSample::default());
     write_chains(edges, limits, out)
+}
+
+/// Bounds the mapped area by adding the covered lengths in all four scan directions.
+/// A pixel at a crossing contributes once per direction, so the sum is an upper bound.
+pub(super) fn covered_pixels(
+    plane: &[u32],
+    width: usize,
+    critical: CriticalDifference,
+    band: &Band,
+    least: u8,
+    bands: &Bands,
+) -> usize {
+    let height = plane.len() / width;
+    let all = DIRECTIONS.map(|direction| lines(direction, width, height).collect::<Vec<_>>());
+    if least == 0 {
+        return plane.len();
+    }
+
+    let jobs = all
+        .iter()
+        .zip(DIRECTIONS)
+        .flat_map(|(lines, dir)| lines.chunks(BAND_ROWS).map(move |group| (dir, group)))
+        .collect();
+    bands
+        .run_init(
+            jobs,
+            || (Vec::new(), Vec::new()),
+            |(edges, gathered), (dir, group)| {
+                let limits = ChainLimits::new(dir, band);
+                let mut offsets = [0; BAND_ROWS];
+                let mut total = 0;
+                for (i, line) in group.iter().enumerate() {
+                    offsets[i] = total;
+                    total += line.length;
+                }
+                if dir != Direction::Rows {
+                    gathered.resize(total, 0);
+                    gather_group(
+                        dir,
+                        plane,
+                        width,
+                        dir.stride(width),
+                        group,
+                        &offsets,
+                        gathered,
+                    );
+                }
+                let mut previous: Option<(&[u32], usize)> = None;
+                let mut sum = 0;
+                for (i, line) in group.iter().enumerate() {
+                    let input = if dir == Direction::Rows {
+                        &plane[line.row * width..(line.row + 1) * width]
+                    } else {
+                        &gathered[offsets[i]..offsets[i] + line.length]
+                    };
+                    let count = if let Some((before, count)) = previous
+                        && before == input
+                    {
+                        count
+                    } else {
+                        find_edges(input, critical, edges);
+                        covered_by_chains(edges, limits, least)
+                    };
+                    sum += count;
+                    previous = Some((input, count));
+                }
+                sum
+            },
+        )
+        .into_iter()
+        .fold(0usize, usize::saturating_add)
+        .min(plane.len())
 }
 
 /// Adjacent lines in one direction use the same thresholds. Identical luminance samples
@@ -1115,6 +1226,24 @@ pub(crate) mod tests {
                 (9, true)
             ]
         );
+    }
+
+    #[test]
+    fn the_area_bound_covers_every_pixel_of_the_selected_chains() {
+        let mut samples = stripes(3, 3, 3, 11);
+        samples.extend(stripes(2, 4, 5, 13));
+        samples.extend(stripes(1, 7, 7, 7));
+        let mut edges = Vec::new();
+        find_edges(&samples, CRITICAL, &mut edges);
+        let mut detailed = vec![ChainSample::default(); samples.len()];
+        scan_line(&samples, CRITICAL, ROWS, &mut Vec::new(), &mut detailed);
+        for least in [3, 5, 6, 7, 9, 12, 20] {
+            let pixels = detailed
+                .iter()
+                .filter(|sample| sample.pairs >= least)
+                .count();
+            assert_eq!(super::covered_by_chains(&edges, ROWS, least), pixels);
+        }
     }
 
     #[test]

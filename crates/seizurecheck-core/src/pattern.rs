@@ -25,6 +25,7 @@ mod timeline;
 pub(crate) use band::Band;
 pub(crate) use detector::{DetectorKey, PatternDetector, SharedPeer};
 pub(crate) use events::PatternRuleState;
+pub(crate) use frame_map::Dropped;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use scan::Staging;
 pub(crate) use still::GreyCodes;

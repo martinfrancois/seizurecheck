@@ -116,6 +116,12 @@ pub(super) struct TierState {
 }
 
 impl TierState {
+    pub(super) fn recent_starts(&self) -> impl Iterator<Item = super::FrameTime> + '_ {
+        [&self.flashes, &self.strength, &self.duration]
+            .into_iter()
+            .flat_map(Spans::recent_starts)
+    }
+
     pub(super) fn new(
         tier: RelaxedTier,
         strength: StrengthLimit,

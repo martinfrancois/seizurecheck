@@ -265,6 +265,9 @@ pub(crate) struct Counter {
     /// For each band, the blocks whose pixels have received identical transitions
     /// in every frame. Their rings and leading edges are identical by construction.
     uniform: Vec<Vec<bool>>,
+    /// For each band and 64-pixel block, the newest frame recorded at each ring place.
+    /// An older maximum proves that every pixel at that place is outside the window.
+    block_newest: Vec<Vec<FrameNumber>>,
     /// Each pixel's last transition, kept as a run of that transition
     /// alone: its frame and its direction in four bytes. Empty with
     /// `places`.
@@ -340,6 +343,7 @@ impl Counter {
             ring: highest + 1,
             places: Vec::new(),
             uniform: Vec::new(),
+            block_newest: Vec::new(),
             last: Vec::new(),
             merged: false,
             // Whole-video charts query below-limit counts too. Keep an
@@ -413,6 +417,11 @@ impl Counter {
                 .of(transitions)
                 .map(|band| vec![true; band.len().div_ceil(RING_BLOCK)])
                 .collect();
+            self.block_newest = self
+                .uniform
+                .iter()
+                .map(|uniform| vec![0; uniform.len() * self.ring])
+                .collect();
             if let Some(edges) = &mut self.edges {
                 edges.close = vec![[Run::NONE; 2]; self.pixels];
             }
@@ -431,7 +440,9 @@ impl Counter {
             .of_mut(&mut self.last)
             .zip(bands.of(transitions))
             .zip(&mut self.uniform)
-            .map(|((last, transitions), uniform)| RingBand {
+            .zip(&mut self.block_newest)
+            .map(|(((last, transitions), uniform), block_newest)| RingBand {
+                block_newest,
                 uniform,
                 places: planes
                     .iter_mut()
@@ -635,6 +646,12 @@ impl Counter {
                 while col < width {
                     let first = row * width + col;
                     let len = (RING_BLOCK - first % RING_BLOCK).min(width - col);
+                    if self.block_newest[index][(first / RING_BLOCK) * self.ring + asked.place]
+                        < window_from
+                    {
+                        col += len;
+                        continue;
+                    }
                     let block = &row_runs[col..col + len];
                     let uniform = self.uniform[index][first / RING_BLOCK];
                     if uniform {
@@ -863,6 +880,7 @@ const RING_BLOCK: usize = 64;
 /// The rings of the pixels of one band, and the transitions of the newest
 /// frame there.
 struct RingBand<'a> {
+    block_newest: &'a mut [FrameNumber],
     uniform: &'a mut [bool],
     /// One slice per ring place, as in [`Counter`].
     places: Vec<&'a mut [Run]>,
@@ -899,9 +917,19 @@ impl RingBand<'_> {
             after_a_pause: false,
             newest: vec![0; self.places.len()],
         };
-        for (index, block) in self.transitions.chunks(RING_BLOCK).enumerate() {
+        let blocks = core::mem::take(&mut self.block_newest);
+        let ring = self.places.len();
+        for (index, (block, newest)) in self
+            .transitions
+            .chunks(RING_BLOCK)
+            .zip(blocks.chunks_exact_mut(ring))
+            .enumerate()
+        {
             let first = index * RING_BLOCK;
             let transition = block[0];
+            if transition.is_none() && block.iter().all(Option::is_none) {
+                continue;
+            }
             if self.uniform[index] {
                 if block.iter().all(|&other| other == transition) {
                     if let Some(direction) = transition {
@@ -913,6 +941,7 @@ impl RingBand<'_> {
                             merge_from,
                             edge_frames,
                             &mut recorded,
+                            newest,
                         );
                         let rest = first + 1..first + block.len();
                         let last = self.last[first];
@@ -940,8 +969,14 @@ impl RingBand<'_> {
                         merge_from,
                         edge_frames,
                         &mut recorded,
+                        newest,
                     );
                 }
+            }
+        }
+        for block in blocks.chunks_exact(ring) {
+            for (newest, &value) in recorded.newest.iter_mut().zip(block) {
+                *newest = (*newest).max(value);
             }
         }
         recorded
@@ -960,6 +995,7 @@ impl RingBand<'_> {
         merge_from: Option<FrameNumber>,
         edge_frames: Option<u32>,
         recorded: &mut Recorded,
+        block_newest: &mut [FrameNumber],
     ) {
         let last = core::mem::replace(&mut self.last[pixel], Run::new(now, direction));
         let same_direction = last.has_direction(direction);
@@ -992,7 +1028,7 @@ impl RingBand<'_> {
         // A merge drops the run it refreshes, a new run the oldest.
         let dropped = merged_into.unwrap_or(self.places.len() - 1);
         recorded.merged |= merged_into.is_some();
-        self.make_newest(pixel, run, dropped, &mut recorded.newest);
+        self.make_newest(pixel, run, dropped, block_newest);
     }
 
     /// The ring place of the newest run of `direction`, when that run is at

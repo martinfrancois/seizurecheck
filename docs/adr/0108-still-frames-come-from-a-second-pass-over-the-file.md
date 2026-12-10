@@ -11,6 +11,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): the pass runs whenever the HTML report is written, which a run
 now does without being asked.
 
+Narrowed by [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md). The HTML report can use a picture retained when the analyzer observed a flash onset and reads the file again for missing pictures.
+
 ## Context and Problem Statement
 
 The HTML report shows a still frame for each failure, which the caller decodes

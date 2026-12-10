@@ -369,16 +369,8 @@ impl PatternRuleState {
             .flatten();
         self.add_up.track(number, add_up, reported);
         self.flowing.track(number, flowing, reported);
-        let dropped = measured.dropped;
+        self.track_dropped(number, measured.dropped, frame_pixels, reported);
         let limit = self.rule.changing_area;
-        self.uncounted.track(
-            number,
-            limit.is_exceeded(dropped.either, frame_pixels).then(|| {
-                let split = (dropped.incoherent, dropped.two_directional);
-                plain(dropped.either, split, limit)
-            }),
-            reported,
-        );
         let short = (!self.rule.text_states_time && limit.is_exceeded(totals.short, frame_pixels))
             .then(|| plain(totals.short, (0, 0), limit));
         // Pixels that are on screen once the span ends stayed: the pattern did not leave early,
@@ -389,6 +381,24 @@ impl PatternRuleState {
         self.short.track(number, short, reported);
     }
 
+    /// Tracks the area removed by the tile tests even when all kept areas are below the limits.
+    pub(crate) fn track_dropped(
+        &mut self,
+        number: u32,
+        dropped: super::frame_map::Dropped,
+        frame_pixels: u64,
+        reported: bool,
+    ) {
+        let limit = self.rule.changing_area;
+        self.uncounted.track(
+            number,
+            limit.is_exceeded(dropped.either, frame_pixels).then(|| {
+                let split = (dropped.incoherent, dropped.two_directional);
+                plain(dropped.either, split, limit)
+            }),
+            reported,
+        );
+    }
     /// The failures and warnings, once the video has ended. `position` gives the position in
     /// the video of the frame the timeline numbers `number`.
     pub(crate) fn finish(

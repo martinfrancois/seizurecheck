@@ -1,8 +1,8 @@
 //! The still frames of the HTML report: the first frame of each failure, scaled down to at most
 //! [`MAX_WIDTH`] pixels wide, with its window, flash area or pattern outlined.
 //!
-//! The analysis keeps no frames, so the stills come from a second pass over the file, which stops
-//! after the last frame it needs. A frame of the second pass must have the timestamp the first
+//! The report reads stored pictures captured at flash onsets when available. A second pass
+//! supplies any missing stills. A frame of the second pass must have the timestamp the first
 //! pass gave it, or the stills could show another picture than the one that failed. Why:
 //! `docs/adr/0108-still-frames-come-from-a-second-pass-over-the-file.md`.
 
@@ -46,30 +46,62 @@ pub fn read(
     expected: Option<PresentationState>,
     wanted: &[Wanted],
 ) -> Result<Vec<Still>, NoVerdict> {
-    let Some(last) = wanted.iter().map(|still| still.frame.frame).max() else {
-        return Ok(Vec::new());
-    };
-    let mut images: BTreeMap<u64, Scaled> = BTreeMap::new();
-    let mut video = PresentedVideo::open_with(path, options, presentation)
-        .map_err(|error| NoVerdict::file(path, error))?;
-    for index in 0..=last {
-        let Some(frame) = video.next() else {
-            break;
-        };
-        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
-        let mut needed = wanted.iter().filter(|still| still.frame.frame == index);
-        if let Some(first) = needed.next() {
-            if frame.timestamp() != first.frame.timestamp
-                || expected.and_then(|state| state.source_at(index))
-                    != video.state().and_then(|state| state.source_at(index))
-            {
-                return Err(NoVerdict::file(
-                    path,
-                    "the second reading of the file, for the still frames, gave another frame \
+    read_with_cache(
+        path,
+        options,
+        presentation,
+        expected,
+        wanted,
+        &BTreeMap::new(),
+    )
+}
+
+pub(super) fn read_with_cache(
+    path: &Path,
+    options: &Options,
+    presentation: Presentation,
+    expected: Option<PresentationState>,
+    wanted: &[Wanted],
+    saved: &BTreeMap<u64, std::sync::Arc<Frame>>,
+) -> Result<Vec<Still>, NoVerdict> {
+    let mut images = BTreeMap::new();
+    for still in wanted {
+        if let Some(frame) = saved
+            .get(&still.frame.frame)
+            .filter(|frame| frame.timestamp() == still.frame.timestamp)
+        {
+            images
+                .entry(still.frame.frame)
+                .or_insert_with(|| scaled(frame));
+        }
+    }
+    let last = wanted
+        .iter()
+        .filter(|s| !images.contains_key(&s.frame.frame))
+        .map(|s| s.frame.frame)
+        .max();
+    if let Some(last) = last {
+        let mut video = PresentedVideo::open_with(path, options, presentation)
+            .map_err(|error| NoVerdict::file(path, error))?;
+        for index in 0..=last {
+            let Some(frame) = video.next() else {
+                break;
+            };
+            let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+            let mut needed = wanted.iter().filter(|still| still.frame.frame == index);
+            if let Some(first) = needed.next() {
+                if frame.timestamp() != first.frame.timestamp
+                    || expected.and_then(|state| state.source_at(index))
+                        != video.state().and_then(|state| state.source_at(index))
+                {
+                    return Err(NoVerdict::file(
+                        path,
+                        "the second reading of the file, for the still frames, gave another frame \
                      at a failure than the analysis read",
-                ));
+                    ));
+                }
+                images.insert(index, scaled(&frame));
             }
-            images.insert(index, scaled(&frame));
         }
     }
     wanted
