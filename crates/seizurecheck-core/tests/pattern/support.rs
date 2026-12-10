@@ -556,9 +556,15 @@ pub fn drawn_frames<'a>(
     let time_base = TimeBase::new(unit[0], unit[1]).expect("a unit of time above zero");
     (0u32..).zip(times).map(move |(frame, &pts)| {
         let grey = &grey;
-        let samples = (0..height)
-            .flat_map(|y| (0..width).flat_map(move |x| [grey(frame, x, y); 3]))
-            .collect();
+        let w = usize::try_from(width).expect("width fits in usize");
+        let h = usize::try_from(height).expect("height fits in usize");
+        let mut samples = Vec::with_capacity(w * h * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let value = grey(frame, x, y);
+                samples.extend_from_slice(&[value; 3]);
+            }
+        }
         let timestamp = Timestamp { pts, time_base };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
     })

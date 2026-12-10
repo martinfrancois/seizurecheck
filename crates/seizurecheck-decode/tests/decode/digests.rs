@@ -45,12 +45,14 @@ fn digest(name: &str) -> String {
             Pixels::PackedRgb(samples) => vec![samples],
             Pixels::PlanarYCbCr { y, cb, cr, .. } => vec![y, cb, cr],
         };
+        let mut buf = Vec::new();
         for plane in planes {
-            let bytes: Vec<u8> = plane
-                .iter()
-                .flat_map(|sample| sample.to_le_bytes())
-                .collect();
-            hasher.update(bytes);
+            buf.clear();
+            buf.reserve(plane.len() * 2);
+            for sample in plane {
+                buf.extend_from_slice(&sample.to_le_bytes());
+            }
+            hasher.update(&buf);
         }
     }
     hasher
