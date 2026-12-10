@@ -8,16 +8,11 @@ name: Issue audit
 on:
   issues:
     types: [opened, edited, labeled, unlabeled, assigned, unassigned, closed, reopened]
-  # pull_request_target, so that a pull request from a fork gets a token that may write issues.
-  # For this event GitHub runs the workflow of the default branch and actions/checkout checks out
-  # that branch, never the pull request's head, so the job runs nothing of the pull request.
-  pull_request_target:
-    types: [opened, edited, reopened, closed]
-  # The claim workflows assign and unassign with their GITHUB_TOKEN, and an assignment made with
-  # that token starts no workflow. Without this trigger a claimed issue would wait for the daily
-  # run.
+  # Read current issue state after a pull request changes or a claim workflow changes an
+  # assignee. A change made with the claim workflow's GITHUB_TOKEN starts no issues run.
+  # docs/adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md
   workflow_run:
-    workflows: [Claim issue, Claim reminders]
+    workflows: [Claim issue, Claim reminders, Pull request issue audit signal]
     types: [completed]
   schedule:
     - cron: "47 6 * * *"
@@ -26,9 +21,7 @@ on:
 permissions: {}
 
 # One run at a time, so that two runs never write an issue from two readings of it. Each run reads
-# every open issue, so the newest one waiting covers the ones it replaces. When a run for a pull
-# request replaces one for an issue, a finding only warns there, and a later run that is not for a
-# pull request fails on it.
+# every open issue, so the newest one waiting covers the ones it replaces.
 concurrency:
   group: issue-audit
   cancel-in-progress: false
@@ -40,6 +33,8 @@ defaults:
 jobs:
   audit:
     name: Correct and audit the issues
+    # Only workflow_dispatch lets the caller choose another ref.
+    if: github.event_name != 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -63,10 +58,6 @@ jobs:
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
 
-      # A run for a pull request shows on that pull request, whose author cannot fix other issues.
-      # There a finding goes to the log, the summary and a warning, and the run passes. The audit
-      # prints its findings on standard output and an error of gh on standard error, so a run whose
-      # audit failed without a finding still fails.
       - name: List every open issue that breaks a rule
         run: |
           status=0
@@ -82,9 +73,4 @@ jobs:
             cat "$RUNNER_TEMP/audit.txt"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
-          if [ "$status" -eq 1 ] && [ -s "$RUNNER_TEMP/audit.txt" ] &&
-            [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
-            echo "::warning::An open issue breaks a rule of docs/agents/issue-triage.md; see the summary."
-            status=0
-          fi
           exit "$status"

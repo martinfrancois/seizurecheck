@@ -876,7 +876,10 @@ committed.
   state through GitHub's status field, and labels say its priority, its size and why it waits,
   narrowed by ADR 0372
 - [ADR 0372](adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md): a
-  workflow runs the issue audit and sets the status itself where the rules leave one choice
+  workflow runs the issue audit and sets the status itself where the rules leave one choice,
+  narrowed by ADR 0382
+- [ADR 0382](adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md): pull
+  requests signal the issue audit on the default branch
 - [ADR 0310](adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md): long
   functions are split where each part can be checked alone, and Clippy's cognitive complexity
   lint stays off

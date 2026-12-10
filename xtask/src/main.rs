@@ -719,6 +719,68 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_request_signals_the_issue_audit_without_running_its_code_in_the_audit() {
+        let read = |file: &str| {
+            let path = repository().join(".github/workflows").join(file);
+            let text = fs::read_to_string(path).expect("the workflow is readable");
+            YamlLoader::load_from_str(&text)
+                .expect("the workflow is YAML")
+                .remove(0)
+        };
+        let audit = read("issue-audit.yml");
+        let events = &audit["on"];
+        assert!(events["pull_request_target"].is_badvalue());
+        assert!(events["pull_request"].is_badvalue());
+
+        let signal = read("pr-issue-audit.yml");
+        assert!(
+            signal["permissions"]
+                .as_hash()
+                .expect("token permissions")
+                .is_empty()
+        );
+        let jobs = signal["jobs"].as_hash().expect("signal jobs");
+        assert_eq!(jobs.len(), 1);
+        let job = jobs.values().next().expect("the signal job");
+        assert!(job["permissions"].is_badvalue());
+        let steps = job["steps"].as_vec().expect("signal steps");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["run"].as_str(), Some("true"));
+        let activities: Vec<_> = signal["on"]["pull_request"]["types"]
+            .as_vec()
+            .expect("pull request activities")
+            .iter()
+            .filter_map(Yaml::as_str)
+            .collect();
+        assert_eq!(activities, ["opened", "edited", "reopened", "closed"]);
+
+        let upstream = &events["workflow_run"];
+        assert_eq!(upstream["types"][0].as_str(), Some("completed"));
+        assert!(
+            upstream["workflows"]
+                .as_vec()
+                .expect("upstream workflows")
+                .contains(&signal["name"])
+        );
+        let steps = audit["jobs"]["audit"]["steps"]
+            .as_vec()
+            .expect("audit steps");
+        let actions: Vec<_> = steps
+            .iter()
+            .filter(|step| !step["uses"].is_badvalue())
+            .collect();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            actions[0]["uses"]
+                .as_str()
+                .expect("checkout action")
+                .starts_with("actions/checkout@")
+        );
+        assert!(actions[0]["with"]["ref"].is_badvalue());
+        assert!(actions[0]["with"]["repository"].is_badvalue());
+    }
+
+    #[test]
     fn a_manual_ci_run_can_check_the_real_footage_whole_on_every_platform() {
         let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
             .expect("the CI workflow is readable");
