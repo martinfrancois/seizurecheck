@@ -254,17 +254,21 @@ impl Workload {
 /// chroma sample of its own.
 #[must_use]
 pub fn planes_420(pixels: &[[u16; 3]], width: usize, height: usize) -> [Vec<u16>; 3] {
-    let chroma = |component: usize| {
-        (0..height.div_ceil(2))
-            .flat_map(|row| {
-                (0..width.div_ceil(2)).map(move |column| pixels[2 * row * width + 2 * column])
-            })
-            .map(|pixel| pixel[component])
-            .collect()
-    };
-    [
-        pixels.iter().map(|pixel| pixel[0]).collect(),
-        chroma(1),
-        chroma(2),
-    ]
+    let cw = width.div_ceil(2);
+    let ch = height.div_ceil(2);
+    let mut y = Vec::with_capacity(pixels.len());
+    for pixel in pixels {
+        y.push(pixel[0]);
+    }
+    let mut cb = Vec::with_capacity(cw * ch);
+    let mut cr = Vec::with_capacity(cw * ch);
+    for row in 0..ch {
+        let base = 2 * row * width;
+        for column in 0..cw {
+            let pixel = pixels[base + 2 * column];
+            cb.push(pixel[1]);
+            cr.push(pixel[2]);
+        }
+    }
+    [y, cb, cr]
 }

@@ -167,6 +167,35 @@ fn at(test: &PatternTest, frame: u32, x: usize, y: usize) -> u16 {
 }
 
 #[test]
+fn stripes_wrap_backwards_across_the_largest_period() {
+    let set = PatternSet::synthetic().expect("the set reads");
+    let mut test = set.get("pairs-6").expect("a stripe test").clone();
+    test.width = 4;
+    test.height = 1;
+    test.layers[0].shape = Shape::Full;
+    test.layers[0].pattern = Pattern::Stripes {
+        a: -1,
+        b: 0,
+        period: i64::MAX,
+        duty: 1,
+        wave: None,
+        light: 255,
+        dark: 0,
+    };
+    assert_eq!(test.code_values(0), [255, 0, 0, 0]);
+    test.layers[0].shape = Shape::Rect {
+        x: 2,
+        y: 0,
+        w: 2,
+        h: 1,
+    };
+    if let Pattern::Stripes { a, .. } = &mut test.layers[0].pattern {
+        *a = i64::MAX;
+    }
+    assert_eq!(test.code_values(0), [0, 0, 255, 255]);
+}
+
+#[test]
 fn stripes_are_light_at_the_start_of_each_period_inside_their_shape() {
     let set = PatternSet::synthetic().expect("the set reads");
     let pairs = set.get("pairs-6").expect("a test of the set");

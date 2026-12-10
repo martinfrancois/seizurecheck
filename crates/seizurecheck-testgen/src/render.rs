@@ -147,6 +147,10 @@ impl Iterator for Frames<'_> {
         self.next()
     }
 
+    fn last(self) -> Option<Self::Item> {
+        (self.next < self.end).then(|| self.render(self.end - 1))
+    }
+
     fn size_hint(&self) -> (usize, Option<usize>) {
         let remaining = self.end - self.next;
         (remaining, Some(remaining))
