@@ -13,9 +13,9 @@ flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backe
 # Writes the generated video of the smoke test.
 png = { version = "=0.18.1", default-features = false }
 # The rule sets and their analysis versions, for the reference-set results.
-seizurecheck-core = { version = "=0.1.0", path = "../crates/seizurecheck-core" } # x-release-please-version
+seizurecheck-core = { version = "=0.2.0", path = "../crates/seizurecheck-core" } # x-release-please-version
 # The checked expectations of the pattern tests and documented-case rebuilds.
-seizurecheck-testgen = { version = "=0.1.0", path = "../crates/seizurecheck-testgen" } # x-release-please-version
+seizurecheck-testgen = { version = "=0.2.0", path = "../crates/seizurecheck-testgen" } # x-release-please-version
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 regex = "=1.13.1"
 serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
