@@ -153,75 +153,39 @@ Another tool fits better when:
 
 ## Get started
 
-On macOS or Linux, install with [Homebrew](https://github.com/martinfrancois/homebrew-tap#install-seizurecheck) and check your video in a terminal.
+### 1. Install seizurecheck
+
+Open Terminal from your apps on macOS or Linux, or PowerShell from Start on Windows. Run the install command for your system.
+
+**macOS or Linux with Homebrew**
 
 ```sh
 brew install martinfrancois/tap/seizurecheck
+```
+
+**macOS or Linux without Homebrew**
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/martinfrancois/seizurecheck/releases/latest/download/install.sh | sh
+```
+
+Open a new terminal window if the installer asks.
+
+**Windows PowerShell**
+
+```powershell
+irm https://github.com/martinfrancois/seizurecheck/releases/latest/download/install.ps1 | iex
+```
+
+### 2. Check your video
+
+```sh
 seizurecheck video.mp4
 ```
 
-Replace `video.mp4` with your file's path. You can drag the file into the terminal to enter its path.
-On Linux x86-64 the Homebrew install and the first verdict on the [demo clip](docs/demo/intro.mp4)
-took 7.8 seconds on 2026-12-10.
+Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and a space, drag your video into the terminal, then press Enter.
 
-**Install from a release archive**
-
-1. Download your [v0.1.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.1.0)
-   archive and [checksums.txt][checksums] into the same folder.
-   - Linux: [x86-64][linux-x64] or [ARM64][linux-arm].
-   - macOS: [Apple silicon][mac-arm] or [Intel][mac-intel].
-   - Windows: [x86-64][windows].
-2. Check the archive before opening it. On Linux run `sha256sum seizurecheck-*.tar.gz`, on
-   macOS `shasum -a 256 seizurecheck-*.tar.gz`, or in Windows PowerShell
-   `Get-FileHash -Algorithm SHA256 seizurecheck-*.tar.gz | Select-Object -ExpandProperty Hash`.
-   The digest must match the `SHA256` line for that filename, ignoring letter case. To check who
-   built it, run [`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify)
-   on the archive with `--repo martinfrancois/seizurecheck`.
-3. Extract the archive and open a terminal in the folder it creates. On macOS or Windows, if the
-   system blocks the program, follow [Before the first run][first-run] in the archive's README.
-4. Run `./seizurecheck /path/to/video.mp4` on Linux or macOS, or
-   `.\seizurecheck.exe 'C:\path to\video.mp4'` in PowerShell. Replace the example path with
-   your video's path. The terminal shows the verdicts and names the [HTML report](docs/reading-the-output.md).
-
-On Linux x86-64, downloading v0.1.0, checking it, extracting it and analysing the project's
-[short demo clip](docs/demo/intro.mp4) took 1.5 seconds on 2026-12-09.
-
-[checksums]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/checksums.txt
-[linux-x64]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-x86_64-unknown-linux-musl.tar.gz
-[linux-arm]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-aarch64-unknown-linux-musl.tar.gz
-[mac-arm]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-aarch64-apple-darwin.tar.gz
-[mac-intel]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-x86_64-apple-darwin.tar.gz
-[windows]: https://github.com/martinfrancois/seizurecheck/releases/download/v0.1.0/seizurecheck-0.1.0-x86_64-pc-windows-msvc.tar.gz
-[first-run]: https://github.com/martinfrancois/seizurecheck/blob/v0.1.0/release/README.txt#L25-L44
-
-### Build from source
-
-On Debian or Ubuntu, run the commands below. Steps 1 to 4 took about two minutes in a Debian 13
-container on eight processors, including downloads, on 2026-12-07.
-
-```sh
-# 1. The tools the build needs: a C compiler, libclang, curl, git, and xz for the FFmpeg download
-sudo apt-get update
-sudo apt-get install --no-install-recommends ca-certificates curl git clang libclang-dev xz-utils
-
-# 2. Rust, through rustup
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-. "$HOME/.cargo/env"
-
-# 3. The source and the pinned FFmpeg libraries
-git clone https://github.com/martinfrancois/seizurecheck
-cd seizurecheck
-cargo xtask fetch-ffmpeg
-
-# 4. The program
-cargo build --release --locked -p seizurecheck-cli
-
-# 5. Your first verdict, on a short clip that passes every rule set
-./target/release/seizurecheck docs/demo/intro.mp4
-```
-
-On another system, install [rustup](https://rustup.rs), a C compiler, libclang, and `curl` and
-`tar` with xz support, then run steps 3 to 5.
+[Other installation options and troubleshooting](docs/installation.md)
 
 ### What it reads
 
@@ -378,8 +342,8 @@ To tell:
 
 ## Status
 
-- **First release.** [v0.1.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.1.0)
-  ships binaries for five targets. [Get started](#get-started) lists the downloads.
+- **Release binaries.** [v0.2.0](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.2.0)
+  ships binaries for five targets. The [installation guide](docs/installation.md#install-from-a-release-archive) lists the downloads.
 - **Platform comparison.** For v0.1.0, Linux, Windows and macOS gave the same verdicts and
   report digests on [55 public footage checks](https://github.com/martinfrancois/seizurecheck/pull/631#issuecomment-7565443522).
   The main macOS run covered 53. A [separate run](https://github.com/martinfrancois/seizurecheck/actions/runs/48353993795)
