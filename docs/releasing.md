@@ -133,52 +133,14 @@ The draft release stays a draft and nobody sees it. Find the cause in the run's 
 
 ## The README at the first release
 
-Until the first release, the README describes building from source only, because nothing else
-exists ([The README](agents/readme.md)). In the pull request that follows the first release, once
-its archives are on the release page, change these places of `README.md` and nothing else:
+The [installation instructions](../README.md#get-started) use the published binaries.
+For a release that changes an archive name, target or layout, check the download links, the
+checksum instructions and the commands for running the extracted program against the new
+archives. Run the commands on each platform available and give the measured time and platform
+with any timing in the README. The build-from-source example uses a demo clip from the checkout.
 
-1. The opening's one command is `./target/release/seizurecheck my-video.mp4`, after "Once
-   built", and the lead-in of Usage names the same path. Give the command for the unpacked archive
-   instead, as in step 4 of the install text below.
-2. The third item of "Before you rely on a result" says that no release exists. Replace it with
-   the state of the macOS and Windows comparison at that time, or remove it when gate 4 holds.
-3. "Get started": put the install from the archives first and keep the build from source after
-   it, under a heading of its own. The install text, as the README had it before the restructure:
-
-   > Each release has one archive per platform: Linux x86-64 and ARM64 (any distribution), macOS
-   > on Apple silicon and Intel, and Windows x86-64. Nothing else needs to be installed. To
-   > install one:
-   >
-   > 1. Download the archive for your platform and `checksums.txt` from the release page.
-   > 2. Check the download in the directory that holds both files:
-   >    - Linux: `cksum --check --ignore-missing checksums.txt`. GNU coreutils 9.8 and newer check
-   >      the SHA-256 and the SHA3-256 line. Older versions check the SHA-256 line and warn about
-   >      the other.
-   >    - macOS: `shasum -a 256 --check --ignore-missing checksums.txt`.
-   >    - Windows: compare `(Get-FileHash <archive>).Hash` with the archive's SHA256 line.
-   > 3. Optionally check where it was built, with the [GitHub CLI](https://cli.github.com):
-   >    `gh attestation verify <archive> --repo martinfrancois/seizurecheck`.
-   > 4. Unpack it with `tar -xzf <archive>` (Windows 10 and newer ship `tar`). Run `./seizurecheck`
-   >    in the directory it creates, or copy `seizurecheck` (`seizurecheck.exe` on Windows) into a
-   >    directory on your PATH to run it from anywhere. Its `README.txt` says what macOS and Windows ask before the first run.
-
-   Step 4 is corrected as [issue 414](https://github.com/martinfrancois/seizurecheck/issues/414)
-   asks: `seizurecheck` alone is not found in the current directory on Linux and macOS.
-
-   Run each command on the published archive of each platform you can reach before it goes into
-   the README, and give the measured time from download to first verdict. The commands for the
-   reader's own files take the archive's path too. The archive holds no demo clip, so the first
-   verdict on `docs/demo/intro.mp4` stays with the build from source.
-4. The comparison table: the seizurecheck row's "Runs on" cell loses its footnote once gate 4
-   holds, and stays "Installed", because the archive is downloaded and unpacked. In "Another tool fits better when", reword "You need a result today without
-   installing anything": a download replaces the build, and the browser tools still need no
-   install. Check the other rows again at their
-   sources, as [The README](agents/readme.md#the-comparison-with-other-tools) says.
-5. Status: replace the "No release yet" item with one that names the version and links the
-   release page, and keep what the platform comparison has and has not covered.
-6. Licence: say that the release programs contain FFmpeg and the other code that each archive's
-   `THIRD-PARTY.txt` and `ffmpeg/licenses/` list.
-7. `docs/agents/readme.md`: the first section's third fact and the "no release" examples.
+The [v0.1.0 platform comparison](https://github.com/martinfrancois/seizurecheck/pull/631#issuecomment-7565443522)
+records the verdicts and report digests behind the README's Status section.
 
 ## Dry run
 
@@ -422,13 +384,18 @@ build output, and fails when `extra-files` does not list it, because `ci/check.s
 `cargo fetch --locked` on the fuzz target. The test reads the configuration and does not run
 release-please.
 
+## Homebrew distribution
+
+The [Homebrew tap](https://github.com/martinfrancois/homebrew-tap#install-seizurecheck)
+installs the published macOS and Linux binaries. Its updater checks the latest release and opens
+a formula update when the version changes. [Issue 310](https://github.com/martinfrancois/seizurecheck/issues/310)
+tracks the first automatic update. The macOS and Windows archives ship unsigned under
+[ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md). Each archive's
+`README.txt` explains how to remove the quarantine mark or unblock the executable.
+
 ## Not done yet
 
 - [Issue 640](https://github.com/martinfrancois/seizurecheck/issues/640) tracks the browser
   download and first launch on macOS and Windows.
 - [Issue 641](https://github.com/martinfrancois/seizurecheck/issues/641) tracks the next
   release's reference comparison with v0.1.0.
-- [Issue 310](https://github.com/martinfrancois/seizurecheck/issues/310): a Homebrew tap, after the
-  first release. The macOS and Windows programs stay unsigned
-  ([ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md)), and
-  `release/README.txt` says how to remove the quarantine mark and unblock the Windows program.

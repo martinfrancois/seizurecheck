@@ -571,21 +571,31 @@ Every other file decoded, including the animated WebP that the media repository'
 8.1.2 can't decode, the interlaced MPEG-2 4:2:2 clip, the 10-bit AV1 clip without colour tags and
 the animated AVIF.
 
-### 3. The report doesn't show where a Trace failure is
+### 3. The report didn't show where a Trace failure was
 
-A failure under the Trace proposal names the whole frame as its region, and the HTML report
-outlines the whole frame, although the pixels over the limit can be 0.007% of it (143 pixels on
-the fade-to-black clip). WCAG failures outline their window. A reader of a Trace failure can't
+A failure under the Trace proposal named the whole frame as its region, and the HTML report
+outlined the whole frame, although the pixels over the limit could be 0.007% of it (143 pixels on
+the fade-to-black clip). WCAG failures outlined their window. A reader of a Trace failure couldn't
 find the flashing part from the still:
 [issue 39](https://github.com/martinfrancois/seizurecheck/issues/39).
 
+Fixed since: the still of a Trace failure outlines the Trace window with the most failing pixels at
+its first reported failing frame
+([Trace display focus](../reading-the-output.md#trace-display-focus),
+[ADR 0253](../adr/0253-trace-focus-shows-the-first-reported-failing-frame.md)).
+
 ### 4. The count in a failure is a lower bound
 
-Every failure on real footage reads "at least 7 transitions in one second". On the strobe, the
-research counted 18 to 25 transitions per second in the frame average. The JSON marks the value
-as a lower bound, so this is the report doing what it says, but a reader learns nothing about how
-far over the limit a video went. [Issue #33](https://github.com/martinfrancois/seizurecheck/issues/33)
-covers the counts below the limit; the counts above it are part of the same question.
+Every failure on real footage read "at least 7 transitions in one second". On the strobe, the
+research counted 18 to 25 transitions per second in the frame average. The JSON marked the value
+as a lower bound, so this was the report doing what it says, but a reader learned nothing about how
+far over the limit a video went.
+
+Since [issue 33](https://github.com/martinfrancois/seizurecheck/issues/33), the transition-count
+chart of the HTML report covers every reported frame, passing frames too. A count at the capacity
+of the retained history stays a lower bound, marked `lower_bound` in the JSON, and the HTML report
+labels the highest such count "at least"
+([The transition-count chart](../reading-the-output.md#the-transition-count-chart)).
 
 ### 5. Speed and memory
 

@@ -1083,7 +1083,7 @@ origins, and 9 for NHK/JBA's second relaxed tier. The pattern tests of 3840 by 2
 1,733,944 and 1,959,928 kB, and the whole forest clip at 3840 by 2160 at 6,887 MiB in place of
 5,242 MiB. Where pixels flash, the run rings of both readings add more: red flashes of SDR video
 at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `analysis_speed`.
-[Issue 395](https://github.com/martinfrancois/seizurecheck/issues/395) collects what could take it
+[Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) collects what could take it
 back.
 
 ### The code values of 8-bit video in 8 bits

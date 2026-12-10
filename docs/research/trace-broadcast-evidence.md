@@ -15,9 +15,12 @@ reaches the critical difference at most 66 ms after the first frame that shows t
 ([ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md)).
 The eight listed results follow from the first.
 
-This page gives the evidence against the reading of neighbouring frames. It does not decide
-whether a change that takes longer than 66 ms counts under the broadcast rule sets.
-[Issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) holds that question. ADR 0194
+This page gives the evidence against the reading of neighbouring frames. Whether a change that
+takes longer than 66 ms counts under the broadcast rule sets was the question of
+[issue 181](https://github.com/martinfrancois/seizurecheck/issues/181).
+[ADR 0325](../adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md)
+answered it: for flash transitions, those rule sets also count a change between turning points,
+however long it takes, beside the 66 ms. NHK/JBA scene changes keep the 66 ms. ADR 0194
 measured bounds of 67, 100, 200 and 1,000 ms, and each fails the same luminance videos as the
 applied reading, so the answer does not move these dispositions.
 

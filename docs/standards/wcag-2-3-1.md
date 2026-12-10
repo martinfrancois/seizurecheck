@@ -5,10 +5,11 @@ Web Content Accessibility Guidelines, Success Criterion 2.3.1 "Three Flashes or 
 changed the informative note that says how to measure a red flash. W3C states that content
 conforming to WCAG 2.2 also conforms to 2.0 and 2.1.
 
-- Where to get it: free from W3C: [WCAG 2.2 normative
-  text](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold) and the [Understanding page
-  for 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
-  (informative). [WCAG 2.0](https://www.w3.org/TR/WCAG20/) has the old red formula.
+- Where to get it: free from W3C:
+  [WCAG 2.2 normative text](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold) and the
+  [Understanding page for 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
+  (informative). [WCAG 2.0](https://www.w3.org/TR/WCAG20/#general-thresholddef) has the old red
+  formula.
 - Read on 2026-11-13 from the W3C pages. Quotes are short extracts from the W3C text.
 - seizurecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
   current red definition ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).

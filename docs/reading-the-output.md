@@ -12,7 +12,7 @@ What `seizurecheck <file>` tells you, and what it does not.
 
 Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
 that is not a video, a file damaged at any frame, a recording in Matroska, AVI, MXF, NUT or
-fragmented MP4 that [stops inside a packet](#a-file-without-errors-is-no-proof-that-it-is-complete),
+fragmented MP4 that [stops inside a packet](#a-recording-that-stops-inside-a-packet),
 a codec, pixel format or colour description seizurecheck has no reading for, an MPEG-1 or MPEG-2
 video written in a layout seizurecheck does not read,
 an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
@@ -505,6 +505,8 @@ seizurecheck decodes on one thread and analyses each frame on one thread per pro
 threads, for example to leave the machine free for other work. The verdicts and the reports are
 the same for every N, in every run and on any number of processors.
 
+## How much memory the analysis takes
+
 Most of the memory the analysis holds is planes of the frame's size, which stay the same however
 long the file is; the times of the frames and the failures found so far add a little with every
 frame. Under all six rule sets it peaked at 1.7 to 2.0 GB for frames of 1920 by 1080 and at about
@@ -526,7 +528,7 @@ verdict, no report and no message from seizurecheck. Both are estimates: a file 
 may take, for example the limit of a service that runs seizurecheck. Checking fewer rule sets
 with `--standard` needs less.
 
-## A file without errors is no proof that it is complete
+## Damaged and cut files
 
 seizurecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still
 well formed, for example a stream that was cut at a frame boundary or lost a frame that no other
@@ -566,13 +568,6 @@ A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and seizur
 that ends without it as damaged. Why:
 [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
 
-A Matroska, AVI, MXF, NUT or fragmented MP4 recording that stops inside a packet, as a recorder
-leaves it when a crash or a full disk stops it, gets no verdict. seizurecheck refuses it as damaged
-and analyses none of the whole frames before the cut: it would have to know which packets the
-file holds whole, and it cannot tell such a cut from damage earlier in the file. Such a file has
-to be repaired or written again before seizurecheck can check it. Why:
-[ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md).
-
 FFmpeg logs an error for some complete files, which seizurecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its
 end, and an FLV file that FFmpeg's writer wrote to a pipe with `-flvflags add_keyframe_index`,
@@ -580,6 +575,15 @@ whose metadata has no end. To check such a file, write it again with the index, 
 flag. An FLV file of GStreamer's `flvmux` pads its metadata with a string longer than FFmpeg's
 reader takes; seizurecheck reads such a file where its metadata states the size the file has. Why:
 [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md).
+
+### A recording that stops inside a packet
+
+A Matroska, AVI, MXF, NUT or fragmented MP4 recording that stops inside a packet, as a recorder
+leaves it when a crash or a full disk stops it, gets no verdict. seizurecheck refuses it as damaged
+and analyses none of the whole frames before the cut: it would have to know which packets the
+file holds whole, and it cannot tell such a cut from damage earlier in the file. Such a file has
+to be repaired or written again before seizurecheck can check it. Why:
+[ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md).
 
 ## Frame times that repeat or step back
 
@@ -623,13 +627,15 @@ there that can't be written then gives exit code 2, like any report you ask for.
 writes no HTML report. With `--json -` the run writes no HTML report unless you give `--html`.
 Why: [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md).
 
-To get a PDF, open the HTML report in a browser, choose Print, and pick "Save as PDF" as the
-printer or destination: in Chrome under Destination, in Edge under Printer, in Firefox under
-Destination as "Save to PDF", and in Safari with File, then Export as PDF. How the printed report looks is
+To get a PDF, open the HTML report in a browser, choose Print, and pick "Save as PDF" as the printer
+or destination: in Chrome under Destination, in Edge under Printer, in Firefox under Destination as
+"Save to PDF", and in Safari with File, then Export as PDF. A PDF that seizurecheck writes itself is
 [issue 559](https://github.com/martinfrancois/seizurecheck/issues/559).
 
 Both reports identify the input file by its name, its size and the SHA3-256 fingerprint of its
 bytes, never by its folder.
+
+### The transition-count chart
 
 The transition-count chart covers all reported frames, including passing frames. A flash count
 requires enough pixels in the rule's area or viewing window. Trace counts only transitions
