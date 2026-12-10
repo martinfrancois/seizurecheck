@@ -192,6 +192,12 @@ Windows part 0 spent 6m12s on the remaining flash tests and 4m43s on the remaini
 tests after over ten minutes of setup and compilation. A fifth Windows runner handles those core
 tests alongside the tests of the remaining workspace packages.
 
+In the [first pull-request run](https://github.com/martinfrancois/seizurecheck/actions/runs/48442909402),
+all 13 parts started within four seconds. Both native platforms missed the dependency cache.
+Part 0 took 15m16s on macOS and 14m33s on Linux. Part 3 finished in 7m52s and 7m35s respectively.
+The generated digest and motion tests moved to part 3. Windows part 1 took 13m44s, so its share
+of the synthetic test set moved to part 2, which finished in 9m52s.
+
 The slowest part of three earlier runs, whose groups differed a little, took 33.0, 33.6 and 39.8
 minutes on Linux and 41.0, 40.7 and 46.6 on Windows
 ([48303829173](https://github.com/martinfrancois/seizurecheck/actions/runs/48303829173),

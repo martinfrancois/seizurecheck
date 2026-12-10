@@ -126,9 +126,9 @@ finish_real_footage() {
 # `cargo test -- <filter>` takes it. See
 # docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
 test_groups=(
-  "oscillation:: warnings_in_share_0"
-  "pulse:: frame_rates:: tile_edges::"
-  "result_digest:: trace:: warnings_in_share_2 warnings_in_share_3 time_range:: default_viewing::"
+  "oscillation::"
+  "pulse:: frame_rates:: tile_edges:: warnings_in_share_0"
+  "result_digest:: trace:: generated_digest:: motion_acceptance:: motion:: warnings_in_share_2 warnings_in_share_3 time_range:: default_viewing::"
 )
 
 # The libtest arguments of part $1, one per line: its own filters, then a --skip for each filter
