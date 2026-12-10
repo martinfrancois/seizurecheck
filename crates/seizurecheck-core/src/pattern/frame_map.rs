@@ -197,7 +197,6 @@ struct TileTests {
 /// fills one per band from the band's own pixels.
 #[derive(Clone)]
 pub(crate) struct BandTiles<T> {
-    tiles: Tiles,
     /// The index of the band's first tile.
     first: usize,
     values: Vec<T>,
@@ -208,15 +207,9 @@ impl<T: Clone + Default> BandTiles<T> {
     pub(crate) fn new(tiles: Tiles, first_row: usize, rows: usize) -> Self {
         let reached = tiles.of_rows(first_row, rows);
         Self {
-            tiles,
             first: reached.start,
             values: vec![T::default(); reached.len()],
         }
-    }
-
-    /// The value of the tile that holds the pixel at `column` and `row`.
-    pub(crate) fn of(&mut self, column: usize, row: usize) -> &mut T {
-        self.of_tile(self.tiles.of(column, row))
     }
 
     /// The value of `tile`, which the band reaches.
@@ -336,10 +329,49 @@ pub(crate) fn build(
     let mut partial = core::mem::take(&mut chains.partial);
     partial.resize(out.len(), Partial::default());
     let mut of_bands = Vec::new();
+    let mut any_non_empty = false;
+    let can_skip_empty = rule.strong_pairs > 0;
     for (index, direction) in DIRECTIONS.into_iter().enumerate() {
         scan(chains, direction);
-        let chains = &*chains;
         let last = index == LAST;
+        if !can_skip_empty && chains.is_empty() {
+            // A zero-pair threshold reads the empty samples as strong chains.
+            chains.clear_samples();
+        }
+        if can_skip_empty && chains.is_empty() {
+            if index == 0 {
+                bands.map_two(out, &mut partial, |_, of_band, partial| {
+                    of_band.fill(MapPixel::default());
+                    partial.fill(Partial::default());
+                });
+                continue;
+            }
+            if !last {
+                continue;
+            }
+            if !any_non_empty {
+                chains.partial = partial;
+                roles.clear();
+                roles.resize(tiles.count(), TileRole::Dropped);
+                return Dropped::default();
+            }
+            of_bands = bands.map_two(out, &mut partial, |first, of_band, partial| {
+                let first_row = first / width;
+                let mut tests = BandTiles::new(tiles, first_row, of_band.len() / width);
+                finish_without_last(
+                    width,
+                    first_row,
+                    tiles,
+                    rule,
+                    (of_band, partial),
+                    &mut tests,
+                );
+                Some(tests)
+            });
+            continue;
+        }
+        let chains = &*chains;
+        any_non_empty = true;
         of_bands = bands.map_two(out, &mut partial, |first, of_band, partial| {
             let read = match index {
                 0 => read_direction::<0>,
@@ -363,6 +395,19 @@ pub(crate) fn build(
         });
     }
     chains.partial = partial;
+    finish_tile_roles(&of_bands, tiles, rule, width, bands, out, roles)
+}
+
+/// Combines per-band tile counts into tile roles and clears pixels in dropped tiles.
+fn finish_tile_roles(
+    of_bands: &[Option<BandTiles<TileTests>>],
+    tiles: Tiles,
+    rule: MapRule,
+    width: usize,
+    bands: &Bands,
+    out: &mut [MapPixel],
+    roles: &mut Vec<TileRole>,
+) -> Dropped {
     let mut tests = vec![TileTests::default(); tiles.count()];
     for of_band in of_bands.iter().flatten() {
         of_band.add_into(&mut tests, TileTests::add);
@@ -385,12 +430,19 @@ pub(crate) fn build(
             dropped.two_directional += tile.fine;
         }
     }
+    if dropped.either == 0 {
+        return dropped;
+    }
+    let side = tiles.side;
     bands.map(out, |first, of_band| {
         let first_row = first / width;
         for (row, of_row) in (first_row..).zip(of_band.chunks_exact_mut(width)) {
-            for (column, map) in of_row.iter_mut().enumerate() {
-                if roles[tiles.of(column, row)] == TileRole::Dropped {
-                    map.pairs = 0;
+            let row_roles = &roles[(row / side) * tiles.columns..];
+            for (tile_col, chunk) in of_row.chunks_mut(side).enumerate() {
+                if row_roles[tile_col] == TileRole::Dropped {
+                    for map in chunk {
+                        map.pairs = 0;
+                    }
                 }
             }
         }
@@ -510,6 +562,39 @@ const LAST: usize = DIRECTIONS.len() - 1;
 /// A pixel without a chain in the direction changes nothing in the directions between, and in
 /// the last one only when it has a strong chain, whose checkerboard test that direction
 /// finishes. Under a rule that counts a chain of no pairs as strong, no pixel is skipped.
+/// Finishes each pixel and counts tile tests when the last direction produced
+/// zero chains (so no pixel has a diagonal period in the last direction).
+fn finish_without_last(
+    width: usize,
+    first_row: usize,
+    tiles: Tiles,
+    rule: MapRule,
+    (of_band, partial): (&mut [MapPixel], &[Partial]),
+    tests: &mut BandTiles<TileTests>,
+) {
+    let side = tiles.side;
+    let rows = of_band
+        .chunks_exact_mut(width)
+        .zip(partial.chunks_exact(width));
+    for (row, (of_row, partial)) in (first_row..).zip(rows) {
+        let row_tile = (row / side) * tiles.columns;
+        for (tile_col, (map_chunk, partial_chunk)) in of_row
+            .chunks_mut(side)
+            .zip(partial.chunks(side))
+            .enumerate()
+        {
+            let tile = tests.of_tile(row_tile + tile_col);
+            for (map, &part) in map_chunk.iter_mut().zip(partial_chunk) {
+                if part.bits & STRONG == 0 {
+                    map.pairs = 0;
+                } else {
+                    count_pixel(map, part, tile, rule);
+                }
+            }
+        }
+    }
+}
+
 fn read_direction<const DIRECTION: usize>(
     chains: &Chains,
     height: usize,
@@ -529,53 +614,60 @@ fn read_direction<const DIRECTION: usize>(
         "the samples of this direction"
     );
     let width = chains.width();
+    if first {
+        of_band.fill(MapPixel::default());
+        partial.fill(Partial::default());
+    }
     let rows = of_band
         .chunks_exact_mut(width)
         .zip(partial.chunks_exact_mut(width));
     for (row, (of_row, partial)) in (first_row..).zip(rows) {
         let samples = &chains.samples()[row * width..][..width];
-        for (column, &chain) in samples.iter().enumerate() {
-            if first {
-                of_row[column] = MapPixel::default();
-                partial[column] = Partial::default();
-            }
-            if chain.pairs < fewest && !(last && partial[column].bits & STRONG != 0) {
-                if last {
-                    // The most pairs of a direction without a strong chain.
-                    of_row[column].pairs = 0;
+        let (dx, dy) = across(direction);
+        let tile_row = row / tiles.side;
+        let crosses_row = row
+            .checked_add_signed(-dy)
+            .is_some_and(|neighbour| neighbour / tiles.side != tile_row);
+        for (tile_column, samples) in samples.chunks(tiles.side).enumerate() {
+            let first_column = tile_column * tiles.side;
+            let mut counts = tests
+                .as_deref_mut()
+                .map(|tests| tests.of_tile(tile_row * tiles.columns + tile_column));
+            for (offset, &chain) in samples.iter().enumerate() {
+                let column = first_column + offset;
+                if chain.pairs < fewest && !(last && partial[column].bits & STRONG != 0) {
+                    if last {
+                        // The most pairs of a direction without a strong chain.
+                        of_row[column].pairs = 0;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            let at = (column, row);
-            read_pixel(
-                chains,
-                (direction, chain),
-                height,
-                at,
-                tiles,
-                rule,
-                (&mut of_row[column], &mut partial[column]),
-            );
-            if !last {
-                continue;
-            }
-            if partial[column].bits & STRONG == 0 {
-                of_row[column].pairs = 0;
-                continue;
-            }
-            let own = diagonal_period(chains, width, at);
-            let down_right = own_then_beside(column, width)
-                .find_map(|column| held(partial[column], HELD_DOWN_RIGHT));
-            if crossing(down_right, own) {
-                partial[column].bits |= DIAGONALS;
-            }
-            if let Some(tests) = tests.as_deref_mut() {
-                count_pixel(
-                    &mut of_row[column],
-                    partial[column],
-                    tests.of(column, row),
+                let at = (column, row);
+                read_pixel(
+                    chains,
+                    (direction, chain),
+                    height,
+                    at,
+                    (tiles, crosses_row || (dx != 0 && offset == 0)),
                     rule,
+                    (&mut of_row[column], &mut partial[column]),
                 );
+                if !last {
+                    continue;
+                }
+                if partial[column].bits & STRONG == 0 {
+                    of_row[column].pairs = 0;
+                    continue;
+                }
+                let own = diagonal_period(chains, width, at);
+                let down_right = own_then_beside(column, width)
+                    .find_map(|column| held(partial[column], HELD_DOWN_RIGHT));
+                if crossing(down_right, own) {
+                    partial[column].bits |= DIAGONALS;
+                }
+                if let Some(counts) = counts.as_deref_mut() {
+                    count_pixel(&mut of_row[column], partial[column], counts, rule);
+                }
             }
         }
     }
@@ -600,7 +692,7 @@ fn read_pixel(
     (direction, chain): (Direction, ChainSample),
     height: usize,
     (column, row): (usize, usize),
-    tiles: Tiles,
+    (tiles, at_tile_edge): (Tiles, bool),
     rule: MapRule,
     (map, partial): (&mut MapPixel, &mut Partial),
 ) {
@@ -663,7 +755,9 @@ fn read_pixel(
             bits | (u8::from(agrees) * (AGREEING << index))
         });
     partial.bits = (partial.bits & !(0b111 * AGREEING)) | STRONG | agreements;
-    partial.continued_from = agreeing((-dx, -dy))
+    partial.continued_from = at_tile_edge
+        .then(|| agreeing((-dx, -dy)))
+        .flatten()
         .and_then(|before| tiles.entry((column, row), before))
         .map_or(0, |entry| {
             u8::try_from(entry + 1).expect("eight neighbours")
@@ -895,6 +989,46 @@ mod tests {
         assert_eq!(out[0].primary(), Direction::Columns.index());
         assert_eq!(out[0].pairs, 0);
         assert_eq!(dropped, Dropped::default());
+    }
+
+    #[test]
+    fn a_zero_pair_threshold_reads_the_empty_columns_after_striped_rows() {
+        use crate::pattern::{band::Band, scan::tests::CRITICAL};
+        use crate::viewing_condition::ViewingCondition;
+
+        let width = 64;
+        let bands = Bands::new(width);
+        let band = Band::new(ViewingCondition::Default, 64, 64);
+        let stripes: Vec<_> = (0..width * width)
+            .map(|i| {
+                if (i % width / 2).is_multiple_of(2) {
+                    0
+                } else {
+                    200 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2
+                }
+            })
+            .collect();
+        let mut staged = Vec::new();
+        let mut out = vec![MapPixel::default(); stripes.len()];
+        super::build(
+            &mut Chains::new(width, width),
+            |chains, direction| {
+                chains.scan(direction, &stripes, CRITICAL, &band, &bands, &mut staged);
+            },
+            Tiles::new(band.tile, width, width),
+            MapRule {
+                strong_pairs: 0,
+                finest: 835,
+                checkerboards_exempt: true,
+                dot_pitch: None,
+            },
+            &bands,
+            &mut out,
+            &mut Vec::new(),
+        );
+        let middle = out[width * width / 2 + width / 2];
+        assert_eq!(middle.primary(), Direction::Columns.index());
+        assert_eq!(middle.pairs, 0);
     }
 
     /// What one tile of 16 x 16 pixels drops when every pixel has chains of 6 pairs, in stripes 4

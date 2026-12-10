@@ -105,15 +105,26 @@ impl TileStats {
 }
 
 /// The work buffers of the area stage, kept between frames.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct AreaScratch {
     /// Per pair count, per tile.
     tiles: Vec<Vec<TileStats>>,
     labels: Vec<u32>,
     stack: Vec<usize>,
+    /// Earliest start among mapped pixels still waiting for the time on screen.
+    pub(super) next_onset: u32,
 }
 
 impl AreaScratch {
+    /// An empty frame has no labelled tiles or pattern pixels.
+    pub(super) fn clear(&mut self, tiles: Tiles, out: &mut FramePatterns) {
+        self.labels.resize(tiles.count(), 0);
+        self.labels.fill(0);
+        out.patterns.clear();
+        out.not_on_screen = 0;
+        self.next_onset = u32::MAX;
+    }
+
     pub(super) fn counted(&self, tile: usize) -> bool {
         self.labels[tile] != 0
     }
@@ -156,13 +167,8 @@ pub(crate) fn find(
         .enumerate()
         .collect();
     let of_bands = bands.run(jobs, |(band, ((map, first), claims))| {
-        let pixels = map
-            .iter()
-            .copied()
-            .zip(first.iter().copied())
-            .zip(claims.iter().copied());
         BandStats::of(
-            pixels,
+            (map, first, claims),
             Bands::first_row(band),
             on_screen_from,
             width,
@@ -171,10 +177,20 @@ pub(crate) fn find(
         )
     });
     out.not_on_screen = 0;
+    scratch.next_onset = u32::MAX;
     for of_band in &of_bands {
         out.not_on_screen += of_band.not_on_screen;
+        scratch.next_onset = scratch.next_onset.min(of_band.next_onset);
         for (counts, of_band_counts) in scratch.tiles.iter_mut().zip(&of_band.tiles) {
             of_band_counts.add_into(counts, TileStats::add);
+        }
+    }
+    // Each pixel was added once, at its highest qualifying threshold. A higher
+    // threshold's pixels also qualify at every lower one.
+    for index in (1..scratch.tiles.len()).rev() {
+        let (lower, higher) = scratch.tiles.split_at_mut(index);
+        for (sum, part) in lower[index - 1].iter_mut().zip(&higher[0]) {
+            sum.add(part);
         }
     }
     scratch.components([width, map.len() / width], tiles, classes, roles, out);
@@ -236,12 +252,13 @@ struct BandStats {
     tiles: Vec<BandTiles<TileStats>>,
     /// Pattern pixels of the band that are not on screen yet.
     not_on_screen: u64,
+    next_onset: u32,
 }
 
 impl BandStats {
     /// Sums each mapped pixel with its first frame on screen and current stripe ownership.
     fn of(
-        pixels: impl ExactSizeIterator<Item = ((MapPixel, u32), u8)>,
+        (pixels, first, claims): (&[MapPixel], &[u32], &[u8]),
         first_row: usize,
         on_screen_from: u32,
         width: usize,
@@ -252,23 +269,30 @@ impl BandStats {
         let mut stats = Self {
             tiles: vec![BandTiles::new(tiles, first_row, rows); pairs.len()],
             not_on_screen: 0,
+            next_onset: u32::MAX,
         };
-        for (offset, ((map, first), ownership)) in pixels.enumerate() {
-            if map.pairs == 0 {
-                continue;
-            }
-            if first > on_screen_from {
-                stats.not_on_screen += 1;
-                continue;
-            }
-            let (column, row) = (offset % width, first_row + offset / width);
-            for (&least, counts) in pairs.iter().zip(&mut stats.tiles) {
-                if map.pairs >= least {
-                    let stats = counts.of(column, row);
-                    if ownership == super::detector::plateau::BOTH_AXES {
-                        stats.changing.add_pixel(map, first);
-                    } else {
-                        stats.native.add_pixel(map, first);
+        for (row, line) in pixels.chunks_exact(width).enumerate() {
+            let tile_row = (first_row + row) / tiles.side * tiles.columns;
+            for (column, cells) in line.chunks(tiles.side).enumerate() {
+                let start = row * width + column * tiles.side;
+                for (offset, &map) in cells.iter().enumerate() {
+                    if map.pairs == 0 {
+                        continue;
+                    }
+                    let first = first[start + offset];
+                    if first > on_screen_from {
+                        stats.not_on_screen += 1;
+                        stats.next_onset = stats.next_onset.min(first);
+                        continue;
+                    }
+                    let claimed = claims[start + offset] == super::detector::plateau::BOTH_AXES;
+                    if let Some(highest) = pairs.iter().rposition(|&least| map.pairs >= least) {
+                        let tile = stats.tiles[highest].of_tile(tile_row + column);
+                        if claimed {
+                            tile.changing.add_pixel(map, first);
+                        } else {
+                            tile.native.add_pixel(map, first);
+                        }
                     }
                 }
             }

@@ -126,11 +126,10 @@ impl Clock {
             "the clock keeps no frames that far back"
         );
         let &(_, now) = self.recent.back().expect("a frame has arrived");
-        self.recent
-            .iter()
-            .find(|&&(_, pts)| self.is_within(pts, now, span, edge))
-            .map(|&(number, _)| number)
-            .expect("the newest frame is within every span")
+        let first = self
+            .recent
+            .partition_point(|&(_, pts)| !self.is_within(pts, now, span, edge));
+        self.recent[first].0
     }
 
     /// The timestamp of frame `number`, which must be the newest frame, the

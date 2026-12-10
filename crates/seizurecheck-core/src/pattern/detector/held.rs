@@ -67,14 +67,14 @@ impl Range {
 
 /// A repeated picture, including one with no eligible stationary observation. A frame change breaks the
 /// sequence even if a later picture has exactly the same stripes.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(super) struct Hold {
     last: u32,
     observation: Option<Observation>,
     onset: u32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Observation {
     Stripes(PixelStats),
     Dots(Dots),

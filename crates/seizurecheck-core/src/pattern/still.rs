@@ -148,6 +148,13 @@ impl Edges {
         self.jumped += other.jumped;
     }
 
+    fn sub(&mut self, other: &Self) {
+        self.moved -= other.moved;
+        self.contrast -= other.contrast;
+        self.pixels -= other.pixels;
+        self.jumped -= other.jumped;
+    }
+
     /// Whether enough of the edges jumped, see [`JUMPED_EDGES`].
     fn jumped(&self) -> bool {
         self.jumped > 0 && JUMPED_EDGES * self.jumped >= self.contrast
@@ -177,6 +184,11 @@ impl Stripes {
         self.changed += other.changed;
         self.pixels += other.pixels;
     }
+
+    fn sub(&mut self, other: &Self) {
+        self.changed -= other.changed;
+        self.pixels -= other.pixels;
+    }
 }
 
 const AXES: usize = 2;
@@ -203,6 +215,20 @@ impl Sums {
         }
         for (stripes, other) in self.stripes.iter_mut().zip(&other.stripes) {
             stripes.add(other);
+        }
+    }
+
+    fn sub(&mut self, other: &Self) {
+        for (edges, other) in self
+            .edges
+            .iter_mut()
+            .flatten()
+            .zip(other.edges.iter().flatten())
+        {
+            edges.sub(other);
+        }
+        for (stripes, other) in self.stripes.iter_mut().zip(&other.stripes) {
+            stripes.sub(other);
         }
     }
 
@@ -241,7 +267,7 @@ enum Known {
 const NO_AXIS: u8 = u8::MAX;
 
 /// The series of one tile at one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
     /// The axis its edges are read along, rows 0 and columns 1, or [`NO_AXIS`].
     axis: u8,
@@ -261,9 +287,10 @@ impl Default for Entry {
     }
 }
 
-/// The entries of every tile at one frame.
-#[derive(Debug)]
+/// The entries of every tile, kept once for consecutive frames with identical readings.
+#[derive(Clone, Debug)]
 struct Kept {
+    /// The last frame with these readings.
     number: u32,
     tiles: Vec<Entry>,
 }
@@ -326,19 +353,29 @@ impl Read<'_> {
     /// lay at the reference frame. An edge lies where a run of held light pixels meets a run of
     /// held dark ones, and its window is the nearer half of both runs. The middle pixel of a
     /// run of odd length belongs to neither edge.
+    #[cfg(test)]
     fn edges_along(self, line: Line, mut add: impl FnMut(usize, bool, i64, i64, bool)) {
+        self.edges_along_indexed(line, |inside, rising, moved, share, jumped| {
+            add(line.pixel(inside), rising, moved, share, jumped);
+        });
+    }
+
+    fn edges_along_indexed(self, line: Line, mut add: impl FnMut(usize, bool, i64, i64, bool)) {
         let mut run_before = None;
         let mut index = 0;
+        let mut pixel = line.first;
         while index < line.length {
-            let polarity = self.held[line.pixel(index)];
+            let polarity = self.held[pixel];
             if polarity == 0 {
                 run_before = None;
                 index += 1;
+                pixel += line.stride;
                 continue;
             }
             let start = index;
-            while index < line.length && self.held[line.pixel(index)] == polarity {
+            while index < line.length && self.held[pixel] == polarity {
                 index += 1;
+                pixel += line.stride;
             }
             let run = index - start;
             if let Some(run_before) = run_before.replace(run) {
@@ -347,19 +384,24 @@ impl Read<'_> {
                     continue;
                 }
                 let rising = polarity & LIGHT != 0;
-                let code = |index: usize| i64::from(self.now[line.pixel(index)]);
-                let rise = code(to - 1) - code(from);
+                let first_pixel = line.pixel(from);
+                let last_pixel = line.pixel(to - 1);
+                let rise = i64::from(self.now[last_pixel]) - i64::from(self.now[first_pixel]);
                 let contrast = if rising { rise } else { -rise };
                 let share = contrast * SHARES / i64::try_from(to - from).expect("a window");
-                let since_reference: i64 = (from..to)
-                    .map(|inside| code(inside) - i64::from(self.reference[line.pixel(inside)]))
-                    .sum();
+                let mut since_reference = 0_i64;
+                let mut p = first_pixel;
+                for _ in from..to {
+                    since_reference += i64::from(self.now[p]) - i64::from(self.reference[p]);
+                    p += line.stride;
+                }
                 let jumped = contrast > 0 && SAMPLE * since_reference.abs() >= OWN_PLACE * contrast;
+                let mut p = first_pixel;
                 for inside in from..to {
-                    let pixel = line.pixel(inside);
-                    let change = code(inside) - i64::from(self.before[pixel]);
+                    let change = i64::from(self.now[p]) - i64::from(self.before[p]);
                     let moved = if rising { -change } else { change };
-                    add(pixel, rising, moved, share, jumped);
+                    add(inside, rising, moved, share, jumped);
+                    p += line.stride;
                 }
             }
         }
@@ -374,9 +416,59 @@ struct Around {
     tiles: [[u32; KINDS]; AXES],
 }
 
+impl Around {
+    fn add_sums(&mut self, other: &Sums) {
+        self.sums.add(other);
+        for (tiles, edges) in self
+            .tiles
+            .iter_mut()
+            .flatten()
+            .zip(other.edges.iter().flatten())
+        {
+            *tiles += u32::from(edges.pixels > 0);
+        }
+    }
+
+    fn sub_sums(&mut self, other: &Sums) {
+        self.sums.sub(other);
+        for (tiles, edges) in self
+            .tiles
+            .iter_mut()
+            .flatten()
+            .zip(other.edges.iter().flatten())
+        {
+            *tiles -= u32::from(edges.pixels > 0);
+        }
+    }
+
+    fn add_around(&mut self, other: &Self) {
+        self.sums.add(&other.sums);
+        for (tiles, other) in self
+            .tiles
+            .iter_mut()
+            .flatten()
+            .zip(other.tiles.iter().flatten())
+        {
+            *tiles += *other;
+        }
+    }
+
+    fn sub_around(&mut self, other: &Self) {
+        self.sums.sub(&other.sums);
+        for (tiles, other) in self
+            .tiles
+            .iter_mut()
+            .flatten()
+            .zip(other.tiles.iter().flatten())
+        {
+            *tiles -= *other;
+        }
+    }
+}
+
 /// Whether the stripes around each tile kept their place and their contrast over the frames of
 /// the turn memory.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Stillness {
     tiles: Tiles,
     width: usize,
@@ -384,20 +476,34 @@ pub(crate) struct Stillness {
     /// Per pixel, [`HELD`] while it is a pattern pixel or was one a gap ago, with [`LIGHT`] when
     /// its stripe was light at its last showing.
     held: Vec<u8>,
+    /// The latest gap cutoff that preserves every held pixel absent from the map.
+    hold_through: u32,
     /// The grey code values of the frame before and of the frame.
     before: Vec<u16>,
     now: Vec<u16>,
     /// Whether `now` holds the code values of the frame before the next one.
     has_codes: bool,
+    /// Whether `before` already equals `now` (true after a repeat frame).
+    before_equals_now: bool,
+    /// Whether `sums` and `around` already hold the exact result for a repeat
+    /// frame (`before == now`) with the current `held` and `reference`.
+    repeat_sums_valid: bool,
     /// The code values of frame `reference_at`, the reference frame: the first frame with a
     /// held pixel after one with none, and then the first frame read after the reference has
     /// left the turn memory.
     reference: Vec<u16>,
     reference_at: u32,
     sums: Vec<Sums>,
+    /// Horizontal sliding-window scratch for [`Self::sum_around`].
+    horiz_around: Vec<Around>,
     around: Vec<Around>,
+    /// Precomputed tile index per column and tile row per row.
+    col_tile: Vec<usize>,
+    row_tile: Vec<usize>,
     /// The frames of the turn memory and the one before it, oldest first.
     frames: VecDeque<Kept>,
+    /// The luminance floor used to classify the retained readings.
+    last_floor: Option<i64>,
     /// The entries of frames that left the memory, for reuse.
     spare: Vec<Vec<Entry>>,
     /// Per tile and series, whether it stayed within its floor: scratch of [`Self::show`].
@@ -409,19 +515,27 @@ impl Stillness {
     /// The stage for frames of `pixels` pixels in rows of `width`, with the tiles `tiles` and
     /// the grey codes of the detector's photometric model.
     pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize, grey: GreyCodes) -> Self {
+        let height = pixels / width;
         Self {
             tiles,
             width,
             grey,
             held: vec![0; pixels],
+            hold_through: 0,
             before: vec![0; pixels],
             now: vec![0; pixels],
             has_codes: false,
+            before_equals_now: false,
+            repeat_sums_valid: false,
             reference: vec![0; pixels],
             reference_at: 0,
             sums: vec![Sums::default(); tiles.count()],
+            horiz_around: vec![Around::default(); tiles.count()],
             around: vec![Around::default(); tiles.count()],
+            col_tile: (0..width).map(|c| c / tiles.side).collect(),
+            row_tile: (0..height).map(|r| r / tiles.side).collect(),
             frames: VecDeque::new(),
+            last_floor: None,
             spare: Vec::new(),
             within: vec![[false; SERIES]; tiles.count()],
             still: vec![Still::default(); tiles.count()],
@@ -435,54 +549,102 @@ impl Stillness {
 
     /// Observes `frame` on the threads of `bands`. The sums are of whole numbers and add up the
     /// same in any order, so the result is the same on any number of threads.
+    #[cfg(test)]
     pub(crate) fn observe(&mut self, frame: Observed<'_>, bands: &Bands) {
+        self.observe_with_repeat(frame, false, bands);
+    }
+
+    /// Like [`Self::observe`], skipping code conversion and repeated sums when
+    /// `same_luminance` indicates the luminance plane matches the frame before.
+    pub(crate) fn observe_with_repeat(
+        &mut self,
+        frame: Observed<'_>,
+        same_luminance: bool,
+        bands: &Bands,
+    ) {
+        let mut expired = false;
         // The step at the oldest frame of the memory needs the frame before it.
         while self
             .frames
             .front()
             .is_some_and(|kept| kept.number + 1 < frame.memory_from)
         {
+            expired = true;
             self.spare
                 .extend(self.frames.pop_front().map(|kept| kept.tiles));
         }
-        if !self.hold(frame, bands) {
+        let (any_held, held_changed) = if same_luminance && frame.gap_from <= self.hold_through {
+            (self.has_codes, false)
+        } else {
+            self.hold(frame, bands)
+        };
+        if !any_held {
             self.has_codes = false;
+            self.before_equals_now = false;
+            self.repeat_sums_valid = false;
             self.spare
                 .extend(self.frames.drain(..).map(|kept| kept.tiles));
             self.still.fill(Still::default());
             return;
         }
-        self.read_codes(frame, bands);
-        self.sum(bands);
-        self.renew_reference(frame);
-        self.sum_around(bands);
-        self.keep(frame.number);
-        self.show(frame.least_change);
+        if same_luminance && self.has_codes {
+            if !self.before_equals_now {
+                self.before.copy_from_slice(&self.now);
+                self.before_equals_now = true;
+            }
+            if held_changed || !self.repeat_sums_valid {
+                self.sum(bands);
+                self.sum_around();
+                self.repeat_sums_valid = true;
+            }
+            if self.renew_reference(frame) {
+                self.repeat_sums_valid = false;
+            }
+        } else {
+            self.read_codes(frame, bands);
+            self.sum(bands);
+            self.renew_reference(frame);
+            self.sum_around();
+            self.repeat_sums_valid = false;
+        }
+        let new_reading = self.keep(frame.number);
+        if new_reading || expired || self.last_floor != Some(frame.least_change) {
+            self.show(frame.least_change, bands);
+            self.last_floor = Some(frame.least_change);
+        }
     }
 
     /// Holds the polarity of every pattern pixel, and of every pixel that was one a gap ago:
     /// compression can hide a pattern from the frame map for a frame or two while the stripes
-    /// stay where they are. Returns whether any pixel is held.
-    fn hold(&mut self, frame: Observed<'_>, bands: &Bands) -> bool {
+    /// stay where they are. Returns `(any_held, held_changed)`.
+    fn hold(&mut self, frame: Observed<'_>, bands: &Bands) -> (bool, bool) {
         let jobs = bands
             .of_mut(&mut self.held)
             .zip(bands.of(frame.map))
             .zip(bands.of(frame.last))
             .collect();
-        bands
-            .run(jobs, |((held, map), last)| {
-                let mut any = false;
-                for ((held, map), &last) in held.iter_mut().zip(map).zip(last) {
-                    if map.pairs != 0 {
-                        *held = HELD | if map.light() { LIGHT } else { 0 };
-                    } else if last == 0 || last + 1 < frame.gap_from {
-                        *held = 0;
-                    }
-                    any |= *held != 0;
+        let flags = bands.run(jobs, |((held, map), last)| {
+            let mut any = false;
+            let mut changed = false;
+            let mut hold_through = u32::MAX;
+            for ((held, map), &last) in held.iter_mut().zip(map).zip(last) {
+                let prev = *held;
+                if map.pairs != 0 {
+                    *held = HELD | if map.light() { LIGHT } else { 0 };
+                } else if last == 0 || last + 1 < frame.gap_from {
+                    *held = 0;
+                } else if *held != 0 {
+                    hold_through = hold_through.min(last + 1);
                 }
-                any
-            })
-            .contains(&true)
+                any |= *held != 0;
+                changed |= *held != prev;
+            }
+            (any, changed, hold_through)
+        });
+        let any = flags.iter().any(|&(a, _, _)| a);
+        let changed = flags.iter().any(|&(_, c, _)| c);
+        self.hold_through = flags.iter().map(|&(_, _, until)| until).min().unwrap_or(0);
+        (any, changed)
     }
 
     fn read_codes(&mut self, frame: Observed<'_>, bands: &Bands) {
@@ -493,14 +655,26 @@ impl Stillness {
             .zip(bands.of(frame.luminance))
             .collect();
         bands.run(jobs, |(codes, luminance)| {
-            for (code, &luminance) in codes.iter_mut().zip(luminance) {
-                *code = grey.code(luminance);
+            let Some((&first_lum, _)) = luminance.split_first() else {
+                return;
+            };
+            let mut last_lum = first_lum;
+            let mut last_code = grey.code(first_lum);
+            for (code, &lum) in codes.iter_mut().zip(luminance) {
+                if lum != last_lum {
+                    last_lum = lum;
+                    last_code = grey.code(lum);
+                }
+                *code = last_code;
             }
         });
-        if !self.has_codes {
+        if self.has_codes {
+            self.before_equals_now = false;
+        } else {
             // Nothing was held at the frame before: no pixel changed since.
             self.before.copy_from_slice(&self.now);
             self.has_codes = true;
+            self.before_equals_now = true;
             self.reference.copy_from_slice(&self.now);
             self.reference_at = frame.number;
         }
@@ -508,70 +682,22 @@ impl Stillness {
 
     /// Makes the frame the reference frame once the reference has left the turn memory. The
     /// frame was read against the old reference first, so a jump at this frame shows.
-    fn renew_reference(&mut self, frame: Observed<'_>) {
+    /// Returns whether the reference was renewed.
+    fn renew_reference(&mut self, frame: Observed<'_>) -> bool {
         if self.reference_at < frame.memory_from {
             self.reference.copy_from_slice(&self.now);
             self.reference_at = frame.number;
+            true
+        } else {
+            false
         }
     }
 
     /// Sums the edges along rows and columns and the stripes of every tile.
     fn sum(&mut self, bands: &Bands) {
-        let (tiles, width) = (self.tiles, self.width);
-        let height = self.held.len() / width;
-        let read = Read {
-            held: &self.held,
-            now: &self.now,
-            before: &self.before,
-            reference: &self.reference,
-        };
-        let grey = &self.grey;
-        // Each band of rows gives the sums of the rows of tiles it reaches.
-        let of_rows = bands.run((0..height.div_ceil(BAND_ROWS)).collect(), |band| {
-            let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
-            let first = tiles.of(0, rows.start);
-            let mut part = vec![Sums::default(); tiles.of(width - 1, rows.end - 1) + 1 - first];
-            for row in rows {
-                let line = Line {
-                    first: row * width,
-                    stride: 1,
-                    length: width,
-                };
-                for column in 0..width {
-                    let pixel = line.pixel(column);
-                    if read.held[pixel] == 0 {
-                        continue;
-                    }
-                    let light = usize::from(read.held[pixel] & LIGHT != 0);
-                    let stripes = &mut part[tiles.of(column, row) - first].stripes[light];
-                    stripes.changed += grey.level(read.now[pixel]) - grey.level(read.before[pixel]);
-                    stripes.pixels += 1;
-                }
-                read.edges_along(line, |pixel, rising, moved, share, jumped| {
-                    let tile = tiles.of(pixel - line.first, row) - first;
-                    part[tile].edges[0][usize::from(rising)]
-                        .add(&Edges::of_pixel(moved, share, jumped));
-                });
-            }
-            (first, part)
-        });
-        // Each column of tiles gives the sums of its own tiles.
-        let of_columns = bands.run((0..tiles.columns).collect(), |tile_column| {
-            let mut part = vec![[Edges::default(); KINDS]; tiles.rows];
-            let columns = tile_column * tiles.side..((tile_column + 1) * tiles.side).min(width);
-            for column in columns {
-                let line = Line {
-                    first: column,
-                    stride: width,
-                    length: height,
-                };
-                read.edges_along(line, |pixel, rising, moved, share, jumped| {
-                    part[pixel / width / tiles.side][usize::from(rising)]
-                        .add(&Edges::of_pixel(moved, share, jumped));
-                });
-            }
-            part
-        });
+        let tiles = self.tiles;
+        // Run the independent row-band and column-tile passes concurrently on the pool.
+        let (of_rows, of_columns) = bands.join(|| self.sum_rows(bands), || self.sum_columns(bands));
         self.sums.fill(Sums::default());
         for (first, part) in &of_rows {
             for (sums, part) in self.sums[*first..].iter_mut().zip(part) {
@@ -588,37 +714,206 @@ impl Stillness {
         }
     }
 
-    /// Sums the tiles within [`REACH`] of every tile.
-    fn sum_around(&mut self, bands: &Bands) {
-        let (columns, rows) = (self.tiles.columns, self.tiles.rows);
-        let sums = &self.sums;
-        let jobs = Bands::of_grid_mut(&mut self.around, columns)
-            .enumerate()
-            .collect();
-        bands.run(jobs, |(band, around)| {
-            let of_rows = (Bands::first_row(band)..).zip(around.chunks_exact_mut(columns));
-            for (row, around) in of_rows {
-                for (column, around) in around.iter_mut().enumerate() {
-                    *around = Around::default();
-                    for near_row in row.saturating_sub(REACH)..(row + REACH + 1).min(rows) {
-                        let near = &sums[near_row * columns..][..columns];
-                        let near =
-                            &near[column.saturating_sub(REACH)..(column + REACH + 1).min(columns)];
-                        for near in near {
-                            around.sums.add(near);
-                            let held = near.edges.iter().flatten();
-                            for (tiles, edges) in around.tiles.iter_mut().flatten().zip(held) {
-                                *tiles += u32::from(edges.pixels > 0);
+    fn read_planes(&self) -> Read<'_> {
+        Read {
+            held: &self.held,
+            now: &self.now,
+            before: &self.before,
+            reference: &self.reference,
+        }
+    }
+
+    fn sum_rows(&self, bands: &Bands) -> Vec<(usize, Vec<Sums>)> {
+        let (tiles, width) = (self.tiles, self.width);
+        let height = self.held.len() / width;
+        let read = self.read_planes();
+        let grey = &self.grey;
+        let col_tile = &self.col_tile;
+        let row_tile = &self.row_tile;
+        let before_equals_now = self.before_equals_now;
+        bands.run((0..height.div_ceil(BAND_ROWS)).collect(), |band| {
+            let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
+            let first = tiles.of(0, rows.start);
+            let mut part = vec![Sums::default(); tiles.of(width - 1, rows.end - 1) + 1 - first];
+            for row in rows {
+                let row_tile_offset = row_tile[row] * tiles.columns - first;
+                let row_start = row * width;
+                let line = Line {
+                    first: row_start,
+                    stride: 1,
+                    length: width,
+                };
+                let held_row = &read.held[row_start..row_start + width];
+                if before_equals_now {
+                    for (column, &h) in held_row.iter().enumerate() {
+                        if h == 0 {
+                            continue;
+                        }
+                        let light = usize::from(h & LIGHT != 0);
+                        part[row_tile_offset + col_tile[column]].stripes[light].pixels += 1;
+                    }
+                } else {
+                    let now_row = &read.now[row_start..row_start + width];
+                    let before_row = &read.before[row_start..row_start + width];
+                    for column in 0..width {
+                        let h = held_row[column];
+                        if h == 0 {
+                            continue;
+                        }
+                        let light = usize::from(h & LIGHT != 0);
+                        let stripes = &mut part[row_tile_offset + col_tile[column]].stripes[light];
+                        stripes.changed +=
+                            grey.level(now_row[column]) - grey.level(before_row[column]);
+                        stripes.pixels += 1;
+                    }
+                }
+                read.edges_along_indexed(line, |column, rising, moved, share, jumped| {
+                    let tile = row_tile_offset + col_tile[column];
+                    part[tile].edges[0][usize::from(rising)]
+                        .add(&Edges::of_pixel(moved, share, jumped));
+                });
+            }
+            (first, part)
+        })
+    }
+
+    fn sum_columns(&self, bands: &Bands) -> Vec<Vec<[Edges; KINDS]>> {
+        let (tiles, width) = (self.tiles, self.width);
+        let height = self.held.len() / width;
+        let read = self.read_planes();
+        let row_tile = &self.row_tile;
+        // Gather each tile-column's columns in row order into reusable worker buffers
+        // so all 4 planes (`held`, `now`, `before`, `reference`) hit L1/L2 cache.
+        bands.run_init(
+            (0..tiles.columns).collect(),
+            || {
+                (
+                    Vec::<u8>::new(),
+                    Vec::<u16>::new(),
+                    Vec::<u16>::new(),
+                    Vec::<u16>::new(),
+                )
+            },
+            |(held_buf, now_buf, before_buf, ref_buf), tile_column| {
+                let mut part = vec![[Edges::default(); KINDS]; tiles.rows];
+                let col_start = tile_column * tiles.side;
+                let col_end = ((tile_column + 1) * tiles.side).min(width);
+                let count = col_end - col_start;
+                let need = count * height;
+                if held_buf.len() < need {
+                    held_buf.resize(need, 0);
+                    now_buf.resize(need, 0);
+                    before_buf.resize(need, 0);
+                    ref_buf.resize(need, 0);
+                }
+                let held_slice = &mut held_buf[..need];
+                let now_slice = &mut now_buf[..need];
+                let before_slice = &mut before_buf[..need];
+                let ref_slice = &mut ref_buf[..need];
+                let mut col_has_held = [false; 128];
+                let mut any_held = false;
+                for row in 0..height {
+                    let row_off = row * width + col_start;
+                    let h_src = &read.held[row_off..row_off + count];
+                    let n_src = &read.now[row_off..row_off + count];
+                    let b_src = &read.before[row_off..row_off + count];
+                    let r_src = &read.reference[row_off..row_off + count];
+                    for k in 0..count {
+                        let dst = k * height + row;
+                        let h = h_src[k];
+                        held_slice[dst] = h;
+                        if h != 0 {
+                            any_held = true;
+                            if k < col_has_held.len() {
+                                col_has_held[k] = true;
                             }
+                            now_slice[dst] = n_src[k];
+                            before_slice[dst] = b_src[k];
+                            ref_slice[dst] = r_src[k];
                         }
                     }
                 }
-            }
-        });
+                if !any_held {
+                    return part;
+                }
+                let col_read = Read {
+                    held: held_slice,
+                    now: now_slice,
+                    before: before_slice,
+                    reference: ref_slice,
+                };
+                for k in 0..count {
+                    if k < col_has_held.len() && !col_has_held[k] {
+                        continue;
+                    }
+                    let line = Line {
+                        first: k * height,
+                        stride: 1,
+                        length: height,
+                    };
+                    col_read.edges_along_indexed(line, |row, rising, moved, share, jumped| {
+                        part[row_tile[row]][usize::from(rising)]
+                            .add(&Edges::of_pixel(moved, share, jumped));
+                    });
+                }
+                part
+            },
+        )
     }
 
-    /// Keeps the series of every tile at frame `number`.
-    fn keep(&mut self, number: u32) {
+    /// Sums the tiles within [`REACH`] of every tile via a two-pass separable
+    /// sliding window (horizontal then vertical).
+    fn sum_around(&mut self) {
+        let (columns, rows) = (self.tiles.columns, self.tiles.rows);
+        if columns == 0 || rows == 0 {
+            return;
+        }
+        let sums = &self.sums;
+        for row in 0..rows {
+            let src = &sums[row * columns..(row + 1) * columns];
+            let dst = &mut self.horiz_around[row * columns..(row + 1) * columns];
+            let mut acc = Around::default();
+            for s in &src[..(REACH + 1).min(columns)] {
+                acc.add_sums(s);
+            }
+            for col in 0..columns {
+                dst[col] = acc;
+                if col >= REACH {
+                    acc.sub_sums(&src[col - REACH]);
+                }
+                if col + REACH + 1 < columns {
+                    acc.add_sums(&src[col + REACH + 1]);
+                }
+            }
+        }
+        let mut col_acc = vec![Around::default(); columns];
+        for row in 0..(REACH + 1).min(rows) {
+            let src = &self.horiz_around[row * columns..(row + 1) * columns];
+            for (acc, s) in col_acc.iter_mut().zip(src) {
+                acc.add_around(s);
+            }
+        }
+        for row in 0..rows {
+            self.around[row * columns..(row + 1) * columns].copy_from_slice(&col_acc);
+            if row >= REACH {
+                let leaving =
+                    &self.horiz_around[(row - REACH) * columns..(row - REACH + 1) * columns];
+                for (acc, s) in col_acc.iter_mut().zip(leaving) {
+                    acc.sub_around(s);
+                }
+            }
+            if row + REACH + 1 < rows {
+                let entering =
+                    &self.horiz_around[(row + REACH + 1) * columns..(row + REACH + 2) * columns];
+                for (acc, s) in col_acc.iter_mut().zip(entering) {
+                    acc.add_around(s);
+                }
+            }
+        }
+    }
+
+    /// Keeps the series of every tile at frame `number`. Returns whether the readings changed.
+    fn keep(&mut self, number: u32) -> bool {
         let mut entries = self.spare.pop().unwrap_or_default();
         entries.clear();
         entries.resize(self.tiles.count(), Entry::default());
@@ -680,39 +975,84 @@ impl Stillness {
                 }
             }
         }
+        if let Some(previous) = self.frames.back_mut()
+            && previous.tiles == entries
+        {
+            previous.number = number;
+            self.spare.push(entries);
+            return false;
+        }
         self.frames.push_back(Kept {
             number,
             tiles: entries,
         });
+        true
     }
+}
 
-    /// Whether series `series` of `tile` stayed within `floor` since the tile last had nothing
-    /// to measure, over the frames kept.
-    fn stayed_within(&self, tile: usize, series: usize, floor: i64) -> bool {
-        let newest = self.frames.back().expect("a frame was kept").tiles[tile];
+/// Whether each series of `tile` stayed within its floor since the tile last had nothing
+/// to measure, over the frames kept — evaluated in one pass over the frame history.
+fn stayed_within_all(
+    frames: &VecDeque<Kept>,
+    tile: usize,
+    floors: [i64; SERIES],
+) -> [bool; SERIES] {
+    let newest = frames.back().expect("a frame was kept").tiles[tile];
+    let mut result = [false; SERIES];
+    let mut low = [i32::MAX; SERIES];
+    let mut high = [i32::MIN; SERIES];
+    let mut active = 0_u8;
+    for (series, slot) in result.iter_mut().enumerate() {
         match newest.known[series] {
-            // A tile without edges of one kind has none that moved.
-            Known::Absent => return series < OWN_DIFFERENCE,
-            Known::Unmeasured | Known::Jumped => return false,
-            Known::Value => {}
-        }
-        let (mut low, mut high) = (i32::MAX, i32::MIN);
-        for kept in self.frames.iter().rev() {
-            let entry = &kept.tiles[tile];
-            match entry.known[series] {
-                Known::Absent => break,
-                Known::Value if entry.axis == newest.axis => {
-                    low = low.min(entry.at[series]);
-                    high = high.max(entry.at[series]);
-                }
-                _ => return false,
+            Known::Absent => {
+                *slot = series < OWN_DIFFERENCE;
+            }
+            Known::Unmeasured | Known::Jumped => {}
+            Known::Value => {
+                active |= 1 << series;
             }
         }
-        i64::from(high) - i64::from(low) < floor
     }
+    if active == 0 {
+        return result;
+    }
+    let mut undecided = active;
+    for kept in frames.iter().rev() {
+        let entry = &kept.tiles[tile];
+        let same_axis = entry.axis == newest.axis;
+        let mut bits = undecided;
+        while bits != 0 {
+            let series = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            match entry.known[series] {
+                Known::Absent => {
+                    undecided &= !(1 << series);
+                }
+                Known::Value if same_axis => {
+                    low[series] = low[series].min(entry.at[series]);
+                    high[series] = high[series].max(entry.at[series]);
+                }
+                _ => {
+                    undecided &= !(1 << series);
+                    active &= !(1 << series);
+                }
+            }
+        }
+        if undecided == 0 {
+            break;
+        }
+    }
+    while active != 0 {
+        let series = active.trailing_zeros() as usize;
+        active &= active - 1;
+        result[series] = i64::from(high[series]) - i64::from(low[series]) < floors[series];
+    }
+    result
+}
 
+impl Stillness {
     /// Shows which tiles are still at the newest frame kept.
-    fn show(&mut self, least_change: i64) {
+    fn show(&mut self, least_change: i64, bands: &Bands) {
         let floors = [
             OWN_PLACE,
             OWN_PLACE,
@@ -720,15 +1060,21 @@ impl Stillness {
             AROUND_PLACE,
             least_change,
         ];
-        let newest = &self.frames.back().expect("a frame was kept").tiles;
         let mut within = core::mem::take(&mut self.within);
-        for (tile, within) in within.iter_mut().enumerate() {
-            *within = if newest[tile].axis == NO_AXIS {
-                [false; SERIES]
-            } else {
-                core::array::from_fn(|series| self.stayed_within(tile, series, floors[series]))
-            };
-        }
+        let newest = &self.frames.back().expect("a frame was kept").tiles;
+        let frames = &self.frames;
+        let jobs = within.chunks_mut(64).enumerate().collect();
+        bands.run(jobs, |(chunk_index, chunk)| {
+            let base = chunk_index * 64;
+            for (offset, within) in chunk.iter_mut().enumerate() {
+                let tile = base + offset;
+                *within = if newest[tile].axis == NO_AXIS {
+                    [false; SERIES]
+                } else {
+                    stayed_within_all(frames, tile, floors)
+                };
+            }
+        });
         for (tile, still) in self.still.iter_mut().enumerate() {
             *still = Still::default();
             if newest[tile].axis == NO_AXIS {

@@ -7,7 +7,7 @@
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use crate::bands::{BAND_ROWS, Bands};
-use crate::rule_set::CriticalDifference;
+use crate::rule_set::{CriticalDifference, ScanBound};
 
 /// The four scan directions, in the order in which a tie between them is broken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,57 +215,65 @@ fn find_edges(samples: &[u32], critical: CriticalDifference, edges: &mut Vec<Edg
         extreme: first,
     });
     let (mut lowest, mut highest) = (first, first);
-    // None until the first edge, then whether the current stripe is light, with its extreme.
-    let mut stripe: Option<(bool, u32)> = None;
+    let mut rise_from_low = critical.brighter_bound(first);
+    let mut fall_from_high = critical.max_darker_reaching(first);
+    // 0: None yet, 1: light stripe (tracking high), 2: dark stripe (tracking low).
+    let mut state: u8 = 0;
+    let mut extreme = first;
+    let mut fall_at = ScanBound::Never;
+    let mut rise_at = ScanBound::Never;
+    let record = |edges: &mut Vec<Edge>, prev_extreme: u32, at: usize, rising: bool, value: u32| {
+        let last = edges.len() - 1;
+        edges[last].extreme = prev_extreme;
+        edges.push(Edge {
+            at,
+            rising,
+            extreme: value,
+        });
+    };
     for (offset, &value) in rest.iter().enumerate() {
         let at = offset + 1;
-        let last = edges.len() - 1;
-        match stripe {
-            None => {
-                lowest = lowest.min(value);
-                highest = highest.max(value);
-                if critical.is_reached(lowest, value) {
-                    edges[last].extreme = lowest;
-                    edges.push(Edge {
-                        at,
-                        rising: true,
-                        extreme: value,
-                    });
-                    stripe = Some((true, value));
-                } else if critical.is_reached(value, highest) {
-                    edges[last].extreme = highest;
-                    edges.push(Edge {
-                        at,
-                        rising: false,
-                        extreme: value,
-                    });
-                    stripe = Some((false, value));
+        match state {
+            0 => {
+                if value < lowest {
+                    lowest = value;
+                    rise_from_low = critical.brighter_bound(value);
+                } else if value > highest {
+                    highest = value;
+                    fall_from_high = critical.max_darker_reaching(value);
+                }
+                if rise_from_low.rises(critical, lowest, value) {
+                    record(edges, lowest, at, true, value);
+                    state = 1;
+                    extreme = value;
+                    fall_at = critical.max_darker_reaching(value);
+                } else if fall_from_high.falls(critical, value, highest) {
+                    record(edges, highest, at, false, value);
+                    state = 2;
+                    extreme = value;
+                    rise_at = critical.brighter_bound(value);
                 }
             }
-            Some((true, extreme)) => {
+            1 => {
                 if value > extreme {
-                    stripe = Some((true, value));
-                } else if critical.is_reached(value, extreme) {
-                    edges[last].extreme = extreme;
-                    edges.push(Edge {
-                        at,
-                        rising: false,
-                        extreme: value,
-                    });
-                    stripe = Some((false, value));
+                    extreme = value;
+                    fall_at = critical.max_darker_reaching(value);
+                } else if fall_at.falls(critical, value, extreme) {
+                    record(edges, extreme, at, false, value);
+                    state = 2;
+                    extreme = value;
+                    rise_at = critical.brighter_bound(value);
                 }
             }
-            Some((false, extreme)) => {
+            _ => {
                 if value < extreme {
-                    stripe = Some((false, value));
-                } else if critical.is_reached(extreme, value) {
-                    edges[last].extreme = extreme;
-                    edges.push(Edge {
-                        at,
-                        rising: true,
-                        extreme: value,
-                    });
-                    stripe = Some((true, value));
+                    extreme = value;
+                    rise_at = critical.brighter_bound(value);
+                } else if rise_at.rises(critical, extreme, value) {
+                    record(edges, extreme, at, true, value);
+                    state = 1;
+                    extreme = value;
+                    fall_at = critical.max_darker_reaching(value);
                 }
             }
         }
@@ -274,7 +282,7 @@ fn find_edges(samples: &[u32], critical: CriticalDifference, edges: &mut Vec<Edg
         edges.clear();
         return;
     }
-    if let Some((_, extreme)) = stripe {
+    if state != 0 {
         let last = edges.len() - 1;
         edges[last].extreme = extreme;
     }
@@ -317,12 +325,13 @@ fn period(edges: &[Edge], index: usize) -> usize {
 }
 
 /// Splits the edges into chains and writes each chain that is kept to `out`, one entry per
-/// sample of the line.
-fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) {
+/// sample of the line. Returns whether any chain was written.
+fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) -> bool {
     let count = edges.len();
     if count == 0 {
-        return;
+        return false;
     }
+    let mut wrote = false;
     // A stripe that the frame's edge cuts shows at most its whole width, so the period that
     // holds it may be the shorter of two neighbours and not the longer.
     let joins = |next: usize| {
@@ -358,19 +367,18 @@ fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) {
         }
         if let Some(restart) = restart {
             let last = if last_cut { next } else { end };
-            keep(edges, start, last, [first_cut, last_cut], limits, out);
+            wrote |= keep(edges, start, last, [first_cut, last_cut], limits, out);
             (start, first_cut) = (restart, false);
         }
         end = next;
     }
-    keep(edges, start, end, [first_cut, false], limits, out);
+    wrote |= keep(edges, start, end, [first_cut, false], limits, out);
+    wrote
 }
 
 /// Writes the chain of edges `start..=end` to the samples from its first edge up to and not
 /// including its last, when it has [`LEAST_PAIRS`] or more and its mean period is not above the
-/// coarse limit. A sample keeps the chain with more pairs, and on a tie the one before. A stripe
-/// that `cut` marks at the start or the end, one the side of a pattern cuts, adds its samples
-/// and leaves the pairs, the period and whether the stripes are even to the others.
+/// coarse limit. Returns whether the chain was kept.
 fn keep(
     edges: &[Edge],
     start: usize,
@@ -378,12 +386,12 @@ fn keep(
     cut: [bool; 2],
     limits: ChainLimits,
     out: &mut [ChainSample],
-) {
+) -> bool {
     let (first, last) = (start + usize::from(cut[0]), end - usize::from(cut[1]));
     let length = last - first + 1;
     let pairs = length / 2;
     if pairs < LEAST_PAIRS {
-        return;
+        return false;
     }
     let span = u64::try_from(edges[last].at - edges[first].at).expect("a line fits in 64 bits");
     let intervals = u64::try_from(length - 1).expect("a line fits in 64 bits");
@@ -391,7 +399,7 @@ fn keep(
     // A stated screen of a micrometre seen from a kilometre makes the coarse limit so long that
     // it times the intervals of a long line passes 64 bits.
     if u128::from(twice_span) > u128::from(limits.coarsest) * u128::from(intervals) {
-        return;
+        return false;
     }
     let period =
         u16::try_from(twice_span / ((PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * intervals))
@@ -419,10 +427,12 @@ fn keep(
             }
         }
     }
+    true
 }
 
 /// The chains of one line of samples, written to `out`, one entry per sample, and whether the
-/// line has an edge. A line without one writes nothing.
+/// line kept any chain. A line with no kept chain leaves `out` untouched or default and returns
+/// `false`.
 fn scan_line(
     samples: &[u32],
     critical: CriticalDifference,
@@ -431,12 +441,32 @@ fn scan_line(
     out: &mut [ChainSample],
 ) -> bool {
     find_edges(samples, critical, edges);
-    if edges.is_empty() {
+    if edges.len() < 2 * LEAST_PAIRS {
         return false;
     }
     out.fill(ChainSample::default());
-    write_chains(edges, limits, out);
-    true
+    write_chains(edges, limits, out)
+}
+
+/// Adjacent lines in one direction use the same thresholds. Identical luminance samples
+/// therefore have identical chains, including their distances to the ends of the stripes.
+fn scan_next_line(
+    previous: Option<(&[u32], &[ChainSample], bool)>,
+    samples: &[u32],
+    critical: CriticalDifference,
+    limits: ChainLimits,
+    edges: &mut Vec<Edge>,
+    out: &mut [ChainSample],
+) -> bool {
+    if let Some((before, chains, wrote)) = previous
+        && before == samples
+    {
+        if wrote {
+            out.copy_from_slice(chains);
+        }
+        return wrote;
+    }
+    scan_line(samples, critical, limits, edges, out)
 }
 
 /// The first pixel, the step between pixels and the length of each line of a direction.
@@ -516,6 +546,8 @@ pub(crate) struct Chains {
     width: usize,
     /// The direction whose samples [`Self::samples`] holds.
     direction: Direction,
+    /// Whether the most recently scanned direction produced zero chains.
+    empty: bool,
     samples: Vec<ChainSample>,
     /// The lines of each direction but rows, whose lines are the rows of the bands.
     lines: [StagedLines; 3],
@@ -579,45 +611,38 @@ impl StagedLines {
     }
 
     /// Writes to `of_band`, the pixels of the rows `first_row..` of a frame `width` pixels wide,
-    /// the sample each pixel's line wrote in `staged`, or none where the line had no edge. The
-    /// lines are those of a direction other than rows, so each step along a line goes one row
-    /// down.
-    ///
-    /// Every pixel lies on one line, so each is written once. Going line by line reads `staged`
-    /// in order; going pixel by pixel jumps from line to line at every pixel.
+    /// the sample each pixel's line wrote in `staged`, or none where the line had no kept chain.
+    /// `edged_lines` lists the indices of lines with kept chains.
     fn read_band(
         &self,
         staged: &[ChainSample],
+        edged_lines: &[usize],
         width: usize,
         first_row: usize,
         of_band: &mut [ChainSample],
     ) {
+        of_band.fill(ChainSample::default());
         let end_row = first_row + of_band.len() / width;
         let stride = self.direction.stride(width);
-        let lines = self.lines.iter().zip(&self.starts).zip(&self.edged);
-        for ((line, &start), &edged) in lines {
-            // The steps of the line whose pixels lie in the band's rows.
+        let band_base = first_row * width;
+        for &index in edged_lines {
+            let line = self.lines[index];
             let from = first_row.saturating_sub(line.row);
             let to = end_row.saturating_sub(line.row).min(line.length);
             if from >= to {
                 continue;
             }
-            let first = line.pixel(self.direction, width, from) - first_row * width;
-            let pixels = (0..to - from).map(|step| first + step * stride);
-            if edged {
-                for (pixel, &sample) in pixels.zip(&staged[start + from..start + to]) {
-                    of_band[pixel] = sample;
-                }
-            } else {
-                for pixel in pixels {
-                    of_band[pixel] = ChainSample::default();
-                }
+            let start = self.starts[index];
+            let mut pixel = line.pixel(self.direction, width, from) - band_base;
+            for &sample in &staged[start + from..start + to] {
+                of_band[pixel] = sample;
+                pixel += stride;
             }
         }
     }
 
     /// Scans every line into its stretch of `staged`, in groups of [`BAND_ROWS`] lines on the
-    /// threads of `bands`.
+    /// threads of `bands`, gathering each group in row order to share cache lines.
     fn scan(
         &mut self,
         luminance: &[u32],
@@ -641,19 +666,133 @@ impl StagedLines {
             jobs.push((group, edged, of_group));
             rest = after;
         }
-        bands.run(jobs, |(group, edged, of_group)| {
-            let mut samples = Vec::new();
-            let mut edges = Vec::new();
-            let mut rest = of_group;
-            for (line, edged) in group.iter().zip(edged) {
-                samples.clear();
-                let first = line.pixel(direction, width, 0);
-                samples.extend((0..line.length).map(|at| luminance[first + at * stride]));
-                let (of_line, after) = rest.split_at_mut(line.length);
-                *edged = scan_line(&samples, critical, limits, &mut edges, of_line);
-                rest = after;
+        bands.run_init(
+            jobs,
+            || (Vec::<u32>::new(), Vec::<Edge>::new()),
+            |(gathered, edges), (group, edged, of_group)| {
+                let mut offsets = [0_usize; BAND_ROWS];
+                let mut total_len = 0;
+                for (k, line) in group.iter().enumerate() {
+                    offsets[k] = total_len;
+                    total_len += line.length;
+                }
+                if gathered.len() < total_len {
+                    gathered.resize(total_len, 0);
+                }
+                let gathered = &mut gathered[..total_len];
+                gather_group(
+                    direction, luminance, width, stride, group, &offsets, gathered,
+                );
+                let mut rest = of_group;
+                let mut previous = None;
+                for (k, (line, edged)) in group.iter().zip(edged).enumerate() {
+                    let (of_line, after) = rest.split_at_mut(line.length);
+                    let line_samples = &gathered[offsets[k]..offsets[k] + line.length];
+                    *edged =
+                        scan_next_line(previous, line_samples, critical, limits, edges, of_line);
+                    previous = Some((line_samples, of_line, *edged));
+                    rest = after;
+                }
+            },
+        );
+    }
+}
+
+/// Copies adjacent columns into consecutive lines. Reading a block of rows at a time keeps
+/// their cache lines available for the next column and writes contiguous samples to each line.
+pub(super) fn gather_columns(frame: &[u32], width: usize, first_column: usize, out: &mut [u32]) {
+    let height = frame.len() / width;
+    for (block, stripe) in frame.chunks(BAND_ROWS * width).enumerate() {
+        let start = block * BAND_ROWS;
+        let rows = stripe.len() / width;
+        for (column, line) in (first_column..).zip(out.chunks_exact_mut(height)) {
+            for (slot, row) in line[start..start + rows]
+                .iter_mut()
+                .zip(stripe.chunks_exact(width))
+            {
+                *slot = row[column];
             }
-        });
+        }
+    }
+}
+
+/// Gathers `group`'s scan lines from `luminance` into `gathered` in row order so adjacent lines
+/// share cache lines.
+fn gather_group(
+    direction: Direction,
+    luminance: &[u32],
+    width: usize,
+    stride: usize,
+    group: &[Line],
+    offsets: &[usize; BAND_ROWS],
+    gathered: &mut [u32],
+) {
+    let count = group.len();
+    let all_top = group[0].row == 0 && group[count - 1].row == 0;
+    match direction {
+        Direction::Columns => gather_columns(luminance, width, group[0].column, gathered),
+        Direction::DownRight if all_top => {
+            let c0 = group[0].column;
+            let max_len = group[0].length;
+            for row in 0..max_len {
+                let col_start = c0 + row;
+                let active = count.min(width - col_start);
+                let src = &luminance[row * width + col_start..][..active];
+                for (k, &val) in src.iter().enumerate() {
+                    gathered[offsets[k] + row] = val;
+                }
+            }
+        }
+        Direction::DownRight if group[0].column == 0 && group[count - 1].column == 0 => {
+            let r0 = group[0].row;
+            let last = group[count - 1];
+            let rows = &luminance[r0 * width..(last.row + last.length) * width];
+            for (row_offset, src_row) in rows.chunks_exact(width).enumerate() {
+                let k_end = (row_offset + 1).min(count);
+                let k_start = (row_offset + 1).saturating_sub(width);
+                for k in k_start..k_end {
+                    let step = row_offset - k;
+                    gathered[offsets[k] + step] = src_row[step];
+                }
+            }
+        }
+        Direction::DownLeft if all_top => {
+            let c0 = group[0].column;
+            let max_len = group[count - 1].length;
+            for row in 0..max_len {
+                let k_start = row.saturating_sub(c0);
+                let col_start = c0 + k_start - row;
+                let active = count - k_start;
+                let src = &luminance[row * width + col_start..][..active];
+                for (i, &val) in src.iter().enumerate() {
+                    gathered[offsets[k_start + i] + row] = val;
+                }
+            }
+        }
+        Direction::DownLeft
+            if group[0].column == width - 1 && group[count - 1].column == width - 1 =>
+        {
+            let r0 = group[0].row;
+            let last = group[count - 1];
+            let rows = &luminance[r0 * width..(last.row + last.length) * width];
+            for (row_offset, src_row) in rows.chunks_exact(width).enumerate() {
+                let k_end = (row_offset + 1).min(count);
+                let k_start = (row_offset + 1).saturating_sub(width);
+                for k in k_start..k_end {
+                    let step = row_offset - k;
+                    gathered[offsets[k] + step] = src_row[width - 1 - step];
+                }
+            }
+        }
+        _ => {
+            for (k, line) in group.iter().enumerate() {
+                let first = line.pixel(direction, width, 0);
+                let dst = &mut gathered[offsets[k]..offsets[k] + line.length];
+                for (at, slot) in dst.iter_mut().enumerate() {
+                    *slot = luminance[first + at * stride];
+                }
+            }
+        }
     }
 }
 
@@ -664,11 +803,22 @@ impl Chains {
         Self {
             width,
             direction: Direction::Rows,
+            empty: false,
             samples: vec![ChainSample::default(); width * height],
             lines: [columns, down_right, down_left]
                 .map(|direction| StagedLines::new(direction, width, height)),
             partial: vec![super::frame_map::Partial::default(); width * height],
         }
+    }
+
+    /// Whether the direction scanned last produced zero chains.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.empty
+    }
+
+    /// Writes the empty direction when a caller needs its zero-pair samples.
+    pub(super) fn clear_samples(&mut self) {
+        self.samples.fill(ChainSample::default());
     }
 
     /// The direction of the samples the chains hold.
@@ -693,15 +843,6 @@ impl Chains {
 
     /// Finds the chains of every line of `direction` over the luminance plane `luminance`, in
     /// place of the samples of the direction scanned before.
-    ///
-    /// Each line reads the plane and finds its chains on its own, and every pixel lies on one
-    /// line of each direction, so each sample comes from one line, whichever thread scanned it.
-    /// The rows of a band are its lines, so a band scans them into its own samples. The lines
-    /// of the other directions go to the threads of `bands` in groups of [`BAND_ROWS`], each
-    /// writing its stretch of `staging`; then each band reads its samples from there, unless no
-    /// line of the direction had an edge.
-    // Any other split could make a sample depend on the number of threads, see
-    // docs/adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md.
     pub(crate) fn scan(
         &mut self,
         direction: Direction,
@@ -720,34 +861,47 @@ impl Chains {
             .iter_mut()
             .find(|lines| lines.direction == direction)
         else {
-            bands.map(&mut self.samples, |first, of_band| {
+            let wrote = bands.map(&mut self.samples, |first, of_band| {
                 let mut edges = Vec::new();
+                let mut any = false;
                 let luminance = luminance[first..first + of_band.len()].chunks(width);
+                let mut previous = None;
                 for (row, of_row) in luminance.zip(of_band.chunks_mut(width)) {
-                    if !scan_line(row, critical, limits, &mut edges, of_row) {
+                    let wrote = scan_next_line(previous, row, critical, limits, &mut edges, of_row);
+                    if !wrote {
                         of_row.fill(ChainSample::default());
                     }
+                    any |= wrote;
+                    previous = Some((row, of_row, wrote));
                 }
+                any
             });
+            self.empty = !wrote.contains(&true);
             return;
         };
         staged.resize(luminance.len(), ChainSample::default());
         lines.scan(luminance, width, critical, limits, bands, staged);
         let (lines, staged) = (&*lines, staged.as_slice());
-        if !lines.edged.contains(&true) {
-            bands.map(&mut self.samples, |_, of_band| {
-                of_band.fill(ChainSample::default());
-            });
+        let edged_lines: Vec<usize> = lines
+            .edged
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &edged)| edged.then_some(i))
+            .collect();
+        if edged_lines.is_empty() {
+            self.empty = true;
             return;
         }
+        self.empty = false;
         bands.map(&mut self.samples, |first, of_band| {
-            lines.read_band(staged, width, first / width, of_band);
+            lines.read_band(staged, &edged_lines, width, first / width, of_band);
         });
     }
 
     /// Holds `samples` as the samples of `direction`, on frames as wide as these chains.
     #[cfg(test)]
     pub(crate) fn hold(&mut self, direction: Direction, samples: &[ChainSample]) {
+        self.empty = false;
         self.direction = direction;
         self.samples.copy_from_slice(samples);
     }
@@ -1051,8 +1205,14 @@ pub(crate) mod tests {
     /// the scan reads it. A pixel nothing wrote keeps a sample no line writes.
     fn read_back(lines: &StagedLines, staged: &[ChainSample], width: usize) -> Vec<ChainSample> {
         let mut frame = vec![ChainSample::striped(u8::MAX, 1, false); staged.len()];
+        let edged_lines: Vec<usize> = lines
+            .edged
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &edged)| edged.then_some(i))
+            .collect();
         Bands::new(width).map(&mut frame, |first, of_band| {
-            lines.read_band(staged, width, first / width, of_band);
+            lines.read_band(staged, &edged_lines, width, first / width, of_band);
         });
         frame
     }

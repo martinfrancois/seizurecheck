@@ -12,6 +12,7 @@ use super::counting::{Counted, CountedFrame};
 use super::result::{Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind};
 use super::rule_state::runs_over;
 use super::spans::{Found, Gate, Judged, Spans};
+use super::stages::detection_for;
 
 /// One unbroken span of frames in which the flash area is over the area
 /// limit of a rule set with a relaxed tier.
@@ -171,10 +172,12 @@ impl TierState {
         // A rule set with a tier admits every transition, so the frame is
         // counted as it arrives: the detection stage and the clock still
         // hold it.
-        let detection = &frame.detections[detection];
+        let detection = &frame.detections[detection_for(frame.detections, detection)];
         if has_transitions {
             self.strengths.record(
-                &frame.stage.admitted,
+                frame
+                    .stage
+                    .admitted_slice(frame.detections, frame.red_detections),
                 &detection.origins,
                 frame.photometries[detection.photometry].luminance.now(),
                 counter,

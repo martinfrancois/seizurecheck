@@ -374,9 +374,12 @@ impl Settings {
         scratch
             .set
             .fill(frame.width, frame.height, bands, |i| selected[i]);
-        let (pixels, place) = scratch
-            .set
-            .densest_window(self.window.width, self.window.height);
+        let (pixels, place) = scratch.set.densest_window_on(
+            self.window.width,
+            self.window.height,
+            Some((pixels, bounds)),
+            bands,
+        );
         for span in spans {
             selected[span.clone()].fill(false);
         }

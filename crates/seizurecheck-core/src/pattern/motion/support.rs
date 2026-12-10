@@ -1,8 +1,9 @@
 //! Per-tile correspondence and direction presence before retained history is read.
 
 use super::{Planes, TileOf, bit, corresponds};
-use crate::bands::Bands;
-use crate::pattern::frame_map::{BandTiles, Tiles};
+use crate::bands::{BAND_ROWS, Bands};
+use crate::pattern::frame_map::{BandTiles, MapPixel, Tiles};
+use crate::pattern::scan::Direction;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Mask {
@@ -14,6 +15,7 @@ pub(super) struct Mask {
 /// history invalidation waits until every band's failed and present bits have been combined.
 /// Invalidating earlier loses support from split tiles; see
 /// `docs/adr/0273-scan-retained-pattern-support-on-bands.md`.
+#[cfg(test)]
 pub(super) fn scan(
     planes: Planes<'_>,
     needed: &[u8],
@@ -30,6 +32,7 @@ pub(super) fn scan(
             tiles.count()
         ];
     };
+    let height = before.len() / planes.width;
     let jobs = bands.of(before).enumerate().collect();
     let of_bands = bands.run(jobs, |(band, pixels)| {
         let first_row = Bands::first_row(band);
@@ -50,7 +53,7 @@ pub(super) fn scan(
                     mask.present |= flag;
                     if needed[tile] & flag != 0
                         && mask.failed & flag == 0
-                        && !corresponds(map, point, origin, other, planes.width)
+                        && !corresponds(map, point, origin, other, planes.width, height)
                     {
                         mask.failed |= flag;
                     }
@@ -61,6 +64,111 @@ pub(super) fn scan(
     });
     let mut masks = vec![Mask::default(); tiles.count()];
     for of_band in of_bands {
+        of_band.add_into(&mut masks, |sum, new| {
+            sum.failed |= new.failed;
+            sum.present |= new.present;
+        });
+    }
+    masks
+}
+
+/// Scans only the tiles and directions requested in `needed`. When `same_map` is
+/// true, `before` and `now` are identical so one pass suffices.
+pub(super) fn scan_needed(
+    planes: Planes<'_>,
+    needed: &[u8],
+    same_map: bool,
+    tiles: Tiles,
+    tile_of: &TileOf,
+    bands: &Bands,
+) -> Vec<Mask> {
+    let Some(before) = planes.before else {
+        return vec![
+            Mask {
+                failed: u8::MAX,
+                present: 0,
+            };
+            tiles.count()
+        ];
+    };
+    let width = planes.width;
+    let height = before.len() / width;
+    let side = tiles.side;
+    let jobs = bands.of(before).enumerate().collect();
+    let of_bands = bands.run(jobs, |(band, pixels)| {
+        let first_row = Bands::first_row(band);
+        let rows = pixels.len() / width;
+        let reached = tiles.of_rows(first_row, rows);
+        let directions = needed[reached].iter().fold(0, |bits, &more| bits | more);
+        if directions == 0 {
+            return None;
+        }
+        // A row-direction match reads only these two rows, including the reverse
+        // check. Equal adjacent row pairs in the same tile row cast the same votes.
+        let row_direction = bit(Direction::Rows.index());
+        let mut repeated = [false; BAND_ROWS];
+        if directions & row_direction != 0 {
+            for (row, repeat) in repeated[..rows].iter_mut().enumerate().skip(1) {
+                let y = first_row + row;
+                let at = y * width;
+                let equal = |plane: &[MapPixel]| plane[at - width..at] == plane[at..at + width];
+                *repeat =
+                    !y.is_multiple_of(side) && equal(before) && (same_map || equal(planes.now));
+            }
+        }
+        let first = first_row * width;
+        let end = first + pixels.len();
+        let mut masks = BandTiles::<Mask>::new(tiles, first_row, rows);
+        let passes: [(&[_], &[_]); 2] = [(before, planes.now), (planes.now, before)];
+        let active_passes = if same_map { &passes[..1] } else { &passes[..] };
+        for &(origin, other) in active_passes {
+            for (row, line) in origin[first..end].chunks_exact(width).enumerate() {
+                let row_idx = first_row + row;
+                let row_tile = tile_of.row[row_idx];
+                for (tile_col, chunk) in line.chunks(side).enumerate() {
+                    let tile = row_tile + tile_col;
+                    let req = if repeated[row] {
+                        needed[tile] & !row_direction
+                    } else {
+                        needed[tile]
+                    };
+                    if req == 0 {
+                        continue;
+                    }
+                    let mask = masks.of_tile(tile);
+                    if mask.failed & req == req {
+                        continue;
+                    }
+                    let col_base = tile_col * side;
+                    for (offset, &map) in chunk.iter().enumerate() {
+                        if map.pairs == 0 {
+                            continue;
+                        }
+                        let flag = bit(map.primary());
+                        if req & flag == 0 {
+                            continue;
+                        }
+                        mask.present |= flag;
+                        if mask.failed & flag == 0
+                            && !corresponds(
+                                map,
+                                (col_base + offset, row_idx),
+                                origin,
+                                other,
+                                width,
+                                height,
+                            )
+                        {
+                            mask.failed |= flag;
+                        }
+                    }
+                }
+            }
+        }
+        Some(masks)
+    });
+    let mut masks = vec![Mask::default(); tiles.count()];
+    for of_band in of_bands.into_iter().flatten() {
         of_band.add_into(&mut masks, |sum, new| {
             sum.failed |= new.failed;
             sum.present |= new.present;
@@ -104,6 +212,31 @@ mod tests {
             luminance: &[],
             width: 32,
             critical: CRITICAL,
+        }
+    }
+
+    #[test]
+    fn equal_adjacent_rows_vote_in_each_tile_they_reach() {
+        let (mut before, mut now) = maps();
+        let mut sample = MapPixel::on_stripe(true, 0, 1);
+        sample.period = 320;
+        for (left, right) in before.chunks_mut(32).zip(now.chunks_mut(32)) {
+            for x in [3, 23] {
+                left[x] = sample;
+                right[x] = sample;
+            }
+            left[10] = sample;
+        }
+        let tiles = Tiles::new(20, 32, 35);
+        let tile_of = TileOf::new(tiles, 32, 35);
+        let bands = Bands::new(32);
+        let needed = [15; 4];
+        for (current, same) in [(&now, false), (&before, true)] {
+            let planes = planes(Some(&before), current);
+            assert_eq!(
+                super::scan_needed(planes, &needed, same, tiles, &tile_of, &bands),
+                scan(planes, &needed, tiles, &tile_of, &bands),
+            );
         }
     }
 
@@ -201,13 +334,13 @@ mod tests {
                 earlier: 10,
                 kind: 1,
             };
-            window.advance_support(planes(Some(&before), &now), &bands);
+            window.advance_support(planes(Some(&before), &now), false, &bands);
             assert_eq!(window.retained[1][0][0].at, 20);
             assert_eq!(window.observations[1][0][0][1].at, 10);
             assert_eq!(window.retained[1][0][1].at, 0);
             assert_eq!(window.observations[1][0][1][1].at, 0);
             assert_eq!(window.retained[1][1][0].at, 0);
-            window.advance_support(planes(None, &now), &bands);
+            window.advance_support(planes(None, &now), false, &bands);
             assert_eq!(window.retained[1][0][0].at, 0);
             assert_eq!(window.observations[1][0][0][1].at, 0);
         }

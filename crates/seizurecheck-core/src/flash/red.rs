@@ -9,7 +9,9 @@ use core::cmp::Ordering;
 use super::clock::FrameNumber;
 use super::detection::Direction;
 use crate::conversion::CodeValues;
-use crate::photometry::{Photometer, RedTest, component_changed, is_saturated_red};
+use crate::photometry::{
+    ExactChromaticity, Photometer, RedTest, component_changed, is_saturated_red,
+};
 use crate::rule_set::ChromaticityDistance;
 
 /// What the red test reads of one frame under one photometric model.
@@ -64,28 +66,52 @@ fn transition<C: CodeValues>(
     earlier: &[RedPlanes<'_, C>],
     photometer: &Photometer,
     distance: ChromaticityDistance,
+    last_now: &mut Option<(C, Option<ExactChromaticity>)>,
+    last_pair: &mut Option<(C, C, bool, bool)>,
 ) -> Option<RedTransition> {
     let red = now.saturated_red[pixel];
     let before = earlier.first()?;
-    if before.code_values[pixel] == now.code_values[pixel] {
+    let now_code = now.code_values[pixel];
+    if before.code_values[pixel] == now_code {
         return None;
     }
-    let mut colour_now = None;
+    let mut colour_now: Option<Option<ExactChromaticity>> = None;
     for frame in earlier {
         if frame.saturated_red[pixel] == red {
             continue;
         }
-        let colour = *colour_now
-            .get_or_insert_with(|| photometer.chromaticity(now.code_values[pixel].rgb()));
-        let colour_then = photometer.chromaticity(frame.code_values[pixel].rgb());
-        if distance.separates(colour, colour_then) {
+        let then_code = frame.code_values[pixel];
+        let (separated, against_black) = if let Some((c_now, c_then, sep, blk)) = *last_pair
+            && c_now == now_code
+            && c_then == then_code
+        {
+            (sep, blk)
+        } else {
+            let colour = *colour_now.get_or_insert_with(|| {
+                if let Some((cached_code, cached_colour)) = *last_now
+                    && cached_code == now_code
+                {
+                    cached_colour
+                } else {
+                    let measured = photometer.chromaticity(now_code.rgb());
+                    *last_now = Some((now_code, measured));
+                    measured
+                }
+            });
+            let colour_then = photometer.chromaticity(then_code.rgb());
+            let sep = distance.separates(colour, colour_then);
+            let blk = colour.is_none() || colour_then.is_none();
+            *last_pair = Some((now_code, then_code, sep, blk));
+            (sep, blk)
+        };
+        if separated {
             return Some(RedTransition {
                 direction: if red {
                     Direction::Rising
                 } else {
                     Direction::Falling
                 },
-                against_black: colour.is_none() || colour_then.is_none(),
+                against_black,
             });
         }
     }
@@ -124,8 +150,18 @@ pub(crate) fn detect<C: CodeValues>(
         transitions.fill(None);
         return detected;
     }
+    let mut last_now = None;
+    let mut last_pair = None;
     for (pixel, transition_of_pixel) in transitions.iter_mut().enumerate() {
-        let found = transition(pixel, now, earlier, photometer, distance);
+        let found = transition(
+            pixel,
+            now,
+            earlier,
+            photometer,
+            distance,
+            &mut last_now,
+            &mut last_pair,
+        );
         if let Some(found) = found {
             detected.any = true;
             detected.against_black |= found.against_black;
@@ -238,6 +274,25 @@ impl ChannelLeg {
     }
 }
 
+/// Visits changed code values, skipping a whole stretch when both pictures agree.
+fn changed_pixels<C: CodeValues>(
+    before: &[C],
+    now: &[C],
+    mut visit: impl FnMut(usize, [u16; 3], [u16; 3]),
+) {
+    const BLOCK: usize = 64;
+    for (block, (before, now)) in before.chunks(BLOCK).zip(now.chunks(BLOCK)).enumerate() {
+        if before == now {
+            continue;
+        }
+        for (offset, (&shown, &seen)) in before.iter().zip(now).enumerate() {
+            if shown != seen {
+                visit(block * BLOCK + offset, shown.rgb(), seen.rgb());
+            }
+        }
+    }
+}
+
 /// Adds red transitions whose endpoints lie on one observed monotone RGB leg.
 /// A change to a second channel ends the comparison at its previous sample.
 pub(crate) fn detect_single_channel<C: CodeValues>(
@@ -250,23 +305,24 @@ pub(crate) fn detect_single_channel<C: CodeValues>(
     transitions: &mut [Option<Direction>],
 ) -> bool {
     let mut added = false;
-    for (i, (leg, transition)) in legs.iter_mut().zip(transitions).enumerate() {
+    changed_pixels(before.code_values, now.code_values, |i, shown, seen| {
+        let leg = &mut legs[i];
         let Some(origin) = leg.advance(
-            before.code_values[i].rgb(),
-            now.code_values[i].rgb(),
+            shown,
+            seen,
             before.saturated_red[i],
             now.saturated_red[i],
             number,
             photometer.table(),
         ) else {
-            continue;
+            return;
         };
         if let (Some(start), Some(end)) = (
             photometer.chromaticity(origin),
-            photometer.chromaticity(now.code_values[i].rgb()),
+            photometer.chromaticity(seen),
         ) && distance.separates(Some(start), Some(end))
         {
-            *transition = Some(if now.saturated_red[i] {
+            transitions[i] = Some(if now.saturated_red[i] {
                 Direction::Rising
             } else {
                 Direction::Falling
@@ -274,7 +330,7 @@ pub(crate) fn detect_single_channel<C: CodeValues>(
             leg.marks |= ChannelLeg::EMITTED;
             added = true;
         }
-    }
+    });
     added
 }
 
@@ -412,6 +468,28 @@ impl ShareExtrema {
             number,
             ..
         } = *sample;
+        let is_own_grey = sample.test == RedTest::Own && now[0] == now[1] && now[1] == now[2];
+        if is_own_grey {
+            let light = sample.photometer.table()[usize::from(now[0])];
+            if light == 0 {
+                *self = Self {
+                    continuous_from: number,
+                    ..Self::default()
+                };
+                return None;
+            }
+            if let Phase::Before { red: false } = self.phase
+                && self.turning[0] == self.turning[1]
+                && self.turning[1] == self.turning[2]
+            {
+                if before == self.extreme {
+                    self.extreme_frame = number - 1;
+                }
+                self.turning = now;
+                self.origin_frame = number;
+                return None;
+            }
+        }
         let seen = sample.light(now);
         if seen == [0; 3] {
             *self = Self {
@@ -606,14 +684,10 @@ pub(crate) fn detect_share_extrema<C: CodeValues>(
     transitions: &mut [Option<Direction>],
 ) -> bool {
     let mut added = false;
-    for (i, (state, transition)) in states.iter_mut().zip(transitions).enumerate() {
-        let (shown, seen) = (before.code_values[i], now.code_values[i]);
-        if shown == seen {
-            continue;
-        }
-        let found = state.advance(&Sample {
-            before: shown.rgb(),
-            now: seen.rgb(),
+    changed_pixels(before.code_values, now.code_values, |i, shown, seen| {
+        let found = states[i].advance(&Sample {
+            before: shown,
+            now: seen,
             now_red: now.saturated_red[i],
             number,
             photometer: shares.photometer,
@@ -621,9 +695,9 @@ pub(crate) fn detect_share_extrema<C: CodeValues>(
             distance,
         });
         if found.is_some() {
-            *transition = found;
+            transitions[i] = found;
             added = true;
         }
-    }
+    });
     added
 }

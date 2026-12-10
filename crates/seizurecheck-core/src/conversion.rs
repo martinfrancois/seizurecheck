@@ -154,15 +154,21 @@ impl Converter {
             }
             Conversion::Weighted(coefficients) => coefficients,
         };
-        let luma = i64::from(luma);
+        self.add_luma(luma, self.chroma_offsets(*coefficients, cb, cr))
+    }
+
+    fn chroma_offsets(&self, coefficients: Coefficients, cb: u16, cr: u16) -> [i64; 3] {
         let cb = i64::from(cb) - self.chroma_zero;
         let cr = i64::from(cr) - self.chroma_zero;
         [
-            luma + rounded(coefficients.cr_to_red * cr),
-            luma + rounded(-coefficients.cb_to_green * cb - coefficients.cr_to_green * cr),
-            luma + rounded(coefficients.cb_to_blue * cb),
+            rounded(coefficients.cr_to_red * cr),
+            rounded(-coefficients.cb_to_green * cb - coefficients.cr_to_green * cr),
+            rounded(coefficients.cb_to_blue * cb),
         ]
-        .map(|component| self.limited(component))
+    }
+
+    fn add_luma(&self, luma: u16, offsets: [i64; 3]) -> [u16; 3] {
+        offsets.map(|offset| self.limited(i64::from(luma) + offset))
     }
 
     fn limited(&self, component: i64) -> u16 {
@@ -222,6 +228,9 @@ pub(crate) trait CodeValues: Copy + Default + PartialEq + Send + Sync {
     /// Sets `out` to the packed R'G'B' `samples`, three per pixel, which fit the bits of this
     /// type as in [`Self::of`].
     fn copy_from(samples: &[u16], out: &mut [Self]);
+
+    /// Whether a packed input already has the code values of the previous frame.
+    fn matches_packed(previous: &[Self], samples: &[u16]) -> bool;
 }
 
 impl CodeValues for [u16; 3] {
@@ -231,6 +240,10 @@ impl CodeValues for [u16; 3] {
 
     fn rgb(self) -> [u16; 3] {
         self
+    }
+
+    fn matches_packed(previous: &[Self], samples: &[u16]) -> bool {
+        previous.as_flattened() == samples
     }
 
     fn copy_from(samples: &[u16], out: &mut [Self]) {
@@ -248,11 +261,25 @@ impl CodeValues for [u8; 3] {
         self.map(u16::from)
     }
 
+    fn matches_packed(previous: &[Self], samples: &[u16]) -> bool {
+        let previous = previous.as_flattened();
+        previous.len() == samples.len()
+            && previous
+                .chunks(128)
+                .zip(samples.chunks(128))
+                .all(|(before, now)| {
+                    before.iter().zip(now).fold(0, |differences, (&old, &new)| {
+                        differences | (u16::from(old) ^ new)
+                    }) == 0
+                })
+    }
+
     fn copy_from(samples: &[u16], out: &mut [Self]) {
         // One flat loop over the samples: narrowing pixel by pixel through `[u16; 3]` took about
         // 21 instructions per pixel.
+        debug_assert!(u8::try_from(samples.iter().copied().max().unwrap_or(0)).is_ok());
         for (out, &sample) in out.as_flattened_mut().iter_mut().zip(samples) {
-            *out = narrow(sample);
+            *out = u8::try_from(sample).unwrap_or(u8::MAX);
         }
     }
 }
@@ -295,8 +322,38 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
             let luma = &y[row * width..][..width];
             let cb = &cb[chroma_start..][..chroma_width];
             let cr = &cr[chroma_start..][..chroma_width];
-            for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
-                *out = C::of(converter.convert([luma, cb[column >> shift], cr[column >> shift]]));
+            match &converter.conversion {
+                Conversion::Weighted(coefficients) if shift == 1 => {
+                    // Horizontally adjacent samples share the same chroma in 4:2:0 and 4:2:2.
+                    for pair in 0..width / 2 {
+                        let offsets = converter.chroma_offsets(*coefficients, cb[pair], cr[pair]);
+                        let first = pair * 2;
+                        out[first] = C::of(converter.add_luma(luma[first], offsets));
+                        out[first + 1] = C::of(converter.add_luma(luma[first + 1], offsets));
+                    }
+                    if width % 2 == 1 {
+                        let last = width - 1;
+                        out[last] =
+                            C::of(converter.convert([luma[last], cb[last >> 1], cr[last >> 1]]));
+                    }
+                }
+                Conversion::Weighted(coefficients) => {
+                    for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
+                        let chroma = column >> shift;
+                        let offsets =
+                            converter.chroma_offsets(*coefficients, cb[chroma], cr[chroma]);
+                        *out = C::of(converter.add_luma(luma, offsets));
+                    }
+                }
+                _ => {
+                    for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
+                        *out = C::of(converter.convert([
+                            luma,
+                            cb[column >> shift],
+                            cr[column >> shift],
+                        ]));
+                    }
+                }
             }
         }
     }

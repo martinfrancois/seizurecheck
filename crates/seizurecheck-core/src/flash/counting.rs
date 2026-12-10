@@ -187,6 +187,22 @@ impl FlashArea {
         self.bounds = Some(self.bounds.map_or(pixel, |bounds| bounds.union(pixel)));
     }
 
+    /// Adds the qualifying pixels in part of one row, given their bounds and count.
+    fn include_row(&mut self, row: usize, left: usize, right: usize, count: usize) {
+        let top = u32::try_from(row).expect("a row fits");
+        let bounds = Bounds {
+            top,
+            bottom: top + 1,
+            left: u32::try_from(left).expect("a column fits"),
+            right: u32::try_from(right).expect("a width fits"),
+        };
+        self.bounds = Some(
+            self.bounds
+                .map_or(bounds, |previous| previous.union(bounds)),
+        );
+        self.pixels += u64::try_from(count).expect("a row fits");
+    }
+
     /// Counts a pixel under each combination of readings that `kept` says
     /// it is over the limit under.
     pub(crate) fn count_under(&mut self, kept: [bool; RunReadings::COUNT]) {
@@ -246,6 +262,9 @@ pub(crate) struct Counter {
     /// count can find, and many videos never have a red transition, so the
     /// memory is taken only once a run needs it.
     places: Vec<Vec<Run>>,
+    /// For each band, the blocks whose pixels have received identical transitions
+    /// in every frame. Their rings and leading edges are identical by construction.
+    uniform: Vec<Vec<bool>>,
     /// Each pixel's last transition, kept as a run of that transition
     /// alone: its frame and its direction in four bytes. Empty with
     /// `places`.
@@ -320,6 +339,7 @@ impl Counter {
             pixels,
             ring: highest + 1,
             places: Vec::new(),
+            uniform: Vec::new(),
             last: Vec::new(),
             merged: false,
             // Whole-video charts query below-limit counts too. Keep an
@@ -389,6 +409,10 @@ impl Counter {
             }
             self.places = vec![vec![Run::NONE; self.pixels]; self.ring];
             self.last = vec![Run::NONE; self.pixels];
+            self.uniform = bands
+                .of(transitions)
+                .map(|band| vec![true; band.len().div_ceil(RING_BLOCK)])
+                .collect();
             if let Some(edges) = &mut self.edges {
                 edges.close = vec![[Run::NONE; 2]; self.pixels];
             }
@@ -406,7 +430,9 @@ impl Counter {
         let jobs = bands
             .of_mut(&mut self.last)
             .zip(bands.of(transitions))
-            .map(|(last, transitions)| RingBand {
+            .zip(&mut self.uniform)
+            .map(|((last, transitions), uniform)| RingBand {
+                uniform,
                 places: planes
                     .iter_mut()
                     .map(|plane| plane.next().expect("each plane has every band"))
@@ -418,9 +444,8 @@ impl Counter {
                 transitions,
             })
             .collect();
-        let asked: Vec<usize> = self.asked.iter().map(|asked| asked.place).collect();
         let recorded = bands.run(jobs, |band| {
-            band.record(now, window_from, merge_from, edge_frames, &asked)
+            band.record(now, window_from, merge_from, edge_frames)
         });
         // A merge anywhere and the newest frame anywhere: the order of the
         // bands does not matter, and it is kept all the same.
@@ -471,11 +496,7 @@ impl Counter {
     ///
     /// When `runs` is zero or exceeds the retained ring capacity.
     fn asked_place(&self, runs: usize) -> AskedPlace {
-        *self
-            .asked
-            .iter()
-            .find(|asked| asked.place + 1 == runs)
-            .expect("a limit the rings were made for")
+        self.asked[runs.checked_sub(1).expect("at least one run")]
     }
 
     /// Whether the lenient readings of ADR 0165 can tell any pixel apart
@@ -609,30 +630,61 @@ impl Counter {
         let areas = bands.run(jobs, |(index, runs_of_band, close)| {
             let mut area = FlashArea::default();
             let first_row = Bands::first_row(index);
-            // Two loops, so that a frame whose readings change nothing pays
-            // nothing for them.
-            if readings_matter {
-                visit_runs_from(
-                    runs_of_band,
-                    width,
-                    first_row,
-                    window_from,
-                    |pixel, column, row, run| {
-                        let kept = kept_under(run, close.map(|close| close[pixel]), window_from);
-                        area.include(column, row);
-                        area.count_under(kept);
-                    },
-                );
-            } else {
-                visit_runs_from(
-                    runs_of_band,
-                    width,
-                    first_row,
-                    window_from,
-                    |_, column, row, _| {
-                        area.include(column, row);
-                    },
-                );
+            for (row, row_runs) in runs_of_band.chunks_exact(width).enumerate() {
+                let mut col = 0;
+                while col < width {
+                    let first = row * width + col;
+                    let len = (RING_BLOCK - first % RING_BLOCK).min(width - col);
+                    let block = &row_runs[col..col + len];
+                    let uniform = self.uniform[index][first / RING_BLOCK];
+                    if uniform {
+                        let run = block[0];
+                        if run.frame() >= window_from {
+                            area.include_row(first_row + row, col, col + len, len);
+                            if readings_matter {
+                                let kept = kept_under(run, close.map(|c| c[first]), window_from);
+                                for (under, kept) in area.under.iter_mut().zip(kept) {
+                                    if kept {
+                                        *under += u64::try_from(len).expect("one ring block");
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Count the whole block together. The first and last pixel
+                        // need a separate search only in a partially occupied block.
+                        let count = block
+                            .iter()
+                            .filter(|run| run.frame() >= window_from)
+                            .count();
+                        if count > 0 {
+                            let (left, right) = if count == len {
+                                (0, len)
+                            } else {
+                                let inside = |run: &Run| run.frame() >= window_from;
+                                (
+                                    block.iter().position(inside).expect("an active pixel"),
+                                    block.iter().rposition(inside).expect("an active pixel") + 1,
+                                )
+                            };
+                            area.include_row(first_row + row, col + left, col + right, count);
+                            if readings_matter {
+                                for (offset, &run) in block[left..right].iter().enumerate() {
+                                    if run.frame() >= window_from {
+                                        area.count_under(kept_under(
+                                            run,
+                                            close.map(|c| c[first + left + offset]),
+                                            window_from,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    col += len;
+                }
+            }
+            if !readings_matter {
                 area.under = [area.pixels; RunReadings::COUNT];
             }
             area
@@ -802,9 +854,14 @@ fn visit_runs_from(
     }
 }
 
+// A block shares one update only while its complete transition history agrees.
+// See docs/adr/0375-reuse-flash-measurements-while-their-inputs-agree.md.
+const RING_BLOCK: usize = 64;
+
 /// The rings of the pixels of one band, and the transitions of the newest
 /// frame there.
 struct RingBand<'a> {
+    uniform: &'a mut [bool],
     /// One slice per ring place, as in [`Counter`].
     places: Vec<&'a mut [Run]>,
     last: &'a mut [Run],
@@ -834,55 +891,106 @@ impl RingBand<'_> {
         window_from: FrameNumber,
         merge_from: Option<FrameNumber>,
         edge_frames: Option<u32>,
-        asked: &[usize],
     ) -> Recorded {
         let mut recorded = Recorded {
             merged: false,
             after_a_pause: false,
-            newest: vec![0; asked.len()],
+            newest: vec![0; self.places.len()],
         };
-        for (pixel, transition) in self.transitions.iter().enumerate() {
-            let Some(direction) = *transition else {
-                continue;
-            };
-            let last = core::mem::replace(&mut self.last[pixel], Run::new(now, direction));
-            let same_direction = last.has_direction(direction);
-            if same_direction && last.frame() >= window_from {
-                // The same run goes on. It was counted at its first member.
-                continue;
-            }
-            // A transition in the direction of the pixel's last one starts a
-            // run only because that one is older than the counting window.
-            let run = if same_direction {
-                recorded.after_a_pause = true;
-                Run::after_a_pause(now, direction)
-            } else {
-                Run::new(now, direction)
-            };
-            if let (Some(frames), Some(close)) = (edge_frames, self.close.as_deref_mut()) {
-                let previous = self
-                    .places
-                    .iter()
-                    .map(|plane| plane[pixel])
-                    .find(|earlier| earlier.has_direction(direction));
-                if let Some(previous) = previous.filter(|previous| now - previous.frame() < frames)
-                {
-                    close[pixel][direction.index()] = previous;
+        for (index, block) in self.transitions.chunks(RING_BLOCK).enumerate() {
+            let first = index * RING_BLOCK;
+            let transition = block[0];
+            if self.uniform[index] {
+                if block.iter().all(|&other| other == transition) {
+                    if let Some(direction) = transition {
+                        self.record_pixel(
+                            first,
+                            direction,
+                            now,
+                            window_from,
+                            merge_from,
+                            edge_frames,
+                            &mut recorded,
+                        );
+                        let rest = first + 1..first + block.len();
+                        let last = self.last[first];
+                        self.last[rest.clone()].fill(last);
+                        for place in &mut self.places {
+                            let value = place[first];
+                            place[rest.clone()].fill(value);
+                        }
+                        if let Some(close) = self.close.as_deref_mut() {
+                            let edges = close[first];
+                            close[rest].fill(edges);
+                        }
+                    }
+                    continue;
                 }
+                self.uniform[index] = false;
             }
-            let merged_into =
-                merge_from.and_then(|from| self.place_to_merge_into(pixel, direction, from));
-            // A merge drops the run it refreshes, a new run the oldest.
-            let dropped = merged_into.unwrap_or(self.places.len() - 1);
-            recorded.merged |= merged_into.is_some();
-            self.make_newest(pixel, run, dropped);
-            for (newest, &place) in recorded.newest.iter_mut().zip(asked) {
-                if place <= dropped {
-                    *newest = (*newest).max(self.places[place][pixel].frame());
+            for (offset, &transition) in block.iter().enumerate() {
+                if let Some(direction) = transition {
+                    self.record_pixel(
+                        first + offset,
+                        direction,
+                        now,
+                        window_from,
+                        merge_from,
+                        edge_frames,
+                        &mut recorded,
+                    );
                 }
             }
         }
         recorded
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "updates one pixel using the frame's counting and merging windows"
+    )]
+    fn record_pixel(
+        &mut self,
+        pixel: usize,
+        direction: Direction,
+        now: FrameNumber,
+        window_from: FrameNumber,
+        merge_from: Option<FrameNumber>,
+        edge_frames: Option<u32>,
+        recorded: &mut Recorded,
+    ) {
+        let last = core::mem::replace(&mut self.last[pixel], Run::new(now, direction));
+        let same_direction = last.has_direction(direction);
+        if same_direction && last.frame() >= window_from {
+            // The same run goes on. It was counted at its first member.
+            return;
+        }
+        // A transition in the direction of the pixel's last one starts a
+        // run only because that one is older than the counting window.
+        let run = if same_direction {
+            recorded.after_a_pause = true;
+            Run::after_a_pause(now, direction)
+        } else {
+            Run::new(now, direction)
+        };
+        if let (Some(frames), Some(close)) = (edge_frames, self.close.as_deref_mut()) {
+            for plane in &self.places {
+                let earlier = plane[pixel];
+                if earlier == Run::NONE || now - earlier.frame() >= frames {
+                    break;
+                }
+                if earlier.has_direction(direction) {
+                    close[pixel][direction.index()] = earlier;
+                    break;
+                }
+            }
+        }
+        let merged_into =
+            merge_from.and_then(|from| self.place_to_merge_into(pixel, direction, from));
+        // A merge drops the run it refreshes, a new run the oldest.
+        let dropped = merged_into.unwrap_or(self.places.len() - 1);
+        recorded.merged |= merged_into.is_some();
+        self.make_newest(pixel, run, dropped, &mut recorded.newest);
     }
 
     /// The ring place of the newest run of `direction`, when that run is at
@@ -893,20 +1001,29 @@ impl RingBand<'_> {
         direction: Direction,
         from: FrameNumber,
     ) -> Option<usize> {
-        let place = self
-            .places
-            .iter()
-            .position(|plane| plane[pixel].has_direction(direction))?;
-        (self.places[place][pixel].frame() >= from).then_some(place)
+        for (place, plane) in self.places.iter().enumerate() {
+            let earlier = plane[pixel];
+            if earlier.frame() < from {
+                return None;
+            }
+            if earlier.has_direction(direction) {
+                return Some(place);
+            }
+        }
+        None
     }
 
     /// Makes `run` the pixel's newest run and drops the run at the place
     /// `dropped`: the runs newer than that one each move one place on, so the
-    /// ring stays in the order of the runs' frames.
-    fn make_newest(&mut self, pixel: usize, run: Run, dropped: usize) {
+    /// ring stays in the order of the runs' frames, updating `newest` per place.
+    fn make_newest(&mut self, pixel: usize, run: Run, dropped: usize, newest: &mut [FrameNumber]) {
         let mut moving = run;
-        for plane in &mut self.places[..=dropped] {
+        for (plane, newest_at) in self.places[..=dropped].iter_mut().zip(newest) {
+            *newest_at = (*newest_at).max(moving.frame());
             moving = core::mem::replace(&mut plane[pixel], moving);
+            if moving == Run::NONE {
+                break;
+            }
         }
     }
 }
@@ -914,6 +1031,58 @@ impl RingBand<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_rings_split_when_one_pixel_changes_direction() {
+        let width = 131;
+        let pixels = width * 17;
+        let bands = Bands::new(width);
+        for edges in [None, Some(5)] {
+            let mut grouped = Counter::new(131, pixels, &[1, 3], edges);
+            let mut separate = grouped.clone();
+            for number in 1_u32..=18 {
+                let direction = if number.is_multiple_of(2) {
+                    Direction::Falling
+                } else {
+                    Direction::Rising
+                };
+                let mut transitions = vec![Some(direction); pixels];
+                if number == 6 {
+                    for index in [0, 63, 64, 130, 131, 2_096, pixels - 1] {
+                        transitions[index] = None;
+                    }
+                }
+                let window = number.saturating_sub(4).max(1);
+                let merge = edges.is_none().then_some(number.saturating_sub(1).max(1));
+                grouped.record(&transitions, number, window, merge, &bands);
+                separate.record(&transitions, number, window, merge, &bands);
+                for band in &mut separate.uniform {
+                    band.fill(false);
+                }
+                assert_eq!(grouped.places, separate.places);
+                assert_eq!(grouped.last, separate.last);
+                for runs in 1..=4 {
+                    let mut expected = FlashArea::default();
+                    for (pixel, &run) in separate.places[runs - 1].iter().enumerate() {
+                        if run.frame() >= window {
+                            expected.include(
+                                u32::try_from(pixel % width).expect("a test column"),
+                                u32::try_from(pixel / width).expect("a test row"),
+                            );
+                            let close = separate.edges.as_ref().map(|edges| edges.close[pixel]);
+                            expected.count_under(kept_under(run, close, window));
+                        }
+                    }
+                    assert_eq!(grouped.flash_area(runs, window, &bands), expected);
+                    expected.under = [expected.pixels; RunReadings::COUNT];
+                    assert_eq!(
+                        grouped.flash_area_as_applied(runs, window, &bands),
+                        expected
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_run_at_the_last_frame_number_keeps_its_frame_direction_and_mark() {

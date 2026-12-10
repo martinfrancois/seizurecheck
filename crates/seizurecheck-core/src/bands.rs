@@ -71,6 +71,11 @@ impl Bands {
         self.width
     }
 
+    /// Whether work runs on the calling thread alone.
+    pub(crate) fn is_single_threaded(&self) -> bool {
+        self.pool.is_none()
+    }
+
     /// The bands of `plane`, a plane of the frame, in order. The last band
     /// may hold fewer rows.
     pub(crate) fn of<'a, T>(&self, plane: &'a [T]) -> core::slice::Chunks<'a, T> {
@@ -116,6 +121,42 @@ impl Bands {
         match &self.pool {
             None => jobs.into_iter().map(work).collect(),
             Some(pool) => pool.install(|| jobs.into_par_iter().map(&work).collect()),
+        }
+    }
+
+    /// Like [`Self::run`], giving each worker thread reusable state created by
+    /// `init` so per-job scratch allocations are avoided.
+    pub(crate) fn run_init<J, S, R>(
+        &self,
+        jobs: Vec<J>,
+        init: impl Fn() -> S + Sync + Send,
+        work: impl Fn(&mut S, J) -> R + Sync,
+    ) -> Vec<R>
+    where
+        J: Send,
+        R: Send,
+    {
+        match &self.pool {
+            None => {
+                let mut state = init();
+                jobs.into_iter().map(|job| work(&mut state, job)).collect()
+            }
+            Some(pool) => pool.install(|| jobs.into_par_iter().map_init(init, &work).collect()),
+        }
+    }
+
+    /// Runs `left` and `right` concurrently on the pool when multi-threaded,
+    /// or sequentially on the calling thread when single-threaded.
+    pub(crate) fn join<A, B, RA, RB>(&self, left: A, right: B) -> (RA, RB)
+    where
+        A: FnOnce() -> RA + Send,
+        B: FnOnce() -> RB + Send,
+        RA: Send,
+        RB: Send,
+    {
+        match &self.pool {
+            None => (left(), right()),
+            Some(pool) => pool.join(left, right),
         }
     }
 

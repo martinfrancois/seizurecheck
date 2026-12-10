@@ -40,67 +40,59 @@ struct Measured {
     origin: u32,
 }
 
-/// The transition of one pixel at the newest frame, if it has one.
+/// Fast direct-slice transition measurement for band detection loops.
 ///
 /// `now` is the pixel's luminance at the newest frame and `earlier` its
 /// luminance at the earlier frames it is compared with, newest first: the
 /// frames inside the lookback and the frame before the oldest of them. A
 /// rising transition needs an earlier sample that is darker by the critical
 /// difference, with no sample between the two brighter than `now`. Falling is
-/// the mirror image. The form is decided in
-/// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`.
-///
-/// A pixel that did not change at the newest frame has no transition at it,
-/// although the level it holds is still a high or a low against an older
-/// sample. The transition is dated at the frames in which the pixel changes,
-/// which is what the admission rules compare between pixels, see
+/// the mirror image. See
+/// `docs/adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md`
+/// and
 /// `docs/adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md`.
-pub(crate) fn transition(
+#[inline]
+fn measured_at(
     now: u32,
-    earlier: impl IntoIterator<Item = u32>,
-    critical: CriticalDifference,
-) -> Option<Direction> {
-    measured(now, earlier, critical).map(|found| found.direction)
-}
-
-/// The transition of one pixel at the newest frame with the luminance it is
-/// measured from, if the pixel has one.
-fn measured(
-    now: u32,
-    earlier: impl IntoIterator<Item = u32>,
+    pixel: usize,
+    earlier: &[&[u32]],
     critical: CriticalDifference,
 ) -> Option<Measured> {
-    let mut earlier = earlier.into_iter();
-    let before = earlier.next().filter(|&before| before != now)?;
-    // At most one of the two is ever set: the search stops at the first
-    // sample on the other side of `now`. The lowest low and the highest high
-    // are enough, because a darker low and a brighter high both make the
-    // critical difference easier to reach.
-    let mut lowest: Option<u32> = None;
-    let mut highest: Option<u32> = None;
-    for sample in core::iter::once(before).chain(earlier) {
-        if sample > now {
-            if lowest.is_some() {
-                break;
-            }
-            highest = Some(highest.map_or(sample, |high| high.max(sample)));
-        } else if sample < now {
-            if highest.is_some() {
-                break;
-            }
-            lowest = Some(lowest.map_or(sample, |low| low.min(sample)));
-        }
+    let first = earlier.first()?;
+    let before = first[pixel];
+    if before == now {
+        return None;
     }
-    match (lowest, highest) {
-        (Some(low), _) if critical.is_reached(low, now) => Some(Measured {
+    if before < now {
+        let mut lowest = before;
+        for plane in &earlier[1..] {
+            let sample = plane[pixel];
+            if sample > now {
+                break;
+            }
+            if sample < lowest {
+                lowest = sample;
+            }
+        }
+        critical.is_reached(lowest, now).then_some(Measured {
             direction: Direction::Rising,
-            origin: low,
-        }),
-        (_, Some(high)) if critical.is_reached(now, high) => Some(Measured {
+            origin: lowest,
+        })
+    } else {
+        let mut highest = before;
+        for plane in &earlier[1..] {
+            let sample = plane[pixel];
+            if sample < now {
+                break;
+            }
+            if sample > highest {
+                highest = sample;
+            }
+        }
+        critical.is_reached(now, highest).then_some(Measured {
             direction: Direction::Falling,
-            origin: high,
-        }),
-        _ => None,
+            origin: highest,
+        })
     }
 }
 
@@ -116,13 +108,29 @@ pub(crate) fn detect(
     critical: CriticalDifference,
     transitions: &mut [Option<Direction>],
 ) -> bool {
+    let Some(&first) = earlier.first() else {
+        transitions.fill(None);
+        return false;
+    };
     let mut any = false;
+    if earlier.len() == 1 {
+        for ((&luminance, &before), transition_of_pixel) in now.iter().zip(first).zip(transitions) {
+            let found = match before.cmp(&luminance) {
+                core::cmp::Ordering::Equal => None,
+                core::cmp::Ordering::Less => critical
+                    .is_reached(before, luminance)
+                    .then_some(Direction::Rising),
+                core::cmp::Ordering::Greater => critical
+                    .is_reached(luminance, before)
+                    .then_some(Direction::Falling),
+            };
+            any |= found.is_some();
+            *transition_of_pixel = found;
+        }
+        return any;
+    }
     for (pixel, (&luminance, transition_of_pixel)) in now.iter().zip(transitions).enumerate() {
-        let found = transition(
-            luminance,
-            earlier.iter().map(|plane| plane[pixel]),
-            critical,
-        );
+        let found = measured_at(luminance, pixel, earlier, critical).map(|found| found.direction);
         any |= found.is_some();
         *transition_of_pixel = found;
     }
@@ -144,15 +152,16 @@ pub(crate) fn detect_with_origins(
     transitions: &mut [Option<Direction>],
     origins: &mut [u32],
 ) -> bool {
+    if earlier.is_empty() {
+        transitions.fill(None);
+        origins.copy_from_slice(now);
+        return false;
+    }
     let mut any = false;
     for (pixel, ((&luminance, transition_of_pixel), origin)) in
         now.iter().zip(transitions).zip(origins).enumerate()
     {
-        let found = measured(
-            luminance,
-            earlier.iter().map(|plane| plane[pixel]),
-            critical,
-        );
+        let found = measured_at(luminance, pixel, earlier, critical);
         any |= found.is_some();
         *transition_of_pixel = found.map(|found| found.direction);
         *origin = found.map_or(luminance, |found| found.origin);

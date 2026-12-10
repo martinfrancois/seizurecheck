@@ -148,36 +148,37 @@ impl FinePatternFilter {
         bands: &Bands,
     ) -> [bool; 2] {
         let is = |direction: Direction| move |pixel: usize| transitions[pixel] == Some(direction);
-        scratch
-            .set
-            .fill(frame.width, frame.height, bands, is(Direction::Rising));
-        scratch
-            .other_set
-            .fill(frame.width, frame.height, bands, is(Direction::Falling));
+        let (set, other_set) = (&mut scratch.set, &mut scratch.other_set);
+        bands.join(
+            || set.fill(frame.width, frame.height, bands, is(Direction::Rising)),
+            || other_set.fill(frame.width, frame.height, bands, is(Direction::Falling)),
+        );
 
         let side = usize::try_from(self.balance_box).unwrap_or(usize::MAX);
         let before = side / 2;
         let (rising_set, falling_set) = (&scratch.set, &scratch.other_set);
+        let width = frame.width;
+        let height = frame.height;
         let of_bands = bands.map(admitted, |first, of_band| {
             let mut balanced = [false; 2];
-            for (offset, transition) in of_band.iter_mut().enumerate() {
-                let Some(direction) = *transition else {
-                    continue;
-                };
-                let pixel = first + offset;
-                let (row, column) = (pixel / frame.width, pixel % frame.width);
-                // The box starts half its side before the pixel and is
-                // clipped to the frame.
-                let left = column.saturating_sub(before);
+            let first_row = first / width;
+            for (row_offset, row_slice) in of_band.chunks_exact_mut(width).enumerate() {
+                let row = first_row + row_offset;
                 let top = row.saturating_sub(before);
-                let right = column.saturating_add(side - before).min(frame.width);
-                let bottom = row.saturating_add(side - before).min(frame.height);
-                let rising = rising_set.count(left, top, right, bottom);
-                let falling = falling_set.count(left, top, right, bottom);
-                if self.balance.is_balanced(rising, falling) {
-                    // Dropped, unless the block test takes it back.
-                    *transition = None;
-                    balanced[direction.index()] = true;
+                let bottom = row.saturating_add(side - before).min(height);
+                for (column, transition) in row_slice.iter_mut().enumerate() {
+                    let Some(direction) = *transition else {
+                        continue;
+                    };
+                    let left = column.saturating_sub(before);
+                    let right = column.saturating_add(side - before).min(width);
+                    let rising = rising_set.count(left, top, right, bottom);
+                    let falling = falling_set.count(left, top, right, bottom);
+                    if self.balance.is_balanced(rising, falling) {
+                        // Dropped, unless the block test takes it back.
+                        *transition = None;
+                        balanced[direction.index()] = true;
+                    }
                 }
             }
             balanced
@@ -378,15 +379,26 @@ impl<T: Copy> SynchronyGate<T> {
                 continue;
             }
             let own = &self.frames[index].transitions;
-            for (pixel, (transition, admitted)) in own.iter().zip(admitted.iter_mut()).enumerate() {
-                if *transition == Some(direction)
-                    && scratch
-                        .cover
-                        .covers(pixel % frame.width, pixel / frame.width)
+            let cover = &scratch.cover;
+            let width = frame.width;
+            bands.map(admitted.as_mut_slice(), |first, out_band| {
+                let first_row = first / width;
+                let own_band = &own[first..][..out_band.len()];
+                for (row_offset, (own_row, out_row)) in own_band
+                    .chunks_exact(width)
+                    .zip(out_band.chunks_exact_mut(width))
+                    .enumerate()
                 {
-                    *admitted = Some(direction);
+                    let row = first_row + row_offset;
+                    for (column, (transition, out)) in
+                        own_row.iter().zip(out_row.iter_mut()).enumerate()
+                    {
+                        if *transition == Some(direction) && cover.covers(column, row) {
+                            *out = Some(direction);
+                        }
+                    }
                 }
-            }
+            });
         }
 
         self.frames[index].decided = true;

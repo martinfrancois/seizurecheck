@@ -19,7 +19,7 @@ use super::Analyzer;
 use super::counting::{Counted, CountedFrame};
 use super::result::{CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit};
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans};
-use super::stages::PhotometryStage;
+use super::stages::{PhotometryStage, detection_for};
 use super::tier::TierState;
 
 /// One kind of flash under one rule set, with the failures found so far.
@@ -228,8 +228,7 @@ impl RuleState {
     }
 
     /// Whether the pixels of `area` that are over the limit under `pixels`
-    /// break the area limit, where they are fewer than under the reading
-    /// applied.
+    /// break the area limit.
     fn over_under(
         &self,
         area: FlashArea,
@@ -246,8 +245,13 @@ impl RuleState {
                 if !flash.area.is_exceeded(kept, window.pixels()) {
                     return false;
                 }
-                let (densest, _) = frame.densest_window(runs, pixels, window);
-                flash.area.is_exceeded(u64::from(densest), window.pixels())
+                frame.any_window_exceeds(
+                    runs,
+                    pixels,
+                    window,
+                    area.bounds.map(|b| (kept, b)),
+                    |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
+                )
             }
         }
     }
@@ -265,14 +269,7 @@ impl RuleState {
         // A red flash has the area limit of the luminance flash.
         let flash = &self.rule_set.luminance_flash;
         let bounds = area.bounds?;
-        if self
-            .small_bursts
-            .as_ref()
-            .is_some_and(|[luminance, red]| match kind {
-                FlashKind::Luminance => luminance.covers(frame.counted.arrival.window_from),
-                FlashKind::Red => red.covers(frame.counted.arrival.window_from),
-            })
-        {
+        if self.only_small_bursts(kind, frame) {
             return None;
         }
         let whole_area = OverTheLimit {
@@ -293,7 +290,12 @@ impl RuleState {
                 if !flash.area.is_exceeded(area.pixels, window.pixels()) {
                     return None;
                 }
-                let (pixels, place) = frame.densest_window(runs, RunReadings::default(), window);
+                let (pixels, place) = frame.densest_window(
+                    runs,
+                    RunReadings::default(),
+                    window,
+                    Some((area.pixels, bounds)),
+                );
                 flash
                     .area
                     .is_exceeded(u64::from(pixels), window.pixels())
@@ -436,7 +438,13 @@ impl RuleState {
             && let Some(window) = self.window
         {
             let runs = self.runs_over_the_flash_limit();
-            let (pixels, place) = frame.densest_window(runs, RunReadings::default(), window);
+            let active = frame
+                .counted
+                .area
+                .bounds
+                .map(|b| (frame.counted.area.pixels, b));
+            let (pixels, place) =
+                frame.densest_window(runs, RunReadings::default(), window, active);
             failure.focus = Some(place);
             focus_pixels = Some(pixels);
         }
@@ -506,6 +514,15 @@ impl RuleState {
         runs_over(self.rule_set.luminance_flash.transition_limit())
     }
 
+    fn only_small_bursts(&self, kind: FlashKind, frame: &CountedFrame<'_>) -> bool {
+        self.small_bursts
+            .as_ref()
+            .is_some_and(|[luminance, red]| match kind {
+                FlashKind::Luminance => luminance.covers(frame.counted.arrival.window_from),
+                FlashKind::Red => red.covers(frame.counted.arrival.window_from),
+            })
+    }
+
     /// The largest run count from 1 to `cap` that enough pixels support at
     /// `frame`, or 0 when they support none: a count is supported when
     /// [`Self::measure`] accepts the pixels with at least that many runs of
@@ -524,11 +541,14 @@ impl RuleState {
             Some(false) => (0, cap - 1),
             None => (0, cap),
         };
+        if low < high && self.only_small_bursts(kind, frame) {
+            return 0;
+        }
         while low < high {
             let middle = low + (high - low).div_ceil(2);
             let runs = usize::try_from(middle).expect("a count fits in usize");
             let area = frame.area_with(runs);
-            if self.measure(kind, area, runs, frame).is_some() {
+            if area.bounds.is_some() && self.over_under(area, RunReadings::default(), runs, frame) {
                 low = middle;
             } else {
                 high = middle - 1;
@@ -624,7 +644,7 @@ impl Analyzer {
             let Some(scene) = &mut rule.scene else {
                 continue;
             };
-            let detection = &self.detections[scene.detection];
+            let detection = &self.detections[detection_for(&self.detections, scene.detection)];
             let luminance = self.photometries[detection.photometry].luminance.now();
             // A frame without a transition is no scene change.
             let taking_part = detection.any_transition.then(|| {
@@ -635,6 +655,7 @@ impl Analyzer {
                     newest.frame_pixels,
                     number,
                     newest.window_from,
+                    &self.bands,
                 )
             });
             let found = Found {

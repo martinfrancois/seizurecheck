@@ -58,7 +58,7 @@ impl Pitch {
 
 /// The vertices of the lower hull give the largest lower bound. The upper hull
 /// gives the smallest upper bound. Both are ordered by physical stripe index.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Fit {
     lower: Vec<usize>,
     upper: Vec<usize>,

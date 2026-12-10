@@ -17,6 +17,8 @@ pub(crate) struct Integral {
     /// `(height + 1)` rows of `(width + 1)` sums. The first row and the
     /// first column are 0.
     sums: Vec<u32>,
+    /// Reusable scratch holding per-band prefix sums for multi-threaded fills.
+    band_prefix: Vec<u32>,
 }
 
 impl Integral {
@@ -45,6 +47,21 @@ impl Integral {
         // So the bands overwrite every sum below the first row, and each band starts from 0.
         self.sums.resize(stride * (height + 1), 0);
         self.sums[..stride].fill(0);
+        if bands.is_single_threaded() {
+            for row in 0..height {
+                let first_pixel = row * width;
+                let (above_part, cur_part) = self.sums.split_at_mut((row + 1) * stride);
+                let above = &above_part[row * stride..];
+                let sums = &mut cur_part[..stride];
+                sums[0] = 0;
+                let mut in_this_row = 0_u32;
+                for column in 0..width {
+                    in_this_row += u32::from(is_member(first_pixel + column));
+                    sums[column + 1] = above[column + 1] + in_this_row;
+                }
+            }
+            return;
+        }
         let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
             .enumerate()
             .collect();
@@ -65,19 +82,20 @@ impl Integral {
         });
         // What the bands above each band hold, one row per band: 0 for the
         // first band, then the row above plus the last row of the band above.
-        let mut above_each_band = vec![0_u32; stride];
+        self.band_prefix.clear();
+        self.band_prefix.resize(stride, 0);
         let mut band_ends = Bands::of_grid(&self.sums[stride..], stride);
         band_ends.next_back();
         for of_band in band_ends {
             let last_row = &of_band[of_band.len() - stride..];
-            let start = above_each_band.len();
-            above_each_band.extend_from_within(start - stride..);
-            for (above, sum) in above_each_band[start..].iter_mut().zip(last_row) {
+            let start = self.band_prefix.len();
+            self.band_prefix.extend_from_within(start - stride..);
+            for (above, sum) in self.band_prefix[start..].iter_mut().zip(last_row) {
                 *above += sum;
             }
         }
         let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
-            .zip(above_each_band.chunks_exact(stride))
+            .zip(self.band_prefix.chunks_exact(stride))
             .skip(1)
             .collect();
         bands.run(jobs, |(of_band, above): (&mut [u32], &[u32])| {
@@ -121,30 +139,159 @@ impl Integral {
     }
 
     /// The window of `width` by `height` pixels that holds the most pixels
-    /// of the set: the count, and the place of the first such window in row
-    /// order.
-    pub(crate) fn densest_window(&self, width: u32, height: u32) -> (u32, Bounds) {
+    /// of the set, evaluated in parallel on row bands and optionally bounded to
+    /// positions overlapping `active` (with an upper bound on pixel count).
+    pub(crate) fn densest_window_on(
+        &self,
+        width: u32,
+        height: u32,
+        active: Option<(u64, Bounds)>,
+        bands: &Bands,
+    ) -> (u32, Bounds) {
         let positions = self.positions(width, height);
-        let mut best = (0, 0, 0);
-        for top in 0..positions.rows {
-            for left in 0..positions.columns {
-                let count = self.count(left, top, left + positions.width, top + positions.height);
-                if count > best.0 {
-                    best = (count, left, top);
+        let edge = |pixels: usize| u32::try_from(pixels).expect("a frame edge fits in 32 bits");
+        let w = positions.width;
+        let h = positions.height;
+        let max_window_pixels = u32::try_from(w * h).unwrap_or(u32::MAX);
+        let (top_from, top_to, left_from, left_to, max_possible) = match active {
+            Some((0, _)) => {
+                return (
+                    0,
+                    Bounds {
+                        left: 0,
+                        top: 0,
+                        right: edge(w),
+                        bottom: edge(h),
+                    },
+                );
+            }
+            Some((pixels, bounds)) => {
+                let b_left = usize::try_from(bounds.left).expect("fits");
+                let b_top = usize::try_from(bounds.top).expect("fits");
+                let b_right = usize::try_from(bounds.right).expect("fits");
+                let b_bottom = usize::try_from(bounds.bottom).expect("fits");
+                let tf = b_top
+                    .saturating_sub(h.saturating_sub(1))
+                    .min(positions.rows);
+                let tt = b_bottom.min(positions.rows);
+                let lf = b_left
+                    .saturating_sub(w.saturating_sub(1))
+                    .min(positions.columns);
+                let lt = b_right.min(positions.columns);
+                let cap = u32::try_from(pixels)
+                    .unwrap_or(u32::MAX)
+                    .min(max_window_pixels);
+                (tf, tt, lf, lt, cap)
+            }
+            None => (0, positions.rows, 0, positions.columns, max_window_pixels),
+        };
+        let stride = self.width + 1;
+        let sums = &self.sums;
+        let scan_rows = |rows: core::ops::Range<usize>| {
+            let mut best = (0_u32, 0_usize, 0_usize);
+            for top in rows {
+                let top_row = &sums[top * stride..];
+                let bot_row = &sums[(top + h) * stride..];
+                for left in left_from..left_to {
+                    let right = left + w;
+                    let count = (bot_row[right] - top_row[right]) - (bot_row[left] - top_row[left]);
+                    if count > best.0 {
+                        best = (count, left, top);
+                        if count == max_possible {
+                            return best;
+                        }
+                    }
                 }
             }
-        }
+            best
+        };
+        let best = if bands.is_single_threaded() {
+            scan_rows(top_from..top_to)
+        } else {
+            let band_rows = crate::bands::BAND_ROWS;
+            let row_ranges: Vec<_> = (top_from..top_to)
+                .step_by(band_rows)
+                .map(|start| start..(start + band_rows).min(top_to))
+                .collect();
+            let best_per_band = bands.run(row_ranges, scan_rows);
+            let mut best = (0_u32, 0_usize, 0_usize);
+            for candidate in best_per_band {
+                if candidate.0 > best.0 {
+                    best = candidate;
+                }
+            }
+            best
+        };
         let (count, left, top) = best;
-        let edge = |pixels: usize| u32::try_from(pixels).expect("a frame edge fits in 32 bits");
         (
             count,
             Bounds {
                 left: edge(left),
                 top: edge(top),
-                right: edge(left + positions.width),
-                bottom: edge(top + positions.height),
+                right: edge(left + w),
+                bottom: edge(top + h),
             },
         )
+    }
+
+    /// Whether any window of `width` by `height` pixels holds a count for which
+    /// `exceeds` returns `true`, stopping as soon as one is found.
+    pub(crate) fn any_window_exceeds(
+        &self,
+        width: u32,
+        height: u32,
+        active: Option<(u64, Bounds)>,
+        bands: &Bands,
+        exceeds: impl Fn(u32) -> bool + Sync,
+    ) -> bool {
+        let positions = self.positions(width, height);
+        let w = positions.width;
+        let h = positions.height;
+        let (top_from, top_to, left_from, left_to) = match active {
+            Some((0, _)) => return exceeds(0),
+            Some((_, bounds)) => {
+                let b_left = usize::try_from(bounds.left).expect("fits");
+                let b_top = usize::try_from(bounds.top).expect("fits");
+                let b_right = usize::try_from(bounds.right).expect("fits");
+                let b_bottom = usize::try_from(bounds.bottom).expect("fits");
+                (
+                    b_top
+                        .saturating_sub(h.saturating_sub(1))
+                        .min(positions.rows),
+                    b_bottom.min(positions.rows),
+                    b_left
+                        .saturating_sub(w.saturating_sub(1))
+                        .min(positions.columns),
+                    b_right.min(positions.columns),
+                )
+            }
+            None => (0, positions.rows, 0, positions.columns),
+        };
+        let stride = self.width + 1;
+        let sums = &self.sums;
+        let band_hits = |rows: core::ops::Range<usize>| {
+            for top in rows {
+                let top_row = &sums[top * stride..];
+                let bot_row = &sums[(top + h) * stride..];
+                for left in left_from..left_to {
+                    let right = left + w;
+                    let count = (bot_row[right] - top_row[right]) - (bot_row[left] - top_row[left]);
+                    if exceeds(count) {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        if bands.is_single_threaded() {
+            return band_hits(top_from..top_to);
+        }
+        let band_rows = crate::bands::BAND_ROWS;
+        let row_ranges: Vec<_> = (top_from..top_to)
+            .step_by(band_rows)
+            .map(|start| start..(start + band_rows).min(top_to))
+            .collect();
+        bands.run(row_ranges, band_hits).contains(&true)
     }
 }
 

@@ -169,65 +169,80 @@ fn row_offsets((pitch_x, pitch_y): (i32, i32)) -> [(isize, isize); 4] {
     })
 }
 
-/// The luminance plane used to scan the stripes and follow their levels. Each patch
-/// must agree on the pitch and polarity before its dots are joined into rows.
-/// Returns the verified row displacement for the frame map's coherence neighbours.
-pub(super) fn plane<'a>(
-    frame: &'a [u32],
-    band: &Band,
-    bands: &Bands,
-    projected: &'a mut Vec<u32>,
-) -> (&'a [u32], Option<(isize, isize)>) {
-    let width = bands.width();
-    let height = frame.len() / width;
-    if width < SIDE || height < SIDE {
-        return (frame, None);
-    }
-    let Some(center) = Patch::read(frame, width, (width - SIDE) / 2, (height - SIDE) / 2) else {
-        return (frame, None);
-    };
-    let Some((dx, dy)) = center.pitch() else {
-        return (frame, None);
-    };
-    let pitch_squared = u64::from((dx * dx + dy * dy).unsigned_abs()) * PERIOD_UNITS.pow(2);
-    if ((dy == 0 || dx == dy.abs()) && center.differences(dx, dy).1 == 0)
-        || pitch_squared < band.finest.saturating_pow(2)
-        || pitch_squared > band.coarsest.saturating_pow(2)
-    {
-        return (frame, None);
-    }
+/// A verified dot lattice and the four sample offsets that join its dots into rows.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Projection {
+    pub(super) pitch: (isize, isize),
+    offsets: [(isize, isize); 4],
+    foreground: u32,
+    background: u32,
+}
 
-    for y in (0..height).step_by(SIDE) {
-        for x in (0..width).step_by(SIDE) {
-            let patch = Patch::read(frame, width, x.min(width - SIDE), y.min(height - SIDE));
-            if !patch.is_some_and(|p| {
-                p.foreground == center.foreground
-                    && p.background == center.background
-                    && p.square(dx, dy)
-            }) {
-                return (frame, None);
+impl Projection {
+    /// Every patch must agree on the pitch and polarity.
+    pub(super) fn find(frame: &[u32], width: usize, band: &Band) -> Option<Self> {
+        let height = frame.len() / width;
+        if width < SIDE || height < SIDE {
+            return None;
+        }
+        let center = Patch::read(frame, width, (width - SIDE) / 2, (height - SIDE) / 2)?;
+        let (dx, dy) = center.pitch()?;
+        let pitch_squared = u64::from((dx * dx + dy * dy).unsigned_abs()) * PERIOD_UNITS.pow(2);
+        if ((dy == 0 || dx == dy.abs()) && center.differences(dx, dy).1 == 0)
+            || pitch_squared < band.finest.saturating_pow(2)
+            || pitch_squared > band.coarsest.saturating_pow(2)
+        {
+            return None;
+        }
+
+        for y in (0..height).step_by(SIDE) {
+            for x in (0..width).step_by(SIDE) {
+                let patch = Patch::read(frame, width, x.min(width - SIDE), y.min(height - SIDE));
+                if !patch.is_some_and(|p| {
+                    p.foreground == center.foreground
+                        && p.background == center.background
+                        && p.square(dx, dy)
+                }) {
+                    return None;
+                }
             }
         }
+        Some(Self {
+            pitch: (dx as isize, dy as isize),
+            offsets: row_offsets(center.quarter_pixel_pitch(dx, dy)),
+            foreground: center.foreground,
+            background: center.background,
+        })
     }
-    // Four samples a quarter pitch apart span the gaps along each row. The scan
-    // still measures the contrast between rows and every edge on the original grid.
-    projected.resize(frame.len(), 0);
-    let offsets = row_offsets(center.quarter_pixel_pitch(dx, dy));
-    bands.map(projected, |first, pixels| {
-        for (index, sample) in pixels.iter_mut().enumerate() {
-            let at = first + index;
-            let (x, y) = (at % width, at / width);
-            let dot = offsets.iter().any(|&(dx, dy)| {
-                let x = x.saturating_add_signed(dx).min(width - 1);
-                let y = y.saturating_add_signed(dy).min(height - 1);
-                frame[y * width + x] == center.foreground
-            });
-            *sample = if dot {
-                center.foreground
-            } else {
-                center.background
-            };
-        }
-    });
-    (projected, Some((dx as isize, dy as isize)))
+
+    /// Joins four samples along each row so the detector can measure stripe levels.
+    pub(super) fn apply<'a>(
+        self,
+        frame: &[u32],
+        bands: &Bands,
+        projected: &'a mut Vec<u32>,
+    ) -> &'a [u32] {
+        let width = bands.width();
+        let height = frame.len() / width;
+        projected.resize(frame.len(), 0);
+        bands.map(projected, |first, pixels| {
+            for (y, row) in (first / width..).zip(pixels.chunks_exact_mut(width)) {
+                let sources = self.offsets.map(|(dx, dy)| {
+                    let y = y.saturating_add_signed(dy).min(height - 1);
+                    (dx, &frame[y * width..][..width])
+                });
+                for (x, sample) in row.iter_mut().enumerate() {
+                    let dot = sources.iter().any(|&(dx, source)| {
+                        source[x.saturating_add_signed(dx).min(width - 1)] == self.foreground
+                    });
+                    *sample = if dot {
+                        self.foreground
+                    } else {
+                        self.background
+                    };
+                }
+            }
+        });
+        projected
+    }
 }
