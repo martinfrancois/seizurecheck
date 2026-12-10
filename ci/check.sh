@@ -91,7 +91,7 @@ portable_checks() {
   step third_party_is_current
   step actionlint
   step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh \
-    ci/tests/gh ci/tests/issue.bats \
+    ci/tests/gh ci/tests/*.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
     crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh
@@ -158,9 +158,13 @@ flash_groups=(
 )
 pattern_groups=(
   "oscillation:: lenient_readings:: other_content:: warnings_in_share_2"
-  "pulse:: frame_rates:: tile_edges:: motion:: warnings_in_share_0 warnings_in_share_3"
+  "pulse:: tile_edges:: warnings_in_share_0 warnings_in_share_3"
   ""
 )
+# Linux runs the frame-rate and motion tests on its separate remainder runner.
+if [[ "${3:-}" != ubuntu-24.04 ]]; then
+  pattern_groups[1]+=" frame_rates:: motion::"
+fi
 
 # Emit `--test <name>` arguments for every integration test target of seizurecheck-core other than
 # `flash` and `pattern`, so newly added test files run automatically in part 0 / remainder.
@@ -227,7 +231,7 @@ run_core_target_part() {
   step cargo test --locked -p seizurecheck-core --test "$target" -- "${arguments[@]}"
 }
 
-# Filter the core crate only. Part 0 runs the other workspace packages without a filter.
+# Filter the core crate only. Each other workspace package runs in full on one runner.
 part_tests() {
   local part=$1
   if [ "$part" -eq 0 ]; then
@@ -258,6 +262,9 @@ platform_checks() {
       test_memory_limit_linux
     fi
     if [ "$part" = remainder ]; then
+      if [ "$platform" = windows-2025 ]; then
+        step cargo test --locked -p seizurecheck-testgen
+      fi
       part=0
     fi
     part_tests "$part"
@@ -276,7 +283,11 @@ platform_checks() {
     start_real_footage
   fi
   if [ -n "$part" ]; then
-    step cargo test --locked --workspace --exclude seizurecheck-core
+    local excluded=(--exclude seizurecheck-core)
+    if [ "$platform" = windows-2025 ]; then
+      excluded+=(--exclude seizurecheck-testgen)
+    fi
+    step cargo test --locked --workspace "${excluded[@]}"
     if [[ "$platform" != windows-2025 && "$platform" != ubuntu-24.04 ]]; then
       part_tests 0
     fi

@@ -227,3 +227,16 @@ A larger memory limit for the tests was tried and dropped
 from 1,538 to 1,302, 1,543 to 1,701, 1,507 to 989 and 1,301 to 1,447 on Windows, and 1,534 to
 1,784 and 1,218 to 1,248 on macOS. On Linux, with the same settings in both runs, two parts went
 from 1,004 to 1,199 and 1,829 to 1,297, so the change is inside the spread between runners.
+
+### Linux and Windows use their remainder jobs for different tests
+
+On PR #652 all 14 native jobs started within five seconds. Windows part 0 took 9m56s and
+its remainder took 4m27s. Two test programs in `seizurecheck-testgen` took 40s of part 0.
+The remainder already builds that crate for the core tests. It takes the complete package,
+including its documentation tests. Part 0 still builds every Clippy target and caches the
+compiled dependencies. [Pull-request run](https://github.com/martinfrancois/seizurecheck/actions/runs/48543679408)
+
+On the warm run of the same revision, Linux part 2 took 10m02s and its remainder took
+3m59s. Both build the pattern test program, so the remainder takes its 12 frame-rate cases
+and six motion cases. The other platforms keep these cases in part 2.
+[Branch run](https://github.com/martinfrancois/seizurecheck/actions/runs/48540273131)
