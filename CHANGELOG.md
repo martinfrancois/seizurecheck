@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.2.0](https://github.com/martinfrancois/seizurecheck/compare/v0.1.0...v0.2.0) (2026-12-10)
+
+
+### Features
+
+* **release:** publish a portable Windows ZIP ([#645](https://github.com/martinfrancois/seizurecheck/issues/645)) ([efe0c32](https://github.com/martinfrancois/seizurecheck/commit/efe0c32bf891aba308bdd3bf479fd7d0a0383d6c))
+* **release:** publish install scripts for Linux, macOS and Windows ([#644](https://github.com/martinfrancois/seizurecheck/issues/644)) ([94574b0](https://github.com/martinfrancois/seizurecheck/commit/94574b0fddbcd2fed45c3a29c70f23681f9e016d))
+
+
+### Bug Fixes
+
+* **release:** update the fuzz workspace lockfile on release ([#634](https://github.com/martinfrancois/seizurecheck/issues/634)) ([a1cfa40](https://github.com/martinfrancois/seizurecheck/commit/a1cfa40471bce0ea1edf0a9f429b623e79dd3431))
+
+
+### Performance Improvements
+
+* count flash-area blocks in 32 bits ([#649](https://github.com/martinfrancois/seizurecheck/issues/649)) ([499ab5e](https://github.com/martinfrancois/seizurecheck/commit/499ab5e7b06ed42006174bc27e09e0f475f72fea))
+* reduce analyzer work and shorten hosted CI ([#652](https://github.com/martinfrancois/seizurecheck/issues/652)) ([67523b5](https://github.com/martinfrancois/seizurecheck/commit/67523b5f1c79f8284e4905952c64ddb06cf041d6))
+* shorten full verification and video analysis ([#638](https://github.com/martinfrancois/seizurecheck/issues/638)) ([1f6ea6e](https://github.com/martinfrancois/seizurecheck/commit/1f6ea6e9af1c5a9042027709ad9d878077ffe0ee))
+
 ## 0.1.0 (2026-12-09)
 
 
