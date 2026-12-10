@@ -485,7 +485,7 @@ impl PatternTest {
             // and allow one previous picture even when it alone exceeds the budget.
             let pixels = u64::from(self.width) * u64::from(self.height);
             let bytes = pixels.saturating_mul(if bit_depth == 8 { 3 } else { 6 });
-            usize::try_from(((64_u64 << 20) / bytes).clamp(1, 8)).expect("at most eight pictures")
+            ((64 << 20) / usize::try_from(bytes).unwrap_or(usize::MAX)).clamp(1, 8)
         };
         Ok(PatternFrames {
             test: self,
