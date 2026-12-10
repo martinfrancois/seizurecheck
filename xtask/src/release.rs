@@ -316,20 +316,54 @@ mod tests {
         );
     }
 
-    /// The manifests of the workspace, from the repository root: the root one and the members.
-    fn manifests(repository: &Path) -> Vec<String> {
-        let root: toml::Table = fs::read_to_string(repository.join("Cargo.toml"))
-            .expect("the root manifest")
-            .parse()
-            .expect("TOML");
-        let members = root["workspace"]["members"].as_array().expect("members");
-        std::iter::once("Cargo.toml".to_owned())
-            .chain(
-                members.iter().map(|member| {
-                    format!("{}/Cargo.toml", member.as_str().expect("a member path"))
-                }),
-            )
-            .collect()
+    /// Each `Cargo.lock` under the repository root, as a path with `/` from that root. Every
+    /// one belongs to a workspace of its own: the root one, and the fuzz target's, which
+    /// cargo-fuzz keeps apart. Dot directories and build output (`target`, `dist`) are left
+    /// out, and symbolic links are not followed.
+    fn lock_files(repository: &Path) -> Vec<String> {
+        fn walk(directory: &Path, prefix: &str, found: &mut Vec<String>) {
+            let mut entries: Vec<_> = fs::read_dir(directory)
+                .expect("a directory")
+                .map(|entry| entry.expect("an entry"))
+                .collect();
+            entries.sort_by_key(fs::DirEntry::file_name);
+            for entry in entries {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let kind = entry.file_type().expect("a file type");
+                if kind.is_dir() && !name.starts_with('.') && name != "target" && name != "dist" {
+                    walk(&entry.path(), &format!("{prefix}{name}/"), found);
+                } else if kind.is_file() && name == "Cargo.lock" {
+                    found.push(format!("{prefix}{name}"));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(repository, "", &mut found);
+        found
+    }
+
+    /// The manifests of each workspace, from the repository root: the root one of the workspace
+    /// first, then its members.
+    fn manifests(repository: &Path, locks: &[String]) -> Vec<(String, bool)> {
+        let mut manifests = Vec::new();
+        for lock in locks {
+            let directory = lock.strip_suffix("Cargo.lock").expect("a lock file");
+            let root_manifest = format!("{directory}Cargo.toml");
+            let root: toml::Table = fs::read_to_string(repository.join(&root_manifest))
+                .expect("the manifest beside the lock file")
+                .parse()
+                .expect("TOML");
+            manifests.push((root_manifest.clone(), true));
+            let members = root["workspace"]["members"].as_array().expect("members");
+            for member in members {
+                let member = format!("{directory}{}/Cargo.toml", member.as_str().expect("a path"));
+                if member != format!("{directory}./Cargo.toml") {
+                    manifests.push((member, false));
+                }
+            }
+        }
+        manifests
     }
 
     #[test]
@@ -347,13 +381,14 @@ mod tests {
             .filter(|file| file["type"] == "generic")
             .map(|file| file["path"].as_str().expect("a path"))
             .collect();
+        let found = lock_files(repository);
         let mut marked = std::collections::BTreeSet::new();
-        for manifest in manifests(repository) {
+        for (manifest, workspace_root) in manifests(repository, &found) {
             let text = fs::read_to_string(repository.join(&manifest)).expect("a manifest");
             for line in text.lines() {
-                // The workspace version, and each requirement on another crate of the
-                // workspace, must be raised with the release, or the build breaks.
-                let versioned = (line.starts_with("version = ") && manifest == "Cargo.toml")
+                // The version of each workspace's root manifest, and each requirement on another
+                // crate of the workspace, must be raised with the release, or the build breaks.
+                let versioned = (line.starts_with("version = ") && workspace_root)
                     || (line.contains("path = \"") && line.contains("version = \"="));
                 if versioned {
                     assert!(
@@ -369,7 +404,22 @@ mod tests {
             generic, marked,
             "release-please-config.json must list every marked manifest"
         );
-        assert!(extra_files.iter().any(|file| file["path"] == "Cargo.lock"));
+        // Each lock file records the version of every crate of its workspace, so
+        // `cargo fetch --locked` fails on a lock file the release leaves at the old version.
+        // This checks that release-please is told to raise each one; it does not run
+        // release-please.
+        let locks: std::collections::BTreeSet<&str> = extra_files
+            .iter()
+            .filter(|file| {
+                file["type"] == "toml" && file["jsonpath"] == "$.package[?(!@.source)].version"
+            })
+            .map(|file| file["path"].as_str().expect("a path"))
+            .collect();
+        assert_eq!(
+            locks,
+            found.iter().map(String::as_str).collect(),
+            "release-please-config.json must raise the crates of every Cargo.lock"
+        );
 
         let manifest: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(repository.join(".release-please-manifest.json"))
