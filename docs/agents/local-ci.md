@@ -105,9 +105,11 @@ The hosted jobs run these checks in parts, side by side
 prints their numbers. The lists `flash_groups` and `pattern_groups` hold filters for the two
 longest core test programs. Each named part runs its filters and skips the filters of earlier
 parts. Every other core test and each test left over in those programs run in part 0 on macOS
-and in the separate `remainder` job on Linux and Windows. Part 0 runs all the other workspace
-crates without filters. When a part takes longer than the others, move a filter to a different
-part or add a part to the matrix in `ci.yml`. A missing part fails the required checks. Linux
+and in the separate `remainder` job on Linux and Windows. Linux assigns its frame-rate and
+motion pattern tests to that job. Windows also runs the complete `seizurecheck-testgen` package
+there. Part 0 runs the other workspace crates without filters. When a part takes longer than
+the others, move a filter to a different part or add a part to the matrix in `ci.yml`. A
+missing part fails the required checks. Linux
 parts that only run core tests build the `core-checks` container stage. Its standalone Rust
 entry point calls the same memory estimator as `cargo xtask test-memory`.
 
