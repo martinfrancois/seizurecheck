@@ -7,14 +7,29 @@ where, when and why. A pass means the video stays within that standard's
 limits as seizurecheck measures them, and nothing more. seizurecheck never says that a
 video is safe.
 
-Install with Homebrew
----------------------
+Install seizurecheck
+--------------------
 
-Homebrew installs the program on Linux and macOS.
+Homebrew installs the version in the tap. The scripts below install the latest
+release. Either version can differ from the one in this archive. To use the
+copy you downloaded, see "Before the first run" below.
+
+With Homebrew on Linux or macOS, run:
 
   brew install martinfrancois/tap/seizurecheck
 
-To use the downloaded archive directly, see "Before the first run" below.
+Without Homebrew on macOS or Linux, open Terminal and run:
+
+  curl --proto '=https' --tlsv1.2 -LsSf https://github.com/martinfrancois/seizurecheck/releases/latest/download/install.sh | sh
+
+If the installer adds seizurecheck to your shell's path, open a new terminal
+window. If your shell cannot find seizurecheck, use "$HOME/.local/bin/seizurecheck".
+
+On Windows, open PowerShell from Start and run:
+
+  irm https://github.com/martinfrancois/seizurecheck/releases/latest/download/install.ps1 | iex
+
+You can run seizurecheck in the same PowerShell window.
 
 Run it
 ------
@@ -38,8 +53,10 @@ in the extracted folder and pass the path to your video.
 Before the first run
 --------------------
 
-Check the archive against checksums.txt of the release first. The project's
-README says how.
+Open a terminal (PowerShell on Windows) in the folder containing the archive
+and checksums.txt. Follow the checksum command for your system in the installation guide,
+using this archive's filename:
+https://github.com/martinfrancois/seizurecheck/blob/main/docs/installation.md#install-from-a-release-archive
 
 - Linux, x86-64 or ARM64: any distribution. The program is linked statically
   and needs no system library.
