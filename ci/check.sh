@@ -72,7 +72,7 @@ portable_checks() {
     ci/tests/gh ci/tests/issue.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
-    crates/seizurecheck-testgen/vendor/update-pse-test-media.sh
+    crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh
   step bats ci/tests
 }
 

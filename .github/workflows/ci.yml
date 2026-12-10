@@ -132,7 +132,13 @@ jobs:
         env:
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
           SELECTION: ${{ inputs.footage == 'harmless' && 'harmless' || '' }}
-        run: cargo xtask real-footage ${SELECTION:+"$SELECTION"}
+        run: |
+          program=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cargo build --locked --release -p seizurecheck-cli
+            program=(--program "$PWD/ci/macos-footage.sh")
+          fi
+          cargo xtask real-footage "${program[@]}" ${SELECTION:+"$SELECTION"}
 
   check:
     # The ruleset on main requires the three job names `Check on <os>`; renaming one leaves a

@@ -805,21 +805,32 @@ mod tests {
         // One step in the CI container on Linux, one with the runner's Rust elsewhere, both only
         // in part 0 and when a run by hand asks for footage.
         assert_eq!(footage.len(), 2, "{footage:?}");
-        for (_, run) in &footage {
-            assert!(
-                run.trim_end()
-                    .ends_with(r#"cargo xtask real-footage ${SELECTION:+"$SELECTION"}"#),
-                "{run}"
-            );
-        }
         let when = "matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'";
-        assert!(footage.iter().any(|(condition, run)| {
-            *condition == format!("runner.os == 'Linux' && {when}")
-                && run.contains("ci/run cargo xtask real-footage")
-        }));
-        assert!(footage.iter().any(|(condition, run)| {
-            *condition == format!("runner.os != 'Linux' && {when}") && !run.contains("ci/run")
-        }));
+        let run_for = |platform: &str| {
+            let condition = format!("runner.os {platform} && {when}");
+            footage
+                .iter()
+                .find_map(|(step, run)| (*step == condition).then_some(*run))
+                .unwrap_or_else(|| panic!("no footage step for {condition}"))
+        };
+        let linux = run_for("== 'Linux'");
+        assert_eq!(
+            linux.lines().last(),
+            Some(r#"ci/run cargo xtask real-footage ${SELECTION:+"$SELECTION"}"#)
+        );
+        let native = run_for("!= 'Linux'");
+        let commands: Vec<_> = native.lines().map(str::trim).collect();
+        assert_eq!(
+            commands,
+            [
+                "program=()",
+                r#"if [[ "$RUNNER_OS" == macOS ]]; then"#,
+                "cargo build --locked --release -p seizurecheck-cli",
+                r#"program=(--program "$PWD/ci/macos-footage.sh")"#,
+                "fi",
+                r#"cargo xtask real-footage "${program[@]}" ${SELECTION:+"$SELECTION"}"#,
+            ]
+        );
     }
 
     // Only where bash is sure to be: the script and the workflow are the same on every platform.

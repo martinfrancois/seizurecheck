@@ -105,11 +105,10 @@ numbers, which a release never changes.
    ```
 
    The run requests every whole-file comparison on Linux, macOS and Windows. The 0.1.0
-   macOS ARM64 job refused two 4K files for lack of memory. When that happens, run the
-   [separate macOS comparison on the same candidate](first-release-checklist.md#gate-4-the-platform-evidence)
-   before recording the platform gate as complete. [Issue 636](https://github.com/martinfrancois/seizurecheck/issues/636)
-   tracks including both files in the ordinary run. The release PR also needs three green
-   platform checks. For 0.1.0 the regular CI run provided those checks.
+   macOS ARM64 job needed a [second run for two 4K files](first-release-checklist.md#gate-4-the-platform-evidence).
+   The [current workflow](agents/local-ci.md#real-footage-on-every-platform) sets their memory
+   budget in the same run. Check that each platform compared every file and that the release PR
+   has three green platform checks.
 3. Check the real broadcasts the maintainer holds, as [the reference set](reference-set/README.md)
    says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
