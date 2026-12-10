@@ -233,29 +233,19 @@ must be green before the first release
 
 `.github/workflows/release.yml` builds the release archives on all five platforms. It runs when a
 release is cut and as a dry run by hand, never on a pull request. Its Linux jobs call `ci/run`
-like the CI job. [Releasing](../releasing.md) has the steps, and
-[issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first hosted run
-must confirm.
+like the CI job. [Releasing](../releasing.md) has the steps. The
+[v0.1.0 publication run](https://github.com/martinfrancois/seizurecheck/actions/runs/48402421344)
+built and smoke-tested all five archives.
 
 ## The decoder on macOS and Windows
 
-`seizurecheck-decode` links native FFmpeg libraries, so it is the crate that can differ most between
-platforms. What is verified for it:
+On the 0.1.0 candidate `e12098f2`, the decoder integration tests passed on Linux x86-64, macOS
+ARM64 and Windows x86-64. Each runner reported 286 passed and one ignored, including a pass for
+the test that compares each decoded fixture with its pinned digest. The macOS ARM64 linker
+printed its known [QTKit warning](https://github.com/martinfrancois/seizurecheck/issues/19).
+[Native platform logs](https://github.com/martinfrancois/seizurecheck/actions/runs/48330830985)
 
-- Linux x86-64: `ci/run` passes.
-- macOS ARM64 and Windows x86-64: the three-platform workflow ran once on an early state of the
-  crate, run 43526555126. Each job fetched the FFmpeg archive of its platform, linked it and
-  passed every test of the crate, with the same pinned digests of the decoded frames as on Linux.
-- Everything that changed after that run is unverified on macOS and Windows: the colour tags read
-  as stored numbers, the choice of the video stream when FFmpeg ranks cover art above it, the
-  reading of H.264 frame numbers in `crates/seizurecheck-decode/src/h264.rs`, packets without data,
-  the directory handling of `cargo xtask fetch-ffmpeg` with its tests, and 28 fixtures with
-  their digests. While the repository was private, an Actions budget on the account stopped
-  every hosted job before its first step, so the run could not be repeated.
-- The workflow, `.cargo/config.toml`, the pin file and the manifests are the ones of that run.
-- macOS x86-64 and Linux ARM64 have a pinned archive and no job.
-
-[Issue 23](https://github.com/martinfrancois/seizurecheck/issues/23) tracks the run that is missing.
-The first push to `main` on the public repository runs it, and
-`gh workflow run ci.yml --ref main -R martinfrancois/seizurecheck` starts it by hand. Whoever reads
-its result replaces this list with it.
+The [first-release checklist](../first-release-checklist.md#the-evidence) records the footage
+comparison on those platforms and the separate macOS run for the two 4K files. macOS x86-64 and
+Linux ARM64 have release smoke tests. The pull-request workflow runs the workspace tests on
+Linux x86-64, macOS ARM64 and Windows x86-64.
