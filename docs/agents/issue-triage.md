@@ -99,7 +99,8 @@ not, and the workflow does the same for that issue.
 `.github/workflows/issue-audit.yml` runs `ci/issue.sh correct` and then `ci/issue.sh audit`:
 
 - when an issue is opened, edited, labelled, unlabelled, assigned, unassigned, closed or reopened;
-- when a pull request is opened, edited, reopened or closed, merged ones included;
+- after the pull request signal completes for an opened, edited, reopened or closed pull request,
+  merged ones included;
 - after each run of the claim workflows, because an assignment made with their token starts no
   workflow;
 - once a day, and by hand from the Actions tab.
@@ -114,11 +115,13 @@ no issue that blocks it is open and it does not have `needs triage`.
 | Assigned, Backlog, Todo or In progress, can start, and an open pull request closes it | In review, without `help wanted` and `good first issue` |
 | In progress, nobody assigned, without `needs triage`, and no open pull request closes it | Todo, or Backlog when it is blocked; with `help wanted` when it can start, and without `help wanted` and `good first issue` when it waits |
 
-Everything else the audit lists stays as it is. The run lists it in its summary and fails, so a
-failed run of this workflow means that an issue needs a person, or that the run itself failed;
-its log says which. A run that a pull request started shows on that pull request, so there a
-finding goes to the summary and a warning, and the run passes unless a step failed. A later run
-that is not for a pull request, at the latest the daily one, fails on such a finding.
+The audit lists the remaining issues in its summary and fails. A GitHub API error also fails the
+run and prints the error in its log. The audit runs on the default branch. Only the signal
+appears on the pull request.
+
+A merge conflict prevents GitHub from starting the pull request signal. A first-time contributor's
+workflow can also wait for approval. The next audit reads every open issue. To check immediately,
+run Issue audit on the default branch from the Actions tab.
 
 Because `correct` follows the assignee, assign yourself only to an issue you work on: an
 assigned issue that can start is In progress.
