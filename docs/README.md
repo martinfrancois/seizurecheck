@@ -220,6 +220,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0064](adr/0064-the-frame-before-is-always-inside-the-lookback.md): the frame before is compared also when it is more than 66 ms old, superseded by ADR 0194
 - [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed, narrowed by ADR 0165
 - [ADR 0375](adr/0375-reuse-flash-measurements-while-their-inputs-agree.md) records when flash measurements share planes or run ring updates.
+- [ADR 0381](adr/0381-count-mixed-flash-blocks-in-32-bits.md) records the measurements behind the 32-bit count of pixels in a flash-area block.
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
 - [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed
   by ADR 0165
