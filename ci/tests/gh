@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Stands in for the GitHub CLI in ci/tests/issue.bats. It answers the GraphQL queries of
+# ci/issue.sh from the file GH_FAKE_ISSUES names, applies `--jq` with jq as gh does (raw strings),
+# and writes each change ci/issue.sh asks for as one line to GH_FAKE_CALLS. With GH_FAKE_FAIL set,
+# every call fails with that message on standard error, as gh does when the API refuses.
+#
+# The GraphQL and jq programs name their own variables with a dollar sign.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+if [ -n "${GH_FAKE_FAIL:-}" ]; then
+  echo "$GH_FAKE_FAIL" >&2
+  exit 1
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = edit ]; then
+  shift 2
+  # Each argument in brackets, so that a label split in two or joined with the next shows.
+  { printf 'issue edit'; printf ' [%s]' "$@"; echo; } >>"$GH_FAKE_CALLS"
+  exit 0
+fi
+if [ "${1:-} ${2:-}" != "api graphql" ]; then
+  echo "the fake gh does not know: gh $*" >&2
+  exit 1
+fi
+shift 2
+
+query='' jq_program='' silent=false issue='' status=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -f | -F)
+      case $2 in
+        query=*) query=${2#query=} ;;
+        issue=*) issue=${2#issue=} ;;
+        status=*) status=${2#status=} ;;
+      esac
+      shift 2
+      ;;
+    --jq)
+      jq_program=$2
+      shift 2
+      ;;
+    --silent)
+      silent=true
+      shift
+      ;;
+    --paginate) shift ;;
+    *)
+      echo "the fake gh does not know the argument $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+case $query in
+  *setIssueStatus*)
+    printf 'set status %s %s\n' "$issue" "$status" >>"$GH_FAKE_CALLS"
+    answer='{"data":{"setIssueStatus":{"issue":{"number":0}}}}'
+    ;;
+  *planningStatuses*)
+    answer='{"data":{"repository":{"planningStatuses":{"nodes":[
+      {"id":"S_backlog","name":"Backlog"},{"id":"S_todo","name":"Todo"},
+      {"id":"S_progress","name":"In progress"},{"id":"S_review","name":"In review"},
+      {"id":"S_done","name":"Done"}]}}}}'
+    ;;
+  *"issues(states: OPEN"*)
+    answer=$(jq '{data: {repository: {issues: {pageInfo: {hasNextPage: false, endCursor: null},
+      nodes: .}}}}' "$GH_FAKE_ISSUES")
+    ;;
+  *)
+    echo "the fake gh does not know this query: $query" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$silent" = true ]; then
+  exit 0
+fi
+if [ -n "$jq_program" ]; then
+  jq -r -c "$jq_program" <<<"$answer"
+else
+  printf '%s\n' "$answer"
+fi
