@@ -230,8 +230,9 @@ from 1,004 to 1,199 and 1,829 to 1,297, so the change is inside the spread betwe
 
 ### Linux and Windows use their remainder jobs for different tests
 
-On PR #652 all 14 native jobs started within five seconds. Windows part 0 took 9m56s and
-its remainder took 4m27s. Two test programs in `seizurecheck-testgen` took 40s of part 0.
+All 14 native jobs started within five seconds on the cold pull-request run. Windows
+part 0 took 9m56s and its remainder took 4m27s. Two test programs in
+`seizurecheck-testgen` took 40s of part 0.
 The remainder already builds that crate for the core tests. It takes the complete package,
 including its documentation tests. Part 0 still builds every Clippy target and caches the
 compiled dependencies. [Pull-request run](https://github.com/martinfrancois/seizurecheck/actions/runs/48543679408)
