@@ -37,7 +37,7 @@ issue_sh() {
   run bash "$repository_root/ci/issue.sh" "$@"
 }
 
-# The workflow tells a finding from an error of gh by the stream, so these keep them apart.
+# Findings go to the workflow summary. Errors from gh go to its log.
 issue_sh_separate_streams() {
   jq -s . "$BATS_TEST_TMPDIR/nodes" >"$GH_FAKE_ISSUES"
   run --separate-stderr bash "$repository_root/ci/issue.sh" "$@"
@@ -182,7 +182,7 @@ set status I_22 S_review" ]
   jq -s . "$BATS_TEST_TMPDIR/nodes" >"$GH_FAKE_ISSUES"
   export GH_FAKE_FAIL="HTTP 502: Bad Gateway"
   for command in audit correct; do
-    # Not `run`, which drops trailing newlines: the workflow counts every byte on standard output.
+    # Check the file itself so a stray newline on standard output also fails the test.
     status=0
     bash "$repository_root/ci/issue.sh" "$command" >"$BATS_TEST_TMPDIR/out" \
       2>"$BATS_TEST_TMPDIR/err" || status=$?

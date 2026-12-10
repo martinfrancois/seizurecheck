@@ -1,0 +1,16 @@
+name: Pull request issue audit signal
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, closed]
+
+permissions: {}
+
+# Completion starts the issue audit on the default branch, including for a fork's pull request.
+# docs/adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md
+jobs:
+  signal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: "true"
