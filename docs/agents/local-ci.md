@@ -220,6 +220,12 @@ recordings of broadcasts are never on a runner, and the broadcast test prints a 
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
+On `macos-15`, `ci/macos-footage.sh` adds `--memory-mb 9000` for
+`big-buck-bunny-forest-2160p60.mp4` and `cosmos-laundromat-4k-10bit.mp4`. The other clips use
+the program's default memory check. The footage task still runs each 4K clip alone and compares
+the results against the same Linux pins.
+[ADR 0380](../adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md)
+
 On the hosted runners, `harmless` added 21.5 minutes to part 0 on Linux and 39 minutes on
 Windows ([run 48303829173](https://github.com/martinfrancois/seizurecheck/actions/runs/48303829173),
 9 December 2026). macOS and `all` have no hosted measurement in parts yet. Estimated from a local

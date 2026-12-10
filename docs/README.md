@@ -718,6 +718,7 @@ How the work is run:
   run the checks in parts side by side, and `Check on <os>` passes when every part passed
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
+- [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files
 - [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
   Renovate opens one pull request per update on the public repository, narrowed by ADR 0321
   and ADR 0348

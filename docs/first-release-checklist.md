@@ -106,10 +106,11 @@ SEIZURECHECK_BROADCASTS=/path/to/recordings SEIZURECHECK_FOOTAGE=/path/to/footag
 gh workflow run ci.yml --ref <branch-or-tag-at-candidate> -f footage=all
 ```
 
-If the macOS job refuses the two 4K files for lack of memory, repeat the
+For 0.1.0 the macOS job refused the two 4K files for lack of memory. The
 [separate macOS comparison](https://github.com/martinfrancois/seizurecheck/blob/cbcd18e5a06e5fd3b5115933f923e390587e23c4/.github/workflows/macos-4k-comparison.yml)
-with its checkout pinned to the candidate commit. Both files must match the pinned verdicts
-and report digests for the macOS row to be complete. Row P2 links the results for 0.1.0.
+checked out the candidate and matched both pinned results. Row P2 links those runs.
+The [current workflow](agents/local-ci.md#real-footage-on-every-platform) applies that budget
+to the two files during the ordinary footage check.
 
 ## Gate 1: the Trace disagreements
 
@@ -164,9 +165,7 @@ private, the account's Actions budget stopped every hosted job before its first 
 issue 23 has the record of that.
 
 [The three required CI checks](https://github.com/martinfrancois/seizurecheck/actions/runs/48330848097)
-passed on the release candidate. Row P2 records both jobs needed to cover the footage on macOS.
-[Issue 636](https://github.com/martinfrancois/seizurecheck/issues/636) tracks running that
-comparison in one workflow.
+passed on the release candidate. Row P2 records both jobs needed to cover the footage on macOS at that revision.
 
 ## Required work, accepted limits and later work
 
