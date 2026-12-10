@@ -16,15 +16,13 @@ How it was run. Two tools did the measuring, and neither is on `main`.
   [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) says. It ran
   the first round of candidates on the clips below 1080p, on excerpts of the longer files, on
   generated scenes of 960 by 540 pixels, and on Trace's test media.
-- A build of `seizurecheck` on top of `56331e0` (branch `scratch/motion-proto`, commit `9c18ec9`,
-  not merged) with the motion test and the join added behind environment
-  variables, used for every number that decides a value. Its results are what the engine gives.
+- A build of `seizurecheck` on top of `56331e0` with the motion test and the join controlled by
+  environment variables. This build supplied every number used to choose a value.
   Where the two tools ran the same whole clip with the same candidate they agree to the pixel.
 
-Neither tool is on `main`, so no figure on this page can be measured again from it. The Python
-prototype was never committed. The build is commit `9c18ec9` on the branch `scratch/motion-proto`,
-and the candidate as `seizurecheck-core` code is commit `39f8152` on the branch `feat/motion`; neither
-branch is merged, and once one is deleted its figures can't be measured again. The two acceptance
+The Python prototype was never committed. To repeat the Rust measurements, check out the
+`research/motion-prototype` tag at `9c18ec9`. The `research/motion-candidate` tag at `47731ed`
+preserves the candidate implementation from `39f8152` and its reference results. The two acceptance
 cases of ADR 0140 are tests in `crates/seizurecheck-core/tests/flash/motion_acceptance.rs`, which hold
 that they fail today. The verdicts seizurecheck gives the same footage today are pinned in
 [real-footage-results.toml](../reference-set/real-footage-results.toml), and
