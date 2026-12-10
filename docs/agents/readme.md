@@ -116,11 +116,14 @@ order:
    the end, around install or right after the demo; ripgrep, the one that says when the other
    tool is better, puts it before install.
 3. **Get started** (goal 2, the interested reader). The shortest true path from landing on the
-   page to a first verdict, as numbered commands that were run in a clean container, with the
-   measured time and the date. List each available package-manager command first, followed by the published installer or
-   archive and a command for the reader's own video. Use the same order in `release/README.txt`.
-   Only list a channel after it installs a published release. Run the demo clip in the build-from-source instructions, where the
-   checkout contains it. Under "What it reads", list the formats in this order: a video they made or exported (MP4 or MOV from a phone, an editor or a
+   page to a first verdict. Group all install methods under step 1. Give checking the reader's own
+   video its own step 2 for readers who have already installed the program. Keep the tip about
+   dragging a file into the terminal to enter its path. List package managers first, then
+   published installers. Link to the archive instructions on any platform
+   without either. Keep timings in verification records and put source builds, checksum commands
+   and troubleshooting in [the installation guide](../installation.md). Test published commands
+   from a clean installation. Use the same order of install methods in `release/README.txt`.
+   Under "What it reads", list the formats in this order: a video they made or exported (MP4 or MOV from a phone, an editor or a
    screen recording), a GIF or other animation for the web, other video files, bare streams. The
    comparison's "Reads" cell links that heading. Every command shown works as written, apart from
    the name of the reader's own file, which the text says to put in.
@@ -284,7 +287,7 @@ Nothing in the README may itself be a seizure risk:
 - A limit found or fixed: the list in "Limits" when it is one a user
   would want to know, and always `docs/what-a-pass-does-not-cover.md`, as
   [Documentation and writing](documentation-and-writing.md#keep-the-docs-true) says.
-- A change of the build steps or their tools: run the Get started commands again in a clean
-  container and update the time and the date.
+- A change of the build steps or their tools: run the installation guide's source-build commands
+  in a clean container and record the result in the pull request.
 - A new release: check the download links, checksums, platform list and version. Link each
   archive of the new version before changing the install commands.

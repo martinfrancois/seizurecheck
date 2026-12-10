@@ -148,8 +148,8 @@ The draft release stays a draft and nobody sees it. Find the cause in the run's 
 The [installation instructions](../README.md#get-started) use the published binaries.
 For a release that changes an archive name, target or layout, check the download links, the
 checksum instructions and the commands for running the extracted program against the new
-archives. Run the commands on each platform available and give the measured time and platform
-with any timing in the README. The build-from-source example uses a demo clip from the checkout.
+archives. Run the commands on each platform available and record the timings in the release
+verification results. The build-from-source example uses a demo clip from the checkout.
 
 The [v0.1.0 platform comparison](https://github.com/martinfrancois/seizurecheck/pull/631#issuecomment-7565443522)
 records the verdicts and report digests behind the README's Status section.
