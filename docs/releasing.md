@@ -6,12 +6,12 @@ not verified yet. The decisions behind it are
 [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md),
 with per-video results in [ADR 0238](adr/0238-release-results-name-each-video.md).
 
-No release exists yet, and none is published before the four gates of the
-[first-release checklist](first-release-checklist.md) are met
-([ADR 0256](adr/0256-evidence-backed-reference-acceptance.md)). The release workflow has not run on GitHub: everything
-below was run locally on Linux x86-64, and
-[issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what its first run must
-confirm.
+The [v0.1.0 publication run](https://github.com/martinfrancois/seizurecheck/actions/runs/48402421344)
+built and smoke-tested all five archives and published [the first release](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.1.0)
+on 2026-12-09. The [first-release checklist](first-release-checklist.md#the-evidence) names the
+candidate and records the outcome of each gate. All twelve SHA-256 and SHA3-256 lines matched the
+downloads. `gh attestation verify` verified the five archives, reference results and checksums.
+[Verification of the published files](https://github.com/martinfrancois/seizurecheck/issues/43#issuecomment-7571878379)
 
 ## Evidence required before the first release
 
@@ -20,16 +20,11 @@ confirm.
 gate to its evidence on a named commit, to the work that is still open, or to a change of the
 requirement that is not in force yet, and it keeps required work apart from accepted limits.
 
-Refresh its evidence table as it says. A change of what a gate requires needs a new decision
-record, because an accepted record is narrowed or superseded and not rewritten. The pull
-request that adds the record changes the checklist and this page with it.
-
 The release's `reference-results.json` holds the outcomes on the Trace videos and the real
-footage, and the expectations of the pattern tests and the rebuilds. Its presence alone proves
-none of the four gates. A run with no verdict or incomplete coverage cannot be recorded as a
-complete pass. The maintainer makes the repository public after reading gates 1 to 3 and the
-emulated platform evidence. The identical-platforms gate runs once the repository is public, and no tag, release pull request
-merge or archive comes before it is green
+footage, and the expectations of the pattern tests and the rebuilds. The checklist records
+which checks ran and which files they covered. The maintainer made the repository public after
+reading gates 1 to 3 and the emulated platform evidence. The comparison on native Linux, macOS
+and Windows followed, before merging the release pull request
 ([ADR 0297](adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
 
 ## What a release is
@@ -96,12 +91,12 @@ numbers, which a release never changes.
    gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck -f footage=all
    ```
 
-   A manual run also starts the macOS and Windows jobs, and `footage=all` makes each platform
-   check every real-footage file whole. The
-   [first-release checklist](first-release-checklist.md) says how this run counts for the
-   platform gate. A `ci/run` on a checkout of the branch is one machine's result and does not
-   replace it. The run also gives the pull request the three checks the ruleset on `main`
-   requires.
+   The run requests every whole-file comparison on Linux, macOS and Windows. The 0.1.0
+   macOS ARM64 job refused two 4K files for lack of memory. When that happens, run the
+   [separate macOS comparison on the same candidate](first-release-checklist.md#gate-4-the-platform-evidence)
+   before recording the platform gate as complete. [Issue 636](https://github.com/martinfrancois/seizurecheck/issues/636)
+   tracks including both files in the ordinary run. The release PR also needs three green
+   platform checks. For 0.1.0 the regular CI run provided those checks.
 3. Check the real broadcasts the maintainer holds, as [the reference set](reference-set/README.md)
    says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
@@ -288,17 +283,16 @@ The CI image installs Debian packages from the pinned base image's sources at bu
 ([ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md)), so an image built months
 later can link with a newer patch release of clang, which may change the program's bytes. If the
 digests differ, compare the files inside the two archives first: the texts must be equal, and
-only `seizurecheck` may differ. macOS and Windows archives have not been compared yet.
+only `seizurecheck` may differ. At tag `v0.1.0`, the Linux x86-64 rebuild matched the
+published SHA3-256, `390685474ad1321f08577a7b45e3cf66f4bc46e7c489829954c2ae68ebaf28b7`.
 
 For Windows, `cargo xtask dist` passes `-C link-arg=/Brepro` together with the existing
 `-C target-feature=+crt-static`. It retains caller `CARGO_ENCODED_RUSTFLAGS`, or whitespace-separated
 `RUSTFLAGS` when the encoded variable is absent, before appending the release flags.
 [ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md) records the sources
-and the scope of this setting. Local command-construction tests check the arguments, caller-flag
-preservation and unchanged non-Windows targets. They do not run MSVC or prove equal Windows
-binaries. Two clean Windows builds of the same commit, using the same toolchain and pinned
-FFmpeg build, still need executable and archive hash comparisons and the archive smoke test.
-Those checks remain open in [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43).
+and the scope of this setting. The [two hosted dry runs](https://github.com/martinfrancois/seizurecheck/issues/43#issuecomment-7551783984)
+on `c35a7310` smoke-tested the archives on their native platforms. All five archives and the
+reference results matched byte for byte between runs.
 
 
 ## Build with a changed FFmpeg
@@ -430,8 +424,10 @@ release-please.
 
 ## Not done yet
 
-- [Issue 43](https://github.com/martinfrancois/seizurecheck/issues/43): what the first hosted run
-  must confirm, on every platform and for publishing.
+- [Issue 640](https://github.com/martinfrancois/seizurecheck/issues/640) tracks the browser
+  download and first launch on macOS and Windows.
+- [Issue 641](https://github.com/martinfrancois/seizurecheck/issues/641) tracks the next
+  release's reference comparison with v0.1.0.
 - [Issue 310](https://github.com/martinfrancois/seizurecheck/issues/310): a Homebrew tap, after the
   first release. The macOS and Windows programs stay unsigned
   ([ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md)), and
