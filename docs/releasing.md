@@ -38,6 +38,7 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `seizurecheck-<version>-aarch64-apple-darwin.tar.gz` | macOS 11.0 or newer, Apple silicon |
 | `seizurecheck-<version>-x86_64-apple-darwin.tar.gz` | macOS 11.0 or newer, Intel |
 | `seizurecheck-<version>-x86_64-pc-windows-msvc.tar.gz` | Windows x86-64, static C runtime |
+| `seizurecheck-<version>-x86_64-pc-windows-msvc.zip` | Same Windows executable, licence files and directory layout, packaged for Windows Package Manager |
 | `install.sh` | the install script for Linux and macOS, with this version filled in |
 | `install.ps1` | the install script for Windows, with this version filled in |
 | `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next |
@@ -119,7 +120,7 @@ numbers, which a release never changes.
    it must confirm. After that it is optional.
 6. Merge the release pull request with a rebase merge. The push to `main` runs release-please,
    which creates a draft release with its tag and calls `.github/workflows/release.yml`. That
-   workflow builds and checks the five archives, writes the reference-set results and the
+   workflow builds and checks the five tar archives and the Windows ZIP, writes the reference-set results and the
    checksums, attests the provenance, uploads everything and publishes the draft as the latest
    release.
 
@@ -192,10 +193,14 @@ the first release the tag does not exist.
    configure command has none of `--enable-gpl`, `--enable-nonfree` and `--enable-version3`;
 3. builds `seizurecheck-cli` with `--locked --release`;
 4. writes `dist/seizurecheck-<version>-<target>.tar.gz`, with the tag and the FFmpeg release page
-   filled in `README.txt`, and prints its SHA3-256 digest.
+   filled in `README.txt`. For Windows it also writes a `.zip` with the same base name and
+   contents. The command prints the SHA3-256 digest of each output.
 
 `cargo xtask smoke-test --archive <archive>` unpacks the archive, runs its program on a video it
 generates and compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
+On Windows the release workflow also uses `Expand-Archive` to extract the ZIP and passes its
+`seizurecheck.exe` to `cargo xtask smoke-test --program`. The ZIP timestamps use UTC with the
+two-second resolution of the format ([ADR 0379](adr/0379-the-windows-release-also-ships-a-zip.md)).
 `ci/check.sh` runs the same check on the program of every `ci/run`. When it fails after a change
 that alters a result or the report on purpose, replace `REPORT_DIGEST` with the digest it
 prints, in the same change.

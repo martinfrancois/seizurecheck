@@ -15,7 +15,7 @@ use crate::{EXIT_USAGE, dist, installers, results, smoke};
 
 /// The usage lines of the release tasks.
 pub const USAGE: &str = "  dist --target TARGET [--out DIR]
-                build the release archive for TARGET into DIR, by default dist/
+                build the release archives for TARGET into DIR, by default dist/
   installers DIR
                 write install.sh and install.ps1 of this version into DIR, the scripts that
                 download, check and install the release archive of the user's machine
@@ -157,10 +157,13 @@ impl Call {
         match self {
             Self::Dist { target, out } => {
                 let out = out.unwrap_or_else(|| repository.join(dist::OUT_DIRECTORY));
-                let archive = dist::build(repository, dist::target(&target)?, &out)?;
-                let digest = crate::ffmpeg::sha3_256_of(&archive)
-                    .map_err(|error| cannot("read", &archive, &error))?;
-                Ok(format!("{}: SHA3-256 {digest}", archive.display()))
+                let mut lines = Vec::new();
+                for archive in dist::build(repository, dist::target(&target)?, &out)? {
+                    let digest = crate::ffmpeg::sha3_256_of(&archive)
+                        .map_err(|error| cannot("read", &archive, &error))?;
+                    lines.push(format!("{}: SHA3-256 {digest}", archive.display()));
+                }
+                Ok(lines.join("\n"))
             }
             Self::Installers { directory } => {
                 let written = installers::write(repository, &directory)?;

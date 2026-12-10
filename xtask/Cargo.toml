@@ -26,8 +26,12 @@ sha3 = { version = "=0.12.0", default-features = false }
 # Writes and reads the release archives. Its default feature restores extended attributes on
 # unpacking, which the smoke test does not need, and adds the xattr crate.
 tar = { version = "=0.4.46", default-features = false }
+# Converts the commit time to the UTC calendar fields of ZIP headers.
+time = { version = "=0.3.55", default-features = false }
 toml = { version = "=1.2.1", default-features = false, features = ["display", "parse", "serde", "std"] }
 yaml-rust2 = { version = "=0.13.0", default-features = false }
+# Windows release archives use DEFLATE with the flate2 backend already used for tar.gz.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2", "time"] }
 
 [lints]
 workspace = true

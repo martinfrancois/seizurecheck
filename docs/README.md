@@ -687,7 +687,9 @@ Releases, with the steps in [Releasing](releasing.md):
   built by `cargo xtask dist`, not by dist
 - [ADR 0136](adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md): five
   archives, musl for Linux and the static C runtime for Windows, and what each holds, narrowed by
-  ADR 0294
+  ADR 0294 and ADR 0379
+- [ADR 0379](adr/0379-the-windows-release-also-ships-a-zip.md) adds a ZIP of the Windows release
+  for Windows Package Manager.
 - [ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md): the macOS and Windows
   programs ship unsigned
 - [ADR 0378](adr/0378-each-release-publishes-an-install-script-for-each-system.md): each release
