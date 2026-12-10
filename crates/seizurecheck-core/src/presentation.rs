@@ -107,6 +107,12 @@ impl PresentationSample {
         &self.frame
     }
 
+    /// Consumes this sample and returns the full-height progressive frame.
+    #[must_use]
+    pub fn into_frame(self) -> Frame {
+        self.frame
+    }
+
     /// The source picture and field.
     #[must_use]
     pub fn origin(&self) -> SampleOrigin {

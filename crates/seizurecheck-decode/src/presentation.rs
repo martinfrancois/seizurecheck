@@ -251,7 +251,7 @@ impl PresentedVideo {
             .expect("a prepared picture establishes its state");
         state.samples = sample.origin().sample + 1;
         state.source_pictures = sample.origin().picture + 1;
-        Ok(Some(sample.frame().clone()))
+        Ok(Some(sample.into_frame()))
     }
 }
 
