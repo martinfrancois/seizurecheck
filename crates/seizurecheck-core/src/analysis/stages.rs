@@ -10,7 +10,7 @@ use crate::flash::counting::Bounds;
 use crate::flash::detection::{Direction, Extrema, detect, detect_with_origins};
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes, RedShares};
-use crate::frame::{BitDepth, Frame};
+use crate::frame::{BitDepth, Frame, Pixels};
 use crate::photometry::{Photometer, PhotometricModel, RedTest, reads_the_red_share_in_bt709};
 use crate::rule_set::{ChromaticityDistance, CriticalDifference, Interval, LuminanceTransition};
 
@@ -68,6 +68,8 @@ impl CodeValueHistory {
 /// Adds frame `number` as the newest to `code_values`, dropping the frames older than
 /// `keep_from`, converts each row of `frame` to R'G'B' into it, and measures luminance and the
 /// saturated-red flag under every photometric model of `photometries`.
+///
+/// Returns `(same_code_values_as_before, any_non_grey)`.
 fn measure<C: CodeValues>(
     code_values: &mut History<C>,
     photometries: &mut [PhotometryStage],
@@ -75,20 +77,78 @@ fn measure<C: CodeValues>(
     frame: &Frame,
     number: FrameNumber,
     keep_from: FrameNumber,
-) {
+    check_non_grey: bool,
+) -> (bool, bool) {
+    let packed_repeat = keep_from < number && is_packed_repeat(code_values, frame);
+    let (same_code_values, any_non_grey) = if packed_repeat {
+        code_values.repeat_frame(number, keep_from);
+        (true, false)
+    } else {
+        convert(code_values, frame, bands, number, keep_from, check_non_grey)
+    };
+    let code_values = code_values.now();
+    for stage in photometries {
+        if same_code_values {
+            stage.luminance.repeat_frame(number, keep_from);
+            stage.saturated_red.repeat_frame(number, keep_from);
+            if let Some(history) = &mut stage.saturated_red_in_bt709 {
+                history.repeat_frame(number, keep_from);
+            }
+            stage.same_luminance_as_before = true;
+        } else {
+            stage.start_frame(number, keep_from);
+            stage.measure(code_values, number, check_non_grey && !any_non_grey, bands);
+        }
+        stage.note_levels();
+    }
+    (same_code_values, any_non_grey)
+}
+
+fn is_packed_repeat<C: CodeValues>(history: &History<C>, frame: &Frame) -> bool {
+    matches!(frame.pixels(), Pixels::PackedRgb(samples) if C::matches_packed(history.now(), samples))
+}
+
+fn convert<C: CodeValues>(
+    code_values: &mut History<C>,
+    frame: &Frame,
+    bands: &Bands,
+    number: FrameNumber,
+    keep_from: FrameNumber,
+    check_non_grey: bool,
+) -> (bool, bool) {
     code_values.start_frame(number, keep_from);
     let width = frame.width();
+    let (previous, now_mut) = code_values.previous_and_now_mut(number - 1);
     // A band is whole rows.
-    bands.map(code_values.now_mut(), |first, band| {
+    let band_flags = bands.map(now_mut, |first, band| {
         for (row, code_values) in (first / width..).zip(band.chunks_exact_mut(width)) {
             rgb_row_into(frame, row, code_values);
         }
+        // Packed input already compared unequal before conversion. Two different
+        // chroma inputs can still convert to the same code values.
+        let same = matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
+            && previous.is_some_and(|prev| &prev[first..][..band.len()] == band);
+        let non_grey = check_non_grey
+            && band.chunks(64).any(|pixels| {
+                pixels.iter().fold(0, |differences, &pixel| {
+                    let [r, g, b] = pixel.rgb();
+                    differences | (r ^ g) | (g ^ b)
+                }) != 0
+            });
+        (same, non_grey)
     });
-    let code_values = code_values.now();
-    for stage in photometries {
-        stage.measure(code_values, bands);
-        stage.note_levels();
-    }
+    let same_code_values = previous.is_some() && band_flags.iter().all(|&(same, _)| same);
+    let any_non_grey = check_non_grey && band_flags.iter().any(|&(_, non_grey)| non_grey);
+    (same_code_values, any_non_grey)
+}
+
+/// The minimum luminance at or above a darker-state cutoff seen so far.
+#[derive(Clone, Copy, Debug)]
+struct CutoffTracker {
+    /// The cutoff in units of 1/65,536 cd/m2.
+    cutoff: u32,
+    /// Minimum pixel luminance `>= cutoff` seen across all frames so far.
+    min_at_or_above: Option<u32>,
 }
 
 /// The luminance and the saturated-red flag of the newest frames under one
@@ -104,6 +164,16 @@ pub(super) struct PhotometryStage {
     /// The levels of light a rule set asks about: whether some pixel went
     /// above them.
     levels: Vec<Level>,
+    /// Darker-state cutoffs watched for stand-in detection and pattern stages.
+    cutoffs: Vec<CutoffTracker>,
+    /// Maximum pixel luminance seen across all frames so far.
+    pub(super) video_max_luminance: u32,
+    /// Minimum and maximum pixel luminance of the newest frame.
+    pub(super) frame_min_luminance: u32,
+    pub(super) frame_max_luminance: u32,
+    /// Whether the newest frame has the exact same luminance plane as the frame
+    /// immediately before it.
+    pub(super) same_luminance_as_before: bool,
 }
 
 /// Whether some pixel of the frames measured so far went above a luminance.
@@ -127,20 +197,71 @@ impl PhotometryStage {
 
     /// Measures the luminance and the saturated-red flag of the newest
     /// frame from its R'G'B' `code_values`, one band at a time.
-    fn measure<C: CodeValues>(&mut self, code_values: &[C], bands: &Bands) {
+    fn measure<C: CodeValues>(
+        &mut self,
+        code_values: &[C],
+        number: FrameNumber,
+        all_grey: bool,
+        bands: &Bands,
+    ) {
+        let (prev_lum, now_lum) = self.luminance.previous_and_now_mut(number - 1);
+        let now_red = self.saturated_red.now_mut();
         let photometer = &self.photometer;
-        bands.map_two(
-            self.luminance.now_mut(),
-            self.saturated_red.now_mut(),
-            |first, luminance, saturated_red| {
-                let code_values = &code_values[first..][..luminance.len()];
-                for ((&rgb, luminance), saturated_red) in
-                    code_values.iter().zip(luminance).zip(saturated_red)
-                {
-                    (*luminance, *saturated_red) = photometer.luminance_and_own_red(rgb.rgb());
+        let grey_table =
+            (all_grey && photometer.system_gamma_table().is_none()).then(|| photometer.table());
+        let cutoffs = &self.cutoffs;
+        let stats = bands.map_two(now_lum, now_red, |first, luminance, saturated_red| {
+            let codes = &code_values[first..][..luminance.len()];
+            if let Some(table) = grey_table {
+                // The luminance weights sum to one. Equal components give the
+                // table entry itself, except in HLG which applies system gamma.
+                for (&code, lum) in codes.iter().zip(luminance.iter_mut()) {
+                    *lum = table[usize::from(code.rgb()[0])];
                 }
-            },
-        );
+                saturated_red.fill(false);
+            } else {
+                for ((&code, lum), red) in codes.iter().zip(luminance.iter_mut()).zip(saturated_red)
+                {
+                    (*lum, *red) = photometer.luminance_and_own_red(code.rgb());
+                }
+            }
+            let minimum = luminance.iter().copied().min().unwrap_or(u32::MAX);
+            let maximum = luminance.iter().copied().max().unwrap_or(0);
+            let same = prev_lum.is_some_and(|prev| &prev[first..][..luminance.len()] == luminance);
+            let minima: Vec<_> = cutoffs
+                .iter()
+                .map(|tracker| {
+                    if minimum >= tracker.cutoff {
+                        minimum
+                    } else if maximum < tracker.cutoff {
+                        u32::MAX
+                    } else {
+                        luminance
+                            .iter()
+                            .copied()
+                            .map(|lum| if lum >= tracker.cutoff { lum } else { u32::MAX })
+                            .min()
+                            .unwrap_or(u32::MAX)
+                    }
+                })
+                .collect();
+            (minimum, maximum, same, minima)
+        });
+        let mut frame_min = u32::MAX;
+        let mut frame_max = 0;
+        let mut same_lum = prev_lum.is_some();
+        for (min_lum, max_lum, band_same, minima) in stats {
+            frame_min = frame_min.min(min_lum);
+            frame_max = frame_max.max(max_lum);
+            same_lum &= band_same;
+            for (tracker, minimum) in self.cutoffs.iter_mut().zip(minima) {
+                update_cutoff_min(tracker, minimum);
+            }
+        }
+        self.frame_min_luminance = frame_min;
+        self.frame_max_luminance = frame_max;
+        self.video_max_luminance = self.video_max_luminance.max(frame_max);
+        self.same_luminance_as_before = same_lum;
         if let Some(in_bt709) = &mut self.saturated_red_in_bt709 {
             bands.map(in_bt709.now_mut(), |first, in_bt709| {
                 let code_values = &code_values[first..][..in_bt709.len()];
@@ -161,12 +282,29 @@ impl PhotometryStage {
         }
     }
 
+    /// Tracks the minimum luminance at or above `cutoff` across all frames.
+    pub(super) fn watch_cutoff(&mut self, cutoff: u32) {
+        if !self.cutoffs.iter().any(|tracker| tracker.cutoff == cutoff) {
+            self.cutoffs.push(CutoffTracker {
+                cutoff,
+                min_at_or_above: None,
+            });
+        }
+    }
+
+    /// The minimum luminance at or above `cutoff` seen across all frames so far.
+    pub(super) fn min_at_or_above(&self, cutoff: u32) -> Option<u32> {
+        self.cutoffs
+            .iter()
+            .find(|tracker| tracker.cutoff == cutoff)
+            .and_then(|tracker| tracker.min_at_or_above)
+    }
+
     /// Notes the levels that a pixel of the newest frame goes above. A level
     /// once exceeded needs no more looking at.
     fn note_levels(&mut self) {
-        let now = self.luminance.now();
         for level in self.levels.iter_mut().filter(|level| !level.exceeded) {
-            level.exceeded = now.iter().any(|&luminance| luminance > level.luminance);
+            level.exceeded = self.frame_max_luminance > level.luminance;
         }
     }
 
@@ -179,13 +317,34 @@ impl PhotometryStage {
     }
 }
 
+fn update_cutoff_min(tracker: &mut CutoffTracker, min_ge: u32) {
+    if min_ge != u32::MAX {
+        tracker.min_at_or_above = Some(
+            tracker
+                .min_at_or_above
+                .map_or(min_ge, |cur| cur.min(min_ge)),
+        );
+    }
+}
+
+/// A stage that stands in for another while their critical differences agree on
+/// every luminance pair seen so far.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CriticalStandIn {
+    /// The index of the stage that stands in.
+    pub(super) index: usize,
+    /// The lower darker-state cutoff in 1/65,536 cd/m2 where the two critical
+    /// differences can first diverge.
+    pub(super) cutoff: u32,
+}
+
 /// The luminance transitions of the newest frame for one critical
 /// difference.
 #[derive(Debug)]
 pub(super) struct DetectionStage {
     /// The index of the photometry stage it reads.
     pub(super) photometry: usize,
-    critical_difference: CriticalDifference,
+    pub(super) critical_difference: CriticalDifference,
     pub(super) lookback: Interval,
     pub(super) luminance_transition: LuminanceTransition,
     pub(super) extrema: Vec<Extrema>,
@@ -197,6 +356,9 @@ pub(super) struct DetectionStage {
     pub(super) origins: Vec<u32>,
     /// Whether any pixel has a transition at the newest frame.
     pub(super) any_transition: bool,
+    /// Another detection stage standing in for this one while their critical
+    /// differences agree on all luminances seen so far.
+    pub(super) stand_in: Option<CriticalStandIn>,
 }
 
 /// A reading that follows gradual red changes, with its state per pixel.
@@ -260,6 +422,10 @@ impl DetectionStage {
                     for (((state, transition), &value), &before) in
                         extrema.iter_mut().zip(transitions).zip(now).zip(before)
                     {
+                        if before == value {
+                            *transition = None;
+                            continue;
+                        }
                         *transition = state.advance(Some(before), value, critical);
                         any |= transition.is_some();
                     }
@@ -275,18 +441,25 @@ impl DetectionStage {
             },
         );
         self.any_transition = any.contains(&true);
-        if self.measures_origins {
-            self.origins.clear();
-            self.origins
-                .extend(self.extrema.iter().zip(&self.transitions).zip(now).map(
-                    |((state, transition), &value)| {
-                        if transition.is_some() {
-                            state.origin()
-                        } else {
-                            value
-                        }
-                    },
-                ));
+        if self.measures_origins && self.any_transition {
+            self.origins.resize(now.len(), 0);
+            let jobs = bands
+                .of_mut(&mut self.origins)
+                .zip(bands.of(&self.extrema))
+                .zip(bands.of(&self.transitions))
+                .zip(bands.of(now))
+                .collect();
+            bands.run(jobs, |(((origins, extrema), transitions), now)| {
+                for (((origin, state), transition), &value) in
+                    origins.iter_mut().zip(extrema).zip(transitions).zip(now)
+                {
+                    *origin = if transition.is_some() {
+                        state.origin()
+                    } else {
+                        value
+                    };
+                }
+            });
         }
     }
 
@@ -295,6 +468,29 @@ impl DetectionStage {
             of_pixels: &self.transitions,
             any: self.any_transition,
         }
+    }
+
+    /// Clears transitions when the previous frame had any, so a repeated frame
+    /// leaves `transitions` all `None` and `any_transition` false.
+    fn clear_transitions(&mut self) {
+        if self.any_transition {
+            self.transitions.fill(None);
+            self.any_transition = false;
+        }
+    }
+
+    /// Whether this stage can stand in for `other` while their critical
+    /// differences agree, returning the cutoff to watch.
+    fn can_stand_in_for(&self, other: &Self) -> Option<u32> {
+        (self.stand_in.is_none()
+            && self.photometry == other.photometry
+            && self.lookback == other.lookback
+            && self.luminance_transition == other.luminance_transition)
+            .then(|| {
+                self.critical_difference
+                    .disagreement_cutoff(other.critical_difference)
+            })
+            .flatten()
     }
 }
 
@@ -329,6 +525,11 @@ impl Analyzer {
             luminance: History::new(pixels),
             saturated_red: History::new(pixels),
             levels: Vec::new(),
+            cutoffs: Vec::new(),
+            video_max_luminance: 0,
+            frame_min_luminance: u32::MAX,
+            frame_max_luminance: 0,
+            same_luminance_as_before: false,
         });
         self.photometries.len() - 1
     }
@@ -360,8 +561,57 @@ impl Analyzer {
             measures_origins: false,
             origins: Vec::new(),
             any_transition: false,
+            stand_in: None,
         });
         self.detections.len() - 1
+    }
+
+    /// Lets a detection stage stand in for another that differs only in its
+    /// bright-state critical difference, until the video shows luminances
+    /// where the two can disagree.
+    pub(super) fn stand_in_for_detection_stages(&mut self) {
+        for index in 0..self.detections.len() {
+            let candidate = (0..index).find_map(|cand| {
+                self.detections[cand]
+                    .can_stand_in_for(&self.detections[index])
+                    .map(|cutoff| CriticalStandIn {
+                        index: cand,
+                        cutoff,
+                    })
+            });
+            if let Some(stand_in) = candidate {
+                let photometry = self.detections[index].photometry;
+                self.detections[stand_in.index].measures_origins |=
+                    self.detections[index].measures_origins;
+                self.photometries[photometry].watch_cutoff(stand_in.cutoff);
+                self.detections[index].stand_in = Some(stand_in);
+            }
+        }
+    }
+
+    /// Detaches any detection stage whose stand-in can now disagree with it on
+    /// the luminances seen up through the newest frame.
+    fn part_from_detection_stand_ins(&mut self) {
+        for index in 0..self.detections.len() {
+            let Some(stand_in) = self.detections[index].stand_in else {
+                continue;
+            };
+            let stage_critical = self.detections[index].critical_difference;
+            let stand_in_critical = self.detections[stand_in.index].critical_difference;
+            let photometry = &self.photometries[self.detections[index].photometry];
+            if !stand_in_critical.can_disagree_within(
+                stage_critical,
+                photometry.min_at_or_above(stand_in.cutoff),
+                photometry.video_max_luminance,
+            ) {
+                continue;
+            }
+            if self.detections[index].luminance_transition == LuminanceTransition::AdjacentExtrema {
+                let extrema = self.detections[stand_in.index].extrema.clone();
+                self.detections[index].extrema = extrema;
+            }
+            self.detections[index].stand_in = None;
+        }
     }
 
     /// The index of the detection stage for red transitions with these
@@ -403,25 +653,46 @@ impl Analyzer {
     /// and measures luminance and the saturated-red flag under every
     /// photometric model.
     pub(super) fn measure(&mut self, frame: &Frame, number: FrameNumber, keep_from: FrameNumber) {
-        for stage in &mut self.photometries {
-            stage.start_frame(number, keep_from);
-        }
         let (photometries, bands) = (&mut self.photometries, &self.bands);
-        match &mut self.code_values {
-            CodeValueHistory::Eight(history) => {
-                measure(history, photometries, bands, frame, number, keep_from);
-            }
-            CodeValueHistory::Wide(history) => {
-                measure(history, photometries, bands, frame, number, keep_from);
-            }
-        }
+        let check_non_grey = !self.ever_non_grey;
+        let (same_code_values, any_non_grey) = match &mut self.code_values {
+            CodeValueHistory::Eight(history) => measure(
+                history,
+                photometries,
+                bands,
+                frame,
+                number,
+                keep_from,
+                check_non_grey,
+            ),
+            CodeValueHistory::Wide(history) => measure(
+                history,
+                photometries,
+                bands,
+                frame,
+                number,
+                keep_from,
+                check_non_grey,
+            ),
+        };
+        self.same_code_values_as_before = same_code_values;
+        self.ever_non_grey |= any_non_grey;
     }
 
     /// Finds the luminance and the red transitions of the newest frame.
     pub(super) fn detect_transitions(&mut self, number: FrameNumber) {
+        self.part_from_detection_stand_ins();
         for stage in &mut self.detections {
+            if stage.stand_in.is_some() {
+                continue;
+            }
+            let photometry = &self.photometries[stage.photometry];
+            if photometry.same_luminance_as_before {
+                stage.clear_transitions();
+                continue;
+            }
             let from = oldest_frame_compared(&self.clock, stage.lookback);
-            let luminance = &self.photometries[stage.photometry].luminance;
+            let luminance = &photometry.luminance;
             let now = luminance.now();
             if stage.luminance_transition == LuminanceTransition::AdjacentExtrema {
                 // Every lookback reaches the frame before, so the history keeps it.
@@ -473,6 +744,8 @@ impl Analyzer {
 
     fn detect_red_transitions(&mut self, number: FrameNumber) {
         let (red_detections, photometries) = (&mut self.red_detections, &self.photometries);
+        let same_code_values = self.same_code_values_as_before;
+        let ever_non_grey = self.ever_non_grey;
         match &self.code_values {
             CodeValueHistory::Eight(history) => {
                 detect_red(
@@ -482,6 +755,8 @@ impl Analyzer {
                     &self.clock,
                     &self.bands,
                     number,
+                    same_code_values,
+                    ever_non_grey,
                 );
             }
             CodeValueHistory::Wide(history) => {
@@ -492,13 +767,27 @@ impl Analyzer {
                     &self.clock,
                     &self.bands,
                     number,
+                    same_code_values,
+                    ever_non_grey,
                 );
             }
         }
     }
 }
 
+/// The index of the detection stage currently producing transitions for
+/// `index`: its stand-in while it has one, else `index`.
+pub(super) fn detection_for(detections: &[DetectionStage], index: usize) -> usize {
+    detections[index]
+        .stand_in
+        .map_or(index, |stand_in| stand_in.index)
+}
+
 /// Finds the red transitions of the newest frame for every stage of `red_detections`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "stages, histories, clock, threads and frame-level shortcut flags"
+)]
 fn detect_red<C: CodeValues>(
     red_detections: &mut [RedDetectionStage],
     photometries: &[PhotometryStage],
@@ -506,8 +795,17 @@ fn detect_red<C: CodeValues>(
     clock: &Clock,
     bands: &Bands,
     number: FrameNumber,
+    same_code_values: bool,
+    ever_non_grey: bool,
 ) {
     for stage in red_detections.iter_mut() {
+        if same_code_values {
+            if stage.any_transition {
+                stage.transitions.fill(None);
+                stage.any_transition = false;
+            }
+            continue;
+        }
         let from = oldest_frame_compared(clock, stage.lookback);
         let photometry = &photometries[stage.photometry];
         let test = stage.test;
@@ -534,11 +832,16 @@ fn detect_red<C: CodeValues>(
         stage.transitions.resize(now.saturated_red.len(), None);
         if let Some(gradual) = &mut stage.gradual {
             let shares = RedShares { photometer, test };
-            stage.any_transition = false;
-            stage.transitions.fill(None);
+            if stage.any_transition {
+                stage.transitions.fill(None);
+                stage.any_transition = false;
+            }
             if let Some(before) = earlier.first() {
                 let found = match gradual {
                     GradualRed::SingleChannel(legs) => {
+                        if !ever_non_grey {
+                            continue;
+                        }
                         legs.resize(now.code_values.len(), red::ChannelLeg::default());
                         bands.map_two(legs, &mut stage.transitions, |first, legs, transitions| {
                             let pixels = legs.len();

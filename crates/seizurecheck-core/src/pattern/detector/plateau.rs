@@ -10,7 +10,7 @@ use core::cmp::Ordering;
 use core::ops::Range;
 use lattice::{Fit, Pitch};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Run {
     levels: [u32; 2],
     first_rises: bool,
@@ -113,15 +113,6 @@ impl Run {
     }
 }
 
-/// A line of a plane: the pixel it starts at, the pixels between two of its samples, and its
-/// number of samples.
-#[derive(Clone, Copy)]
-struct Line {
-    base: usize,
-    stride: usize,
-    length: usize,
-}
-
 #[derive(Default)]
 struct LineScan {
     edges: Vec<u32>,
@@ -130,7 +121,18 @@ struct LineScan {
 }
 
 impl LineScan {
-    fn finish_levels(&mut self, levels: [u32; 2], first_rises: bool) {
+    fn finish_levels(
+        &mut self,
+        one: u32,
+        other: u32,
+        first_rises: bool,
+        critical: CriticalDifference,
+    ) {
+        let levels = [one.min(other), one.max(other)];
+        if self.edges.len() <= 2 * LEAST_PAIRS || !critical.is_reached(levels[0], levels[1]) {
+            self.edges.clear();
+            return;
+        }
         let mut start = 0;
         while self.edges.len() - start > 2 * LEAST_PAIRS {
             let (length, pitch) = self.fit.prefix(&self.edges[start..]);
@@ -155,35 +157,37 @@ impl LineScan {
         self.edges.clear();
     }
 
-    fn read(&mut self, plane: &[u32], line: Line, critical: CriticalDifference) {
-        let Line {
-            base,
-            stride,
-            length,
-        } = line;
-        let mut last = plane[base];
-        let mut levels = [last; 2];
+    fn read_slice(&mut self, samples: &[u32], critical: CriticalDifference) {
+        let Some((&first, rest)) = samples.split_first() else {
+            return;
+        };
+        let (mut previous, mut last) = (first, first);
+        let mut first_edge = 0;
         let mut first_rises = false;
-        let mut admitted = false;
-        for position in 1..length {
-            let value = plane[base + position * stride];
+        for (offset, &value) in rest.iter().enumerate() {
             if value == last {
                 continue;
             }
-            let pair = [last.min(value), last.max(value)];
-            if pair != levels {
-                self.finish_levels(levels, first_rises);
-                levels = pair;
-                first_rises = value > last;
-                admitted = critical.is_reached(pair[0], pair[1]);
-            }
-            if admitted {
+            let at = offset + 1;
+            if value == previous {
+                // Returning to the preceding level gives the first pair of alternating edges.
+                if self.edges.is_empty() {
+                    self.edges
+                        .push(u32::try_from(first_edge).expect("a frame dimension fits in u32"));
+                }
                 self.edges
-                    .push(u32::try_from(position).expect("a frame dimension fits in u32"));
+                    .push(u32::try_from(at).expect("a frame dimension fits in u32"));
+            } else {
+                if !self.edges.is_empty() {
+                    self.finish_levels(previous, last, first_rises, critical);
+                }
+                first_edge = at;
+                first_rises = value > last;
             }
+            previous = last;
             last = value;
         }
-        self.finish_levels(levels, first_rises);
+        self.finish_levels(previous, last, first_rises, critical);
     }
 
     fn match_history(&mut self, previous: &[Run], frame: u32, from: u32) {
@@ -204,29 +208,32 @@ impl LineScan {
         }
     }
 
-    /// Reads `line` of `plane`, matches its runs with `previous`, the line's runs of the frame
+    /// Reads `samples`, matches its runs with `previous`, the line's runs of the frame
     /// before, and leaves the new runs in `previous`.
-    fn observe(
+    fn observe_slice(
         &mut self,
-        plane: &[u32],
-        line: Line,
+        samples: &[u32],
         critical: CriticalDifference,
         previous: &mut Vec<Run>,
         frame: u32,
         from: u32,
     ) {
-        self.read(plane, line, critical);
+        self.read_slice(samples, critical);
         self.match_history(previous, frame, from);
         core::mem::swap(previous, &mut self.runs);
         self.runs.clear();
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct PlateauMotion {
     lines: [Vec<Vec<Run>>; 2],
     /// Per-pixel row and column ownership, bounded by observed stripe edges.
     pub(super) claim: Vec<u8>,
+    /// Whether any line currently holds at least one tracked run.
+    has_any_runs: bool,
+    /// Whether `claim` currently holds any non-zero byte.
+    pub(super) has_any_claim: bool,
 }
 
 /// The bit of [`PlateauMotion::claim`] that a row sets.
@@ -237,6 +244,92 @@ const COLUMN_AXIS: u8 = 2;
 pub(in crate::pattern) const BOTH_AXES: u8 = ROW_AXIS | COLUMN_AXIS;
 
 impl PlateauMotion {
+    /// Clears runs and claims for a frame that cannot contain any critical edge.
+    pub(super) fn observe_empty(&mut self, pixels: usize) {
+        self.claim.resize(pixels, 0);
+        if self.has_any_runs {
+            for axis in &mut self.lines {
+                for line in axis {
+                    line.clear();
+                }
+            }
+            self.has_any_runs = false;
+        }
+        if self.has_any_claim {
+            self.claim.fill(0);
+            self.has_any_claim = false;
+        }
+    }
+
+    /// Updates runs and claims for a frame whose luminance plane is identical
+    /// to the frame immediately before it.
+    pub(super) fn observe_repeat(&mut self, from: u32, bands: &Bands) {
+        if !self.has_any_runs {
+            return;
+        }
+        let mut any_expired = false;
+        let mut any_turned = false;
+        let mut turned_columns = Vec::new();
+        for (axis_index, axis) in self.lines.iter_mut().enumerate() {
+            for (line_index, runs) in axis.iter_mut().enumerate() {
+                let mut line_turned = false;
+                for run in runs.iter_mut() {
+                    if run.last_move != 0 && run.last_move < from {
+                        if run.turn != 0 {
+                            any_expired = true;
+                        }
+                        run.pitch = run.sampled_pitch;
+                        run.direction = Ordering::Equal;
+                        run.last_move = 0;
+                        run.turn = 0;
+                        run.incoming.fill(false);
+                        run.outgoing.fill(false);
+                    } else if run.turned_since(from) {
+                        line_turned = true;
+                    } else if run.turn != 0 {
+                        any_expired = true;
+                    }
+                }
+                if line_turned {
+                    any_turned = true;
+                    if axis_index == 1 {
+                        turned_columns.push(line_index);
+                    }
+                }
+            }
+        }
+        if !any_expired {
+            return;
+        }
+        if !any_turned {
+            if self.has_any_claim {
+                self.claim.fill(0);
+                self.has_any_claim = false;
+            }
+            return;
+        }
+        let width = bands.width();
+        let [rows, columns] = &self.lines;
+        let jobs = bands
+            .of_mut(&mut self.claim)
+            .zip(rows.chunks(BAND_ROWS))
+            .enumerate()
+            .collect();
+        let claimed = bands.run(jobs, |(band, (claim, lines))| {
+            let first_row = Bands::first_row(band);
+            claim.fill(0);
+            let mut any = false;
+            for (previous, of_row) in lines.iter().zip(claim.chunks_mut(width)) {
+                any |= claim_row(of_row, previous, from);
+            }
+            for &column in &turned_columns {
+                any |= claim_column(claim, &columns[column], column, width, first_row, from);
+            }
+            any
+        });
+        self.has_any_claim = claimed.contains(&true);
+    }
+
     /// Reads every row and every column of `plane` on the threads of `bands`: the columns in
     /// groups of [`BAND_ROWS`], then each band its rows, and each band writes the claims of its
     /// own pixels. A line reads only its own samples and its own runs of the frame before, and a
@@ -258,47 +351,70 @@ impl PlateauMotion {
         columns.resize_with(width, Vec::new);
         let groups = columns.chunks_mut(BAND_ROWS).enumerate().collect();
         // The columns with a run that turned at `from` or later, the only ones that can claim.
-        let turned: Vec<usize> = bands
-            .run(groups, |(group, lines)| {
-                let mut scan = LineScan::default();
+        let col_results = bands.run_init(
+            groups,
+            || (Vec::<u32>::new(), LineScan::default()),
+            |(gathered, scan), (group, lines)| {
+                let first_col = group * BAND_ROWS;
+                let count = lines.len();
+                let need = count * height;
+                if gathered.len() < need {
+                    gathered.resize(need, 0);
+                }
+                let gathered = &mut gathered[..need];
+                super::super::scan::gather_columns(plane, width, first_col, gathered);
                 let mut turned = Vec::new();
-                for (column, previous) in (group * BAND_ROWS..).zip(lines) {
-                    let line = Line {
-                        base: column,
-                        stride: width,
-                        length: height,
-                    };
-                    scan.observe(plane, line, critical, previous, frame, from);
+                let mut any_runs = false;
+                for (offset, previous) in lines.iter_mut().enumerate() {
+                    let col_samples = &gathered[offset * height..(offset + 1) * height];
+                    scan.observe_slice(col_samples, critical, previous, frame, from);
+                    any_runs |= !previous.is_empty();
                     if previous.iter().any(|run| run.turned_since(from)) {
-                        turned.push(column);
+                        turned.push(first_col + offset);
                     }
                 }
-                turned
-            })
-            .concat();
+                (turned, any_runs)
+            },
+        );
+        let mut turned = Vec::new();
+        let mut any_runs = false;
+        for (group_turned, group_runs) in col_results {
+            turned.extend(group_turned);
+            any_runs |= group_runs;
+        }
         let columns = &*columns;
+        let had_claim = self.has_any_claim;
         let jobs = bands
             .of_mut(&mut self.claim)
             .zip(rows.chunks_mut(BAND_ROWS))
             .enumerate()
             .collect();
-        bands.run(jobs, |(band, (claim, lines))| {
+        let row_results = bands.run(jobs, |(band, (claim, lines))| {
             let first_row = Bands::first_row(band);
-            claim.fill(0);
+            if had_claim {
+                claim.fill(0);
+            }
             let mut scan = LineScan::default();
+            let mut band_runs = false;
+            let mut band_claim = false;
             for ((row, previous), of_row) in (first_row..).zip(lines).zip(claim.chunks_mut(width)) {
-                let line = Line {
-                    base: row * width,
-                    stride: 1,
-                    length: width,
-                };
-                scan.observe(plane, line, critical, previous, frame, from);
-                claim_row(of_row, previous, from);
+                let row_samples = &plane[row * width..(row + 1) * width];
+                scan.observe_slice(row_samples, critical, previous, frame, from);
+                band_runs |= !previous.is_empty();
+                band_claim |= claim_row(of_row, previous, from);
             }
             for &column in &turned {
-                claim_column(claim, &columns[column], column, width, first_row, from);
+                band_claim |= claim_column(claim, &columns[column], column, width, first_row, from);
             }
+            (band_runs, band_claim)
         });
+        let mut any_claim = false;
+        for (band_runs, band_claim) in row_results {
+            any_runs |= band_runs;
+            any_claim |= band_claim;
+        }
+        self.has_any_runs = any_runs;
+        self.has_any_claim = any_claim;
     }
 }
 
@@ -332,12 +448,15 @@ fn moved_stretches(
 }
 
 /// Claims for the row the pixels of `of_row` that [`moved_stretches`] of its `runs` cover.
-fn claim_row(of_row: &mut [u8], runs: &[Run], from: u32) {
+fn claim_row(of_row: &mut [u8], runs: &[Run], from: u32) -> bool {
+    let mut any = false;
     for stretch in moved_stretches(runs, from, 0..of_row.len()) {
+        any |= !stretch.is_empty();
         for claim in &mut of_row[stretch] {
             *claim |= ROW_AXIS;
         }
     }
+    any
 }
 
 /// Claims for the column the pixels of `claim`, the band of rows from `first_row` of a frame
@@ -349,13 +468,16 @@ fn claim_column(
     width: usize,
     first_row: usize,
     from: u32,
-) {
+) -> bool {
     let rows = first_row..first_row + claim.len() / width;
+    let mut any = false;
     for stretch in moved_stretches(runs, from, rows) {
+        any |= !stretch.is_empty();
         for row in stretch {
             claim[(row - first_row) * width + column] |= COLUMN_AXIS;
         }
     }
+    any
 }
 
 #[cfg(test)]

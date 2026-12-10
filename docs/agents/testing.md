@@ -101,6 +101,12 @@ another limit. A single `cargo test` command keeps 1.8 GB.
 [ADR 0305](../adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md)
 has the measurements.
 
+The flash integration binary shares the analyses of the seven pinned generated videos between
+the report digest and coverage assertions. It also shares the analyses of the original Trace
+videos between tests. A test that changes a video, rule set, or thread count runs that analysis
+separately. Each invocation of the test binary starts with an empty cache. Run the complete
+local check with `ci/run`. [Local CI and platforms](local-ci.md) lists the hosted checks.
+
 ## Reference disagreements
 
 When an actual result differs from a reference expectation, preserve the original expected data

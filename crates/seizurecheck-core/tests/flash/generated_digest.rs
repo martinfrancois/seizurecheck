@@ -16,6 +16,7 @@
 //! digests and keeps the versions, see `docs/agents/rust-style.md`.
 
 use std::num::NonZeroUsize;
+use std::sync::OnceLock;
 
 use seizurecheck_core::analysis::Analysis;
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
@@ -31,7 +32,7 @@ use sha3::{Digest, Sha3_256};
 
 use crate::result_digest::{flash_text, hex, result_text};
 use crate::support::{
-    analyse_frames_on_threads, analyse_frames_with_patterns,
+    analyse_frames_on_threads, analyse_frames_with_patterns, analyse_side_by_side,
     assert_keeps_every_failure_within_the_lookback, within_the_lookback_alone,
 };
 
@@ -92,7 +93,11 @@ impl Case {
         (0..self.frames).map(move |index| {
             let colours = workload.next_frame();
             let pixels = if format.colour.matrix == Matrix::Identity {
-                Pixels::PackedRgb(colours.into_iter().flatten().collect())
+                let mut flat = Vec::with_capacity(colours.len() * 3);
+                for rgb in colours {
+                    flat.extend_from_slice(&rgb);
+                }
+                Pixels::PackedRgb(flat)
             } else {
                 let [y, cb, cr] = planes_420(&colours, width, height);
                 Pixels::PlanarYCbCr {
@@ -110,10 +115,6 @@ impl Case {
         })
     }
 
-    fn analysis(self) -> Analysis {
-        analyse_frames_with_patterns(ViewingCondition::Default, self.frames(), &RULE_SETS)
-    }
-
     fn analysis_on_threads(self, threads: usize) -> Analysis {
         let threads = NonZeroUsize::new(threads).expect("at least one thread");
         analyse_frames_on_threads(
@@ -123,6 +124,16 @@ impl Case {
             threads,
         )
     }
+}
+
+/// The analyses with the usual thread count, shared by the digest and coverage tests.
+fn pinned_analyses() -> &'static [Analysis] {
+    static ANALYSES: OnceLock<Vec<Analysis>> = OnceLock::new();
+    ANALYSES.get_or_init(|| {
+        analyse_side_by_side(&PINNED, |(case, _)| {
+            analyse_frames_with_patterns(ViewingCondition::Default, case.frames(), &RULE_SETS)
+        })
+    })
 }
 
 /// One frame per tick.
@@ -292,7 +303,8 @@ fn digests(case: &Case, analysis: &Analysis) -> (String, String) {
 fn the_results_on_generated_content_have_not_changed() {
     let found: Vec<(&str, (String, String))> = PINNED
         .iter()
-        .map(|(case, _)| (case.name, digests(case, &case.analysis())))
+        .zip(pinned_analyses())
+        .map(|((case, _), analysis)| (case.name, digests(case, analysis)))
         .collect();
     let pinned: Vec<(&str, (String, String))> = PINNED
         .iter()
@@ -311,8 +323,7 @@ fn the_results_on_generated_content_have_not_changed() {
 /// of every rule set, and the merge.
 #[test]
 fn the_generated_videos_reach_what_they_are_meant_to_cover() {
-    for (case, _) in &PINNED {
-        let analysis = case.analysis();
+    for ((case, _), analysis) in PINNED.iter().zip(pinned_analyses()) {
         for result in &analysis.results {
             assert!(
                 !result.failures.is_empty(),
@@ -341,12 +352,12 @@ fn the_generated_videos_reach_what_they_are_meant_to_cover() {
 /// Work that rule sets share must not change what any of them finds.
 #[test]
 fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
-    let cases = PINNED
+    let cases: Vec<_> = PINNED
         .iter()
-        .map(|(case, _)| case)
-        .filter(|case| case.fast_flashes_merge || case.colour.transfer == Transfer::Pq);
-    for case in cases {
-        let together = case.analysis();
+        .zip(pinned_analyses())
+        .filter(|((case, _), _)| case.fast_flashes_merge || case.colour.transfer == Transfer::Pq)
+        .collect();
+    analyse_side_by_side(&cases, |((case, _), together)| {
         for with_the_others in &together.results {
             let rule_set = with_the_others.rule_set;
             let alone =
@@ -359,7 +370,7 @@ fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
                 case.name
             );
         }
-    }
+    });
 }
 
 /// The broadcast rule sets count luminance transitions under either reading, so every frame
@@ -367,25 +378,23 @@ fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
 #[test]
 fn every_failure_within_the_lookback_alone_remains() {
     let broadcast = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391, NHK_JBA_2020];
-    for (case, _) in &PINNED {
+    let lookback_alone = broadcast.map(within_the_lookback_alone);
+    analyse_side_by_side(&PINNED, |(case, _)| {
         let found =
             analyse_frames_with_patterns(ViewingCondition::Default, case.frames(), &broadcast);
-        let alone = analyse_frames_with_patterns(
-            ViewingCondition::Default,
-            case.frames(),
-            &broadcast.map(within_the_lookback_alone),
-        );
+        let alone =
+            analyse_frames_with_patterns(ViewingCondition::Default, case.frames(), &lookback_alone);
         assert_keeps_every_failure_within_the_lookback(&found, &alone, case.name);
-    }
+    });
 }
 
 #[test]
 fn every_number_of_threads_gives_the_same_analysis() {
     for (case, _) in &PINNED {
-        let on_one_thread = case.analysis_on_threads(1);
+        let one_thread = case.analysis_on_threads(1);
         for threads in [2, 3, 16] {
             assert!(
-                case.analysis_on_threads(threads) == on_one_thread,
+                case.analysis_on_threads(threads) == one_thread,
                 "{} gives another analysis on {threads} threads than on one",
                 case.name
             );

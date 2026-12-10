@@ -2,11 +2,12 @@
 //! stripes needs where the darker stripe is below 160 cd/m2, and the pairs, the area and the band
 //! of periods of the synthetic set's tests in that content at 25 frames per second.
 
-use seizurecheck_testgen::pattern::{Pattern, PatternSet, PatternTest};
+use seizurecheck_core::rule_set::NHK_JBA_2020;
+use seizurecheck_testgen::pattern::{Pattern, PatternSet, PatternTest, Shape};
 use seizurecheck_testgen::{ColourEncoding, PAL};
 
 use crate::photometry::{HLG, PQ, stripes};
-use crate::support::{ALL_FAIL, ALL_PASS, on_four_threads};
+use crate::support::{ALL_FAIL, ALL_PASS, Layered, layer, on_four_threads, upright_stripes};
 use crate::synthetic::{STATIONARY_LIMITS, mismatch_in, test_of};
 
 #[test]
@@ -33,6 +34,34 @@ fn hlg_stripes_on_both_sides_of_20_cd_m2() {
     assert_eq!(stripes(HLG, 10, 64, 362), ALL_FAIL);
     assert_eq!(stripes(HLG, 10, 312, 430), ALL_PASS);
     assert_eq!(stripes(HLG, 10, 279, 412), ALL_FAIL);
+}
+
+#[test]
+fn hdr_stages_judge_each_selection_as_it_is_judged_alone_below_the_sdr_limit() {
+    let rules = [5, 10, 15].map(|cutoff| {
+        let mut rule = NHK_JBA_2020;
+        rule.luminance_flash.critical_difference.least_change_cd_m2 = 5;
+        rule.luminance_flash
+            .critical_difference
+            .darker_state_below_cd_m2 = Some(cutoff);
+        rule
+    });
+    // The two greys are 7.05 and 27.05 cd/m², both below the HDR threshold.
+    let clip = || Layered {
+        width: 96,
+        height: 54,
+        encoding: PQ,
+        bit_depth: 10,
+        ..Layered::hd(
+            16,
+            vec![layer(upright_stripes(4, 400, 303), Shape::Full, None)],
+        )
+    };
+    let together = clip().analysis(&rules);
+    for (selection, rule) in rules.iter().enumerate() {
+        let alone = clip().analysis(core::slice::from_ref(rule));
+        assert_eq!(together.results[selection], alone.results[0]);
+    }
 }
 
 /// Content at its bit depth, with the code values of its black and of a bright grey.

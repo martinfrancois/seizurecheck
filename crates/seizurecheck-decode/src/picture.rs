@@ -116,6 +116,9 @@ impl Reader {
     fn append(&self, row: &[u8], count: usize, samples: &mut Vec<u16>) {
         let row = &row[self.offset..];
         match self.word {
+            Word::Byte if self.step == 1 && self.shift == 0 && self.mask == u16::from(u8::MAX) => {
+                samples.extend(row[..count].iter().copied().map(u16::from));
+            }
             Word::Byte => samples.extend(
                 row.iter()
                     .step_by(self.step)

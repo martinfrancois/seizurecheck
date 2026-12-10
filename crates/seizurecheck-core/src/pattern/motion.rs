@@ -143,6 +143,18 @@ impl Seen {
             *sum += new;
         }
     }
+
+    fn add_moves(&mut self, new: &Self) {
+        for (sum, new) in self.moves.iter_mut().zip(new.moves) {
+            *sum += new;
+        }
+    }
+
+    fn sub_moves(&mut self, old: &Self) {
+        for (sum, old) in self.moves.iter_mut().zip(old.moves) {
+            *sum -= old;
+        }
+    }
 }
 
 /// One frame as the motion stage reads it.
@@ -210,7 +222,7 @@ const fn read_from(at: u32, from: u32) -> bool {
 
 /// The tile of a pixel from two tables, so that the pixels of a frame look up tiles without a
 /// division: [`Tiles::of`] divides twice.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct TileOf {
     /// Per column of the frame, its column of tiles.
     column: Vec<usize>,
@@ -384,6 +396,9 @@ impl Default for Track {
 /// The additional shift the pulse track follows, in samples along the primary direction.
 const PULSE_SHIFT: i16 = 2;
 
+/// Least distance between stripe ends such that every candidate interval overlaps at the middle.
+const UNIQUE_SPAN: u32 = PULSE_SHIFT.unsigned_abs() as u32 * 2;
+
 /// The previous location of a pixel at the same place of its stripe after a two-sample shift.
 /// Matching both ends avoids borrowing a track from a stripe that changed width. The
 /// half-period guard and the unique match keep the track from jumping to a nearby stripe.
@@ -514,9 +529,17 @@ fn count_band(
         .chunks_exact_mut(width)
         .zip(tracks.chunks_exact_mut(width));
     for (row, (pending, tracks)) in (first_row..).zip(rows_of) {
+        let row_base = row * width;
+        let row_tile = tile_of.row[row];
         for (column, (pending, track)) in pending.iter_mut().zip(tracks).enumerate() {
-            let pixel = row * width + column;
+            let pixel = row_base + column;
             let map = now[pixel];
+            if map.pairs == 0 {
+                *pending = [0; 2];
+                *track = Track::default();
+                levels.skip(column, row);
+                continue;
+            }
             let kept = before
                 .map(|before| before[pixel])
                 .filter(|&before| comparable(before, map) && before.light() == map.light());
@@ -541,10 +564,7 @@ fn count_band(
                 None
             };
             let pulsed = follow(track, level, critical, number, oldest);
-            if map.pairs == 0 {
-                continue;
-            }
-            let own = tile_of.of(column, row);
+            let own = row_tile + tile_of.column[column];
             *present.of_tile(own) += 1;
             let direction = map.primary();
             let along = DIRECTIONS[direction].along();
@@ -741,7 +761,7 @@ fn add_counters(sum: &mut Counters, new: &Counters) {
 }
 
 /// One frame of the window: its number and what its pixels counted per tile.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct WindowFrame {
     number: u32,
     counters: Vec<Counters>,
@@ -774,14 +794,29 @@ struct RetainedTurn {
     kind: usize,
 }
 
+/// Whether the candidate stripe's two endpoints match, expressed relative to the
+/// source stripe's endpoints in scan-line samples.
+#[inline]
+fn matching_ends(source: MapPixel, candidate: MapPixel, start: i16, end: i16) -> bool {
+    (start.abs() <= 1 && end.abs() <= 1)
+        || (start == end
+            && start.abs() == PULSE_SHIFT
+            && u64::from(source.period.min(candidate.period))
+                * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS))
+                > 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * DIRECTIONS[source.primary()].step())
+}
+
 /// A unique complete stripe interval reachable within the existing carry distance.
 /// Repeated samples of one interval count once. Its endpoints can lie outside the vote tile.
+/// Returns `(x, y, index)` of the matched pixel in `other`.
+#[inline]
 fn counterpart(
     map: MapPixel,
     point: (usize, usize),
     other: &[MapPixel],
     width: usize,
-) -> Option<usize> {
+    height: usize,
+) -> Option<(usize, usize, usize)> {
     if map.pairs == 0
         || map.period == 0
         || map.to_start == OUT_OF_REACH
@@ -790,19 +825,26 @@ fn counterpart(
         return None;
     }
     let direction = DIRECTIONS[map.primary()];
-    let mut found = None;
+    let (across, down) = direction.along();
+    let mut found: Option<(i16, i16, usize, usize, usize)> = None;
     for shift in -PULSE_SHIFT..=PULSE_SHIFT {
-        let Some((x, y)) = step(
-            point.0,
-            point.1,
-            direction.along(),
-            isize::from(shift),
-            width,
-            other.len() / width,
-        ) else {
+        let steps = isize::from(shift);
+        let Some(x) = point
+            .0
+            .checked_add_signed(across * steps)
+            .filter(|&x| x < width)
+        else {
             continue;
         };
-        let next = other[y * width + x];
+        let Some(y) = point
+            .1
+            .checked_add_signed(down * steps)
+            .filter(|&y| y < height)
+        else {
+            continue;
+        };
+        let idx = y * width + x;
+        let next = other[idx];
         if !comparable(map, next)
             || next.period == 0
             || next.light() != map.light()
@@ -813,76 +855,92 @@ fn counterpart(
         }
         let start = shift - i16::from(next.to_start);
         let end = shift + i16::from(next.to_end);
-        let deltas = (start + i16::from(map.to_start), end - i16::from(map.to_end));
-        let near = deltas.0.abs() <= 1 && deltas.1.abs() <= 1;
-        let period =
-            u64::from(map.period.min(next.period)) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
-        let carried = deltas.0 == deltas.1
-            && deltas.0.abs() == PULSE_SHIFT
-            && period > 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step();
-        if !near && !carried {
+        let d0 = start + i16::from(map.to_start);
+        let d1 = end - i16::from(map.to_end);
+        if !matching_ends(map, next, d0, d1) {
             continue;
         }
-        if let Some((old_start, old_end, _)) = found {
+        // All admitted intervals contain the middle sample of a stripe of at least five
+        // samples. They therefore name one interval on this line.
+        if map.stripe_width() >= UNIQUE_SPAN {
+            return Some((x, y, idx));
+        }
+        if let Some((old_start, old_end, _, _, _)) = found {
             if (old_start, old_end) != (start, end) {
                 return None;
             }
         } else {
-            found = Some((start, end, y * width + x));
+            found = Some((start, end, x, y, idx));
         }
     }
-    found.map(|(_, _, pixel)| pixel)
+    found.map(|(_, _, x, y, idx)| (x, y, idx))
 }
 
+#[inline]
 fn corresponds(
     map: MapPixel,
     point: (usize, usize),
     origin: &[MapPixel],
     other: &[MapPixel],
     width: usize,
+    height: usize,
 ) -> bool {
     let now = other[point.1 * width + point.0];
-    // On a scanner line, another same-polarity stripe has an opposite sample between it
-    // and this one. An unchanged interval of length >= 2 therefore has no competing
-    // endpoint match within one sample or equal-width translation by two samples.
     if comparable(map, now)
-        && map.light() == now.light()
         && map.period > 0
         && now.period > 0
         && map.to_start != OUT_OF_REACH
         && map.to_end != OUT_OF_REACH
-        && map.to_start == now.to_start
-        && map.to_end == now.to_end
-        && map.stripe_width() > 0
+        && now.to_start != OUT_OF_REACH
+        && now.to_end != OUT_OF_REACH
     {
-        return true;
+        let same_polarity = map.light() == now.light();
+        let start = i16::from(map.to_start) - i16::from(now.to_start);
+        let end = i16::from(now.to_end) - i16::from(map.to_end);
+        let matches = same_polarity && matching_ends(map, now, start, end);
+        // Every reachable position lies on this candidate's stripe. Its width also
+        // makes the reverse match unique whenever this candidate matches.
+        if i16::from(now.to_start.min(now.to_end)) >= PULSE_SHIFT {
+            return matches;
+        }
+        if matches {
+            // At identical endpoints another same-polarity interval would need an
+            // intervening opposite sample. Only a one-sample stripe can be ambiguous.
+            if start == 0 && end == 0 && map.stripe_width() > 0 {
+                return true;
+            }
+            if map.stripe_width() >= UNIQUE_SPAN && now.stripe_width() >= UNIQUE_SPAN {
+                return true;
+            }
+        }
     }
-    let Some(target) = counterpart(map, point, other, width) else {
+    let Some((tx, ty, target)) = counterpart(map, point, other, width, height) else {
         return false;
     };
-    let there = (target % width, target / width);
-    let Some(back) = counterpart(other[target], there, origin, width) else {
+    // The matching bounds are symmetric. The source pixel therefore matches in
+    // reverse, and a wide target has at most one distinct matching interval.
+    if other[target].stripe_width() >= UNIQUE_SPAN {
+        return true;
+    }
+    let Some((bx, by, back)) = counterpart(other[target], (tx, ty), origin, width, height) else {
         return false;
     };
     let source = origin[back];
+    if source.stripe_width() != map.stripe_width() {
+        return false;
+    }
     let direction = DIRECTIONS[map.primary()];
+    let along = direction.along();
     let start = step(
         point.0,
         point.1,
-        direction.along(),
+        along,
         -isize::from(map.to_start),
         width,
-        origin.len() / width,
+        height,
     );
-    let back_start = step(
-        back % width,
-        back / width,
-        direction.along(),
-        -isize::from(source.to_start),
-        width,
-        origin.len() / width,
-    );
-    start.is_some() && start == back_start && source.stripe_width() == map.stripe_width()
+    let back_start = step(bx, by, along, -isize::from(source.to_start), width, height);
+    start.is_some() && start == back_start
 }
 
 /// What a tile keeps of the way its edges went over the window, to read the turns that no single
@@ -902,7 +960,7 @@ struct WindowWays {
 
 /// The counters of the frames of the last 0.5 s and their sums, per tile, and what the edges of
 /// each tile did so far.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct MotionWindow {
     tiles: Tiles,
     /// The frames in the window, oldest first.
@@ -914,6 +972,11 @@ pub(crate) struct MotionWindow {
     seen: Vec<Seen>,
     /// Per tile, the sums of `seen` over the tile and its neighbours inside the frame.
     around: Vec<Seen>,
+    /// Horizontal scratch for separable [`Self::sum_around`].
+    horiz_around: Vec<Seen>,
+    /// Whether the previous frame already settled `present`, `tracks`, `pending`,
+    /// and `seen.read[ENDLESS]` for a repeated frame (`before == now`, no returned pixels).
+    repeat_settled: bool,
     /// Per tile, the edges that moved over the frames of the window: first those of its
     /// neighbourhood, then its own.
     moved: Vec<[Flow; 2]>,
@@ -951,6 +1014,8 @@ impl MotionWindow {
             present: vec![0; tiles.count()],
             seen: vec![Seen::default(); tiles.count()],
             around: Vec::with_capacity(tiles.count()),
+            horiz_around: vec![Seen::default(); tiles.count()],
+            repeat_settled: false,
             moved: vec![[[0; FLOW_MOVES]; 2]; tiles.count()],
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
@@ -967,6 +1032,21 @@ impl MotionWindow {
             readable: Vec::with_capacity(tiles.count()),
             tile_of: TileOf::new(tiles, width, pixels / width),
         }
+    }
+
+    /// Starts after `empty` frames without a mapped pattern pixel. Every earlier count is
+    /// zero and every tile last forgot its directions at frame `empty`.
+    pub(crate) fn after_empty_frames(
+        tiles: Tiles,
+        width: usize,
+        pixels: usize,
+        empty: u32,
+    ) -> Self {
+        let mut window = Self::new(tiles, width, pixels);
+        for ways in &mut window.window_ways {
+            ways.forgot = empty;
+        }
+        window
     }
 
     /// Counts the flips of frame `number`, whose planes are `planes`, against the frame before,
@@ -994,10 +1074,32 @@ impl MotionWindow {
 
     /// Does what `push` does, with the turn memory from frame `turn_from`. The new tracks go
     /// into `spare` first, which then holds the tracks of the frame before.
+    #[cfg(test)]
     pub(crate) fn push_sharing_tracks(
         &mut self,
         number: u32,
         planes: Planes<'_>,
+        oldest: u32,
+        turn_from: u32,
+        bands: &Bands,
+        spare: &mut SpareTracks,
+    ) {
+        self.push_sharing_tracks_with_repeat(
+            number, planes, false, oldest, turn_from, bands, spare,
+        );
+    }
+
+    /// Like [`Self::push_sharing_tracks`], skipping `count_band` and `sum_around`
+    /// on consecutive repeated frames where `before == now` and no pixel returned.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame planes, repeat flag, window bounds, thread bands and shared spare tracks"
+    )]
+    pub(crate) fn push_sharing_tracks_with_repeat(
+        &mut self,
+        number: u32,
+        planes: Planes<'_>,
+        same_frame_repeat: bool,
         oldest: u32,
         turn_from: u32,
         bands: &Bands,
@@ -1016,60 +1118,66 @@ impl MotionWindow {
             }
             self.spare.push(front);
         }
-        let mut frame = self.spare.pop().unwrap_or_default();
-        frame.number = number;
-        frame.counters.clear();
-        frame.counters.resize(self.tiles.count(), [0; COUNTERS]);
-        self.present.fill(0);
-        self.seen.fill(Seen::default());
         let tiles = self.tiles;
-        self.advance_support(planes, bands);
-        let tile_of = &self.tile_of;
-        // Bands may read a track of the frame before across a band boundary, so the new tracks
-        // go to another plane.
-        let tracks = &mut spare.0;
-        tracks.resize(self.tracks.len(), Track::default());
-        let carried = &self.tracks;
-        let jobs = bands
-            .of_mut(&mut self.pending)
-            .zip(bands.of_mut(tracks.as_mut_slice()))
-            .enumerate()
-            .collect();
-        let of_bands = bands.run(jobs, |(band, (pending, tracks))| {
-            count_band(
-                planes,
-                Bands::first_row(band),
-                (pending, tracks, carried),
-                tiles,
-                tile_of,
-                (number, oldest),
-            )
-        });
-        core::mem::swap(&mut self.tracks, &mut spare.0);
-        for (of_band_counters, of_band_present, of_band_seen) in &of_bands {
-            of_band_counters.add_into(&mut frame.counters, add_counters);
-            of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
-            of_band_seen.add_into(&mut self.seen, Seen::add);
-        }
-        for (sum, new) in self.sums.iter_mut().zip(&frame.counters) {
-            add_counters(sum, new);
-        }
-        self.sum_around(bands);
-        frame.flows.clear();
-        frame.flows.extend(
-            self.around
-                .iter()
-                .zip(&self.seen)
-                .map(|(around, alone)| [flow_of(&around.moves), flow_of(&alone.moves)]),
-        );
-        for (sum, new) in self.moved.iter_mut().zip(&frame.flows) {
-            for (sum, new) in sum.iter_mut().flatten().zip(new.iter().flatten()) {
-                *sum += new;
+        let repeat = same_frame_repeat && self.repeat_settled;
+        if !repeat {
+            // The first repeat checks support against the unchanged map. Subsequent
+            // repeats have no edge moves to introduce an observation or retained turn.
+            self.advance_support(planes, same_frame_repeat, bands);
+            let mut frame = self.spare.pop().unwrap_or_default();
+            frame.number = number;
+            frame.counters.clear();
+            frame.counters.resize(self.tiles.count(), [0; COUNTERS]);
+            self.present.fill(0);
+            self.seen.fill(Seen::default());
+            let tile_of = &self.tile_of;
+            // Bands may read a track of the frame before across a band boundary, so the new tracks
+            // go to another plane.
+            let tracks = &mut spare.0;
+            tracks.resize(self.tracks.len(), Track::default());
+            let carried = &self.tracks;
+            let jobs = bands
+                .of_mut(&mut self.pending)
+                .zip(bands.of_mut(tracks.as_mut_slice()))
+                .enumerate()
+                .collect();
+            let of_bands = bands.run(jobs, |(band, (pending, tracks))| {
+                count_band(
+                    planes,
+                    Bands::first_row(band),
+                    (pending, tracks, carried),
+                    tiles,
+                    tile_of,
+                    (number, oldest),
+                )
+            });
+            core::mem::swap(&mut self.tracks, &mut spare.0);
+            for (of_band_counters, of_band_present, of_band_seen) in &of_bands {
+                of_band_counters.add_into(&mut frame.counters, add_counters);
+                of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
+                of_band_seen.add_into(&mut self.seen, Seen::add);
             }
+            for (sum, new) in self.sums.iter_mut().zip(&frame.counters) {
+                add_counters(sum, new);
+            }
+            self.sum_around();
+            frame.flows.clear();
+            frame.flows.extend(
+                self.around
+                    .iter()
+                    .zip(&self.seen)
+                    .map(|(around, alone)| [flow_of(&around.moves), flow_of(&alone.moves)]),
+            );
+            for (sum, new) in self.moved.iter_mut().zip(&frame.flows) {
+                for (sum, new) in sum.iter_mut().flatten().zip(new.iter().flatten()) {
+                    *sum += new;
+                }
+            }
+            self.frames.push_back(frame);
+            self.repeat_settled = same_frame_repeat;
         }
         self.mark_edges(number, oldest);
-        self.read_completed(planes, number, oldest, turn_from, bands);
-        self.frames.push_back(frame);
+        self.read_completed(planes, number, oldest, turn_from, bands, repeat);
     }
 
     /// Read completed marks in private band counts. This pass cannot change tracks,
@@ -1081,21 +1189,33 @@ impl MotionWindow {
         oldest: u32,
         turn_from: u32,
         bands: &Bands,
+        repeat: bool,
     ) {
-        self.readable.clear();
-        self.readable.extend(
-            self.marked
-                .iter()
-                .map(|&marked| readable(marked, number, oldest)),
-        );
+        let mut changed = false;
+        self.readable.resize(self.marked.len(), 0);
+        for (bits, &marked) in self.readable.iter_mut().zip(&self.marked) {
+            let next = readable(marked, number, oldest);
+            changed |= next != *bits;
+            *bits = next;
+        }
         for (tile, extended) in self.extended_turns.iter_mut().enumerate() {
-            *extended = 0;
+            let mut next = 0;
             for direction in 0..DIRECTIONS.len() {
                 if self.retained[tile][direction].iter().any(|event| {
                     event.earlier > 0 && event.kind < KINDS && read_from(event.at, turn_from)
                 }) {
-                    *extended |= bit(direction);
+                    next |= bit(direction);
                 }
+            }
+            changed |= next != *extended;
+            *extended = next;
+        }
+        if repeat {
+            if !changed {
+                return;
+            }
+            for seen in &mut self.seen {
+                seen.read[..MARKS].fill(0);
             }
         }
         let marks = Marks {
@@ -1121,6 +1241,7 @@ impl MotionWindow {
             let mut reads = BandTiles::<Seen>::new(tiles, first_row, pixels.len() / width);
             for (row, line) in (first_row..).zip(pixels.chunks_exact(width)) {
                 let mut endpoints = RowEndpointMarks::default();
+                let row_tile = tile_of.row[row];
                 for (column, &map) in line.iter().enumerate() {
                     if map.pairs == 0 {
                         endpoints = RowEndpointMarks::default();
@@ -1139,7 +1260,7 @@ impl MotionWindow {
                     };
                     let marked =
                         endpoints.read(column, width, map, || endpoint_marks(map, marks, tile_at));
-                    let read = &mut reads.of_tile(tile_of.of(column, row)).read;
+                    let read = &mut reads.of_tile(row_tile + tile_of.column[column]).read;
                     for (kind, count) in read.iter_mut().take(MARKS).enumerate() {
                         *count += u32::from(marked & bit(kind) != 0);
                     }
@@ -1153,38 +1274,69 @@ impl MotionWindow {
     }
 
     /// Adds up, per tile, what the tile and its neighbours inside the frame saw at the newest
-    /// frame, into `around`. The rows of tiles are summed on the threads of `bands`. Each sum
-    /// reads the three rows of tiles around its own and adds integers, so the result is the
-    /// same on any number of threads.
-    fn sum_around(&mut self, bands: &Bands) {
+    /// frame, into `around`, via a two-pass separable 3x3 sliding window.
+    fn sum_around(&mut self) {
         let Tiles { columns, rows, .. } = self.tiles;
         let seen = &self.seen;
-        self.around.clear();
         self.around.resize(seen.len(), Seen::default());
-        let jobs = Bands::of_grid_mut(&mut self.around, columns)
-            .enumerate()
-            .collect();
-        bands.run(jobs, |(band, around)| {
-            let of_rows = (Bands::first_row(band)..).zip(around.chunks_exact_mut(columns));
-            for (row, around) in of_rows {
-                for (column, sum) in around.iter_mut().enumerate() {
-                    for near_row in row.saturating_sub(1)..(row + 2).min(rows) {
-                        let near = &seen[near_row * columns..][..columns];
-                        for seen in &near[column.saturating_sub(1)..(column + 2).min(columns)] {
-                            sum.add(seen);
-                        }
-                    }
+        if columns == 0 || rows == 0 {
+            return;
+        }
+        self.horiz_around.resize(seen.len(), Seen::default());
+        for row in 0..rows {
+            let src = &seen[row * columns..(row + 1) * columns];
+            let dst = &mut self.horiz_around[row * columns..(row + 1) * columns];
+            let mut acc = Seen::default();
+            for s in &src[..2.min(columns)] {
+                acc.add_moves(s);
+            }
+            for col in 0..columns {
+                dst[col] = acc;
+                if col >= 1 {
+                    acc.sub_moves(&src[col - 1]);
+                }
+                if col + 2 < columns {
+                    acc.add_moves(&src[col + 2]);
                 }
             }
-        });
+        }
+        let mut col_acc = vec![Seen::default(); columns];
+        for row in 0..2.min(rows) {
+            let src = &self.horiz_around[row * columns..(row + 1) * columns];
+            for (acc, s) in col_acc.iter_mut().zip(src) {
+                acc.add_moves(s);
+            }
+        }
+        for row in 0..rows {
+            self.around[row * columns..(row + 1) * columns].copy_from_slice(&col_acc);
+            if row >= 1 {
+                let leaving = &self.horiz_around[(row - 1) * columns..row * columns];
+                for (acc, s) in col_acc.iter_mut().zip(leaving) {
+                    acc.sub_moves(s);
+                }
+            }
+            if row + 2 < rows {
+                let entering = &self.horiz_around[(row + 2) * columns..(row + 3) * columns];
+                for (acc, s) in col_acc.iter_mut().zip(entering) {
+                    acc.add_moves(s);
+                }
+            }
+        }
     }
 
     /// End extra eligibility when either side of the selected support loses correspondence.
     /// Clearing observations before new votes also checks the history preceding a reversal.
-    fn advance_support(&mut self, planes: Planes<'_>, bands: &Bands) {
+    fn advance_support(&mut self, planes: Planes<'_>, same_map: bool, bands: &Bands) {
         let needed = self.support_needed();
-        let masks = support::scan(planes, &needed, self.tiles, &self.tile_of, bands);
+        if needed.iter().all(|&bits| bits == 0) {
+            return;
+        }
+        let masks =
+            support::scan_needed(planes, &needed, same_map, self.tiles, &self.tile_of, bands);
         for tile in 0..self.tiles.count() {
+            if needed[tile] == 0 {
+                continue;
+            }
             let around = self
                 .tiles
                 .neighbours(tile)
@@ -1272,13 +1424,20 @@ impl MotionWindow {
                 self.marked[tile][AGREED] = number;
             }
             self.mark_window_turn(tile, number, oldest);
-            for direction in 0..DIRECTIONS.len() {
-                for rising in [false, true] {
-                    self.mark_frame_turn(tile, direction, rising, number);
+            if !self.repeat_settled {
+                for direction in 0..DIRECTIONS.len() {
+                    for rising in [false, true] {
+                        self.mark_frame_turn(tile, direction, rising, number);
+                    }
                 }
             }
             if self.present[tile] == 0 {
-                self.forget_ways(tile, number);
+                if self.repeat_settled {
+                    // This tile was empty in the preceding identical map, too.
+                    self.window_ways[tile].forgot = number;
+                } else {
+                    self.forget_ways(tile, number);
+                }
             }
         }
     }
@@ -1364,9 +1523,15 @@ impl MotionWindow {
 
     /// The class of every tile at the newest frame, into `out`. `still` holds what the
     /// stillness stage shows of each tile at that frame.
-    pub(crate) fn classes(&self, still: &[Still], out: &mut Vec<Class>) {
-        out.clear();
-        out.extend((0..self.tiles.count()).map(|tile| self.class(tile, still[tile])));
+    pub(crate) fn classes(&self, still: &[Still], out: &mut Vec<Class>) -> bool {
+        out.resize(self.tiles.count(), Class::Stationary);
+        let mut changed = false;
+        for (tile, (class, &still)) in out.iter_mut().zip(still).enumerate() {
+            let next = self.class(tile, still);
+            changed |= next != *class;
+            *class = next;
+        }
+        changed
     }
 
     /// The class of `tile`: by its own flips, except that
@@ -2120,7 +2285,7 @@ mod tests {
                 width,
                 critical: CRITICAL,
             };
-            window.read_completed(planes, 1, 1, 1, &bands);
+            window.read_completed(planes, 1, 1, 1, &bands, false);
             assert_eq!(window.seen.len(), 25);
             for (row, expected) in window.seen.as_chunks::<5>().0.iter().zip([
                 [49, 0, 0, 0],
@@ -2133,7 +2298,7 @@ mod tests {
             }
             window.seen.fill(super::Seen::default());
             window.marked.fill([0, 2, 0]);
-            window.read_completed(planes, 2, 1, 1, &bands);
+            window.read_completed(planes, 2, 1, 1, &bands, false);
             assert!(window.seen.iter().all(|seen| seen.read == [0, 49, 0, 0]));
         }
     }
@@ -2988,8 +3153,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn same_pixel_correspondence_respects_scanner_interval_width() {
+    fn scanned_row_stripes(lengths: &[usize], shift: usize) -> Vec<MapPixel> {
         use crate::pattern::{
             band::Band,
             frame_map::{self, MapRule},
@@ -3000,56 +3164,59 @@ mod tests {
         let band = Band::new(ViewingCondition::Default, 128, 32);
         let bands = Bands::new(width);
         let tiles = Tiles::new(band.tile, width, height);
-        let scan = |lengths: &[usize], shift: usize| {
-            let period: usize = lengths.iter().sum();
-            let luminance: Vec<_> = (0..width * height)
-                .map(|pixel| {
-                    let mut position = (pixel % width + shift) % period;
-                    let mut light = true;
-                    for &length in lengths {
-                        if position < length {
-                            break;
-                        }
-                        position -= length;
-                        light = !light;
+        let period: usize = lengths.iter().sum();
+        let luminance: Vec<_> = (0..width * height)
+            .map(|pixel| {
+                let mut position = (pixel % width + shift) % period;
+                let mut light = true;
+                for &length in lengths {
+                    if position < length {
+                        break;
                     }
-                    if light {
-                        200 * LUMINANCE_UNITS_PER_CD_M2
-                    } else {
-                        0
-                    }
-                })
-                .collect();
-            let mut chains = Chains::new(width, height);
-            let mut map = vec![MapPixel::default(); width * height];
-            frame_map::build(
-                &mut chains,
-                |chains: &mut Chains, direction| {
-                    chains.scan(
-                        direction,
-                        &luminance,
-                        CRITICAL,
-                        &band,
-                        &bands,
-                        &mut Vec::new(),
-                    );
-                },
-                tiles,
-                MapRule {
-                    strong_pairs: 6,
-                    finest: band.finest,
-                    checkerboards_exempt: true,
-                    dot_pitch: None,
-                },
-                &bands,
-                &mut map,
-                &mut Vec::new(),
-            );
-            map
-        };
+                    position -= length;
+                    light = !light;
+                }
+                if light {
+                    200 * LUMINANCE_UNITS_PER_CD_M2
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let mut chains = Chains::new(width, height);
+        let mut map = vec![MapPixel::default(); width * height];
+        frame_map::build(
+            &mut chains,
+            |chains: &mut Chains, direction| {
+                chains.scan(
+                    direction,
+                    &luminance,
+                    CRITICAL,
+                    &band,
+                    &bands,
+                    &mut Vec::new(),
+                );
+            },
+            tiles,
+            MapRule {
+                strong_pairs: 6,
+                finest: band.finest,
+                checkerboards_exempt: true,
+                dot_pitch: None,
+            },
+            &bands,
+            &mut map,
+            &mut Vec::new(),
+        );
+        map
+    }
+
+    #[test]
+    fn same_pixel_correspondence_respects_scanner_interval_width() {
+        let (width, height) = (128, 32);
         let point = (40, 16);
         let pixel = point.1 * width + point.0;
-        let narrow = scan(&[1, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1], 0);
+        let narrow = scanned_row_stripes(&[1, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 3, 3, 2, 2, 1], 0);
         let sample = narrow[pixel];
         let alternative = narrow[pixel + 2];
         assert!(sample.pairs > 0 && alternative.pairs > 0);
@@ -3069,12 +3236,12 @@ mod tests {
             "the actual chain mean admits a two-sample carry despite the narrow local stripes"
         );
         assert!(
-            !super::corresponds(sample, point, &narrow, &narrow, width),
+            !super::corresponds(sample, point, &narrow, &narrow, width, height),
             "identical single-sample stripes have an ambiguous two-sample alternative"
         );
         for lengths in [&[2, 2][..], &[5, 5][..]] {
-            let map = scan(lengths, 0);
-            let moved = scan(lengths, 1);
+            let map = scanned_row_stripes(lengths, 0);
+            let moved = scanned_row_stripes(lengths, 1);
             for x in 32..64 {
                 let point = (x, 16);
                 let pixel = point.1 * width + point.0;
@@ -3082,9 +3249,27 @@ mod tests {
                 assert!(sample.pairs > 0 && sample.period > 0);
                 assert_eq!(sample.primary(), ROWS);
                 assert!(sample.stripe_width() >= 1);
-                assert!(super::corresponds(sample, point, &map, &map, width));
-                assert!(super::corresponds(sample, point, &map, &moved, width));
-                assert!(super::corresponds(moved[pixel], point, &moved, &map, width));
+                let ok = |s, a, b| super::corresponds(s, point, a, b, width, height);
+                assert!(ok(sample, &map, &map));
+                assert!(ok(sample, &map, &moved));
+                assert!(ok(moved[pixel], &moved, &map));
+            }
+        }
+    }
+
+    #[test]
+    fn wide_stripes_match_a_two_sample_carry_and_reject_larger_shifts() {
+        let (width, height) = (128, 32);
+        let wide = scanned_row_stripes(&[5, 5], 0);
+        for shift in [2, 3, 4] {
+            let shifted = scanned_row_stripes(&[5, 5], shift);
+            for x in 32..64 {
+                let i = 16 * width + x;
+                assert_eq!(
+                    super::corresponds(wide[i], (x, 16), &wide, &shifted, width, height),
+                    shift == 2,
+                    "wide stripe shifted by {shift} at column {x}",
+                );
             }
         }
     }

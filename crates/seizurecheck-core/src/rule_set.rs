@@ -187,6 +187,7 @@ impl MichelsonContrast {
     /// Whether the contrast between two luminances reaches this one.
     /// `brighter` must not be below `darker`.
     #[must_use]
+    #[inline]
     pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
         let difference = u128::from(brighter.saturating_sub(darker));
         let sum = u128::from(brighter) + u128::from(darker);
@@ -194,6 +195,12 @@ impl MichelsonContrast {
             difference * u128::from(self.denominator),
             sum * u128::from(self.numerator),
         )
+    }
+
+    /// Whether any pair of luminances in this range reaches the contrast.
+    fn possible_between(self, minimum: u32, maximum: u32) -> bool {
+        // An inclusive comparison accepts black against black even when the ratio exceeds one.
+        (minimum == 0 && self.comparison == Comparison::OrMore) || self.is_reached(minimum, maximum)
     }
 }
 
@@ -219,6 +226,7 @@ impl CriticalDifference {
     /// cd/m2, reaches the critical difference. `brighter` must not be below
     /// `darker`.
     #[must_use]
+    #[inline]
     pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
         let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
         let below_the_level = self
@@ -229,6 +237,186 @@ impl CriticalDifference {
         } else {
             self.bright_state_contrast
                 .is_some_and(|contrast| contrast.is_reached(darker, brighter))
+        }
+    }
+
+    /// The lower of the two darker-state cutoffs in units of 1/65,536 cd/m2,
+    /// when `self` and `other` have the same `least_change_cd_m2` and differ
+    /// only at or above some darker-state level. Returns `None` when they are
+    /// equal, their `least_change_cd_m2` differs, or their cutoff exceeds `u32`.
+    pub(crate) fn disagreement_cutoff(self, other: Self) -> Option<u32> {
+        if self == other || self.least_change_cd_m2 != other.least_change_cd_m2 {
+            return None;
+        }
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        let to_units = |level: Option<u32>| level.map_or(u64::MAX, |cd| u64::from(cd) * units);
+        let cutoff =
+            to_units(self.darker_state_below_cd_m2).min(to_units(other.darker_state_below_cd_m2));
+        u32::try_from(cutoff).ok()
+    }
+
+    /// Whether `self` and `other` (with `disagreement_cutoff == Some(cutoff)`)
+    /// can disagree on any pair `(darker, brighter)` from a set whose maximum
+    /// luminance is `max_luminance` and whose minimum luminance at or above
+    /// `cutoff` is `min_at_or_above`.
+    pub(crate) fn can_disagree_within(
+        self,
+        other: Self,
+        min_at_or_above: Option<u32>,
+        max_luminance: u32,
+    ) -> bool {
+        let Some(darker) = min_at_or_above else {
+            return false;
+        };
+        if max_luminance < darker {
+            return false;
+        }
+        let least_change =
+            u64::from(self.least_change_cd_m2) * u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        if self.darker_state_below_cd_m2 != other.darker_state_below_cd_m2
+            && u64::from(max_luminance - darker) >= least_change
+        {
+            return true;
+        }
+        self.bright_state_contrast
+            .is_some_and(|contrast| contrast.possible_between(darker, max_luminance))
+            || other
+                .bright_state_contrast
+                .is_some_and(|contrast| contrast.possible_between(darker, max_luminance))
+    }
+
+    /// Whether any pair of luminances in `min_luminance..=max_luminance` can
+    /// reach this critical difference.
+    pub(crate) fn has_possible_edge(self, min_luminance: u32, max_luminance: u32) -> bool {
+        if min_luminance == max_luminance {
+            return self.is_reached(min_luminance, max_luminance);
+        }
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        let cutoff = self
+            .darker_state_below_cd_m2
+            .map_or(u64::MAX, |cd| u64::from(cd) * units);
+        if u64::from(min_luminance) < cutoff
+            && u64::from(max_luminance - min_luminance)
+                >= u64::from(self.least_change_cd_m2) * units
+        {
+            return true;
+        }
+        if let Some(contrast) = self.bright_state_contrast {
+            let bright_min = u32::try_from(u64::from(min_luminance).max(cutoff));
+            if let Ok(darker) = bright_min
+                && darker <= max_luminance
+                && contrast.possible_between(darker, max_luminance)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Lower bound on brighter luminances that reach the critical difference against `darker`.
+    #[inline]
+    pub(crate) fn brighter_bound(self, darker: u32) -> ScanBound {
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        let below = self
+            .darker_state_below_cd_m2
+            .is_none_or(|level| u64::from(darker) < u64::from(level) * units);
+        if below {
+            let needed = u64::from(darker) + u64::from(self.least_change_cd_m2) * units;
+            return u32::try_from(needed).map_or(ScanBound::Never, ScanBound::Inclusive);
+        }
+        let Some(contrast) = self.bright_state_contrast else {
+            return ScanBound::Never;
+        };
+        let (num, den) = (
+            u128::from(contrast.numerator),
+            u128::from(contrast.denominator),
+        );
+        if num >= den {
+            return ScanBound::Compare;
+        }
+        let rhs = u128::from(darker) * (den + num);
+        let factor = den - num;
+        let min_b = match contrast.comparison {
+            Comparison::OrMore => rhs.div_ceil(factor),
+            Comparison::MoreThan => rhs / factor + 1,
+        };
+        u32::try_from(min_b.max(u128::from(darker))).map_or(ScanBound::Never, ScanBound::Inclusive)
+    }
+
+    /// Upper bound on darker luminances that reach `self` against `brighter`.
+    #[inline]
+    pub(crate) fn max_darker_reaching(self, brighter: u32) -> ScanBound {
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        let cutoff = self
+            .darker_state_below_cd_m2
+            .map_or(u64::MAX, |level| u64::from(level) * units);
+        let least = u64::from(self.least_change_cd_m2) * units;
+        let cand_below = if cutoff > 0 && u64::from(brighter) >= least {
+            let bound = (u64::from(brighter) - least).min(cutoff - 1);
+            Some(u32::try_from(bound).expect("bounded by brighter"))
+        } else {
+            None
+        };
+        if u64::from(brighter) >= cutoff
+            && self
+                .bright_state_contrast
+                .is_some_and(|c| c.numerator >= c.denominator)
+        {
+            return ScanBound::Compare;
+        }
+        let cand_above = self.bright_state_contrast.and_then(|contrast| {
+            if u64::from(brighter) < cutoff {
+                return None;
+            }
+            let (num, den) = (
+                u128::from(contrast.numerator),
+                u128::from(contrast.denominator),
+            );
+            let rhs = u128::from(brighter) * (den - num);
+            let factor = den + num;
+            let max_d = match contrast.comparison {
+                Comparison::OrMore => rhs / factor,
+                Comparison::MoreThan => rhs.checked_sub(1)? / factor,
+            };
+            (max_d >= u128::from(cutoff)).then(|| {
+                u32::try_from(max_d.min(u128::from(brighter))).expect("bounded by brighter")
+            })
+        });
+        match (cand_below, cand_above) {
+            (Some(b), None) => ScanBound::Inclusive(b),
+            (None, None) => ScanBound::Never,
+            (Some(b), Some(a)) if u64::from(b) + 1 == cutoff => ScanBound::Inclusive(a),
+            (None, Some(a)) if cutoff == 0 => ScanBound::Inclusive(a),
+            _ => ScanBound::Compare,
+        }
+    }
+}
+
+/// An inclusive threshold for one direction of a pattern scan. Some contrasts have
+/// no single threshold, so those pairs use the rule's comparison directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScanBound {
+    Never,
+    Inclusive(u32),
+    Compare,
+}
+
+impl ScanBound {
+    #[inline]
+    pub(crate) fn rises(self, critical: CriticalDifference, darker: u32, brighter: u32) -> bool {
+        match self {
+            Self::Inclusive(minimum) => brighter >= minimum,
+            Self::Never => false,
+            Self::Compare => critical.is_reached(darker, brighter),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn falls(self, critical: CriticalDifference, darker: u32, brighter: u32) -> bool {
+        match self {
+            Self::Inclusive(maximum) => darker <= maximum,
+            Self::Never => false,
+            Self::Compare => critical.is_reached(darker, brighter),
         }
     }
 }
@@ -360,20 +548,20 @@ impl StrengthLimit {
     /// cd/m2, breaks the limit. `brighter` must not be below `darker`.
     #[must_use]
     pub fn is_exceeded(self, darker: u32, brighter: u32) -> bool {
-        let units = u128::from(LUMINANCE_UNITS_PER_CD_M2);
-        let change = u128::from(brighter.saturating_sub(darker));
-        let darker = u128::from(darker);
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        let change = u64::from(brighter.saturating_sub(darker));
+        let darker = u64::from(darker);
         let share = self
             .bright_state_share
-            .filter(|share| darker >= u128::from(share.darker_state_from_cd_m2) * units);
+            .filter(|share| darker >= u64::from(share.darker_state_from_cd_m2) * units);
         match share {
             Some(share) => self.comparison.is_broken(
-                change * u128::from(share.denominator),
-                darker * u128::from(share.numerator),
+                change * u64::from(share.denominator),
+                darker * u64::from(share.numerator),
             ),
             None => self
                 .comparison
-                .is_broken(change, u128::from(self.change_cd_m2) * units),
+                .is_broken(change, u64::from(self.change_cd_m2) * units),
         }
     }
 }
@@ -1010,5 +1198,49 @@ impl RuleSet {
             | LenientReading::DurationFromTheOldestRun
             | LenientReading::RedShareInOwnPrimariesAlone => None,
         })
+    }
+}
+
+#[cfg(test)]
+mod critical_difference_tests {
+    use super::{Comparison, CriticalDifference, MichelsonContrast};
+
+    #[test]
+    fn scan_thresholds_match_the_critical_difference_on_both_sides_of_the_cutoff() {
+        let levels = [0, 1, 2, 3, 65_535, 65_536, 65_537, 131_072, u32::MAX];
+        for (numerator, denominator) in [(1, 1), (2, 1), (0, 0), (1, 0), (0, 1), (1, 2)] {
+            for comparison in [Comparison::OrMore, Comparison::MoreThan] {
+                for cutoff in [None, Some(0), Some(1), Some(u32::MAX)] {
+                    let critical = CriticalDifference {
+                        least_change_cd_m2: 1,
+                        darker_state_below_cd_m2: cutoff,
+                        bright_state_contrast: Some(MichelsonContrast {
+                            numerator,
+                            denominator,
+                            comparison,
+                        }),
+                    };
+                    for &darker in &levels {
+                        for &brighter in levels.iter().filter(|&&level| level >= darker) {
+                            let expected = critical.is_reached(darker, brighter);
+                            if expected {
+                                assert!(
+                                    critical.has_possible_edge(darker, brighter),
+                                    "frame range excluded {critical:?} {darker} {brighter}"
+                                );
+                            }
+                            let rise = critical
+                                .brighter_bound(darker)
+                                .rises(critical, darker, brighter);
+                            let fall = critical
+                                .max_darker_reaching(brighter)
+                                .falls(critical, darker, brighter);
+                            assert_eq!(rise, expected, "rise {critical:?} {darker} {brighter}");
+                            assert_eq!(fall, expected, "fall {critical:?} {darker} {brighter}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

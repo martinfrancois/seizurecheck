@@ -191,7 +191,8 @@ changing pattern whose bottom moves across a whole tile.
 `frame_rates.rs` end their pattern 2 rows after a tile edge. `a_tile_that_holds_the_last_two_lines_of_a_pattern_is_its_edge`
 in `crates/seizurecheck-core/src/pattern/frame_map.rs` and
 `an_edge_tile_counts_toward_the_one_pattern_it_is_the_edge_of` in `area.rs` test the rule, and
-`every_test_of_the_set_gives_its_expected_verdicts_and_warnings` the negatives.
+the four tests `every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_<n>`
+the negatives.
 
 ## Pros and Cons of the Options
 

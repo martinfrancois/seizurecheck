@@ -11,9 +11,10 @@ pub(super) mod plateau;
 
 use super::area::{self, AreaScratch, FramePatterns, PixelStats};
 use super::band::Band;
+use super::dot_rows::Projection;
 use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
 use super::motion::{Class, MotionWindow, Planes};
-use super::scan::{Chains, Staging};
+use super::scan::{ChainSample, Chains, Staging};
 use super::still::{GreyCodes, Observed, Stillness};
 use super::timeline::Timeline;
 use crate::bands::Bands;
@@ -41,6 +42,7 @@ pub(crate) struct DetectorKey {
 struct Pending {
     number: u32,
     dropped: Dropped,
+    classes_changed: bool,
 }
 
 /// A full-frame pattern established by the repeated luminance plane.
@@ -87,7 +89,7 @@ impl Measured<'_> {
 }
 
 /// One detector and its state.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct PatternDetector {
     pub(crate) key: DetectorKey,
     /// The pair counts its rule sets ask for, fewest first. The first is `key.least_pairs`.
@@ -98,18 +100,29 @@ pub(crate) struct PatternDetector {
     map: Vec<MapPixel>,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
+    /// What the tile tests dropped on the most recently scanned frame.
+    last_dropped: Dropped,
+    /// Both maps have no pattern pixels after consecutive clears.
+    both_maps_empty: bool,
+    /// Whether `map` is currently all empty (`MapPixel::default()`).
+    map_is_empty: bool,
+    /// The verified dot rows of the most recently scanned frame.
+    projection: Option<Projection>,
     before: Vec<MapPixel>,
     /// The frame at which each pixel became a pattern pixel, from 1; 0 for never.
     first: Vec<u32>,
-    /// The frame at which it last was one; 0 for never.
+    /// For an absent pixel, its last frame in the pattern, or 0 if it never appeared.
     last: Vec<u32>,
-    motion: MotionWindow,
+    /// Motion history starts at the first frame with a mapped pattern pixel.
+    motion: Option<MotionWindow>,
     classes: Vec<Class>,
     stillness: Stillness,
     plateau: plateau::PlateauMotion,
     hold: held::Hold,
     pending: Option<Pending>,
     area: AreaScratch,
+    /// The maturity cutoff used to count the current map and its stripe ownership.
+    area_cutoff: Option<u32>,
     found: FramePatterns,
 }
 
@@ -132,16 +145,21 @@ impl PatternDetector {
             tiles,
             map: vec![MapPixel::default(); pixels],
             roles: Vec::new(),
+            last_dropped: Dropped::default(),
+            both_maps_empty: false,
+            map_is_empty: true,
+            projection: None,
             before: Vec::new(),
             first: vec![0; pixels],
             last: vec![0; pixels],
-            motion: MotionWindow::new(tiles, width, pixels),
-            classes: Vec::new(),
+            motion: None,
+            classes: vec![Class::Stationary; tiles.count()],
             stillness: Stillness::new(tiles, width, pixels, grey),
             plateau: plateau::PlateauMotion::default(),
             hold: held::Hold::default(),
             pending: None,
             area: AreaScratch::default(),
+            area_cutoff: None,
             found: FramePatterns::default(),
         }
     }
@@ -149,6 +167,7 @@ impl PatternDetector {
     /// Asks for the pixels with `pairs` or more to be counted apart.
     pub(crate) fn ask_for(&mut self, pairs: u8) {
         if !self.pairs.contains(&pairs) {
+            self.area_cutoff = None;
             self.pairs.push(pairs);
             self.pairs.sort_unstable();
         }
@@ -161,10 +180,16 @@ impl PatternDetector {
     }
 
     /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame identity, luminance bounds, repeat hint, timeline, threads and shared staging"
+    )]
     pub(crate) fn scan(
         &mut self,
         number: u32,
         luminance: &[u32],
+        same_luminance_as_before: bool,
+        (frame_min, frame_max): (u32, u32),
         timeline: &Timeline,
         bands: &Bands,
         staging: &mut Staging,
@@ -176,93 +201,109 @@ impl PatternDetector {
             dot_rows,
             tracks,
         } = staging;
-        let (pattern_plane, dot_pitch) =
-            super::dot_rows::plane(luminance, &self.band, bands, dot_rows);
-        let chains =
-            chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
         let has_before = number > 1;
-        if has_before {
-            core::mem::swap(&mut self.map, &mut self.before);
-            self.map.resize(self.before.len(), MapPixel::default());
-        }
         let critical = self.key.critical_difference;
-        let band = &self.band;
-        let dropped = frame_map::build(
-            chains,
-            |chains, direction| {
-                chains.scan(direction, pattern_plane, critical, band, bands, samples);
-            },
-            self.tiles,
-            MapRule {
-                strong_pairs: self.key.least_pairs,
-                finest: self.band.finest,
-                checkerboards_exempt: self.key.checkerboards_exempt,
-                dot_pitch,
-            },
-            bands,
-            &mut self.map,
-            &mut self.roles,
-        );
+        // Reusing a verdict here would miss the start of a mature pattern. See
+        // docs/adr/0376-reuse-pattern-measurements-on-repeated-pictures.md.
+        let can_reuse_map = same_luminance_as_before && has_before;
+        // On a repeated map every mapped pixel keeps its first frame. Stripe claims can
+        // expire during a repeat, so only reuse sums from a frame without claims.
+        if !can_reuse_map || self.plateau.has_any_claim {
+            self.area_cutoff = None;
+        }
+        let has_possible_edge = critical.has_possible_edge(frame_min, frame_max);
+        let (pattern_plane, dropped) = if can_reuse_map {
+            // Motion reads stripe levels from the same projection that produced the map.
+            // Other detectors share the projection buffer and may have overwritten it.
+            let plane = self.projection.map_or(luminance, |projection| {
+                projection.apply(luminance, bands, dot_rows)
+            });
+            (plane, self.last_dropped)
+        } else if !has_possible_edge {
+            self.clear_map(has_before);
+            (luminance, Dropped::default())
+        } else {
+            self.scan_map(luminance, has_before, bands, chains, samples, dot_rows)
+        };
+        let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
+        let observe_plateau = |plateau: &mut plateau::PlateauMotion| {
+            if same_luminance_as_before && has_before {
+                plateau.observe_repeat(turn_from, bands);
+            } else if !has_possible_edge {
+                plateau.observe_empty(luminance.len());
+            } else {
+                plateau.observe(luminance, critical, number, turn_from, bands);
+            }
+        };
+        if self.motion.is_none() && self.map_is_empty {
+            self.pending = Some(Pending {
+                number,
+                dropped,
+                classes_changed: false,
+            });
+            // Flat stripes can acquire ownership before any tile has enough pairs for its map.
+            observe_plateau(&mut self.plateau);
+            return;
+        }
         // An absence counts as a gap while the frame after the last showing started less than
         // the time on screen ago.
         let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
-        returned.resize(luminance.len(), false);
-        // Each pixel reads and writes only its own entries, so each band writes its own pixels.
-        let jobs = bands
-            .of(&self.map)
-            .zip(bands.of_mut(&mut self.first))
-            .zip(bands.of_mut(&mut self.last))
-            .zip(bands.of_mut(returned.as_mut_slice()))
-            .collect();
-        bands.run(jobs, |(((map, first), last), returned)| {
-            for (((map, first), last), returned) in map.iter().zip(first).zip(last).zip(returned) {
-                *returned = false;
-                if map.pairs == 0 {
-                    continue;
-                }
-                let gap = *last != 0 && *last + 1 >= gap_from;
-                *returned = gap && *last + 1 != number;
-                if !gap {
-                    *first = number;
-                }
-                *last = number;
-            }
-        });
+        self.update_presence(number, gap_from, can_reuse_map, bands, returned);
         let window_from = timeline.oldest_within(number, super::motion::WINDOW);
         let planes = Planes {
-            before: has_before.then_some(self.before.as_slice()),
+            before: has_before.then_some(if can_reuse_map {
+                &self.map
+            } else {
+                &self.before
+            }),
             now: &self.map,
             returned: returned.as_slice(),
             luminance: pattern_plane,
             width: self.width,
             critical: self.key.critical_difference,
         };
-        let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
-        self.motion
-            .push_sharing_tracks(number, planes, window_from, turn_from, bands, tracks);
-        self.stillness.observe(
-            Observed {
-                number,
-                map: &self.map,
-                last: &self.last,
-                gap_from,
-                memory_from: turn_from,
-                luminance,
-                least_change: i64::from(self.key.critical_difference.least_change_cd_m2)
-                    * i64::from(LUMINANCE_UNITS_PER_CD_M2),
-            },
-            bands,
-        );
-        self.motion
-            .classes(self.stillness.still(), &mut self.classes);
-        self.plateau.observe(
-            luminance,
-            self.key.critical_difference,
+        let observed = Observed {
             number,
-            turn_from,
-            bands,
+            map: &self.map,
+            last: &self.last,
+            gap_from,
+            memory_from: turn_from,
+            luminance,
+            least_change: i64::from(self.key.critical_difference.least_change_cd_m2)
+                * i64::from(LUMINANCE_UNITS_PER_CD_M2),
+        };
+        let motion = self.motion.get_or_insert_with(|| {
+            MotionWindow::after_empty_frames(self.tiles, self.width, luminance.len(), number - 1)
+        });
+        let stillness = &mut self.stillness;
+        let plateau = &mut self.plateau;
+        // Motion, stillness, and plateau mutate disjoint state and read immutable planes,
+        // so overlap them on the worker pool while keeping each stage deterministic.
+        bands.join(
+            || {
+                motion.push_sharing_tracks_with_repeat(
+                    number,
+                    planes,
+                    can_reuse_map,
+                    window_from,
+                    turn_from,
+                    bands,
+                    tracks,
+                );
+            },
+            || {
+                bands.join(
+                    || stillness.observe_with_repeat(observed, same_luminance_as_before, bands),
+                    || observe_plateau(plateau),
+                );
+            },
         );
-        self.pending = Some(Pending { number, dropped });
+        let classes_changed = motion.classes(self.stillness.still(), &mut self.classes);
+        self.pending = Some(Pending {
+            number,
+            dropped,
+            classes_changed,
+        });
     }
 
     /// Measures the patterns of the frame scanned last, which ended at `end` in ticks of the
@@ -275,20 +316,37 @@ impl PatternDetector {
     ) -> Option<Measured<'_>> {
         let pending = self.pending.take()?;
         let on_screen_from = timeline.newest_before(end, self.key.time_on_screen);
-        area::find(
-            &self.map,
-            &self.plateau.claim,
-            &self.first,
-            on_screen_from,
-            &self.classes,
-            &self.roles,
-            self.width,
-            self.tiles,
-            &self.pairs,
-            bands,
-            &mut self.area,
-            &mut self.found,
-        );
+        if self.map_is_empty {
+            self.area.clear(self.tiles, &mut self.found);
+        } else if self.area_cutoff.is_some_and(|previous| {
+            previous <= on_screen_from && on_screen_from < self.area.next_onset
+        }) {
+            if pending.classes_changed {
+                self.area.components(
+                    [self.width, self.map.len() / self.width],
+                    self.tiles,
+                    &self.classes,
+                    &self.roles,
+                    &mut self.found,
+                );
+            }
+        } else {
+            area::find(
+                &self.map,
+                &self.plateau.claim,
+                &self.first,
+                on_screen_from,
+                &self.classes,
+                &self.roles,
+                self.width,
+                self.tiles,
+                &self.pairs,
+                bands,
+                &mut self.area,
+                &mut self.found,
+            );
+        }
+        self.area_cutoff = Some(on_screen_from);
         let observation = self.hold.at(pending.number);
         let (held, dots) = match observation {
             Some(held::Observation::Stripes(stats))
@@ -335,8 +393,207 @@ impl PatternDetector {
         })
     }
 
-    /// The band the detector measures periods against.
-    pub(crate) fn band(&self) -> &Band {
-        &self.band
+    /// Clears the current frame map when no luminance pair in the frame can reach the critical
+    /// difference.
+    fn clear_map(&mut self, has_before: bool) {
+        if has_before {
+            if !(self.map_is_empty && self.both_maps_empty) {
+                core::mem::swap(&mut self.map, &mut self.before);
+                self.map.resize(self.before.len(), MapPixel::default());
+                self.map.fill(MapPixel::default());
+                self.both_maps_empty = self.map_is_empty;
+            }
+        } else if !self.map_is_empty {
+            self.map.fill(MapPixel::default());
+        }
+        self.roles.resize(self.tiles.count(), TileRole::Dropped);
+        self.roles.fill(TileRole::Dropped);
+        self.map_is_empty = true;
+        self.projection = None;
+        self.last_dropped = Dropped::default();
+    }
+
+    /// Runs the full dot-row and four-direction chain scan into `self.map` and `self.roles`.
+    fn scan_map<'a>(
+        &mut self,
+        luminance: &'a [u32],
+        has_before: bool,
+        bands: &Bands,
+        chains: &mut Option<Chains>,
+        samples: &mut Vec<ChainSample>,
+        dot_rows: &'a mut Vec<u32>,
+    ) -> (&'a [u32], Dropped) {
+        let critical = self.key.critical_difference;
+        let band = &self.band;
+        self.projection = Projection::find(luminance, self.width, band);
+        let pattern_plane = self.projection.map_or(luminance, |projection| {
+            projection.apply(luminance, bands, dot_rows)
+        });
+        let chains =
+            chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
+        if has_before {
+            core::mem::swap(&mut self.map, &mut self.before);
+            self.map.resize(self.before.len(), MapPixel::default());
+        }
+        let dropped = frame_map::build(
+            chains,
+            |chains, direction| {
+                chains.scan(direction, pattern_plane, critical, band, bands, samples);
+            },
+            self.tiles,
+            MapRule {
+                strong_pairs: self.key.least_pairs,
+                finest: self.band.finest,
+                checkerboards_exempt: self.key.checkerboards_exempt,
+                dot_pitch: self.projection.map(|projection| projection.pitch),
+            },
+            bands,
+            &mut self.map,
+            &mut self.roles,
+        );
+        self.both_maps_empty = false;
+        self.map_is_empty = self.roles.iter().all(|&role| role == TileRole::Dropped);
+        self.last_dropped = dropped;
+        (pattern_plane, dropped)
+    }
+
+    /// Updates per-pixel `first`, `last`, and `returned` presence markers for frame `number`.
+    fn update_presence(
+        &mut self,
+        number: u32,
+        gap_from: u32,
+        can_reuse_map: bool,
+        bands: &Bands,
+        returned: &mut Vec<bool>,
+    ) {
+        returned.resize(self.map.len(), false);
+        if can_reuse_map {
+            returned.fill(false);
+            return;
+        }
+        if number == 1 {
+            bands.map(&mut self.first, |start, first| {
+                for (first, map) in first.iter_mut().zip(&self.map[start..]) {
+                    *first = u32::from(map.pairs != 0);
+                }
+            });
+            returned.fill(false);
+            return;
+        }
+        let jobs = bands
+            .of(&self.map)
+            .zip(bands.of(&self.before))
+            .zip(bands.of_mut(&mut self.first))
+            .zip(bands.of_mut(&mut self.last))
+            .zip(bands.of_mut(returned.as_mut_slice()))
+            .collect();
+        bands.run(jobs, |((((map, before), first), last), returned)| {
+            for i in 0..map.len() {
+                returned[i] = false;
+                if before[i].pairs != 0 {
+                    if map[i].pairs == 0 {
+                        last[i] = number - 1;
+                    }
+                } else if map[i].pairs != 0 {
+                    let gap = last[i] != 0 && last[i] + 1 >= gap_from;
+                    returned[i] = gap;
+                    if !gap {
+                        first[i] = number;
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::TimeBase;
+    use crate::pattern::scan::tests::CRITICAL;
+    use crate::viewing_condition::ViewingCondition;
+
+    #[test]
+    fn a_repeated_map_measures_each_frame_as_a_fresh_scan_does() {
+        let (width, height) = (128, 64);
+        let band = Band::new(ViewingCondition::Default, 128, 64);
+        let bands = Bands::new(width);
+        let levels: Vec<_> = (0..=255)
+            .map(|code| code * LUMINANCE_UNITS_PER_CD_M2)
+            .collect();
+        let key = DetectorKey {
+            photometry: 0,
+            critical_difference: CRITICAL,
+            least_pairs: 6,
+            checkerboards_exempt: true,
+            time_on_screen: Interval::fraction(1, 2),
+        };
+        let mut cached =
+            PatternDetector::new(key, band, width, width * height, GreyCodes::new(levels));
+        cached.ask_for(9);
+        let mut rescanned = cached.clone();
+        let mut staging = Staging::default();
+        let mut timeline = Timeline::new(TimeBase::new(1, 20).unwrap());
+        let bright = 200 * LUMINANCE_UNITS_PER_CD_M2;
+        let blank = vec![0; width * height];
+        let stripes = |phase: usize| {
+            (0..width * height)
+                .map(|i| {
+                    if ((i % width + phase) / 3).is_multiple_of(2) {
+                        bright
+                    } else {
+                        0
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let one = stripes(0);
+        let two = stripes(1);
+        // Hold past maturity, move both ways, then return after a gap.
+        let sequence = [
+            (&blank, 3),
+            (&one, 13),
+            (&two, 1),
+            (&one, 16),
+            (&blank, 3),
+            (&one, 13),
+        ];
+        let mut saw_pattern = false;
+        for (plane, length) in sequence {
+            for repeat in 0..length {
+                let pts = i64::from(timeline.frames());
+                timeline.push(pts);
+                let range = (0, *plane.iter().max().unwrap());
+                let number = timeline.frames();
+                cached.scan(
+                    number,
+                    plane,
+                    repeat > 0,
+                    range,
+                    &timeline,
+                    &bands,
+                    &mut staging,
+                );
+                rescanned.scan(number, plane, false, range, &timeline, &bands, &mut staging);
+                assert_eq!(
+                    cached.classes, rescanned.classes,
+                    "motion at frame {number}"
+                );
+                assert_eq!(
+                    cached.plateau.claim, rescanned.plateau.claim,
+                    "claims at frame {number}"
+                );
+                let end = i128::from(pts + 1);
+                let cached = cached.measure(end, &timeline, &bands).unwrap();
+                let rescanned = rescanned.measure(end, &timeline, &bands).unwrap();
+                assert_eq!(cached.dropped, rescanned.dropped);
+                assert_eq!(
+                    cached.patterns, rescanned.patterns,
+                    "areas at frame {number}"
+                );
+                saw_pattern |= !cached.patterns.patterns.is_empty();
+            }
+        }
+        assert!(saw_pattern);
     }
 }

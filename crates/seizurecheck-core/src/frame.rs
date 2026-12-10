@@ -330,6 +330,17 @@ fn check_plane(plane: Plane, samples: &[u16], expected: usize, max: u16) -> Resu
             found: samples.len(),
         });
     }
+    // A maximum reduces in parallel across samples. Only an invalid plane needs
+    // a second pass to identify the first out-of-range value for its diagnostic.
+    if max == u16::MAX
+        || samples
+            .iter()
+            .copied()
+            .max()
+            .is_none_or(|value| value <= max)
+    {
+        return Ok(());
+    }
     match samples.iter().copied().find(|&sample| sample > max) {
         Some(value) => Err(FrameError::SampleOutOfRange { plane, value, max }),
         None => Ok(()),

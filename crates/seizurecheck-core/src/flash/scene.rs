@@ -55,6 +55,10 @@ impl SceneChanges {
     /// darken, so it continues no scene change and none continues it. With the direction of its larger
     /// part, a picture with equal parts that inverts would be one run and
     /// pass at any rate, see ADR 0338.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame transitions, origins, luminance, size, frame number, window and thread bands"
+    )]
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
@@ -63,19 +67,35 @@ impl SceneChanges {
         frame_pixels: u64,
         now: FrameNumber,
         window_from: FrameNumber,
+        bands: &Bands,
     ) -> Option<u64> {
         let strength = self.strength;
-        let mut rising: u64 = 0;
-        let mut falling: u64 = 0;
-        for ((transition, &origin), &luminance) in transitions.iter().zip(origins).zip(luminance) {
-            match transition {
-                Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => rising += 1,
-                Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
-                    falling += 1;
+        let jobs = bands
+            .of(transitions)
+            .zip(bands.of(origins))
+            .zip(bands.of(luminance))
+            .collect();
+        let counts = bands.run(jobs, |((transitions, origins), luminance)| {
+            let mut rising: u64 = 0;
+            let mut falling: u64 = 0;
+            for ((transition, &origin), &luminance) in
+                transitions.iter().zip(origins).zip(luminance)
+            {
+                match transition {
+                    Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => {
+                        rising += 1;
+                    }
+                    Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
+                        falling += 1;
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
+            (rising, falling)
+        });
+        let (rising, falling) = counts
+            .into_iter()
+            .fold((0_u64, 0_u64), |(r, f), (br, bf)| (r + br, f + bf));
         let taking_part = rising + falling;
         if !self.rule.area.is_exceeded(taking_part, frame_pixels) {
             return None;

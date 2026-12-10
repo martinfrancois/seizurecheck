@@ -2,11 +2,16 @@
 # The checks CI runs, in one place. ci/run executes this file in the CI
 # container; .github/workflows/ci.yml calls it on every platform.
 #
-#   ci/check.sh            every check
-#   ci/check.sh platform   only the checks that compile and run the code
+#   ci/check.sh                   every check
+#   ci/check.sh platform          only the checks that compile and run the code
+#   ci/check.sh all <part>        one part of every check
+#   ci/check.sh platform <part>   one part of the checks that compile and run the code
+#   ci/check.sh parts             the numbers of the parts, one per line
 #
 # The macOS and Windows jobs run `platform`. The other checks read text that
-# is the same on every platform, so the Linux job runs them once.
+# is the same on every platform, so the Linux job runs them once. The hosted
+# jobs run the parts side by side, one runner each; together the parts run
+# every check of the command without a part.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -114,7 +119,69 @@ finish_real_footage() {
   return "$status"
 }
 
+# The tests that hosted runners take longest for, in groups of about equal time. Part <n> runs
+# the tests of seizurecheck-core whose names contain a filter of group <n> and no filter of an
+# earlier group, so no test runs in two parts. Part 0 runs every other test and every check that
+# is not a test, so no test is left out either. A filter is a part of a test's name, as
+# `cargo test -- <filter>` takes it. See
+# docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
+test_groups=(
+  "oscillation::"
+  "pulse:: frame_rates:: tile_edges:: warnings_in_share_0"
+  "result_digest:: trace:: generated_digest:: motion_acceptance:: motion:: warnings_in_share_2 warnings_in_share_3 time_range:: default_viewing::"
+)
+
+# The libtest arguments of part $1, one per line: its own filters, then a --skip for each filter
+# of the earlier groups, or for part 0 a --skip for every filter.
+part_test_arguments() {
+  local part=$1 group filter
+  if [ "$part" -gt 0 ]; then
+    # Word splitting on purpose: a group is a list of filters, and no filter holds a space.
+    # shellcheck disable=SC2086
+    set -- ${test_groups[$((part - 1))]}
+    # An empty group would give no filter, and the part would run every test of the later parts.
+    if [ $# -eq 0 ]; then
+      echo "ci/check.sh: group $part of test_groups has no filter" >&2
+      return 1
+    fi
+    printf '%s\n' "$@"
+  fi
+  for ((group = 0; group < ${#test_groups[@]}; group++)); do
+    if [ "$part" -gt 0 ] && [ "$group" -ge $((part - 1)) ]; then
+      break
+    fi
+    # shellcheck disable=SC2086
+    for filter in ${test_groups[$group]}; do
+      printf -- '--skip\n%s\n' "$filter"
+    done
+  done
+}
+
+# Filter the core crate only. Part 0 runs the other workspace packages without a filter.
+part_tests() {
+  local listed arguments=() argument
+  # Read into a variable first, so that a failure of part_test_arguments stops the check.
+  listed="$(part_test_arguments "$1")"
+  while IFS= read -r argument; do
+    arguments+=("$argument")
+  done <<<"$listed"
+  step cargo test --locked -p seizurecheck-core -- "${arguments[@]}"
+}
+
 platform_checks() {
+  local part=${1:-} platform=${2:-}
+  if [ -n "$part" ] && [ "$part" != 0 ]; then
+    # xtask reads Linux /proc to choose a limit. On both native runners it returns the core
+    # tests' own default. Skip building xtask there, and keep any limit the caller supplied.
+    if [[ "$platform" != macos-15 && "$platform" != windows-2025 ]]; then
+      test_memory_limit
+    fi
+    if [ "$part" = remainder ]; then
+      part=0
+    fi
+    part_tests "$part"
+    return
+  fi
   # seizurecheck-decode links the FFmpeg libraries this puts in place. It downloads
   # them once and does nothing on a later run.
   step cargo xtask fetch-ffmpeg
@@ -127,7 +194,14 @@ platform_checks() {
   if [ "$footage_when" = beside ]; then
     start_real_footage
   fi
-  step cargo test --locked --workspace
+  if [ -n "$part" ]; then
+    step cargo test --locked --workspace --exclude seizurecheck-core
+    if [ "$platform" != windows-2025 ]; then
+      part_tests 0
+    fi
+  else
+    step cargo test --locked --workspace
+  fi
   # The program of this platform gives the report the release archives must give, see
   # docs/adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md
   step cargo xtask smoke-test
@@ -148,20 +222,40 @@ fuzz_target_checks() {
   step cargo fuzz build -s none --fuzz-dir crates/seizurecheck-decode/fuzz decode
 }
 
+if [ "${1:-}" = parts ]; then
+  seq 0 "${#test_groups[@]}"
+  if [ "${2:-}" = windows-2025 ]; then
+    echo remainder
+  fi
+  exit 0
+fi
+
+part="${2:-}"
+# At most two digits, so that the comparison cannot overflow.
+if [ -n "$part" ] && ! [[ "${1:-}" = platform && "${3:-}" = windows-2025 && "$part" = remainder ]] &&
+  ! [[ "$part" =~ ^(0|[1-9][0-9]?)$ && "$part" -le ${#test_groups[@]} ]]; then
+  echo "ci/check.sh: there is no part $part; the parts are 0 to ${#test_groups[@]}" >&2
+  exit 64
+fi
+
 case "${1:-all}" in
   all)
-    portable_checks
-    platform_checks
-    # The README shows the demo's text; it must be what the program prints now. Once is enough:
-    # the platform jobs compare the verdicts themselves.
-    step docs/demo/record.sh check
-    fuzz_target_checks
+    if [ -n "$part" ] && [ "$part" -gt 0 ]; then
+      platform_checks "$part"
+    else
+      portable_checks
+      platform_checks "$part"
+      # The README shows the demo's text; it must be what the program prints now. Once is
+      # enough: the platform jobs compare the verdicts themselves.
+      step docs/demo/record.sh check
+      fuzz_target_checks
+    fi
     ;;
   platform)
-    platform_checks
+    platform_checks "$part" "${3:-}"
     ;;
   *)
-    echo "usage: ci/check.sh [all|platform]" >&2
+    echo "usage: ci/check.sh [all|platform] [<part>], or ci/check.sh parts" >&2
     exit 64
     ;;
 esac

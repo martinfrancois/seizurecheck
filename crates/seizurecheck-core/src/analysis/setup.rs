@@ -11,7 +11,7 @@ use crate::flash::concurrent::SmallBursts;
 use crate::flash::extended::ExtendedFlashingState;
 use crate::flash::scene::SceneChanges;
 use crate::frame::{FrameError, FrameFormat};
-use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, PatternRuleState, Staging};
+use crate::pattern::{Band, DetectorKey, GreyCodes, PatternRuleState, Staging};
 use crate::photometry::{
     LUMINANCE_UNITS_PER_CD_M2, PhotometricModel, RedTest, reads_the_red_share_in_bt709,
 };
@@ -22,7 +22,6 @@ use crate::rule_set::{
 use crate::viewing_condition::{ViewingCondition, Window};
 use core::num::NonZeroUsize;
 
-use super::Analyzer;
 use super::counting::{AdmissionRule, window_of};
 use super::red_cohorts::{self, CohortAdmission};
 use super::result::{AnalysisError, Stages};
@@ -31,8 +30,9 @@ use super::rule_state::{
     runs_over,
 };
 use super::spans::{Counts, Gate, Spans};
-use super::stages::{Detection, GradualRed};
+use super::stages::{CriticalStandIn, Detection, GradualRed};
 use super::tier::TierState;
+use super::{Analyzer, PatternStage};
 
 /// The reading of luminance transitions one state of a rule set counts, the
 /// red test its red rule goes by, and whether its findings join those of the
@@ -108,6 +108,8 @@ impl Analyzer {
             clock: Clock::new(longest_interval(rule_sets)),
             frames: 0,
             code_values: CodeValueHistory::new(format.bit_depth, pixels),
+            same_code_values_as_before: false,
+            ever_non_grey: false,
             photometries: Vec::new(),
             detections: Vec::new(),
             red_detections: Vec::new(),
@@ -156,6 +158,8 @@ impl Analyzer {
             analyzer.add_rule_set(rule_set, selection, Numbers::Sdr, Some(level), band, pixels);
         }
         analyzer.stand_in_for_merging_stages();
+        analyzer.stand_in_for_detection_stages();
+        analyzer.init_pattern_stages();
         Ok(analyzer)
     }
 
@@ -424,15 +428,52 @@ impl Analyzer {
         if let Some(index) = self.patterns.iter().position(|stage| stage.key == key) {
             return index;
         }
-        let grey = GreyCodes::new(self.photometries[key.photometry].photometer.grey_levels());
-        self.patterns.push(PatternDetector::new(
+        self.patterns.push(PatternStage {
             key,
+            pairs: vec![key.least_pairs],
             band,
-            self.frame.width,
+            width: self.frame.width,
             pixels,
-            grey,
-        ));
+            stand_in: None,
+            detector: None,
+        });
         self.patterns.len() - 1
+    }
+
+    /// Pairs pattern stages whose critical differences agree below a cutoff
+    /// and allocates detectors only for the active stages.
+    fn init_pattern_stages(&mut self) {
+        for index in 0..self.patterns.len() {
+            // Earlier stages have their final stand-ins. A stage retained after the video
+            // exceeds the SDR limit also precedes every stage discarded at that limit.
+            let candidate = (0..index).find_map(|cand| {
+                self.patterns[cand]
+                    .can_stand_in_for(&self.patterns[index])
+                    .map(|cutoff| CriticalStandIn {
+                        index: cand,
+                        cutoff,
+                    })
+            });
+            if let Some(stand_in) = candidate {
+                let pairs = self.patterns[index].pairs.clone();
+                for pair in pairs {
+                    self.patterns[stand_in.index].ask_for(pair);
+                }
+                let photometry = self.patterns[index].key.photometry;
+                self.photometries[photometry].watch_cutoff(stand_in.cutoff);
+                self.patterns[index].stand_in = Some(stand_in);
+            }
+        }
+        for stage in &mut self.patterns {
+            if stage.stand_in.is_none() {
+                let grey = GreyCodes::new(
+                    self.photometries[stage.key.photometry]
+                        .photometer
+                        .grey_levels(),
+                );
+                stage.activate(grey);
+            }
+        }
     }
 
     /// The state of `scene_rule` measured with `numbers`. Scene changes ask how strong a

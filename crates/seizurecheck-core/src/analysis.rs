@@ -24,7 +24,7 @@ use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::frame::{Frame, FrameFormat, Timestamp};
-use crate::pattern::{PatternDetector, Staging, Timeline};
+use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, Staging, Timeline};
 use crate::rule_set::Interval;
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
@@ -44,7 +44,9 @@ use counting::CountingStage;
 use rule_state::{RuleState, frame_pixels};
 use setup::Lengths;
 use spans::Gate;
-use stages::{CodeValueHistory, DetectionStage, PhotometryStage, RedDetectionStage};
+use stages::{
+    CodeValueHistory, CriticalStandIn, DetectionStage, PhotometryStage, RedDetectionStage,
+};
 
 pub use crate::flash::balance::BalancedTransitions;
 pub use crate::flash::counting::Bounds;
@@ -53,6 +55,54 @@ pub use result::{
     Analysis, AnalysisError, CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit,
     RuleSetResult, Stages, Verdict, Warning, WarningKind, not_checked,
 };
+
+/// One pattern detector slot: either active or standing in behind another whose
+/// critical difference agrees on every luminance pair seen so far.
+#[derive(Debug)]
+struct PatternStage {
+    key: DetectorKey,
+    pairs: Vec<u8>,
+    band: Band,
+    width: usize,
+    pixels: usize,
+    stand_in: Option<CriticalStandIn>,
+    detector: Option<PatternDetector>,
+}
+
+impl PatternStage {
+    fn ask_for(&mut self, pairs: u8) {
+        if !self.pairs.contains(&pairs) {
+            self.pairs.push(pairs);
+            self.pairs.sort_unstable();
+        }
+    }
+
+    fn can_stand_in_for(&self, other: &Self) -> Option<u32> {
+        (self.stand_in.is_none()
+            && self.key.photometry == other.key.photometry
+            && self.key.least_pairs == other.key.least_pairs
+            && self.key.checkerboards_exempt == other.key.checkerboards_exempt
+            && self.key.time_on_screen == other.key.time_on_screen)
+            .then(|| {
+                self.key
+                    .critical_difference
+                    .disagreement_cutoff(other.key.critical_difference)
+            })
+            .flatten()
+    }
+
+    fn activate(&mut self, grey: GreyCodes) {
+        let mut detector = PatternDetector::new(self.key, self.band, self.width, self.pixels, grey);
+        for &pairs in &self.pairs {
+            detector.ask_for(pairs);
+        }
+        self.detector = Some(detector);
+    }
+
+    fn band(&self) -> &Band {
+        &self.band
+    }
+}
 
 /// Checks the frames of one video against the selected rule sets.
 #[derive(Debug)]
@@ -67,6 +117,11 @@ pub struct Analyzer {
     /// saturated-red flag changed, see
     /// `docs/adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md`.
     code_values: CodeValueHistory,
+    /// Whether the newest frame has the exact same R'G'B' code values as the
+    /// frame immediately before it.
+    same_code_values_as_before: bool,
+    /// Whether any frame seen so far contained a non-grey pixel (`r != g || g != b`).
+    ever_non_grey: bool,
     photometries: Vec<PhotometryStage>,
     detections: Vec<DetectionStage>,
     red_detections: Vec<RedDetectionStage>,
@@ -82,7 +137,7 @@ pub struct Analyzer {
     scratch: Scratch,
     /// The timestamps of every frame, when a rule set checks patterns.
     timeline: Option<Timeline>,
-    patterns: Vec<PatternDetector>,
+    patterns: Vec<PatternStage>,
     /// The time range the analysis is limited to, when it is.
     limits: Option<Limits>,
     /// The frames whose findings are reported.
@@ -309,11 +364,15 @@ impl Analyzer {
             .get_or_insert_with(|| Timeline::new(timestamp.time_base));
         timeline.push(timestamp.pts);
         let number = timeline.frames();
-        for detector in &mut self.patterns {
-            let history = &self.photometries[detector.key.photometry].luminance;
-            let now = history.now();
-            if history.since(number - 1).next() == Some(now) {
-                detector.repeat(number, now);
+        for stage in &mut self.patterns {
+            let Some(detector) = stage.detector.as_mut() else {
+                continue;
+            };
+            let photometry = &self.photometries[stage.key.photometry];
+            if photometry.same_luminance_as_before
+                && photometry.frame_min_luminance < photometry.frame_max_luminance
+            {
+                detector.repeat(number, photometry.luminance.now());
             }
         }
         let frame_pixels = frame_pixels(self.frame);
@@ -326,17 +385,65 @@ impl Analyzer {
             self.gate,
             &self.bands,
         );
-        for detector in &mut self.patterns {
-            let luminance = self.photometries[detector.key.photometry].luminance.now();
+        self.part_from_pattern_stand_ins();
+        let timeline = self
+            .timeline
+            .as_ref()
+            .expect("the timeline was created above");
+        for stage in &mut self.patterns {
+            let Some(detector) = stage.detector.as_mut() else {
+                continue;
+            };
+            let photometry = &self.photometries[stage.key.photometry];
             detector.scan(
                 number,
-                luminance,
+                photometry.luminance.now(),
+                photometry.same_luminance_as_before,
+                (
+                    photometry.frame_min_luminance,
+                    photometry.frame_max_luminance,
+                ),
                 timeline,
                 &self.bands,
                 &mut self.pattern_staging,
             );
         }
     }
+
+    /// Detaches any pattern stage whose stand-in can now disagree with it on
+    /// the luminances seen up through the newest frame.
+    fn part_from_pattern_stand_ins(&mut self) {
+        for index in 0..self.patterns.len() {
+            let Some(stand_in) = self.patterns[index].stand_in else {
+                continue;
+            };
+            let stage_critical = self.patterns[index].key.critical_difference;
+            let stand_in_critical = self.patterns[stand_in.index].key.critical_difference;
+            let photometry = &self.photometries[self.patterns[index].key.photometry];
+            if !stand_in_critical.can_disagree_within(
+                stage_critical,
+                photometry.min_at_or_above(stand_in.cutoff),
+                photometry.video_max_luminance,
+            ) {
+                continue;
+            }
+            let mut cloned = self.patterns[stand_in.index]
+                .detector
+                .as_ref()
+                .expect("a stand-in pattern detector is active")
+                .clone();
+            cloned.key = self.patterns[index].key;
+            self.patterns[index].detector = Some(cloned);
+            self.patterns[index].stand_in = None;
+        }
+    }
+}
+
+/// The index of the pattern stage currently serving `index`.
+fn pattern_for(stages: &[PatternStage], index: usize) -> usize {
+    stages[index]
+        .stand_in
+        .map_or(index, |stand_in| stand_in.index)
 }
 
 /// Measures the patterns of the frame each detector scanned last, which
@@ -344,7 +451,7 @@ impl Analyzer {
 /// that read the detector, with whether `gate` reports the frame. The
 /// pixels are measured on the threads of `bands`.
 fn measure_patterns(
-    detectors: &mut [PatternDetector],
+    detectors: &mut [PatternStage],
     rules: &mut [RuleState],
     timeline: &Timeline,
     end: i128,
@@ -352,7 +459,13 @@ fn measure_patterns(
     gate: Gate,
     bands: &Bands,
 ) {
-    for (index, detector) in detectors.iter_mut().enumerate() {
+    let mapping: Vec<usize> = (0..detectors.len())
+        .map(|index| pattern_for(detectors, index))
+        .collect();
+    for (index, stage) in detectors.iter_mut().enumerate() {
+        let Some(detector) = stage.detector.as_mut() else {
+            continue;
+        };
         let Some(measured) = detector.measure(end, timeline, bands) else {
             continue;
         };
@@ -361,7 +474,7 @@ fn measure_patterns(
             timestamp: timeline.timestamp(measured.number),
         });
         for state in rules.iter_mut().filter_map(|rule| rule.pattern.as_mut()) {
-            if state.detector == index {
+            if mapping[state.detector] == index {
                 state.track(&measured, frame_pixels, reported);
             }
         }

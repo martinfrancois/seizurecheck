@@ -2,6 +2,7 @@
 //! it that its lookback reaches.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use super::clock::FrameNumber;
 
@@ -16,7 +17,7 @@ pub(crate) struct History<T> {
     /// The pixels of a frame.
     pixels: usize,
     /// The frames, oldest first, with the newest frame last.
-    frames: VecDeque<(FrameNumber, Vec<T>)>,
+    frames: VecDeque<(FrameNumber, Arc<Vec<T>>)>,
 }
 
 impl<T: Copy + Default> History<T> {
@@ -35,12 +36,29 @@ impl<T: Copy + Default> History<T> {
     pub(crate) fn start_frame(&mut self, number: FrameNumber, keep_from: FrameNumber) {
         let mut spare = None;
         while let Some((_, plane)) = self.frames.pop_front_if(|(oldest, _)| *oldest < keep_from) {
-            spare = Some(plane);
+            if Arc::strong_count(&plane) == 1 {
+                spare = Some(plane);
+            }
         }
         // A plane taken over from a dropped frame has the right size, and the
         // values of the new frame overwrite all of it.
-        let plane = spare.unwrap_or_else(|| vec![T::default(); self.pixels]);
+        let plane = spare.unwrap_or_else(|| Arc::new(vec![T::default(); self.pixels]));
         self.frames.push_back((number, plane));
+    }
+
+    /// Records the previous plane at a new frame number without copying its samples.
+    /// The caller has compared the two frames and the lookback retains the previous one.
+    pub(crate) fn repeat_frame(&mut self, number: FrameNumber, keep_from: FrameNumber) {
+        while self
+            .frames
+            .pop_front_if(|(oldest, _)| *oldest < keep_from)
+            .is_some()
+        {}
+        let (_, previous) = self
+            .frames
+            .back()
+            .expect("the previous frame is in the lookback");
+        self.frames.push_back((number, Arc::clone(previous)));
     }
 
     /// The newest frame.
@@ -54,7 +72,21 @@ impl<T: Copy + Default> History<T> {
     pub(crate) fn now_mut(&mut self) -> &mut [T] {
         self.frames
             .back_mut()
-            .map_or(&mut [], |(_, plane)| plane.as_mut_slice())
+            .map_or(&mut [], |(_, plane)| Arc::make_mut(plane).as_mut_slice())
+    }
+
+    /// The frame immediately before the newest (when its frame number is
+    /// `before`), together with the newest frame to write.
+    pub(crate) fn previous_and_now_mut(&mut self, before: FrameNumber) -> (Option<&[T]>, &mut [T]) {
+        let slice = self.frames.make_contiguous();
+        let Some(((_, now), rest)) = slice.split_last_mut() else {
+            return (None, &mut []);
+        };
+        let previous = rest
+            .last()
+            .filter(|(frame, _)| *frame == before)
+            .map(|(_, plane)| plane.as_slice());
+        (previous, Arc::make_mut(now).as_mut_slice())
     }
 
     /// The frames before the newest one from frame `from` on, newest first.
@@ -65,5 +97,26 @@ impl<T: Copy + Default> History<T> {
             .skip(1)
             .take_while(move |(frame, _)| *frame >= from)
             .map(|(_, plane)| plane.as_slice())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::History;
+
+    #[test]
+    fn repeats_keep_their_frame_numbers_and_share_the_original_plane() {
+        let mut history = History::<u16>::new(2);
+        history.start_frame(1, 1);
+        history.now_mut().copy_from_slice(&[3, 4]);
+        let original = history.now().as_ptr();
+        history.repeat_frame(2, 1);
+        history.repeat_frame(3, 2);
+        assert_eq!(history.now().as_ptr(), original);
+        history.start_frame(4, 2);
+        history.now_mut().copy_from_slice(&[5, 6]);
+        assert_eq!(history.since(2).collect::<Vec<_>>(), [&[3, 4], &[3, 4]]);
+        history.repeat_frame(5, 4);
+        assert_eq!(history.since(1).collect::<Vec<_>>(), [&[5, 6]]);
     }
 }

@@ -75,23 +75,28 @@ impl RunStrengths {
             .collect();
         bands.run(jobs, |(index, ((before, strong), after_pause))| {
             let first = Bands::first_row(index) * bands.width();
-            for (offset, ((before, strong), after_pause)) in
-                before.iter_mut().zip(strong).zip(after_pause).enumerate()
-            {
-                let pixel = first + offset;
-                if transitions[pixel].is_none() {
+            for (block, directions) in transitions[first..][..before.len()].chunks(64).enumerate() {
+                if directions.iter().all(Option::is_none) {
                     continue;
                 }
-                let run = counter.run_frame(pixel, 0);
-                if run == now {
-                    *before = origins[pixel];
-                }
-                // A later member can lie on either side of where the run began.
-                let darker = (*before).min(luminance[pixel]);
-                let brighter = (*before).max(luminance[pixel]);
-                if limit.is_exceeded(darker, brighter) {
-                    *strong = run;
-                    *after_pause = counter.started_after_a_pause(pixel, 0);
+                let start = block * 64;
+                for (offset, direction) in directions.iter().enumerate() {
+                    if direction.is_none() {
+                        continue;
+                    }
+                    let local = start + offset;
+                    let pixel = first + local;
+                    let run = counter.run_frame(pixel, 0);
+                    if run == now {
+                        before[local] = origins[pixel];
+                    }
+                    // A later member can lie on either side of where the run began.
+                    let darker = before[local].min(luminance[pixel]);
+                    let brighter = before[local].max(luminance[pixel]);
+                    if limit.is_exceeded(darker, brighter) {
+                        strong[local] = run;
+                        after_pause[local] = counter.started_after_a_pause(pixel, 0);
+                    }
                 }
             }
         });

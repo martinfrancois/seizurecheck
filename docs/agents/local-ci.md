@@ -11,6 +11,7 @@ run and the hosted Linux job execute the same commands with the same tools.
 
 ```sh
 ci/run                                  # every check, as CI runs them
+ci/run ci/check.sh all 2                # part 2 of the checks, as one hosted job runs it
 ci/run cargo xtask fetch-ffmpeg         # once per checkout, before a single command that builds
 ci/run cargo test -p seizurecheck-cli       # one command with the pinned tools
 ci/run openspec status --change <name>  # OpenSpec without a local install
@@ -95,6 +96,21 @@ The checks, in the order `ci/check.sh` runs them:
 When a check fails, fix its cause. Never weaken a check, skip it or mark its finding as accepted
 to get a pass, unless the maintainer decides so and a decision record says why.
 
+### The parts
+
+The hosted jobs run these checks in parts, side by side
+([ADR 0373](../adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md)).
+`ci/check.sh all <part>` and `ci/check.sh platform <part>` run one part, and `ci/check.sh parts`
+prints their numbers. The list `test_groups` at the top of `ci/check.sh` holds a group of test
+name filters for each part from 1 on. Part `n` runs the tests of the core crate whose names
+contain a filter of group `n` and none of an earlier group. Part 0 runs all tests of every
+other workspace crate without filters and the other checks above. Core tests outside the groups
+run in part 0 on Linux and macOS. Windows runs them in its own `remainder` job alongside part 0.
+Each test runs in exactly one part, and a filter that
+matches nothing moves time between parts and never leaves a test out. When a part gets slower
+than the others, move filters between the groups, or add a group and its number to the matrix of
+the job `part` in `ci.yml`. A part missing from that matrix fails the required checks.
+
 ## Without a container
 
 rustup installs the Rust version from `rust-toolchain.toml`; make it the default with
@@ -124,10 +140,12 @@ x86-64, and `macos-15` is ARM64.
 
 The repository is public, so GitHub runs these jobs at no cost:
 
-- All three jobs run on every pull request and every push to `main`. The Linux job runs
-  `ci/run`. The macOS and Windows jobs run `ci/check.sh platform`, which fetches the FFmpeg
-  libraries of the platform and runs Clippy and the tests. The other checks read text that is the
-  same everywhere and run in the Linux job only.
+- All three platforms run on every pull request and every push to `main`. Linux and macOS run
+  four parts each, Windows five. The jobs are `Part <part> on <os>`. On Linux a
+  part runs `ci/run ci/check.sh all <n>`. On macOS and Windows it runs
+  `ci/check.sh platform <part> <os>`, which fetches the FFmpeg libraries of the platform and runs Clippy
+  in part 0 and the part's tests. The other checks read text that is the same everywhere and run
+  in part 0 on Linux only. The job `Check on <os>` passes when every part of its platform passed.
 - `gh workflow run ci.yml --ref <branch>` starts all three by hand. A pull request that a
   workflow opened, such as the release pull request, gets its checks only this way.
 - A ruleset on `main` requires the three jobs, `Check on ubuntu-24.04`, `Check on macos-15` and
@@ -141,7 +159,7 @@ The repository is public, so GitHub runs these jobs at no cost:
   has no ARM64 part. `ffmpeg-sys-next` names that framework for every static macOS build, and
   nothing in seizurecheck uses it. The warning is expected until the crate stops naming it, which
   [its issue about QTKit](https://github.com/zmwangx/rust-ffmpeg-sys/issues/114) tracks. Read the
-  logs of all three jobs before merging: any other warning is a finding.
+  logs of every part of all three platforms before merging: any other warning is a finding.
 
 The matrix still reads the repository's visibility. On a private repository the macOS and
 Windows jobs would run only when started by hand, as they did before publication
@@ -150,6 +168,35 @@ Windows jobs would run only when started by hand, as they did before publication
 A local run covers Linux x86-64 only, so treat anything that can differ by platform with extra
 care: file paths, line endings, floating-point functions, iteration order.
 [Rust style and determinism](rust-style.md) has the rules.
+
+### How long the hosted checks take
+
+The three required checks report once every part of every platform has ended. Runner queues count toward that wait.
+These figures cover the five-part trials on 9 December 2026, without footage.
+
+| Platform | One job ([#629](https://github.com/martinfrancois/seizurecheck/pull/629)) | Longest job in the five-part trials |
+| --- | --- | --- |
+| Linux | 114 | 33 to 40 |
+| macOS | 123 | 32 |
+| Windows | 124 | 33 to 47 |
+
+- The same part on the same commit took up to 1.4 times as long in one run as in another,
+  because the speed of hosted runners varies.
+- Part 1, the `oscillation` tests and one share of the synthetic set, was the slowest part on
+  Linux in the five-part trial. Its Trace group in part 4 is one computation of 18 to 24 minutes
+  and cannot be split.
+- A part spends 3 to 5 minutes before its tests run: the image or the toolchain, the FFmpeg
+  libraries and the compile. On Windows the cache saves about 2 minutes of that, and a part
+  whose cache has no entry yet took up to 11 minutes
+  ([ADR 0374](../adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md)).
+
+The runs: [48303829173](https://github.com/martinfrancois/seizurecheck/actions/runs/48303829173),
+[48317644674](https://github.com/martinfrancois/seizurecheck/actions/runs/48317644674),
+[48327558738](https://github.com/martinfrancois/seizurecheck/actions/runs/48327558738) and
+[48338300537](https://github.com/martinfrancois/seizurecheck/actions/runs/48338300537), the last
+with five parts on Linux and Windows. In the [macOS trial](https://github.com/martinfrancois/seizurecheck/actions/runs/48405283471),
+four jobs started together and part 4 waited 23 minutes for a runner. The required checks
+reported after 46 minutes 49 seconds. The current four parts divide the same tests among fewer runners.
 
 ### Real footage on every platform
 
@@ -161,7 +208,8 @@ gh workflow run ci.yml --ref <branch> -f footage=all       # every file whole, f
 gh workflow run ci.yml --ref <branch> -f footage=harmless  # the 24 harmless clips only
 ```
 
-After the other checks, each job runs `cargo xtask real-footage`, in the CI container on Linux.
+After its other checks, part 0 of each platform runs `cargo xtask real-footage`, in the CI
+container on Linux; the other parts do not wait for it.
 It downloads each file by its digest and compares the verdicts, the analysis versions and the
 report digests with `docs/reference-set/real-footage-results.toml`, which a Linux x86-64
 run recorded. A job fails on any difference and names the file. When the Linux job fails in the
@@ -171,10 +219,13 @@ recordings of broadcasts are never on a runner, and the broadcast test prints a 
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
-Neither input has run on a hosted runner yet. From a local run, `all` adds about 2 h 20 min to the
-Linux and Windows jobs and 1 h 30 min to the macOS job, and `harmless` about 36 and 24 minutes;
-the record has the arithmetic. Use `harmless` to try the workflow and `all` once on the
-candidate. That `all` run is the identical-platforms gate: it runs on the public repository and
+On the hosted runners, `harmless` added 21.5 minutes to part 0 on Linux and 39 minutes on
+Windows ([run 48303829173](https://github.com/martinfrancois/seizurecheck/actions/runs/48303829173),
+9 December 2026). macOS and `all` have no hosted measurement in parts yet. Estimated from a local
+run for runners with 2 processors on Linux and Windows and 3 on macOS, `all` adds about 2 h 20 min
+on Linux and Windows and 1 h 30 min on macOS, and `harmless` about 24 minutes on macOS; the record
+has the arithmetic. The hosted Linux and Windows runners have 4 processors now. Use `harmless` to try the workflow and `all` once
+on the candidate. That `all` run is the identical-platforms gate: it runs on the public repository and
 must be green before the first release
 ([ADR 0297](../adr/0297-the-native-platform-comparison-runs-after-the-repository-is-public-and-before-the-first-release.md)).
 

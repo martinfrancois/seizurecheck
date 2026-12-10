@@ -319,7 +319,49 @@ fn draw(
         (light, dark)
     };
     let (columns, rows) = extent(layer.shape, width, height);
+    if columns.is_empty() || rows.is_empty() {
+        return;
+    }
     let row_length = usize::try_from(width).expect("a width fits in usize");
+    let col_start = usize::try_from(columns.start).expect("a column fits in usize");
+    let col_end = usize::try_from(columns.end).expect("a column fits in usize");
+    match layer.pattern {
+        Pattern::Flat { grey, .. } => {
+            for y in rows {
+                let row = usize::try_from(y).expect("a row fits in usize") * row_length;
+                values[row + col_start..row + col_end].fill(grey);
+            }
+            return;
+        }
+        Pattern::Stripes {
+            a,
+            b,
+            period,
+            duty,
+            wave: None,
+            ..
+        } => {
+            let a_mod = a.rem_euclid(period);
+            let until_wrap = period - a_mod;
+            let row_start = i128::from(a) * i128::from(columns.start) + i128::from(state.offset);
+            for y in rows {
+                let row = usize::try_from(y).expect("a row fits in usize") * row_length;
+                let phase =
+                    (row_start + i128::from(b) * i128::from(y)).rem_euclid(i128::from(period));
+                let mut phase = i64::try_from(phase).expect("a phase is below the period");
+                for slot in &mut values[row + col_start..row + col_end] {
+                    *slot = if phase < duty { light } else { dark };
+                    phase = if phase >= until_wrap {
+                        phase - until_wrap
+                    } else {
+                        phase + a_mod
+                    };
+                }
+            }
+            return;
+        }
+        _ => {}
+    }
     for y in rows {
         let row = usize::try_from(y).expect("a row fits in usize") * row_length;
         for x in columns.clone() {
@@ -436,12 +478,22 @@ impl PatternTest {
         bit_depth: u8,
     ) -> Result<PatternFrames<'_>, PatternError> {
         self.validate(bit_depth)?;
+        let cache_limit = if self.has_live_layer() {
+            0
+        } else {
+            // Eight 1080p RGB8 pictures fit in 64 MiB. Keep fewer larger pictures,
+            // and allow one previous picture even when it alone exceeds the budget.
+            let pixels = u64::from(self.width) * u64::from(self.height);
+            let bytes = pixels.saturating_mul(if bit_depth == 8 { 3 } else { 6 });
+            ((64 << 20) / usize::try_from(bytes).unwrap_or(usize::MAX)).clamp(1, 8)
+        };
         Ok(PatternFrames {
             test: self,
             colour_encoding,
             bit_depth,
             next: 0,
-            previous: None,
+            cache_limit,
+            cache: Vec::new(),
         })
     }
 
@@ -552,15 +604,17 @@ impl std::error::Error for PatternError {}
 
 /// The frames of a [`PatternTest`], rendered when the iterator reaches them.
 ///
-/// A frame in which no layer changed takes the samples of the frame before, so a stationary
-/// pattern is drawn once.
+/// A frame whose layer states match an earlier rendered frame reuses those samples,
+/// so stationary, reversing, flashing and short-period oscillating patterns render
+/// each distinct state once.
 #[derive(Debug)]
 pub struct PatternFrames<'a> {
     test: &'a PatternTest,
     colour_encoding: ColourEncoding,
     bit_depth: u8,
     next: u32,
-    previous: Option<(Vec<LayerState>, Samples)>,
+    cache_limit: usize,
+    cache: Vec<(Vec<LayerState>, Samples)>,
 }
 
 impl Iterator for PatternFrames<'_> {
@@ -573,28 +627,33 @@ impl Iterator for PatternFrames<'_> {
         let index = self.next;
         self.next += 1;
         let states = self.test.states(index);
-        let samples = match &self.previous {
-            Some((before, samples)) if *before == states && !self.test.has_live_layer() => {
-                samples.clone()
-            }
-            _ => {
+        let samples =
+            if let Some((_, cached)) = self.cache.iter().find(|(before, _)| *before == states) {
+                cached.clone()
+            } else {
                 let values = self.test.draw_states(&states, index);
                 let samples = if self.bit_depth == 8 {
-                    Samples::Eight(
-                        values
-                            .iter()
-                            .flat_map(|&value| {
-                                [u8::try_from(value).expect("validated against the bit depth"); 3]
-                            })
-                            .collect(),
-                    )
+                    let mut out = Vec::with_capacity(values.len() * 3);
+                    for &value in &values {
+                        let byte = u8::try_from(value).expect("validated against the bit depth");
+                        out.extend_from_slice(&[byte; 3]);
+                    }
+                    Samples::Eight(out)
                 } else {
-                    Samples::Sixteen(values.iter().flat_map(|&value| [value; 3]).collect())
+                    let mut out = Vec::with_capacity(values.len() * 3);
+                    for &value in &values {
+                        out.extend_from_slice(&[value; 3]);
+                    }
+                    Samples::Sixteen(out)
                 };
-                self.previous = Some((states, samples.clone()));
+                if self.cache_limit > 0 {
+                    if self.cache.len() == self.cache_limit {
+                        self.cache.remove(0);
+                    }
+                    self.cache.push((states, samples.clone()));
+                }
                 samples
-            }
-        };
+            };
         Some(Frame {
             width: self.test.width,
             height: self.test.height,

@@ -147,8 +147,8 @@ changes, so step 3 does not apply, and the stricter reading stands.
 scan. `an_oscillating_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles` and
 `a_drifting_pattern_whose_end_tiles_hold_two_lines_of_a_stripe_flows` in
 `crates/seizurecheck-core/tests/pattern/tile_edges.rs` test both sides, and
-`every_test_of_the_set_gives_its_expected_verdicts_and_warnings` holds the drift tests of the
-synthetic set.
+the four tests `every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_<n>`
+hold the drift tests of the synthetic set.
 
 ## Pros and Cons of the Options
 

@@ -292,7 +292,6 @@ fn every_trace_expectation_is_met_or_listed_as_not_met() {
 /// needs new source evidence, not a replacement expectation.
 #[test]
 fn the_six_trace_timing_dispositions_keep_their_source_event_failures() {
-    let media = TraceMedia::vendored().expect("the vendored Trace media");
     for (set, name, kind, first_frame) in [
         ("trace24_30fps_01", "f003l032", FlashKind::Luminance, 41),
         ("trace24_30fps_01", "f005y031", FlashKind::Luminance, 40),
@@ -301,11 +300,10 @@ fn the_six_trace_timing_dispositions_keep_their_source_event_failures() {
         ("trace24_30fps_combo01", "f003_001p", FlashKind::Red, 40),
         ("trace24_30fps_combo01", "f010_001p", FlashKind::Red, 40),
     ] {
-        let test = media
-            .tests()
-            .find(|test| test.set() == set && test.name() == name)
-            .expect("a named original Trace definition");
-        let source = result_of(&media, test);
+        let source = results()
+            .iter()
+            .find(|result| result.set == set && result.test == name)
+            .expect("a named original Trace result");
         assert_eq!(source.expected, TraceVerdict::Pass, "{set}/{name}");
         let measured = &source.listed()[0];
         assert_eq!(measured.rule_set.id, TRACE_2024.id);
@@ -335,7 +333,10 @@ fn the_two_trace_kind_only_cases_keep_luminance_when_the_red_endpoint_is_removed
         let expected = test.expected().kinds().expect("separate kind expectations");
         assert_eq!(expected.luminance, TraceVerdict::Fail, "{name}");
         assert_eq!(expected.red, TraceVerdict::Pass, "{name}");
-        let original = result_of(&media, test);
+        let original = results()
+            .iter()
+            .find(|result| result.set == "trace24_30fps_combo01" && result.test == name)
+            .expect("a named original Trace result");
         let measured = &original.listed()[0];
         assert!(
             measured
@@ -478,10 +479,12 @@ impl BroadcastDisposition {
 /// and says which evaluated readings it rests on.
 #[test]
 fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_measured_failures() {
-    let media = TraceMedia::vendored().expect("the vendored Trace media");
     for case in &BROADCAST_DISPOSITIONS {
         let (set, name) = (case.set, case.test);
-        let source = result_of(&media, case.original(&media));
+        let source = results()
+            .iter()
+            .find(|result| result.set == set && result.test == name)
+            .expect("a named original Trace result");
         assert_eq!(source.expected, case.listed_luminance, "{set}/{name}");
         assert_eq!(
             source
@@ -553,7 +556,7 @@ fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_mea
 #[test]
 fn the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two_frame_change() {
     let media = TraceMedia::vendored().expect("the vendored Trace media");
-    for case in &BROADCAST_DISPOSITIONS {
+    analyse_side_by_side(&BROADCAST_DISPOSITIONS, |case| {
         let (set, name) = (case.set, case.test);
         let mut control = media
             .definition(case.original(&media))
@@ -599,7 +602,7 @@ fn the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two
                 "{set}/{name}, {standard}"
             );
         }
-    }
+    });
 }
 
 #[test]

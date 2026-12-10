@@ -6,12 +6,12 @@ use crate::flash::counting::Bounds;
 use crate::pattern::area::{self, AreaScratch, FramePatterns};
 use crate::pattern::band::Band;
 use crate::pattern::detector::plateau::BOTH_AXES;
-use crate::pattern::dot_rows::{self, rectangle::Rectangle};
+use crate::pattern::dot_rows::{Projection, rectangle::Rectangle};
 use crate::pattern::frame_map::{self, MapPixel, MapRule, TileRole, Tiles};
 use crate::pattern::motion::Class;
 use crate::pattern::scan::{Chains, Staging};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(in crate::pattern::detector) struct Dots {
     left: usize,
     top: usize,
@@ -52,9 +52,8 @@ impl Dots {
         let height = size / width;
         let bands = Bands::new(width);
         let mut staged = Staging::default();
-        let (projection, pitch) =
-            dot_rows::plane(&panel.pixels, band, &bands, &mut staged.dot_rows);
-        let pitch = pitch?;
+        let rows = Projection::find(&panel.pixels, width, band)?;
+        let projection = rows.apply(&panel.pixels, &bands, &mut staged.dot_rows);
         let mut chains = Chains::new(width, height);
         let tiles = Tiles::new(band.tile, width, height);
         let mut map = vec![MapPixel::default(); size];
@@ -76,7 +75,7 @@ impl Dots {
                 strong_pairs: key.least_pairs,
                 finest: band.finest,
                 checkerboards_exempt: key.checkerboards_exempt,
-                dot_pitch: Some(pitch),
+                dot_pitch: Some(rows.pitch),
             },
             &bands,
             &mut map,

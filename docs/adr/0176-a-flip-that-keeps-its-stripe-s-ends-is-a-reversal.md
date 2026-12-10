@@ -131,8 +131,8 @@ changes, so step 3 does not apply, and the stricter reading stands.
 `crates/seizurecheck-core/tests/pattern/tile_edges.rs` tests the two cases of issue 92, reversing
 patterns of 25.009% at unaligned positions in all four orientations, one whose first tile column
 starts at ten positions across a tile, and a drift whose end tiles hold 2 lines of its stripes.
-`every_test_of_the_set_gives_its_expected_verdicts_and_warnings` holds the drift tests of the
-synthetic set.
+The four tests `every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_<n>`
+hold the drift tests of the synthetic set.
 
 ## Pros and Cons of the Options
 

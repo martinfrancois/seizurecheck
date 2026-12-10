@@ -150,10 +150,14 @@ impl Video {
 /// A mask of a `width` by `height` frame that covers the pixels `covered`
 /// names by column and row.
 pub fn mask(width: u32, height: u32, covered: impl Fn(u32, u32) -> bool) -> Mask {
-    let cells = (0..height)
-        .flat_map(|row| (0..width).map(move |column| (column, row)))
-        .map(|(column, row)| covered(column, row))
-        .collect();
+    let w = usize::try_from(width).expect("width fits in usize");
+    let h = usize::try_from(height).expect("height fits in usize");
+    let mut cells = Vec::with_capacity(w * h);
+    for row in 0..height {
+        for column in 0..width {
+            cells.push(covered(column, row));
+        }
+    }
     Mask::new(width, height, cells).expect("one value per pixel")
 }
 
