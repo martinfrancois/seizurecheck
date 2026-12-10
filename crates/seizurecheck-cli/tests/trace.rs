@@ -7,18 +7,19 @@
 //!
 //! An animated image is analysed as a loop (`docs/adr/0078-animated-images-are-analysed-as-loops.md`).
 //! So that the loop adds no flash, the sample takes only videos whose last frame equals the
-//! first, and holds the last frame for 1.5 s, longer than the one second flashes are counted in.
+//! first, and holds the last frame for 5 s (151/30 s total), longer than both the one-second
+//! flash window and the five-second extended-flashing window.
 
 mod support;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::Instant;
 
 use seizurecheck_testgen::TraceMedia;
-use seizurecheck_testgen::frame::Samples;
 use seizurecheck_testgen::trace::{RuleSet as TraceRuleSet, TraceTest, Verdict as TraceVerdict};
 
-use support::{Apng, Picture, json, rule_set, scratch, seizurecheck_as_given, stderr};
+use support::{Apng, json, rule_set, scratch, seizurecheck_as_given, stderr};
 
 /// The sets the sample comes from: one for each group of rule sets Trace's lists apply to.
 const SETS: [&str; 4] = [
@@ -32,8 +33,8 @@ const SETS: [&str; 4] = [
 /// give. The sample skips them.
 const NOT_MET: [(&str, &str); 1] = [("wcagc_30fps_area01", "f011f014")];
 
-/// How long the last frame is held, in frames of 1/30 s.
-const HOLD_FRAMES: u32 = 45;
+/// Delay of the last frame in ticks of 1/30 s: its own 1/30 s plus a 5 s hold (150/30 s).
+const LAST_FRAME_HOLD_TICKS: u16 = 151;
 
 /// The identifier `--standard` takes for a rule set of Trace's lists.
 fn identifier(rule_set: TraceRuleSet) -> &'static str {
@@ -47,43 +48,46 @@ fn identifier(rule_set: TraceRuleSet) -> &'static str {
     }
 }
 
-fn picture(frame: seizurecheck_testgen::frame::Frame) -> Picture {
-    let Samples::Eight(rgb) = frame.samples else {
-        panic!("Trace's frames have 8 bits per sample");
-    };
-    Picture {
-        width: frame.width,
-        height: frame.height,
-        rgb,
-    }
-}
-
 /// Whether the video's last frame equals its first.
 fn ends_as_it_starts(media: &TraceMedia, test: &TraceTest) -> bool {
     let definition = media.definition(test).expect("a readable definition");
     let mut frames = definition.frames().expect("a valid definition");
-    let first = frames.next().expect("a first frame");
-    frames
-        .last()
-        .is_some_and(|last| last.samples == first.samples)
+    let first = frames.next_shared().expect("a first frame");
+    let last_index = frames.len();
+    let last = if last_index == 0 {
+        return true;
+    } else {
+        frames.nth(last_index - 1).expect("a last frame")
+    };
+    let seizurecheck_testgen::Samples::Eight(last_bytes) = last.samples else {
+        panic!("Trace's frames have 8 bits per sample");
+    };
+    first.samples.eight() == Some(last_bytes.as_slice())
 }
 
-/// Writes the video with its last frame held and gives the number of frames written.
+/// Writes the video with every frame at 1/30 s and its last frame held for 5 s, giving the
+/// number of frames written.
 fn write(media: &TraceMedia, test: &TraceTest, path: &Path) -> u32 {
     let definition = media.definition(test).expect("a readable definition");
     assert_eq!(definition.frame_rate.numerator, 30);
     assert_eq!(definition.frame_rate.denominator, 1);
-    let count = u32::try_from(definition.frame_count()).expect("a countable video") + HOLD_FRAMES;
+    let count = u32::try_from(definition.frame_count()).expect("a countable video");
+    assert!(count >= 1, "a non-empty video");
     let mut apng = Apng::create(path, definition.width, definition.height, count, 30);
-    let mut last = None;
-    for frame in definition.frames().expect("a valid definition") {
-        let frame = picture(frame);
-        apng.push(&frame);
-        last = Some(frame);
-    }
-    let last = last.expect("a frame");
-    for _ in 0..HOLD_FRAMES {
-        apng.push(&last);
+    let mut frames = definition.frames().expect("a valid definition");
+    let mut index = 0_u32;
+    while let Some(frame) = frames.next_shared() {
+        let rgb = frame
+            .samples
+            .eight()
+            .expect("Trace's frames have 8 bits per sample");
+        let delay = if index + 1 == count {
+            (LAST_FRAME_HOLD_TICKS, 30)
+        } else {
+            (1, 30)
+        };
+        apng.push_rgb(rgb, delay);
+        index += 1;
     }
     apng.finish();
     count
@@ -110,10 +114,28 @@ fn sample(media: &TraceMedia) -> Vec<&TraceTest> {
 fn a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command() {
     let media = TraceMedia::vendored().expect("the vendored Trace media");
     let directory = scratch("a_sample_of_trace_s_videos_gets_the_listed_verdicts");
-    let path = directory.join("trace.apng");
+    let selected = sample(&media);
+    let encoded: Vec<(&TraceTest, PathBuf, u32)> = thread::scope(|scope| {
+        let handles: Vec<_> = selected
+            .iter()
+            .enumerate()
+            .map(|(index, &test)| {
+                let path = directory.join(format!("trace-{index}.apng"));
+                let media = &media;
+                scope.spawn(move || {
+                    let frames = write(media, test, &path);
+                    (test, path, frames)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("an APNG encoder finished"))
+            .collect()
+    });
+
     let mut checked = 0;
-    for test in sample(&media) {
-        let frames = write(&media, test, &path);
+    for (test, path, frames) in encoded {
         let rule_sets: Vec<TraceRuleSet> = media
             .sets()
             .iter()
@@ -123,7 +145,7 @@ fn a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command() {
             .to_vec();
         let standards: Vec<&str> = rule_sets.iter().copied().map(identifier).collect();
         let started = Instant::now();
-        // The only test of this file, so its command runs alone and takes every processor.
+        // The only test of this file, so each command runs alone and takes every processor.
         let output = seizurecheck_as_given([
             "--json".as_ref(),
             "-".as_ref(),
@@ -131,6 +153,7 @@ fn a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command() {
             standards.join(",").as_ref(),
             path.as_os_str(),
         ]);
+        let _ = std::fs::remove_file(&path);
         let seconds = started.elapsed().as_secs_f64();
         assert!(
             matches!(output.status.code(), Some(0 | 1)),

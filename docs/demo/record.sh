@@ -16,9 +16,13 @@ demo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo="$(cd "$demo/../.." && pwd -P)"
 cd "$repo"
 
-cargo xtask fetch-ffmpeg
-cargo build --locked --package seizurecheck-cli
-program_dir="${CARGO_TARGET_DIR:-$repo/target}/debug"
+if [ -n "${SEIZURECHECK_PROGRAM:-}" ] && [ -x "$SEIZURECHECK_PROGRAM" ]; then
+  program_dir="$(cd "$(dirname "$SEIZURECHECK_PROGRAM")" && pwd -P)"
+else
+  cargo xtask fetch-ffmpeg
+  cargo build --locked --package seizurecheck-cli
+  program_dir="${CARGO_TARGET_DIR:-$repo/target}/debug"
+fi
 
 # The sessions run in a scratch directory, so the HTML reports they write stay out of the
 # repository and their paths in the output are short.

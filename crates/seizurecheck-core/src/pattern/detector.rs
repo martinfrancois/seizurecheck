@@ -88,6 +88,17 @@ impl Measured<'_> {
     }
 }
 
+/// A peer detector whose critical difference agrees with this detector's on the
+/// current frame's within-frame luminance range, after scanning this frame.
+#[derive(Clone, Copy)]
+pub(crate) struct SharedPeer<'a> {
+    /// Peer detector already scanned on the current frame.
+    pub(crate) detector: &'a PatternDetector,
+    /// Whether `stillness` and `plateau` have identical history with `detector`
+    /// through this frame, allowing this detector to read them directly.
+    pub(crate) synced_state: bool,
+}
+
 /// One detector and its state.
 #[derive(Clone, Debug)]
 pub(crate) struct PatternDetector {
@@ -179,7 +190,20 @@ impl PatternDetector {
             .repeat(number, plane, self.width, self.key, &self.band, &self.pairs);
     }
 
+    /// Copies `stillness` and `plateau` from `peer` when within-frame luminance
+    /// ranges first diverge after detachment.
+    pub(crate) fn sync_stillness_and_plateau_from(&mut self, peer: &Self) {
+        self.stillness = peer.stillness.clone();
+        self.plateau = peer.plateau.clone();
+    }
+
+    /// The bounded flat-stripe claim state of this detector.
+    pub(crate) fn plateau_claims(&self) -> &[u8] {
+        &self.plateau.claim
+    }
+
     /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
+    #[cfg(test)]
     #[expect(
         clippy::too_many_arguments,
         reason = "frame identity, luminance bounds, repeat hint, timeline, threads and shared staging"
@@ -189,10 +213,39 @@ impl PatternDetector {
         number: u32,
         luminance: &[u32],
         same_luminance_as_before: bool,
+        range: (u32, u32),
+        timeline: &Timeline,
+        bands: &Bands,
+        staging: &mut Staging,
+    ) {
+        self.scan_with_peer(
+            number,
+            luminance,
+            same_luminance_as_before,
+            range,
+            timeline,
+            bands,
+            staging,
+            None,
+        );
+    }
+
+    /// Scans frame `number`, optionally reusing `shared`'s stateless `scan_map`
+    /// output (and, when `synced_state` holds, its `stillness` and `plateau`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame identity, luminance bounds, repeat hint, timeline, threads, shared staging and peer"
+    )]
+    pub(crate) fn scan_with_peer(
+        &mut self,
+        number: u32,
+        luminance: &[u32],
+        same_luminance_as_before: bool,
         (frame_min, frame_max): (u32, u32),
         timeline: &Timeline,
         bands: &Bands,
         staging: &mut Staging,
+        shared: Option<SharedPeer<'_>>,
     ) {
         let Staging {
             chains,
@@ -206,9 +259,13 @@ impl PatternDetector {
         // Reusing a verdict here would miss the start of a mature pattern. See
         // docs/adr/0376-reuse-pattern-measurements-on-repeated-pictures.md.
         let can_reuse_map = same_luminance_as_before && has_before;
+        let synced_peer = shared.filter(|s| s.synced_state).map(|s| s.detector);
+        let has_any_claim = synced_peer.map_or(self.plateau.has_any_claim, |peer| {
+            peer.plateau.has_any_claim
+        });
         // On a repeated map every mapped pixel keeps its first frame. Stripe claims can
         // expire during a repeat, so only reuse sums from a frame without claims.
-        if !can_reuse_map || self.plateau.has_any_claim {
+        if !can_reuse_map || has_any_claim {
             self.area_cutoff = None;
         }
         let has_possible_edge = critical.has_possible_edge(frame_min, frame_max);
@@ -222,27 +279,31 @@ impl PatternDetector {
         } else if !has_possible_edge {
             self.clear_map(has_before);
             (luminance, Dropped::default())
+        } else if let Some(shared) = shared {
+            self.copy_map_from(shared.detector, has_before, luminance, bands, dot_rows)
         } else {
             self.scan_map(luminance, has_before, bands, chains, samples, dot_rows)
         };
         let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
-        let observe_plateau = |plateau: &mut plateau::PlateauMotion| {
-            if same_luminance_as_before && has_before {
-                plateau.observe_repeat(turn_from, bands);
-            } else if !has_possible_edge {
-                plateau.observe_empty(luminance.len());
-            } else {
-                plateau.observe(luminance, critical, number, turn_from, bands);
-            }
-        };
         if self.motion.is_none() && self.map_is_empty {
             self.pending = Some(Pending {
                 number,
                 dropped,
                 classes_changed: false,
             });
-            // Flat stripes can acquire ownership before any tile has enough pairs for its map.
-            observe_plateau(&mut self.plateau);
+            if synced_peer.is_none() {
+                // Flat stripes can acquire ownership before any tile has enough pairs for its map.
+                observe_plateau(
+                    &mut self.plateau,
+                    luminance,
+                    critical,
+                    number,
+                    turn_from,
+                    same_luminance_as_before && has_before,
+                    has_possible_edge,
+                    bands,
+                );
+            }
             return;
         }
         // An absence counts as a gap while the frame after the last showing started less than
@@ -250,6 +311,49 @@ impl PatternDetector {
         let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
         self.update_presence(number, gap_from, can_reuse_map, bands, returned);
         let window_from = timeline.oldest_within(number, super::motion::WINDOW);
+        let classes_changed = self.update_motion_and_support(
+            number,
+            luminance,
+            pattern_plane,
+            same_luminance_as_before,
+            has_possible_edge,
+            gap_from,
+            window_from,
+            turn_from,
+            synced_peer,
+            returned,
+            tracks,
+            bands,
+        );
+        self.pending = Some(Pending {
+            number,
+            dropped,
+            classes_changed,
+        });
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper splitting motion/stillness/plateau update from scan_with_peer"
+    )]
+    fn update_motion_and_support(
+        &mut self,
+        number: u32,
+        luminance: &[u32],
+        pattern_plane: &[u32],
+        same_luminance_as_before: bool,
+        has_possible_edge: bool,
+        gap_from: u32,
+        window_from: u32,
+        turn_from: u32,
+        synced_peer: Option<&Self>,
+        returned: &[bool],
+        tracks: &mut super::motion::SpareTracks,
+        bands: &Bands,
+    ) -> bool {
+        let has_before = number > 1;
+        let can_reuse_map = same_luminance_as_before && has_before;
+        let critical = self.key.critical_difference;
         let planes = Planes {
             before: has_before.then_some(if can_reuse_map {
                 &self.map
@@ -257,11 +361,26 @@ impl PatternDetector {
                 &self.before
             }),
             now: &self.map,
-            returned: returned.as_slice(),
+            returned,
             luminance: pattern_plane,
             width: self.width,
-            critical: self.key.critical_difference,
+            critical,
         };
+        let motion = self.motion.get_or_insert_with(|| {
+            MotionWindow::after_empty_frames(self.tiles, self.width, luminance.len(), number - 1)
+        });
+        if let Some(peer) = synced_peer {
+            motion.push_sharing_tracks_with_repeat(
+                number,
+                planes,
+                can_reuse_map,
+                window_from,
+                turn_from,
+                bands,
+                tracks,
+            );
+            return motion.classes(peer.stillness.still(), &mut self.classes);
+        }
         let observed = Observed {
             number,
             map: &self.map,
@@ -269,12 +388,9 @@ impl PatternDetector {
             gap_from,
             memory_from: turn_from,
             luminance,
-            least_change: i64::from(self.key.critical_difference.least_change_cd_m2)
+            least_change: i64::from(critical.least_change_cd_m2)
                 * i64::from(LUMINANCE_UNITS_PER_CD_M2),
         };
-        let motion = self.motion.get_or_insert_with(|| {
-            MotionWindow::after_empty_frames(self.tiles, self.width, luminance.len(), number - 1)
-        });
         let stillness = &mut self.stillness;
         let plateau = &mut self.plateau;
         // Motion, stillness, and plateau mutate disjoint state and read immutable planes,
@@ -294,28 +410,48 @@ impl PatternDetector {
             || {
                 bands.join(
                     || stillness.observe_with_repeat(observed, same_luminance_as_before, bands),
-                    || observe_plateau(plateau),
+                    || {
+                        observe_plateau(
+                            plateau,
+                            luminance,
+                            critical,
+                            number,
+                            turn_from,
+                            same_luminance_as_before && has_before,
+                            has_possible_edge,
+                            bands,
+                        );
+                    },
                 );
             },
         );
-        let classes_changed = motion.classes(self.stillness.still(), &mut self.classes);
-        self.pending = Some(Pending {
-            number,
-            dropped,
-            classes_changed,
-        });
+        motion.classes(self.stillness.still(), &mut self.classes)
     }
 
     /// Measures the patterns of the frame scanned last, which ended at `end` in ticks of the
     /// timeline, on the threads of `bands`. `None` when no frame waits.
+    #[cfg(test)]
     pub(crate) fn measure(
         &mut self,
         end: i128,
         timeline: &Timeline,
         bands: &Bands,
     ) -> Option<Measured<'_>> {
+        self.measure_with_claims(end, timeline, bands, None)
+    }
+
+    /// Measures the patterns of the frame scanned last, reading `shared_claims`
+    /// when this detector's plateau state is synced with a peer.
+    pub(crate) fn measure_with_claims(
+        &mut self,
+        end: i128,
+        timeline: &Timeline,
+        bands: &Bands,
+        shared_claims: Option<&[u8]>,
+    ) -> Option<Measured<'_>> {
         let pending = self.pending.take()?;
         let on_screen_from = timeline.newest_before(end, self.key.time_on_screen);
+        let claims = shared_claims.unwrap_or(&self.plateau.claim);
         if self.map_is_empty {
             self.area.clear(self.tiles, &mut self.found);
         } else if self.area_cutoff.is_some_and(|previous| {
@@ -333,7 +469,7 @@ impl PatternDetector {
         } else {
             area::find(
                 &self.map,
-                &self.plateau.claim,
+                claims,
                 &self.first,
                 on_screen_from,
                 &self.classes,
@@ -376,7 +512,7 @@ impl PatternDetector {
                     map: &self.map,
                     first: &self.first,
                     area: &self.area,
-                    claims: &self.plateau.claim,
+                    claims,
                     pairs: &self.pairs,
                     on_screen_from,
                 }),
@@ -391,6 +527,33 @@ impl PatternDetector {
             patterns: &self.found,
             pairs: &self.pairs,
         })
+    }
+
+    /// Copies the stateless `scan_map` result from `peer` on a frame where both
+    /// critical differences agree on every within-frame luminance pair.
+    fn copy_map_from<'a>(
+        &mut self,
+        peer: &Self,
+        has_before: bool,
+        luminance: &'a [u32],
+        bands: &Bands,
+        dot_rows: &'a mut Vec<u32>,
+    ) -> (&'a [u32], Dropped) {
+        self.projection = peer.projection;
+        let pattern_plane = self.projection.map_or(luminance, |projection| {
+            projection.apply(luminance, bands, dot_rows)
+        });
+        if has_before {
+            core::mem::swap(&mut self.map, &mut self.before);
+            self.map.resize(peer.map.len(), MapPixel::default());
+        }
+        self.map.copy_from_slice(&peer.map);
+        self.roles.clear();
+        self.roles.extend_from_slice(&peer.roles);
+        self.both_maps_empty = false;
+        self.map_is_empty = peer.map_is_empty;
+        self.last_dropped = peer.last_dropped;
+        (pattern_plane, peer.last_dropped)
     }
 
     /// Clears the current frame map when no luminance pair in the frame can reach the critical
@@ -503,6 +666,31 @@ impl PatternDetector {
                 }
             }
         });
+    }
+}
+
+/// Advances bounded flat-stripe motion for one frame, selecting repeat, empty,
+/// or full observation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plateau state, frame luminance, critical difference, frame bounds and bands"
+)]
+fn observe_plateau(
+    plateau: &mut plateau::PlateauMotion,
+    luminance: &[u32],
+    critical: CriticalDifference,
+    number: u32,
+    turn_from: u32,
+    is_repeat: bool,
+    has_possible_edge: bool,
+    bands: &Bands,
+) {
+    if is_repeat {
+        plateau.observe_repeat(turn_from, bands);
+    } else if !has_possible_edge {
+        plateau.observe_empty(luminance.len());
+    } else {
+        plateau.observe(luminance, critical, number, turn_from, bands);
     }
 }
 

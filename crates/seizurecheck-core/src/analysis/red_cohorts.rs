@@ -149,7 +149,9 @@ impl Cohorts {
                     .expect("a stage of a gradual reading")
                 {
                     GradualRed::SingleChannel(legs) => self.record(legs, raw, number, arrival),
-                    GradualRed::RedShare(states) => self.record(states, raw, number, arrival),
+                    GradualRed::RedShare { states, .. } => {
+                        self.record(states, raw, number, arrival);
+                    }
                 }
                 self.measure_groups(from, frame, scratch, bands);
             } else if !self.history.is_empty() {

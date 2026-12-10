@@ -7,6 +7,7 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -14,25 +15,49 @@ use seizurecheck_testgen::pattern::{
     ExpectedWarning, Pattern, PatternSet, PatternTest, Shape, StatedViewing,
 };
 use seizurecheck_testgen::trace::Verdict;
-use seizurecheck_testgen::{ColourEncoding, Rational, Samples};
+use seizurecheck_testgen::{ColourEncoding, Rational, Samples, SharedSamples};
 use sha3::{Digest, Sha3_256};
 use support::video_digest;
 
+fn synthetic_set() -> &'static PatternSet {
+    static SET: OnceLock<PatternSet> = OnceLock::new();
+    SET.get_or_init(|| PatternSet::synthetic().expect("the set reads"))
+}
+
 /// The frame count of `test` and the digest of its rendered video.
 fn rendered_digest(test: &PatternTest) -> (u32, String) {
+    let mut frames_iter = test.frames().expect("a test that renders");
+    let frame_bytes = u64::from(test.width)
+        .saturating_mul(u64::from(test.height))
+        .saturating_mul(3);
+    let seen_limit = ((64 << 20) / usize::try_from(frame_bytes).unwrap_or(usize::MAX)).clamp(2, 16);
     let mut frames = 0;
-    let mut digests = Vec::new();
-    let mut previous: Option<(Vec<u8>, Vec<u8>)> = None;
-    for frame in test.frames().expect("a test that renders") {
-        let Samples::Eight(bytes) = frame.samples else {
-            panic!("{}: the set is 8 bit", test.id);
+    let mut digests = Vec::with_capacity(usize::try_from(test.frames).unwrap_or(0));
+    let mut seen: Vec<(SharedSamples, Vec<u8>)> = Vec::new();
+    while let Some(frame) = frames_iter.next_shared() {
+        let bytes = frame
+            .samples
+            .eight()
+            .unwrap_or_else(|| panic!("{}: the set is 8 bit", test.id));
+        let digest = if let Some((_, digest)) = seen
+            .iter()
+            .find(|(picture, _)| picture.ptr_eq(&frame.samples))
+        {
+            digest.clone()
+        } else if let Some((_, digest)) = seen
+            .iter()
+            .find(|(picture, _)| picture.eight() == Some(bytes))
+        {
+            digest.clone()
+        } else {
+            let digest = Sha3_256::digest(bytes).to_vec();
+            if seen.len() == seen_limit {
+                seen.remove(0);
+            }
+            seen.push((frame.samples, digest.clone()));
+            digest
         };
-        let digest = match &previous {
-            Some((picture, digest)) if *picture == bytes => digest.clone(),
-            _ => Sha3_256::digest(&bytes).to_vec(),
-        };
-        digests.push(digest.clone());
-        previous = Some((bytes, digest));
+        digests.push(digest);
         frames += 1;
     }
     (frames, video_digest(&digests))
@@ -58,12 +83,15 @@ fn listed_digests() -> BTreeMap<String, (u32, String)> {
 
 #[test]
 fn every_video_of_the_set_has_the_frames_of_its_digest() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     let tests = set.tests();
     let next = AtomicUsize::new(0);
-    // Four threads share the videos, each rendered on its own.
+    let worker_count = thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(8);
+    // Up to eight threads share the videos, each rendered on its own.
     let found: BTreeMap<String, (u32, String)> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..4)
+        let workers: Vec<_> = (0..worker_count)
             .map(|_| {
                 scope.spawn(|| {
                     let mut found = Vec::new();
@@ -95,7 +123,7 @@ fn every_video_of_the_set_has_the_frames_of_its_digest() {
 
 #[test]
 fn the_set_holds_118_tests_in_the_four_sizes_of_the_pattern_model() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     assert_eq!(set.tests().len(), 118);
     let mut sizes: BTreeMap<(u32, u32), usize> = BTreeMap::new();
     for test in set.tests() {
@@ -109,7 +137,7 @@ fn the_set_holds_118_tests_in_the_four_sizes_of_the_pattern_model() {
 
 #[test]
 fn a_test_reads_with_its_expectations_and_its_viewing_condition() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     let pairs = set.get("pairs-6").expect("a test of the set");
     assert_eq!(
         (pairs.width, pairs.height, pairs.frames, pairs.background),
@@ -168,7 +196,7 @@ fn at(test: &PatternTest, frame: u32, x: usize, y: usize) -> u16 {
 
 #[test]
 fn stripes_wrap_backwards_across_the_largest_period() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     let mut test = set.get("pairs-6").expect("a stripe test").clone();
     test.width = 4;
     test.height = 1;
@@ -197,7 +225,7 @@ fn stripes_wrap_backwards_across_the_largest_period() {
 
 #[test]
 fn stripes_are_light_at_the_start_of_each_period_inside_their_shape() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     let pairs = set.get("pairs-6").expect("a test of the set");
     // Rows 100 to 699 hold stripes with a period of 100 rows, light for the first 50.
     assert_eq!(at(pairs, 0, 0, 99), 0);
@@ -210,7 +238,7 @@ fn stripes_are_light_at_the_start_of_each_period_inside_their_shape() {
 
 #[test]
 fn a_reversed_layer_swaps_light_and_dark_and_a_flashed_one_disappears() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     // Contrast reversal every 8 frames.
     let reversing = set.get("area-changing-25.00").expect("a test of the set");
     let first = reversing.code_values(0);
@@ -230,7 +258,7 @@ fn a_reversed_layer_swaps_light_and_dark_and_a_flashed_one_disappears() {
 
 #[test]
 fn a_drift_moves_the_stripes_by_its_offset() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     let drift = set
         .get("drift-3-periods-per-second")
         .expect("a test of the set");
@@ -245,7 +273,7 @@ fn a_drift_moves_the_stripes_by_its_offset() {
 
 #[test]
 fn frames_in_other_content_carry_the_code_values_unchanged() {
-    let set = PatternSet::synthetic().expect("the set reads");
+    let set = synthetic_set();
     let pairs = set.get("pairs-6").expect("a test of the set");
     let frame = pairs
         .frames_as(ColourEncoding::Bt2100Pq, 10)

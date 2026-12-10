@@ -34,7 +34,7 @@ pub mod trace;
 pub mod workload;
 
 pub use definition::{ColourEncoding, DefinitionError, Layer, Mask, Rational, VideoDefinition};
-pub use frame::{Frame, Samples};
+pub use frame::{Frame, Samples, SharedFrame, SharedSamples};
 pub use frame_rates::{
     FIFTY, FILM, FRAME_RATES, FrameRate, HUNDRED_TWENTY, NTSC, NTSC_FILM, NTSC_SIXTY, PAL, SIXTY,
     THIRTY, variable_frame_times,

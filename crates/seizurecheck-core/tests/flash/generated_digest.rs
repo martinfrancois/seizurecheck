@@ -32,7 +32,8 @@ use sha3::{Digest, Sha3_256};
 
 use crate::result_digest::{flash_text, hex, result_text};
 use crate::support::{
-    analyse_frames_on_threads, analyse_frames_with_patterns, analyse_side_by_side,
+    analyse_frames_with_patterns, analyse_side_by_side, analyse_side_by_side_with_workers,
+    analyse_slice_on_threads, analyse_slice_with_patterns,
     assert_keeps_every_failure_within_the_lookback, within_the_lookback_alone,
 };
 
@@ -113,16 +114,6 @@ impl Case {
             };
             Frame::new(format, timestamp, pixels).expect("a valid frame")
         })
-    }
-
-    fn analysis_on_threads(self, threads: usize) -> Analysis {
-        let threads = NonZeroUsize::new(threads).expect("at least one thread");
-        analyse_frames_on_threads(
-            ViewingCondition::Default,
-            self.frames(),
-            &RULE_SETS,
-            threads,
-        )
     }
 }
 
@@ -357,19 +348,28 @@ fn every_rule_set_finds_alone_what_it_finds_with_the_others() {
         .zip(pinned_analyses())
         .filter(|((case, _), _)| case.fast_flashes_merge || case.colour.transfer == Transfer::Pq)
         .collect();
-    analyse_side_by_side(&cases, |((case, _), together)| {
-        for with_the_others in &together.results {
-            let rule_set = with_the_others.rule_set;
-            let alone =
-                analyse_frames_with_patterns(ViewingCondition::Default, case.frames(), &[rule_set]);
-            assert_eq!(
-                alone.results,
-                std::slice::from_ref(with_the_others),
-                "{} alone on {}",
-                rule_set.standard,
-                case.name
-            );
-        }
+    let rendered: Vec<Vec<Frame>> =
+        analyse_side_by_side(&cases, |((case, _), _)| case.frames().collect());
+    let work: Vec<_> = cases
+        .iter()
+        .zip(&rendered)
+        .flat_map(|(((case, _), together), frames)| {
+            together
+                .results
+                .iter()
+                .map(move |with_the_others| (case, frames, with_the_others))
+        })
+        .collect();
+    analyse_side_by_side(&work, |&(case, frames, with_the_others)| {
+        let rule_set = with_the_others.rule_set;
+        let alone = analyse_slice_with_patterns(ViewingCondition::Default, frames, &[rule_set]);
+        assert_eq!(
+            alone.results,
+            std::slice::from_ref(with_the_others),
+            "{} alone on {}",
+            rule_set.standard,
+            case.name
+        );
     });
 }
 
@@ -390,14 +390,24 @@ fn every_failure_within_the_lookback_alone_remains() {
 
 #[test]
 fn every_number_of_threads_gives_the_same_analysis() {
-    for (case, _) in &PINNED {
-        let one_thread = case.analysis_on_threads(1);
-        for threads in [2, 3, 16] {
+    let rendered: Vec<Vec<Frame>> =
+        analyse_side_by_side(&PINNED, |(case, _)| case.frames().collect());
+    let one = NonZeroUsize::new(1).expect("at least one thread");
+    let one_thread = analyse_side_by_side(&rendered, |frames| {
+        analyse_slice_on_threads(ViewingCondition::Default, frames, &RULE_SETS, one)
+    });
+    let cases: Vec<_> = PINNED.iter().zip(&rendered).zip(&one_thread).collect();
+    let processors = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    for threads in [2, 3, 16] {
+        let count = NonZeroUsize::new(threads).expect("at least one thread");
+        let workers = (processors / threads).max(1);
+        analyse_side_by_side_with_workers(workers, &cases, |(((case, _), frames), baseline)| {
             assert!(
-                case.analysis_on_threads(threads) == one_thread,
+                analyse_slice_on_threads(ViewingCondition::Default, frames, &RULE_SETS, count)
+                    == **baseline,
                 "{} gives another analysis on {threads} threads than on one",
                 case.name
             );
-        }
+        });
     }
 }

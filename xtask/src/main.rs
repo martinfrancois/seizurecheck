@@ -833,6 +833,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_later_macos_jobs_on_main_run_the_same_parts_and_steps_as_a_pull_request() {
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let jobs = &workflow["jobs"];
+        let part = &jobs["part"];
+        let macos = &jobs["main-macos"];
+        assert_eq!(macos["needs"].as_str(), Some("part"));
+        assert_eq!(
+            macos["strategy"]["matrix"]["part"],
+            part["strategy"]["matrix"]["part"]
+        );
+        assert_eq!(macos["steps"], part["steps"]);
+        let dependencies = jobs["check"]["needs"]
+            .as_vec()
+            .expect("the platform check waits for both matrices");
+        assert!(
+            dependencies
+                .iter()
+                .any(|job| job.as_str() == Some("main-macos"))
+        );
+    }
+
     // Only where bash is sure to be: the script and the workflow are the same on every platform.
     #[cfg(unix)]
     #[test]
@@ -867,25 +891,29 @@ mod tests {
             .collect();
         assert_eq!(matrix, listed);
 
-        let windows = std::process::Command::new("bash")
-            .arg(repository().join("ci/check.sh"))
-            .args(["parts", "windows-2025"])
-            .output()
-            .expect("bash starts");
-        assert!(windows.status.success(), "{windows:?}");
-        let windows_parts = String::from_utf8(windows.stdout).expect("the parts are text");
-        let expected = listed
-            .iter()
-            .map(ToString::to_string)
-            .chain(["remainder".to_owned()]);
-        assert!(expected.eq(windows_parts.lines()), "{windows_parts}");
         let extra = workflow["jobs"]["part"]["strategy"]["matrix"]["include"]
             .as_str()
-            .expect("the public workflow includes the remaining Windows core tests");
-        assert!(
-            extra.contains(r#"{"os":"windows-2025","part":"remainder"}"#),
-            "{extra}"
-        );
+            .expect("the workflow includes the remaining Linux and Windows core tests");
+        for os in ["ubuntu-24.04", "windows-2025"] {
+            let platform_out = std::process::Command::new("bash")
+                .arg(repository().join("ci/check.sh"))
+                .args(["parts", os])
+                .output()
+                .expect("bash starts");
+            assert!(platform_out.status.success(), "{platform_out:?}");
+            let platform_parts =
+                String::from_utf8(platform_out.stdout).expect("the parts are text");
+            let expected = listed
+                .iter()
+                .map(ToString::to_string)
+                .chain(["remainder".to_owned()]);
+            assert!(
+                expected.eq(platform_parts.lines()),
+                "{os}: {platform_parts}"
+            );
+            let entry = format!(r#"{{"os":"{os}","part":"remainder"}}"#);
+            assert!(extra.contains(&entry), "{os}: {extra}");
+        }
     }
 
     #[test]

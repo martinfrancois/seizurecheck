@@ -51,6 +51,26 @@ impl Levels {
         }
     }
 
+    /// Resets the band buffers for another band starting at `first_row`, reusing
+    /// the backing row allocations across bands on a worker thread.
+    pub(crate) fn reset(
+        &mut self,
+        width: usize,
+        height: usize,
+        first_row: usize,
+        critical: CriticalDifference,
+    ) {
+        for row in &mut self.rows {
+            row.resize(width, NO_LEVEL);
+            row.fill(NO_LEVEL);
+        }
+        self.row = first_row;
+        self.width = width;
+        self.height = height;
+        self.first_row = first_row;
+        self.critical = critical;
+    }
+
     /// The level of the stripe of the pixel `here` at `column` and `row` of the frame whose map is
     /// `map` and luminance `luminance`, or [`NO_LEVEL`]. The pixels of the band must come in
     /// order, each once.

@@ -14,7 +14,7 @@ use seizurecheck_core::rule_set::{Comparison, NHK_JBA_2020, RuleSet, StrengthLim
 use seizurecheck_testgen::TraceMedia;
 use seizurecheck_testgen::trace::Verdict as TraceVerdict;
 
-use crate::support::{analyse, analyse_with_patterns};
+use crate::support::{analyse, analyse_side_by_side, analyse_with_patterns};
 
 pub const SET: &str = "scene_30fps_0p1rl";
 
@@ -49,19 +49,17 @@ pub fn results() -> &'static [SceneResult] {
     static RESULTS: OnceLock<Vec<SceneResult>> = OnceLock::new();
     RESULTS.get_or_init(|| {
         let media = TraceMedia::vendored().expect("the vendored Trace media");
-        media
-            .tests()
-            .filter(|test| test.set() == SET)
-            .map(|test| {
-                let definition = media.definition(test).expect("a readable definition");
-                SceneResult {
-                    test: test.name().to_owned(),
-                    expected: test.expected().verdict(),
-                    analysis: analyse_with_patterns(&definition, &[NHK_JBA_2020]),
-                    with_traces_threshold: analyse(&definition, &[with_traces_threshold()]),
-                }
-            })
-            .collect()
+        let tests: Vec<_> = media.tests().filter(|test| test.set() == SET).collect();
+        let threshold = with_traces_threshold();
+        analyse_side_by_side(&tests, |&test| {
+            let definition = media.definition(test).expect("a readable definition");
+            SceneResult {
+                test: test.name().to_owned(),
+                expected: test.expected().verdict(),
+                analysis: analyse_with_patterns(&definition, &[NHK_JBA_2020]),
+                with_traces_threshold: analyse(&definition, &[threshold]),
+            }
+        })
     })
 }
 

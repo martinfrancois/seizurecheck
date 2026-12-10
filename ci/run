@@ -24,9 +24,17 @@ fi
 
 # Built on every run: the engine's layer cache makes an unchanged image a
 # no-op, and a change to ci/Containerfile, rust-toolchain.toml or mise.toml
-# rebuilds from the first layer it touches.
+# rebuilds from the first layer it touches. SEIZURECHECK_CONTAINER_TARGET picks
+# a stage of ci/Containerfile (for example `core-checks` for Linux CI parts
+# that only run seizurecheck-core tests).
 image=seizurecheck-ci
-"$engine" build --file "$repo_root/ci/Containerfile" --tag "$image" "$repo_root"
+build_target=()
+if [ -n "${SEIZURECHECK_CONTAINER_TARGET:-}" ]; then
+  image="seizurecheck-ci-${SEIZURECHECK_CONTAINER_TARGET}"
+  build_target=(--target "$SEIZURECHECK_CONTAINER_TARGET")
+fi
+"$engine" build ${build_target[@]+"${build_target[@]}"} \
+  --file "$repo_root/ci/Containerfile" --tag "$image" "$repo_root"
 
 if [ "$#" -eq 0 ]; then
   set -- ci/check.sh

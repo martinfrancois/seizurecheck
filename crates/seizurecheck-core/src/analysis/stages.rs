@@ -149,6 +149,8 @@ struct CutoffTracker {
     cutoff: u32,
     /// Minimum pixel luminance `>= cutoff` seen across all frames so far.
     min_at_or_above: Option<u32>,
+    /// Minimum pixel luminance `>= cutoff` in the newest frame.
+    frame_min_at_or_above: Option<u32>,
 }
 
 /// The luminance and the saturated-red flag of the newest frames under one
@@ -250,13 +252,18 @@ impl PhotometryStage {
         let mut frame_min = u32::MAX;
         let mut frame_max = 0;
         let mut same_lum = prev_lum.is_some();
+        let mut frame_min_ge = vec![u32::MAX; self.cutoffs.len()];
         for (min_lum, max_lum, band_same, minima) in stats {
             frame_min = frame_min.min(min_lum);
             frame_max = frame_max.max(max_lum);
             same_lum &= band_same;
-            for (tracker, minimum) in self.cutoffs.iter_mut().zip(minima) {
-                update_cutoff_min(tracker, minimum);
+            for (acc, minimum) in frame_min_ge.iter_mut().zip(minima) {
+                *acc = (*acc).min(minimum);
             }
+        }
+        for (tracker, minimum) in self.cutoffs.iter_mut().zip(frame_min_ge) {
+            tracker.frame_min_at_or_above = (minimum != u32::MAX).then_some(minimum);
+            update_cutoff_min(tracker, minimum);
         }
         self.frame_min_luminance = frame_min;
         self.frame_max_luminance = frame_max;
@@ -288,6 +295,7 @@ impl PhotometryStage {
             self.cutoffs.push(CutoffTracker {
                 cutoff,
                 min_at_or_above: None,
+                frame_min_at_or_above: None,
             });
         }
     }
@@ -298,6 +306,14 @@ impl PhotometryStage {
             .iter()
             .find(|tracker| tracker.cutoff == cutoff)
             .and_then(|tracker| tracker.min_at_or_above)
+    }
+
+    /// The minimum luminance at or above `cutoff` in the newest frame.
+    pub(super) fn frame_min_at_or_above(&self, cutoff: u32) -> Option<u32> {
+        self.cutoffs
+            .iter()
+            .find(|tracker| tracker.cutoff == cutoff)
+            .and_then(|tracker| tracker.frame_min_at_or_above)
     }
 
     /// Notes the levels that a pixel of the newest frame goes above. A level
@@ -365,7 +381,13 @@ pub(super) struct DetectionStage {
 #[derive(Debug)]
 pub(super) enum GradualRed {
     SingleChannel(Vec<red::ChannelLeg>),
-    RedShare(Vec<red::ShareExtrema>),
+    RedShare {
+        states: Vec<red::ShareExtrema>,
+        /// While `!ever_non_grey`, records the latest frame where a changed
+        /// greyscale pixel had zero light, so `ShareExtrema::continuous_from`
+        /// is exact when `states` materializes on the first non-grey frame.
+        last_dark: Vec<FrameNumber>,
+    },
 }
 
 /// The red transitions of the newest frame for one chromaticity distance.
@@ -829,6 +851,27 @@ fn detect_red<C: CodeValues>(
             code_values: code_values.now(),
         };
         let (photometer, distance) = (&photometry.photometer, stage.distance);
+        if !ever_non_grey {
+            if stage.any_transition {
+                stage.transitions.fill(None);
+                stage.any_transition = false;
+            }
+            if let Some(GradualRed::RedShare { last_dark, .. }) = &mut stage.gradual
+                && let Some(before) = earlier.first()
+                && photometry.frame_min_luminance == 0
+                && photometer.table()[0] == 0
+            {
+                record_grey_red_share(
+                    number,
+                    before.code_values,
+                    now.code_values,
+                    photometer.table(),
+                    last_dark,
+                    bands,
+                );
+            }
+            continue;
+        }
         stage.transitions.resize(now.saturated_red.len(), None);
         if let Some(gradual) = &mut stage.gradual {
             let shares = RedShares { photometer, test };
@@ -837,46 +880,16 @@ fn detect_red<C: CodeValues>(
                 stage.any_transition = false;
             }
             if let Some(before) = earlier.first() {
-                let found = match gradual {
-                    GradualRed::SingleChannel(legs) => {
-                        if !ever_non_grey {
-                            continue;
-                        }
-                        legs.resize(now.code_values.len(), red::ChannelLeg::default());
-                        bands.map_two(legs, &mut stage.transitions, |first, legs, transitions| {
-                            let pixels = legs.len();
-                            red::detect_single_channel(
-                                number,
-                                legs,
-                                before.band(first, pixels),
-                                now.band(first, pixels),
-                                photometer,
-                                distance,
-                                transitions,
-                            )
-                        })
-                    }
-                    GradualRed::RedShare(states) => {
-                        states.resize(now.code_values.len(), red::ShareExtrema::default());
-                        bands.map_two(
-                            states,
-                            &mut stage.transitions,
-                            |first, states, transitions| {
-                                let pixels = states.len();
-                                red::detect_share_extrema(
-                                    number,
-                                    states,
-                                    before.band(first, pixels),
-                                    now.band(first, pixels),
-                                    shares,
-                                    distance,
-                                    transitions,
-                                )
-                            },
-                        )
-                    }
-                };
-                stage.any_transition = found.contains(&true);
+                stage.any_transition = detect_gradual_red(
+                    number,
+                    gradual,
+                    *before,
+                    now,
+                    shares,
+                    distance,
+                    &mut stage.transitions,
+                    bands,
+                );
             }
             continue;
         }
@@ -897,6 +910,101 @@ fn detect_red<C: CodeValues>(
         stage.any_transition = detected.iter().any(|of_band| of_band.any);
         stage.against_black |= detected.iter().any(|of_band| of_band.against_black);
     }
+}
+
+/// Records darkness breaks on a greyscale frame for lazy `ShareExtrema` state.
+fn record_grey_red_share<C: CodeValues>(
+    number: FrameNumber,
+    before: &[C],
+    now: &[C],
+    table: &[u32],
+    last_dark: &mut Vec<FrameNumber>,
+    bands: &Bands,
+) {
+    let need_record = if last_dark.is_empty() {
+        let jobs = bands.of(before).zip(bands.of(now)).collect();
+        let found_dark = bands
+            .run(jobs, |(b, n)| red::any_changed_to_dark(b, n, table))
+            .contains(&true);
+        if found_dark {
+            last_dark.resize(now.len(), 0);
+        }
+        found_dark
+    } else {
+        true
+    };
+    if need_record {
+        bands.map(last_dark, |first, dark_band| {
+            let pixels = dark_band.len();
+            red::record_grey_darkness(
+                number,
+                &before[first..][..pixels],
+                &now[first..][..pixels],
+                table,
+                dark_band,
+            );
+        });
+    }
+}
+
+/// Advances one gradual red stage across bands on a frame after non-grey pixels appeared.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "frame number, gradual state, before/now planes, red shares, distance, output and bands"
+)]
+fn detect_gradual_red<C: CodeValues>(
+    number: FrameNumber,
+    gradual: &mut GradualRed,
+    before: RedPlanes<'_, C>,
+    now: RedPlanes<'_, C>,
+    shares: RedShares<'_>,
+    distance: ChromaticityDistance,
+    transitions: &mut [Option<Direction>],
+    bands: &Bands,
+) -> bool {
+    let found = match gradual {
+        GradualRed::SingleChannel(legs) => {
+            legs.resize(now.code_values.len(), red::ChannelLeg::default());
+            bands.map_two(legs, transitions, |first, legs, transitions| {
+                let pixels = legs.len();
+                red::detect_single_channel(
+                    number,
+                    legs,
+                    before.band(first, pixels),
+                    now.band(first, pixels),
+                    shares.photometer,
+                    distance,
+                    transitions,
+                )
+            })
+        }
+        GradualRed::RedShare { states, last_dark } => {
+            if states.is_empty() {
+                states.resize(now.code_values.len(), red::ShareExtrema::default());
+                if !last_dark.is_empty() {
+                    bands.map(states, |first, states_band| {
+                        for (state, &dark_at) in states_band.iter_mut().zip(&last_dark[first..]) {
+                            *state = red::ShareExtrema::with_continuous_from(dark_at);
+                        }
+                    });
+                    *last_dark = Vec::new();
+                }
+            }
+            bands.map_two(states, transitions, |first, states, transitions| {
+                let pixels = states.len();
+                red::detect_share_extrema(
+                    number,
+                    states,
+                    before.band(first, pixels),
+                    now.band(first, pixels),
+                    shares,
+                    distance,
+                    transitions,
+                )
+            })
+        }
+    };
+    found.contains(&true)
 }
 
 #[cfg(test)]

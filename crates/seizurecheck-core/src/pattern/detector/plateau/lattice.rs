@@ -3,7 +3,7 @@
 
 use core::cmp::Ordering;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Slope {
     rise: u64,
     steps: u64,
@@ -27,7 +27,7 @@ impl Slope {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Pitch {
     lower: Slope,
     upper: Slope,

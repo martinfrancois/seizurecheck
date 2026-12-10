@@ -102,15 +102,14 @@ to get a pass, unless the maintainer decides so and a decision record says why.
 The hosted jobs run these checks in parts, side by side
 ([ADR 0373](../adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md)).
 `ci/check.sh all <part>` and `ci/check.sh platform <part>` run one part, and `ci/check.sh parts`
-prints their numbers. The list `test_groups` at the top of `ci/check.sh` holds a group of test
-name filters for each part from 1 on. Part `n` runs the tests of the core crate whose names
-contain a filter of group `n` and none of an earlier group. Part 0 runs all tests of every
-other workspace crate without filters and the other checks above. Core tests outside the groups
-run in part 0 on Linux and macOS. Windows runs them in its own `remainder` job alongside part 0.
-Each test runs in exactly one part, and a filter that
-matches nothing moves time between parts and never leaves a test out. When a part gets slower
-than the others, move filters between the groups, or add a group and its number to the matrix of
-the job `part` in `ci.yml`. A part missing from that matrix fails the required checks.
+prints their numbers. The lists `flash_groups` and `pattern_groups` hold filters for the two
+longest core test programs. Each named part runs its filters and skips the filters of earlier
+parts. Every other core test and each test left over in those programs run in part 0 on macOS
+and in the separate `remainder` job on Linux and Windows. Part 0 runs all the other workspace
+crates without filters. When a part takes longer than the others, move a filter to a different
+part or add a part to the matrix in `ci.yml`. A missing part fails the required checks. Linux
+parts that only run core tests build the `core-checks` container stage. Its standalone Rust
+entry point calls the same memory estimator as `cargo xtask test-memory`.
 
 ## Without a container
 
@@ -141,12 +140,16 @@ x86-64, and `macos-15` is ARM64.
 
 The repository is public, so GitHub runs these jobs at no cost:
 
-- All three platforms run on every pull request and every push to `main`. Linux and macOS run
-  four parts each, Windows five. The jobs are `Part <part> on <os>`. On Linux a
-  part runs `ci/run ci/check.sh all <n>`. On macOS and Windows it runs
+- All three platforms run on every pull request and every push to `main`. Linux and Windows run
+  five parts each and macOS four. The jobs are `Part <part> on <os>`. On Linux a
+  part runs `ci/run ci/check.sh all <part> ubuntu-24.04`. On macOS and Windows it runs
   `ci/check.sh platform <part> <os>`, which fetches the FFmpeg libraries of the platform and runs Clippy
   in part 0 and the part's tests. The other checks read text that is the same everywhere and run
   in part 0 on Linux only. The job `Check on <os>` passes when every part of its platform passed.
+- On a push to public `main`, macOS starts after the Linux and Windows parts finish. Pull
+  requests and manual runs request all three platforms immediately. The job names and required
+  checks are the same on each event.
+  [ADR 0383](../adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md)
 - `gh workflow run ci.yml --ref <branch>` starts all three by hand. A pull request that a
   workflow opened, such as the release pull request, gets its checks only this way.
 - A ruleset on `main` requires the three jobs, `Check on ubuntu-24.04`, `Check on macos-15` and

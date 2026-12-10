@@ -48,10 +48,10 @@ jobs:
           - macos-15
           - windows-2025
         # The numbers `ci/check.sh parts` prints. The job `check` fails when one is missing here.
-        part: [0, 1, 2, 3]
-        # Windows part 0 spends most of its time compiling and running the other crates.
-        # Run the remaining core tests alongside it on their own Windows runner.
-        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[]' || '[{"os":"windows-2025","part":"remainder"}]') }}
+        part: &parts [0, 1, 2, 3]
+        # Linux and Windows part 0 spend most of their time compiling and running the other crates.
+        # Run the remaining core tests alongside part 0 on their own runner.
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"ubuntu-24.04","part":"remainder"}]' || '[{"os":"ubuntu-24.04","part":"remainder"},{"os":"windows-2025","part":"remainder"}]') }}
         # The condition reads the repository's visibility. On the public
         # repository it excludes nothing, so all three run on every event. On
         # a private one every hosted minute counts against a small monthly
@@ -59,24 +59,28 @@ jobs:
         # those two would run only when someone starts the workflow by hand.
         # See
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
-        exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
+        # On a push to public main the native macOS matrix below starts after these jobs.
+        exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || github.event_name == 'push' && '[{"os":"macos-15"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     # A part takes under an hour, so a stuck one stops after 90 minutes instead of holding a
     # runner, of which macOS has five, for three hours. The footage adds its time to part 0.
     timeout-minutes: ${{ matrix.part == 0 && inputs.footage == 'all' && 480 || matrix.part == 0 && inputs.footage == 'harmless' && 240 || 90 }}
-    steps:
+    steps: &part-steps
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # The same command a maintainer runs locally: it builds the image from
-      # ci/Containerfile and runs ci/check.sh in it.
+      # ci/Containerfile and runs ci/check.sh in it. Parts other than 0 only
+      # compile and run seizurecheck-core tests, so they build the lightweight
+      # `core-checks` stage of ci/Containerfile.
       - name: Run every check of this part in the CI container
         if: runner.os == 'Linux'
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
-        run: ci/run ci/check.sh all ${{ matrix.part }}
+          SEIZURECHECK_CONTAINER_TARGET: ${{ matrix.part == 0 && 'full' || 'core-checks' }}
+        run: ci/run ci/check.sh all ${{ matrix.part }} ${{ matrix.os }}
 
       # macOS and Windows cannot run the Linux container, so they use the
       # runner's rustup, which installs the version rust-toolchain.toml names.
@@ -110,6 +114,9 @@ jobs:
       # run once, in the Linux job.
       - name: Run the checks of this part that compile and run the code
         if: runner.os != 'Linux'
+        # Each dedicated runner has room for one 900 MB broadcast analysis per processor.
+        env:
+          SEIZURECHECK_TEST_MEMORY_MB: ${{ runner.os == 'macOS' && '2700' || '3600' }}
         shell: bash
         run: ci/check.sh platform ${{ matrix.part }} ${{ matrix.os }}
 
@@ -140,12 +147,27 @@ jobs:
           fi
           cargo xtask real-footage "${program[@]}" ${SELECTION:+"$SELECTION"}
 
+  main-macos:
+    # A main push that follows a PR leaves the five macOS runners available to the next PR
+    # while its own Linux and Windows parts run. Every push keeps its native checks.
+    name: Part ${{ matrix.part }} on ${{ matrix.os }}
+    needs: part
+    if: ${{ !cancelled() && github.event_name == 'push' && github.event.repository.visibility == 'public' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+        part: *parts
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps: *part-steps
+
   check:
     # The ruleset on main requires the three job names `Check on <os>`; renaming one leaves a
     # required check that never reports. See
     # docs/adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md
     name: Check on ${{ matrix.os }}
-    needs: part
+    needs: [part, main-macos]
     # Also when a part failed or was cancelled, so that the required check reports a failure
     # instead of being skipped, which a ruleset counts as passed.
     if: always()

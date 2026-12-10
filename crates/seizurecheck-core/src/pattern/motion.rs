@@ -502,7 +502,8 @@ fn pulse_weight(map: MapPixel) -> u32 {
 type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
 
 /// Counts the pixels of the band that starts at row `first_row`, whose stripe moves so far are
-/// `pending`, as [`MotionWindow::push`] does for the frame.
+/// `pending`, as [`MotionWindow::push`] does for the frame. Returns the band tallies and whether
+/// any pattern pixel in the band ended with an uninitialized (`NO_LEVEL`) pulse track.
 fn count_band(
     planes: Planes<'_>,
     first_row: usize,
@@ -510,7 +511,8 @@ fn count_band(
     tiles: Tiles,
     tile_of: &TileOf,
     (number, oldest): (u32, u32),
-) -> OfBand {
+    levels: &mut Levels,
+) -> (OfBand, bool) {
     let Planes {
         before,
         now,
@@ -520,11 +522,12 @@ fn count_band(
         critical,
     } = planes;
     let height = now.len() / width;
-    let mut levels = Levels::new(width, height, first_row, critical);
+    levels.reset(width, height, first_row, critical);
     let rows = pending.len() / width;
     let mut counters: BandTiles<Counters> = BandTiles::new(tiles, first_row, rows);
     let mut present = BandTiles::new(tiles, first_row, rows);
     let mut seen: BandTiles<Seen> = BandTiles::new(tiles, first_row, rows);
+    let mut any_unsettled = false;
     let rows_of = pending
         .chunks_exact_mut(width)
         .zip(tracks.chunks_exact_mut(width));
@@ -564,6 +567,7 @@ fn count_band(
                 None
             };
             let pulsed = follow(track, level, critical, number, oldest);
+            any_unsettled |= track.level == NO_LEVEL;
             let own = row_tile + tile_of.column[column];
             *present.of_tile(own) += 1;
             let direction = map.primary();
@@ -608,7 +612,7 @@ fn count_band(
             tile[FORWARD + direction] += u32::from(forward);
         }
     }
-    (counters, present, seen)
+    ((counters, present, seen), any_unsettled)
 }
 
 /// Count edge moves and unreachable stripe ends without reading temporal marks.
@@ -977,6 +981,10 @@ pub(crate) struct MotionWindow {
     /// Whether the previous frame already settled `present`, `tracks`, `pending`,
     /// and `seen.read[ENDLESS]` for a repeated frame (`before == now`, no returned pixels).
     repeat_settled: bool,
+    /// Whether at least one frame has been pushed to this window.
+    has_pushed: bool,
+    /// Whether any pattern pixel ended the previous non-repeat frame with `track.level == NO_LEVEL`.
+    any_unsettled_tracks: bool,
     /// Per tile, the edges that moved over the frames of the window: first those of its
     /// neighbourhood, then its own.
     moved: Vec<[Flow; 2]>,
@@ -1016,6 +1024,8 @@ impl MotionWindow {
             around: Vec::with_capacity(tiles.count()),
             horiz_around: vec![Seen::default(); tiles.count()],
             repeat_settled: false,
+            has_pushed: false,
+            any_unsettled_tracks: false,
             moved: vec![[[0; FLOW_MOVES]; 2]; tiles.count()],
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
@@ -1119,10 +1129,20 @@ impl MotionWindow {
             self.spare.push(front);
         }
         let tiles = self.tiles;
-        let repeat = same_frame_repeat && self.repeat_settled;
-        if !repeat {
-            // The first repeat checks support against the unchanged map. Subsequent
-            // repeats have no edge moves to introduce an observation or retained turn.
+        let is_repeat = same_frame_repeat && self.has_pushed;
+        if is_repeat && self.repeat_settled {
+            // Subsequent repeats have unchanged tracks, support, counts, and flows.
+        } else if is_repeat {
+            // First repeat frame (`before == now`, no returned pixels, identical luminance):
+            // flips, stripe moves, edge moves, and pulses are all zero; only support
+            // correspondence and uninitialized (`NO_LEVEL`) pulse tracks can change.
+            self.advance_support(planes, true, bands);
+            if self.any_unsettled_tracks {
+                self.settle_repeat_tracks(planes, bands);
+                self.any_unsettled_tracks = false;
+            }
+            self.repeat_settled = true;
+        } else {
             self.advance_support(planes, same_frame_repeat, bands);
             let mut frame = self.spare.pop().unwrap_or_default();
             frame.number = number;
@@ -1136,26 +1156,34 @@ impl MotionWindow {
             let tracks = &mut spare.0;
             tracks.resize(self.tracks.len(), Track::default());
             let carried = &self.tracks;
+            let height = planes.now.len() / planes.width;
             let jobs = bands
                 .of_mut(&mut self.pending)
                 .zip(bands.of_mut(tracks.as_mut_slice()))
                 .enumerate()
                 .collect();
-            let of_bands = bands.run(jobs, |(band, (pending, tracks))| {
-                count_band(
-                    planes,
-                    Bands::first_row(band),
-                    (pending, tracks, carried),
-                    tiles,
-                    tile_of,
-                    (number, oldest),
-                )
-            });
+            let of_bands = bands.run_init(
+                jobs,
+                || Levels::new(planes.width, height, 0, planes.critical),
+                |levels, (band, (pending, tracks))| {
+                    count_band(
+                        planes,
+                        Bands::first_row(band),
+                        (pending, tracks, carried),
+                        tiles,
+                        tile_of,
+                        (number, oldest),
+                        levels,
+                    )
+                },
+            );
             core::mem::swap(&mut self.tracks, &mut spare.0);
-            for (of_band_counters, of_band_present, of_band_seen) in &of_bands {
+            let mut any_unsettled = false;
+            for ((of_band_counters, of_band_present, of_band_seen), band_unsettled) in &of_bands {
                 of_band_counters.add_into(&mut frame.counters, add_counters);
                 of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
                 of_band_seen.add_into(&mut self.seen, Seen::add);
+                any_unsettled |= *band_unsettled;
             }
             for (sum, new) in self.sums.iter_mut().zip(&frame.counters) {
                 add_counters(sum, new);
@@ -1174,10 +1202,53 @@ impl MotionWindow {
                 }
             }
             self.frames.push_back(frame);
-            self.repeat_settled = same_frame_repeat;
+            self.any_unsettled_tracks = any_unsettled;
+            self.repeat_settled = false;
+            self.has_pushed = true;
         }
         self.mark_edges(number, oldest);
-        self.read_completed(planes, number, oldest, turn_from, bands, repeat);
+        self.read_completed(planes, number, oldest, turn_from, bands, is_repeat);
+    }
+
+    /// Initializes any `NO_LEVEL` pulse track on a first repeat frame in place.
+    fn settle_repeat_tracks(&mut self, planes: Planes<'_>, bands: &Bands) {
+        let width = planes.width;
+        let height = planes.now.len() / width;
+        let jobs = bands
+            .of(planes.now)
+            .zip(bands.of_mut(&mut self.tracks))
+            .enumerate()
+            .collect();
+        bands.run_init(
+            jobs,
+            || Levels::new(width, height, 0, planes.critical),
+            |levels, (band, (map_band, track_band))| {
+                let needs_settle = map_band
+                    .iter()
+                    .zip(track_band.iter())
+                    .any(|(map, track)| map.pairs != 0 && track.level == NO_LEVEL);
+                if !needs_settle {
+                    return;
+                }
+                let first_row = Bands::first_row(band);
+                levels.reset(width, height, first_row, planes.critical);
+                for (row_offset, (map_row, track_row)) in map_band
+                    .chunks_exact(width)
+                    .zip(track_band.chunks_exact_mut(width))
+                    .enumerate()
+                {
+                    let row = first_row + row_offset;
+                    for (column, (&map, track)) in map_row.iter().zip(track_row).enumerate() {
+                        if map.pairs != 0 && track.level == NO_LEVEL {
+                            let level = levels.of(planes.luminance, planes.now, map, column, row);
+                            *track = Track::stepped(level, 0, false);
+                        } else {
+                            levels.skip(column, row);
+                        }
+                    }
+                }
+            },
+        );
     }
 
     /// Read completed marks in private band counts. This pass cannot change tracks,

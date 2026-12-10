@@ -1,5 +1,7 @@
 //! The glue that feeds rendered frames to the analysis.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -79,23 +81,31 @@ impl Slot {
     }
 }
 
+/// How many threads one analysis of `pixels` under `limit` takes on `processors`
+/// processors: the processors split evenly across the largest number of equal
+/// analyses that fit under `limit` at once, at least one.
+fn threads_for(pixels: u64, limit: u64, processors: NonZeroUsize) -> NonZeroUsize {
+    let footprint = pixels.min(limit);
+    let max_concurrent = limit.checked_div(footprint).map_or(u64::MAX, |n| n.max(1));
+    let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
+        / max_concurrent;
+    usize::try_from(share)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN)
+}
+
 impl Slot {
-    /// The same share of the processors as of [`pixels_at_once`], at least one thread, so that
-    /// the analyses that hold slots at once start no more threads than there are processors. On
-    /// one thread, the analysis of 1920 x 1080 frames that fits would leave most processors
-    /// idle. The result is the same on any number of threads, as
+    /// The share of the processors for one analysis under [`pixels_at_once`],
+    /// split evenly across the largest number of equal analyses that fit at once,
+    /// at least one thread, so that the analyses that hold slots at once keep
+    /// the processors busy without oversubscribing them. The result is the same
+    /// on any number of threads, as
     /// `every_number_of_threads_gives_the_same_analysis_of_patterns` checks. See
     /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
     fn threads(&self) -> NonZeroUsize {
         let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-        let limit = pixels_at_once();
-        let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
-            * self.0.min(limit)
-            / limit;
-        usize::try_from(share)
-            .ok()
-            .and_then(NonZeroUsize::new)
-            .unwrap_or(NonZeroUsize::MIN)
+        threads_for(self.0, pixels_at_once(), processors)
     }
 }
 
@@ -281,13 +291,17 @@ pub fn warning_kinds(pattern: Option<&PatternResult>) -> Vec<PatternWarningKind>
         .collect()
 }
 
-/// Runs `check` on every item on four threads, each item on its own, and returns the results
+/// Runs `check` on every item on up to four threads, each item on its own, and returns the results
 /// in the order of the items. The threads change no result, only how long the run takes, and
 /// analyses wait for room under [`pixels_at_once`].
 pub fn on_four_threads<T: Sync, R: Send>(items: &[T], check: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let worker_count = 4.min(items.len());
+    if worker_count <= 1 {
+        return items.iter().map(check).collect();
+    }
     let next = AtomicUsize::new(0);
     let mut found: Vec<(usize, R)> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..4)
+        let workers: Vec<_> = (0..worker_count)
             .map(|_| {
                 scope.spawn(|| {
                     let mut found = Vec::new();
@@ -504,27 +518,8 @@ pub fn drawn_analysis(
     )
 }
 
-/// What the rule sets with a pattern rule find in the video of [`drawn`] when its frame
-/// `frame` is shown at `times[frame]`, in units of `unit[0] / unit[1]` seconds.
-pub fn drawn_at(
-    width: u32,
-    height: u32,
-    unit: [u32; 2],
-    times: &[i64],
-    grey: impl Fn(u32, u32, u32) -> u16,
-) -> Found {
-    found(&drawn_analysis_at(
-        width,
-        height,
-        unit,
-        times,
-        grey,
-        &WITH_A_PATTERN_RULE,
-        Ending::Unstated,
-    ))
-}
-
-/// The analysis of the video of [`drawn_at`] against `rule_sets`.
+/// The analysis of the video of [`drawn`] when its frame `frame` is shown at `times[frame]`, in
+/// units of `unit[0] / unit[1]` seconds, against `rule_sets`.
 pub fn drawn_analysis_at(
     width: u32,
     height: u32,
@@ -538,7 +533,7 @@ pub fn drawn_analysis_at(
     analyse_frames_ending(ViewingCondition::Default, frames, rule_sets, ending)
 }
 
-/// The frames of the video of [`drawn_at`].
+/// The frames of the video of [`drawn_analysis_at`].
 pub fn drawn_frames<'a>(
     width: u32,
     height: u32,
@@ -554,20 +549,210 @@ pub fn drawn_frames<'a>(
         field_order: FieldOrder::Progressive,
     };
     let time_base = TimeBase::new(unit[0], unit[1]).expect("a unit of time above zero");
+    let w = usize::try_from(width).expect("width fits in usize");
+    let h = usize::try_from(height).expect("height fits in usize");
     (0u32..).zip(times).map(move |(frame, &pts)| {
         let grey = &grey;
-        let w = usize::try_from(width).expect("width fits in usize");
-        let h = usize::try_from(height).expect("height fits in usize");
-        let mut samples = Vec::with_capacity(w * h * 3);
-        for y in 0..height {
-            for x in 0..width {
-                let value = grey(frame, x, y);
-                samples.extend_from_slice(&[value; 3]);
+        let mut samples = vec![0_u16; w * h * 3];
+        for (y, row) in samples.chunks_exact_mut(w * 3).enumerate() {
+            let y = u32::try_from(y).expect("row fits in u32");
+            for (x, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let value = grey(frame, u32::try_from(x).expect("column fits in u32"), y);
+                *pixel = [value; 3];
             }
         }
         let timestamp = Timestamp { pts, time_base };
         Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
     })
+}
+
+/// Maximum bytes of 16-bit drawn frame samples cached per iterator.
+const MAX_DRAWN_CACHE_BYTES: usize = 100 * 1024 * 1024;
+
+/// Fills `row` with grey pixels whose R, G and B samples equal `grey_at_x(x)`.
+pub fn fill_row_from(row: &mut [u16], grey_at_x: impl Fn(u32) -> u16) {
+    for (x, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let value = grey_at_x(u32::try_from(x).expect("column fits in u32"));
+        *pixel = [value; 3];
+    }
+}
+
+/// Copies the first `row_len` samples of `slice` across the rest of `slice`, doubling each copy.
+pub fn repeat_first_row(slice: &mut [u16], row_len: usize) {
+    let mut filled = row_len;
+    while filled < slice.len() {
+        let count = filled.min(slice.len() - filled);
+        slice.copy_within(..count, filled);
+        filled += count;
+    }
+}
+
+/// Yields 8-bit sRGB frames drawn on demand by `draw(key, samples)`, reusing the rendered
+/// `Vec<u16>` across frames with the same `key_of(frame)` up to [`MAX_DRAWN_CACHE_BYTES`] and
+/// evicting cached pictures as soon as their last frame is yielded.
+pub fn drawn_by_key_frames<'a, K: Ord + 'a>(
+    width: u32,
+    height: u32,
+    unit: [u32; 2],
+    times: &'a [i64],
+    key_of: impl Fn(u32) -> K + 'a,
+    draw: impl Fn(&K, &mut [u16]) + 'a,
+) -> impl Iterator<Item = Frame> + 'a {
+    let format = FrameFormat {
+        width,
+        height,
+        bit_depth: BitDepth::new(8).expect("8 bits"),
+        colour: colour_of(ColourEncoding::Srgb),
+        field_order: FieldOrder::Progressive,
+    };
+    let time_base = TimeBase::new(unit[0], unit[1]).expect("a unit of time above zero");
+    let w = usize::try_from(width).expect("width fits in usize");
+    let h = usize::try_from(height).expect("height fits in usize");
+    let sample_len = w * h * 3;
+    let frame_bytes = sample_len.saturating_mul(2);
+    let mut remaining: BTreeMap<K, usize> = BTreeMap::new();
+    for frame in 0..u32::try_from(times.len()).expect("frame count fits in u32") {
+        *remaining.entry(key_of(frame)).or_insert(0) += 1;
+    }
+    let mut cache: BTreeMap<K, Vec<u16>> = BTreeMap::new();
+    let mut cache_bytes = 0usize;
+    (0u32..).zip(times).map(move |(frame, &pts)| {
+        let key = key_of(frame);
+        let uses_left = {
+            let count = remaining
+                .get_mut(&key)
+                .expect("every frame index was counted");
+            *count -= 1;
+            *count
+        };
+        let samples = match cache.entry(key) {
+            Entry::Occupied(entry) => {
+                if uses_left == 0 {
+                    cache_bytes -= frame_bytes;
+                    entry.remove()
+                } else {
+                    entry.get().clone()
+                }
+            }
+            Entry::Vacant(entry) => {
+                let mut samples = vec![0_u16; sample_len];
+                draw(entry.key(), &mut samples);
+                if uses_left > 0
+                    && cache_bytes
+                        .checked_add(frame_bytes)
+                        .is_some_and(|bytes| bytes <= MAX_DRAWN_CACHE_BYTES)
+                {
+                    entry.insert(samples.clone());
+                    cache_bytes += frame_bytes;
+                }
+                samples
+            }
+        };
+        let timestamp = Timestamp { pts, time_base };
+        Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a drawn frame is valid")
+    })
+}
+
+/// The analysis of [`drawn_by_key_frames`] against `rule_sets`.
+pub fn drawn_by_key_analysis<K: Ord>(
+    width: u32,
+    height: u32,
+    frames: u32,
+    key_of: impl Fn(u32) -> K,
+    draw: impl Fn(&K, &mut [u16]),
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let times: Vec<i64> = (0..i64::from(frames)).collect();
+    let frames = drawn_by_key_frames(width, height, [1, 30], &times, key_of, draw);
+    analyse_frames(ViewingCondition::Default, frames, rule_sets)
+}
+
+/// What the rule sets with a pattern rule find in the video of [`drawn_by_key_analysis`].
+pub fn drawn_by_key<K: Ord>(
+    width: u32,
+    height: u32,
+    frames: u32,
+    key_of: impl Fn(u32) -> K,
+    draw: impl Fn(&K, &mut [u16]),
+) -> Found {
+    found(&drawn_by_key_analysis(
+        width,
+        height,
+        frames,
+        key_of,
+        draw,
+        &WITH_A_PATTERN_RULE,
+    ))
+}
+
+/// Like [`drawn_analysis_at`] for a video whose rows are identical within each frame: one row is
+/// evaluated per distinct key `key_of(frame)` and copied across every row.
+pub fn drawn_columns_analysis_at<K: Ord>(
+    width: u32,
+    height: u32,
+    unit: [u32; 2],
+    times: &[i64],
+    key_of: impl Fn(u32) -> K,
+    grey_at_x: impl Fn(&K, u32) -> u16,
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let row_len = usize::try_from(width).expect("width fits in usize") * 3;
+    let frames = drawn_by_key_frames(width, height, unit, times, key_of, move |key, samples| {
+        fill_row_from(&mut samples[..row_len], |x| grey_at_x(key, x));
+        repeat_first_row(samples, row_len);
+    });
+    analyse_frames(ViewingCondition::Default, frames, rule_sets)
+}
+
+/// What the rule sets with a pattern rule find in [`drawn_columns_analysis_at`].
+pub fn drawn_columns_at<K: Ord>(
+    width: u32,
+    height: u32,
+    unit: [u32; 2],
+    times: &[i64],
+    key_of: impl Fn(u32) -> K,
+    grey_at_x: impl Fn(&K, u32) -> u16,
+) -> Found {
+    found(&drawn_columns_analysis_at(
+        width,
+        height,
+        unit,
+        times,
+        key_of,
+        grey_at_x,
+        &WITH_A_PATTERN_RULE,
+    ))
+}
+
+/// The analysis of a 30 fps `y`-independent grey video against `rule_sets`.
+pub fn drawn_columns_analysis<K: Ord>(
+    width: u32,
+    height: u32,
+    frames: u32,
+    key_of: impl Fn(u32) -> K,
+    grey_at_x: impl Fn(&K, u32) -> u16,
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let times: Vec<i64> = (0..i64::from(frames)).collect();
+    drawn_columns_analysis_at(width, height, [1, 30], &times, key_of, grey_at_x, rule_sets)
+}
+
+/// What the rule sets with a pattern rule find in a 30 fps `y`-independent grey video.
+pub fn drawn_columns<K: Ord>(
+    width: u32,
+    height: u32,
+    frames: u32,
+    key_of: impl Fn(u32) -> K,
+    grey_at_x: impl Fn(&K, u32) -> u16,
+) -> Found {
+    found(&drawn_columns_analysis(
+        width,
+        height,
+        frames,
+        key_of,
+        grey_at_x,
+        &WITH_A_PATTERN_RULE,
+    ))
 }
 
 /// Upright stripes of `period` pixels, half light and half dark, light at column 0.
@@ -595,4 +780,23 @@ pub fn layer(pattern: Pattern, shape: Shape, motion: Option<Motion>) -> PatternL
 /// The pixels from column `x` and row `y` on, `w` wide and `h` high.
 pub const fn rect(x: u32, y: u32, w: u32, h: u32) -> Shape {
     Shape::Rect { x, y, w, h }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cpus(count: usize) -> NonZeroUsize {
+        NonZeroUsize::new(count).expect("a positive processor count")
+    }
+
+    #[test]
+    fn slot_threads_split_processors_across_concurrent_analyses() {
+        let hd4 = PIXELS_AT_THE_DEFAULT_LIMIT;
+        assert_eq!(threads_for(hd4, hd4, cpus(4)), cpus(4));
+        assert_eq!(threads_for(hd4, hd4 * 3 / 2, cpus(4)), cpus(4));
+        assert_eq!(threads_for(hd4, hd4 * 2, cpus(4)), cpus(2));
+        assert_eq!(threads_for(hd4 / 4, hd4, cpus(4)), cpus(1));
+        assert_eq!(threads_for(hd4 * 4, hd4, cpus(4)), cpus(4));
+    }
 }

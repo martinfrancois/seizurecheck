@@ -231,6 +231,7 @@ impl CountingStage {
                 synchronised_from.expect("the gate has a synchrony interval"),
                 arrival,
                 found.of_pixels,
+                found.any,
             ),
         }
     }
@@ -371,10 +372,10 @@ impl CountingStage {
             Admitter::All | Admitter::FinePattern { .. } => self.waiting.take(),
             Admitter::SynchronyGate(gate) => gate
                 .next_decided(ended, frame, scratch, &mut self.admitted, bands)
-                .map(|(number, arrival)| Waiting {
+                .map(|(number, arrival, has_transitions)| Waiting {
                     number,
                     arrival,
-                    has_transitions: true,
+                    has_transitions,
                 }),
         }?;
         Some(self.finish_counting(

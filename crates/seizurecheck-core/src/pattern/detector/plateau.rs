@@ -10,21 +10,30 @@ use core::cmp::Ordering;
 use core::ops::Range;
 use lattice::{Fit, Pitch};
 
-#[derive(Clone, Debug)]
-struct Run {
+/// Flag bits in [`LineRuns::flags`].
+const INCOMING: u8 = 1;
+const OUTGOING: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RunMeta {
     levels: [u32; 2],
     first_rises: bool,
-    positions: Vec<u32>,
+    /// Offset and length in [`LineRuns::positions`] and [`LineRuns::flags`].
+    start: u32,
+    len: u32,
     pitch: Pitch,
     sampled_pitch: Pitch,
     direction: Ordering,
     last_move: u32,
     turn: u32,
-    incoming: Vec<bool>,
-    outgoing: Vec<bool>,
 }
 
-impl Run {
+impl RunMeta {
+    fn range(&self) -> Range<usize> {
+        let start = self.start as usize;
+        start..start + self.len as usize
+    }
+
     fn pitch_at(&self, from: u32) -> Pitch {
         if self.last_move >= from {
             self.pitch
@@ -33,17 +42,23 @@ impl Run {
         }
     }
 
-    fn corresponds(&self, previous: &Self, from: u32) -> bool {
+    fn corresponds(
+        &self,
+        positions: &[u32],
+        previous: &Self,
+        prev_positions: &[u32],
+        from: u32,
+    ) -> bool {
         if self.levels != previous.levels
             || self.first_rises != previous.first_rises
-            || self.positions.len() != previous.positions.len()
+            || self.len != previous.len
             || self.pitch.intersection(previous.pitch_at(from)).is_none()
         {
             return false;
         }
-        self.positions
+        positions
             .iter()
-            .zip(&previous.positions)
+            .zip(prev_positions)
             .enumerate()
             .all(|(i, (&now, &old))| {
                 if now.abs_diff(old) > 1 {
@@ -54,18 +69,28 @@ impl Run {
                     .into_iter()
                     .flatten()
                     .all(|j| {
-                        self.positions.get(j).is_none_or(|p| p.abs_diff(old) > 1)
-                            && previous
-                                .positions
-                                .get(j)
-                                .is_none_or(|p| p.abs_diff(now) > 1)
+                        positions.get(j).is_none_or(|p| p.abs_diff(old) > 1)
+                            && prev_positions.get(j).is_none_or(|p| p.abs_diff(now) > 1)
                     })
             })
     }
 
-    fn observe(&mut self, previous: &Self, frame: u32, from: u32) {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "flat position and flag slices of the current and previous runs"
+    )]
+    fn observe(
+        &mut self,
+        positions: &[u32],
+        flags: &mut [u8],
+        previous: &Self,
+        prev_positions: &[u32],
+        prev_flags: &[u8],
+        frame: u32,
+        from: u32,
+    ) {
         let mut direction = Ordering::Equal;
-        for (new, old) in self.positions.iter().zip(&previous.positions) {
+        for (new, old) in positions.iter().zip(prev_positions) {
             let step = new.cmp(old);
             if step != Ordering::Equal {
                 if direction == step.reverse() {
@@ -84,21 +109,20 @@ impl Run {
             self.direction = previous.direction;
             if direction != Ordering::Equal && direction == previous.direction.reverse() {
                 self.turn = frame;
-                self.incoming.clone_from(&previous.outgoing);
+                for (flag, &prev) in flags.iter_mut().zip(prev_flags) {
+                    *flag = if prev & OUTGOING != 0 { INCOMING } else { 0 };
+                }
             } else {
-                self.incoming.clone_from(&previous.incoming);
-                self.outgoing.clone_from(&previous.outgoing);
+                flags.copy_from_slice(prev_flags);
             }
         }
         if direction != Ordering::Equal {
             self.direction = direction;
             self.last_move = frame;
-            for (moved, (now, old)) in self
-                .outgoing
-                .iter_mut()
-                .zip(self.positions.iter().zip(&previous.positions))
-            {
-                *moved |= now != old;
+            for (flag, (&now, &old)) in flags.iter_mut().zip(positions.iter().zip(prev_positions)) {
+                if now != old {
+                    *flag |= OUTGOING;
+                }
             }
         }
     }
@@ -107,9 +131,36 @@ impl Run {
     fn turned_since(&self, from: u32) -> bool {
         self.turn >= from
     }
+}
 
-    fn moved(&self, index: usize) -> bool {
-        self.incoming[index] || self.outgoing[index]
+/// Flat storage for every tracked run on one row or column, reusing its backing
+/// allocations across frames instead of allocating per run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct LineRuns {
+    runs: Vec<RunMeta>,
+    positions: Vec<u32>,
+    /// Bit 0 = [`INCOMING`], bit 1 = [`OUTGOING`].
+    flags: Vec<u8>,
+}
+
+impl LineRuns {
+    fn clear(&mut self) {
+        self.runs.clear();
+        self.positions.clear();
+        self.flags.clear();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    fn clone_from_runs(&mut self, other: &Self) {
+        self.runs.clear();
+        self.runs.extend_from_slice(&other.runs);
+        self.positions.clear();
+        self.positions.extend_from_slice(&other.positions);
+        self.flags.clear();
+        self.flags.extend_from_slice(&other.flags);
     }
 }
 
@@ -117,7 +168,11 @@ impl Run {
 struct LineScan {
     edges: Vec<u32>,
     fit: Fit,
-    runs: Vec<Run>,
+    /// Raw runs parsed from the most recently scanned distinct line in this band/group.
+    raw: LineRuns,
+    /// Scratch for matching history; after a non-empty swap, holds the previous
+    /// line's pre-frame runs for equal-adjacent-line dedup.
+    next: LineRuns,
 }
 
 impl LineScan {
@@ -140,24 +195,29 @@ impl LineScan {
                 start += 1;
                 continue;
             }
-            self.runs.push(Run {
+            let pos_start = u32::try_from(self.raw.positions.len()).expect("positions fit in u32");
+            let pos_len = u32::try_from(length).expect("run length fits in u32");
+            self.raw
+                .positions
+                .extend_from_slice(&self.edges[start..start + length]);
+            self.raw.flags.resize(self.raw.flags.len() + length, 0);
+            self.raw.runs.push(RunMeta {
                 levels,
                 first_rises: first_rises == start.is_multiple_of(2),
-                positions: self.edges[start..start + length].to_vec(),
+                start: pos_start,
+                len: pos_len,
                 pitch,
                 sampled_pitch: pitch,
                 direction: Ordering::Equal,
                 last_move: 0,
                 turn: 0,
-                incoming: vec![false; length],
-                outgoing: vec![false; length],
             });
             start += length - 1;
         }
         self.edges.clear();
     }
 
-    fn read_slice(&mut self, samples: &[u32], critical: CriticalDifference) {
+    fn read_slice_into_raw(&mut self, samples: &[u32], critical: CriticalDifference) {
         let Some((&first, rest)) = samples.split_first() else {
             return;
         };
@@ -190,44 +250,84 @@ impl LineScan {
         self.finish_levels(previous, last, first_rises, critical);
     }
 
-    fn match_history(&mut self, previous: &[Run], frame: u32, from: u32) {
-        for run in &mut self.runs {
-            let start = run.positions[0];
-            let lo = previous.partition_point(|p| p.positions[0] < start.saturating_sub(1));
-            let mut candidates = previous[lo..]
-                .iter()
-                .take_while(|p| p.positions[0] <= start.saturating_add(1))
-                .filter(|p| run.corresponds(p, from));
-            if let Some(old) = candidates.next()
-                && candidates.next().is_none()
-            {
-                // A retained run has at least four sample intervals. Successive runs can
-                // share their end boundary, so two starts cannot both match one old start.
-                run.observe(old, frame, from);
-            }
-        }
-    }
-
-    /// Reads `samples`, matches its runs with `previous`, the line's runs of the frame
-    /// before, and leaves the new runs in `previous`.
-    fn observe_slice(
+    /// Reads `samples` (reusing the previous adjacent line's parse or matched
+    /// runs when samples—and prior runs—match), matches against `previous`, and
+    /// leaves the new runs in `previous`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "line samples, adjacency dedup hint, previous runs, rule and frame bounds"
+    )]
+    fn observe_line(
         &mut self,
         samples: &[u32],
+        same_samples_as_prev: bool,
+        prev_line_new: Option<&LineRuns>,
+        previous: &mut LineRuns,
         critical: CriticalDifference,
-        previous: &mut Vec<Run>,
         frame: u32,
         from: u32,
     ) {
-        self.read_slice(samples, critical);
-        self.match_history(previous, frame, from);
-        core::mem::swap(previous, &mut self.runs);
-        self.runs.clear();
+        if same_samples_as_prev {
+            if self.raw.is_empty() {
+                previous.clear();
+                return;
+            }
+            if let Some(prev_new) = prev_line_new
+                && *previous == self.next
+            {
+                previous.clone_from_runs(prev_new);
+                return;
+            }
+        } else {
+            self.raw.clear();
+            self.read_slice_into_raw(samples, critical);
+            if self.raw.is_empty() {
+                previous.clear();
+                return;
+            }
+        }
+        self.next.clone_from_runs(&self.raw);
+        match_history(&mut self.next, previous, frame, from);
+        core::mem::swap(previous, &mut self.next);
+    }
+}
+
+fn match_history(current: &mut LineRuns, previous: &LineRuns, frame: u32, from: u32) {
+    let prev_runs = &previous.runs;
+    let prev_positions = &previous.positions;
+    let prev_flags = &previous.flags;
+    for run in &mut current.runs {
+        let range = run.range();
+        let positions = &current.positions[range.clone()];
+        let start = positions[0];
+        let lo = prev_runs
+            .partition_point(|p| prev_positions[p.start as usize] < start.saturating_sub(1));
+        let mut candidates = prev_runs[lo..]
+            .iter()
+            .take_while(|p| prev_positions[p.start as usize] <= start.saturating_add(1))
+            .filter(|p| run.corresponds(positions, p, &prev_positions[p.range()], from));
+        if let Some(old) = candidates.next()
+            && candidates.next().is_none()
+        {
+            // A retained run has at least four sample intervals. Successive runs can
+            // share their end boundary, so two starts cannot both match one old start.
+            let old_range = old.range();
+            run.observe(
+                positions,
+                &mut current.flags[range],
+                old,
+                &prev_positions[old_range.clone()],
+                &prev_flags[old_range],
+                frame,
+                from,
+            );
+        }
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct PlateauMotion {
-    lines: [Vec<Vec<Run>>; 2],
+    lines: [Vec<LineRuns>; 2],
     /// Per-pixel row and column ownership, bounded by observed stripe edges.
     pub(super) claim: Vec<u8>,
     /// Whether any line currently holds at least one tracked run.
@@ -271,9 +371,9 @@ impl PlateauMotion {
         let mut any_turned = false;
         let mut turned_columns = Vec::new();
         for (axis_index, axis) in self.lines.iter_mut().enumerate() {
-            for (line_index, runs) in axis.iter_mut().enumerate() {
+            for (line_index, line) in axis.iter_mut().enumerate() {
                 let mut line_turned = false;
-                for run in runs.iter_mut() {
+                for run in &mut line.runs {
                     if run.last_move != 0 && run.last_move < from {
                         if run.turn != 0 {
                             any_expired = true;
@@ -282,8 +382,7 @@ impl PlateauMotion {
                         run.direction = Ordering::Equal;
                         run.last_move = 0;
                         run.turn = 0;
-                        run.incoming.fill(false);
-                        run.outgoing.fill(false);
+                        line.flags[run.range()].fill(0);
                     } else if run.turned_since(from) {
                         line_turned = true;
                     } else if run.turn != 0 {
@@ -343,12 +442,24 @@ impl PlateauMotion {
         from: u32,
         bands: &Bands,
     ) {
+        self.observe_with_dedup(plane, critical, frame, from, bands, true);
+    }
+
+    fn observe_with_dedup(
+        &mut self,
+        plane: &[u32],
+        critical: CriticalDifference,
+        frame: u32,
+        from: u32,
+        bands: &Bands,
+        dedup: bool,
+    ) {
         let width = bands.width();
         let height = plane.len() / width;
         self.claim.resize(plane.len(), 0);
         let [rows, columns] = &mut self.lines;
-        rows.resize_with(height, Vec::new);
-        columns.resize_with(width, Vec::new);
+        rows.resize_with(height, LineRuns::default);
+        columns.resize_with(width, LineRuns::default);
         let groups = columns.chunks_mut(BAND_ROWS).enumerate().collect();
         // The columns with a run that turned at `from` or later, the only ones that can claim.
         let col_results = bands.run_init(
@@ -365,11 +476,24 @@ impl PlateauMotion {
                 super::super::scan::gather_columns(plane, width, first_col, gathered);
                 let mut turned = Vec::new();
                 let mut any_runs = false;
-                for (offset, previous) in lines.iter_mut().enumerate() {
+                for offset in 0..lines.len() {
                     let col_samples = &gathered[offset * height..(offset + 1) * height];
-                    scan.observe_slice(col_samples, critical, previous, frame, from);
+                    let same_samples = dedup
+                        && offset > 0
+                        && col_samples == &gathered[(offset - 1) * height..offset * height];
+                    let (done, rest) = lines.split_at_mut(offset);
+                    let previous = &mut rest[0];
+                    scan.observe_line(
+                        col_samples,
+                        same_samples,
+                        dedup.then(|| done.last()).flatten(),
+                        previous,
+                        critical,
+                        frame,
+                        from,
+                    );
                     any_runs |= !previous.is_empty();
-                    if previous.iter().any(|run| run.turned_since(from)) {
+                    if previous.runs.iter().any(|run| run.turned_since(from)) {
                         turned.push(first_col + offset);
                     }
                 }
@@ -389,25 +513,41 @@ impl PlateauMotion {
             .zip(rows.chunks_mut(BAND_ROWS))
             .enumerate()
             .collect();
-        let row_results = bands.run(jobs, |(band, (claim, lines))| {
-            let first_row = Bands::first_row(band);
-            if had_claim {
-                claim.fill(0);
-            }
-            let mut scan = LineScan::default();
-            let mut band_runs = false;
-            let mut band_claim = false;
-            for ((row, previous), of_row) in (first_row..).zip(lines).zip(claim.chunks_mut(width)) {
-                let row_samples = &plane[row * width..(row + 1) * width];
-                scan.observe_slice(row_samples, critical, previous, frame, from);
-                band_runs |= !previous.is_empty();
-                band_claim |= claim_row(of_row, previous, from);
-            }
-            for &column in &turned {
-                band_claim |= claim_column(claim, &columns[column], column, width, first_row, from);
-            }
-            (band_runs, band_claim)
-        });
+        let row_results =
+            bands.run_init(jobs, LineScan::default, |scan, (band, (claim, lines))| {
+                let first_row = Bands::first_row(band);
+                if had_claim {
+                    claim.fill(0);
+                }
+                let mut band_runs = false;
+                let mut band_claim = false;
+                for offset in 0..lines.len() {
+                    let row = first_row + offset;
+                    let row_samples = &plane[row * width..(row + 1) * width];
+                    let same_samples = dedup
+                        && offset > 0
+                        && row_samples == &plane[(row - 1) * width..row * width];
+                    let (done, rest) = lines.split_at_mut(offset);
+                    let previous = &mut rest[0];
+                    scan.observe_line(
+                        row_samples,
+                        same_samples,
+                        dedup.then(|| done.last()).flatten(),
+                        previous,
+                        critical,
+                        frame,
+                        from,
+                    );
+                    band_runs |= !previous.is_empty();
+                    let of_row = &mut claim[offset * width..(offset + 1) * width];
+                    band_claim |= claim_row(of_row, previous, from);
+                }
+                for &column in &turned {
+                    band_claim |=
+                        claim_column(claim, &columns[column], column, width, first_row, from);
+                }
+                (band_runs, band_claim)
+            });
         let mut any_claim = false;
         for (band_runs, band_claim) in row_results {
             any_runs |= band_runs;
@@ -422,14 +562,17 @@ impl PlateauMotion {
 /// at frame `from` or later, as ranges of samples cut to `within`. Only the edges near `within`
 /// are read, so a band reads few of a column's edges.
 fn moved_stretches(
-    runs: &[Run],
+    line: &LineRuns,
     from: u32,
     within: Range<usize>,
 ) -> impl Iterator<Item = Range<usize>> + '_ {
-    runs.iter()
+    line.runs
+        .iter()
         .filter(move |run| run.turned_since(from))
         .flat_map(move |run| {
-            let positions = &run.positions;
+            let range = run.range();
+            let positions = &line.positions[range.clone()];
+            let flags = &line.flags[range];
             // The last edge at or before the start of `within` begins the first stretch that
             // can reach into it.
             let first = positions
@@ -440,7 +583,7 @@ fn moved_stretches(
                 .enumerate()
                 .skip(first)
                 .take_while(move |(_, w)| (w[0] as usize) < within.end)
-                .filter(|&(j, _)| run.moved(j) && run.moved(j + 1))
+                .filter(move |&(j, _)| flags[j] != 0 && flags[j + 1] != 0)
                 .map(move |(_, w)| {
                     (w[0] as usize).max(within.start)..(w[1] as usize).min(within.end)
                 })
@@ -448,7 +591,7 @@ fn moved_stretches(
 }
 
 /// Claims for the row the pixels of `of_row` that [`moved_stretches`] of its `runs` cover.
-fn claim_row(of_row: &mut [u8], runs: &[Run], from: u32) -> bool {
+fn claim_row(of_row: &mut [u8], runs: &LineRuns, from: u32) -> bool {
     let mut any = false;
     for stretch in moved_stretches(runs, from, 0..of_row.len()) {
         any |= !stretch.is_empty();
@@ -463,7 +606,7 @@ fn claim_row(of_row: &mut [u8], runs: &[Run], from: u32) -> bool {
 /// `width` pixels wide, that [`moved_stretches`] of the column's `runs` cover.
 fn claim_column(
     claim: &mut [u8],
-    runs: &[Run],
+    runs: &LineRuns,
     column: usize,
     width: usize,
     first_row: usize,
@@ -719,5 +862,69 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn equal_adjacent_line_dedup_matches_direct_observation_frame_by_frame() {
+        let (width, height) = (96, 96);
+        let bands = Bands::new(width);
+        let mut deduped = PlateauMotion::default();
+        let mut direct = PlateauMotion::default();
+        // Mix of identical adjacent rows/columns (vertical/horizontal bands) and
+        // lines with diverging prior histories (e.g., rows 5..10 shift only on frame 2,
+        // then rejoin rows 0..5 on frame 3 so samples match while previous runs differ!).
+        let make_frame = |f: u32| -> Vec<u32> {
+            let mut plane = vec![100 << 16; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    let row_shift = match (f, y) {
+                        (1 | 3 | 5, 0..16) | (2, 5..10) => 0,
+                        (2, 0..5 | 10..16) | (4, 0..16) => 1,
+                        _ => (f as usize) % 2,
+                    };
+                    if y < 48 {
+                        if (8..86).contains(&x) {
+                            plane[y * width + x] = if ((x + row_shift) / 5) % 2 == 0 {
+                                0
+                            } else {
+                                200 << 16
+                            };
+                        }
+                    } else if (8..86).contains(&y) {
+                        let col_shift = match (f, x) {
+                            (2, 0..6) | (4, 0..12) => 1,
+                            (2, 6..12) | (3, 0..12) => 0,
+                            _ => (f as usize) % 2,
+                        };
+                        if (8..86).contains(&x) {
+                            plane[y * width + x] = if ((y + col_shift) / 5) % 2 == 0 {
+                                0
+                            } else {
+                                200 << 16
+                            };
+                        }
+                    }
+                }
+            }
+            plane
+        };
+        let mut saw_claim = false;
+        for (frame, from) in [(1, 1), (2, 1), (3, 1), (4, 1), (5, 2), (6, 4), (7, 6)] {
+            let plane = make_frame(frame);
+            deduped.observe_with_dedup(&plane, CRITICAL, frame, from, &bands, true);
+            direct.observe_with_dedup(&plane, CRITICAL, frame, from, &bands, false);
+            assert_eq!(
+                deduped.claim, direct.claim,
+                "claim mismatch at frame {frame}"
+            );
+            assert_eq!(
+                deduped.lines, direct.lines,
+                "lines mismatch at frame {frame}"
+            );
+            assert_eq!(deduped.has_any_runs, direct.has_any_runs);
+            assert_eq!(deduped.has_any_claim, direct.has_any_claim);
+            saw_claim |= deduped.has_any_claim;
+        }
+        assert!(saw_claim);
     }
 }

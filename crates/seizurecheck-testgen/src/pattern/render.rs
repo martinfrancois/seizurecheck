@@ -10,7 +10,7 @@ use std::iter::FusedIterator;
 
 use super::format::{Motion, Pattern, PatternLayer, PatternTest, Shape, Wave};
 use crate::definition::{ColourEncoding, Rational};
-use crate::frame::{Frame, Samples};
+use crate::frame::{Frame, SharedFrame, SharedSamples};
 
 /// What a motion does to its layer at one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,6 +303,138 @@ fn extent(shape: Shape, width: u32, height: u32) -> (core::ops::Range<u32>, core
     }
 }
 
+/// The columns and rows of a draw call, preconverted for slicing into the frame buffer.
+struct DrawRegion {
+    columns: core::ops::Range<u32>,
+    rows: core::ops::Range<u32>,
+    row_length: usize,
+    col_start: usize,
+    col_end: usize,
+}
+
+fn draw_bars(
+    (a, b): (i64, i64),
+    widths: &[i64],
+    (light, dark): (u16, u16),
+    offset: i64,
+    region: DrawRegion,
+    values: &mut [u16],
+) {
+    let total: i64 = widths.iter().sum();
+    let mut sum = 0_i64;
+    let ends: Vec<i64> = widths
+        .iter()
+        .map(|&width| {
+            sum += width;
+            sum
+        })
+        .collect();
+    let lut: Option<Vec<u16>> = usize::try_from(total)
+        .ok()
+        .filter(|&len| len <= 16_384)
+        .map(|len| {
+            (0..len)
+                .map(|phase| {
+                    let phase = i64::try_from(phase).expect("below 16384");
+                    let passed = ends.iter().filter(|&&end| end <= phase).count();
+                    if passed % 2 == 0 { light } else { dark }
+                })
+                .collect()
+        });
+    let a_mod = a.rem_euclid(total);
+    let until_wrap = total - a_mod;
+    let row_start = i128::from(a) * i128::from(region.columns.start) + i128::from(offset);
+    for y in region.rows {
+        let row = usize::try_from(y).expect("a row fits in usize") * region.row_length;
+        let phase = (row_start + i128::from(b) * i128::from(y)).rem_euclid(i128::from(total));
+        let mut phase = i64::try_from(phase).expect("a phase is below the total");
+        if let Some(lut) = &lut {
+            for slot in &mut values[row + region.col_start..row + region.col_end] {
+                *slot = lut[usize::try_from(phase).expect("a non-negative phase")];
+                phase = if phase >= until_wrap {
+                    phase - until_wrap
+                } else {
+                    phase + a_mod
+                };
+            }
+        } else {
+            for slot in &mut values[row + region.col_start..row + region.col_end] {
+                let passed = ends.iter().filter(|&&end| end <= phase).count();
+                *slot = if passed % 2 == 0 { light } else { dark };
+                phase = if phase >= until_wrap {
+                    phase - until_wrap
+                } else {
+                    phase + a_mod
+                };
+            }
+        }
+    }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the period is at most 16,384, far below 2^52"
+)]
+fn draw_sine_stripes(
+    (a, b, period): (i64, i64, i64),
+    (orig_light, orig_dark): (u16, u16),
+    state: LayerState,
+    region: DrawRegion,
+    values: &mut [u16],
+) {
+    let len = usize::try_from(period).expect("checked period fits");
+    let swing = f64::from(orig_light) - f64::from(orig_dark);
+    let mirror = f64::from(orig_light) + f64::from(orig_dark);
+    let lut: Vec<u16> = (0..len)
+        .map(|phase| {
+            let share = phase as f64 / period as f64;
+            let grey = f64::from(orig_dark) + swing * (1.0 + libm::cos(2.0 * PI * share)) / 2.0;
+            rounded(if state.inverted { mirror - grey } else { grey })
+        })
+        .collect();
+    let a_mod = a.rem_euclid(period);
+    let until_wrap = period - a_mod;
+    let row_start = i128::from(a) * i128::from(region.columns.start) + i128::from(state.offset);
+    for y in region.rows {
+        let row = usize::try_from(y).expect("a row fits in usize") * region.row_length;
+        let phase = (row_start + i128::from(b) * i128::from(y)).rem_euclid(i128::from(period));
+        let mut phase = i64::try_from(phase).expect("a phase is below the period");
+        for slot in &mut values[row + region.col_start..row + region.col_end] {
+            *slot = lut[usize::try_from(phase).expect("a non-negative phase")];
+            phase = if phase >= until_wrap {
+                phase - until_wrap
+            } else {
+                phase + a_mod
+            };
+        }
+    }
+}
+
+fn draw_square_stripes(
+    (a, b, period, duty): (i64, i64, i64, i64),
+    (light, dark): (u16, u16),
+    offset: i64,
+    region: DrawRegion,
+    values: &mut [u16],
+) {
+    let a_mod = a.rem_euclid(period);
+    let until_wrap = period - a_mod;
+    let row_start = i128::from(a) * i128::from(region.columns.start) + i128::from(offset);
+    for y in region.rows {
+        let row = usize::try_from(y).expect("a row fits in usize") * region.row_length;
+        let phase = (row_start + i128::from(b) * i128::from(y)).rem_euclid(i128::from(period));
+        let mut phase = i64::try_from(phase).expect("a phase is below the period");
+        for slot in &mut values[row + region.col_start..row + region.col_end] {
+            *slot = if phase < duty { light } else { dark };
+            phase = if phase >= until_wrap {
+                phase - until_wrap
+            } else {
+                phase + a_mod
+            };
+        }
+    }
+}
+
 /// Draws `layer` in state `state` over `values`, one code value per pixel, row by row.
 fn draw(
     layer: &PatternLayer,
@@ -325,6 +457,13 @@ fn draw(
     let row_length = usize::try_from(width).expect("a width fits in usize");
     let col_start = usize::try_from(columns.start).expect("a column fits in usize");
     let col_end = usize::try_from(columns.end).expect("a column fits in usize");
+    let region = DrawRegion {
+        columns: columns.clone(),
+        rows: rows.clone(),
+        row_length,
+        col_start,
+        col_end,
+    };
     match layer.pattern {
         Pattern::Flat { grey, .. } => {
             for y in rows {
@@ -341,23 +480,37 @@ fn draw(
             wave: None,
             ..
         } => {
-            let a_mod = a.rem_euclid(period);
-            let until_wrap = period - a_mod;
-            let row_start = i128::from(a) * i128::from(columns.start) + i128::from(state.offset);
-            for y in rows {
-                let row = usize::try_from(y).expect("a row fits in usize") * row_length;
-                let phase =
-                    (row_start + i128::from(b) * i128::from(y)).rem_euclid(i128::from(period));
-                let mut phase = i64::try_from(phase).expect("a phase is below the period");
-                for slot in &mut values[row + col_start..row + col_end] {
-                    *slot = if phase < duty { light } else { dark };
-                    phase = if phase >= until_wrap {
-                        phase - until_wrap
-                    } else {
-                        phase + a_mod
-                    };
-                }
-            }
+            draw_square_stripes(
+                (a, b, period, duty),
+                (light, dark),
+                state.offset,
+                region,
+                values,
+            );
+            return;
+        }
+        Pattern::Stripes {
+            a,
+            b,
+            period,
+            light: orig_light,
+            dark: orig_dark,
+            wave: Some(Wave::Sine),
+            ..
+        } if period <= 16_384 => {
+            draw_sine_stripes(
+                (a, b, period),
+                (orig_light, orig_dark),
+                state,
+                region,
+                values,
+            );
+            return;
+        }
+        Pattern::Bars {
+            a, b, ref widths, ..
+        } => {
+            draw_bars((a, b), widths, (light, dark), state.offset, region, values);
             return;
         }
         _ => {}
@@ -429,9 +582,16 @@ impl PatternTest {
     }
 
     fn draw_states(&self, states: &[LayerState], frame: u32) -> Vec<u16> {
+        let mut values = Vec::new();
+        self.draw_states_into(states, frame, &mut values);
+        values
+    }
+
+    fn draw_states_into(&self, states: &[LayerState], frame: u32, values: &mut Vec<u16>) {
         let pixels = usize::try_from(u64::from(self.width) * u64::from(self.height))
             .expect("a frame fits in memory");
-        let mut values = vec![self.background; pixels];
+        values.resize(pixels, self.background);
+        values.fill(self.background);
         for (layer, &state) in self.layers.iter().zip(states) {
             if state.visible {
                 draw(
@@ -440,11 +600,10 @@ impl PatternTest {
                     i64::from(frame),
                     self.width,
                     self.height,
-                    &mut values,
+                    values,
                 );
             }
         }
-        values
     }
 
     /// Whether some layer draws other values in every frame whatever its motion.
@@ -494,6 +653,7 @@ impl PatternTest {
             next: 0,
             cache_limit,
             cache: Vec::new(),
+            values: Vec::new(),
         })
     }
 
@@ -614,47 +774,21 @@ pub struct PatternFrames<'a> {
     bit_depth: u8,
     next: u32,
     cache_limit: usize,
-    cache: Vec<(Vec<LayerState>, Samples)>,
+    cache: Vec<(Vec<LayerState>, SharedSamples)>,
+    values: Vec<u16>,
 }
 
-impl Iterator for PatternFrames<'_> {
-    type Item = Frame;
-
-    fn next(&mut self) -> Option<Frame> {
+impl PatternFrames<'_> {
+    /// Advances the iterator and returns the next frame with shared sample storage, avoiding
+    /// copying repeated pictures.
+    pub fn next_shared(&mut self) -> Option<SharedFrame> {
         if self.next >= self.test.frames {
             return None;
         }
         let index = self.next;
         self.next += 1;
-        let states = self.test.states(index);
-        let samples =
-            if let Some((_, cached)) = self.cache.iter().find(|(before, _)| *before == states) {
-                cached.clone()
-            } else {
-                let values = self.test.draw_states(&states, index);
-                let samples = if self.bit_depth == 8 {
-                    let mut out = Vec::with_capacity(values.len() * 3);
-                    for &value in &values {
-                        let byte = u8::try_from(value).expect("validated against the bit depth");
-                        out.extend_from_slice(&[byte; 3]);
-                    }
-                    Samples::Eight(out)
-                } else {
-                    let mut out = Vec::with_capacity(values.len() * 3);
-                    for &value in &values {
-                        out.extend_from_slice(&[value; 3]);
-                    }
-                    Samples::Sixteen(out)
-                };
-                if self.cache_limit > 0 {
-                    if self.cache.len() == self.cache_limit {
-                        self.cache.remove(0);
-                    }
-                    self.cache.push((states, samples.clone()));
-                }
-                samples
-            };
-        Some(Frame {
+        let samples = self.render_samples(index);
+        Some(SharedFrame {
             width: self.test.width,
             height: self.test.height,
             bit_depth: self.bit_depth,
@@ -663,6 +797,45 @@ impl Iterator for PatternFrames<'_> {
             time_base: self.test.frame_rate().reciprocal(),
             samples,
         })
+    }
+
+    fn render_samples(&mut self, index: u32) -> SharedSamples {
+        let states = self.test.states(index);
+        if let Some((_, cached)) = self.cache.iter().find(|(before, _)| *before == states) {
+            return cached.clone();
+        }
+        self.test.draw_states_into(&states, index, &mut self.values);
+        let samples = if self.bit_depth == 8 {
+            let mut out = vec![0_u8; self.values.len() * 3];
+            let (pixels, _) = out.as_chunks_mut::<3>();
+            for (&value, pixel) in self.values.iter().zip(pixels) {
+                let byte = u8::try_from(value).expect("validated against the bit depth");
+                *pixel = [byte; 3];
+            }
+            SharedSamples::from_eight(out)
+        } else {
+            let mut out = vec![0_u16; self.values.len() * 3];
+            let (pixels, _) = out.as_chunks_mut::<3>();
+            for (&value, pixel) in self.values.iter().zip(pixels) {
+                *pixel = [value; 3];
+            }
+            SharedSamples::from_sixteen(out)
+        };
+        if self.cache_limit > 0 {
+            if self.cache.len() == self.cache_limit {
+                self.cache.remove(0);
+            }
+            self.cache.push((states, samples.clone()));
+        }
+        samples
+    }
+}
+
+impl Iterator for PatternFrames<'_> {
+    type Item = Frame;
+
+    fn next(&mut self) -> Option<Frame> {
+        self.next_shared().map(SharedFrame::into_frame)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

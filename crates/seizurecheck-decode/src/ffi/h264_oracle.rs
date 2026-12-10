@@ -43,7 +43,80 @@ pub(crate) struct Failure {
 
 /// Decodes `packets` with FFmpeg's H.264 decoder, which first reads `configuration` as the
 /// stream's extradata, on one thread, with the error detection seizurecheck uses.
-pub(crate) fn reading(configuration: &[u8], packets: &[Vec<u8>]) -> Reading {
+pub(crate) fn reading<P: AsRef<[u8]>>(configuration: &[u8], packets: &[P]) -> Reading {
+    reading_stopping(configuration, packets, None)
+}
+
+/// As [`reading`], but stops feeding packets and skips flushing once FFmpeg logs or returns an
+/// error with at most `limit` slice headers logged before it.
+pub(crate) fn reading_stopping<P: AsRef<[u8]>>(
+    configuration: &[u8],
+    packets: &[P],
+    stop_after_error_at_or_before: Option<usize>,
+) -> Reading {
+    initialise();
+    let sink = Sink::default();
+    let _entered = sink.enter();
+    let mut parser = TraceParser::default();
+
+    let (opened, lines) = log::traced(|| open_decoder(&sink, configuration));
+    parser.absorb(None, lines);
+    let mut decoder = match opened {
+        Ok(decoder) => decoder,
+        Err(returned) => {
+            parser.record_error(None, returned);
+            let _logged = sink.take();
+            return parser.into_reading();
+        }
+    };
+    if parser.should_stop(stop_after_error_at_or_before) {
+        drop(decoder);
+        let _logged = sink.take();
+        return parser.into_reading();
+    }
+
+    let mut frame = Video::empty();
+    let mut last_packet = None;
+    for (index, data) in packets.iter().enumerate() {
+        last_packet = Some(index);
+        let ((), lines) = log::traced(|| {
+            // With one thread, FFmpeg reads the slices of a packet before `send_packet` returns.
+            if let Err(error) = decoder.send_packet(&Packet::copy(data.as_ref())) {
+                log::trace(true, &format!("send_packet: {error}"));
+            }
+            drain(&mut decoder, &mut frame);
+        });
+        parser.absorb(Some(index), lines);
+        if parser.should_stop(stop_after_error_at_or_before) {
+            drop(decoder);
+            let _logged = sink.take();
+            return parser.into_reading();
+        }
+    }
+
+    let ((), lines) = log::traced(|| {
+        if let Err(error) = decoder.send_eof() {
+            log::trace(true, &format!("send_eof: {error}"));
+        }
+        drain(&mut decoder, &mut frame);
+        drop(decoder);
+    });
+    parser.absorb(last_packet, lines);
+    // The sink holds the same errors; it is emptied so that none counts as a stray.
+    let _logged = sink.take();
+    parser.into_reading()
+}
+
+/// Accumulates slice frame numbers, errors, gaps and data-partition packets from FFmpeg's log.
+#[derive(Default)]
+struct TraceParser {
+    numbers: Vec<(usize, u32)>,
+    error: Option<Failure>,
+    gaps: Vec<(usize, u32, u32)>,
+    partitions: Vec<usize>,
+}
+
+impl TraceParser {
     /// What FFmpeg logs for each slice with `debug=pict` (`h264_slice_init` in
     /// `libavcodec/h264_slice.c`), before the frame number.
     const SLICE_LINE: &str = "slice:";
@@ -58,79 +131,73 @@ pub(crate) fn reading(configuration: &[u8], packets: &[Vec<u8>]) -> Reading {
     /// over.
     const DATA_PARTITION: &str = "nal_unit_type: 2(";
 
-    initialise();
-    let sink = Sink::default();
-    let (outcome, lines) = log::traced(|| decode(&sink, configuration, packets));
-    let mut numbers = Vec::new();
-    let mut error = None;
-    let mut gaps: Vec<(usize, u32, u32)> = Vec::new();
-    let mut partitions = Vec::new();
-    let mut packet = None;
-    for (is_error, line) in lines {
-        if line == PACKET_MARK {
-            packet = Some(packet.map_or(0, |packet| packet + 1));
-        } else if is_error {
-            error.get_or_insert(Failure {
-                slices_before: numbers.len(),
-                packet,
-                message: line,
-            });
-        } else if line.starts_with(DATA_PARTITION) {
-            let packet = packet.unwrap_or_default();
-            if partitions.last() != Some(&packet) {
-                partitions.push(packet);
-            }
-        } else if let Some(pair) = line.strip_prefix(GAP_LINE) {
-            let mut pair = pair.split(' ').filter_map(|number| number.parse().ok());
-            if let (Some(found), Some(before)) = (pair.next(), pair.next())
-                // One line per frame left out, after FFmpeg shortened a long gap: the first
-                // gives the number before a short gap.
-                && gaps.last().is_none_or(|&(_, last, _)| last != found)
+    fn absorb(&mut self, packet: Option<usize>, lines: Vec<(bool, String)>) {
+        for (is_error, line) in lines {
+            if is_error {
+                self.record_error(packet, line);
+            } else if line.starts_with(Self::DATA_PARTITION) {
+                let packet = packet.unwrap_or_default();
+                if self.partitions.last() != Some(&packet) {
+                    self.partitions.push(packet);
+                }
+            } else if let Some(pair) = line.strip_prefix(Self::GAP_LINE) {
+                let mut pair = pair.split(' ').filter_map(|number| number.parse().ok());
+                if let (Some(found), Some(before)) = (pair.next(), pair.next())
+                    // One line per frame left out, after FFmpeg shortened a long gap: the first
+                    // gives the number before a short gap.
+                    && self.gaps.last().is_none_or(|&(_, last, _)| last != found)
+                {
+                    self.gaps.push((packet.unwrap_or_default(), found, before));
+                }
+            } else if line.starts_with(Self::SLICE_LINE)
+                && let Some(number) = line
+                    .split_once(Self::FRAME_NUMBER)
+                    .and_then(|(_, after)| after.split(' ').next()?.parse().ok())
             {
-                gaps.push((packet.unwrap_or_default(), found, before));
+                self.numbers.push((packet.unwrap_or_default(), number));
             }
-        } else if line.starts_with(SLICE_LINE)
-            && let Some(number) = line
-                .split_once(FRAME_NUMBER)
-                .and_then(|(_, after)| after.split(' ').next()?.parse().ok())
-        {
-            numbers.push((packet.unwrap_or_default(), number));
         }
     }
-    if let Err(returned) = outcome {
-        error.get_or_insert(Failure {
-            slices_before: numbers.len(),
+
+    fn record_error(&mut self, packet: Option<usize>, message: String) {
+        self.error.get_or_insert(Failure {
+            slices_before: self.numbers.len(),
             packet,
-            message: returned,
+            message,
         });
     }
-    // The sink holds the same errors; it is emptied so that none counts as a stray.
-    let _logged = sink.take();
-    Reading {
-        numbers,
-        error,
-        gaps,
-        partitions,
+
+    fn should_stop(&self, limit: Option<usize>) -> bool {
+        limit.is_some_and(|limit| {
+            self.error
+                .as_ref()
+                .is_some_and(|failure| failure.slices_before <= limit)
+        })
+    }
+
+    fn into_reading(self) -> Reading {
+        Reading {
+            numbers: self.numbers,
+            error: self.error,
+            gaps: self.gaps,
+            partitions: self.partitions,
+        }
     }
 }
 
-/// What the trace holds where a packet starts: it begins with a control character, which no
-/// message of FFmpeg's H.264 decoder holds.
-const PACKET_MARK: &str = "\u{1}packet";
-
-/// Opens the decoder and feeds it every packet. An error FFmpeg returns while it opens ends the
-/// reading; one it returns for a packet goes into the trace as an error, as seizurecheck's decoding
-/// ends there too.
-fn decode(sink: &Sink, configuration: &[u8], packets: &[Vec<u8>]) -> Result<(), String> {
+/// Opens FFmpeg's H.264 decoder with `configuration` as extradata and the error detection
+/// seizurecheck uses. The caller must have entered `sink` and must drop the returned decoder
+/// before `sink`.
+fn open_decoder(sink: &Sink, configuration: &[u8]) -> Result<codec::decoder::Video, String> {
     let found = codec::decoder::find(codec::Id::H264).ok_or("no H.264 decoder")?;
     let mut context = codec::context::Context::new_with_codec(found);
     context.set_threading(codec::threading::Config {
         kind: codec::threading::Type::None,
         count: 1,
     });
-    // SAFETY: the context is valid and not open yet. The sink outlives the decoder, which is
-    // dropped at the end of this function. FFmpeg frees `extradata` with the context, and the
-    // buffer has the padding FFmpeg reads past its end.
+    // SAFETY: the context is valid and not open yet. The caller keeps `sink` alive until after
+    // the returned decoder is dropped. FFmpeg frees `extradata` with the context, and the buffer
+    // has the padding FFmpeg reads past its end.
     unsafe {
         let raw = context.as_mut_ptr();
         (*raw).opaque = sink.as_opaque();
@@ -149,26 +216,11 @@ fn decode(sink: &Sink, configuration: &[u8], packets: &[Vec<u8>]) -> Result<(), 
     let mut options = Dictionary::new();
     options.set("debug", "pict");
     options.set(ERROR_DETECTION_OPTION, ERROR_DETECTION);
-    let _entered = sink.enter();
-    let mut decoder = context
+    context
         .decoder()
         .open_as_with(found, options)
         .and_then(codec::decoder::Opened::video)
-        .map_err(|error| error.to_string())?;
-    let mut frame = Video::empty();
-    for data in packets {
-        // With one thread, FFmpeg reads the slices of a packet before `send_packet` returns.
-        log::trace(false, PACKET_MARK);
-        if let Err(error) = decoder.send_packet(&Packet::copy(data)) {
-            log::trace(true, &format!("send_packet: {error}"));
-        }
-        drain(&mut decoder, &mut frame);
-    }
-    if let Err(error) = decoder.send_eof() {
-        log::trace(true, &format!("send_eof: {error}"));
-    }
-    drain(&mut decoder, &mut frame);
-    Ok(())
+        .map_err(|error| error.to_string())
 }
 
 /// Takes every frame the decoder holds. An error other than "none yet" and "no more" goes into
