@@ -690,6 +690,9 @@ Releases, with the steps in [Releasing](releasing.md):
   ADR 0294
 - [ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md): the macOS and Windows
   programs ship unsigned
+- [ADR 0378](adr/0378-each-release-publishes-an-install-script-for-each-system.md): each release
+  publishes an install script for Linux and macOS and one for Windows, which check the archive
+  against `checksums.txt` and put the program on `PATH`
 - [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
   release-please opens the release pull request and starts the release build
 - [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):
