@@ -286,7 +286,17 @@ pub(crate) fn run(command: &mut Command) -> Result<(), String> {
 }
 
 pub(crate) fn download(url: &str, to: &Path) -> Result<(), String> {
-    run(Command::new("curl")
+    let mut curl = Command::new("curl");
+    if url.starts_with("https://api.github.com/repos/") && url.contains("/contents/") {
+        // Ask for file bytes and keep this API header on GitHub if it returns a redirect.
+        curl.args([
+            "--header",
+            "Accept: application/vnd.github.raw+json",
+            "--max-redirs",
+            "0",
+        ]);
+    }
+    run(curl
         .args(["--fail", "--silent", "--show-error", "--location"])
         // The address is https, and a redirect must not leave it.
         .args(["--proto", "=https", "--proto-redir", "=https"])

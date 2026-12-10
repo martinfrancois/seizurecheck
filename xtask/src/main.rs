@@ -629,7 +629,7 @@ mod tests {
         let storm = footage::Clip {
             name: "storm.webm".to_owned(),
             kind: footage::Kind::Flashing,
-            url: String::new(),
+            urls: Vec::new(),
             sha3_256: String::new(),
             pixels: Some(1280 * 720),
             frames: None,

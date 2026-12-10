@@ -1434,6 +1434,7 @@ dependencies = [
  "sha2",
  "sha3",
  "tar",
+ "tempfile",
  "time",
  "toml",
  "yaml-rust2",
