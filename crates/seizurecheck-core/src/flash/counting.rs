@@ -653,10 +653,12 @@ impl Counter {
                     } else {
                         // Count the whole block together. The first and last pixel
                         // need a separate search only in a partially occupied block.
-                        let count = block
+                        // Pointer-sized counts widen the vector lanes. See docs/adr/0381-count-mixed-flash-blocks-in-32-bits.md.
+                        let count: u32 = block
                             .iter()
-                            .filter(|run| run.frame() >= window_from)
-                            .count();
+                            .map(|run| u32::from(run.frame() >= window_from))
+                            .sum();
+                        let count = usize::try_from(count).expect("a ring block fits");
                         if count > 0 {
                             let (left, right) = if count == len {
                                 (0, len)
@@ -1081,6 +1083,36 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_population_of_a_mixed_block_counts_at_the_window_boundary() {
+        let width = RING_BLOCK + 1;
+        let bands = Bands::new(width);
+        let last_column = u32::try_from(RING_BLOCK).expect("one block");
+        for count in 0..=RING_BLOCK {
+            let mut counter = Counter::new(last_column + 1, width, &[0], None);
+            let mut transitions = vec![None; width];
+            transitions[0] = Some(Direction::Rising);
+            counter.record(&transitions, 1, 1, None, &bands);
+
+            transitions.fill(None);
+            transitions[..count].fill(Some(Direction::Falling));
+            // The last pixel keeps the frame active even when the first block is empty.
+            transitions[RING_BLOCK] = Some(Direction::Falling);
+            counter.record(&transitions, 2, 1, None, &bands);
+            let area = counter.flash_area_as_applied(1, 2, &bands);
+            assert_eq!(area.pixels, u64::try_from(count + 1).expect("one row"));
+            assert_eq!(
+                area.bounds,
+                Some(Bounds {
+                    left: if count == 0 { last_column } else { 0 },
+                    right: last_column + 1,
+                    top: 0,
+                    bottom: 1,
+                })
+            );
         }
     }
 
