@@ -65,8 +65,8 @@ opt-level = 3
 # The command's tests run the built program on video files, and the decoder copies every sample of
 # every frame into the frame the core analyses. Unoptimised, the Trace sample test of
 # `cargo test -p seizurecheck-cli --test trace` ran for 597 s; with this override it runs for 101 s.
-# Optimising seizurecheck-cli as well saved under half a second of 11 s on one file of that test, so it
-# stays as it is. Debug assertions and overflow checks stay on.
+# A level-three override for seizurecheck-cli saved under half a second of 11 s on one file of
+# that test, so it uses the workspace profile. Debug assertions and overflow checks stay on.
 [profile.dev.package.seizurecheck-decode]
 opt-level = 3
 
