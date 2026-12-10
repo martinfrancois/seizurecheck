@@ -12,6 +12,9 @@ Narrowed by [ADR 0294](0294-the-macos-and-windows-programs-ship-unsigned.md): ma
 that the macOS and Windows programs stay unsigned, which settles the signing question this record
 leaves to [issue 44 about signing the macOS programs](https://github.com/martinfrancois/seizurecheck/issues/44).
 
+Narrowed by [ADR 0379](0379-the-windows-release-also-ships-a-zip.md), which adds a ZIP alongside
+the Windows tar archive.
+
 ## Context and Problem Statement
 
 The FFmpeg helper's release `v9.0.2-1` has eight archives: Linux with glibc and with musl, each

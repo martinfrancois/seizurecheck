@@ -1,4 +1,4 @@
-//! Builds the release archive of the `seizurecheck` program for one target.
+//! Builds the release archives of the `seizurecheck` program for one target.
 //!
 //! `cargo xtask dist --target <target>` is the one command that makes a release archive, on a
 //! maintainer's machine and in the release workflow alike. It fetches the FFmpeg build the
@@ -8,6 +8,9 @@
 //! `docs/releasing.md` says on which platforms a rebuild was found to give the same program. The
 //! reasons are in `docs/adr/0135-release-archives-are-built-by-an-xtask-not-by-dist.md` and
 //! `docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md`.
+//! ADR 0379 adds a ZIP of the Windows archive for package managers.
+
+mod windows_zip;
 
 use std::env;
 use std::fs::{self, File};
@@ -539,8 +542,29 @@ fn build_command(
     command
 }
 
-/// Builds the release archive for `target` into `out` and returns its path.
-pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<PathBuf, String> {
+fn write_archives(
+    contents: &Contents,
+    target: &ReleaseTarget,
+    mtime: u64,
+    out: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let path = out.join(archive_name(&contents.top));
+    write_archive(contents, mtime, &path)?;
+    if target.rust == "x86_64-pc-windows-msvc" {
+        let zip = out.join(format!("{}.zip", contents.top));
+        windows_zip::write(&path, &zip).map_err(|error| cannot("write", &zip, &error))?;
+        Ok(vec![path, zip])
+    } else {
+        Ok(vec![path])
+    }
+}
+
+/// Builds the release archives for `target` into `out` and returns their paths.
+pub fn build(
+    repository: &Path,
+    target: &ReleaseTarget,
+    out: &Path,
+) -> Result<Vec<PathBuf>, String> {
     let pin = Pin::read(repository)?;
     let archive = pin
         .archive(target.ffmpeg)
@@ -582,9 +606,7 @@ pub fn build(repository: &Path, target: &ReleaseTarget, out: &Path) -> Result<Pa
         &pin.sources(),
     )?;
     fs::create_dir_all(out).map_err(|error| cannot("create", out, &error))?;
-    let path = out.join(archive_name(&contents.top));
-    write_archive(&contents, archive_time(repository)?, &path)?;
-    Ok(path)
+    write_archives(&contents, target, archive_time(repository)?, out)
 }
 
 #[cfg(test)]
@@ -1143,6 +1165,58 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
                 (name, mode, mtime, data)
             })
             .collect()
+    }
+
+    #[test]
+    fn windows_also_has_a_zip_and_other_targets_keep_their_tar_archive() {
+        let scratch = Scratch::new("release-formats");
+        let mut contents = sample_contents(&scratch);
+        for release in &TARGETS {
+            contents.top = top_directory("1.2.3", release.rust);
+            let paths = write_archives(&contents, release, 1_700_000_000, &scratch.0)
+                .expect("the release archives");
+            let mut expected = vec![scratch.0.join(format!("{}.tar.gz", contents.top))];
+            if release.rust == "x86_64-pc-windows-msvc" {
+                expected.push(scratch.0.join(format!("{}.zip", contents.top)));
+            }
+            assert_eq!(paths, expected);
+            assert!(paths.iter().all(|path| path.is_file()));
+        }
+    }
+
+    #[test]
+    fn windows_zip_preserves_tar_entries_and_is_reproducible() {
+        let scratch = Scratch::new("zip-entries");
+        let contents = sample_contents(&scratch);
+        let tar = scratch.0.join("windows.tar.gz");
+        let first = scratch.0.join("first.zip");
+        let second = scratch.0.join("second.zip");
+        write_archive(&contents, 1_796_860_811, &tar).expect("the Windows tar archive");
+        windows_zip::write(&tar, &first).expect("the first ZIP");
+        windows_zip::write(&tar, &second).expect("the second ZIP");
+        assert_eq!(
+            fs::read(&first).expect("first ZIP"),
+            fs::read(second).expect("second ZIP")
+        );
+
+        let mut zip =
+            zip::ZipArchive::new(File::open(first).expect("the ZIP")).expect("ZIP directory");
+        let expected = entries(&tar);
+        assert_eq!(zip.len(), expected.len());
+        for (index, (name, mode, _, data)) in expected.iter().enumerate() {
+            let mut file = zip.by_index(index).expect("ZIP entry");
+            assert_eq!(file.name().expect("ZIP path").as_ref(), name);
+            assert_eq!(file.is_dir(), name.ends_with('/'));
+            assert_eq!(file.unix_mode().expect("entry mode") & 0o777, *mode);
+            assert_eq!(file.system(), zip::System::Unix);
+            assert_eq!(
+                file.last_modified().expect("ZIP timestamp").to_string(),
+                "2026-12-10 00:00:10"
+            );
+            let mut actual = Vec::new();
+            file.read_to_end(&mut actual).expect("ZIP payload");
+            assert!(&actual == data, "payload differs for {name}");
+        }
     }
 
     #[test]

@@ -90,11 +90,22 @@ jobs:
           cargo xtask dist --target "$TARGET"
           cargo xtask smoke-test --archive dist/seizurecheck-*-"$TARGET".tar.gz
 
-      - name: Keep the archive for the next job
+      - name: Smoke-test the executable extracted by Windows from the ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Get-Item dist/seizurecheck-*-x86_64-pc-windows-msvc.zip
+          $folder = Join-Path $env:RUNNER_TEMP 'seizurecheck-zip'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $folder -Force
+          cargo xtask smoke-test --program (Join-Path $folder "$($archive.BaseName)/seizurecheck.exe")
+
+      - name: Keep the archives for the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archive-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -204,6 +215,7 @@ jobs:
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/*.zip
             dist/install.sh
             dist/install.ps1
             dist/checksums.txt
