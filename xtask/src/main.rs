@@ -564,7 +564,7 @@ mod tests {
     use regex::Regex;
     use yaml_rust2::{Yaml, YamlLoader};
 
-    use super::{BTreeMap, Observed, footage, footage_run, repository, take_run};
+    use super::{BTreeMap, Observed, ffmpeg, footage, footage_run, repository, take_run};
 
     /// The Rust files under `directory`, at any depth.
     fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -731,16 +731,16 @@ mod tests {
             .filter_map(Yaml::as_str)
             .collect();
         assert_eq!(options, ["none", "harmless", "all"]);
-        let steps = workflow["jobs"]["check"]["steps"]
+        let steps = workflow["jobs"]["part"]["steps"]
             .as_vec()
-            .expect("the check job has steps");
+            .expect("the part job has steps");
         let footage: Vec<(&str, &str)> = steps
             .iter()
             .filter_map(|step| Some((step["if"].as_str()?, step["run"].as_str()?)))
             .filter(|(_, run)| run.contains("cargo xtask real-footage"))
             .collect();
         // One step in the CI container on Linux, one with the runner's Rust elsewhere, both only
-        // when a run by hand asks for footage.
+        // in part 0 and when a run by hand asks for footage.
         assert_eq!(footage.len(), 2, "{footage:?}");
         for (_, run) in &footage {
             assert!(
@@ -749,20 +749,94 @@ mod tests {
                 "{run}"
             );
         }
-        for (condition, _) in &footage {
-            assert!(
-                condition.contains("github.event_name == 'workflow_dispatch'")
-                    && condition.contains("inputs.footage != 'none'"),
-                "{condition}"
-            );
-        }
+        let when = "matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'";
         assert!(footage.iter().any(|(condition, run)| {
-            condition.contains("runner.os == 'Linux'")
+            *condition == format!("runner.os == 'Linux' && {when}")
                 && run.contains("ci/run cargo xtask real-footage")
         }));
         assert!(footage.iter().any(|(condition, run)| {
-            condition.contains("runner.os != 'Linux'") && !run.contains("ci/run")
+            *condition == format!("runner.os != 'Linux' && {when}") && !run.contains("ci/run")
         }));
+    }
+
+    // Only where bash is sure to be: the script and the workflow are the same on every platform.
+    #[cfg(unix)]
+    #[test]
+    fn the_part_jobs_run_every_part_the_check_script_names() {
+        // `Check on <os>` fails a run whose matrix leaves a part out, but only on GitHub. This
+        // finds it in the complete check. See
+        // docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
+        let output = std::process::Command::new("bash")
+            .arg(repository().join("ci/check.sh"))
+            .arg("parts")
+            .output()
+            .expect("bash starts");
+        assert!(output.status.success(), "{output:?}");
+        let listed: Vec<i64> = String::from_utf8(output.stdout)
+            .expect("the parts are text")
+            .lines()
+            .map(|line| line.parse().expect("each line is a number"))
+            .collect();
+        assert_ne!(
+            listed,
+            Vec::<i64>::new(),
+            "ci/check.sh parts printed no part"
+        );
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let matrix: Vec<i64> = workflow["jobs"]["part"]["strategy"]["matrix"]["part"]
+            .as_vec()
+            .expect("the part job has a matrix of parts")
+            .iter()
+            .map(|part| part.as_i64().expect("each part of the matrix is a number"))
+            .collect();
+        assert_eq!(matrix, listed);
+
+        let windows = std::process::Command::new("bash")
+            .arg(repository().join("ci/check.sh"))
+            .args(["parts", "windows-2025"])
+            .output()
+            .expect("bash starts");
+        assert!(windows.status.success(), "{windows:?}");
+        let windows_parts = String::from_utf8(windows.stdout).expect("the parts are text");
+        let expected = listed
+            .iter()
+            .map(ToString::to_string)
+            .chain(["remainder".to_owned()]);
+        assert!(expected.eq(windows_parts.lines()), "{windows_parts}");
+        let extra = workflow["jobs"]["part"]["strategy"]["matrix"]["include"]
+            .as_str()
+            .expect("the public workflow includes the remaining Windows core tests");
+        assert!(
+            extra.contains(r#"{"os":"windows-2025","part":"remainder"}"#),
+            "{extra}"
+        );
+    }
+
+    #[test]
+    fn cargo_names_the_ffmpeg_directory_in_the_build_directory() {
+        // The macOS and Windows jobs set FFMPEG_DIR themselves and the CI image sets its own, so
+        // no job notices when .cargo/config.toml stops naming the directory that `cargo xtask
+        // fetch-ffmpeg` and the bindings use otherwise. See
+        // docs/adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md
+        let text = fs::read_to_string(repository().join(".cargo/config.toml"))
+            .expect("the Cargo configuration is readable");
+        let config: toml::Table = text.parse().expect("the Cargo configuration is TOML");
+        let entry = config
+            .get("env")
+            .and_then(|env| env.get(ffmpeg::DIRECTORY_VARIABLE))
+            .expect("the configuration sets the FFmpeg directory");
+        assert_eq!(
+            entry.get("value").and_then(toml::Value::as_str),
+            Some("target/ffmpeg"),
+            "{entry}"
+        );
+        assert_eq!(
+            entry.get("relative").and_then(toml::Value::as_bool),
+            Some(true),
+            "{entry}"
+        );
     }
 
     #[test]

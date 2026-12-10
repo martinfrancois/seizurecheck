@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Run the checks from one script in a pinned container image
 
+Narrowed by
+[ADR 0373](0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md), under which
+`ci/check.sh` also takes the number of a part, and the hosted jobs run the parts on runners of
+their own.
+
 ## Context and Problem Statement
 
 While this repository is private, hosted CI often can't run: the account's monthly allowance of

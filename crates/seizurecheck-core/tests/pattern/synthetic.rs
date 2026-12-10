@@ -187,20 +187,63 @@ fn turned_dot_rows_at_other_pitches_and_phases_fail() {
     }
 }
 
-#[test]
-fn every_test_of_the_set_gives_its_expected_verdicts_and_warnings() {
+/// The tests of the set in share `share`: every `SHARES`th test from the one at index `share`.
+fn in_share(set: &PatternSet, share: usize) -> Vec<&PatternTest> {
+    set.tests().iter().skip(share).step_by(SHARES).collect()
+}
+
+fn every_test_of_the_share_gives_its_expected_verdicts_and_warnings(share: usize) {
     let set = PatternSet::synthetic().expect("the set reads");
-    let mismatches: Vec<String> = on_four_threads(set.tests(), mismatch)
+    let tests = in_share(&set, share);
+    let mismatches: Vec<String> = on_four_threads(&tests, |test| mismatch(test))
         .into_iter()
         .flatten()
         .collect();
     assert!(
         mismatches.is_empty(),
-        "{} of {} tests differ:\n{}",
+        "{} of the {} tests of share {share} differ:\n{}",
         mismatches.len(),
-        set.tests().len(),
+        tests.len(),
         mismatches.join("\n")
     );
+}
+
+/// One test per share of the set, so that the parts of the hosted check can run the shares on
+/// runners side by side: the whole set took 25 to 31 minutes on a hosted runner. See
+/// docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
+macro_rules! shares {
+    ($($test:ident = $share:literal),+ $(,)?) => {
+        /// The shares, numbered from 0.
+        const SHARE_NUMBERS: &[usize] = &[$($share),+];
+        const SHARES: usize = SHARE_NUMBERS.len();
+        $(
+            #[test]
+            fn $test() {
+                every_test_of_the_share_gives_its_expected_verdicts_and_warnings($share);
+            }
+        )+
+    };
+}
+
+shares!(
+    every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_0 = 0,
+    every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_1 = 1,
+    every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_2 = 2,
+    every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_3 = 3,
+);
+
+#[test]
+fn the_shares_hold_every_test_of_the_set_once() {
+    let set = PatternSet::synthetic().expect("the set reads");
+    let mut ids: Vec<&str> = SHARE_NUMBERS
+        .iter()
+        .flat_map(|&share| in_share(&set, share))
+        .map(|test| test.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    let mut all: Vec<&str> = set.tests().iter().map(|test| test.id.as_str()).collect();
+    all.sort_unstable();
+    assert_eq!(ids, all);
 }
 
 /// The tests of the set on both sides of the limits of a stationary pattern: the pairs of

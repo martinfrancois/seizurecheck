@@ -33,11 +33,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    # The ruleset on main requires the three job names `Check on <os>`; renaming one leaves a
-    # required check that never reports. See
-    # docs/adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md
-    name: Check on ${{ matrix.os }}
+  part:
+    # ci/check.sh divides the checks into parts, and each part runs on a runner of its own, so a
+    # platform's checks take about as long as its longest part. The job `check` below reports
+    # whether every part of a platform passed. See
+    # docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
+    name: Part ${{ matrix.part }} on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +47,11 @@ jobs:
           # An ARM64 machine, so this job is also the evidence for ARM64.
           - macos-15
           - windows-2025
+        # The numbers `ci/check.sh parts` prints. The job `check` fails when one is missing here.
+        part: [0, 1, 2, 3]
+        # Windows part 0 spends most of its time compiling and running the other crates.
+        # Run the remaining core tests alongside it on their own Windows runner.
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[]' || '[{"os":"windows-2025","part":"remainder"}]') }}
         # The condition reads the repository's visibility. On the public
         # repository it excludes nothing, so all three run on every event. On
         # a private one every hosted minute counts against a small monthly
@@ -55,9 +61,9 @@ jobs:
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
-    # The checks alone take more than an hour on the macOS runner, and the footage adds the
-    # times ADR 0290 estimates.
-    timeout-minutes: ${{ inputs.footage == 'all' && 480 || inputs.footage == 'harmless' && 240 || 180 }}
+    # A part takes under an hour, so a stuck one stops after 90 minutes instead of holding a
+    # runner, of which macOS has five, for three hours. The footage adds its time to part 0.
+    timeout-minutes: ${{ matrix.part == 0 && inputs.footage == 'all' && 480 || matrix.part == 0 && inputs.footage == 'harmless' && 240 || 90 }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,11 +72,11 @@ jobs:
 
       # The same command a maintainer runs locally: it builds the image from
       # ci/Containerfile and runs ci/check.sh in it.
-      - name: Run every check in the CI container
+      - name: Run every check of this part in the CI container
         if: runner.os == 'Linux'
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
-        run: ci/run
+        run: ci/run ci/check.sh all ${{ matrix.part }}
 
       # macOS and Windows cannot run the Linux container, so they use the
       # runner's rustup, which installs the version rust-toolchain.toml names.
@@ -78,19 +84,40 @@ jobs:
         if: runner.os != 'Linux'
         run: rustup toolchain install
 
+      # The cache step below empties the build directory of everything but Cargo's own output
+      # before it saves it, so the FFmpeg libraries go outside it.
+      - name: Name the directory of the FFmpeg libraries
+        if: runner.os != 'Linux'
+        shell: bash
+        run: echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+
+      # Every part of a platform compiles the same workspace, so they share one cache, which
+      # part 0 writes because it also runs Clippy. The action leaves its input `key` out when
+      # `shared-key` is set, so the digests are in `shared-key`: a new FFmpeg pin needs new
+      # libraries, and a change to the code that fetches them must fetch them again to be checked.
+      # The Linux job builds in the container's volumes and has no cache. See
+      # docs/adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md
+      - name: Restore the compiled dependencies
+        if: runner.os != 'Linux'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: checks-${{ hashFiles('crates/seizurecheck-decode/ffmpeg-pin.toml', 'xtask/src/ffmpeg.rs', 'xtask/src/main.rs') }}
+          cache-directories: ${{ env.FFMPEG_DIR }}
+          save-if: ${{ matrix.part == 0 }}
+
       # The checks that read only text (formatting, decision records, specs,
       # dependency rules, workflow lint) give the same result everywhere and
       # run once, in the Linux job.
-      - name: Run the checks that compile and run the code
+      - name: Run the checks of this part that compile and run the code
         if: runner.os != 'Linux'
         shell: bash
-        run: ci/check.sh platform
+        run: ci/check.sh platform ${{ matrix.part }} ${{ matrix.os }}
 
       # The task downloads each file by its digest and fails on a verdict, an analysis version or
       # a report digest that differs from the pinned one. The maintainer's recordings of broadcasts are
       # never on a runner; the tests above print a notice for each one they skip.
       - name: Check the real footage in the CI container
-        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
+        if: runner.os == 'Linux' && matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
@@ -100,9 +127,64 @@ jobs:
           ci/run cargo xtask real-footage ${SELECTION:+"$SELECTION"}
 
       - name: Check the real footage
-        if: runner.os != 'Linux' && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
+        if: runner.os != 'Linux' && matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
         shell: bash
         env:
           SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
           SELECTION: ${{ inputs.footage == 'harmless' && 'harmless' || '' }}
         run: cargo xtask real-footage ${SELECTION:+"$SELECTION"}
+
+  check:
+    # The ruleset on main requires the three job names `Check on <os>`; renaming one leaves a
+    # required check that never reports. See
+    # docs/adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md
+    name: Check on ${{ matrix.os }}
+    needs: part
+    # Also when a part failed or was cancelled, so that the required check reports a failure
+    # instead of being skipped, which a ruleset counts as passed.
+    if: always()
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-15
+          - windows-2025
+        exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every part that `ci/check.sh parts` names must have passed on this platform, in the
+      # latest attempt of each job. A part missing from the matrix above fails here too.
+      - name: Check that every part passed on ${{ matrix.os }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OS: ${{ matrix.os }}
+          RUN: ${{ github.run_id }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?filter=latest" \
+            --jq '.jobs[] | "\(.name)\t\(.conclusion)"' > jobs.tsv
+          # In a variable first, so that a failing list fails the step instead of checking no
+          # part. Every platform needs part 0 for the workspace checks.
+          parts="$(ci/check.sh parts "$OS")"
+          if ! grep -qx 0 <<<"$parts"; then
+            echo "ci/check.sh parts printed no part 0: $parts" >&2
+            exit 1
+          fi
+          status=0
+          for part in $parts; do
+            conclusion="$(awk -F '\t' -v name="Part $part on $OS" '$1 == name { print $2 }' jobs.tsv)"
+            echo "Part $part on $OS: ${conclusion:-no job}"
+            if [ "$conclusion" != success ]; then
+              status=1
+            fi
+          done
+          exit "$status"

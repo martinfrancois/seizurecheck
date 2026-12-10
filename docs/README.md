@@ -51,7 +51,7 @@ Repository setup, written with the first commit:
 - [ADR 0002](adr/0002-openspec-changes-with-a-decision-review-step.md): OpenSpec changes with a
   decision review step, narrowed by ADR 0353
 - [ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md): CI checks run in a pinned
-  container image
+  container image, narrowed by ADR 0373
 - [ADR 0004](adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md):
   macOS and Windows jobs run on demand while the repository is private, narrowed by ADR 0295
 - [ADR 0005](adr/0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md):
@@ -706,7 +706,11 @@ How the work is run:
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges,
   narrowed by ADR 0295
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
-  the public repository requires the three platform jobs before a merge
+  the public repository requires the three platform jobs before a merge, narrowed by ADR 0373
+- [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
+  run the checks in parts side by side, and `Check on <os>` passes when every part passed
+- [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
+  the macOS and Windows jobs restore the compiled dependencies from a cache
 - [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
   Renovate opens one pull request per update on the public repository, narrowed by ADR 0321
   and ADR 0348

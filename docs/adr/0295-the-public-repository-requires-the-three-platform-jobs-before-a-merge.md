@@ -8,6 +8,11 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The public repository requires the three platform jobs before a merge
 
+Narrowed by
+[ADR 0373](0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md), under which each
+required check `Check on <os>` passes when every part of its platform's checks passed on a runner
+of its own.
+
 ## Context and Problem Statement
 
 While the repository was private, hosted minutes were scarce, so the macOS and Windows jobs of

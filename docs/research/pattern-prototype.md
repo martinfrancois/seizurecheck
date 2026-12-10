@@ -15,9 +15,10 @@ table model for SDR video was not run. Every number on this page is for the defa
 condition unless a test states one.
 
 Every figure on this page was measured on that prototype, which no longer exists, so none of them
-can be run again. What holds today: `every_test_of_the_set_gives_its_expected_verdicts_and_warnings`
-in `crates/seizurecheck-core/tests/pattern/synthetic.rs` runs every test of the synthetic set through
-`seizurecheck-core` and checks its expected verdicts,
+can be run again. What holds today: the four tests
+`every_test_of_the_set_gives_its_expected_verdicts_and_warnings_in_share_<n>` in
+`crates/seizurecheck-core/tests/pattern/synthetic.rs` run every test of the synthetic set through
+`seizurecheck-core` and check its expected verdicts,
 [real-footage-results.toml](../reference-set/real-footage-results.toml) pins the verdicts of the
 reference clips, and [Performance](../performance.md) has the cost of the pattern check in Rust.
 
