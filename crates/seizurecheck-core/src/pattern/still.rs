@@ -466,6 +466,111 @@ impl Around {
     }
 }
 
+/// State of the grey-code buffers (`before`, `now`) and repeat-frame sum cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeState {
+    /// No frame with held pixels has populated `now` yet.
+    Empty,
+    /// `now` holds the current frame's codes and `before` holds the prior frame's distinct codes.
+    Distinct,
+    /// `before == now`, and `sums`/`around` need recomputation for a repeat frame.
+    RepeatPending,
+    /// `before == now`, and `sums`/`around` hold the exact repeat-frame sums for the current
+    /// `held` and `reference`.
+    RepeatCached,
+}
+
+impl CodeState {
+    const fn has_codes(self) -> bool {
+        !matches!(self, Self::Empty)
+    }
+
+    const fn before_equals_now(self) -> bool {
+        matches!(self, Self::RepeatPending | Self::RepeatCached)
+    }
+}
+
+/// Reusable worker buffers for gathering one tile-column of the four stillness planes.
+#[derive(Default)]
+struct ColumnBuffers {
+    held: Vec<u8>,
+    now: Vec<u16>,
+    before: Vec<u16>,
+    reference: Vec<u16>,
+}
+
+impl ColumnBuffers {
+    fn gather(
+        &mut self,
+        read: Read<'_>,
+        width: usize,
+        height: usize,
+        col_start: usize,
+        count: usize,
+        before_equals_now: bool,
+    ) -> Option<([bool; 128], usize)> {
+        let need = count * height;
+        if self.held.len() < need {
+            self.held.resize(need, 0);
+            self.now.resize(need, 0);
+            self.reference.resize(need, 0);
+        }
+        if !before_equals_now && self.before.len() < need {
+            self.before.resize(need, 0);
+        }
+        let held_slice = &mut self.held[..need];
+        let now_slice = &mut self.now[..need];
+        let ref_slice = &mut self.reference[..need];
+        let mut col_has_held = [false; 128];
+        let mut any_held = false;
+        if before_equals_now {
+            for row in 0..height {
+                let row_off = row * width + col_start;
+                let h_src = &read.held[row_off..row_off + count];
+                let n_src = &read.now[row_off..row_off + count];
+                let r_src = &read.reference[row_off..row_off + count];
+                for k in 0..count {
+                    let dst = k * height + row;
+                    let h = h_src[k];
+                    held_slice[dst] = h;
+                    if h != 0 {
+                        any_held = true;
+                        if k < col_has_held.len() {
+                            col_has_held[k] = true;
+                        }
+                        now_slice[dst] = n_src[k];
+                        ref_slice[dst] = r_src[k];
+                    }
+                }
+            }
+        } else {
+            let before_slice = &mut self.before[..need];
+            for row in 0..height {
+                let row_off = row * width + col_start;
+                let h_src = &read.held[row_off..row_off + count];
+                let n_src = &read.now[row_off..row_off + count];
+                let b_src = &read.before[row_off..row_off + count];
+                let r_src = &read.reference[row_off..row_off + count];
+                for k in 0..count {
+                    let dst = k * height + row;
+                    let h = h_src[k];
+                    held_slice[dst] = h;
+                    if h != 0 {
+                        any_held = true;
+                        if k < col_has_held.len() {
+                            col_has_held[k] = true;
+                        }
+                        now_slice[dst] = n_src[k];
+                        before_slice[dst] = b_src[k];
+                        ref_slice[dst] = r_src[k];
+                    }
+                }
+            }
+        }
+        any_held.then_some((col_has_held, need))
+    }
+}
+
 /// Whether the stripes around each tile kept their place and their contrast over the frames of
 /// the turn memory.
 #[derive(Clone, Debug)]
@@ -476,18 +581,15 @@ pub(crate) struct Stillness {
     /// Per pixel, [`HELD`] while it is a pattern pixel or was one a gap ago, with [`LIGHT`] when
     /// its stripe was light at its last showing.
     held: Vec<u8>,
+    /// Whether any vertically adjacent pixels in `held` hold opposing non-zero polarities.
+    held_has_vertical_edges: bool,
     /// The latest gap cutoff that preserves every held pixel absent from the map.
     hold_through: u32,
     /// The grey code values of the frame before and of the frame.
     before: Vec<u16>,
     now: Vec<u16>,
-    /// Whether `now` holds the code values of the frame before the next one.
-    has_codes: bool,
-    /// Whether `before` already equals `now` (true after a repeat frame).
-    before_equals_now: bool,
-    /// Whether `sums` and `around` already hold the exact result for a repeat
-    /// frame (`before == now`) with the current `held` and `reference`.
-    repeat_sums_valid: bool,
+    /// State of `before`/`now` and the cached repeat-frame sums.
+    code_state: CodeState,
     /// The code values of frame `reference_at`, the reference frame: the first frame with a
     /// held pixel after one with none, and then the first frame read after the reference has
     /// left the turn memory.
@@ -521,12 +623,11 @@ impl Stillness {
             width,
             grey,
             held: vec![0; pixels],
+            held_has_vertical_edges: false,
             hold_through: 0,
             before: vec![0; pixels],
             now: vec![0; pixels],
-            has_codes: false,
-            before_equals_now: false,
-            repeat_sums_valid: false,
+            code_state: CodeState::Empty,
             reference: vec![0; pixels],
             reference_at: 0,
             sums: vec![Sums::default(); tiles.count()],
@@ -574,38 +675,38 @@ impl Stillness {
                 .extend(self.frames.pop_front().map(|kept| kept.tiles));
         }
         let (any_held, held_changed) = if same_luminance && frame.gap_from <= self.hold_through {
-            (self.has_codes, false)
+            (self.code_state.has_codes(), false)
         } else {
             self.hold(frame, bands)
         };
         if !any_held {
-            self.has_codes = false;
-            self.before_equals_now = false;
-            self.repeat_sums_valid = false;
+            self.code_state = CodeState::Empty;
             self.spare
                 .extend(self.frames.drain(..).map(|kept| kept.tiles));
             self.still.fill(Still::default());
             return;
         }
-        if same_luminance && self.has_codes {
-            if !self.before_equals_now {
+        if same_luminance && self.code_state.has_codes() {
+            if !self.code_state.before_equals_now() {
                 self.before.copy_from_slice(&self.now);
-                self.before_equals_now = true;
+                self.code_state = CodeState::RepeatPending;
             }
-            if held_changed || !self.repeat_sums_valid {
+            if held_changed || self.code_state != CodeState::RepeatCached {
                 self.sum(bands);
                 self.sum_around();
-                self.repeat_sums_valid = true;
+                self.code_state = CodeState::RepeatCached;
             }
             if self.renew_reference(frame) {
-                self.repeat_sums_valid = false;
+                self.code_state = CodeState::RepeatPending;
             }
         } else {
             self.read_codes(frame, bands);
             self.sum(bands);
             self.renew_reference(frame);
             self.sum_around();
-            self.repeat_sums_valid = false;
+            if self.code_state == CodeState::RepeatCached {
+                self.code_state = CodeState::RepeatPending;
+            }
         }
         let new_reading = self.keep(frame.number);
         if new_reading || expired || self.last_floor != Some(frame.least_change) {
@@ -618,6 +719,7 @@ impl Stillness {
     /// compression can hide a pattern from the frame map for a frame or two while the stripes
     /// stay where they are. Returns `(any_held, held_changed)`.
     fn hold(&mut self, frame: Observed<'_>, bands: &Bands) -> (bool, bool) {
+        let width = self.width;
         let jobs = bands
             .of_mut(&mut self.held)
             .zip(bands.of(frame.map))
@@ -639,17 +741,58 @@ impl Stillness {
                 any |= *held != 0;
                 changed |= *held != prev;
             }
-            (any, changed, hold_through)
+            let mut vertical_edge = false;
+            if any {
+                let mut rows = held.chunks_exact(width);
+                if let Some(mut prev_row) = rows.next() {
+                    for row in rows {
+                        if row != prev_row
+                            && row
+                                .iter()
+                                .zip(prev_row)
+                                .any(|(&a, &b)| a != 0 && b != 0 && a != b)
+                        {
+                            vertical_edge = true;
+                            break;
+                        }
+                        prev_row = row;
+                    }
+                }
+            }
+            (any, changed, hold_through, vertical_edge)
         });
-        let any = flags.iter().any(|&(a, _, _)| a);
-        let changed = flags.iter().any(|&(_, c, _)| c);
-        self.hold_through = flags.iter().map(|&(_, _, until)| until).min().unwrap_or(0);
+        let any = flags.iter().any(|&(a, _, _, _)| a);
+        let changed = flags.iter().any(|&(_, c, _, _)| c);
+        self.hold_through = flags
+            .iter()
+            .map(|&(_, _, until, _)| until)
+            .min()
+            .unwrap_or(0);
+        let mut vertical_edge = flags.iter().any(|&(_, _, _, v)| v);
+        if any && !vertical_edge {
+            let height = self.held.len() / width;
+            for boundary in (BAND_ROWS..height).step_by(BAND_ROWS) {
+                let above = &self.held[(boundary - 1) * width..boundary * width];
+                let below = &self.held[boundary * width..(boundary + 1) * width];
+                if above != below
+                    && above
+                        .iter()
+                        .zip(below)
+                        .any(|(&a, &b)| a != 0 && b != 0 && a != b)
+                {
+                    vertical_edge = true;
+                    break;
+                }
+            }
+        }
+        self.held_has_vertical_edges = vertical_edge;
         (any, changed)
     }
 
     fn read_codes(&mut self, frame: Observed<'_>, bands: &Bands) {
         core::mem::swap(&mut self.before, &mut self.now);
         let grey = &self.grey;
+        let width = self.width;
         let jobs = bands
             .of_mut(&mut self.now)
             .zip(bands.of(frame.luminance))
@@ -658,23 +801,41 @@ impl Stillness {
             let Some((&first_lum, _)) = luminance.split_first() else {
                 return;
             };
-            let mut last_lum = first_lum;
-            let mut last_code = grey.code(first_lum);
-            for (code, &lum) in codes.iter_mut().zip(luminance) {
-                if lum != last_lum {
-                    last_lum = lum;
-                    last_code = grey.code(lum);
+            let first_code = grey.code(first_lum);
+            let mut cache = [(first_lum, first_code); 2];
+            let mut prev_lum: Option<&[u32]> = None;
+            let mut prev_code_start = 0;
+            for row_idx in 0..luminance.len() / width {
+                let start = row_idx * width;
+                let lum_row = &luminance[start..start + width];
+                if prev_lum == Some(lum_row) {
+                    codes.copy_within(prev_code_start..prev_code_start + width, start);
+                    continue;
                 }
-                *code = last_code;
+                let code_row = &mut codes[start..start + width];
+                for (code, &lum) in code_row.iter_mut().zip(lum_row) {
+                    if lum == cache[0].0 {
+                        *code = cache[0].1;
+                    } else if lum == cache[1].0 {
+                        *code = cache[1].1;
+                        cache.swap(0, 1);
+                    } else {
+                        let c = grey.code(lum);
+                        cache[1] = cache[0];
+                        cache[0] = (lum, c);
+                        *code = c;
+                    }
+                }
+                prev_lum = Some(lum_row);
+                prev_code_start = start;
             }
         });
-        if self.has_codes {
-            self.before_equals_now = false;
+        if self.code_state.has_codes() {
+            self.code_state = CodeState::Distinct;
         } else {
             // Nothing was held at the frame before: no pixel changed since.
             self.before.copy_from_slice(&self.now);
-            self.has_codes = true;
-            self.before_equals_now = true;
+            self.code_state = CodeState::RepeatPending;
             self.reference.copy_from_slice(&self.now);
             self.reference_at = frame.number;
         }
@@ -730,131 +891,160 @@ impl Stillness {
         let grey = &self.grey;
         let col_tile = &self.col_tile;
         let row_tile = &self.row_tile;
-        let before_equals_now = self.before_equals_now;
-        bands.run((0..height.div_ceil(BAND_ROWS)).collect(), |band| {
-            let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
-            let first = tiles.of(0, rows.start);
-            let mut part = vec![Sums::default(); tiles.of(width - 1, rows.end - 1) + 1 - first];
-            for row in rows {
-                let row_tile_offset = row_tile[row] * tiles.columns - first;
-                let row_start = row * width;
-                let line = Line {
-                    first: row_start,
-                    stride: 1,
-                    length: width,
-                };
-                let held_row = &read.held[row_start..row_start + width];
-                if before_equals_now {
-                    for (column, &h) in held_row.iter().enumerate() {
-                        if h == 0 {
-                            continue;
+        let before_equals_now = self.code_state.before_equals_now();
+        bands.run_init(
+            (0..height.div_ceil(BAND_ROWS)).collect(),
+            || vec![Sums::default(); tiles.columns],
+            |row_sums, band| {
+                let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
+                let first = tiles.of(0, rows.start);
+                let mut part = vec![Sums::default(); tiles.of(width - 1, rows.end - 1) + 1 - first];
+                let mut prev_row_start: Option<usize> = None;
+                let mut row_has_held = false;
+                for row in rows {
+                    let row_tile_offset = row_tile[row] * tiles.columns - first;
+                    let row_start = row * width;
+                    let held_row = &read.held[row_start..row_start + width];
+                    let same_as_prev = prev_row_start.is_some_and(|prev| {
+                        read.held[prev..prev + width] == *held_row
+                            && (!row_has_held
+                                || (read.now[prev..prev + width]
+                                    == read.now[row_start..row_start + width]
+                                    && (before_equals_now
+                                        || read.before[prev..prev + width]
+                                            == read.before[row_start..row_start + width])
+                                    && read.reference[prev..prev + width]
+                                        == read.reference[row_start..row_start + width]))
+                    });
+                    if !same_as_prev {
+                        row_sums.fill(Sums::default());
+                        row_has_held = false;
+                        if before_equals_now {
+                            for (column, &h) in held_row.iter().enumerate() {
+                                if h == 0 {
+                                    continue;
+                                }
+                                row_has_held = true;
+                                let light = usize::from(h & LIGHT != 0);
+                                row_sums[col_tile[column]].stripes[light].pixels += 1;
+                            }
+                        } else {
+                            let now_row = &read.now[row_start..row_start + width];
+                            let before_row = &read.before[row_start..row_start + width];
+                            for column in 0..width {
+                                let h = held_row[column];
+                                if h == 0 {
+                                    continue;
+                                }
+                                row_has_held = true;
+                                let light = usize::from(h & LIGHT != 0);
+                                let stripes = &mut row_sums[col_tile[column]].stripes[light];
+                                stripes.changed +=
+                                    grey.level(now_row[column]) - grey.level(before_row[column]);
+                                stripes.pixels += 1;
+                            }
                         }
-                        let light = usize::from(h & LIGHT != 0);
-                        part[row_tile_offset + col_tile[column]].stripes[light].pixels += 1;
+                        if row_has_held {
+                            let line = Line {
+                                first: row_start,
+                                stride: 1,
+                                length: width,
+                            };
+                            read.edges_along_indexed(
+                                line,
+                                |column, rising, moved, share, jumped| {
+                                    row_sums[col_tile[column]].edges[0][usize::from(rising)]
+                                        .add(&Edges::of_pixel(moved, share, jumped));
+                                },
+                            );
+                        }
+                        prev_row_start = Some(row_start);
                     }
-                } else {
-                    let now_row = &read.now[row_start..row_start + width];
-                    let before_row = &read.before[row_start..row_start + width];
-                    for column in 0..width {
-                        let h = held_row[column];
-                        if h == 0 {
-                            continue;
+                    if row_has_held {
+                        for (dst, src) in part[row_tile_offset..].iter_mut().zip(row_sums.iter()) {
+                            dst.add(src);
                         }
-                        let light = usize::from(h & LIGHT != 0);
-                        let stripes = &mut part[row_tile_offset + col_tile[column]].stripes[light];
-                        stripes.changed +=
-                            grey.level(now_row[column]) - grey.level(before_row[column]);
-                        stripes.pixels += 1;
                     }
                 }
-                read.edges_along_indexed(line, |column, rising, moved, share, jumped| {
-                    let tile = row_tile_offset + col_tile[column];
-                    part[tile].edges[0][usize::from(rising)]
-                        .add(&Edges::of_pixel(moved, share, jumped));
-                });
-            }
-            (first, part)
-        })
+                (first, part)
+            },
+        )
     }
 
     fn sum_columns(&self, bands: &Bands) -> Vec<Vec<[Edges; KINDS]>> {
+        if !self.held_has_vertical_edges {
+            return Vec::new();
+        }
         let (tiles, width) = (self.tiles, self.width);
         let height = self.held.len() / width;
         let read = self.read_planes();
         let row_tile = &self.row_tile;
+        let before_equals_now = self.code_state.before_equals_now();
         // Gather each tile-column's columns in row order into reusable worker buffers
         // so all 4 planes (`held`, `now`, `before`, `reference`) hit L1/L2 cache.
         bands.run_init(
             (0..tiles.columns).collect(),
             || {
                 (
-                    Vec::<u8>::new(),
-                    Vec::<u16>::new(),
-                    Vec::<u16>::new(),
-                    Vec::<u16>::new(),
+                    ColumnBuffers::default(),
+                    vec![[Edges::default(); KINDS]; tiles.rows],
                 )
             },
-            |(held_buf, now_buf, before_buf, ref_buf), tile_column| {
+            |(bufs, col_edges), tile_column| {
                 let mut part = vec![[Edges::default(); KINDS]; tiles.rows];
                 let col_start = tile_column * tiles.side;
-                let col_end = ((tile_column + 1) * tiles.side).min(width);
-                let count = col_end - col_start;
-                let need = count * height;
-                if held_buf.len() < need {
-                    held_buf.resize(need, 0);
-                    now_buf.resize(need, 0);
-                    before_buf.resize(need, 0);
-                    ref_buf.resize(need, 0);
-                }
-                let held_slice = &mut held_buf[..need];
-                let now_slice = &mut now_buf[..need];
-                let before_slice = &mut before_buf[..need];
-                let ref_slice = &mut ref_buf[..need];
-                let mut col_has_held = [false; 128];
-                let mut any_held = false;
-                for row in 0..height {
-                    let row_off = row * width + col_start;
-                    let h_src = &read.held[row_off..row_off + count];
-                    let n_src = &read.now[row_off..row_off + count];
-                    let b_src = &read.before[row_off..row_off + count];
-                    let r_src = &read.reference[row_off..row_off + count];
-                    for k in 0..count {
-                        let dst = k * height + row;
-                        let h = h_src[k];
-                        held_slice[dst] = h;
-                        if h != 0 {
-                            any_held = true;
-                            if k < col_has_held.len() {
-                                col_has_held[k] = true;
-                            }
-                            now_slice[dst] = n_src[k];
-                            before_slice[dst] = b_src[k];
-                            ref_slice[dst] = r_src[k];
-                        }
-                    }
-                }
-                if !any_held {
+                let count = ((tile_column + 1) * tiles.side).min(width) - col_start;
+                let Some((col_has_held, need)) =
+                    bufs.gather(read, width, height, col_start, count, before_equals_now)
+                else {
                     return part;
-                }
+                };
+                let held_slice = &bufs.held[..need];
+                let now_slice = &bufs.now[..need];
+                let ref_slice = &bufs.reference[..need];
+                let before_read: &[u16] = if before_equals_now {
+                    now_slice
+                } else {
+                    &bufs.before[..need]
+                };
                 let col_read = Read {
                     held: held_slice,
                     now: now_slice,
-                    before: before_slice,
+                    before: before_read,
                     reference: ref_slice,
                 };
+                let mut prev_k: Option<usize> = None;
                 for k in 0..count {
                     if k < col_has_held.len() && !col_has_held[k] {
                         continue;
                     }
-                    let line = Line {
-                        first: k * height,
-                        stride: 1,
-                        length: height,
-                    };
-                    col_read.edges_along_indexed(line, |row, rising, moved, share, jumped| {
-                        part[row_tile[row]][usize::from(rising)]
-                            .add(&Edges::of_pixel(moved, share, jumped));
+                    let cur = k * height..(k + 1) * height;
+                    let same_as_prev = prev_k.is_some_and(|pk| {
+                        let prev = pk * height..(pk + 1) * height;
+                        held_slice[prev.clone()] == held_slice[cur.clone()]
+                            && now_slice[prev.clone()] == now_slice[cur.clone()]
+                            && (before_equals_now
+                                || before_read[prev.clone()] == before_read[cur.clone()])
+                            && ref_slice[prev] == ref_slice[cur]
                     });
+                    if !same_as_prev {
+                        col_edges.fill([Edges::default(); KINDS]);
+                        let line = Line {
+                            first: k * height,
+                            stride: 1,
+                            length: height,
+                        };
+                        col_read.edges_along_indexed(line, |row, rising, moved, share, jumped| {
+                            col_edges[row_tile[row]][usize::from(rising)]
+                                .add(&Edges::of_pixel(moved, share, jumped));
+                        });
+                        prev_k = Some(k);
+                    }
+                    for (dst, src) in part.iter_mut().zip(col_edges.iter()) {
+                        for (d, s) in dst.iter_mut().zip(src) {
+                            d.add(s);
+                        }
+                    }
                 }
                 part
             },

@@ -18,6 +18,9 @@ pub(crate) struct History<T> {
     pixels: usize,
     /// The frames, oldest first, with the newest frame last.
     frames: VecDeque<(FrameNumber, Arc<Vec<T>>)>,
+    /// One uniquely owned plane retained from an evicted frame to reuse on the
+    /// next non-repeat frame without triggering OS allocation and page faults.
+    spare: Option<Vec<T>>,
 }
 
 impl<T: Copy + Default> History<T> {
@@ -26,6 +29,19 @@ impl<T: Copy + Default> History<T> {
         Self {
             pixels,
             frames: VecDeque::new(),
+            spare: None,
+        }
+    }
+
+    /// Drops frames older than `keep_from`, retaining at most one uniquely
+    /// owned buffer in `self.spare` for reuse.
+    fn evict_before(&mut self, keep_from: FrameNumber) {
+        while let Some((_, plane)) = self.frames.pop_front_if(|(oldest, _)| *oldest < keep_from) {
+            if self.spare.is_none()
+                && let Ok(buffer) = Arc::try_unwrap(plane)
+            {
+                self.spare = Some(buffer);
+            }
         }
     }
 
@@ -34,26 +50,20 @@ impl<T: Copy + Default> History<T> {
     /// plane of a dropped frame takes the new frame, so that the history
     /// holds no more planes than the lookback reaches.
     pub(crate) fn start_frame(&mut self, number: FrameNumber, keep_from: FrameNumber) {
-        let mut spare = None;
-        while let Some((_, plane)) = self.frames.pop_front_if(|(oldest, _)| *oldest < keep_from) {
-            if Arc::strong_count(&plane) == 1 {
-                spare = Some(plane);
-            }
-        }
+        self.evict_before(keep_from);
         // A plane taken over from a dropped frame has the right size, and the
         // values of the new frame overwrite all of it.
-        let plane = spare.unwrap_or_else(|| Arc::new(vec![T::default(); self.pixels]));
-        self.frames.push_back((number, plane));
+        let plane = self
+            .spare
+            .take()
+            .unwrap_or_else(|| vec![T::default(); self.pixels]);
+        self.frames.push_back((number, Arc::new(plane)));
     }
 
     /// Records the previous plane at a new frame number without copying its samples.
     /// The caller has compared the two frames and the lookback retains the previous one.
     pub(crate) fn repeat_frame(&mut self, number: FrameNumber, keep_from: FrameNumber) {
-        while self
-            .frames
-            .pop_front_if(|(oldest, _)| *oldest < keep_from)
-            .is_some()
-        {}
+        self.evict_before(keep_from);
         let (_, previous) = self
             .frames
             .back()
@@ -118,5 +128,20 @@ mod tests {
         assert_eq!(history.since(2).collect::<Vec<_>>(), [&[3, 4], &[3, 4]]);
         history.repeat_frame(5, 4);
         assert_eq!(history.since(1).collect::<Vec<_>>(), [&[5, 6]]);
+    }
+
+    #[test]
+    fn buffer_evicted_on_repeat_is_reused_on_next_start_frame() {
+        let mut history = History::<u16>::new(4);
+        history.start_frame(1, 1);
+        history.now_mut().copy_from_slice(&[1, 2, 3, 4]);
+        let evicted_ptr = history.now().as_ptr();
+        history.start_frame(2, 1);
+        history.now_mut().copy_from_slice(&[5, 6, 7, 8]);
+        // Repeat evicts frame 1 (uniquely owned) into `spare`.
+        history.repeat_frame(3, 2);
+        // Next new frame keeps frame 2..3 (shared), so it must reuse frame 1's buffer.
+        history.start_frame(4, 2);
+        assert_eq!(history.now().as_ptr(), evicted_ptr);
     }
 }

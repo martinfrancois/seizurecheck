@@ -39,6 +39,20 @@ impl Integral {
         bands: &Bands,
         is_member: impl Fn(usize) -> bool + Sync,
     ) {
+        self.fill_coords(width, height, bands, |column, row| {
+            is_member(row * width + column)
+        });
+    }
+
+    /// Counts the set of grid cells `(column, row)` for which `is_member` holds,
+    /// avoiding per-element division when the caller indexes by coordinates.
+    pub(crate) fn fill_coords(
+        &mut self,
+        width: usize,
+        height: usize,
+        bands: &Bands,
+        is_member: impl Fn(usize, usize) -> bool + Sync,
+    ) {
         let stride = width + 1;
         self.width = width;
         self.height = height;
@@ -49,14 +63,13 @@ impl Integral {
         self.sums[..stride].fill(0);
         if bands.is_single_threaded() {
             for row in 0..height {
-                let first_pixel = row * width;
                 let (above_part, cur_part) = self.sums.split_at_mut((row + 1) * stride);
                 let above = &above_part[row * stride..];
                 let sums = &mut cur_part[..stride];
                 sums[0] = 0;
                 let mut in_this_row = 0_u32;
                 for column in 0..width {
-                    in_this_row += u32::from(is_member(first_pixel + column));
+                    in_this_row += u32::from(is_member(column, row));
                     sums[column + 1] = above[column + 1] + in_this_row;
                 }
             }
@@ -68,12 +81,12 @@ impl Integral {
         bands.run(jobs, |(band, of_band)| {
             let mut above: Option<&mut [u32]> = None;
             for (offset, sums) in of_band.chunks_exact_mut(stride).enumerate() {
-                let first_pixel = (Bands::first_row(band) + offset) * width;
+                let row = Bands::first_row(band) + offset;
                 // The first sum of a row counts no column.
                 sums[0] = 0;
                 let mut in_this_row = 0_u32;
                 for column in 0..width {
-                    in_this_row += u32::from(is_member(first_pixel + column));
+                    in_this_row += u32::from(is_member(column, row));
                     let in_rows_above = above.as_ref().map_or(0, |above| above[column + 1]);
                     sums[column + 1] = in_rows_above + in_this_row;
                 }
@@ -336,10 +349,17 @@ impl Cover {
     ) -> bool {
         let positions = set.positions(width, height);
         self.positions = positions;
+        let set_stride = set.width + 1;
+        let set_sums = &set.sums;
+        let w = positions.width;
+        let h = positions.height;
         self.passed
-            .fill(positions.columns, positions.rows, bands, |position| {
-                let (top, left) = (position / positions.columns, position % positions.columns);
-                passes(set.count(left, top, left + positions.width, top + positions.height))
+            .fill_coords(positions.columns, positions.rows, bands, |left, top| {
+                let top_row = &set_sums[top * set_stride..];
+                let bot_row = &set_sums[(top + h) * set_stride..];
+                let right = left + w;
+                let count = (bot_row[right] - top_row[right]) - (bot_row[left] - top_row[left]);
+                passes(count)
             });
         self.passed.total() > 0
     }

@@ -51,8 +51,15 @@ impl Patch {
             (second, first)
         };
         // Equal light and dark areas include checkerboards. A sparse foreground also
-        // leaves space between its rows for the half-pitch test.
-        (count * 3 < 4096).then_some(Self {
+        // leaves space between its rows for the half-pitch test. A 2D dot lattice
+        // must also vary along both axes, so reject 1D stripes before pitch search.
+        if count * 3 >= 4096
+            || dots[1..].iter().all(|&row| row == dots[0])
+            || dots.iter().all(|&row| row == 0 || row == u64::MAX)
+        {
+            return None;
+        }
+        Some(Self {
             dots,
             foreground,
             background,
@@ -244,5 +251,61 @@ impl Projection {
             }
         });
         projected
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Patch, Projection, SIDE};
+    use crate::pattern::band::Band;
+    use crate::viewing_condition::ViewingCondition;
+
+    #[test]
+    fn one_dimensional_stripes_are_rejected_without_pitch_search_and_never_match_square() {
+        // Test thin vertical and horizontal 1D stripes across periods 4..=20 (duty < 1/3).
+        for period in 4..=20 {
+            let mut row_bits = 0_u64;
+            for bit in 0..SIDE {
+                if bit % period == 0 {
+                    row_bits |= 1 << bit;
+                }
+            }
+            let vertical = Patch {
+                dots: [row_bits; SIDE],
+                foreground: 200 << 16,
+                background: 0,
+            };
+            assert!(
+                vertical.pitch().is_none(),
+                "1D vertical stripe period {period} matched square"
+            );
+
+            let mut horiz_dots = [0_u64; SIDE];
+            for (y, row) in horiz_dots.iter_mut().enumerate() {
+                if y % period == 0 {
+                    *row = u64::MAX;
+                }
+            }
+            let horizontal = Patch {
+                dots: horiz_dots,
+                foreground: 200 << 16,
+                background: 0,
+            };
+            assert!(
+                horizontal.pitch().is_none(),
+                "1D horizontal stripe period {period} matched square"
+            );
+
+            let band = Band::new(ViewingCondition::Default, 128, 128);
+            let mut frame = vec![0_u32; 128 * 128];
+            for y in 0..128 {
+                for x in 0..128 {
+                    if x % period == 0 {
+                        frame[y * 128 + x] = 200 << 16;
+                    }
+                }
+            }
+            assert!(Projection::find(&frame, 128, &band).is_none());
+        }
     }
 }

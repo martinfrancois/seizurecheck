@@ -435,6 +435,8 @@ impl Analyzer {
             width: self.frame.width,
             pixels,
             stand_in: None,
+            peer: None,
+            synced_with_peer: false,
             detector: None,
         });
         self.patterns.len() - 1
@@ -462,6 +464,7 @@ impl Analyzer {
                 let photometry = self.patterns[index].key.photometry;
                 self.photometries[photometry].watch_cutoff(stand_in.cutoff);
                 self.patterns[index].stand_in = Some(stand_in);
+                self.patterns[index].peer = Some(stand_in);
             }
         }
         for stage in &mut self.patterns {
@@ -530,9 +533,10 @@ impl Analyzer {
             red_rule
                 .single_channel_extrema
                 .then(|| GradualRed::SingleChannel(Vec::new())),
-            red_rule
-                .red_share_extrema
-                .then(|| GradualRed::RedShare(Vec::new())),
+            red_rule.red_share_extrema.then(|| GradualRed::RedShare {
+                states: Vec::new(),
+                last_dark: Vec::new(),
+            }),
         ];
         readings
             .into_iter()

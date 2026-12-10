@@ -23,7 +23,7 @@ mod still;
 mod timeline;
 
 pub(crate) use band::Band;
-pub(crate) use detector::{DetectorKey, PatternDetector};
+pub(crate) use detector::{DetectorKey, PatternDetector, SharedPeer};
 pub(crate) use events::PatternRuleState;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use scan::Staging;

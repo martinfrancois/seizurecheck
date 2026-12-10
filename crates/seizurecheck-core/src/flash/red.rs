@@ -452,6 +452,14 @@ impl Sample<'_> {
 }
 
 impl ShareExtrema {
+    /// A `Dark` state carrying a prior darkness break at `continuous_from`.
+    pub(crate) fn with_continuous_from(continuous_from: FrameNumber) -> Self {
+        Self {
+            continuous_from,
+            ..Self::default()
+        }
+    }
+
     /// Takes a sample and gives the transition it completes.
     #[expect(
         clippy::inline_always,
@@ -700,4 +708,195 @@ pub(crate) fn detect_share_extrema<C: CodeValues>(
         }
     });
     added
+}
+
+/// Whether any changed pixel in a greyscale band has zero light in `table`.
+pub(crate) fn any_changed_to_dark<C: CodeValues>(before: &[C], now: &[C], table: &[u32]) -> bool {
+    let max_index = table.len() - 1;
+    let mut found = false;
+    changed_pixels(before, now, |_, _, seen| {
+        if table[usize::from(seen[0]).min(max_index)] == 0 {
+            found = true;
+        }
+    });
+    found
+}
+
+/// Records `number` in `last_dark` for every changed pixel in a greyscale band
+/// whose new sample has zero light in `table`.
+pub(crate) fn record_grey_darkness<C: CodeValues>(
+    number: FrameNumber,
+    before: &[C],
+    now: &[C],
+    table: &[u32],
+    last_dark: &mut [FrameNumber],
+) {
+    let max_index = table.len() - 1;
+    changed_pixels(before, now, |i, _, seen| {
+        if table[usize::from(seen[0]).min(max_index)] == 0 {
+            last_dark[i] = number;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::colour::{Primaries, Range};
+    use crate::frame::BitDepth;
+    use crate::photometry::PhotometricModel;
+    use crate::rule_set::ITU_R_BT1702_3;
+
+    /// Compares eager `detect_share_extrema` from frame 1 against lazy
+    /// `record_grey_darkness` + materialization on the first non-grey frame.
+    fn assert_lazy_matches_eager(photometer: &Photometer, test: RedTest, frames: &[Vec<[u8; 3]>]) {
+        let pixels = frames[0].len();
+        let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
+        let shares = RedShares { photometer, test };
+        let is_red = |rgb: [u16; 3]| match test {
+            RedTest::Own => photometer.luminance_and_own_red(rgb).1,
+            RedTest::Bt709 => photometer.is_red_in_bt709(rgb),
+        };
+        let mut eager_states = vec![ShareExtrema::default(); pixels];
+        let mut lazy_states: Vec<ShareExtrema> = Vec::new();
+        let mut last_dark: Vec<FrameNumber> = Vec::new();
+        let mut ever_non_grey = false;
+
+        for (idx, frame) in frames.iter().enumerate() {
+            let number = u32::try_from(idx + 1).expect("frame index fits");
+            let non_grey = frame.iter().any(|&[r, g, b]| r != g || g != b);
+            ever_non_grey |= non_grey;
+            if idx == 0 {
+                continue;
+            }
+            let prev = &frames[idx - 1];
+            let prev_red: Vec<bool> = prev.iter().map(|c| is_red(c.rgb())).collect();
+            let now_red: Vec<bool> = frame.iter().map(|c| is_red(c.rgb())).collect();
+            let before = RedPlanes {
+                saturated_red: &prev_red,
+                code_values: prev,
+            };
+            let now = RedPlanes {
+                saturated_red: &now_red,
+                code_values: frame,
+            };
+
+            let mut eager_tr = vec![None; pixels];
+            let eager_any = detect_share_extrema(
+                number,
+                &mut eager_states,
+                before,
+                now,
+                shares,
+                distance,
+                &mut eager_tr,
+            );
+
+            let mut lazy_tr = vec![None; pixels];
+            let lazy_any = if ever_non_grey {
+                if lazy_states.is_empty() {
+                    lazy_states = if last_dark.is_empty() {
+                        vec![ShareExtrema::default(); pixels]
+                    } else {
+                        last_dark
+                            .drain(..)
+                            .map(ShareExtrema::with_continuous_from)
+                            .collect()
+                    };
+                }
+                detect_share_extrema(
+                    number,
+                    &mut lazy_states,
+                    before,
+                    now,
+                    shares,
+                    distance,
+                    &mut lazy_tr,
+                )
+            } else {
+                if any_changed_to_dark(prev, frame, photometer.table()) {
+                    if last_dark.is_empty() {
+                        last_dark.resize(pixels, 0);
+                    }
+                    record_grey_darkness(number, prev, frame, photometer.table(), &mut last_dark);
+                }
+                false
+            };
+
+            assert_eq!(lazy_any, eager_any, "any mismatch at frame {number}");
+            assert_eq!(lazy_tr, eager_tr, "transitions mismatch at frame {number}");
+            if ever_non_grey {
+                for i in 0..pixels {
+                    if eager_tr[i].is_some() {
+                        assert_eq!(
+                            lazy_states[i].origin_frame(),
+                            eager_states[i].origin_frame(),
+                            "origin_frame mismatch for pixel {i} at frame {number}"
+                        );
+                        assert_eq!(
+                            lazy_states[i].continuous_from(),
+                            eager_states[i].continuous_from(),
+                            "continuous_from mismatch for pixel {i} at frame {number}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lazy_red_share_matches_eager_across_grey_dark_and_red_sequences() {
+        // 7 pixels covering:
+        // 0: grey -> black -> grey -> red -> grey -> red
+        // 1: black -> grey -> red -> grey -> red
+        // 2: grey -> grey -> red -> black -> red
+        // 3: grey -> black -> grey -> grey (while other pixel turns non-grey) -> pink -> red
+        // 4: black -> black -> grey -> red
+        // 5: grey -> light_grey -> green -> red
+        // 6: narrow-black (0) -> narrow-black (16) -> grey -> red
+        let g = [128, 128, 128];
+        let lg = [200, 200, 200];
+        let b0 = [0, 0, 0];
+        let b16 = [16, 16, 16];
+        let red = [255, 0, 0];
+        let pink = [200, 100, 100];
+        let green = [0, 200, 0];
+        let frames = vec![
+            vec![g, b0, g, g, b0, g, b0],
+            vec![b0, g, g, b0, b0, lg, b16],
+            vec![g, g, g, lg, g, lg, g],
+            vec![red, red, red, lg, red, green, red],
+            vec![g, g, b0, pink, g, red, g],
+            vec![red, red, red, red, red, g, red],
+        ];
+        for (model, range, primaries, test) in [
+            (
+                PhotometricModel::Srgb,
+                Range::Full,
+                Primaries::Bt709,
+                RedTest::Own,
+            ),
+            (
+                PhotometricModel::Bt1886,
+                Range::Narrow,
+                Primaries::Bt2020,
+                RedTest::Own,
+            ),
+            (
+                PhotometricModel::Bt1886,
+                Range::Narrow,
+                Primaries::Bt2020,
+                RedTest::Bt709,
+            ),
+            (
+                PhotometricModel::Srgb,
+                Range::Full,
+                Primaries::P3Cinema,
+                RedTest::Bt709,
+            ),
+        ] {
+            let photometer = Photometer::new(model, BitDepth::new(8).unwrap(), range, primaries);
+            assert_lazy_matches_eager(&photometer, test, &frames);
+        }
+    }
 }

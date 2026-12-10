@@ -24,7 +24,9 @@ use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::frame::{Frame, FrameFormat, Timestamp};
-use crate::pattern::{Band, DetectorKey, GreyCodes, PatternDetector, Staging, Timeline};
+use crate::pattern::{
+    Band, DetectorKey, GreyCodes, PatternDetector, SharedPeer, Staging, Timeline,
+};
 use crate::rule_set::Interval;
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
@@ -66,6 +68,12 @@ struct PatternStage {
     width: usize,
     pixels: usize,
     stand_in: Option<CriticalStandIn>,
+    /// Earlier stage whose critical difference agrees below `cutoff`, retained
+    /// after detachment so agreeing frames still share per-frame work.
+    peer: Option<CriticalStandIn>,
+    /// Whether this detached stage's `stillness` and `plateau` still match
+    /// `peer`'s (true until some single frame can disagree within-frame).
+    synced_with_peer: bool,
     detector: Option<PatternDetector>,
 }
 
@@ -390,12 +398,30 @@ impl Analyzer {
             .timeline
             .as_ref()
             .expect("the timeline was created above");
-        for stage in &mut self.patterns {
+        for index in 0..self.patterns.len() {
+            let (before, after) = self.patterns.split_at_mut(index);
+            let stage = &mut after[0];
             let Some(detector) = stage.detector.as_mut() else {
                 continue;
             };
             let photometry = &self.photometries[stage.key.photometry];
-            detector.scan(
+            let shared = stage.peer.and_then(|peer| {
+                let peer_stage = &before[peer.index];
+                let within_frame_disagrees =
+                    peer_stage.key.critical_difference.can_disagree_within(
+                        stage.key.critical_difference,
+                        photometry.frame_min_at_or_above(peer.cutoff),
+                        photometry.frame_max_luminance,
+                    );
+                (!within_frame_disagrees).then(|| SharedPeer {
+                    detector: peer_stage
+                        .detector
+                        .as_ref()
+                        .expect("a peer pattern detector is active"),
+                    synced_state: stage.synced_with_peer,
+                })
+            });
+            detector.scan_with_peer(
                 number,
                 photometry.luminance.now(),
                 photometry.same_luminance_as_before,
@@ -406,35 +432,61 @@ impl Analyzer {
                 timeline,
                 &self.bands,
                 &mut self.pattern_staging,
+                shared,
             );
         }
     }
 
     /// Detaches any pattern stage whose stand-in can now disagree with it on
-    /// the luminances seen up through the newest frame.
+    /// the luminances seen up through the newest frame, and breaks `stillness`/
+    /// `plateau` sharing once a single frame can disagree within-frame.
     fn part_from_pattern_stand_ins(&mut self) {
         for index in 0..self.patterns.len() {
-            let Some(stand_in) = self.patterns[index].stand_in else {
-                continue;
-            };
-            let stage_critical = self.patterns[index].key.critical_difference;
-            let stand_in_critical = self.patterns[stand_in.index].key.critical_difference;
-            let photometry = &self.photometries[self.patterns[index].key.photometry];
-            if !stand_in_critical.can_disagree_within(
-                stage_critical,
-                photometry.min_at_or_above(stand_in.cutoff),
-                photometry.video_max_luminance,
-            ) {
-                continue;
+            if let Some(stand_in) = self.patterns[index].stand_in {
+                let stage_critical = self.patterns[index].key.critical_difference;
+                let stand_in_critical = self.patterns[stand_in.index].key.critical_difference;
+                let photometry = &self.photometries[self.patterns[index].key.photometry];
+                if !stand_in_critical.can_disagree_within(
+                    stage_critical,
+                    photometry.min_at_or_above(stand_in.cutoff),
+                    photometry.video_max_luminance,
+                ) {
+                    continue;
+                }
+                let mut cloned = self.patterns[stand_in.index]
+                    .detector
+                    .as_ref()
+                    .expect("a stand-in pattern detector is active")
+                    .clone();
+                cloned.key = self.patterns[index].key;
+                self.patterns[index].detector = Some(cloned);
+                self.patterns[index].stand_in = None;
+                self.patterns[index].synced_with_peer = true;
             }
-            let mut cloned = self.patterns[stand_in.index]
-                .detector
-                .as_ref()
-                .expect("a stand-in pattern detector is active")
-                .clone();
-            cloned.key = self.patterns[index].key;
-            self.patterns[index].detector = Some(cloned);
-            self.patterns[index].stand_in = None;
+            if self.patterns[index].synced_with_peer
+                && let Some(peer) = self.patterns[index].peer
+            {
+                let stage_critical = self.patterns[index].key.critical_difference;
+                let peer_critical = self.patterns[peer.index].key.critical_difference;
+                let photometry = &self.photometries[self.patterns[index].key.photometry];
+                if peer_critical.can_disagree_within(
+                    stage_critical,
+                    photometry.frame_min_at_or_above(peer.cutoff),
+                    photometry.frame_max_luminance,
+                ) {
+                    let (before, after) = self.patterns.split_at_mut(index);
+                    let peer_det = before[peer.index]
+                        .detector
+                        .as_ref()
+                        .expect("a peer pattern detector is active");
+                    after[0]
+                        .detector
+                        .as_mut()
+                        .expect("a detached pattern detector is active")
+                        .sync_stillness_and_plateau_from(peer_det);
+                    after[0].synced_with_peer = false;
+                }
+            }
         }
     }
 }
@@ -462,11 +514,22 @@ fn measure_patterns(
     let mapping: Vec<usize> = (0..detectors.len())
         .map(|index| pattern_for(detectors, index))
         .collect();
-    for (index, stage) in detectors.iter_mut().enumerate() {
+    for index in 0..detectors.len() {
+        let (before, after) = detectors.split_at_mut(index);
+        let stage = &mut after[0];
         let Some(detector) = stage.detector.as_mut() else {
             continue;
         };
-        let Some(measured) = detector.measure(end, timeline, bands) else {
+        let shared_claims = stage.synced_with_peer.then(|| {
+            let peer = stage.peer.expect("synced stage has a peer");
+            before[peer.index]
+                .detector
+                .as_ref()
+                .expect("a peer pattern detector is active")
+                .plateau_claims()
+        });
+        let Some(measured) = detector.measure_with_claims(end, timeline, bands, shared_claims)
+        else {
             continue;
         };
         let reported = gate.reports(FrameTime {
@@ -499,4 +562,105 @@ fn oldest_frame_compared(clock: &Clock, lookback: Interval) -> FrameNumber {
         .oldest_within(lookback, Edge::Inside)
         .saturating_sub(1)
         .max(FIRST_FRAME_NUMBER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Analyzer;
+    use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+    use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
+    use crate::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RuleSet};
+    use crate::viewing_condition::ViewingCondition;
+
+    fn run_sequence(
+        rule_sets: &[RuleSet],
+        frames: &[Vec<u16>],
+        width: u32,
+        height: u32,
+    ) -> Vec<super::RuleSetResult> {
+        let format = FrameFormat {
+            width,
+            height,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::Srgb,
+                matrix: Matrix::Identity,
+                range: Range::Full,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let time_base = TimeBase::new(1, 30).expect("30 fps");
+        let mut analyzer =
+            Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("analyzer");
+        for (i, samples) in frames.iter().enumerate() {
+            let pts = i64::try_from(i).expect("pts");
+            let frame = Frame::new(
+                format,
+                Timestamp { pts, time_base },
+                Pixels::PackedRgb(samples.clone()),
+            )
+            .expect("frame");
+            analyzer.push(&frame).expect("push");
+        }
+        analyzer.finish().expect("finish").results
+    }
+
+    fn stripe_frame(width: usize, height: usize, dark: u16, light: u16, shift: usize) -> Vec<u16> {
+        let mut out = Vec::with_capacity(width * height * 3);
+        for y in 0..height {
+            for x in 0..width {
+                let v = if ((x + shift) / 4).is_multiple_of(2) {
+                    light
+                } else {
+                    dark
+                };
+                out.extend_from_slice(&[v, v, v]);
+            }
+            let _ = y;
+        }
+        out
+    }
+
+    #[test]
+    fn detached_nhk_pattern_sharing_matches_independent_analyzers() {
+        // 160 cd/m2 in sRGB (white = 200 cd/m2) is ~231 in 8-bit.
+        // 232 (~162 cd/m2) vs 255 (200 cd/m2) differs by ~38 cd/m2 with darker >= 160 cd/m2,
+        // which NHK/JBA counts and ITU-R BT.1702-3 does not.
+        let (width, height) = (128, 64);
+
+        // Scenario 1: cross-frame pulse above 160 cd/m2 (detaches stand_in, keeps synced_with_peer
+        // because no single frame has both >= 160 and >= +20 above it — dark stripes at 0, light
+        // stripes pulsing between 232 and 255).
+        let mut cross_frame = Vec::new();
+        for f in 0..24 {
+            let light = if (f / 2) % 2 == 0 { 232 } else { 255 };
+            cross_frame.push(stripe_frame(width, height, 0, light, 0));
+        }
+
+        // Scenario 2: bright within-frame stripes (232 vs 255 -> within-frame disagreement, breaks
+        // synced_with_peer), followed by dark stripes (0 vs 200 -> within-frame agreement, shares
+        // scan_map while keeping independent stillness/plateau/motion), then bright again.
+        let mut mixed = Vec::new();
+        for f in 0..10 {
+            mixed.push(stripe_frame(width, height, 232, 255, f % 2));
+        }
+        for f in 0..12 {
+            mixed.push(stripe_frame(width, height, 0, 200, f % 2));
+        }
+        for f in 0..10 {
+            mixed.push(stripe_frame(width, height, 232, 255, 0));
+            let _ = f;
+        }
+
+        for frames in [&cross_frame, &mixed] {
+            let w = u32::try_from(width).expect("width fits in u32");
+            let h = u32::try_from(height).expect("height fits in u32");
+            let combined = run_sequence(&[ITU_R_BT1702_3, NHK_JBA_2020], frames, w, h);
+            let itu_alone = run_sequence(&[ITU_R_BT1702_3], frames, w, h);
+            let nhk_alone = run_sequence(&[NHK_JBA_2020], frames, w, h);
+            assert_eq!(combined[0], itu_alone[0], "ITU-R mismatch");
+            assert_eq!(combined[1], nhk_alone[0], "NHK/JBA mismatch");
+        }
+    }
 }

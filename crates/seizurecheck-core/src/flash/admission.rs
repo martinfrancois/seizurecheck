@@ -298,22 +298,30 @@ impl<T: Copy> SynchronyGate<T> {
         synchronised_from: FrameNumber,
         payload: T,
         transitions: &[Option<Direction>],
+        has_transitions: bool,
     ) {
-        let mut plane = self.spare.pop().unwrap_or_default();
-        plane.clear();
-        plane.extend_from_slice(transitions);
+        let (plane, has) = if has_transitions {
+            let mut plane = self.spare.pop().unwrap_or_default();
+            plane.clear();
+            plane.extend_from_slice(transitions);
+            let has = DIRECTIONS.map(|direction| transitions.contains(&Some(direction)));
+            (plane, has)
+        } else {
+            (Vec::new(), [false; 2])
+        };
         self.frames.push_back(GateFrame {
             number,
             synchronised_from,
             payload,
-            has: DIRECTIONS.map(|direction| transitions.contains(&Some(direction))),
+            has,
             transitions: plane,
             decided: false,
         });
     }
 
     /// Decides the oldest frame that is ready, writes its admitted
-    /// transitions to `admitted` and returns its number and payload. A frame
+    /// transitions to `admitted` (when any are admitted) and returns its
+    /// number, payload, and whether any transition was admitted. A frame
     /// is ready when the newest frame is no longer in step with it, and
     /// every frame is ready once the video has ended. The integral images
     /// of the windows are counted on the threads of `bands`.
@@ -324,7 +332,7 @@ impl<T: Copy> SynchronyGate<T> {
         scratch: &mut Scratch,
         admitted: &mut Vec<Option<Direction>>,
         bands: &Bands,
-    ) -> Option<(FrameNumber, T)> {
+    ) -> Option<(FrameNumber, T, bool)> {
         let newest_reaches_back_to = self.frames.back()?.synchronised_from;
         let index = self.frames.iter().position(|frame| !frame.decided)?;
         let (number, synchronised_from, payload, has) = {
@@ -340,65 +348,77 @@ impl<T: Copy> SynchronyGate<T> {
             return None;
         }
 
-        admitted.clear();
-        admitted.resize(frame.width * frame.height, None);
-        for direction in DIRECTIONS {
-            if !has[direction.index()] {
-                continue;
-            }
-            // The frames in step with this one: those it reaches back to,
-            // and the later ones that reach back to it.
-            let in_step: Vec<&[Option<Direction>]> = self
-                .frames
-                .iter()
-                .filter(|other| {
-                    other.has[direction.index()]
-                        && other.number >= synchronised_from
-                        && other.synchronised_from <= number
-                })
-                .map(|other| other.transitions.as_slice())
-                .collect();
-            let set = &mut scratch.set;
-            set.fill(frame.width, frame.height, bands, |pixel| {
-                in_step.iter().any(|plane| plane[pixel] == Some(direction))
-            });
-            let window_pixels = self.window.pixels();
-            let limit = self.limit;
-            // Where the whole area in step is too small, no window holds
-            // enough of it.
-            if !limit.is_exceeded(u64::from(set.total()), window_pixels) {
-                continue;
-            }
-            let any =
-                scratch
-                    .cover
-                    .mark(set, self.window.width, self.window.height, bands, |count| {
-                        limit.is_exceeded(u64::from(count), window_pixels)
-                    });
-            if !any {
-                continue;
-            }
-            let own = &self.frames[index].transitions;
-            let cover = &scratch.cover;
-            let width = frame.width;
-            bands.map(admitted.as_mut_slice(), |first, out_band| {
-                let first_row = first / width;
-                let own_band = &own[first..][..out_band.len()];
-                for (row_offset, (own_row, out_row)) in own_band
-                    .chunks_exact(width)
-                    .zip(out_band.chunks_exact_mut(width))
-                    .enumerate()
-                {
-                    let row = first_row + row_offset;
-                    for (column, (transition, out)) in
-                        own_row.iter().zip(out_row.iter_mut()).enumerate()
+        let mut admitted_cleared = false;
+        let mut any_admitted = false;
+        if has != [false; 2] {
+            for direction in DIRECTIONS {
+                if !has[direction.index()] {
+                    continue;
+                }
+                // The frames in step with this one: those it reaches back to,
+                // and the later ones that reach back to it.
+                let in_step: Vec<&[Option<Direction>]> = self
+                    .frames
+                    .iter()
+                    .filter(|other| {
+                        other.has[direction.index()]
+                            && other.number >= synchronised_from
+                            && other.synchronised_from <= number
+                    })
+                    .map(|other| other.transitions.as_slice())
+                    .collect();
+                let set = &mut scratch.set;
+                set.fill(frame.width, frame.height, bands, |pixel| {
+                    in_step.iter().any(|plane| plane[pixel] == Some(direction))
+                });
+                let window_pixels = self.window.pixels();
+                let limit = self.limit;
+                // Where the whole area in step is too small, no window holds
+                // enough of it.
+                if !limit.is_exceeded(u64::from(set.total()), window_pixels) {
+                    continue;
+                }
+                let any = scratch.cover.mark(
+                    set,
+                    self.window.width,
+                    self.window.height,
+                    bands,
+                    |count| limit.is_exceeded(u64::from(count), window_pixels),
+                );
+                if !any {
+                    continue;
+                }
+                if !admitted_cleared {
+                    admitted.clear();
+                    admitted.resize(frame.width * frame.height, None);
+                    admitted_cleared = true;
+                }
+                let own = &self.frames[index].transitions;
+                let cover = &scratch.cover;
+                let width = frame.width;
+                let wrote = bands.map(admitted.as_mut_slice(), |first, out_band| {
+                    let mut wrote_band = false;
+                    let first_row = first / width;
+                    let own_band = &own[first..][..out_band.len()];
+                    for (row_offset, (own_row, out_row)) in own_band
+                        .chunks_exact(width)
+                        .zip(out_band.chunks_exact_mut(width))
+                        .enumerate()
                     {
-                        if *transition == Some(direction) && cover.covers(column, row) {
-                            *out = Some(direction);
+                        let row = first_row + row_offset;
+                        for (column, (transition, out)) in
+                            own_row.iter().zip(out_row.iter_mut()).enumerate()
+                        {
+                            if *transition == Some(direction) && cover.covers(column, row) {
+                                *out = Some(direction);
+                                wrote_band = true;
+                            }
                         }
                     }
-                }
-            });
+                    wrote_band
+                });
+                any_admitted |= wrote.contains(&true);
+            }
         }
 
         self.frames[index].decided = true;
@@ -412,8 +432,10 @@ impl<T: Copy> SynchronyGate<T> {
                 frame.synchronised_from.min(newest_reaches_back_to)
             });
         while let Some(oldest) = self.frames.pop_front_if(|frame| frame.number < needed_from) {
-            self.spare.push(oldest.transitions);
+            if oldest.transitions.capacity() > 0 {
+                self.spare.push(oldest.transitions);
+            }
         }
-        Some((number, payload))
+        Some((number, payload, any_admitted))
     }
 }

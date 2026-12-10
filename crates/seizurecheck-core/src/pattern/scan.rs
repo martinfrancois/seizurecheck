@@ -625,19 +625,46 @@ impl StagedLines {
         let end_row = first_row + of_band.len() / width;
         let stride = self.direction.stride(width);
         let band_base = first_row * width;
-        for &index in edged_lines {
-            let line = self.lines[index];
-            let from = first_row.saturating_sub(line.row);
-            let to = end_row.saturating_sub(line.row).min(line.length);
-            if from >= to {
-                continue;
+        let write_slice = |indices: &[usize], of_band: &mut [ChainSample]| {
+            for &index in indices {
+                let line = self.lines[index];
+                let from = first_row.saturating_sub(line.row);
+                let to = end_row.saturating_sub(line.row).min(line.length);
+                if from >= to {
+                    continue;
+                }
+                let start = self.starts[index];
+                let mut pixel = line.pixel(self.direction, width, from) - band_base;
+                for &sample in &staged[start + from..start + to] {
+                    of_band[pixel] = sample;
+                    pixel += stride;
+                }
             }
-            let start = self.starts[index];
-            let mut pixel = line.pixel(self.direction, width, from) - band_base;
-            for &sample in &staged[start + from..start + to] {
-                of_band[pixel] = sample;
-                pixel += stride;
+        };
+        match self.direction {
+            Direction::Columns => write_slice(edged_lines, of_band),
+            Direction::DownLeft => {
+                // Top-edge lines (`index < width`) reach `first_row` iff `index >= first_row`;
+                // right-edge lines (`index >= width`) reach `[first_row, end_row)` iff
+                // `first_row <= index < width - 1 + end_row`.
+                let max_index = (width - 1 + end_row).min(self.lines.len());
+                let lo = edged_lines.partition_point(|&i| i < first_row);
+                let hi = lo + edged_lines[lo..].partition_point(|&i| i < max_index);
+                write_slice(&edged_lines[lo..hi], of_band);
             }
+            Direction::DownRight => {
+                // Top-edge lines (`index < width`) reach `first_row` iff `index < width - first_row`.
+                let top_hi = edged_lines.partition_point(|&i| i < width.saturating_sub(first_row));
+                write_slice(&edged_lines[..top_hi], of_band);
+                // Left-edge lines (`index >= width`) reach `[first_row, end_row)` iff
+                // `width.max(first_row) <= index < width - 1 + end_row`.
+                let left_min = width.max(first_row);
+                let left_max = (width - 1 + end_row).min(self.lines.len());
+                let lo = top_hi + edged_lines[top_hi..].partition_point(|&i| i < left_min);
+                let hi = lo + edged_lines[lo..].partition_point(|&i| i < left_max);
+                write_slice(&edged_lines[lo..hi], of_band);
+            }
+            Direction::Rows => unreachable!("rows are scanned directly into samples"),
         }
     }
 
