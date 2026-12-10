@@ -26,6 +26,12 @@ ci/run cargo xtask real-footage --jobs 2            # two files side by side ins
 ci/run cargo xtask real-footage --program PATH      # a program built before, in place of building one
 ```
 
+For an empty cache, the task tries the primary address first. If the download fails or its
+bytes differ from the pinned SHA3-256, it tries the HTTPS mirrors listed for that file in
+order. It reports each source's error when none supplies the pinned file. An offline run
+reads only the cache. A cached file with a different digest stays in place for inspection.
+[ADR 0384](../adr/0384-use-verified-https-mirrors-for-pinned-downloads.md)
+
 The task downloads the media repository's `manifest.json` at the pinned commit and takes each
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
 differs, builds the command in the release profile and runs `seizurecheck --json -` on up to four

@@ -13,6 +13,7 @@
 #   manifest_sha3_256  the digest of manifest.json at that commit
 #   download           where a file of the repository is downloaded from; {commit} and {file}
 #                      stand for the commit and the file's path in the repository
+#   mirrors            other HTTPS templates for the files at that same commit, in order
 #
 # [harmless]
 #   expected           the verdict every harmless clip is expected to get under every rule set
@@ -24,6 +25,7 @@
 #   title, credit      what the footage is and who made it, as the source credits it
 #   page               where the source publishes it
 #   url                the address of the file itself
+#   mirrors            other HTTPS addresses for the same bytes, in order
 #   size, sha3_256     size in bytes and digest of the whole source file
 #   width, height      the frame size in pixels; a file larger than 1080p is checked alone
 #   licence            the licence, the page that states it and the day that page was read
@@ -49,6 +51,7 @@ repository = "https://github.com/martinfrancois/pse-reference-media"
 commit = "8f5c995de318c056ac6cce935b03034dd3fdb193"
 manifest_sha3_256 = "5712f7d4d2ba6463a0d647ac242571f711614458e9a56e3fad6d385fc31b6c82"
 download = "https://raw.githubusercontent.com/martinfrancois/pse-reference-media/{commit}/{file}"
+mirrors = ["https://api.github.com/repos/martinfrancois/pse-reference-media/contents/{file}?ref={commit}"]
 
 [harmless]
 expected = "pass"
@@ -60,6 +63,7 @@ title = "Lightningblackout1: lightning at night, then a power cut"
 credit = "Couch-scratching-cats, own work, 21 September 2021"
 page = "https://commons.wikimedia.org/wiki/File:Lightningblackout1.webm"
 url = "https://upload.wikimedia.org/wikipedia/commons/6/6f/Lightningblackout1.webm"
+mirrors = ["https://web.archive.org/web/20250122071954id_/https://upload.wikimedia.org/wikipedia/commons/6/6f/Lightningblackout1.webm"]
 size = 4183943
 sha3_256 = "9d9e7ac9c2839dc0fcd1b4aa8a090ab3eb9aba9b7b3985110af49cf1b8b3482a"
 width = 720
@@ -76,6 +80,7 @@ title = "Stroboscope-Prothesis: a wrist-worn strobe lights spinning objects"
 credit = "RaumZeitPiraten, 8 September 2019"
 page = "https://archive.org/details/armstroboscoperaumzeitpiraten"
 url = "https://archive.org/download/armstroboscoperaumzeitpiraten/Arm-Stroboscope_RaumZeitPiraten.mp4"
+mirrors = ["https://dn711005.ca.archive.org/0/items/armstroboscoperaumzeitpiraten/Arm-Stroboscope_RaumZeitPiraten.mp4"]
 size = 47934019
 sha3_256 = "641c59709fd1a72b60c197aa963c38da493ee5525a0ddcccb696e23fbb8d17ae"
 width = 1920
@@ -92,6 +97,7 @@ title = "M4 Night Weapons Fire: night live-fire course with tracer rounds, Fort 
 credit = "U.S. Army Reserve Command, produced by Sgt. 1st Class Daniel Symonds, 27 June 2013"
 page = "https://www.dvidshub.net/video/294941/m4-night-weapons-fire"
 url = "https://d34w7g4gy10iej.cloudfront.net/video/1306/DOD_100849516/DOD_100849516-720x406-800k.mp4"
+mirrors = ["https://web.archive.org/web/20250322125142id_/https://d34w7g4gy10iej.cloudfront.net/video/1306/DOD_100849516/DOD_100849516-720x406-800k.mp4"]
 size = 40595798
 sha3_256 = "bb68e6849d0d96dd8f83751450d7a8d763560a8727abf277460b3f7b8cd10659"
 width = 720
@@ -114,6 +120,7 @@ title = "Lightningstorm01: a thunderstorm with frequent lightning"
 credit = "Couch-scratching-cats, own work, 22 June 2021"
 page = "https://commons.wikimedia.org/wiki/File:Lightningstorm01.webm"
 url = "https://upload.wikimedia.org/wikipedia/commons/3/37/Lightningstorm01.webm"
+mirrors = ["https://web.archive.org/web/20250121162420id_/https://upload.wikimedia.org/wikipedia/commons/3/37/Lightningstorm01.webm"]
 size = 139293316
 sha3_256 = "2f06ec07be8919de9236c27a0a5a431caef6b9028efbe3374a0fe40fe7f412df"
 width = 1280
@@ -134,6 +141,7 @@ title = "Tears of Steel"
 credit = "(CC) Blender Foundation | mango.blender.org"
 page = "https://mango.blender.org/download/"
 url = "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov"
+mirrors = ["https://mirror.clarkson.edu/blender/demo/movies/ToS/tears_of_steel_720p.mov"]
 size = 372178639
 sha3_256 = "3f205b2b9fcf73e1b41f8b78d3b9b0fe59432b8568b2c553be49448f1f43c3a5"
 width = 1280

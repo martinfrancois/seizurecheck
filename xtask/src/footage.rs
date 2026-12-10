@@ -122,6 +122,8 @@ struct Media {
     /// Where a file of the repository is downloaded from, with placeholders for the commit and
     /// the file's path in the repository.
     download: String,
+    #[serde(default)]
+    mirrors: Vec<String>,
 }
 
 /// What every harmless clip is expected to get.
@@ -150,6 +152,8 @@ struct Flashing {
     page: String,
     /// The address of the file itself.
     url: String,
+    #[serde(default)]
+    mirrors: Vec<String>,
     #[expect(dead_code, reason = "read by people, not by the task")]
     size: u64,
     sha3_256: String,
@@ -298,7 +302,8 @@ pub struct Clip {
     /// The file's name in the cache and in the results.
     pub name: String,
     pub kind: Kind,
-    pub url: String,
+    /// The primary download address followed by the catalogue mirrors in order.
+    pub urls: Vec<String>,
     pub sha3_256: String,
     /// The pixels in a frame, when the list or the manifest says.
     pub pixels: Option<u64>,
@@ -450,14 +455,15 @@ impl List {
     /// Reads the text of [`LIST_FILE`].
     pub fn parse(text: &str) -> Result<Self, String> {
         let list: Self = toml::from_str(text).map_err(|error| error.to_string())?;
-        if !list.media.download.starts_with("https://")
-            || !list.media.download.contains(COMMIT_PLACEHOLDER)
-            || !list.media.download.contains(FILE_PLACEHOLDER)
-        {
-            return Err(format!(
-                "the media download address {:?} must start with https:// and hold {COMMIT_PLACEHOLDER} and {FILE_PLACEHOLDER}",
-                list.media.download
-            ));
+        for address in std::iter::once(&list.media.download).chain(&list.media.mirrors) {
+            if !address.starts_with("https://")
+                || !address.contains(COMMIT_PLACEHOLDER)
+                || !address.contains(FILE_PLACEHOLDER)
+            {
+                return Err(format!(
+                    "the media download address {address:?} must start with https:// and hold {COMMIT_PLACEHOLDER} and {FILE_PLACEHOLDER}"
+                ));
+            }
         }
         if !is_name(&list.media.commit) || !is_digest(&list.media.manifest_sha3_256) {
             return Err(
@@ -466,11 +472,13 @@ impl List {
             );
         }
         for flashing in &list.flashing {
-            if !flashing.url.starts_with("https://") {
-                return Err(format!(
-                    "{}: the address {:?} does not start with https://",
-                    flashing.file, flashing.url
-                ));
+            for address in std::iter::once(&flashing.url).chain(&flashing.mirrors) {
+                if !address.starts_with("https://") {
+                    return Err(format!(
+                        "{}: the address {address:?} does not start with https://",
+                        flashing.file
+                    ));
+                }
             }
             if !is_digest(&flashing.sha3_256) {
                 return Err(format!(
@@ -502,7 +510,7 @@ impl List {
         Clip {
             name: format!("pse-reference-media-{}-{MANIFEST_FILE}", self.media.commit),
             kind: Kind::Harmless,
-            url: self.media_url(MANIFEST_FILE),
+            urls: self.media_urls(MANIFEST_FILE),
             sha3_256: self.media.manifest_sha3_256.clone(),
             pixels: None,
             frames: None,
@@ -510,11 +518,14 @@ impl List {
         }
     }
 
-    fn media_url(&self, file: &str) -> String {
-        self.media
-            .download
-            .replace(COMMIT_PLACEHOLDER, &self.media.commit)
-            .replace(FILE_PLACEHOLDER, file)
+    fn media_urls(&self, file: &str) -> Vec<String> {
+        std::iter::once(&self.media.download)
+            .chain(&self.media.mirrors)
+            .map(|url| {
+                url.replace(COMMIT_PLACEHOLDER, &self.media.commit)
+                    .replace(FILE_PLACEHOLDER, file)
+            })
+            .collect()
     }
 
     /// Every clip: the harmless ones from the manifest's text, in its order, then the ones
@@ -526,7 +537,7 @@ impl List {
         for clip in manifest.clips {
             let name = clip.file.rsplit('/').next().unwrap_or_default().to_owned();
             clips.push(Clip {
-                url: self.media_url(&clip.file),
+                urls: self.media_urls(&clip.file),
                 name,
                 kind: Kind::Harmless,
                 sha3_256: clip.sha3_256,
@@ -539,14 +550,19 @@ impl List {
                 time_ranges: Vec::new(),
             });
         }
-        clips.extend(self.flashing.iter().map(|flashing| Clip {
-            name: flashing.file.clone(),
-            kind: Kind::Flashing,
-            url: flashing.url.clone(),
-            sha3_256: flashing.sha3_256.clone(),
-            pixels: Some(u64::from(flashing.width) * u64::from(flashing.height)),
-            frames: None,
-            time_ranges: flashing.time_ranges.clone(),
+        clips.extend(self.flashing.iter().map(|flashing| {
+            Clip {
+                name: flashing.file.clone(),
+                kind: Kind::Flashing,
+                urls: std::iter::once(&flashing.url)
+                    .chain(&flashing.mirrors)
+                    .cloned()
+                    .collect(),
+                sha3_256: flashing.sha3_256.clone(),
+                pixels: Some(u64::from(flashing.width) * u64::from(flashing.height)),
+                frames: None,
+                time_ranges: flashing.time_ranges.clone(),
+            }
         }));
         let mut names = BTreeSet::new();
         for clip in &clips {
@@ -1084,23 +1100,49 @@ pub fn ensure(
     clip: &Clip,
     cache: &Path,
     offline: bool,
-    download: impl FnOnce(&str, &Path) -> Result<(), String>,
+    mut download: impl FnMut(&str, &Path) -> Result<(), String>,
 ) -> Result<Present, String> {
     let path = cache.join(&clip.name);
-    if !path
+    if path
         .try_exists()
         .map_err(|error| cannot("read", &path, &error))?
     {
-        if offline {
-            return Ok(Present::Skipped);
-        }
-        let partial = cache.join(format!("{}{PARTIAL_SUFFIX}", clip.name));
-        download(&clip.url, &partial)?;
-        check_digest(clip, &partial)
-            .map_err(|problem| format!("{problem} The next run downloads it again."))?;
-        fs::rename(&partial, &path).map_err(|error| cannot("move into place", &path, &error))?;
-        return Ok(Present::At(path));
+        return checked_cache_file(clip, path);
     }
+    if offline {
+        return Ok(Present::Skipped);
+    }
+
+    let mut errors = Vec::new();
+    for url in &clip.urls {
+        // Concurrent runs and later mirrors must each verify the same bytes they move into place.
+        let staging = tempfile::tempdir_in(cache)
+            .map_err(|error| cannot("create a download directory in", cache, &error))?;
+        let partial = tempfile::TempPath::try_from_path(
+            staging
+                .path()
+                .join(format!("{}{PARTIAL_SUFFIX}", clip.name)),
+        )
+        .map_err(|error| cannot("locate the download in", staging.path(), &error))?;
+        if let Err(problem) = download(url, &partial).and_then(|()| check_digest(clip, &partial)) {
+            errors.push(format!("{url}: {problem}"));
+            continue;
+        }
+        return match partial.persist_noclobber(&path) {
+            Ok(()) => Ok(Present::At(path)),
+            Err(failure) if failure.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                checked_cache_file(clip, path)
+            }
+            Err(failure) => Err(cannot("move into place", &path, &failure.error)),
+        };
+    }
+    Err(format!(
+        "{} The next run downloads it again.",
+        errors.join("\n")
+    ))
+}
+
+fn checked_cache_file(clip: &Clip, path: PathBuf) -> Result<Present, String> {
     check_digest(clip, &path).map_err(|problem| {
         format!("{problem} The file is left as it is; remove it to download it again.")
     })?;
@@ -1116,7 +1158,7 @@ fn check_digest(clip: &Clip, path: &Path) -> Result<(), String> {
             "{} has the SHA3-256 digest {found}, and the list expects {} for {}.",
             path.display(),
             clip.sha3_256,
-            clip.url
+            clip.name
         ))
     }
 }
@@ -1499,7 +1541,7 @@ time_ranges = [
                 Clip {
                     name: "meadow.mp4".to_owned(),
                     kind: Kind::Harmless,
-                    url: "https://example.org/media/raw/0123abc/clips/meadow.mp4".to_owned(),
+                    urls: vec!["https://example.org/media/raw/0123abc/clips/meadow.mp4".to_owned()],
                     sha3_256: DIGEST_A.to_owned(),
                     pixels: Some(3840 * 2160),
                     frames: Some(482),
@@ -1508,7 +1550,7 @@ time_ranges = [
                 Clip {
                     name: "clock.webp".to_owned(),
                     kind: Kind::Harmless,
-                    url: "https://example.org/media/raw/0123abc/clips/clock.webp".to_owned(),
+                    urls: vec!["https://example.org/media/raw/0123abc/clips/clock.webp".to_owned()],
                     sha3_256: DIGEST_B.to_owned(),
                     pixels: None,
                     frames: None,
@@ -1517,7 +1559,7 @@ time_ranges = [
                 Clip {
                     name: "storm.webm".to_owned(),
                     kind: Kind::Flashing,
-                    url: "https://example.org/storm.webm".to_owned(),
+                    urls: vec!["https://example.org/storm.webm".to_owned()],
                     sha3_256: DIGEST_C.to_owned(),
                     pixels: Some(1280 * 720),
                     frames: None,
@@ -1544,10 +1586,46 @@ time_ranges = [
     fn downloads_the_manifest_of_the_pinned_commit() {
         let manifest = list("").manifest();
         assert_eq!(
-            manifest.url,
-            "https://example.org/media/raw/0123abc/manifest.json"
+            manifest.urls,
+            ["https://example.org/media/raw/0123abc/manifest.json"]
         );
         assert_eq!(manifest.sha3_256, DIGEST_C);
+    }
+
+    #[test]
+    fn media_mirrors_use_the_pinned_commit_for_the_manifest_and_its_clips() {
+        let text = list_text("").replace(
+            "[harmless]",
+            r#"mirrors = ["https://mirror.example/{file}?ref={commit}"]
+
+[harmless]"#,
+        );
+        let list = List::parse(&text).expect("the template is valid");
+        assert_eq!(
+            list.manifest().urls,
+            [
+                "https://example.org/media/raw/0123abc/manifest.json",
+                "https://mirror.example/manifest.json?ref=0123abc",
+            ]
+        );
+        let clips = list.clips(MANIFEST).expect("the manifest is valid");
+        assert_eq!(
+            clips[0].urls,
+            [
+                "https://example.org/media/raw/0123abc/clips/meadow.mp4",
+                "https://mirror.example/clips/meadow.mp4?ref=0123abc",
+            ]
+        );
+        for invalid in [
+            "http://mirror.example/{file}?ref={commit}",
+            "https://mirror.example/{file}",
+            "https://mirror.example/{commit}",
+        ] {
+            let broken = text.replace("https://mirror.example/{file}?ref={commit}", invalid);
+            let error = List::parse(&broken)
+                .expect_err("every address must pin the file and commit over HTTPS");
+            assert!(error.contains(invalid), "{error}");
+        }
     }
 
     #[test]
@@ -1562,6 +1640,16 @@ time_ranges = [
         ))
         .expect_err("an address without https is refused");
         assert!(plain.contains("does not start with https://"), "{plain}");
+
+        let mirror = List::parse(&list_text("").replace(
+            "size = 30",
+            "mirrors = [\"http://mirror.example/storm.webm\"]\nsize = 30",
+        ))
+        .expect_err("a mirror without HTTPS is refused");
+        assert!(
+            mirror.contains("http://mirror.example/storm.webm"),
+            "{mirror}"
+        );
     }
 
     #[test]
@@ -1942,35 +2030,135 @@ time_ranges = [
     #[test]
     fn an_offline_run_skips_a_clip_it_does_not_have() {
         let scratch = Scratch::new("offline");
-        let clip = &clips()[0];
-        let present = ensure(clip, &scratch.0, true, |_, _| {
+        let clip = clip_with_a_mirror();
+        let present = ensure(&clip, &scratch.0, true, |_, _| {
             panic!("an offline run downloads nothing")
         });
         assert_eq!(present, Ok(Present::Skipped));
     }
 
+    fn clip_with_a_mirror() -> Clip {
+        let text = list_text("").replace(
+            "size = 30",
+            r#"mirrors = ["https://mirror.example/storm.webm"]
+size = 30"#,
+        );
+        let list = List::parse(&text).expect("the catalogue can name an HTTPS mirror");
+        let mut clip = storm(&list.clips(MANIFEST).expect("the manifest is valid")).clone();
+        // SHA3-256 of the three bytes "abc".
+        clip.sha3_256 =
+            "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532".to_owned();
+        clip
+    }
+
+    #[test]
+    fn a_mirror_supplies_the_pinned_bytes_after_the_source_refuses_the_download() {
+        let scratch = Scratch::new("mirror-fallback");
+        let clip = clip_with_a_mirror();
+        let mut requests = Vec::new();
+        let present = ensure(&clip, &scratch.0, false, |url, to| {
+            requests.push(url.to_owned());
+            if url == "https://example.org/storm.webm" {
+                fs::write(to, "incomplete transfer").expect("the partial download can be written");
+                return Err("HTTP 403".to_owned());
+            }
+            fs::write(to, "abc").map_err(|error| error.to_string())
+        });
+        assert_eq!(
+            requests,
+            [
+                "https://example.org/storm.webm",
+                "https://mirror.example/storm.webm"
+            ]
+        );
+        let cached = scratch.0.join("storm.webm");
+        assert_eq!(present, Ok(Present::At(cached.clone())));
+        assert_eq!(fs::read(&cached).expect("the clip is cached"), b"abc");
+    }
+
+    #[test]
+    fn overlapping_downloads_keep_the_first_verified_file_in_place() {
+        let clip = clip_with_a_mirror();
+        for (contents, digest) in [
+            ("abc", clip.sha3_256.as_str()),
+            (
+                "def",
+                "8e0d8f672252acb0ffc5093db8653b181513bf9a2097e737b4f73533dcaf46df",
+            ),
+        ] {
+            let scratch = Scratch::new("overlapping-downloads");
+            let cached = scratch.0.join(&clip.name);
+            let winner = Clip {
+                sha3_256: digest.to_owned(),
+                ..clip.clone()
+            };
+            let late = ensure(&clip, &scratch.0, false, |url, first_path| {
+                assert_eq!(url, "https://example.org/storm.webm");
+                fs::write(first_path, "abc").expect("the first download can be written");
+                let saved = ensure(&winner, &scratch.0, false, |_, second_path| {
+                    fs::write(second_path, contents).map_err(|error| error.to_string())
+                });
+                assert_eq!(saved, Ok(Present::At(cached.clone())));
+                Ok(())
+            });
+            assert_eq!(
+                fs::read(&cached).expect("the winner is cached"),
+                contents.as_bytes()
+            );
+            if contents == "abc" {
+                assert_eq!(late, Ok(Present::At(cached)));
+            } else {
+                let error = late.expect_err("the cache winner differs from this run's pin");
+                assert!(error.contains(digest), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_sources_and_wrong_bytes_leave_the_cache_empty() {
+        let scratch = Scratch::new("mirror-errors");
+        let clip = clip_with_a_mirror();
+        for bad_bytes in [false, true] {
+            let mut requests = Vec::new();
+            let error = ensure(&clip, &scratch.0, false, |url, to| {
+                requests.push(url.to_owned());
+                if bad_bytes {
+                    fs::write(to, "wrong").map_err(|error| error.to_string())
+                } else {
+                    Err("HTTP 403".to_owned())
+                }
+            })
+            .expect_err("neither source supplied the pinned file");
+            assert_eq!(requests.len(), 2);
+            for url in &requests {
+                assert!(error.contains(url), "{error}");
+            }
+            assert!(
+                error.contains(if bad_bytes { "SHA3-256" } else { "HTTP 403" }),
+                "{error}"
+            );
+            assert_eq!(
+                fs::read_dir(&scratch.0)
+                    .expect("the cache can be read")
+                    .count(),
+                0
+            );
+        }
+    }
+
     #[test]
     fn a_download_is_checked_and_then_kept() {
         let scratch = Scratch::new("download");
-        // The SHA3-256 digest of the three bytes "abc".
-        let clip = Clip {
-            name: "abc.bin".to_owned(),
-            kind: Kind::Flashing,
-            url: "https://example.org/abc.bin".to_owned(),
-            sha3_256: "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532".to_owned(),
-            pixels: None,
-            frames: None,
-            time_ranges: Vec::new(),
-        };
+        let clip = clip_with_a_mirror();
         let present = ensure(&clip, &scratch.0, false, |url, to| {
-            assert_eq!(url, "https://example.org/abc.bin");
+            assert_eq!(url, "https://example.org/storm.webm");
             fs::write(to, "abc").map_err(|error| error.to_string())
         });
-        assert_eq!(present, Ok(Present::At(scratch.0.join("abc.bin"))));
+        assert_eq!(present, Ok(Present::At(scratch.0.join("storm.webm"))));
         let again = ensure(&clip, &scratch.0, true, |_, _| {
             panic!("a file in the cache is not downloaded again")
         });
-        assert_eq!(again, Ok(Present::At(scratch.0.join("abc.bin"))));
+        assert_eq!(again, present);
     }
 
     #[test]
@@ -2461,7 +2649,7 @@ time_ranges = [
         let meadow = Clip {
             name: "meadow.mp4".to_owned(),
             kind: Kind::Harmless,
-            url: String::new(),
+            urls: Vec::new(),
             sha3_256: String::new(),
             pixels: Some(1920 * 1080),
             frames: Some(482),
@@ -2511,7 +2699,7 @@ time_ranges = [
         let clip = Clip {
             name: "prefix.mp4".to_owned(),
             kind: Kind::Flashing,
-            url: String::new(),
+            urls: Vec::new(),
             sha3_256: String::new(),
             pixels: Some(1280 * 720),
             frames: None,
@@ -2600,7 +2788,7 @@ time_ranges = [
         let clip = Clip {
             name: "prefix.mp4".into(),
             kind: Kind::Flashing,
-            url: String::new(),
+            urls: Vec::new(),
             sha3_256: String::new(),
             pixels: Some(3),
             frames: Some(1),
