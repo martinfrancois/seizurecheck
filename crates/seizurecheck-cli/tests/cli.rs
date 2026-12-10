@@ -4,6 +4,7 @@
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, labelled_values, scratch,
@@ -32,17 +33,24 @@ const SHORT_NAMES: [&str; 6] = [
     "NHK/JBA",
 ];
 
-/// Two frames of one grey: nothing changes.
-fn still_video(directory: &Path) -> PathBuf {
-    let path = directory.join("grey.apng");
-    let grey = Picture::filled(64, 36, GREY);
-    write_apng(&path, 20, [grey.clone(), grey].iter());
-    path
+fn shared_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| scratch("cli-shared"))
 }
 
-/// The whole frame switches between black and white on every frame at 20 frames per second:
-/// 20 transitions in each second, 10 flashes.
-fn flashing_video(directory: &Path) -> PathBuf {
+/// Two frames of one grey: nothing changes, shared across read-only tests.
+fn still_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = shared_dir().join("grey.apng");
+        let grey = Picture::filled(64, 36, GREY);
+        write_apng(&path, 20, [grey.clone(), grey].iter());
+        path
+    })
+}
+
+/// Writes a fresh flashing video in `directory`, for tests that pass the video path as an output.
+fn write_flashing_video(directory: &Path) -> PathBuf {
     let path = directory.join("flashing.apng");
     let frames = alternating(
         &Picture::filled(64, 36, BLACK),
@@ -53,19 +61,30 @@ fn flashing_video(directory: &Path) -> PathBuf {
     path
 }
 
+/// The whole frame switches between black and white on every frame at 20 frames per second:
+/// 20 transitions in each second, 10 flashes. Shared across read-only tests.
+fn flashing_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| write_flashing_video(shared_dir()))
+}
+
 /// A square of 120 by 120 pixels flashes 10 times per second on a grey frame of 640 by 360. It
 /// covers 6.25% of the frame, within the limit of ITU-R BT.1702-3, and the whole of every WCAG
-/// window around its centre, which is 113 by 85 pixels on this frame.
-fn small_flash_video(directory: &Path) -> PathBuf {
-    let path = directory.join("small-flash.apng");
-    let grey = Picture::filled(640, 360, GREY);
-    let frames = alternating(
-        &grey.clone().with_rectangle((260, 120, 120, 120), BLACK),
-        &grey.with_rectangle((260, 120, 120, 120), WHITE),
-        20,
-    );
-    write_apng(&path, 20, frames.iter());
-    path
+/// window around its centre, which is 113 by 85 pixels on this frame. Shared across read-only
+/// tests.
+fn small_flash_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = shared_dir().join("small-flash.apng");
+        let grey = Picture::filled(640, 360, GREY);
+        let frames = alternating(
+            &grey.clone().with_rectangle((260, 120, 120, 120), BLACK),
+            &grey.with_rectangle((260, 120, 120, 120), WHITE),
+            20,
+        );
+        write_apng(&path, 20, frames.iter());
+        path
+    })
 }
 
 #[test]
@@ -220,8 +239,7 @@ fn an_unknown_option_checks_nothing() {
 
 #[test]
 fn an_unknown_rule_set_lists_the_known_identifiers() {
-    let directory = scratch("an_unknown_rule_set_lists_the_known_identifiers");
-    let video = still_video(&directory);
+    let video = still_video();
 
     let output = seizurecheck([
         "--standard".as_ref(),
@@ -240,15 +258,15 @@ fn an_unknown_rule_set_lists_the_known_identifiers() {
 
 #[test]
 fn the_nhk_jba_guideline_is_offered_and_checked_without_a_selection() {
-    let directory = scratch("the_nhk_jba_guideline_is_offered");
-    let video = still_video(&directory);
+    let video = still_video();
 
     let selected = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "nhk-jba-2020".as_ref(),
         video.as_os_str(),
     ]);
-    let every_rule_set = seizurecheck([video.as_os_str()]);
+    let every_rule_set = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
 
     assert_eq!(selected.status.code(), Some(0), "{}", stderr(&selected));
     let verdicts = summary_verdicts(&stdout(&every_rule_set));
@@ -262,10 +280,9 @@ fn the_nhk_jba_guideline_is_offered_and_checked_without_a_selection() {
 
 #[test]
 fn a_video_without_a_change_of_light_passes_every_rule_set() {
-    let directory = scratch("a_video_without_a_change_of_light_passes_every_rule_set");
-    let video = still_video(&directory);
+    let video = still_video();
 
-    let output = seizurecheck([video.as_os_str()]);
+    let output = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
 
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(stderr(&output), "", "a pipe gets no progress");
@@ -286,10 +303,10 @@ fn a_video_without_a_change_of_light_passes_every_rule_set() {
 
 #[test]
 fn a_flashing_video_fails_and_the_summary_names_the_failure() {
-    let directory = scratch("a_flashing_video_fails_and_the_summary_names_the_failure");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "itu-r-bt1702-3".as_ref(),
         video.as_os_str(),
@@ -325,11 +342,11 @@ fn a_flashing_video_fails_and_the_summary_names_the_failure() {
 
 #[test]
 fn a_rule_set_that_was_not_selected_does_not_change_the_exit_code() {
-    let directory = scratch("a_rule_set_that_was_not_selected_does_not_change_the_exit_code");
-    let video = small_flash_video(&directory);
+    let video = small_flash_video();
 
-    let every_rule_set = seizurecheck([video.as_os_str()]);
+    let every_rule_set = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
     let itu_only = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "itu-r-bt1702-3".as_ref(),
         video.as_os_str(),
@@ -386,8 +403,7 @@ const READING_THE_OUTPUT: &str =
 /// only the symbol takes the colour.
 #[test]
 fn the_summary_is_coloured_only_where_asked() {
-    let directory = scratch("the_summary_is_coloured_only_where_asked");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let run = |environment: &[(&str, &str)], colour: &str| {
         let output = seizurecheck_with(
             environment,
@@ -427,14 +443,9 @@ fn the_summary_is_coloured_only_where_asked() {
 
 #[test]
 fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() {
-    let directory =
-        scratch("the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover");
     // A pass and a fail: the page matters most to a reader of a pass, and a video that fails one
     // rule set can pass another.
-    for (video, exit_code) in [
-        (still_video(&directory), 0),
-        (flashing_video(&directory), 1),
-    ] {
+    for (video, exit_code) in [(still_video(), 0), (flashing_video(), 1)] {
         let output = seizurecheck([video.as_os_str()]);
 
         assert_eq!(output.status.code(), Some(exit_code), "{}", stderr(&output));
@@ -453,11 +464,10 @@ fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() 
 
 #[test]
 fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options() {
-    let directory =
-        scratch("without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options");
-    let video = still_video(&directory);
+    let video = still_video();
 
     let output = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "wcag-2-3-1".as_ref(),
         video.as_os_str(),
@@ -477,11 +487,10 @@ fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options
 
 #[test]
 fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
-    let directory =
-        scratch("a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance");
-    let video = still_video(&directory);
+    let video = still_video();
 
     let output = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "itu-r-bt1702-3".as_ref(),
         video.as_os_str(),
@@ -501,9 +510,7 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
 
 #[test]
 fn a_stated_screen_replaces_the_default() {
-    let directory = scratch("a_stated_screen_replaces_the_default");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     // Each value as given, then in millimetres where it was given otherwise or as a diagonal.
     for (screen, distance, line) in [
@@ -523,7 +530,14 @@ fn a_stated_screen_replaces_the_default() {
             "509x286mm, seen from 711mm, as you stated",
         ),
     ] {
-        let output = seizurecheck(["--screen", screen, "--distance", distance, video]);
+        let output = seizurecheck([
+            "--no-html",
+            "--screen",
+            screen,
+            "--distance",
+            distance,
+            video,
+        ]);
 
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let summary = stdout(&output);
@@ -539,9 +553,7 @@ fn a_stated_screen_replaces_the_default() {
 /// decimals, a diagonal or a width and height. The 64 by 36 test video has the shape 16:9.
 #[test]
 fn a_screen_and_a_distance_take_each_unit() {
-    let directory = scratch("a_screen_and_a_distance_take_each_unit");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for (screen, distance, expected) in [
         (
@@ -721,9 +733,7 @@ const REFUSED_VALUES: &[(&str, &str, &str)] = &[
 /// checked.
 #[test]
 fn a_screen_or_a_distance_without_a_unit_it_reads_is_refused() {
-    let directory = scratch("a_screen_or_a_distance_without_a_unit_it_reads_is_refused");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for &(option, value, reason) in REFUSED_VALUES {
         let (screen, distance) = if option == "--screen" {
@@ -753,9 +763,7 @@ fn a_screen_or_a_distance_without_a_unit_it_reads_is_refused() {
 /// example.
 #[test]
 fn a_screen_needs_a_distance_and_a_distance_a_screen() {
-    let directory = scratch("a_screen_needs_a_distance_and_a_distance_a_screen");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for (arguments, message) in [
         (
@@ -801,7 +809,7 @@ fn a_file_shown_at_a_size_on_a_page_is_measured_in_that_many_css_pixels() {
     ] {
         let video = flashing_patch(&directory, width, height);
         let video = video.to_str().expect("a UTF-8 path");
-        let mut arguments = vec!["--standard", "wcag-2-3-1"];
+        let mut arguments = vec!["--no-html", "--standard", "wcag-2-3-1"];
         arguments.extend(shown_at.map(|size| ["--shown-at", size]).iter().flatten());
         arguments.push(video);
         let output = seizurecheck(&arguments);
@@ -818,9 +826,7 @@ fn a_file_shown_at_a_size_on_a_page_is_measured_in_that_many_css_pixels() {
 /// pattern distances where a pattern rule relies on them. The JSON report records the size.
 #[test]
 fn a_size_shown_at_replaces_the_default_in_the_summary_and_the_report() {
-    let directory = scratch("a_size_shown_at_replaces_the_default_in_the_summary_and_the_report");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for (standard, line) in [
         ("wcag-2-3-1", "shown at 300×200 CSS pixels, as you stated"),
@@ -830,7 +836,14 @@ fn a_size_shown_at_replaces_the_default_in_the_summary_and_the_report() {
              pixels\n             away",
         ),
     ] {
-        let output = seizurecheck(["--standard", standard, "--shown-at", "300x200px", video]);
+        let output = seizurecheck([
+            "--no-html",
+            "--standard",
+            standard,
+            "--shown-at",
+            "300x200px",
+            video,
+        ]);
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let summary = stdout(&output);
         assert!(
@@ -939,9 +952,7 @@ const REFUSED_SIZES: &[(&str, &str)] = &[
 
 #[test]
 fn a_size_shown_at_that_is_not_whole_css_pixels_is_refused() {
-    let directory = scratch("a_size_shown_at_that_is_not_whole_css_pixels_is_refused");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for &(value, reason) in REFUSED_SIZES {
         let output = seizurecheck(["--shown-at", value, video]);
@@ -960,9 +971,7 @@ fn a_size_shown_at_that_is_not_whole_css_pixels_is_refused() {
 /// The smallest and the largest size a side can have are taken.
 #[test]
 fn a_size_shown_at_takes_each_side_from_1_to_the_largest() {
-    let directory = scratch("a_size_shown_at_takes_each_side_from_1_to_the_largest");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for (size, side) in [("1x1px", 1_u64), ("4294967295x4294967295px", 4_294_967_295)] {
         let output = seizurecheck(["--shown-at", size, "--json", "-", video]);
@@ -984,9 +993,7 @@ fn a_size_shown_at_takes_each_side_from_1_to_the_largest() {
 /// distance: the command takes one or the other.
 #[test]
 fn a_size_shown_at_takes_no_screen_or_distance() {
-    let directory = scratch("a_size_shown_at_takes_no_screen_or_distance");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     for given in [
         &["--screen", "27in", "--distance", "70cm"][..],
@@ -1010,9 +1017,7 @@ fn a_size_shown_at_takes_no_screen_or_distance() {
 
 #[test]
 fn the_number_of_threads_changes_no_result() {
-    let directory = scratch("the_number_of_threads_changes_no_result");
-    let video = small_flash_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = small_flash_video().to_str().expect("a UTF-8 path");
 
     let report_on = |threads: &str| {
         let output = seizurecheck_as_given(["--threads", threads, "--json", "-", video]);
@@ -1027,9 +1032,7 @@ fn the_number_of_threads_changes_no_result() {
 
 #[test]
 fn the_number_of_threads_is_a_whole_number_above_zero() {
-    let directory = scratch("the_number_of_threads_is_a_whole_number_above_zero");
-    let video = still_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = still_video().to_str().expect("a UTF-8 path");
 
     // "-1" reads as an option, so it is refused as an unexpected argument.
     for (threads, reason) in [
@@ -1141,9 +1144,9 @@ fn control_characters_in_an_unknown_option_print_as_escapes() {
 fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_them() {
     let directory =
         scratch("a_video_whose_name_holds_control_characters_is_checked_and_reported_without_them");
-    let plain = flashing_video(&directory);
+    let plain = flashing_video();
     let video = directory.join(format!("{CONTROLS}.apng"));
-    std::fs::copy(&plain, &video).expect("the video is copied");
+    std::fs::copy(plain, &video).expect("the video is copied");
     let itu = |path: &Path| {
         seizurecheck([
             "--standard".as_ref(),
@@ -1186,7 +1189,7 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
         report_line(&text),
         format!("Report       {CONTROLS_ESCAPED}.apng.seizurecheck.html")
     );
-    let plain_text = stdout(&itu(&plain));
+    let plain_text = stdout(&itu(plain));
     assert_eq!(other_lines(&text), other_lines(&plain_text));
     assert_eq!(
         report_line(&plain_text),
@@ -1360,6 +1363,7 @@ fn the_controls_of_forbidden_macroblock_syntax_get_a_verdict() {
         "mpeg1-dc-below-zero.m1v",
     ] {
         let output = seizurecheck([
+            "--no-html".as_ref(),
             "--standard".as_ref(),
             "wcag-2-3-1".as_ref(),
             fixture(name).as_os_str(),
@@ -1390,7 +1394,7 @@ fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
 #[test]
 fn a_frame_missing_from_a_constant_rate_is_named_and_the_verdict_stands() {
     let file = fixture("h264-missing-frame.mkv");
-    let output = seizurecheck([file.as_os_str()]);
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
 
     assert_eq!(
         output.status.code(),
@@ -1423,13 +1427,16 @@ fn frames_on_the_grid_of_their_rate_get_no_note() {
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert!(report["video"]["empty_frame_slots"].is_null());
-    assert!(!stdout(&seizurecheck([file.as_os_str()])).contains("slot of that grid"));
+    assert!(
+        !stdout(&seizurecheck(["--no-html".as_ref(), file.as_os_str()]))
+            .contains("slot of that grid")
+    );
 }
 
 #[test]
 fn a_stream_cut_after_a_picture_shown_later_is_named_and_the_verdict_stands() {
     let file = fixture("cut-after-a-picture-shown-later.h264");
-    let output = seizurecheck([file.as_os_str()]);
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
 
     assert_eq!(
         output.status.code(),
@@ -1470,7 +1477,7 @@ fn a_check_that_stops_before_the_end_names_no_hole() {
 #[test]
 fn a_complete_stream_without_a_verified_length_gets_the_note() {
     let file = fixture("h264-b-pictures.h264");
-    let output = seizurecheck([file.as_os_str()]);
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
     assert_eq!(
         labelled_values(&stdout(&output), "Note"),
         [
@@ -1490,7 +1497,7 @@ fn a_complete_stream_without_a_verified_length_gets_the_note() {
 #[test]
 fn a_fragment_cut_with_a_movie_duration_still_names_the_unverified_video_length() {
     let file = fixture("fragmented-with-total-duration-stops-after-second-fragment.mp4");
-    let output = seizurecheck([file.as_os_str()]);
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
     assert!(
         stdout(&output).contains(
             "seizurecheck has no verified total length or frame count for the selected video stream."
@@ -1520,7 +1527,10 @@ fn a_format_that_states_its_length_gets_no_such_note() {
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), file.as_os_str()]);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert!(report["video"]["unstated_length"].is_null());
-    assert!(!stdout(&seizurecheck([file.as_os_str()])).contains("no verified total length"));
+    assert!(
+        !stdout(&seizurecheck(["--no-html".as_ref(), file.as_os_str()]))
+            .contains("no verified total length")
+    );
 }
 
 #[test]
@@ -1690,6 +1700,7 @@ fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
 
     // An opaque VP9 video in WebM keeps its verdict.
     let opaque = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "wcag-2-3-1".as_ref(),
         fixture("vp9-420-8.webm").as_os_str(),
@@ -1770,7 +1781,10 @@ fn a_file_that_asks_for_a_turn_by_89_6_degrees_gets_no_verdict() {
 
 #[test]
 fn the_same_flashing_border_without_a_crop_fails() {
-    let output = seizurecheck([fixture("flashing-border.mkv").as_os_str()]);
+    let output = seizurecheck([
+        "--no-html".as_ref(),
+        fixture("flashing-border.mkv").as_os_str(),
+    ]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
 }
@@ -1853,14 +1867,12 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
 
 #[test]
 fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
-    let directory = scratch("an_analysis_within_the_memory_allowed_gets_its_verdict");
-    let video = small_flash_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = small_flash_video().to_str().expect("a UTF-8 path");
 
     // 230,400 pixels need about 0.4 GB under all six rule sets, and the most megabytes there are
     // allows that too.
     for megabytes in ["1000", "18446744073709"] {
-        let output = seizurecheck(["--memory-mb", megabytes, video]);
+        let output = seizurecheck(["--no-html", "--memory-mb", megabytes, video]);
 
         assert_eq!(
             output.status.code(),
@@ -1874,14 +1886,12 @@ fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
 
 #[test]
 fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
-    let directory = scratch("an_analysis_that_may_run_short_of_memory_warns");
-    let video = small_flash_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = small_flash_video().to_str().expect("a UTF-8 path");
 
     // 160 MB and 230,400 pixels at 950 bytes each, 378,880,000 bytes, fit in 400 MB; at the 1,415
     // bytes of video that flashes over the whole frame, 486,016,000 bytes, they do not.
-    let output = seizurecheck(["--memory-mb", "400", video]);
-    let without = seizurecheck(["--memory-mb", "1000", video]);
+    let output = seizurecheck(["--no-html", "--memory-mb", "400", video]);
+    let without = seizurecheck(["--no-html", "--memory-mb", "1000", video]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
@@ -1908,10 +1918,7 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 
 #[test]
 fn the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are() {
-    let directory =
-        scratch("the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are");
-    let video = small_flash_video(&directory);
-    let video = video.to_str().expect("a UTF-8 path");
+    let video = small_flash_video().to_str().expect("a UTF-8 path");
 
     // 1 is taken, and is too little for the video.
     let output = seizurecheck_as_given(["--memory-mb", "1", video]);
@@ -1946,7 +1953,7 @@ fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_ver
         "apng-with-a-text-chunk-longer-than-ffmpeg-probes.apng",
         "apng-with-a-text-chunk-longer-than-ffmpeg-probes-written-twice.apng",
     ] {
-        let output = seizurecheck([fixture(name).as_os_str()]);
+        let output = seizurecheck(["--no-html".as_ref(), fixture(name).as_os_str()]);
 
         assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
         let report = stdout(&output);
@@ -1961,7 +1968,7 @@ fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_gets_the_ver
 #[test]
 fn a_report_that_cannot_be_written_takes_the_verdict_away() {
     let directory = scratch("a_report_that_cannot_be_written_takes_the_verdict_away");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let unwritable = directory.join("no-such-directory").join("report.json");
 
     for option in ["--json", "--html"] {
@@ -1975,7 +1982,7 @@ fn a_report_that_cannot_be_written_takes_the_verdict_away() {
 #[test]
 fn a_report_is_never_written_over_the_file_to_check() {
     let directory = scratch("a_report_is_never_written_over_the_file_to_check");
-    let video = flashing_video(&directory);
+    let video = write_flashing_video(&directory);
     let before = std::fs::read(&video).expect("the video exists");
 
     for option in ["--json", "--html"] {
@@ -1989,7 +1996,7 @@ fn a_report_is_never_written_over_the_file_to_check() {
 #[test]
 fn both_reports_into_one_file_or_html_to_standard_output_are_refused() {
     let directory = scratch("both_reports_into_one_file_or_html_to_standard_output_are_refused");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let report = directory.join("report");
 
     std::fs::create_dir(directory.join("sub")).expect("the directory is created");
@@ -2040,7 +2047,7 @@ fn partial_files(directory: &Path) -> Vec<String> {
 #[test]
 fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
     let directory = scratch("a_report_already_in_place_is_removed_when_a_later_one_fails");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let json = directory.join("report.json");
     // A directory at the HTML path: writing beside it works, moving the report onto it fails,
     // after the JSON report was moved into place.
@@ -2072,14 +2079,19 @@ fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
 #[test]
 fn a_report_is_written_to_a_new_file_and_never_through_a_link() {
     let directory = scratch("a_report_is_written_to_a_new_file_and_never_through_a_link");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let report = directory.join("report.json");
     let other = directory.join("other.txt");
     std::fs::write(&other, "kept\n").expect("the other file is written");
     let link = directory.join(".report.json.seizurecheck-partial");
     std::os::unix::fs::symlink(&other, &link).expect("the link is made");
 
-    let output = seizurecheck(["--json".as_ref(), report.as_os_str(), video.as_os_str()]);
+    let output = seizurecheck([
+        "--no-html".as_ref(),
+        "--json".as_ref(),
+        report.as_os_str(),
+        video.as_os_str(),
+    ]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
@@ -2110,7 +2122,7 @@ fn a_report_gets_the_permissions_of_any_new_file() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let directory = scratch("a_report_gets_the_permissions_of_any_new_file");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     for (umask, mode) in [("077", 0o600), ("002", 0o664)] {
         let report = directory.join(format!("report-{umask}.json"));
@@ -2142,7 +2154,7 @@ fn a_report_gets_the_permissions_of_any_new_file() {
 #[test]
 fn a_link_at_a_report_path_is_replaced_by_the_report() {
     let directory = scratch("a_link_at_a_report_path_is_replaced_by_the_report");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let json = directory.join("report.json");
     let html = directory.join("report.html");
     std::os::unix::fs::symlink(&json, &html).expect("the link is made");
@@ -2175,10 +2187,15 @@ fn a_link_at_a_report_path_is_replaced_by_the_report() {
 #[test]
 fn a_report_with_the_longest_name_is_written() {
     let directory = scratch("a_report_with_the_longest_name_is_written");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let report = directory.join(format!("{}.json", "r".repeat(250)));
 
-    let output = seizurecheck(["--json".as_ref(), report.as_os_str(), video.as_os_str()]);
+    let output = seizurecheck([
+        "--no-html".as_ref(),
+        "--json".as_ref(),
+        report.as_os_str(),
+        video.as_os_str(),
+    ]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
@@ -2269,92 +2286,157 @@ fn fcc_without_primaries_gets_no_verdict() {
     assert!(stderr(&output).contains("unsupported primaries not stated for the FCC matrix"));
 }
 
+fn assert_interlaced_file_fails_a_flash_between_its_fields(name: &str, origin: &str) {
+    let output = seizurecheck([
+        fixture(name).as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(
+        report["presentation"]["model"], "spatial-bob-repeat",
+        "{name}"
+    );
+    assert_eq!(report["presentation"]["source_pictures"], 25, "{name}");
+    assert_eq!(report["presentation"]["samples"], 50, "{name}");
+    assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
+    assert_eq!(
+        report["presentation"].get("stopped"),
+        Some(&serde_json::Value::Null),
+        "{name}"
+    );
+    let wcag = support::rule_set(&report, "wcag-2-3-1");
+    assert_eq!(wcag["verdict"], "fail", "{name}");
+    let found_in: Vec<&serde_json::Value> = wcag["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| &failure["found_in"])
+        .collect();
+    assert_eq!(found_in, [&serde_json::json!("fields")], "{name}");
+    assert_eq!(
+        report["not_checked"],
+        serde_json::json!(["flashes on an object that moves across the picture"]),
+        "{name}"
+    );
+}
+
 #[test]
-fn an_interlaced_file_fails_a_flash_between_its_fields_without_an_option() {
-    for (name, origin) in [
-        ("ffv1-field-patch-tff.avi", "avi-stream-header"),
-        ("ffv1-field-patch-bff.avi", "avi-stream-header"),
-        ("mpeg2-field-patch-tff.ts", "mpeg2-sequence"),
-        ("mpeg2-field-patch-bff.ts", "mpeg2-sequence"),
-        ("mpeg2-field-patch-b-pictures.ts", "mpeg2-sequence"),
-        ("mpeg2-field-patch-tff.mxf", "mxf-edit-rate"),
-        ("prores-field-patch-tff.mov", "mp4-sample-table"),
-        ("prores-field-patch-bff.mov", "mp4-sample-table"),
-        ("h264-field-patch-tff.mp4", "mp4-sample-table"),
-    ] {
-        let output = seizurecheck([
-            fixture(name).as_os_str(),
-            "--standard".as_ref(),
-            "wcag-2-3-1".as_ref(),
-            "--json".as_ref(),
-            "-".as_ref(),
-        ]);
-        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
-        let report = support::json(&output);
-        assert_eq!(
-            report["presentation"]["model"], "spatial-bob-repeat",
-            "{name}"
-        );
-        assert_eq!(report["presentation"]["source_pictures"], 25, "{name}");
-        assert_eq!(report["presentation"]["samples"], 50, "{name}");
-        assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
-        assert_eq!(
-            report["presentation"].get("stopped"),
-            Some(&serde_json::Value::Null),
-            "{name}"
-        );
-        let wcag = support::rule_set(&report, "wcag-2-3-1");
-        assert_eq!(wcag["verdict"], "fail", "{name}");
-        let found_in: Vec<&serde_json::Value> = wcag["failures"]
+fn an_interlaced_ffv1_tff_avi_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "ffv1-field-patch-tff.avi",
+        "avi-stream-header",
+    );
+}
+
+#[test]
+fn an_interlaced_ffv1_bff_avi_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "ffv1-field-patch-bff.avi",
+        "avi-stream-header",
+    );
+}
+
+#[test]
+fn an_interlaced_mpeg2_tff_ts_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "mpeg2-field-patch-tff.ts",
+        "mpeg2-sequence",
+    );
+}
+
+#[test]
+fn an_interlaced_mpeg2_bff_ts_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "mpeg2-field-patch-bff.ts",
+        "mpeg2-sequence",
+    );
+}
+
+#[test]
+fn an_interlaced_mpeg2_b_pictures_ts_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "mpeg2-field-patch-b-pictures.ts",
+        "mpeg2-sequence",
+    );
+}
+
+#[test]
+fn an_interlaced_mpeg2_tff_mxf_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "mpeg2-field-patch-tff.mxf",
+        "mxf-edit-rate",
+    );
+}
+
+#[test]
+fn an_interlaced_prores_tff_mov_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "prores-field-patch-tff.mov",
+        "mp4-sample-table",
+    );
+}
+
+#[test]
+fn an_interlaced_prores_bff_mov_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "prores-field-patch-bff.mov",
+        "mp4-sample-table",
+    );
+}
+
+#[test]
+fn an_interlaced_h264_tff_mp4_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "h264-field-patch-tff.mp4",
+        "mp4-sample-table",
+    );
+}
+
+fn assert_1080i25_strobe_fails_in_its_fields(name: &str, origin: &str) {
+    let output = seizurecheck([
+        fixture(name).as_os_str(),
+        "--standard".as_ref(),
+        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
+    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+        let rule_set = support::rule_set(&report, standard);
+        assert_eq!(rule_set["verdict"], "fail", "{name} {standard}");
+        let found: Vec<(&str, &str)> = rule_set["failures"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|failure| &failure["found_in"])
+            .map(|failure| {
+                (
+                    failure["kind"].as_str().unwrap(),
+                    failure["found_in"].as_str().unwrap(),
+                )
+            })
             .collect();
-        assert_eq!(found_in, [&serde_json::json!("fields")], "{name}");
-        assert_eq!(
-            report["not_checked"],
-            serde_json::json!(["flashes on an object that moves across the picture"]),
-            "{name}"
-        );
+        assert_eq!(found, [("luminance_flash", "fields")], "{name} {standard}");
     }
 }
 
 /// A strobe of 24 flashes a second, sampled as a 1080i25 camera takes its fields and delivered
-/// in MXF or MOV: woven into frames, most frames hold a lit field and a dark one.
+/// in MXF: woven into frames, most frames hold a lit field and a dark one.
 #[test]
-fn a_strobe_near_the_frame_rate_in_a_1080i25_mxf_or_mov_file_fails_in_its_fields() {
-    for (name, origin) in [
-        ("h264-strobe-1080i25.mxf", "mxf-edit-rate"),
-        ("h264-strobe-1080i25.mov", "mp4-sample-table"),
-    ] {
-        let output = seizurecheck([
-            fixture(name).as_os_str(),
-            "--standard".as_ref(),
-            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
-            "--json".as_ref(),
-            "-".as_ref(),
-        ]);
-        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
-        let report = support::json(&output);
-        assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
-        for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
-            let rule_set = support::rule_set(&report, standard);
-            assert_eq!(rule_set["verdict"], "fail", "{name} {standard}");
-            let found: Vec<(&str, &str)> = rule_set["failures"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|failure| {
-                    (
-                        failure["kind"].as_str().unwrap(),
-                        failure["found_in"].as_str().unwrap(),
-                    )
-                })
-                .collect();
-            assert_eq!(found, [("luminance_flash", "fields")], "{name} {standard}");
-        }
-    }
+fn a_strobe_near_the_frame_rate_in_a_1080i25_mxf_file_fails_in_its_fields() {
+    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.mxf", "mxf-edit-rate");
+}
+
+/// A strobe of 24 flashes a second, sampled as a 1080i25 camera takes its fields and delivered
+/// in MOV: woven into frames, most frames hold a lit field and a dark one.
+#[test]
+fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
+    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.mov", "mp4-sample-table");
 }
 
 /// `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
@@ -2473,13 +2555,12 @@ fn each_failure_of_an_interlaced_file_names_the_measurement_that_found_it() {
 
 #[test]
 fn a_progressive_file_is_measured_once_and_names_no_measurement() {
-    let directory = scratch("a_progressive_file_is_measured_once_and_names_no_measurement");
     let output = seizurecheck([
         "--standard".as_ref(),
         "itu-r-bt1702-3".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
-        flashing_video(&directory).as_os_str(),
+        flashing_video().as_os_str(),
     ]);
     // A failure that would name its measurement if the file were measured twice.
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));

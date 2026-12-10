@@ -416,6 +416,9 @@ impl Apng {
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
+        // Sub avoids adaptive-filter heuristics while turning flat-colour runs into zeros that
+        // `fdeflate` compresses into tiny chunks for fast FFmpeg decoding.
+        encoder.set_filter(png::Filter::Sub);
         match colour {
             ColourChunks::None | ColourChunks::Chunks(_) => {}
             ColourChunks::Srgb => encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual),
@@ -455,13 +458,22 @@ impl Apng {
     /// Writes `picture` with a delay of `numerator / denominator` seconds.
     pub fn push_for(&mut self, picture: &Picture, (numerator, denominator): (u16, u16)) {
         assert_eq!((picture.width, picture.height), (self.width, self.height));
+        self.push_rgb(&picture.rgb, (numerator, denominator));
+    }
+
+    /// Writes packed 8-bit R'G'B' bytes with a delay of `numerator / denominator` seconds.
+    pub fn push_rgb(&mut self, rgb: &[u8], (numerator, denominator): (u16, u16)) {
+        assert_eq!(
+            rgb.len(),
+            usize::try_from(self.width * self.height * 3).expect("frame size fits")
+        );
         if self.animated {
             self.writer
                 .set_frame_delay(numerator, denominator)
                 .expect("a frame delay");
         }
         self.writer
-            .write_image_data(&picture.rgb)
+            .write_image_data(rgb)
             .expect("the frame is written");
     }
 

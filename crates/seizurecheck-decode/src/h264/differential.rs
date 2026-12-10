@@ -45,6 +45,7 @@
 //! mistake in the reader's parsing cannot hide in the test. The variants are generated in a
 //! fixed order, from the sets above and those of the seed file.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use super::FrameNumbers;
@@ -163,9 +164,9 @@ struct Variant {
 }
 
 /// One stream: its configuration and its packets.
-struct Stream {
-    configuration: Vec<u8>,
-    packets: Vec<Vec<u8>>,
+struct Stream<'a> {
+    configuration: Cow<'a, [u8]>,
+    packets: Vec<Cow<'a, [u8]>>,
 }
 
 /// What FFmpeg and the reader made of a variant.
@@ -472,102 +473,50 @@ fn digest(data: &[u8]) -> u64 {
 #[test]
 fn where_the_reader_finds_another_gap_than_ffmpeg_around_a_data_partition_is_pinned() {
     let seed = SeedStream::read();
+    let mut cases = Vec::with_capacity(1 + 2 * 34 * 3 * 2);
+    cases.push((None, false));
+    for header in [0x02, 0x42] {
+        for slice_type in 0..=33 {
+            for number in [5, 6, 7] {
+                for own_packet in [false, true] {
+                    cases.push((Some((header, slice_type, number)), own_packet));
+                }
+            }
+        }
+    }
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = cases
+            .chunks(cases.len().div_ceil(threads))
+            .map(|chunk| {
+                scope.spawn(|| {
+                    chunk
+                        .iter()
+                        .map(|&(partition, own_packet)| {
+                            check_data_partition(&seed, partition, own_packet)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a worker of the test"))
+            .collect()
+    });
     let mut report = String::new();
     let mut differing = String::new();
     let mut gap_first = String::new();
     let mut compared = 0;
     let mut ended = 0;
-    let mut partitions = vec![None];
-    for header in [0x02, 0x42] {
-        for slice_type in 0..=33 {
-            for number in [5, 6, 7] {
-                partitions.push(Some((header, slice_type, number)));
-            }
-        }
-    }
-    for partition in partitions {
-        for own_packet in [false, true] {
-            // The seed lost frame 6; its place is the one of the packet of frame 7.
-            let mut packets = seed.packets.clone();
-            if let Some((header, slice_type, number)) = partition {
-                let mut bits = BitWriter::default();
-                bits.unsigned(0);
-                bits.unsigned(slice_type);
-                bits.unsigned(0);
-                bits.bits(number, 4);
-                bits.0.push(true);
-                let unit = unit(header, &bits.0);
-                if own_packet {
-                    packets.insert(LOST_PICTURE, vec![unit]);
-                } else {
-                    packets[LOST_PICTURE].insert(0, unit);
-                }
-            } else if own_packet {
-                continue;
-            }
-            let packets: Vec<Vec<u8>> = packets
-                .iter()
-                .map(|units| with_start_codes(units))
-                .collect();
-            let ffmpeg = h264_oracle::reading(&[], &packets);
-            // A packet of a partition alone holds no picture, and FFmpeg logs "no frame!" for
-            // it, which ends the decoding in seizurecheck unless the reader's gap came first, as it
-            // does for a partition the reader takes with the number 7. In the packet of frame 7
-            // FFmpeg logs no error.
-            let no_frame = ffmpeg.error.as_ref().is_some_and(|failure| {
-                failure.packet == Some(LOST_PICTURE) && failure.message == "no frame!"
-            });
-            // FFmpeg met the partition in its place, not some other unit without a picture.
-            let met = if partition.is_some() {
-                vec![LOST_PICTURE]
-            } else {
-                vec![]
-            };
-            if ffmpeg.partitions != met {
-                let _ = writeln!(
-                    report,
-                    "{partition:?}: FFmpeg met partitions in {:?}",
-                    ffmpeg.partitions
-                );
-            }
-            if ffmpeg.error.is_some() != own_packet || (own_packet && !no_frame) {
-                let _ = writeln!(
-                    report,
-                    "{partition:?} own packet {own_packet}: FFmpeg error {:?}",
-                    ffmpeg.error
-                );
-            }
-            let mut reader = FrameNumbers::new(&[]);
-            // The first gap ends the decoding in seizurecheck.
-            let found = packets
-                .iter()
-                .enumerate()
-                .find_map(|(index, packet)| Some((index, reader.packet(packet).err()?)))
-                .map(|(index, gap)| (index, gap.found, gap.previous));
-            if ffmpeg.error.is_some() {
-                ended += 1;
-                // seizurecheck reads a packet before FFmpeg does, so a gap the reader reports up to
-                // the packet of FFmpeg's error ends the decoding first.
-                if let Some(gap) = found.filter(|&(packet, ..)| packet <= LOST_PICTURE) {
-                    let _ = writeln!(gap_first, "{partition:?}: reader {gap:?}");
-                }
-                continue;
-            }
-            // FFmpeg's first gap, in the packet it logged it in.
-            let expected = ffmpeg.gaps.first().copied();
-            // FFmpeg skips every partition, so it finds the gap 5 to 7 in each stream, at frame
-            // 7 in the place of the lost frame.
-            if expected != Some((LOST_PICTURE, 7, 5)) {
-                let _ = writeln!(report, "{partition:?}: FFmpeg found {:?}", ffmpeg.gaps);
-            }
+    for result in results {
+        report.push_str(&result.report);
+        differing.push_str(&result.differing);
+        gap_first.push_str(&result.gap_first);
+        if result.ended {
+            ended += 1;
+        } else {
             compared += 1;
-            if found != expected {
-                let _ = writeln!(
-                    differing,
-                    "{partition:?} own packet {own_packet}: FFmpeg {:?}, reader {found:?}",
-                    ffmpeg.gaps
-                );
-            }
         }
     }
     // Every partition in the packet of frame 7 is compared, and the stream without one.
@@ -593,10 +542,131 @@ fn where_the_reader_finds_another_gap_than_ffmpeg_around_a_data_partition_is_pin
     );
 }
 
-/// The seed stream, as units grouped into packets.
+struct PartitionCheck {
+    report: String,
+    differing: String,
+    gap_first: String,
+    ended: bool,
+}
+
+fn check_data_partition(
+    seed: &SeedStream,
+    partition: Option<(u8, u32, u32)>,
+    own_packet: bool,
+) -> PartitionCheck {
+    let mut report = String::new();
+    let mut differing = String::new();
+    let mut gap_first = String::new();
+    // The seed lost frame 6; its place is the one of the packet of frame 7.
+    let mut packets: Vec<Cow<'_, [u8]>> = seed
+        .start_code_packets
+        .iter()
+        .map(|packet| Cow::Borrowed(packet.as_slice()))
+        .collect();
+    if let Some((header, slice_type, number)) = partition {
+        let mut bits = BitWriter::default();
+        bits.unsigned(0);
+        bits.unsigned(slice_type);
+        bits.unsigned(0);
+        bits.bits(number, 4);
+        bits.0.push(true);
+        let unit = unit(header, &bits.0);
+        if own_packet {
+            packets.insert(LOST_PICTURE, Cow::Owned(with_start_codes(&[unit])));
+        } else {
+            let mut combined = with_start_codes(&[unit]);
+            combined.extend_from_slice(&seed.start_code_packets[LOST_PICTURE]);
+            packets[LOST_PICTURE] = Cow::Owned(combined);
+        }
+    }
+    let ffmpeg = h264_oracle::reading(&[], &packets);
+    // A packet of a partition alone holds no picture, and FFmpeg logs "no frame!" for
+    // it, which ends the decoding in seizurecheck unless the reader's gap came first, as it
+    // does for a partition the reader takes with the number 7. In the packet of frame 7
+    // FFmpeg logs no error.
+    let no_frame = ffmpeg.error.as_ref().is_some_and(|failure| {
+        failure.packet == Some(LOST_PICTURE) && failure.message == "no frame!"
+    });
+    // FFmpeg met the partition in its place, not some other unit without a picture.
+    let met = if partition.is_some() {
+        vec![LOST_PICTURE]
+    } else {
+        vec![]
+    };
+    if ffmpeg.partitions != met {
+        let _ = writeln!(
+            report,
+            "{partition:?}: FFmpeg met partitions in {:?}",
+            ffmpeg.partitions
+        );
+    }
+    if ffmpeg.error.is_some() != own_packet || (own_packet && !no_frame) {
+        let _ = writeln!(
+            report,
+            "{partition:?} own packet {own_packet}: FFmpeg error {:?}",
+            ffmpeg.error
+        );
+    }
+    let mut reader = FrameNumbers::new(&[]);
+    // The first gap ends the decoding in seizurecheck.
+    let found = packets
+        .iter()
+        .enumerate()
+        .find_map(|(index, packet)| Some((index, reader.packet(packet).err()?)))
+        .map(|(index, gap)| (index, gap.found, gap.previous));
+    if ffmpeg.error.is_some() {
+        // seizurecheck reads a packet before FFmpeg does, so a gap the reader reports up to
+        // the packet of FFmpeg's error ends the decoding first.
+        if let Some(gap) = found.filter(|&(packet, ..)| packet <= LOST_PICTURE) {
+            let _ = writeln!(gap_first, "{partition:?}: reader {gap:?}");
+        }
+        return PartitionCheck {
+            report,
+            differing,
+            gap_first,
+            ended: true,
+        };
+    }
+    // FFmpeg's first gap, in the packet it logged it in.
+    let expected = ffmpeg.gaps.first().copied();
+    // FFmpeg skips every partition, so it finds the gap 5 to 7 in each stream, at frame
+    // 7 in the place of the lost frame.
+    if expected != Some((LOST_PICTURE, 7, 5)) {
+        let _ = writeln!(report, "{partition:?}: FFmpeg found {:?}", ffmpeg.gaps);
+    }
+    if found != expected {
+        let _ = writeln!(
+            differing,
+            "{partition:?} own packet {own_packet}: FFmpeg {:?}, reader {found:?}",
+            ffmpeg.gaps
+        );
+    }
+    PartitionCheck {
+        report,
+        differing,
+        gap_first,
+        ended: false,
+    }
+}
+
+/// The seed stream, with its constant packet layouts pre-serialised once.
 struct SeedStream {
-    /// Each packet's units: the first holds the sets, an SEI unit and the first slice.
-    packets: Vec<Vec<Vec<u8>>>,
+    /// The seed's own sequence and picture parameter sets.
+    sets: Vec<Vec<u8>>,
+    /// The seed's sets as a start-code configuration prefix.
+    sets_start_codes: Vec<u8>,
+    /// The seed's sets as an MP4 configuration record.
+    record_of_sets: Vec<u8>,
+    /// All packets serialised with start codes, packet 0 holding the seed's sets.
+    start_code_packets: Vec<Vec<u8>>,
+    /// Packet 0 without the seed's sets, serialised with start codes.
+    start_code_packet0_no_sets: Vec<u8>,
+    /// Packet 4 with [`REFUSED_PICTURE`] before its slice, serialised with start codes.
+    start_code_packet4_refused: Vec<u8>,
+    /// All packets serialised with 4-byte lengths, packet 0 without the seed's sets.
+    length_packets: Vec<Vec<u8>>,
+    /// Packet 4 with [`REFUSED_PICTURE`] before its slice, serialised with 4-byte lengths.
+    length_packet4_refused: Vec<u8>,
 }
 
 impl SeedStream {
@@ -612,69 +682,127 @@ impl SeedStream {
             }
         }
         packets.remove(LOST_PICTURE);
-        Self { packets }
-    }
-
-    /// The seed's own sequence and picture parameter sets.
-    fn sets(&self) -> Vec<Vec<u8>> {
-        self.packets[0]
+        let sets: Vec<Vec<u8>> = packets[0]
             .iter()
             .filter(|unit| matches!(unit[0] & 0x1F, SEQUENCE_SET | PICTURE_SET))
             .cloned()
-            .collect()
+            .collect();
+        let sets_start_codes = with_start_codes(&sets);
+        let record_of_sets = record(&sets, &[]);
+        let start_code_packets: Vec<Vec<u8>> = packets
+            .iter()
+            .map(|units| with_start_codes(units))
+            .collect();
+        let packet0_no_sets: Vec<Vec<u8>> = packets[0]
+            .iter()
+            .filter(|unit| !matches!(unit[0] & 0x1F, SEQUENCE_SET | PICTURE_SET))
+            .cloned()
+            .collect();
+        let start_code_packet0_no_sets = with_start_codes(&packet0_no_sets);
+        let mut packet4_refused = Vec::with_capacity(1 + packets[VARIANT_BEFORE_SLICE].len());
+        packet4_refused.push(REFUSED_PICTURE.to_vec());
+        packet4_refused.extend(packets[VARIANT_BEFORE_SLICE].iter().cloned());
+        let start_code_packet4_refused = with_start_codes(&packet4_refused);
+        let mut length_packets: Vec<Vec<u8>> =
+            packets.iter().map(|units| with_lengths(units)).collect();
+        length_packets[0] = with_lengths(&packet0_no_sets);
+        let length_packet4_refused = with_lengths(&packet4_refused);
+        Self {
+            sets,
+            sets_start_codes,
+            record_of_sets,
+            start_code_packets,
+            start_code_packet0_no_sets,
+            start_code_packet4_refused,
+            length_packets,
+            length_packet4_refused,
+        }
+    }
+
+    /// The seed's own sequence and picture parameter sets.
+    fn sets(&self) -> &[Vec<u8>] {
+        &self.sets
     }
 
     /// The stream with a variant at `place`.
-    fn with(&self, variant: &Variant, place: Place) -> Stream {
-        let mut packets = self.packets.clone();
+    fn with(&self, variant: &Variant, place: Place) -> Stream<'_> {
+        fn borrow(packets: &[Vec<u8>]) -> Vec<Cow<'_, [u8]>> {
+            packets
+                .iter()
+                .map(|packet| Cow::Borrowed(packet.as_slice()))
+                .collect()
+        }
         match place {
             Place::InPacket => {
-                let at = &mut packets[VARIANT_BEFORE_SLICE];
-                at.splice(0..0, variant.units.iter().cloned());
-            }
-            Place::OwnPacket => {
+                let mut packets = borrow(&self.start_code_packets);
                 if !variant.units.is_empty() {
-                    packets.insert(VARIANT_BEFORE_SLICE, variant.units.clone());
+                    let mut combined = with_start_codes(&variant.units);
+                    combined.extend_from_slice(&self.start_code_packets[VARIANT_BEFORE_SLICE]);
+                    packets[VARIANT_BEFORE_SLICE] = Cow::Owned(combined);
+                }
+                Stream {
+                    configuration: Cow::Borrowed(&[]),
+                    packets,
                 }
             }
-            Place::StartCodes | Place::Record => {
-                // The sets move into the configuration.
-                packets[0].retain(|unit| !matches!(unit[0] & 0x1F, SEQUENCE_SET | PICTURE_SET));
+            Place::OwnPacket => {
+                let mut packets = borrow(&self.start_code_packets);
+                if !variant.units.is_empty() {
+                    packets.insert(
+                        VARIANT_BEFORE_SLICE,
+                        Cow::Owned(with_start_codes(&variant.units)),
+                    );
+                }
+                Stream {
+                    configuration: Cow::Borrowed(&[]),
+                    packets,
+                }
             }
-            Place::StartCodesThenRefused | Place::RecordThenRefused => {
-                packets[0].retain(|unit| !matches!(unit[0] & 0x1F, SEQUENCE_SET | PICTURE_SET));
-                packets[VARIANT_BEFORE_SLICE].insert(0, REFUSED_PICTURE.to_vec());
+            Place::StartCodes => {
+                let mut packets = borrow(&self.start_code_packets);
+                packets[0] = Cow::Borrowed(&self.start_code_packet0_no_sets);
+                let mut configuration = self.sets_start_codes.clone();
+                append_with_start_codes(&mut configuration, &variant.units);
+                Stream {
+                    configuration: Cow::Owned(configuration),
+                    packets,
+                }
+            }
+            Place::StartCodesThenRefused => {
+                let mut packets = borrow(&self.start_code_packets);
+                packets[0] = Cow::Borrowed(&self.start_code_packet0_no_sets);
+                packets[VARIANT_BEFORE_SLICE] = Cow::Borrowed(&self.start_code_packet4_refused);
+                let mut configuration = self.sets_start_codes.clone();
+                append_with_start_codes(&mut configuration, &variant.units);
+                Stream {
+                    configuration: Cow::Owned(configuration),
+                    packets,
+                }
+            }
+            Place::Record => Stream {
+                configuration: Cow::Owned(record(&self.sets, &variant.units)),
+                packets: borrow(&self.length_packets),
+            },
+            Place::RecordThenRefused => {
+                let mut packets = borrow(&self.length_packets);
+                packets[VARIANT_BEFORE_SLICE] = Cow::Borrowed(&self.length_packet4_refused);
+                Stream {
+                    configuration: Cow::Owned(record(&self.sets, &variant.units)),
+                    packets,
+                }
             }
             Place::LengthPacket => {
-                packets[0].retain(|unit| !matches!(unit[0] & 0x1F, SEQUENCE_SET | PICTURE_SET));
-                let at = &mut packets[VARIANT_BEFORE_SLICE];
-                at.splice(0..0, variant.units.iter().cloned());
+                let mut packets = borrow(&self.length_packets);
+                if !variant.units.is_empty() {
+                    let mut combined = with_lengths(&variant.units);
+                    combined.extend_from_slice(&self.length_packets[VARIANT_BEFORE_SLICE]);
+                    packets[VARIANT_BEFORE_SLICE] = Cow::Owned(combined);
+                }
+                Stream {
+                    configuration: Cow::Borrowed(&self.record_of_sets),
+                    packets,
+                }
             }
-        }
-        let configured = [self.sets(), variant.units.clone()].concat();
-        match place {
-            Place::InPacket | Place::OwnPacket => Stream {
-                configuration: Vec::new(),
-                packets: packets
-                    .iter()
-                    .map(|units| with_start_codes(units))
-                    .collect(),
-            },
-            Place::StartCodes | Place::StartCodesThenRefused => Stream {
-                configuration: with_start_codes(&configured),
-                packets: packets
-                    .iter()
-                    .map(|units| with_start_codes(units))
-                    .collect(),
-            },
-            Place::Record | Place::RecordThenRefused => Stream {
-                configuration: record(&self.sets(), &variant.units),
-                packets: packets.iter().map(|units| with_lengths(units)).collect(),
-            },
-            Place::LengthPacket => Stream {
-                configuration: record(&self.sets(), &[]),
-                packets: packets.iter().map(|units| with_lengths(units)).collect(),
-            },
         }
     }
 }
@@ -682,14 +810,13 @@ impl SeedStream {
 /// What FFmpeg and the reader make of the seed stream with `variant` at `place`.
 fn outcome(seed: &SeedStream, variant: &Variant, place: Place) -> Outcome {
     let stream = seed.with(variant, place);
+    let stop_limit = place.slices_before() + place.slices_in(variant);
     let Reading {
         numbers: ffmpeg,
         mut error,
         ..
-    } = h264_oracle::reading(&stream.configuration, &stream.packets);
-    if let Some(failure) = error.take_if(|failure| {
-        failure.slices_before <= place.slices_before() + place.slices_in(variant)
-    }) {
+    } = h264_oracle::reading_stopping(&stream.configuration, &stream.packets, Some(stop_limit));
+    if let Some(failure) = error.take_if(|failure| failure.slices_before <= stop_limit) {
         let logged = ffmpeg[..failure.slices_before].to_vec();
         return Outcome::Ended(failure, logged);
     }
@@ -1575,23 +1702,32 @@ fn start_code_units(data: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+fn append_with_start_codes(out: &mut Vec<u8>, units: &[Vec<u8>]) {
+    let additional: usize = units.iter().map(|unit| 4 + unit.len()).sum();
+    out.reserve(additional);
+    for unit in units {
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(unit);
+    }
+}
+
 fn with_start_codes(units: &[Vec<u8>]) -> Vec<u8> {
-    units
-        .iter()
-        .flat_map(|unit| [&[0, 0, 0, 1][..], unit].concat())
-        .collect()
+    let mut out = Vec::new();
+    append_with_start_codes(&mut out, units);
+    out
 }
 
 fn with_lengths(units: &[Vec<u8>]) -> Vec<u8> {
-    units
-        .iter()
-        .flat_map(|unit| {
-            let length = u32::try_from(unit.len())
-                .expect("a short unit")
-                .to_be_bytes();
-            [&length[..], unit].concat()
-        })
-        .collect()
+    let total: usize = units.iter().map(|unit| 4 + unit.len()).sum();
+    let mut out = Vec::with_capacity(total);
+    for unit in units {
+        let length = u32::try_from(unit.len())
+            .expect("a short unit")
+            .to_be_bytes();
+        out.extend_from_slice(&length);
+        out.extend_from_slice(unit);
+    }
+    out
 }
 
 /// An MP4 configuration record of 4-byte lengths with the seed's units and the variant's, in

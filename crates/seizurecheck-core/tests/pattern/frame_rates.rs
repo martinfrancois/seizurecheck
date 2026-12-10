@@ -11,7 +11,8 @@ use seizurecheck_testgen::pattern::{Motion, Pattern, Shape};
 use seizurecheck_testgen::{FRAME_RATES, FrameRate, variable_frame_times};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, drawn_at, flowing, layer, rect, upright_stripes,
+    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, drawn_columns_at, flowing, layer,
+    on_four_threads, rect, upright_stripes,
 };
 
 /// Level stripes with a period of `period` pixels, light at row 0.
@@ -78,17 +79,15 @@ fn at_rate(frame_rate: FrameRate, (pattern, shape): (Pattern, Shape)) -> Verdict
 
 #[test]
 fn a_changing_pattern_over_a_quarter_of_the_frame_fails_and_one_over_exactly_a_quarter_passes() {
-    for frame_rate in FRAME_RATES {
-        assert_eq!(
-            at_rate(frame_rate, stripes_over(324)),
-            ALL_PASS,
-            "{frame_rate:?}"
-        );
-        assert_eq!(
-            at_rate(frame_rate, stripes_over(325)),
-            ALL_FAIL,
-            "{frame_rate:?}"
-        );
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|rate| [(rate, 324, ALL_PASS), (rate, 325, ALL_FAIL)])
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, width, _)| {
+        at_rate(frame_rate, stripes_over(width))
+    });
+    for (&(frame_rate, _, expected), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, expected, "{frame_rate:?}");
     }
 }
 
@@ -96,9 +95,15 @@ fn a_changing_pattern_over_a_quarter_of_the_frame_fails_and_one_over_exactly_a_q
 fn a_changing_pattern_of_six_pairs_fails_every_rule_set_and_one_of_five_passes() {
     // ISO 9241-391 needs more than 8 pairs when the pattern is stationary, so six pairs fail it
     // only because they change.
-    for frame_rate in FRAME_RATES {
-        assert_eq!(at_rate(frame_rate, pairs(5)), ALL_PASS, "{frame_rate:?}");
-        assert_eq!(at_rate(frame_rate, pairs(6)), ALL_FAIL, "{frame_rate:?}");
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|rate| [(rate, 5, ALL_PASS), (rate, 6, ALL_FAIL)])
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, count, _)| {
+        at_rate(frame_rate, pairs(count))
+    });
+    for (&(frame_rate, _, expected), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, expected, "{frame_rate:?}");
     }
 }
 
@@ -146,9 +151,15 @@ fn oscillating_at(frame_rate: FrameRate, width: u32) -> Verdicts {
 
 #[test]
 fn a_pattern_that_oscillates_by_the_least_the_detector_sees_fails_over_a_quarter_at_every_rate() {
-    for frame_rate in FRAME_RATES {
-        assert_eq!(oscillating_at(frame_rate, 324), ALL_PASS, "{frame_rate:?}");
-        assert_eq!(oscillating_at(frame_rate, 325), ALL_FAIL, "{frame_rate:?}");
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|rate| [(rate, 324, ALL_PASS), (rate, 325, ALL_FAIL)])
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, width, _)| {
+        oscillating_at(frame_rate, width)
+    });
+    for (&(frame_rate, _, expected), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, expected, "{frame_rate:?}");
     }
 }
 
@@ -168,52 +179,69 @@ fn oscillating_once_a_second_at(frame_rate: FrameRate, width: u32) -> Verdicts {
 
 #[test]
 fn a_pattern_that_oscillates_once_a_second_fails_over_a_quarter_at_every_rate() {
-    for frame_rate in FRAME_RATES {
-        assert_eq!(
-            oscillating_once_a_second_at(frame_rate, 324),
-            ALL_PASS,
-            "{frame_rate:?}"
-        );
-        assert_eq!(
-            oscillating_once_a_second_at(frame_rate, 325),
-            ALL_FAIL,
-            "{frame_rate:?}"
-        );
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|rate| [(rate, 324, ALL_PASS), (rate, 325, ALL_FAIL)])
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, width, _)| {
+        oscillating_once_a_second_at(frame_rate, width)
+    });
+    for (&(frame_rate, _, expected), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, expected, "{frame_rate:?}");
     }
 }
 
 #[test]
 fn at_variable_frame_times_the_limits_of_a_changing_pattern_hold() {
+    enum Case {
+        Reversing((Pattern, Shape), Verdicts),
+        Oscillating(u32, Verdicts),
+        OnceASecond(u32, Verdicts),
+    }
+
     // The frames come 17, 33 and 50 ms apart for 1.33 s, the contrast reverses every 8 frames,
     // and the oscillating stripes have a cycle of 10 frames.
-    let times = variable_frame_times(&[], 1_333);
-    let frames = u32::try_from(times.len()).expect("a small count");
-    let verdicts = |(pattern, shape): (Pattern, Shape)| {
-        reversing(pattern, shape, 8, [1_000, 1], frames)
-            .found_at_milliseconds(&times)
-            .verdicts
-    };
-    assert_eq!(verdicts(stripes_over(324)), ALL_PASS);
-    assert_eq!(verdicts(stripes_over(325)), ALL_FAIL);
-    assert_eq!(verdicts(pairs(5)), ALL_PASS);
-    assert_eq!(verdicts(pairs(6)), ALL_FAIL);
-    let oscillating = |width| {
-        oscillating(width, 10, [1_000, 1], frames)
-            .found_at_milliseconds(&times)
-            .verdicts
-    };
-    assert_eq!(oscillating(324), ALL_PASS);
-    assert_eq!(oscillating(325), ALL_FAIL);
+    let short_times = variable_frame_times(&[], 1_333);
+    let short_frames = u32::try_from(short_times.len()).expect("a small count");
     // A cycle of 30 frames is about a second here, for 1.5 s.
-    let times = variable_frame_times(&[], 1_500);
-    let frames = u32::try_from(times.len()).expect("a small count");
-    let once_a_second = |width| {
-        self::oscillating(width, 30, [1_000, 1], frames)
-            .found_at_milliseconds(&times)
-            .verdicts
-    };
-    assert_eq!(once_a_second(324), ALL_PASS);
-    assert_eq!(once_a_second(325), ALL_FAIL);
+    let long_times = variable_frame_times(&[], 1_500);
+    let long_frames = u32::try_from(long_times.len()).expect("a small count");
+
+    let cases = [
+        Case::Reversing(stripes_over(324), ALL_PASS),
+        Case::Reversing(stripes_over(325), ALL_FAIL),
+        Case::Reversing(pairs(5), ALL_PASS),
+        Case::Reversing(pairs(6), ALL_FAIL),
+        Case::Oscillating(324, ALL_PASS),
+        Case::Oscillating(325, ALL_FAIL),
+        Case::OnceASecond(324, ALL_PASS),
+        Case::OnceASecond(325, ALL_FAIL),
+    ];
+    let results = on_four_threads(&cases, |case| match case {
+        Case::Reversing((pattern, shape), _) => {
+            reversing(pattern.clone(), *shape, 8, [1_000, 1], short_frames)
+                .found_at_milliseconds(&short_times)
+                .verdicts
+        }
+        &Case::Oscillating(width, _) => {
+            oscillating(width, 10, [1_000, 1], short_frames)
+                .found_at_milliseconds(&short_times)
+                .verdicts
+        }
+        &Case::OnceASecond(width, _) => {
+            oscillating(width, 30, [1_000, 1], long_frames)
+                .found_at_milliseconds(&long_times)
+                .verdicts
+        }
+    });
+    for (case, verdicts) in cases.iter().zip(results) {
+        let expected = match *case {
+            Case::Reversing(_, expected)
+            | Case::Oscillating(_, expected)
+            | Case::OnceASecond(_, expected) => expected,
+        };
+        assert_eq!(verdicts, expected);
+    }
 }
 
 /// The code value at column `x` of upright stripes with a period of 10 pixels over columns 50
@@ -235,20 +263,33 @@ fn a_supported_turn_remains_read_at_half_a_second_at_every_rate() {
     // half alone is changing over 15.6% of the frame and passes. The right half does the same
     // `apart` frames after the left. While the frame after the left half's move back lies in
     // the window of the frame after the right half's, both are changing, over the limit of 25%.
-    for frame_rate in FRAME_RATES {
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|frame_rate| {
+            let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
+            [(frame_rate, half_second - 1), (frame_rate, half_second)]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, apart)| {
         let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
         let [per_second, seconds] = frame_rate.array();
-        let found = |apart: i64| {
-            let (first, back) = (half_second + 1, 3 * half_second + 5);
-            let times: Vec<i64> = (0..back + apart + half_second + 3).collect();
-            drawn_at(960, 540, [seconds, per_second], &times, |frame, x, _| {
+        let (first, back) = (half_second + 1, 3 * half_second + 5);
+        let times: Vec<i64> = (0..back + apart + half_second + 3).collect();
+        drawn_columns_at(
+            960,
+            540,
+            [seconds, per_second],
+            &times,
+            |frame| {
                 let moved = |later: i64| (first + later..back + later).contains(&i64::from(frame));
-                halves(x, [moved(0), moved(apart)])
-            })
-            .verdicts
-        };
-        assert_eq!(found(half_second - 1), ALL_FAIL, "{frame_rate:?}");
-        assert_eq!(found(half_second), ALL_FAIL, "{frame_rate:?}");
+                [moved(0), moved(apart)]
+            },
+            |&moved, x| halves(x, moved),
+        )
+        .verdicts
+    });
+    for (&(frame_rate, _), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "{frame_rate:?}");
     }
 }
 
@@ -258,22 +299,26 @@ fn a_supported_turn_remains_read_at_half_a_second_with_variable_frame_times() {
     // ADR 0269 changes the old 500 ms expectation from pass to fail.
     // The left half moves at 300 ms and back in the frame before the one at 1,500 ms, the right
     // half at 800 ms and back in the frame before the one 499 or 500 ms after that.
-    let found = |apart: i64| {
+    let results = on_four_threads(&[499, 500], |&apart| {
         let times = variable_frame_times(&[300, 800, 1_500, 1_500 + apart], 2_700);
         let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
         let moved =
             |frame: usize, from: i64, to: i64| (frame_at(from)..frame_at(to) - 1).contains(&frame);
-        drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
-            let frame = usize::try_from(frame).expect("a small count");
-            halves(
-                x,
-                [moved(frame, 300, 1_500), moved(frame, 800, 1_500 + apart)],
-            )
-        })
+        drawn_columns_at(
+            960,
+            540,
+            [1, 1_000],
+            &times,
+            |frame| {
+                let frame = usize::try_from(frame).expect("a small count");
+                [moved(frame, 300, 1_500), moved(frame, 800, 1_500 + apart)]
+            },
+            |&moved, x| halves(x, moved),
+        )
         .verdicts
-    };
-    assert_eq!(found(499), ALL_FAIL);
-    assert_eq!(found(500), ALL_FAIL);
+    });
+    assert_eq!(results[0], ALL_FAIL);
+    assert_eq!(results[1], ALL_FAIL);
 }
 
 /// Stripes with a period of 12 pixels, turned by 30 degrees, over a whole frame of 640 x 360
@@ -326,8 +371,9 @@ fn a_slow_pan_across_slanted_stripes_flows_at_every_rate() {
     // window of 0.5 s. A pan flows and meets no limit. The window has no other side to test
     // here: the flips that make a tile flow are counted over the same frames, so a pan whose
     // edges moved too long ago has no flips left either and is stationary.
-    for frame_rate in FRAME_RATES {
-        assert_eq!(slow_slanted_pan_at(frame_rate), flowing(), "{frame_rate:?}");
+    let results = on_four_threads(&FRAME_RATES, |&frame_rate| slow_slanted_pan_at(frame_rate));
+    for (frame_rate, found) in FRAME_RATES.into_iter().zip(results) {
+        assert_eq!(found, flowing(), "{frame_rate:?}");
     }
 }
 
@@ -346,7 +392,7 @@ fn a_supported_turn_expires_at_one_second_with_variable_frame_times() {
     // These unchanged stripes preserve the support required by ADR 0269.
     // The actual returns occur at 1,500 ms and 999 or 1000 ms after it.
     // Observation age, rather than the following frame, determines concurrent eligibility.
-    let found = |apart: i64| {
+    let results = on_four_threads(&[999, 1_000], |&apart| {
         let times = variable_frame_times(&[300, 800, 1_500, 1_500 + apart], 3_300);
         let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
         let moved =
@@ -361,17 +407,21 @@ fn a_supported_turn_expires_at_one_second_with_variable_frame_times() {
             before[side] = true;
             assert_ne!(halves(x, before), halves(x, [false; 2]));
         }
-        drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
-            let frame = usize::try_from(frame).expect("a small count");
-            halves(
-                x,
-                [moved(frame, 300, 1_500), moved(frame, 800, 1_500 + apart)],
-            )
-        })
+        drawn_columns_at(
+            960,
+            540,
+            [1, 1_000],
+            &times,
+            |frame| {
+                let frame = usize::try_from(frame).expect("a small count");
+                [moved(frame, 300, 1_500), moved(frame, 800, 1_500 + apart)]
+            },
+            |&moved, x| halves(x, moved),
+        )
         .verdicts
-    };
-    assert_eq!(found(999), ALL_FAIL);
-    assert_eq!(found(1_000), ALL_PASS);
+    });
+    assert_eq!(results[0], ALL_FAIL);
+    assert_eq!(results[1], ALL_PASS);
 }
 
 #[test]
@@ -383,21 +433,36 @@ fn a_supported_turn_expires_at_one_second_at_every_rate() {
     // `apart` frames after the left. Each return is consumed on its observation frame.
     // Both halves are changing when the first return is less than one second old at the
     // second return, so their combined area exceeds 25%.
-    for frame_rate in FRAME_RATES {
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|frame_rate| {
+            let one_second = i64::try_from(frame_rate.one_second).expect("a small count");
+            [
+                (frame_rate, one_second - 1, ALL_FAIL),
+                (frame_rate, one_second, ALL_PASS),
+            ]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, apart, _)| {
         let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
-        let one_second = i64::try_from(frame_rate.one_second).expect("a small count");
         let [per_second, seconds] = frame_rate.array();
-        let found = |apart: i64| {
-            let (first, back) = (half_second + 1, 3 * half_second + 5);
-            let times: Vec<i64> = (0..back + apart + half_second + 3).collect();
-            drawn_at(960, 540, [seconds, per_second], &times, |frame, x, _| {
+        let (first, back) = (half_second + 1, 3 * half_second + 5);
+        let times: Vec<i64> = (0..back + apart + half_second + 3).collect();
+        drawn_columns_at(
+            960,
+            540,
+            [seconds, per_second],
+            &times,
+            |frame| {
                 let moved = |later: i64| (first + later..back + later).contains(&i64::from(frame));
-                halves(x, [moved(0), moved(apart)])
-            })
-            .verdicts
-        };
-        assert_eq!(found(one_second - 1), ALL_FAIL, "{frame_rate:?}");
-        assert_eq!(found(one_second), ALL_PASS, "{frame_rate:?}");
+                [moved(0), moved(apart)]
+            },
+            |&moved, x| halves(x, moved),
+        )
+        .verdicts
+    });
+    for (&(frame_rate, _, expected), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, expected, "{frame_rate:?}");
     }
 }
 
@@ -405,18 +470,22 @@ fn a_supported_turn_expires_at_one_second_at_every_rate() {
 fn duplicate_frames_do_not_revive_turns_across_a_timestamp_gap() {
     let sparse = [0, 100, 200, 300, 1500, 1600, 1700, 2000, 2500, 2600];
     let dense: Vec<i64> = (0..=2600).step_by(100).collect();
-    let sample =
-        |time: i64, x: u32| halves(x, [(100..300).contains(&time), (200..1600).contains(&time)]);
+    let moved_at = |time: i64| [(100..300).contains(&time), (200..1600).contains(&time)];
     for &time in &dense {
         let held = *sparse.iter().rev().find(|&&at| at <= time).unwrap();
         for x in 0..960 {
-            assert_eq!(sample(time, x), sample(held, x));
+            assert_eq!(halves(x, moved_at(time)), halves(x, moved_at(held)));
         }
     }
     let check = |times: &[i64]| {
-        drawn_at(960, 540, [1, 1000], times, |frame, x, _| {
-            sample(times[usize::try_from(frame).unwrap()], x)
-        })
+        drawn_columns_at(
+            960,
+            540,
+            [1, 1000],
+            times,
+            |frame| moved_at(times[usize::try_from(frame).unwrap()]),
+            |&moved, x| halves(x, moved),
+        )
         .verdicts
     };
     let expected = check(&dense);

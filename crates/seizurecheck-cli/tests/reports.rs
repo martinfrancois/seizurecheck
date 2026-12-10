@@ -7,6 +7,7 @@ mod support;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use base64::Engine as _;
 use serde_json::Value;
@@ -22,17 +23,25 @@ use support::{
 const WHAT_A_PASS_DOES_NOT_COVER: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
 
+fn shared_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| scratch("reports-shared"))
+}
+
 /// The whole frame of 64 by 36 pixels switches between black and white on every frame at 20
-/// frames per second.
-fn flashing_video(directory: &Path) -> PathBuf {
-    let path = directory.join("flashing.apng");
-    let frames = alternating(
-        &Picture::filled(64, 36, BLACK),
-        &Picture::filled(64, 36, WHITE),
-        20,
-    );
-    write_apng(&path, 20, frames.iter());
-    path
+/// frames per second. Shared across read-only tests.
+fn flashing_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = shared_dir().join("flashing.apng");
+        let frames = alternating(
+            &Picture::filled(64, 36, BLACK),
+            &Picture::filled(64, 36, WHITE),
+            20,
+        );
+        write_apng(&path, 20, frames.iter());
+        path
+    })
 }
 
 #[test]
@@ -162,8 +171,7 @@ fn schema_errors(report: &Value) -> Vec<String> {
 
 #[test]
 fn json_to_standard_output_replaces_the_summary() {
-    let directory = scratch("json_to_standard_output_replaces_the_summary");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
 
@@ -244,7 +252,7 @@ fn not_checked_list(report: &Value) -> &Vec<Value> {
 #[test]
 fn the_example_reports_name_what_the_command_does_not_check_in_a_video_without_fields() {
     let directory = scratch("the_example_reports_name_what_the_command_does_not_check");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let json_path = directory.join("report.json");
     let html_path = directory.join("report.html");
 
@@ -294,6 +302,7 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
     );
 
     let summary = stdout(&seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "ofcom-annex-1".as_ref(),
         video.as_os_str(),
@@ -335,8 +344,7 @@ fn the_reports_identify_the_file_by_name_size_and_sha3_256() {
     );
 }
 
-#[test]
-fn h264_beside_a_parameter_set_ffmpeg_made_up_gets_a_verdict_on_its_own_colours() {
+fn assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours(file: &str, stated: bool) {
     // FFmpeg's MXF reader makes up a sequence parameter set that states the full range and
     // BT.709 for these streams, and the copies of the ffmpeg program carry it on. The stream's
     // own sets replace it before the first slice. Why:
@@ -347,53 +355,66 @@ fn h264_beside_a_parameter_set_ffmpeg_made_up_gets_a_verdict_on_its_own_colours(
         "matrix": "bt709",
         "range": "limited",
     });
-    for (file, stated) in [
-        // P and B frames whose sets state the narrow range and BT.709.
-        ("h264-long-gop.mxf", true),
-        ("h264-long-gop-copied-from-mxf.mp4", true),
-        // AVC-Intra of x264, whose sets describe no colours: read by the rule for a file of more
-        // than 576 lines without colour tags.
-        ("avc-intra-100.mxf", false),
-        ("avc-intra-50.mov", false),
-    ] {
-        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
 
-        assert_eq!(output.status.code(), Some(0), "{file}: {}", stderr(&output));
-        let report = json(&output);
-        assert_eq!(report["video"]["colour"], bt709, "{file}");
-        assert_eq!(
-            rule_set_ids(&report),
-            [
-                "wcag-2-3-1",
-                "trace-2024",
-                "iso-9241-391",
-                "itu-r-bt1702-3",
-                "ofcom-annex-1",
-                "nhk-jba-2020"
-            ],
-            "{file}"
-        );
-        // What the report says the file leaves out: nothing, or all four.
-        let left_out: &[&str] = if stated {
-            &[]
-        } else {
-            &[
-                "The file does not state its colour primaries, transfer function, matrix and \
-               range, so seizurecheck took them from its rule for files without colour tags.",
-            ]
-        };
-        for entry in report["rule_sets"].as_array().expect("a list") {
-            assert_eq!(entry["verdict"], "pass", "{file}: {}", entry["id"]);
-            let titles: Vec<&str> = entry["interpretations"]
-                .as_array()
-                .expect("a list")
-                .iter()
-                .filter(|interpretation| interpretation["id"] == "colour-without-a-tag")
-                .map(|interpretation| interpretation["title"].as_str().expect("a title"))
-                .collect();
-            assert_eq!(titles, left_out, "{file}: {}", entry["id"]);
-        }
+    assert_eq!(output.status.code(), Some(0), "{file}: {}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(report["video"]["colour"], bt709, "{file}");
+    assert_eq!(
+        rule_set_ids(&report),
+        [
+            "wcag-2-3-1",
+            "trace-2024",
+            "iso-9241-391",
+            "itu-r-bt1702-3",
+            "ofcom-annex-1",
+            "nhk-jba-2020"
+        ],
+        "{file}"
+    );
+    // What the report says the file leaves out: nothing, or all four.
+    let left_out: &[&str] = if stated {
+        &[]
+    } else {
+        &[
+            "The file does not state its colour primaries, transfer function, matrix and \
+           range, so seizurecheck took them from its rule for files without colour tags.",
+        ]
+    };
+    for entry in report["rule_sets"].as_array().expect("a list") {
+        assert_eq!(entry["verdict"], "pass", "{file}: {}", entry["id"]);
+        let titles: Vec<&str> = entry["interpretations"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter(|interpretation| interpretation["id"] == "colour-without-a-tag")
+            .map(|interpretation| interpretation["title"].as_str().expect("a title"))
+            .collect();
+        assert_eq!(titles, left_out, "{file}: {}", entry["id"]);
     }
+}
+
+#[test]
+fn h264_long_gop_mxf_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
+    assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours("h264-long-gop.mxf", true);
+}
+
+#[test]
+fn h264_long_gop_copied_mp4_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
+    assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours(
+        "h264-long-gop-copied-from-mxf.mp4",
+        true,
+    );
+}
+
+#[test]
+fn avc_intra_100_mxf_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
+    assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours("avc-intra-100.mxf", false);
+}
+
+#[test]
+fn avc_intra_50_mov_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
+    assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours("avc-intra-50.mov", false);
 }
 
 #[test]
@@ -1043,8 +1064,7 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
 
 #[test]
 fn every_rule_set_is_reported_in_seizurecheck_s_order_once() {
-    let directory = scratch("every_rule_set_is_reported_in_seizurecheck_s_order_once");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let all = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
     let two = seizurecheck([
@@ -1076,8 +1096,7 @@ fn every_rule_set_is_reported_in_seizurecheck_s_order_once() {
 
 #[test]
 fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
-    let directory = scratch("a_failure_carries_its_measurements_area_and_the_lower_bound");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
 
@@ -1146,8 +1165,7 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
 
 #[test]
 fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
-    let directory = scratch("a_rule_set_with_windows_gives_its_window_and_the_share_of_it");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck([
         "--json".as_ref(),
@@ -1177,8 +1195,7 @@ fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
 /// place of "max 0%".
 #[test]
 fn a_trace_failure_says_that_any_pixel_over_the_count_fails() {
-    let directory = scratch("a_trace_failure_says_that_any_pixel_over_the_count_fails");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck([
         "--no-html".as_ref(),
@@ -1199,10 +1216,10 @@ fn a_trace_failure_says_that_any_pixel_over_the_count_fails() {
 
 #[test]
 fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
-    let directory = scratch("a_window_of_11_pixels_reads_an_11_x_8_pixel_window");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck([
+        "--no-html".as_ref(),
         "--standard".as_ref(),
         "wcag-2-3-1".as_ref(),
         video.as_os_str(),
@@ -1221,7 +1238,7 @@ fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
 #[test]
 fn the_evidence_notes_are_in_the_reports_and_not_in_the_summary() {
     let directory = scratch("the_evidence_notes_are_in_the_reports_and_not_in_the_summary");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck_in(&directory, [video.as_os_str()]);
 
@@ -1234,8 +1251,7 @@ fn the_evidence_notes_are_in_the_reports_and_not_in_the_summary() {
 
 #[test]
 fn every_rule_set_lists_its_evidence_notes() {
-    let directory = scratch("every_rule_set_lists_its_evidence_notes");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let report = json(&seizurecheck([
         "--json".as_ref(),
@@ -1254,8 +1270,7 @@ fn every_rule_set_lists_its_evidence_notes() {
 
 #[test]
 fn a_stated_viewing_condition_is_recorded() {
-    let directory = scratch("a_stated_viewing_condition_is_recorded");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck([
         "--json".as_ref(),
@@ -1318,21 +1333,33 @@ fn a_stated_viewing_condition_is_recorded() {
 
 /// A white band across the whole width of a black 1920 by 1080 frame, shown on every second
 /// frame at 10 frames per second: 5 flashes a second for 1.2 s.
-fn flashing_band(directory: &Path, rows: u32) -> PathBuf {
-    let path = directory.join(format!("band-{rows}-rows.apng"));
+fn flashing_band(rows: u32) -> PathBuf {
+    let path = shared_dir().join(format!("band-{rows}-rows.apng"));
     let black = Picture::filled(1920, 1080, BLACK);
     let band = black.clone().with_rectangle((0, 500, 1920, rows), WHITE);
     write_apng(&path, 10, alternating(&black, &band, 12).iter());
     path
 }
 
-/// The WCAG verdict, window and failures of a run with `options`.
+fn wide_band_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| flashing_band(96))
+}
+
+fn narrow_band_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| flashing_band(84))
+}
+
+/// The WCAG verdict, window and failures of a run with `options`, clipped to the single 1.2 s
+/// pass of the band animation so the APNG loop tail is not re-analysed.
 fn wcag_band(video: &Path, options: &[&str]) -> (Value, Value, Value) {
-    let mut arguments: Vec<&std::ffi::OsStr> = ["--json", "-", "--standard", "wcag-2-3-1"]
-        .iter()
-        .chain(options)
-        .map(std::ffi::OsStr::new)
-        .collect();
+    let mut arguments: Vec<&std::ffi::OsStr> =
+        ["--json", "-", "--standard", "wcag-2-3-1", "--to", "1.2"]
+            .iter()
+            .chain(options)
+            .map(std::ffi::OsStr::new)
+            .collect();
     arguments.push(video.as_os_str());
     let report = json(&seizurecheck(arguments));
     let wcag = rule_set(&report, "wcag-2-3-1");
@@ -1367,43 +1394,49 @@ fn size((width, height): (u32, u32)) -> Value {
 /// By default the window is 341 by 256 and a band over 64 rows fails. The band covers rows 500
 /// on, so the first window in row order that holds all its rows starts on row
 /// 500 + rows - height.
-#[test]
-fn a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_rectangle_fails_it() {
-    let directory = scratch(
-        "a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_rectangle_fails_it",
-    );
-    let stated = ["--screen", "508x286mm", "--distance", "711mm"];
-    let rectangle = (468, 351);
-    let block = (341, 256);
+const STATED_96_PPI: [&str; 4] = ["--screen", "508x286mm", "--distance", "711mm"];
+const STATED_RECTANGLE: (u32, u32) = (468, 351);
+const DEFAULT_BLOCK: (u32, u32) = (341, 256);
 
-    let wide = flashing_band(&directory, 96);
-    let (verdict, window, failures) = wcag_band(&wide, &stated);
-    assert_eq!((verdict, window), ("fail".into(), size(rectangle)));
+#[test]
+fn a_96_row_band_fails_wcag_on_a_stated_96_ppi_screen() {
+    let (verdict, window, failures) = wcag_band(wide_band_video(), &STATED_96_PPI);
+    assert_eq!((verdict, window), ("fail".into(), size(STATED_RECTANGLE)));
     assert_eq!(
         only_area(&failures),
-        (44_928.into(), window_at(245, rectangle)),
+        (44_928.into(), window_at(245, STATED_RECTANGLE)),
         "{failures}"
     );
     assert_eq!(failures[0]["area"]["region_pixels"], 164_268, "{failures}");
-    let (verdict, window, failures) = wcag_band(&wide, &[]);
-    assert_eq!((verdict, window), ("fail".into(), size(block)));
+}
+
+#[test]
+fn a_96_row_band_fails_wcag_on_the_default_display() {
+    let (verdict, window, failures) = wcag_band(wide_band_video(), &[]);
+    assert_eq!((verdict, window), ("fail".into(), size(DEFAULT_BLOCK)));
     assert_eq!(
         only_area(&failures),
-        (32_736.into(), window_at(340, block)),
+        (32_736.into(), window_at(340, DEFAULT_BLOCK)),
         "{failures}"
     );
+}
 
-    let narrow = flashing_band(&directory, 84);
-    let (verdict, window, failures) = wcag_band(&narrow, &stated);
+#[test]
+fn an_84_row_band_passes_wcag_on_a_stated_96_ppi_screen() {
+    let (verdict, window, failures) = wcag_band(narrow_band_video(), &STATED_96_PPI);
     assert_eq!(
         (verdict, window, failures),
-        ("pass".into(), size(rectangle), serde_json::json!([]))
+        ("pass".into(), size(STATED_RECTANGLE), serde_json::json!([]))
     );
-    let (verdict, window, failures) = wcag_band(&narrow, &[]);
-    assert_eq!((verdict, window), ("fail".into(), size(block)));
+}
+
+#[test]
+fn an_84_row_band_fails_wcag_on_the_default_display() {
+    let (verdict, window, failures) = wcag_band(narrow_band_video(), &[]);
+    assert_eq!((verdict, window), ("fail".into(), size(DEFAULT_BLOCK)));
     assert_eq!(
         only_area(&failures),
-        (28_644.into(), window_at(328, block)),
+        (28_644.into(), window_at(328, DEFAULT_BLOCK)),
         "{failures}"
     );
 }
@@ -1689,72 +1722,92 @@ fn as_upright(mut report: Value, file: &str) -> Value {
 /// pixels are inside the band of the picture as shown, which reaches to 90.8 pixels, and outside
 /// the one of the picture as stored, 51.1, so they fail as shown and passed as stored. From
 /// 200 mm the block fails WCAG and Trace in both, in windows that must sit at the same place.
-#[test]
-fn a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright() {
-    let near = ["--screen", "480x270mm", "--distance", "200mm"];
-    let far = ["--screen", "480x270mm", "--distance", "600mm"];
-    let directory =
-        scratch("a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright");
-    for (picture, options, verdicts_as_shown) in [
-        (
-            "flash",
-            &[][..],
-            ["pass", "pass", "pass", "pass", "pass", "pass"],
-        ),
-        (
-            "fine-stripes",
-            &[][..],
-            ["pass", "pass", "pass", "pass", "pass", "pass"],
-        ),
-        (
-            "coarse-stripes",
-            &far[..],
-            ["pass", "pass", "pass", "fail", "fail", "fail"],
-        ),
-        (
-            "flash",
-            &near[..],
-            ["fail", "fail", "pass", "pass", "pass", "pass"],
-        ),
-    ] {
-        let upright_file = format!("portrait-{picture}-stored-upright.mp4");
-        let exit_code = Some(i32::from(verdicts_as_shown.contains(&"fail")));
-        let (upright, code, upright_stills) = reports_of(&directory, &upright_file, options);
-        assert_eq!(
-            verdicts(&upright, &EVERY_RULE_SET),
-            verdicts_as_shown,
+fn assert_picture_stored_on_its_side_matches_upright(
+    test_name: &str,
+    picture: &str,
+    options: &[&str],
+    verdicts_as_shown: [&str; 6],
+) {
+    let directory = scratch(test_name);
+    let upright_file = format!("portrait-{picture}-stored-upright.mp4");
+    let exit_code = Some(i32::from(verdicts_as_shown.contains(&"fail")));
+    let (upright, code, upright_stills) = reports_of(&directory, &upright_file, options);
+    assert_eq!(
+        verdicts(&upright, &EVERY_RULE_SET),
+        verdicts_as_shown,
+        "{upright_file}"
+    );
+    assert_eq!(code, exit_code, "{upright_file}");
+    // One still frame for each failure, so a fail compares stills.
+    let failures: usize = upright["rule_sets"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|entry| entry["failures"].as_array().expect("a list").len())
+        .sum();
+    assert_eq!(upright_stills.len(), failures, "{upright_file}");
+    assert_eq!(failures == 0, !verdicts_as_shown.contains(&"fail"));
+    assert_eq!(
+        (&upright["video"]["width"], &upright["video"]["height"]),
+        (&540.into(), &960.into())
+    );
+    for entry in upright["rule_sets"].as_array().expect("a list") {
+        assert!(
+            !interpretation_ids(entry).contains(&TURNED.to_owned()),
             "{upright_file}"
         );
-        assert_eq!(code, exit_code, "{upright_file}");
-        // One still frame for each failure, so a fail compares stills.
-        let failures: usize = upright["rule_sets"]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .map(|entry| entry["failures"].as_array().expect("a list").len())
-            .sum();
-        assert_eq!(upright_stills.len(), failures, "{upright_file}");
-        assert_eq!(failures == 0, !verdicts_as_shown.contains(&"fail"));
-        assert_eq!(
-            (&upright["video"]["width"], &upright["video"]["height"]),
-            (&540.into(), &960.into())
-        );
-        for entry in upright["rule_sets"].as_array().expect("a list") {
-            assert!(
-                !interpretation_ids(entry).contains(&TURNED.to_owned()),
-                "{upright_file}"
-            );
-        }
-        let mut upright = upright;
-        upright["input"] = Value::Null;
-        for container in ["mp4", "mov"] {
-            let file = format!("portrait-{picture}-stored-on-its-side.{container}");
-            let (turned, code, stills) = reports_of(&directory, &file, options);
-            assert_eq!(code, exit_code, "{file}");
-            assert_eq!(as_upright(turned, &file), upright, "{file} {options:?}");
-            assert_eq!(stills, upright_stills, "{file} {options:?}");
-        }
     }
+    let mut upright = upright;
+    upright["input"] = Value::Null;
+    for container in ["mp4", "mov"] {
+        let file = format!("portrait-{picture}-stored-on-its-side.{container}");
+        let (turned, code, stills) = reports_of(&directory, &file, options);
+        assert_eq!(code, exit_code, "{file}");
+        assert_eq!(as_upright(turned, &file), upright, "{file} {options:?}");
+        assert_eq!(stills, upright_stills, "{file} {options:?}");
+    }
+}
+
+#[test]
+fn a_portrait_flash_stored_on_its_side_is_judged_as_upright() {
+    assert_picture_stored_on_its_side_matches_upright(
+        "portrait_flash_on_its_side",
+        "flash",
+        &[],
+        ["pass", "pass", "pass", "pass", "pass", "pass"],
+    );
+}
+
+#[test]
+fn portrait_fine_stripes_stored_on_their_side_are_judged_as_upright() {
+    assert_picture_stored_on_its_side_matches_upright(
+        "portrait_fine_stripes_on_its_side",
+        "fine-stripes",
+        &[],
+        ["pass", "pass", "pass", "pass", "pass", "pass"],
+    );
+}
+
+#[test]
+fn portrait_coarse_stripes_stored_on_their_side_are_judged_as_upright() {
+    let far = ["--screen", "480x270mm", "--distance", "600mm"];
+    assert_picture_stored_on_its_side_matches_upright(
+        "portrait_coarse_stripes_on_its_side",
+        "coarse-stripes",
+        &far,
+        ["pass", "pass", "pass", "fail", "fail", "fail"],
+    );
+}
+
+#[test]
+fn a_portrait_flash_seen_close_stored_on_its_side_is_judged_as_upright() {
+    let near = ["--screen", "480x270mm", "--distance", "200mm"];
+    assert_picture_stored_on_its_side_matches_upright(
+        "portrait_flash_near_on_its_side",
+        "flash",
+        &near,
+        ["fail", "fail", "pass", "pass", "pass", "pass"],
+    );
 }
 
 /// The interpretation of a turned file names what a player does to the stored picture, worked
@@ -2174,7 +2227,10 @@ fn a_second_video_stream_has_no_lenient_reading() {
 
 #[test]
 fn the_summary_names_a_second_video_stream() {
-    let output = seizurecheck([fixture("two-video-streams.mkv").as_os_str()]);
+    let output = seizurecheck([
+        "--no-html".as_ref(),
+        fixture("two-video-streams.mkv").as_os_str(),
+    ]);
 
     assert!(
         stdout(&output).contains("The file has 2 video streams"),
@@ -2186,7 +2242,7 @@ fn the_summary_names_a_second_video_stream() {
 #[test]
 fn json_and_html_go_to_files_and_the_summary_to_standard_output() {
     let directory = scratch("json_and_html_go_to_files_and_the_summary_to_standard_output");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let json_path = directory.join("report.json");
     let html_path = directory.join("report.html");
 
@@ -2244,6 +2300,8 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
     let output = seizurecheck([
         "--standard".as_ref(),
         "itu-r-bt1702-3".as_ref(),
+        "--to".as_ref(),
+        "1.0".as_ref(),
         "--html".as_ref(),
         html_path.as_os_str(),
         video.as_os_str(),
@@ -2568,11 +2626,15 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
 }
 
 /// A grey frame of 64 by 36 pixels that never changes, shown twice at 20 frames per second.
-fn still_video(directory: &Path) -> PathBuf {
-    let path = directory.join("grey.apng");
-    let grey = Picture::filled(64, 36, GREY);
-    write_apng(&path, 20, [grey.clone(), grey].iter());
-    path
+/// Shared across read-only tests.
+fn still_video() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = shared_dir().join("grey.apng");
+        let grey = Picture::filled(64, 36, GREY);
+        write_apng(&path, 20, [grey.clone(), grey].iter());
+        path
+    })
 }
 
 /// The whole summary of a video that passes every rule set: the answer and the exit code first,
@@ -2582,7 +2644,7 @@ fn still_video(directory: &Path) -> PathBuf {
 #[test]
 fn the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen() {
     let directory = scratch("the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen");
-    let video = still_video(&directory);
+    let video = still_video();
 
     let output = seizurecheck_in(&directory, [video.as_os_str()]);
 
@@ -2621,7 +2683,7 @@ const PASS_SUMMARY: &str = concat!(
 #[test]
 fn the_summary_of_a_fail_names_each_failure_under_its_rule_set() {
     let directory = scratch("the_summary_of_a_fail_names_each_failure_under_its_rule_set");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
 
     let output = seizurecheck_in(
         &directory,
@@ -2660,15 +2722,23 @@ const FAIL_SUMMARY: &str = concat!(
 /// fail of how many, and the exit code; one rule set takes the singular.
 #[test]
 fn the_first_line_gives_the_answer_and_the_exit_code() {
-    let directory = scratch("the_first_line_gives_the_answer_and_the_exit_code");
-    let flashing = flashing_video(&directory);
-    let grey = still_video(&directory);
+    let flashing = flashing_video();
+    let grey = still_video();
 
     for (arguments, answer, exit) in [
-        (vec![flashing.as_os_str()], "✘ Fails 6 of 6 rule sets", 1),
-        (vec![grey.as_os_str()], "✔ Passes 6 of 6 rule sets", 0),
+        (
+            vec!["--no-html".as_ref(), flashing.as_os_str()],
+            "✘ Fails 6 of 6 rule sets",
+            1,
+        ),
+        (
+            vec!["--no-html".as_ref(), grey.as_os_str()],
+            "✔ Passes 6 of 6 rule sets",
+            0,
+        ),
         (
             vec![
+                "--no-html".as_ref(),
                 "--standard".as_ref(),
                 "ofcom-annex-1".as_ref(),
                 flashing.as_os_str(),
@@ -2678,6 +2748,7 @@ fn the_first_line_gives_the_answer_and_the_exit_code() {
         ),
         (
             vec![
+                "--no-html".as_ref(),
                 "--standard".as_ref(),
                 "ofcom-annex-1".as_ref(),
                 grey.as_os_str(),
@@ -2703,7 +2774,7 @@ fn the_first_line_gives_the_answer_and_the_exit_code() {
 #[test]
 fn a_run_writes_the_html_report_without_being_asked_and_names_it() {
     let directory = scratch("a_run_writes_the_html_report_without_being_asked");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     fs::create_dir(&working).expect("the working directory is created");
 
@@ -2752,7 +2823,7 @@ fn entries(directory: &Path) -> Vec<String> {
 #[test]
 fn the_summary_names_the_path_html_chose() {
     let directory = scratch("the_summary_names_the_path_html_chose");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     fs::create_dir(&working).expect("the working directory is created");
     let html = directory.join("chosen.html");
@@ -2776,7 +2847,7 @@ fn the_summary_names_the_path_html_chose() {
 #[test]
 fn the_summary_keeps_the_spaces_of_the_path() {
     let directory = scratch("the_summary_keeps_the_spaces_of_the_path");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     fs::create_dir(&working).expect("the working directory is created");
 
@@ -2801,7 +2872,7 @@ fn the_summary_keeps_the_spaces_of_the_path() {
 #[test]
 fn no_html_writes_no_report_and_takes_no_html() {
     let directory = scratch("no_html_writes_no_report_and_takes_no_html");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     fs::create_dir(&working).expect("the working directory is created");
 
@@ -2835,7 +2906,7 @@ fn no_html_writes_no_report_and_takes_no_html() {
 #[test]
 fn json_on_standard_output_writes_no_html_report_unasked() {
     let directory = scratch("json_on_standard_output_writes_no_html_report_unasked");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     fs::create_dir(&working).expect("the working directory is created");
 
@@ -2885,14 +2956,14 @@ fn seizurecheck_with_temporary(
 #[test]
 fn a_working_directory_that_takes_no_report_sends_it_to_the_temporary_directory() {
     let directory = scratch("a_working_directory_that_takes_no_report_sends_it_to_the_temporary");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     let temporary = directory.join("temporary");
     fs::create_dir_all(working.join("flashing.apng.seizurecheck.html"))
         .expect("a directory at the report's name");
     fs::create_dir(&temporary).expect("the temporary directory is created");
 
-    let output = seizurecheck_with_temporary(&working, &temporary, &video);
+    let output = seizurecheck_with_temporary(&working, &temporary, video);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = temporary.join("flashing.apng.seizurecheck.html");
@@ -2923,7 +2994,7 @@ fn a_working_directory_that_takes_no_report_sends_it_to_the_temporary_directory(
 #[test]
 fn a_report_no_directory_takes_keeps_the_verdict() {
     let directory = scratch("a_report_no_directory_takes_keeps_the_verdict");
-    let video = flashing_video(&directory);
+    let video = flashing_video();
     let working = directory.join("working");
     let temporary = directory.join("temporary");
     for blocked in [&working, &temporary] {
@@ -2931,7 +3002,7 @@ fn a_report_no_directory_takes_keeps_the_verdict() {
             .expect("a directory at the report's name");
     }
 
-    let output = seizurecheck_with_temporary(&working, &temporary, &video);
+    let output = seizurecheck_with_temporary(&working, &temporary, video);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let values = labelled_values(&stdout(&output), "Report");
@@ -3046,6 +3117,7 @@ fn a_rule_set_that_fails_once_shows_that_failure_and_nothing_more() {
     let output = seizurecheck_in(
         &directory,
         [
+            "--no-html".as_ref(),
             "--standard".as_ref(),
             "itu-r-bt1702-3".as_ref(),
             video.as_os_str(),

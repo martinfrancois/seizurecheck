@@ -1,5 +1,8 @@
 //! Test definitions, and the glue that feeds rendered frames to the analysis.
 
+use std::borrow::Borrow;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -323,6 +326,14 @@ pub fn format_of(frame: &seizurecheck_testgen::Frame) -> FrameFormat {
     }
 }
 
+/// Widens `samples` to the 16-bit code values [`Frame`] holds.
+fn widen_samples(samples: Samples) -> Vec<u16> {
+    match samples {
+        Samples::Eight(samples) => samples.into_iter().map(u16::from).collect(),
+        Samples::Sixteen(samples) => samples,
+    }
+}
+
 /// A test generator frame as a frame of the analysis with the colour
 /// description `colour`, as a decoder that reads wrong tags or none hands it
 /// over.
@@ -336,12 +347,139 @@ pub fn core_frame_as(frame: seizurecheck_testgen::Frame, colour: ColourDescripti
         time_base: TimeBase::new(frame.time_base.numerator, frame.time_base.denominator)
             .expect("a frame rate above zero"),
     };
-    let samples = match frame.samples {
-        Samples::Eight(samples) => samples.into_iter().map(u16::from).collect(),
-        Samples::Sixteen(samples) => samples,
-    };
+    let samples = widen_samples(frame.samples);
     Frame::new(format, timestamp, Pixels::PackedRgb(samples)).expect("a rendered frame is valid")
 }
+
+/// Maximum bytes of widened 16-bit frame samples cached per rendered video iterator.
+/// Eight 1920 x 1080 frames take about 95 MiB.
+const MAX_FRAME_CACHE_BYTES: usize = 100 * 1024 * 1024;
+
+type LayerColours = Vec<Option<[u16; 3]>>;
+
+/// The colour each layer shows in frame `index`, which uniquely determines the rendered pixels.
+fn layer_colours_at(definition: &VideoDefinition, index: usize) -> LayerColours {
+    let lead_in = usize::try_from(definition.lead_in).expect("a u32 fits in usize");
+    let step = index.saturating_sub(lead_in);
+    definition
+        .layers
+        .iter()
+        .map(|layer| layer.colours.get(step).copied().flatten())
+        .collect()
+}
+
+/// Renders a [`VideoDefinition`] while reusing widened 16-bit samples across frames whose layers
+/// show the same colours. Distinct pictures are rendered on demand via [`Iterator::nth`], and
+/// cached pictures are evicted as soon as their last frame is yielded.
+struct CachedRenderedFrames<'a, F> {
+    definition: &'a VideoDefinition,
+    raw: seizurecheck_testgen::Frames<'a>,
+    format: FrameFormat,
+    timestamp_of: F,
+    next_index: usize,
+    total: usize,
+    raw_next: usize,
+    remaining: BTreeMap<LayerColours, usize>,
+    cache: BTreeMap<LayerColours, Vec<u16>>,
+    cache_bytes: usize,
+    frame_bytes: usize,
+}
+
+impl<'a, F: Fn(usize) -> Timestamp> CachedRenderedFrames<'a, F> {
+    fn new(definition: &'a VideoDefinition, colour: ColourDescription, timestamp_of: F) -> Self {
+        let raw = definition.frames().expect("a definition that renders");
+        let total = raw.len();
+        let format = FrameFormat {
+            width: definition.width,
+            height: definition.height,
+            bit_depth: BitDepth::new(definition.bit_depth)
+                .expect("a bit depth the generator renders"),
+            colour,
+            field_order: FieldOrder::Progressive,
+        };
+        let mut remaining = BTreeMap::new();
+        for index in 0..total {
+            *remaining
+                .entry(layer_colours_at(definition, index))
+                .or_insert(0) += 1;
+        }
+        let frame_bytes =
+            usize::try_from(u64::from(definition.width) * u64::from(definition.height) * 3 * 2)
+                .unwrap_or(usize::MAX);
+        Self {
+            definition,
+            raw,
+            format,
+            timestamp_of,
+            next_index: 0,
+            total,
+            raw_next: 0,
+            remaining,
+            cache: BTreeMap::new(),
+            cache_bytes: 0,
+            frame_bytes,
+        }
+    }
+}
+
+impl<F: Fn(usize) -> Timestamp> Iterator for CachedRenderedFrames<'_, F> {
+    type Item = Frame;
+
+    fn next(&mut self) -> Option<Frame> {
+        if self.next_index >= self.total {
+            return None;
+        }
+        let index = self.next_index;
+        self.next_index += 1;
+        let key = layer_colours_at(self.definition, index);
+        let uses_left = {
+            let count = self
+                .remaining
+                .get_mut(&key)
+                .expect("every frame index was counted");
+            *count -= 1;
+            *count
+        };
+        let samples = match self.cache.entry(key) {
+            Entry::Occupied(entry) => {
+                if uses_left == 0 {
+                    self.cache_bytes -= self.frame_bytes;
+                    entry.remove()
+                } else {
+                    entry.get().clone()
+                }
+            }
+            Entry::Vacant(entry) => {
+                let skip = index - self.raw_next;
+                let rendered = self.raw.nth(skip).expect("frame within count");
+                self.raw_next = index + 1;
+                let samples = widen_samples(rendered.samples);
+                if uses_left > 0
+                    && self
+                        .cache_bytes
+                        .checked_add(self.frame_bytes)
+                        .is_some_and(|bytes| bytes <= MAX_FRAME_CACHE_BYTES)
+                {
+                    entry.insert(samples.clone());
+                    self.cache_bytes += self.frame_bytes;
+                }
+                samples
+            }
+        };
+        let timestamp = (self.timestamp_of)(index);
+        Some(
+            Frame::new(self.format, timestamp, Pixels::PackedRgb(samples))
+                .expect("a rendered frame is valid"),
+        )
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.total - self.next_index;
+        (remaining, Some(remaining))
+    }
+}
+
+impl<F: Fn(usize) -> Timestamp> ExactSizeIterator for CachedRenderedFrames<'_, F> {}
 
 /// Renders `definition` and analyses it against `rule_sets` under the
 /// default viewing condition, without the pattern check.
@@ -387,10 +525,13 @@ pub fn rendered(
     definition: &VideoDefinition,
     colour: ColourDescription,
 ) -> impl Iterator<Item = Frame> {
-    definition
-        .frames()
-        .expect("a definition that renders")
-        .map(move |frame| core_frame_as(frame, colour))
+    let reciprocal = definition.frame_rate.reciprocal();
+    let time_base = TimeBase::new(reciprocal.numerator, reciprocal.denominator)
+        .expect("a frame rate above zero");
+    CachedRenderedFrames::new(definition, colour, move |index| Timestamp {
+        pts: i64::try_from(index).expect("a frame index fits in i64"),
+        time_base,
+    })
 }
 
 /// How many bytes the analyses of this test binary hold at once, by the
@@ -532,24 +673,31 @@ fn pattern_detectors(format: &FrameFormat, rule_sets: &[RuleSet]) -> usize {
     detectors.len()
 }
 
+/// How many threads one analysis of `bytes` under `limit` takes on `processors`
+/// processors: the processors split evenly across the largest number of equal
+/// analyses that fit under `limit` at once, at least one.
+fn threads_for(bytes: u64, limit: u64, processors: NonZeroUsize) -> NonZeroUsize {
+    let footprint = bytes.min(limit);
+    let max_concurrent = limit.checked_div(footprint).map_or(u64::MAX, |n| n.max(1));
+    let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
+        / max_concurrent;
+    usize::try_from(share)
+        .ok()
+        .and_then(NonZeroUsize::new)
+        .unwrap_or(NonZeroUsize::MIN)
+}
+
 impl AnalysisMemory {
-    /// The same share of the processors as of `memory_limit::bytes()`, at
-    /// least one thread, so that the analyses that hold memory at once start
-    /// no more threads than there are processors. On one thread each, the two
-    /// analyses of 1920 by 1080 frames that fit would leave most processors
-    /// idle. The result is the same on any number of threads, as
-    /// `every_number_of_threads_gives_the_same_analysis` checks. See
+    /// The share of the processors for one analysis under `memory_limit::bytes()`,
+    /// split evenly across the largest number of equal analyses that fit at once,
+    /// at least one thread, so that the analyses that hold memory at once keep
+    /// the processors busy without oversubscribing them. The result is the same
+    /// on any number of threads, as `every_number_of_threads_gives_the_same_analysis`
+    /// checks. See
     /// `docs/adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md`.
     fn threads(&self) -> NonZeroUsize {
         let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-        let limit = memory_limit::bytes();
-        let share = u64::try_from(processors.get()).expect("a count of processors fits in u64")
-            * self.bytes.min(limit)
-            / limit;
-        usize::try_from(share)
-            .ok()
-            .and_then(NonZeroUsize::new)
-            .unwrap_or(NonZeroUsize::MIN)
+        threads_for(self.bytes, memory_limit::bytes(), processors)
     }
 }
 
@@ -567,16 +715,17 @@ impl Drop for AnalysisMemory {
 /// that limit; more would start more threads than a 4-processor runner has.
 const WORKERS_AT_THE_DEFAULT_LIMIT: u64 = 4;
 
-/// [`WORKERS_AT_THE_DEFAULT_LIMIT`] in proportion to `limit`, and exactly it
-/// under the default limit, at least one. A fixed number would leave a larger
-/// limit unused: under 5.4 GB on 24 processors, two analyses of Trace's
-/// broadcast videos, 1,875 MB each, take 8 threads each, and four of its
-/// videos for one rule set, 276 MB each, take one thread each. See
+/// [`WORKERS_AT_THE_DEFAULT_LIMIT`] in proportion to `limit`, capped at
+/// `processors` so a larger memory limit on a small machine never oversubscribes
+/// its processors, and at least one. See
 /// `docs/adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md`.
-fn workers_under(limit: u64) -> usize {
+fn workers_under(limit: u64, processors: NonZeroUsize) -> usize {
     let workers = u128::from(WORKERS_AT_THE_DEFAULT_LIMIT) * u128::from(limit)
         / u128::from(memory_limit::DEFAULT_BYTES);
-    usize::try_from(workers).unwrap_or(usize::MAX).max(1)
+    usize::try_from(workers)
+        .unwrap_or(usize::MAX)
+        .min(processors.get())
+        .max(1)
 }
 
 /// `analyse` applied to each of `items`, in their order. Threads take the
@@ -588,9 +737,28 @@ pub fn analyse_side_by_side<T: Sync, R: Send>(
     items: &[T],
     analyse: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
+    let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    analyse_side_by_side_with_workers(
+        workers_under(memory_limit::bytes(), processors),
+        items,
+        analyse,
+    )
+}
+
+/// `analyse` applied to each of `items`, in their order, on at most `max_workers`
+/// worker threads.
+pub fn analyse_side_by_side_with_workers<T: Sync, R: Send>(
+    max_workers: usize,
+    items: &[T],
+    analyse: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let worker_count = max_workers.min(items.len());
+    if worker_count <= 1 {
+        return items.iter().map(analyse).collect();
+    }
     let next = AtomicUsize::new(0);
     let mut found: Vec<(usize, R)> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..workers_under(memory_limit::bytes()).min(items.len()))
+        let workers: Vec<_> = (0..worker_count)
             .map(|_| {
                 scope.spawn(|| {
                     let mut found = Vec::new();
@@ -660,23 +828,44 @@ pub fn analyse_frames_on_threads(
     analyse_on(viewing_condition, frames, rule_sets, Some(threads))
 }
 
+/// Analyses a slice of already-built `frames` against `rule_sets` under `viewing_condition`,
+/// with the pattern rules of the rule sets.
+pub fn analyse_slice_with_patterns(
+    viewing_condition: ViewingCondition,
+    frames: &[Frame],
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    analyse_on(viewing_condition, frames.iter(), rule_sets, None)
+}
+
+/// Analyses a slice of already-built `frames` like [`analyse_slice_with_patterns`], with the
+/// work on each frame split over `threads` threads.
+pub fn analyse_slice_on_threads(
+    viewing_condition: ViewingCondition,
+    frames: &[Frame],
+    rule_sets: &[RuleSet],
+    threads: NonZeroUsize,
+) -> Analysis {
+    analyse_on(viewing_condition, frames.iter(), rule_sets, Some(threads))
+}
+
 /// Analyses `frames` on `threads` threads, or on its memory's share of the
 /// processors.
-fn analyse_on(
+fn analyse_on<F: Borrow<Frame>>(
     viewing_condition: ViewingCondition,
-    frames: impl Iterator<Item = Frame>,
+    frames: impl Iterator<Item = F>,
     rule_sets: &[RuleSet],
     threads: Option<NonZeroUsize>,
 ) -> Analysis {
     let mut frames = frames.peekable();
-    let format = *frames.peek().expect("at least one frame").format();
+    let format = *frames.peek().expect("at least one frame").borrow().format();
     let memory = AnalysisMemory::of(&format, rule_sets);
     let threads = threads.unwrap_or_else(|| memory.threads());
     let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
         .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("content the rule sets can measure");
     for frame in frames {
-        analyzer.push(&frame).expect("frames in order");
+        analyzer.push(frame.borrow()).expect("frames in order");
     }
     analyzer.finish().expect("at least one frame")
 }
@@ -988,17 +1177,14 @@ pub fn at_milliseconds<'a>(
     definition: &'a VideoDefinition,
     times: &'a [i64],
 ) -> impl Iterator<Item = Frame> + 'a {
-    let frames = definition.frames().expect("a definition that renders");
-    assert_eq!(frames.len(), times.len(), "one time per frame");
     let colour = colour_of(definition.colour_encoding);
-    frames.zip(times).map(move |(mut frame, &time)| {
-        frame.timestamp = time;
-        frame.time_base = Rational {
-            numerator: 1,
-            denominator: 1_000,
-        };
-        core_frame_as(frame, colour)
-    })
+    let time_base = TimeBase::new(1, 1_000).expect("a frame rate above zero");
+    let frames = CachedRenderedFrames::new(definition, colour, move |index| Timestamp {
+        pts: times[index],
+        time_base,
+    });
+    assert_eq!(frames.len(), times.len(), "one time per frame");
+    frames
 }
 
 /// The colours of a pixel that starts at `first` and changes to the other
@@ -1069,18 +1255,48 @@ pub fn kinds_at_milliseconds(definition: &VideoDefinition, times: &[i64]) -> Kin
 mod tests {
     use super::*;
 
+    fn cpus(count: usize) -> NonZeroUsize {
+        NonZeroUsize::new(count).expect("a positive processor count")
+    }
+
     #[test]
     fn the_default_limit_keeps_four_workers() {
-        assert_eq!(workers_under(1_800_000_000), 4);
+        assert_eq!(workers_under(1_800_000_000, cpus(24)), 4);
+        assert_eq!(workers_under(1_800_000_000, cpus(4)), 4);
     }
 
     #[test]
     fn three_times_the_default_limit_gets_three_times_the_workers() {
-        assert_eq!(workers_under(5_400_000_000), 12);
+        assert_eq!(workers_under(5_400_000_000, cpus(24)), 12);
     }
 
     #[test]
     fn a_limit_below_a_quarter_of_the_default_keeps_one_worker() {
-        assert_eq!(workers_under(400_000_000), 1);
+        assert_eq!(workers_under(400_000_000, cpus(24)), 1);
+    }
+
+    #[test]
+    fn workers_never_exceed_available_processors() {
+        assert_eq!(workers_under(3_600_000_000, cpus(4)), 4);
+        assert_eq!(workers_under(5_400_000_000, cpus(4)), 4);
+    }
+
+    #[test]
+    fn threads_split_processors_across_concurrent_analyses() {
+        // 1,875 MB under 3,600 MB fits only 1 analysis at a time, so it takes all 4 processors.
+        assert_eq!(threads_for(1_875_000_000, 3_600_000_000, cpus(4)), cpus(4));
+        // 1,875 MB under 5,400 MB fits 2 analyses at a time, so each takes 12 of 24 processors.
+        assert_eq!(
+            threads_for(1_875_000_000, 5_400_000_000, cpus(24)),
+            cpus(12)
+        );
+        // WCAG (674 MB) under 1,800 MB fits 2 analyses at a time, so each takes 2 of 4 processors.
+        assert_eq!(threads_for(674_000_000, 1_800_000_000, cpus(4)), cpus(2));
+        // Broadcast flash-only (1,485 MB) under 1,800 MB fits 1 analysis, taking all 4 processors.
+        assert_eq!(threads_for(1_485_000_000, 1_800_000_000, cpus(4)), cpus(4));
+        // Small analyses (276 MB) fit 6 at once under 1,800 MB, so each takes at least 1 thread.
+        assert_eq!(threads_for(276_000_000, 1_800_000_000, cpus(4)), cpus(1));
+        // An analysis larger than the limit runs alone and takes all processors.
+        assert_eq!(threads_for(2_000_000_000, 1_800_000_000, cpus(4)), cpus(4));
     }
 }

@@ -12,8 +12,9 @@ use seizurecheck_core::pattern::PatternKind;
 use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, WITH_A_PATTERN_RULE, drawn, drawn_analysis, drawn_at, found, largest,
-    on_four_threads,
+    ALL_FAIL, ALL_PASS, WITH_A_PATTERN_RULE, drawn_by_key, drawn_by_key_analysis, drawn_columns,
+    drawn_columns_analysis, drawn_columns_at, fill_row_from, found, largest, on_four_threads,
+    repeat_first_row,
 };
 
 /// One pixel, in 1,024ths of a pixel.
@@ -48,34 +49,43 @@ enum Pulse {
     Dark,
 }
 
-/// The code value at column `x` of frame `frame` of upright stripes of `period` pixels, code
-/// values 255 and 20, whose stripes pulse as `pulse` says. The stripes move a pixel to the right
-/// every `every` frames.
-fn pulsing(frame: u32, x: u32, period: i64, pulse: Pulse, every: Option<u32>) -> u16 {
-    let shift = every.map_or(0, |every| i64::from(frame / every) * PIXEL);
+/// The code value at column `x` of upright stripes of `period` pixels, code values 255 and 20,
+/// shifted by `shift` 1,024ths of a pixel and dipped by `dipped`, as `pulse` says.
+fn pulsing_with(dipped: u16, shift: i64, x: u32, period: i64, pulse: Pulse) -> u16 {
     let stripe = stripe_at(x, period, shift);
     match (pulse, stripe.rem_euclid(4)) {
-        (Pulse::Dark, 1 | 3) => 20 + 5 * dip(frame) / 3,
+        (Pulse::Dark, 1 | 3) => 20 + 5 * dipped / 3,
         (_, 1 | 3) => 20,
-        (Pulse::Opposite, 2) => 255 - (60 - dip(frame)),
-        (Pulse::Light | Pulse::Opposite, _) => 255 - dip(frame),
+        (Pulse::Opposite, 2) => 255 - (60 - dipped),
+        (Pulse::Light | Pulse::Opposite, _) => 255 - dipped,
         (Pulse::Dark, _) => 255,
     }
 }
 
-/// 45 frames of [`pulsing`] stripes over [`COLUMNS`] on a grey of 128.
-fn pulsing_over_columns(
+/// 45 frames of [`pulsing_with`] stripes over [`COLUMNS`] on a grey of 128, analysed against
+/// [`WITH_A_PATTERN_RULE`].
+fn pulsing_over_columns_analysis(
     period: i64,
     pulse: Pulse,
     every: Option<u32>,
-) -> impl Fn(u32, u32, u32) -> u16 {
-    move |frame, x, _| {
-        if COLUMNS.contains(&x) {
-            pulsing(frame, x, period, pulse, every)
-        } else {
-            128
-        }
-    }
+) -> seizurecheck_core::analysis::Analysis {
+    drawn_columns_analysis(
+        1_920,
+        1_080,
+        45,
+        |frame| {
+            let shift = every.map_or(0, |every| i64::from(frame / every) * PIXEL);
+            (dip(frame), shift)
+        },
+        |&(dipped, shift), x| {
+            if COLUMNS.contains(&x) {
+                pulsing_with(dipped, shift, x, period, pulse)
+            } else {
+                128
+            }
+        },
+        &WITH_A_PATTERN_RULE,
+    )
 }
 
 #[test]
@@ -83,15 +93,30 @@ fn stripes_that_pulse_in_place_are_changing() {
     // The issue's scene: the middle 1,440 x 720 pixels, half of the frame. The light stripes
     // of 60 pixels have 58 samples between their edges and a whole tile inside, which reads the
     // pulse from the tiles at the stripe's ends.
-    for period in [20, 120] {
-        let grey = move |frame, x, y| {
-            if (240..1_680).contains(&x) && (180..900).contains(&y) {
-                pulsing(frame, x, period, Pulse::Light, None)
-            } else {
-                128
-            }
-        };
-        let analysis = drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE);
+    let periods = [20, 120];
+    let analyses = on_four_threads(&periods, |&period| {
+        let row_len = 1_920 * 3;
+        drawn_by_key_analysis(
+            1_920,
+            1_080,
+            45,
+            dip,
+            |&dipped, samples| {
+                samples.fill(128);
+                let band = &mut samples[180 * row_len..900 * row_len];
+                fill_row_from(&mut band[..row_len], |x| {
+                    if (240..1_680).contains(&x) {
+                        pulsing_with(dipped, 0, x, period, Pulse::Light)
+                    } else {
+                        128
+                    }
+                });
+                repeat_first_row(band, row_len);
+            },
+            &WITH_A_PATTERN_RULE,
+        )
+    });
+    for (period, analysis) in periods.into_iter().zip(analyses) {
         assert_eq!(
             largest(&analysis, PatternKind::Changing),
             1_440 * 720,
@@ -116,8 +141,7 @@ fn stripes_that_pulse_in_opposite_phase_or_while_they_drift_and_dark_ones_are_ch
         (120, Pulse::Dark, None),
     ];
     let found = on_four_threads(&scenes, |&(period, pulse, every)| {
-        let grey = pulsing_over_columns(period, pulse, every);
-        let analysis = drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE);
+        let analysis = pulsing_over_columns_analysis(period, pulse, every);
         largest(&analysis, PatternKind::Changing)
     });
     // All of the columns, and the few pixels of the grey at their sides that the pattern takes
@@ -140,13 +164,7 @@ fn issue_234_light_stripes_of_two_and_three_pixels_that_pulse_are_changing() {
     // The pattern covers 30.6% of the frame. The stationary limit passes it and the
     // changing limit fails it.
     let analyses = on_four_threads(&[4, 6], |&period| {
-        drawn_analysis(
-            1_920,
-            1_080,
-            45,
-            pulsing_over_columns(period, Pulse::Light, None),
-            &WITH_A_PATTERN_RULE,
-        )
+        pulsing_over_columns_analysis(period, Pulse::Light, None)
     });
     for analysis in analyses {
         assert_eq!(found(&analysis).verdicts, ALL_FAIL);
@@ -158,18 +176,26 @@ fn issue_234_light_stripes_of_two_and_three_pixels_that_pulse_are_changing() {
 fn issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing() {
     let scenes = [(2, true), (-2, true), (2, false)];
     let analyses = on_four_threads(&scenes, |&(speed, pulses)| {
-        let grey = move |frame, x, _| {
-            if !COLUMNS.contains(&x) {
-                128
-            } else if stripe_at(x, 20, i64::from(frame) * speed * PIXEL) % 2 != 0 {
-                20
-            } else if pulses {
-                255 - dip(frame)
-            } else {
-                255
-            }
-        };
-        drawn_analysis(1_920, 1_080, 45, grey, &WITH_A_PATTERN_RULE)
+        drawn_columns_analysis(
+            1_920,
+            1_080,
+            45,
+            |frame| {
+                let shift = (i64::from(frame) * speed).rem_euclid(20) * PIXEL;
+                let dipped = if pulses { dip(frame) } else { 0 };
+                (shift, dipped)
+            },
+            |&(shift, dipped), x| {
+                if !COLUMNS.contains(&x) {
+                    128
+                } else if stripe_at(x, 20, shift) % 2 != 0 {
+                    20
+                } else {
+                    255 - dipped
+                }
+            },
+            &WITH_A_PATTERN_RULE,
+        )
     });
     for ((speed, pulses), analysis) in scenes.into_iter().zip(analyses) {
         let expected = if pulses { ALL_FAIL } else { ALL_PASS };
@@ -200,37 +226,55 @@ fn a_stripe_that_steps_back_within_half_a_second_pulses_at_every_rate() {
     // The light stripes step down and, `apart` frames later, back up. Less than 0.5 s apart
     // that is a pulse, and the stripes are changing over 31.25% of the frame, over the limit
     // of 25%; 0.5 s or more apart they are two steps of a stationary pattern.
-    for frame_rate in FRAME_RATES {
+    let cases: Vec<_> = FRAME_RATES
+        .into_iter()
+        .flat_map(|frame_rate| {
+            let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
+            [
+                (frame_rate, half_second - 1, ALL_FAIL),
+                (frame_rate, half_second, ALL_PASS),
+            ]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(frame_rate, apart, _)| {
         let half_second = i64::try_from(frame_rate.half_second).expect("a small count");
         let [per_second, seconds] = frame_rate.array();
-        let found = |apart: i64| {
-            let first = half_second + 1;
-            let times: Vec<i64> = (0..first + apart + half_second + 2).collect();
-            drawn_at(960, 540, [seconds, per_second], &times, |frame, x, _| {
-                dipping(x, (first..first + apart).contains(&i64::from(frame)))
-            })
-            .verdicts
-        };
-        assert_eq!(found(half_second - 1), ALL_FAIL, "{frame_rate:?}");
-        assert_eq!(found(half_second), ALL_PASS, "{frame_rate:?}");
+        let first = half_second + 1;
+        let times: Vec<i64> = (0..first + apart + half_second + 2).collect();
+        drawn_columns_at(
+            960,
+            540,
+            [seconds, per_second],
+            &times,
+            |frame| (first..first + apart).contains(&i64::from(frame)),
+            |&dipped, x| dipping(x, dipped),
+        )
+        .verdicts
+    });
+    for (&(frame_rate, _, expected), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, expected, "{frame_rate:?}");
     }
 }
 
 #[test]
 fn at_variable_frame_times_a_stripe_that_steps_back_within_half_a_second_pulses() {
     // The light stripes step down at 600 ms and back up 499 or 500 ms later.
-    let found = |apart: i64| {
+    let results = on_four_threads(&[499, 500], |&apart| {
         let times = variable_frame_times(&[600, 600 + apart], 1_800);
         let frame_at = |time: i64| times.iter().position(|&at| at == time).expect("a frame");
         let dipped = frame_at(600)..frame_at(600 + apart);
-        drawn_at(960, 540, [1, 1_000], &times, |frame, x, _| {
-            let frame = usize::try_from(frame).expect("a small count");
-            dipping(x, dipped.contains(&frame))
-        })
+        drawn_columns_at(
+            960,
+            540,
+            [1, 1_000],
+            &times,
+            |frame| dipped.contains(&usize::try_from(frame).expect("a small count")),
+            |&is_dipped, x| dipping(x, is_dipped),
+        )
         .verdicts
-    };
-    assert_eq!(found(499), ALL_FAIL);
-    assert_eq!(found(500), ALL_PASS);
+    });
+    assert_eq!(results[0], ALL_FAIL);
+    assert_eq!(results[1], ALL_PASS);
 }
 
 /// The code value of a scene that must pass at column `x`, row `y` of frame `frame`, inside
@@ -329,11 +373,12 @@ fn narrow(
 
 #[test]
 fn narrow_stripes_with_one_pixel_soft_edges_can_drift_without_pulsing() {
-    let analysis = drawn_analysis(
+    let analysis = drawn_columns_analysis(
         1_920,
         1_080,
         60,
-        |frame, x, _| {
+        |frame| frame,
+        |&frame, x| {
             if COLUMNS.contains(&x) {
                 narrow(frame, x, 4, 255, 0, 51, PIXEL)
             } else {
@@ -348,6 +393,104 @@ fn narrow_stripes_with_one_pixel_soft_edges_can_drift_without_pulsing() {
         "largest changing area in pixels: {}",
         largest(&analysis, PatternKind::Changing)
     );
+}
+
+fn passing_verdicts(scene: Scene, frames: u32) -> crate::support::Verdicts {
+    match scene {
+        Scene::Cut => {
+            drawn_by_key(
+                1_920,
+                1_080,
+                frames,
+                |frame| (30..60).contains(&frame),
+                |&level, samples| {
+                    let row_len = 1_920 * 3;
+                    if level {
+                        for (y, row) in samples.chunks_exact_mut(row_len).enumerate() {
+                            let stripe = if y % 20 < 10 { 120 } else { 0 };
+                            fill_row_from(row, |x| if COLUMNS.contains(&x) { stripe } else { 128 });
+                        }
+                    } else {
+                        fill_row_from(&mut samples[..row_len], |x| {
+                            if COLUMNS.contains(&x) {
+                                passing(Scene::Cut, 0, x, 0)
+                            } else {
+                                128
+                            }
+                        });
+                        repeat_first_row(samples, row_len);
+                    }
+                },
+            )
+            .verdicts
+        }
+        Scene::Fade => {
+            drawn_columns(
+                1_920,
+                1_080,
+                frames,
+                |frame| frame.min(30).min(120_u32.saturating_sub(frame)),
+                |&thirtieths, x| {
+                    if !COLUMNS.contains(&x) {
+                        128
+                    } else if stripe_at(x, 20, 0) % 2 == 0 {
+                        u16::try_from(255 * thirtieths / 30).expect("a code value")
+                    } else {
+                        0
+                    }
+                },
+            )
+            .verdicts
+        }
+        Scene::TwoLevels => {
+            drawn_columns(
+                1_920,
+                1_080,
+                frames,
+                |frame| frame / 5,
+                |&step, x| {
+                    if COLUMNS.contains(&x) {
+                        passing(Scene::TwoLevels, step * 5, x, 0)
+                    } else {
+                        128
+                    }
+                },
+            )
+            .verdicts
+        }
+        Scene::Step => {
+            drawn_columns(
+                1_920,
+                1_080,
+                frames,
+                |frame| frame < 20,
+                |&before, x| {
+                    if COLUMNS.contains(&x) {
+                        passing(Scene::Step, if before { 0 } else { 20 }, x, 0)
+                    } else {
+                        128
+                    }
+                },
+            )
+            .verdicts
+        }
+        Scene::Narrow { .. } => {
+            drawn_columns(
+                1_920,
+                1_080,
+                frames,
+                |frame| frame,
+                |&frame, x| {
+                    if COLUMNS.contains(&x) {
+                        passing(scene, frame, x, 0)
+                    } else {
+                        128
+                    }
+                },
+            )
+            .verdicts
+        }
+    }
 }
 
 #[test]
@@ -372,16 +515,7 @@ fn a_fade_a_cut_a_drift_of_two_levels_and_a_step_pass() {
             }
         }
     }
-    let found = on_four_threads(&scenes, |&(scene, frames)| {
-        drawn(1_920, 1_080, frames, move |frame, x, y| {
-            if COLUMNS.contains(&x) {
-                passing(scene, frame, x, y)
-            } else {
-                128
-            }
-        })
-        .verdicts
-    });
+    let found = on_four_threads(&scenes, |&(scene, frames)| passing_verdicts(scene, frames));
     for ((scene, _), verdicts) in scenes.iter().zip(found) {
         assert_eq!(verdicts, ALL_PASS, "{scene:?}");
     }
@@ -389,22 +523,26 @@ fn a_fade_a_cut_a_drift_of_two_levels_and_a_step_pass() {
 
 #[test]
 fn issue_241_single_pixel_light_lines_pulsing_in_place_are_changing() {
-    for period in [4, 6, 8, 12, 20] {
-        let analysis = drawn_analysis(
+    let periods = [4, 6, 8, 12, 20];
+    let analyses = on_four_threads(&periods, |&period| {
+        drawn_columns_analysis(
             1_920,
             1_080,
             45,
-            |frame, x, _| {
+            dip,
+            |&dipped, x| {
                 if !COLUMNS.contains(&x) {
                     128
                 } else if (x - COLUMNS.start).is_multiple_of(period) {
-                    255 - dip(frame)
+                    255 - dipped
                 } else {
                     20
                 }
             },
             &WITH_A_PATTERN_RULE,
-        );
+        )
+    });
+    for (period, analysis) in periods.into_iter().zip(analyses) {
         assert_eq!(
             found(&analysis).verdicts,
             ALL_FAIL,
@@ -417,15 +555,16 @@ fn issue_241_single_pixel_light_lines_pulsing_in_place_are_changing() {
 
 #[test]
 fn issue_241_softened_stationary_pulse_is_changing() {
-    let analysis = drawn_analysis(
+    let analysis = drawn_columns_analysis(
         640,
         128,
         54,
-        |frame, x, _| {
+        dip,
+        |&dipped, x| {
             if !(100..300).contains(&x) {
                 return 128;
             }
-            let peak = 255 - dip(frame);
+            let peak = 255 - dipped;
             match (x - 100) % 4 {
                 0 | 2 => peak / 2,
                 1 => peak,
@@ -450,15 +589,16 @@ fn issue_241_single_pixel_lines_that_are_still_or_step_once_pass() {
         .flat_map(|period| [(period, false), (period, true)])
         .collect();
     let analyses = on_four_threads(&scenes, |&(period, step)| {
-        drawn_analysis(
+        drawn_columns_analysis(
             1_920,
             1_080,
             45,
-            |frame, x, _| {
+            |frame| step && frame >= 20,
+            |&stepped, x| {
                 if !COLUMNS.contains(&x) {
                     128
                 } else if (x - COLUMNS.start).is_multiple_of(period) {
-                    if step && frame >= 20 { 195 } else { 255 }
+                    if stepped { 195 } else { 255 }
                 } else {
                     20
                 }

@@ -20,7 +20,9 @@
 use seizurecheck_core::pattern::PatternWarningKind::FlowingPattern;
 use seizurecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
-use crate::support::{ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, layer, rect, upright_stripes};
+use crate::support::{
+    ALL_FAIL, ALL_PASS, Found, Layered, Verdicts, layer, on_four_threads, rect, upright_stripes,
+};
 
 /// Stripes with a period of 20 pixels whose normal is turned by `degrees` from the rows:
 /// 0 is upright, 90 level. The weights are 1024 times the cosine and sine.
@@ -128,22 +130,19 @@ fn a_changing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles() 
     // Unaligned: 888 x 584 = 518,592 pixels, 25.009%, from column and row 106, and the same
     // turned, so that every side ends 2 lines after a tile edge. Aligned: 624 x 832 = 519,168,
     // 25.037%, from column and row 112.
-    for degrees in ANGLES {
-        assert_eq!(
-            reversing(degrees, rect(106, 106, 888, 584)),
-            ALL_FAIL,
-            "unaligned, {degrees} degrees"
-        );
-        assert_eq!(
-            reversing(degrees, rect(106, 106, 584, 888)),
-            ALL_FAIL,
-            "unaligned and turned, {degrees} degrees"
-        );
-        assert_eq!(
-            reversing(degrees, rect(112, 112, 624, 832)),
-            ALL_FAIL,
-            "aligned, {degrees} degrees"
-        );
+    let cases: Vec<_> = ANGLES
+        .into_iter()
+        .flat_map(|degrees| {
+            [
+                ("unaligned", degrees, rect(106, 106, 888, 584)),
+                ("unaligned and turned", degrees, rect(106, 106, 584, 888)),
+                ("aligned", degrees, rect(112, 112, 624, 832)),
+            ]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(_, degrees, shape)| reversing(degrees, shape));
+    for (&(label, degrees, _), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "{label}, {degrees} degrees");
     }
 }
 
@@ -154,25 +153,22 @@ fn an_oscillating_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tile
     // cuts them, a tile that holds the last 2 columns sees few flips and is stationary, which
     // loses up to 0.021% of the frame, see the known limits of
     // `docs/architecture/pattern-model.md`.
+    let mut cases = Vec::new();
     for degrees in [0, 90] {
         for shape in [
             rect(110, 110, 804, 645),
             rect(106, 106, 888, 584),
             rect(106, 106, 584, 888),
         ] {
-            assert_eq!(
-                oscillating(degrees, shape),
-                ALL_FAIL,
-                "{degrees} degrees, {shape:?}"
-            );
+            cases.push((degrees, shape));
         }
     }
     for degrees in ANGLES {
-        assert_eq!(
-            oscillating(degrees, rect(112, 112, 624, 832)),
-            ALL_FAIL,
-            "aligned, {degrees} degrees"
-        );
+        cases.push((degrees, rect(112, 112, 624, 832)));
+    }
+    let results = on_four_threads(&cases, |&(degrees, shape)| oscillating(degrees, shape));
+    for (&(degrees, shape), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "{degrees} degrees, {shape:?}");
     }
 }
 
@@ -181,14 +177,19 @@ fn a_flashing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles() 
     // Stripes shown for 6 frames and gone for 6, 2.5 times a second, over the rectangles of the
     // reversing patterns. Every pixel returns to what it was, so every tile flashes and is
     // changing, end tiles included.
-    for degrees in ANGLES {
-        for shape in [rect(110, 110, 804, 645), rect(106, 106, 888, 584)] {
-            assert_eq!(
-                moving(degrees, shape, 30, Motion::Flash { on: 6, off: 6 }).verdicts,
-                ALL_FAIL,
-                "{degrees} degrees, {shape:?}"
-            );
-        }
+    let cases: Vec<_> = ANGLES
+        .into_iter()
+        .flat_map(|degrees| {
+            [rect(110, 110, 804, 645), rect(106, 106, 888, 584)]
+                .into_iter()
+                .map(move |shape| (degrees, shape))
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(degrees, shape)| {
+        moving(degrees, shape, 30, Motion::Flash { on: 6, off: 6 }).verdicts
+    });
+    for (&(degrees, shape), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "{degrees} degrees, {shape:?}");
     }
 }
 
@@ -196,21 +197,18 @@ fn a_flashing_pattern_over_a_quarter_fails_wherever_it_lies_against_the_tiles() 
 fn an_oscillating_pattern_at_or_under_a_quarter_passes_wherever_it_lies_against_the_tiles() {
     // The rectangles of the reversing patterns at or under the limit: 24.992% unaligned and
     // exactly 25% on tile edges.
+    let mut cases = Vec::new();
     for degrees in [0, 90] {
         for shape in [rect(106, 106, 681, 761), rect(106, 106, 761, 681)] {
-            assert_eq!(
-                oscillating(degrees, shape),
-                ALL_PASS,
-                "{degrees} degrees, {shape:?}"
-            );
+            cases.push((degrees, shape));
         }
     }
     for degrees in ANGLES {
-        assert_eq!(
-            oscillating(degrees, rect(144, 112, 1_200, 432)),
-            ALL_PASS,
-            "aligned, {degrees} degrees"
-        );
+        cases.push((degrees, rect(144, 112, 1_200, 432)));
+    }
+    let results = on_four_threads(&cases, |&(degrees, shape)| oscillating(degrees, shape));
+    for (&(degrees, shape), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_PASS, "{degrees} degrees, {shape:?}");
     }
 }
 
@@ -220,12 +218,10 @@ fn a_changing_pattern_over_a_quarter_fails_wherever_its_first_tile_column_starts
     // the first or last pixels of the stripes. The 888 x 584 pixels from row 106 move right
     // across a whole tile, 25.009% of the frame each. The columns left out cut a stripe at one
     // end to 1 or 2 pixels, which are no pattern pixels, still or not.
-    for left in [96, 97, 100, 101, 102, 105, 106, 107, 110, 111] {
-        assert_eq!(
-            reversing(0, rect(left, 106, 888, 584)),
-            ALL_FAIL,
-            "from column {left}"
-        );
+    let lefts = [96, 97, 100, 101, 102, 105, 106, 107, 110, 111];
+    let results = on_four_threads(&lefts, |&left| reversing(0, rect(left, 106, 888, 584)));
+    for (left, verdicts) in lefts.into_iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "from column {left}");
     }
 }
 
@@ -233,22 +229,19 @@ fn a_changing_pattern_over_a_quarter_fails_wherever_its_first_tile_column_starts
 fn a_changing_pattern_at_or_under_a_quarter_passes_wherever_it_lies_against_the_tiles() {
     // Unaligned: 681 x 761 = 518,241 pixels, 24.992%, from column and row 106, and the same
     // turned. Aligned: 1,200 x 432 = 518,400, exactly 25%, from column 144 and row 112.
-    for degrees in ANGLES {
-        assert_eq!(
-            reversing(degrees, rect(106, 106, 681, 761)),
-            ALL_PASS,
-            "unaligned, {degrees} degrees"
-        );
-        assert_eq!(
-            reversing(degrees, rect(106, 106, 761, 681)),
-            ALL_PASS,
-            "unaligned and turned, {degrees} degrees"
-        );
-        assert_eq!(
-            reversing(degrees, rect(144, 112, 1_200, 432)),
-            ALL_PASS,
-            "aligned, {degrees} degrees"
-        );
+    let cases: Vec<_> = ANGLES
+        .into_iter()
+        .flat_map(|degrees| {
+            [
+                ("unaligned", degrees, rect(106, 106, 681, 761)),
+                ("unaligned and turned", degrees, rect(106, 106, 761, 681)),
+                ("aligned", degrees, rect(144, 112, 1_200, 432)),
+            ]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(_, degrees, shape)| reversing(degrees, shape));
+    for (&(label, degrees, _), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_PASS, "{label}, {degrees} degrees");
     }
 }
 
@@ -257,17 +250,18 @@ fn a_stationary_pattern_over_40_percent_fails_wherever_it_lies_against_the_tiles
     // Unaligned: 1,428 x 581 = 829,668 pixels, 40.011%, from column 110 and row 126. Aligned:
     // 1,104 x 752 = 830,208, 40.037%, from column and row 112. ISO 9241-391 counts a stationary
     // pattern from 9 pairs, and these have more.
-    for degrees in ANGLES {
-        assert_eq!(
-            still(degrees, rect(110, 126, 1_428, 581)),
-            ALL_FAIL,
-            "unaligned, {degrees} degrees"
-        );
-        assert_eq!(
-            still(degrees, rect(112, 112, 1_104, 752)),
-            ALL_FAIL,
-            "aligned, {degrees} degrees"
-        );
+    let cases: Vec<_> = ANGLES
+        .into_iter()
+        .flat_map(|degrees| {
+            [
+                ("unaligned", degrees, rect(110, 126, 1_428, 581)),
+                ("aligned", degrees, rect(112, 112, 1_104, 752)),
+            ]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(_, degrees, shape)| still(degrees, shape));
+    for (&(label, degrees, _), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "{label}, {degrees} degrees");
     }
 }
 
@@ -275,17 +269,18 @@ fn a_stationary_pattern_over_40_percent_fails_wherever_it_lies_against_the_tiles
 fn a_stationary_pattern_at_or_under_40_percent_passes_wherever_it_lies_against_the_tiles() {
     // Unaligned: 1,556 x 533 = 829,348 pixels, 39.996%, from column and row 110. Aligned:
     // 1,440 x 576 = 829,440, exactly 40%, from column 144 and row 112.
-    for degrees in ANGLES {
-        assert_eq!(
-            still(degrees, rect(110, 110, 1_556, 533)),
-            ALL_PASS,
-            "unaligned, {degrees} degrees"
-        );
-        assert_eq!(
-            still(degrees, rect(144, 112, 1_440, 576)),
-            ALL_PASS,
-            "aligned, {degrees} degrees"
-        );
+    let cases: Vec<_> = ANGLES
+        .into_iter()
+        .flat_map(|degrees| {
+            [
+                ("unaligned", degrees, rect(110, 110, 1_556, 533)),
+                ("aligned", degrees, rect(144, 112, 1_440, 576)),
+            ]
+        })
+        .collect();
+    let results = on_four_threads(&cases, |&(_, degrees, shape)| still(degrees, shape));
+    for (&(label, degrees, _), verdicts) in cases.iter().zip(results) {
+        assert_eq!(verdicts, ALL_PASS, "{label}, {degrees} degrees");
     }
 }
 
@@ -294,12 +289,10 @@ fn a_changing_pattern_over_a_quarter_fails_at_every_row_its_last_tile_row_can_en
     // Upright stripes are found along rows, and a row agrees with the row below it, so the
     // bottom edge is where a tile row holds the pattern's last rows. The 888 x 584 pixels from
     // column 106 move down one row at a time across a whole tile, 25.009% of the frame each.
-    for top in 106..122 {
-        assert_eq!(
-            reversing(0, rect(106, top, 888, 584)),
-            ALL_FAIL,
-            "from row {top}"
-        );
+    let tops: Vec<u32> = (106..122).collect();
+    let results = on_four_threads(&tops, |&top| reversing(0, rect(106, top, 888, 584)));
+    for (top, verdicts) in tops.into_iter().zip(results) {
+        assert_eq!(verdicts, ALL_FAIL, "from row {top}");
     }
 }
 
@@ -324,13 +317,14 @@ fn a_drifting_pattern_whose_end_tiles_hold_two_lines_of_a_stripe_flows() {
         verdicts: ALL_PASS,
         warnings: core::array::from_fn(|_| vec![FlowingPattern]),
     };
-    for degrees in ANGLES {
-        for sign in [1, -1] {
-            assert_eq!(
-                drifting(degrees, rect(110, 110, 1_604, 852), sign),
-                flowing,
-                "{degrees} degrees, direction {sign}"
-            );
-        }
+    let cases: Vec<_> = ANGLES
+        .into_iter()
+        .flat_map(|degrees| [1, -1].into_iter().map(move |sign| (degrees, sign)))
+        .collect();
+    let results = on_four_threads(&cases, |&(degrees, sign)| {
+        drifting(degrees, rect(110, 110, 1_604, 852), sign)
+    });
+    for (&(degrees, sign), found) in cases.iter().zip(results) {
+        assert_eq!(found, flowing, "{degrees} degrees, direction {sign}");
     }
 }

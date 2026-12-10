@@ -4,6 +4,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::render::Frames;
 
@@ -51,7 +52,7 @@ pub enum ColourEncoding {
 pub struct Mask {
     width: u32,
     height: u32,
-    covered: Vec<bool>,
+    covered: Arc<[bool]>,
 }
 
 impl Mask {
@@ -71,7 +72,7 @@ impl Mask {
         Ok(Self {
             width,
             height,
-            covered,
+            covered: Arc::from(covered),
         })
     }
 

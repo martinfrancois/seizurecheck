@@ -9,13 +9,14 @@
 
 pub mod format;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-use crate::definition::{ColourEncoding, Layer, Rational, VideoDefinition};
+use crate::definition::{ColourEncoding, Layer, Mask, Rational, VideoDefinition};
 use format::{DefinitionFile, FormatError};
 
 /// The limits seizurecheck checks a video against for one standard, or for the Trace Center 2024
@@ -318,8 +319,7 @@ impl TraceMedia {
             .map_err(|error| TraceError::format(&test.path, &error))?;
         let mut layers = Vec::new();
         for (mask_path, pattern_path) in &test.layers {
-            let mask = format::read_mask(&read_bytes(mask_path)?)
-                .map_err(|error| TraceError::format(mask_path, &error))?;
+            let mask = read_cached_mask(mask_path)?;
             let colours = format::read_pattern(&read_bytes(pattern_path)?)
                 .map_err(|error| TraceError::format(pattern_path, &error))?
                 .into_iter()
@@ -514,6 +514,35 @@ fn definition_names(directory: &Path) -> Result<BTreeSet<String>, TraceError> {
         }
     }
     Ok(names)
+}
+
+/// Definitions in the pinned Trace set often use identical masks. Share their decoded pixels.
+fn read_cached_mask(path: &Path) -> Result<Mask, TraceError> {
+    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, Mask>>> = OnceLock::new();
+    let bytes = read_bytes(path)?;
+    let decode = || format::read_mask(&bytes).map_err(|error| TraceError::format(path, &error));
+    if !path.starts_with(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/vendor/pse-test-media"
+    )) {
+        return decode();
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(mask) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&bytes)
+        .cloned()
+    {
+        return Ok(mask);
+    }
+    let mask = decode()?;
+    Ok(cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(bytes)
+        .or_insert(mask)
+        .clone())
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>, TraceError> {

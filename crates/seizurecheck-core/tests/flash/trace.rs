@@ -21,7 +21,7 @@ use seizurecheck_testgen::trace::{
 };
 
 use crate::support::{
-    BROADCAST, Fail, Pass, analyse_side_by_side, analyse_with_patterns, flash_verdict,
+    BROADCAST, Fail, Pass, analyse, analyse_side_by_side, analyse_with_patterns, flash_verdict,
 };
 
 /// The sets whose lists state a result for luminance flashes or red
@@ -584,7 +584,7 @@ fn the_eight_broadcast_trace_dispositions_agree_with_their_lists_without_one_two
                 assert!(changed > 0, "{set}/{name}");
             }
         }
-        let controlled = analyse_with_patterns(&control, &BROADCAST);
+        let controlled = analyse(&control, &BROADCAST);
         assert_eq!(controlled.results.len(), 3, "{set}/{name}");
         for result in &controlled.results {
             let standard = result.rule_set.standard;
