@@ -740,7 +740,7 @@ How the work is run:
 - [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
   until the maintainer declares 1.0.0, and each one is marked in the version and the changelog
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
-  contributors claim an issue with `/take` through martinfrancois's shared claim workflows
+  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388
 - [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
   the pull request template and the issue forms ask for the AI prompts, and an outside
   contributor's pull request waits until its author ticks the understanding box
@@ -880,10 +880,11 @@ committed.
 
 - [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
   state through GitHub's status field, and labels say its priority, its size and why it waits,
-  narrowed by ADR 0372
+  narrowed by ADR 0372 and ADR 0388
 - [ADR 0372](adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md): a
   workflow runs the issue audit and sets the status itself where the rules leave one choice,
-  narrowed by ADR 0382
+  narrowed by ADR 0382 and ADR 0388
+- [ADR 0388](adr/0388-todo-and-contributor-eligibility.md) records when work enters Todo and who can claim it.
 - [ADR 0382](adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md): pull
   requests signal the issue audit on the default branch
 - [ADR 0310](adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md): long

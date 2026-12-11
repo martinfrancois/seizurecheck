@@ -1,6 +1,6 @@
 name: Claim issue
 
-# `/take` on an issue with `help wanted` or `good first issue` assigns it to the commenter, up to
+# `/take` on an issue with `help wanted` assigns it to the commenter, up to
 # 3 open issues per contributor; see "Solve an issue" in CONTRIBUTING.md. The logic lives in the
 # shared workflows in martinfrancois/.github. The reasons are in
 # docs/adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md
@@ -16,6 +16,9 @@ jobs:
     permissions:
       issues: write
       pull-requests: read
-    uses: martinfrancois/.github/.github/workflows/claim-issue.yml@68636afb7ff462c30f2594c15d3cfe127e0b3e65 # v1.2.0
+    uses: martinfrancois/.github/.github/workflows/claim-issue.yml@423c307b43882072b0dcb6a3e091d483d9dca059 # v1.3.0
     with:
       max-open-claims: 3
+      claim-labels: help wanted
+      blocking-labels: blocked,needs triage
+      available-issues-url: https://github.com/martinfrancois/seizurecheck/issues?q=is%3Aissue%20is%3Aopen%20status%3ATodo%20label%3A%22help%20wanted%22%20no%3Aassignee

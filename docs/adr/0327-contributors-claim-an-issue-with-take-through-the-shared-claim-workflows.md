@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Contributors claim an issue with /take through the shared claim workflows
 
+Narrowed by [ADR 0388](0388-todo-and-contributor-eligibility.md), which separates readiness to start from eligibility for outside contributions.
+
 ## Context and Problem Statement
 
 On the public repository, outside contributors pick issues to work on. Two people who start on

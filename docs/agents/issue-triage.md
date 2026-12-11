@@ -22,8 +22,8 @@ agents who work on issues still run the audit before they call their work done.
 | Area | a label where one fits | `flash`, `pattern`, `decoder`, `testing`, `release` |
 | Marks | a label where it holds | `documented limit`, `release blocker`, `needs triage`, `question` |
 
-An issue that came in through an issue form carries `needs triage` instead of a status, a
-priority and a size until it is triaged, as
+An issue that came in through an issue form carries `needs triage` and stays in Backlog without a
+priority or size until it is triaged, as
 [New issues from the issue forms](#new-issues-from-the-issue-forms) says. The description of each
 label says what it means: `gh label list`. A `release blocker` always has
 `priority high`.
@@ -38,8 +38,8 @@ The status is GitHub's status field of the issue. Never use a label or a project
 
 | Status | Meaning |
 | --- | --- |
-| Backlog | Accepted, and nobody plans to start it now. Every blocked issue is here. |
-| Todo | Ready and next in line. |
+| Backlog | Waiting for triage, an external blocker or an open dependency. |
+| Todo | Triaged, unassigned and ready to start. |
 | In progress | Someone is working on it and is assigned to it. |
 | In review | A pull request that closes it is open, and somebody is assigned to the issue. |
 | Done | Closed, and every point of its "Done means" holds. A merged pull request that says `Closes #<number>` sets it. |
@@ -55,7 +55,7 @@ The status is only worth reading when everyone who works on an issue moves it. D
 the moment it happens, not at the end.
 
 1. Before the first change, take the issue: `ci/issue.sh start <number>`. It assigns the account
-   you act as, sets In progress and removes `help wanted` and `good first issue`. A coding agent
+   you act as and sets In progress. A coding agent
    assigns the account it acts as, so an agent that works for the maintainer assigns the maintainer.
    The command refuses an issue that somebody else holds, that has `blocked`, or that waits for an
    open issue.
@@ -69,17 +69,15 @@ the moment it happens, not at the end.
    you tried, what you measured, what you learned and what is left, so the next person does not
    repeat it. If the work showed that the issue cannot go on, record the wait first, as
    [Blocked issues](#blocked-issues) says: `blocked` and the reason, or a "blocked by" link to
-   the issue it waits for. Then give the issue back: `ci/issue.sh stop <number> todo`, or
-   `backlog` when it is blocked or nobody should start it next. The command unassigns you, sets
-   the status, and adds `help wanted` when the issue is free to take. When somebody else is
-   assigned too, it only unassigns you.
+   the issue it waits for. Give the issue back with `ci/issue.sh stop <number>`. When the last assignee leaves,
+   ready work returns to Todo. A blocker keeps it in Backlog.
 5. Before you call your work done, run `ci/issue.sh audit` and fix what it lists, until it
    reports nothing.
 
 An account that may not assign people or set a status cannot do these steps itself. Such an
 account claims the issue with `/take`, as
 [CONTRIBUTING.md](../../CONTRIBUTING.md#solve-an-issue) says: the claim bot assigns it when the
-issue has `help wanted` or `good first issue` and nobody holds it, and otherwise replies with the
+issue has `help wanted` and nobody holds it, and otherwise replies with the
 reason. `ci/issue.sh start <number> "<note>"` writes that `/take` comment for such an account,
 with the note on the next line. Put into the note what a reader should know, for example that a
 coding agent does the work. `ci/issue.sh stop` writes a comment that you stopped. Add what you
@@ -87,12 +85,8 @@ learned in a comment of your own.
 
 The claim bots change only the assignee, and the workflow of
 [What the workflow corrects](#what-the-workflow-corrects) does the rest in the run that follows
-theirs, as the table there says: a claimed issue goes to In progress and loses `help wanted` and
-`good first issue`, and an issue In progress whose last assignee the reminder bot removed goes back
-to Todo, or Backlog when it is blocked, with `help wanted` again unless it is blocked or waits for
-an open issue. An issue with `needs triage`, or one that an open pull request closes, stays as it
-is. When a contributor says they stopped, a maintainer unassigns them where the bot did
-not, and the workflow does the same for that issue.
+theirs. If a contributor stops before the inactivity timeout, a maintainer can unassign them.
+The contributor label stays through assignment and release.
 
 ## What the workflow corrects
 
@@ -106,14 +100,19 @@ not, and the workflow does the same for that issue.
 - once a day, and by hand from the Actions tab.
 
 `correct` reads every open issue as it is at that moment, whatever event started the run, and
-sets the status where this page leaves one choice. Here an issue can start when it is not blocked,
-no issue that blocks it is open and it does not have `needs triage`.
+sets the status from the current blockers, triage labels, assignees and closing pull requests.
 
-| The issue | Becomes |
+| The issue | Status |
 | --- | --- |
-| Assigned, Backlog or Todo, can start, and no open pull request closes it | In progress, without `help wanted` and `good first issue` |
-| Assigned, Backlog, Todo or In progress, can start, and an open pull request closes it | In review, without `help wanted` and `good first issue` |
-| In progress, nobody assigned, without `needs triage`, and no open pull request closes it | Todo, or Backlog when it is blocked; with `help wanted` when it can start, and without `help wanted` and `good first issue` when it waits |
+| External blocker or open blocking issue | Backlog |
+| Triaged, ready, no assignee and no open closing pull request | Todo |
+| Assigned and ready, without an open closing pull request | In progress |
+| Assigned and ready, with an open closing pull request | In review |
+
+A new issue from a form waits for triage. If a closing pull request is open without an
+assignee, the issue stays in Backlog and the audit asks for an assignee. GitHub has no issue workflow
+trigger for editing a dependency link. Run `ci/issue.sh status <number>` after changing
+a link to update it immediately. The scheduled audit also picks it up.
 
 The audit lists the remaining issues in its summary and fails. A GitHub API error also fails the
 run and prints the error in its log. The audit runs on the default branch. Only the signal
@@ -160,43 +159,43 @@ An issue that cannot start because of something outside the issues of this repos
   maintainer can answer it without looking anything up: the options, what each one changes, and your
   recommendation.
 - A wait for another issue of this repository is GitHub's "blocked by" relationship to that
-  issue, and that wait alone does not get the `blocked` label. Such an issue may stay in Todo when
-  it is next in line, and nobody starts it while the other issue is open. An issue that waits for
-  both kinds of thing has both.
-- When the wait is over, remove `blocked` and the reason, set Todo or Backlog, and add
-  `help wanted`.
+  issue. The issue stays in Backlog until the dependency closes.
+- When an external blocker clears, remove `blocked` and the reason. Reassess whether to
+  offer the work to outside contributors.
 
 ## Issues open to take
 
-- Every issue that is ready and that nobody works on has `help wanted`: its status is Backlog or
-  Todo, it is not blocked, no issue that blocks it is open, and nobody is assigned.
+- Add `help wanted` only after checking that an outside contributor can implement and verify
+  the issue using the repository and accessible inputs. Keep it off work that needs private
+  recordings, the maintainer's account, or a decision only the maintainer can make.
+- Keep that decision through assignment. The contributor list filters for unassigned Todo
+  issues with `help wanted`. Only this label enables `/take`.
 - `good first issue` goes on a ready issue when a newcomer, or a coding agent told only to
   implement the issue, would in about four of five attempts open a pull request that needs no
   comment from a reviewer. That takes a small, clear and low-risk issue that depends on no open
   decision. Judge it when you set the labels, not later.
-- An issue that is blocked, taken or waiting for another issue has neither label.
+- A blocked or untriaged issue has neither label. Use `good first issue` only with `help wanted`.
 
 ## New issues from the issue forms
 
 Both issue forms add `needs triage` besides `bug` or `enhancement`, so every issue that comes in
-through them starts with it. Such an issue has no status, no priority and no size yet, and it has
-neither `help wanted` nor `good first issue`, so nobody can claim it with `/take` and nobody
-starts it. The audit lists it until it is triaged:
+through them starts with it. Keep outside reports in Backlog with `needs triage` until a
+triager has read the report, checked the current behaviour and searched open and closed issues.
+Decide whether the proposed change serves the project's users and fits its scope.
 
-1. Read the issue. If another issue covers it, close it as a duplicate with a link to that issue.
-   If it asks for something seizurecheck will not do, close it as not planned and say why. Remove
-   `needs triage` from the closed issue too.
+1. Begin every triage comment on an outside report with `@reporter` (their actual login) and
+   thank them for what they reported. For a duplicate, link the canonical issue and explain the
+   overlap before closing as Duplicate. For an unwanted change, explain the project decision
+   and close as Not planned. When the evidence is insufficient, ask the specific questions that
+   would settle the decision. Keep the issue in Backlog with `needs triage` and revisit it after
+   the reporter replies. Remove the intake label when closing or accepting a report.
 2. Otherwise set one priority, one size, the labels that fit, and `blocked` with its reason or a
    "blocked by" link where it waits, as for any other issue. Make the title or the body clearer
    where a reader would have to guess.
-3. Set the status: `ci/issue.sh status <number> backlog`, or `todo` when it is next in line.
-4. Remove the label last, in the same edit that offers the issue when it is ready:
-   `gh issue edit <number> --remove-label "needs triage" --add-label "help wanted"`, with
-   `good first issue` too where it applies, or only `--remove-label "needs triage"` when it is
-   blocked or waits for an issue. The claim bot looks only at `help wanted` and
-   `good first issue`, so an issue offered before this step could be claimed half triaged. An
-   issue loses `needs triage` only here, and it never gets it back.
-5. Run `ci/issue.sh audit`.
+3. Remove `needs triage` last. In the same edit, add `help wanted` only when the issue
+   is ready and an outside contributor can complete it. Add `good first issue` if appropriate.
+4. Run `ci/issue.sh status <number>` and `ci/issue.sh audit`. The issue workflow also
+   sets the status when the labels change.
 
 ## Creating an issue
 
@@ -212,16 +211,14 @@ starts it. The audit lists it until it is triaged:
    exception. No automation reads these boxes.
 3. Give `gh issue create` the whole label set of the table at the top:
    `--label "bug,missed hazard,decoder,priority medium,size M,help wanted"`. Leave `help wanted`
-   out when the issue is blocked or will wait for another issue.
-4. Set the status right after: `ci/issue.sh status <number> backlog`, or `todo` when it is next
-   in line.
-5. Link the issues it waits for with "blocked by".
+   out for blocked work, outstanding dependencies and maintainer-only tasks.
+4. Link the issues it waits for with "blocked by".
+5. Run `ci/issue.sh status <number>` to apply the status immediately.
 6. Run `ci/issue.sh audit`.
 
 A problem you find that does not belong to your task gets its own issue this way, in the
-repository it lives in. So does every step that is left for the maintainer: assign it to the
-maintainer, add `blocked` and `needs human review`, and link it from the pull request. Without
-`blocked`, the workflow would set it In progress as soon as he is assigned.
+repository it lives in. Keep actionable maintainer work in Todo without `help wanted` until the maintainer
+starts it. If a prerequisite prevents the work from starting, record the blocker.
 
 ## A triage sweep
 

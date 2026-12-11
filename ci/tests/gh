@@ -18,6 +18,10 @@ if [ "${1:-}" = issue ] && [ "${2:-}" = edit ]; then
   { printf 'issue edit'; printf ' [%s]' "$@"; echo; } >>"$GH_FAKE_CALLS"
   exit 0
 fi
+if [[ ${1:-} == api && ${2:-} == repos/*/issues/* ]]; then
+  if [[ ${2##*/} == "${GH_FAKE_CLOSED:-}" ]]; then echo closed; else echo open; fi
+  exit 0
+fi
 if [ "${1:-} ${2:-}" != "api graphql" ]; then
   echo "the fake gh does not know: gh $*" >&2
   exit 1

@@ -47,111 +47,41 @@ calls() {
   cat "$GH_FAKE_CALLS"
 }
 
-@test "an assigned issue in Todo that can start goes to In progress and is no longer offered" {
-  issue 7 Todo 1 "enhancement,help wanted,good first issue" 0 ""
+@test "assignment and closing pull requests update status and preserve contributor eligibility" {
+  issue 7 Todo 1 "bug,priority low,size S,help wanted,good first issue" 0 ""
+  issue 8 Backlog 1 "bug,priority low,size S" 0 ""
+  issue 9 "In progress" 1 "bug,priority low,size S" 0 "OPEN"
+  issue 10 "In review" 1 "bug,priority low,size S" 0 "CLOSED"
   issue_sh correct
   [ "$status" -eq 0 ]
-  [ "$output" = "#7: In progress; removed help wanted, good first issue" ]
-  [ "$(calls)" = "issue edit [7] [--repo] [example/repository] [--remove-label] [help wanted,good first issue]
-set status I_7 S_progress" ]
+  [ "$(calls)" = "set status I_7 S_progress
+set status I_8 S_progress
+set status I_9 S_review
+set status I_10 S_progress" ]
 }
 
-@test "an assigned issue in Backlog that can start goes to In progress" {
-  issue 8 Backlog 1 "bug" 0 ""
+@test "releasing the last assignee returns ready work to Todo without changing who can claim it" {
+  issue 13 "In progress" 0 "enhancement,priority medium,size S" 0 ""
+  issue 14 "In progress" 0 "bug,priority low,size S,help wanted" 0 ""
+  issue 15 "In review" 0 "bug,priority low,size S" 0 "CLOSED"
+  issue 16 "In progress" 0 "bug,priority low,size S,blocked,needs research,help wanted" 0 ""
+  issue 17 "In progress" 0 "bug,priority low,size S,good first issue" 2 ""
   issue_sh correct
   [ "$status" -eq 0 ]
-  [ "$output" = "#8: In progress" ]
-  [ "$(calls)" = "set status I_8 S_progress" ]
+  [ "$(calls)" = "set status I_13 S_todo
+set status I_14 S_todo
+set status I_15 S_todo
+issue edit [16] [--repo] [example/repository] [--remove-label] [help wanted]
+set status I_16 S_backlog
+issue edit [17] [--repo] [example/repository] [--remove-label] [good first issue]
+set status I_17 S_backlog" ]
 }
 
-@test "an assigned issue that is blocked, waits for an issue or is not triaged keeps its status" {
-  issue 9 Backlog 1 "blocked,needs human review" 0 ""
-  issue 10 Todo 1 "" 1 ""
-  issue 11 Todo 1 "needs triage" 0 ""
-  issue 12 Backlog 1 "blocked,needs upstream" 0 "OPEN"
+@test "an unassigned closing pull request is left for its author or a maintainer to claim" {
+  issue 19 Todo 0 "bug,priority low,size S,help wanted" 0 "OPEN"
   issue_sh correct
   [ "$status" -eq 0 ]
-  [ "$output" = "no open issue of example/repository needed a correction" ]
-  [ "$(calls)" = "" ]
-}
-
-@test "an issue In progress without an assignee goes back to Todo and is offered" {
-  issue 13 "In progress" 0 "enhancement" 0 ""
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "#13: Todo; added help wanted" ]
-  [ "$(calls)" = "issue edit [13] [--repo] [example/repository] [--add-label] [help wanted]
-set status I_13 S_todo" ]
-}
-
-@test "an issue In progress without an assignee that already has help wanted gets no label" {
-  issue 14 "In progress" 0 "help wanted" 0 ""
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "#14: Todo" ]
-  [ "$(calls)" = "set status I_14 S_todo" ]
-}
-
-@test "an issue In progress without an assignee that has only good first issue gets help wanted" {
-  issue 15 "In progress" 0 "good first issue" 0 ""
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "#15: Todo; added help wanted" ]
-  [ "$(calls)" = "issue edit [15] [--repo] [example/repository] [--add-label] [help wanted]
-set status I_15 S_todo" ]
-}
-
-@test "an issue In progress without an assignee that is blocked goes to Backlog, not offered" {
-  issue 16 "In progress" 0 "blocked,needs research,help wanted" 0 ""
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "#16: Backlog; removed help wanted" ]
-  [ "$(calls)" = "issue edit [16] [--repo] [example/repository] [--remove-label] [help wanted]
-set status I_16 S_backlog" ]
-}
-
-@test "an issue In progress without an assignee that waits for an issue goes to Todo, not offered" {
-  issue 17 "In progress" 0 "good first issue" 2 ""
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "#17: Todo; removed good first issue" ]
-  [ "$(calls)" = "issue edit [17] [--repo] [example/repository] [--remove-label] [good first issue]
-set status I_17 S_todo" ]
-}
-
-@test "an issue In progress without an assignee that is not triaged or has an open pull request stays" {
-  issue 18 "In progress" 0 "needs triage" 0 ""
-  issue 19 "In progress" 0 "" 0 "OPEN"
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "no open issue of example/repository needed a correction" ]
-  [ "$(calls)" = "" ]
-}
-
-@test "an assigned issue with an open pull request that closes it goes to In review" {
-  issue 20 "In progress" 1 "" 0 "OPEN"
-  issue 21 Todo 1 "help wanted" 0 "MERGED,OPEN"
-  issue 22 Backlog 1 "" 0 "OPEN"
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "#20: In review
-#21: In review; removed help wanted
-#22: In review" ]
-  [ "$(calls)" = "set status I_20 S_review
-issue edit [21] [--repo] [example/repository] [--remove-label] [help wanted]
-set status I_21 S_review
-set status I_22 S_review" ]
-}
-
-@test "a pull request that is not open, or an issue nobody holds, leaves the status as it is" {
-  issue 23 "In progress" 1 "" 0 "CLOSED"
-  issue 24 "In progress" 1 "" 0 "MERGED"
-  issue 25 Todo 0 "" 0 "OPEN"
-  issue 26 "In review" 1 "" 0 "OPEN"
-  issue_sh correct
-  [ "$status" -eq 0 ]
-  [ "$output" = "no open issue of example/repository needed a correction" ]
-  [ "$(calls)" = "" ]
+  [ "$(calls)" = "set status I_19 S_backlog" ]
 }
 
 @test "with no open issue there is nothing to correct and nothing to report" {
@@ -195,9 +125,36 @@ set status I_22 S_review" ]
 
 @test "the audit passes when every open issue keeps the rules" {
   issue 32 Todo 0 "enhancement,priority low,size S,help wanted" 0 ""
+  issue 36 Backlog 0 "bug,needs triage" 0 ""
+  issue 35 Todo 0 "bug,priority low,size S" 0 ""
   issue 33 "In review" 1 "bug,priority high,size M" 0 "OPEN"
   issue_sh audit
   [ "$status" -eq 0 ]
   [ "$output" = "every open issue of example/repository keeps the rules of docs/agents/issue-triage.md" ]
   [ "$(calls)" = "" ]
+}
+
+@test "new and backlogged ready issues enter Todo; a dependency keeps work in Backlog" {
+  issue 40 "" 0 "bug,priority low,size S" 0 ""
+  issue 41 Backlog 0 "documentation,priority medium,size XS,help wanted" 0 ""
+  issue 42 Todo 0 "bug,priority low,size S,help wanted" 1 ""
+  issue 43 "" 0 "enhancement,needs triage" 0 ""
+  issue 44 "" 0 "bug" 0 ""
+  issue_sh correct
+  [ "$status" -eq 0 ]
+  [ "$output" = "#40: Todo
+#41: Todo
+#42: Backlog; removed help wanted
+#43: Backlog
+#44: Backlog" ]
+}
+
+
+@test "a close during the sweep is preserved and an estimate edit keeps the contributor label" {
+  issue 49 Backlog 0 "bug,priority low,size S" 0 ""
+  issue 50 Todo 0 "bug,priority low,priority medium,size S,help wanted" 0 ""
+  export GH_FAKE_CLOSED=49
+  issue_sh correct
+  [ "$status" -eq 0 ]
+  [ "$(calls)" = "set status I_50 S_backlog" ]
 }
