@@ -542,6 +542,18 @@ fn leg_is_doomed_8(
     }
 }
 
+/// The bounds `(low, high)` such that `classes[a] != classes[b]` holds iff
+/// `a.clamp(low, high) != b.clamp(low, high)`, when the classes change at every code value
+/// from their first change to their last.
+fn class_clamp_8(classes: &[u8; 256]) -> Option<(u8, u8)> {
+    let steps = || (1..256).filter(|&i| classes[i] != classes[i - 1]);
+    let first = steps().next()?;
+    let last = steps().last()?;
+    (steps().count() == last - first + 1)
+        .then(|| Some((u8::try_from(first - 1).ok()?, u8::try_from(last).ok()?)))
+        .flatten()
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "specialized 8-bit single-channel band scan"
@@ -576,6 +588,7 @@ fn detect_single_channel_8(
     }
     let lo_strict = u8::try_from(min_nonzero).unwrap_or(u8::MAX);
     let hi_strict = u8::try_from(strict_end).unwrap_or(0);
+    let class_clamp = class_clamp_8(classes);
     let mut added = false;
     for (block_idx, (before_blk, now_blk)) in before_codes
         .chunks(BLOCK)
@@ -615,14 +628,31 @@ fn detect_single_channel_8(
         if active_word == 0 {
             // Exact branchless 64-pixel filter: a pixel with no active leg can only start a leg
             // when exactly one light class changes.
-            let mut cand_mask = 0_u64;
-            for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
-                let c0 = classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
-                let c1 = classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
-                let c2 = classes[usize::from(shown[2])] != classes[usize::from(seen[2])];
-                let exact1 = (c0 ^ c1 ^ c2) & !(c0 & c1 & c2);
-                cand_mask |= u64::from(exact1) << offset;
-            }
+            let mut cand_mask = if let Some((low, high)) = class_clamp {
+                let mut changed = [0_u8; 3 * BLOCK];
+                for ((flag, &shown), &seen) in changed
+                    .iter_mut()
+                    .zip(before_blk.as_flattened())
+                    .zip(now_blk.as_flattened())
+                {
+                    *flag = u8::from(shown.clamp(low, high) != seen.clamp(low, high));
+                }
+                let mut flags = [0_u8; BLOCK];
+                for (flag, pixel) in flags.iter_mut().zip(changed.chunks_exact(3)) {
+                    *flag = u8::from(pixel[0] + pixel[1] + pixel[2] == 1);
+                }
+                pack_flags_64(&flags, now_blk.len())
+            } else {
+                let mut mask = 0_u64;
+                for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
+                    let c0 = classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
+                    let c1 = classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
+                    let c2 = classes[usize::from(shown[2])] != classes[usize::from(seen[2])];
+                    let exact1 = (c0 ^ c1 ^ c2) & !(c0 & c1 & c2);
+                    mask |= u64::from(exact1) << offset;
+                }
+                mask
+            };
             while cand_mask != 0 {
                 let offset = cand_mask.trailing_zeros() as usize;
                 cand_mask &= cand_mask - 1;
@@ -1827,6 +1857,46 @@ mod tests {
             frames.push(frame);
         }
         frames
+    }
+
+    #[test]
+    fn class_clamp_8_matches_classes() {
+        let mut plateau = [0_u32; 256];
+        for (i, light) in plateau.iter_mut().enumerate() {
+            *light = u32::try_from(i.clamp(20, 240)).expect("byte");
+        }
+        let mut tables = vec![plateau.to_vec()];
+        for (model, range) in [
+            (PhotometricModel::Bt1886, Range::Narrow),
+            (PhotometricModel::OfcomTable, Range::Narrow),
+            (PhotometricModel::Srgb, Range::Full),
+        ] {
+            let photometer =
+                Photometer::new(model, BitDepth::new(8).unwrap(), range, Primaries::Bt709);
+            tables.push(photometer.table().to_vec());
+        }
+        let mut clamped = 0;
+        for table in tables {
+            let classes = light_classes_8(&table).expect("8-bit monotonic table");
+            let Some((low, high)) = class_clamp_8(&classes) else {
+                continue;
+            };
+            clamped += 1;
+            for a in 0..=255_u8 {
+                for b in 0..=255_u8 {
+                    assert_eq!(
+                        classes[usize::from(a)] != classes[usize::from(b)],
+                        a.clamp(low, high) != b.clamp(low, high),
+                    );
+                }
+            }
+        }
+        assert!(clamped >= 2);
+        let mut interior = [0_u8; 256];
+        for (i, class) in interior.iter_mut().enumerate() {
+            *class = u8::try_from(i.min(100) + i.saturating_sub(101)).expect("byte");
+        }
+        assert_eq!(class_clamp_8(&interior), None);
     }
 
     #[test]
