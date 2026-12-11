@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use super::clock::FrameNumber;
 use super::counting::Bounds;
-use crate::bands::Bands;
+use crate::bands::{Bands, same};
 use crate::conversion::CodeValues;
 use crate::photometry::component_changed;
 use crate::rule_set::{AreaLimit, FlashRule};
@@ -27,7 +27,7 @@ pub(crate) fn changed_bounds<C: CodeValues>(
         .zip(now.chunks_exact(width))
         .enumerate()
     {
-        if old == new {
+        if same(old, new) {
             continue;
         }
         let moved = |(a, b): (&C, &C)| {
