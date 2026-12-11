@@ -353,8 +353,9 @@ impl PhotometryStage {
             } else {
                 block_row.fill((u32::MAX, 0));
                 for row in luminance.chunks_exact(width) {
-                    for ((bmin, bmax), chunk) in
-                        block_row.iter_mut().zip(row.chunks(crate::bands::BAND_ROWS))
+                    for ((bmin, bmax), chunk) in block_row
+                        .iter_mut()
+                        .zip(row.chunks(crate::bands::BAND_ROWS))
                     {
                         let mut lo = *bmin;
                         let mut hi = *bmax;
@@ -367,7 +368,8 @@ impl PhotometryStage {
                     }
                 }
             }
-            let same = prev_lum.is_some_and(|prev| same(&prev[first..][..luminance.len()], luminance));
+            let same =
+                prev_lum.is_some_and(|prev| same(&prev[first..][..luminance.len()], luminance));
             let minima: Vec<_> = cutoffs
                 .iter()
                 .map(|tracker| {
@@ -997,7 +999,11 @@ impl Analyzer {
             }
         }
 
-        let was_standing_in: Vec<bool> = self.detections.iter().map(|d| d.stand_in.is_some()).collect();
+        let was_standing_in: Vec<bool> = self
+            .detections
+            .iter()
+            .map(|d| d.stand_in.is_some())
+            .collect();
         let det_froms: Vec<FrameNumber> = self
             .detections
             .iter()
@@ -1040,8 +1046,7 @@ impl Analyzer {
             .enumerate()
             .map(|(di, d)| {
                 let mut max_per_band = vec![0_u32; num_bands];
-                if d.luminance_transition == LuminanceTransition::WithinLookback
-                    && d.peer.is_some()
+                if d.luminance_transition == LuminanceTransition::WithinLookback && d.peer.is_some()
                 {
                     let from = det_froms[di];
                     for entry in &self.photometries[d.photometry].summaries {
@@ -1075,8 +1080,7 @@ impl Analyzer {
                             continue;
                         }
                         if entry.band_any_red_own.len() == num_bands {
-                            for (acc, &flag) in
-                                any_per_band.iter_mut().zip(&entry.band_any_red_own)
+                            for (acc, &flag) in any_per_band.iter_mut().zip(&entry.band_any_red_own)
                             {
                                 *acc |= flag;
                             }
@@ -1277,7 +1281,10 @@ impl Analyzer {
                         .then(|| self.bands.of_mut(&mut d.extrema)),
                 );
                 det_tr_iters.push(Some(self.bands.of_mut(&mut d.transitions)));
-                det_org_iters.push(d.measures_origins.then(|| self.bands.of_mut(&mut d.origins)));
+                det_org_iters.push(
+                    d.measures_origins
+                        .then(|| self.bands.of_mut(&mut d.origins)),
+                );
             } else {
                 det_ext_iters.push(None);
                 det_tr_iters.push(None);
@@ -1368,11 +1375,12 @@ impl Analyzer {
             {
                 continue;
             }
-            if let Some((plan, rings)) =
-                stage
-                    .counter
-                    .prepare_fused_record(number, window_from, count_merge_froms[ci], &self.bands)
-            {
+            if let Some((plan, rings)) = stage.counter.prepare_fused_record(
+                number,
+                window_from,
+                count_merge_froms[ci],
+                &self.bands,
+            ) {
                 counting_to_fused[ci] = Some(fused_count_metas.len());
                 fused_count_metas.push(FusedCountMeta {
                     counting_idx: ci,
@@ -1544,7 +1552,8 @@ impl Analyzer {
                 rgb_row_into(frame, row, out_row);
             }
             let prev_code_band = prev_code_all.map(|prev| &prev[first..][..len]);
-            let same_code = prev_code_band.is_some_and(|prev| same(prev.as_flattened(), job.now_code.as_flattened()));
+            let same_code = prev_code_band
+                .is_some_and(|prev| same(prev.as_flattened(), job.now_code.as_flattened()));
 
             let mut photo_stats = Vec::with_capacity(num_photos);
             for (pi, (now_lum, now_red, block_row)) in job.photos.iter_mut().enumerate() {
@@ -1621,15 +1630,21 @@ impl Analyzer {
                         job.now_code,
                         meta.table_256,
                         |b| {
-                            let area =
-                                u64::from(b.right - b.left) * u64::from(b.bottom - b.top);
+                            let area = u64::from(b.right - b.left) * u64::from(b.bottom - b.top);
                             limit.is_exceeded(area, region_pixels)
                         },
                     )
                 } else {
                     None
                 };
-                photo_stats.push((minimum, maximum, any_red_own, same_lum, minima, band_changed));
+                photo_stats.push((
+                    minimum,
+                    maximum,
+                    any_red_own,
+                    same_lum,
+                    minima,
+                    band_changed,
+                ));
             }
 
             let mut det_any = vec![false; num_dets];
@@ -1710,7 +1725,9 @@ impl Analyzer {
                         det_counts[di] = det_counts[peer_idx];
                         continue;
                     }
-                    let prev_lum_band = photo_metas_ref[p_idx].prev_lum.map(|pl| &pl[first..][..len]);
+                    let prev_lum_band = photo_metas_ref[p_idx]
+                        .prev_lum
+                        .map(|pl| &pl[first..][..len]);
                     let (ext, tr, org) = &mut job.dets[di];
                     let tr_slice = tr.as_deref_mut().expect("transitions present");
                     let (any, any_gradual) = detect_extrema_band_sparse(
@@ -1988,25 +2005,32 @@ impl Analyzer {
         let mut photo_min = vec![u32::MAX; num_photos];
         let mut photo_max = vec![0_u32; num_photos];
         let mut photo_any_red = vec![false; num_photos];
-        let mut photo_same_lum: Vec<bool> = photo_metas.iter().map(|m| m.prev_lum.is_some()).collect();
+        let mut photo_same_lum: Vec<bool> =
+            photo_metas.iter().map(|m| m.prev_lum.is_some()).collect();
         let mut photo_min_ge: Vec<Vec<u32>> = photo_metas
             .iter()
             .map(|m| vec![u32::MAX; m.cutoffs.len()])
             .collect();
-        let mut photo_band_max: Vec<Vec<u32>> =
-            (0..num_photos).map(|_| Vec::with_capacity(num_bands)).collect();
-        let mut photo_band_red: Vec<Vec<bool>> =
-            (0..num_photos).map(|_| Vec::with_capacity(num_bands)).collect();
+        let mut photo_band_max: Vec<Vec<u32>> = (0..num_photos)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let mut photo_band_red: Vec<Vec<bool>> = (0..num_photos)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
         let mut photo_changed_bounds: Vec<Option<Bounds>> = vec![None; num_photos];
-        let mut det_band_any: Vec<Vec<bool>> =
-            (0..num_dets).map(|_| Vec::with_capacity(num_bands)).collect();
-        let mut det_band_gradual: Vec<Vec<bool>> =
-            (0..num_dets).map(|_| Vec::with_capacity(num_bands)).collect();
-        let mut det_band_synced_next: Vec<Vec<bool>> =
-            (0..num_dets).map(|_| Vec::with_capacity(num_bands)).collect();
+        let mut det_band_any: Vec<Vec<bool>> = (0..num_dets)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let mut det_band_gradual: Vec<Vec<bool>> = (0..num_dets)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let mut det_band_synced_next: Vec<Vec<bool>> = (0..num_dets)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
         let mut det_total_counts: Vec<[usize; 2]> = vec![[0; 2]; num_dets];
-        let mut red_band_any: Vec<Vec<bool>> =
-            (0..num_reds).map(|_| Vec::with_capacity(num_bands)).collect();
+        let mut red_band_any: Vec<Vec<bool>> = (0..num_reds)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
         let mut red_total_counts: Vec<usize> = vec![0; num_reds];
         let mut red_against_black = vec![false; num_reds];
         let mut fused_count_records: Vec<Vec<(usize, Recorded)>> =
@@ -2026,9 +2050,8 @@ impl Analyzer {
                 photo_band_max[pi].push(mx);
                 photo_band_red[pi].push(band_red);
                 if let Some(b) = band_changed {
-                    photo_changed_bounds[pi] = Some(
-                        photo_changed_bounds[pi].map_or(b, |prev| prev.union(b)),
-                    );
+                    photo_changed_bounds[pi] =
+                        Some(photo_changed_bounds[pi].map_or(b, |prev| prev.union(b)));
                 }
                 for (acc, m) in photo_min_ge[pi].iter_mut().zip(minima) {
                     *acc = (*acc).min(m);
@@ -2236,7 +2259,11 @@ impl Analyzer {
 
     /// Finds the luminance and the red transitions of the newest frame.
     pub(super) fn detect_transitions(&mut self, number: FrameNumber) {
-        let was_standing_in: Vec<bool> = self.detections.iter().map(|d| d.stand_in.is_some()).collect();
+        let was_standing_in: Vec<bool> = self
+            .detections
+            .iter()
+            .map(|d| d.stand_in.is_some())
+            .collect();
         self.part_from_detection_stand_ins();
         // Materialize any bands still synced to a peer before running the non-fused path.
         for index in 0..self.detections.len() {

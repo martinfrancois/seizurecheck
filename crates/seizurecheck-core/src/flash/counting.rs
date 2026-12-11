@@ -457,11 +457,7 @@ impl Counter {
 
     /// Exact number of pixels with at least `runs` runs inside `window_from..`,
     /// in O(1) when the monotonic frame histogram is valid.
-    pub(crate) fn active_pixels(
-        &mut self,
-        runs: usize,
-        window_from: FrameNumber,
-    ) -> Option<u64> {
+    pub(crate) fn active_pixels(&mut self, runs: usize, window_from: FrameNumber) -> Option<u64> {
         let asked = self.asked_place(runs);
         if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
             return Some(0);
@@ -584,8 +580,7 @@ impl Counter {
                     let mut total_delta = 0_i64;
                     for (offset, &d) in row.iter().enumerate() {
                         if d != 0 {
-                            let f =
-                                plan.window_from + u32::try_from(offset).expect("span <= 4096");
+                            let f = plan.window_from + u32::try_from(offset).expect("span <= 4096");
                             let slot = base + ((f as usize) & hist_mask);
                             self.hist_counts[slot] = self.hist_counts[slot]
                                 .checked_add_signed(i64::from(d))
@@ -718,35 +713,44 @@ impl Counter {
             .zip(&mut self.uniform)
             .zip(&mut self.block_newest)
             .enumerate()
-            .filter_map(|(band_idx, (((last, transitions), uniform), block_newest))| {
-                let places = RingPlaces::from_iter(
-                    planes
-                        .iter_mut()
-                        .map(|plane| plane.next().expect("each plane has every band")),
-                );
-                let close = close
-                    .as_mut()
-                    .map(|close| close.next().expect("the edges have every band"));
-                if band_any.is_some_and(|flags| !flags[band_idx]) {
-                    return None;
-                }
-                Some((
-                    band_idx,
-                    RingBand {
-                        block_newest,
-                        uniform,
-                        places,
-                        last,
-                        close,
-                        transitions,
-                    },
-                ))
-            })
+            .filter_map(
+                |(band_idx, (((last, transitions), uniform), block_newest))| {
+                    let places = RingPlaces::from_iter(
+                        planes
+                            .iter_mut()
+                            .map(|plane| plane.next().expect("each plane has every band")),
+                    );
+                    let close = close
+                        .as_mut()
+                        .map(|close| close.next().expect("the edges have every band"));
+                    if band_any.is_some_and(|flags| !flags[band_idx]) {
+                        return None;
+                    }
+                    Some((
+                        band_idx,
+                        RingBand {
+                            block_newest,
+                            uniform,
+                            places,
+                            last,
+                            close,
+                            transitions,
+                        },
+                    ))
+                },
+            )
             .collect();
         let recorded = bands.run(jobs, |(band_idx, band)| {
             (
                 band_idx,
-                band.record(now, window_from, keep_floor, merge_from, edge_frames, hist_span),
+                band.record(
+                    now,
+                    window_from,
+                    keep_floor,
+                    merge_from,
+                    edge_frames,
+                    hist_span,
+                ),
             )
         });
         // A merge anywhere and the newest frame anywhere: the order of the
@@ -1039,10 +1043,7 @@ impl Counter {
         let reading_idx = readings.index();
         let close_all = self.edges.as_ref().map(|edges| edges.close.as_slice());
         let band_pixels = width * crate::bands::BAND_ROWS;
-        let jobs: Vec<_> = bands
-            .of(&self.places[asked.place])
-            .enumerate()
-            .collect();
+        let jobs: Vec<_> = bands.of(&self.places[asked.place]).enumerate().collect();
         let band_counts: Vec<Vec<u32>> = bands.run(jobs, |(band_idx, band_runs)| {
             let mut counts = vec![0_u32; tw];
             if self.band_newest[band_idx][asked.place] < window_from {
@@ -1065,17 +1066,15 @@ impl Counter {
                             let run = band_runs[rep];
                             let active = run.0 >= min_packed
                                 && (!lenient
-                                    || kept_under(
-                                        run,
-                                        close_band.map(|c| c[rep]),
-                                        window_from,
-                                    )[reading_idx]);
+                                    || kept_under(run, close_band.map(|c| c[rep]), window_from)
+                                        [reading_idx]);
                             if active {
                                 let mut c = col;
                                 let end = col + len;
                                 while c < end {
                                     let tx = c / super::window::COARSE_TILE;
-                                    let next_edge = ((tx + 1) * super::window::COARSE_TILE).min(end);
+                                    let next_edge =
+                                        ((tx + 1) * super::window::COARSE_TILE).min(end);
                                     counts[tx] += u32::try_from(next_edge - c).expect("fits");
                                     c = next_edge;
                                 }
@@ -1278,8 +1277,11 @@ impl Counter {
                 let close = close_bands
                     .as_mut()
                     .map(|iter| iter.next().expect("every band"));
-                (self.band_newest[index][asked.place] >= window_from)
-                    .then_some((index, runs_of_band, close))
+                (self.band_newest[index][asked.place] >= window_from).then_some((
+                    index,
+                    runs_of_band,
+                    close,
+                ))
             })
             .collect();
         if jobs.is_empty() {
@@ -1964,7 +1966,14 @@ impl RingBand<'_, '_> {
         edge_frames: Option<u32>,
         hist_span: usize,
     ) -> Recorded {
-        self.record_in_place(now, window_from, keep_floor, merge_from, edge_frames, hist_span)
+        self.record_in_place(
+            now,
+            window_from,
+            keep_floor,
+            merge_from,
+            edge_frames,
+            hist_span,
+        )
     }
 
     fn record_in_place(
@@ -2474,10 +2483,7 @@ mod tests {
                             }
                         }
                         assert_eq!(grouped.flash_area(runs, window, &bands), expected);
-                        assert_eq!(
-                            grouped.active_pixels(runs, window),
-                            Some(expected.pixels)
-                        );
+                        assert_eq!(grouped.active_pixels(runs, window), Some(expected.pixels));
                         expected.under = [expected.pixels; RunReadings::COUNT];
                         assert_eq!(
                             grouped.flash_area_as_applied(runs, window, &bands),

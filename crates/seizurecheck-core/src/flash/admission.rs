@@ -100,13 +100,7 @@ fn or_shl(a: &[u64], b: &[u64], shift: usize, out: &mut [u64]) {
 }
 
 /// 1D horizontal erosion of width `side >= 2` on a packed row bitset (tail bits `>= width` are 0).
-fn erode_row(
-    src: &[u64],
-    dst: &mut [u64],
-    side: usize,
-    cur: &mut [u64],
-    tmp: &mut [u64],
-) -> bool {
+fn erode_row(src: &[u64], dst: &mut [u64], side: usize, cur: &mut [u64], tmp: &mut [u64]) -> bool {
     let words = src.len();
     if side == 4 {
         let mut any = false;
@@ -634,7 +628,8 @@ impl FinePatternFilter {
             if !transitions.contains(&Some(direction)) {
                 continue;
             }
-            let Some(cover) = solid_block_cover(transitions, direction, frame, side, scratch, bands)
+            let Some(cover) =
+                solid_block_cover(transitions, direction, frame, side, scratch, bands)
             else {
                 continue;
             };
@@ -743,10 +738,8 @@ impl FinePatternFilter {
         let th = height.div_ceil(COARSE_TILE);
 
         // Tally rising and falling counts per 16×16 tile in parallel, skipping empty bands.
-        let band_slices: Vec<(usize, &[Option<Direction>])> = transitions
-            .chunks(BAND_ROWS * width)
-            .enumerate()
-            .collect();
+        let band_slices: Vec<(usize, &[Option<Direction>])> =
+            transitions.chunks(BAND_ROWS * width).enumerate().collect();
         let tile_rf: Vec<Vec<(u16, u16)>> = bands.run(band_slices, |(ty, tr_band)| {
             let mut row_tiles = vec![(0_u16, 0_u16); tw];
             if band_any.is_some_and(|flags| !flags[ty]) {
@@ -967,7 +960,8 @@ impl FinePatternFilter {
                         let bottom = (row + after).min(height) - y0;
                         let top_off = top * stride;
                         let bot_off = bottom * stride;
-                        let out_row = &mut of_band[(row - r0) * width + c0..(row - r0) * width + c1];
+                        let out_row =
+                            &mut of_band[(row - r0) * width + c0..(row - r0) * width + c1];
                         for (dx, transition) in out_row.iter_mut().enumerate() {
                             let Some(direction) = *transition else {
                                 continue;

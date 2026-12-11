@@ -495,8 +495,11 @@ impl PatternDetector {
                 Some((Dropped::default(), 0))
             }
             PreScanned::UnderCovered => {
-                self.recent
-                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                self.recent.push(
+                    number,
+                    RecentData::Luminance(Arc::clone(luminance)),
+                    recycled,
+                );
                 self.last_bound = LastBound::UnderCovered;
                 Some((Dropped::default(), 0))
             }
@@ -520,8 +523,11 @@ impl PatternDetector {
                 needs_cross_check,
             } => {
                 self.map = map;
-                self.recent
-                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                self.recent.push(
+                    number,
+                    RecentData::Luminance(Arc::clone(luminance)),
+                    recycled,
+                );
                 let mature =
                     self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                 if exceeds(mature) {
@@ -614,9 +620,8 @@ impl PatternDetector {
                     mapped,
                     cross_checked,
                 } => {
-                    let mature = self.mature_pixels(
-                        number, timeline, end?, bands, staging, recycled, exceeds,
-                    )?;
+                    let mature = self
+                        .mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                     if exceeds(mature) {
                         self.last_bound = LastBound::None;
                         return None;
@@ -785,8 +790,11 @@ impl PatternDetector {
             self.last_bound = LastBound::Empty;
             return Some((Dropped::default(), 0));
         }
-        self.recent
-            .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+        self.recent.push(
+            number,
+            RecentData::Luminance(Arc::clone(luminance)),
+            recycled,
+        );
         if !exceeds(covered_bounds.covered as u64) {
             if (projected || covered_bounds.any_row_plateau)
                 && plateau::possible_cross_active(
@@ -837,7 +845,8 @@ impl PatternDetector {
                 return None;
             }
             let presence = pack_presence(&self.map);
-            self.recent.set_back(RecentData::Presence(presence), recycled);
+            self.recent
+                .set_back(RecentData::Presence(presence), recycled);
             self.last_bound = LastBound::UnderMapped(dropped);
             return Some((dropped, 0));
         }
@@ -898,8 +907,11 @@ impl PatternDetector {
                 Some((Dropped::default(), 0))
             }
             LastBound::UnderCovered => {
-                self.recent
-                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                self.recent.push(
+                    number,
+                    RecentData::Luminance(Arc::clone(luminance)),
+                    recycled,
+                );
                 Some((Dropped::default(), 0))
             }
             LastBound::UnderMapped(dropped) => {
@@ -917,8 +929,11 @@ impl PatternDetector {
                 cross_checked,
             } => {
                 self.map.copy_from_slice(&peer.map);
-                self.recent
-                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                self.recent.push(
+                    number,
+                    RecentData::Luminance(Arc::clone(luminance)),
+                    recycled,
+                );
                 let mature =
                     self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                 if exceeds(mature) {

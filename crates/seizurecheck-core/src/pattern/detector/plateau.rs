@@ -510,7 +510,10 @@ pub(super) fn possible_cross_active(
                         scan.read_slice_into_raw(samples, critical);
                         for run in &scan.raw.runs {
                             let positions = &scan.raw.positions[run.range()];
-                            hits.push((col, positions[0] as usize..*positions.last().unwrap() as usize));
+                            hits.push((
+                                col,
+                                positions[0] as usize..*positions.last().unwrap() as usize,
+                            ));
                         }
                     }
                 } else {
@@ -521,7 +524,10 @@ pub(super) fn possible_cross_active(
                         scan.read_slice_into_raw(gathered, critical);
                         for run in &scan.raw.runs {
                             let positions = &scan.raw.positions[run.range()];
-                            hits.push((col, positions[0] as usize..*positions.last().unwrap() as usize));
+                            hits.push((
+                                col,
+                                positions[0] as usize..*positions.last().unwrap() as usize,
+                            ));
                         }
                     }
                 }

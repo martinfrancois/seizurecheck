@@ -1113,9 +1113,7 @@ fn run_pattern_bounds(
             ((index + 1)..patterns.len()).find(|&other| {
                 bounds[other].is_none()
                     && patterns[other].detector.is_some()
-                    && patterns[other]
-                        .peer
-                        .is_some_and(|peer| peer.index == index)
+                    && patterns[other].peer.is_some_and(|peer| peer.index == index)
                     && snapshots[other].peer_index.is_none()
                     && !snapshots[other].repeated
                     && snapshots[other].photometry == snap.photometry

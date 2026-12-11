@@ -296,95 +296,93 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
-    {
-        if shared.cancel.load(Ordering::Relaxed) {
-            let _ = shared.tx.send(PreScanOut {
-                number: job.number,
-                timestamp: job.timestamp,
-                offered_end: job.offered_end,
-                snapshots: job.snapshots,
-                prescanned,
-                cancelled: true,
-            });
-            return;
-        }
-        let limits = &job.limits;
-        let pixels = job.pixels;
-        let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
-        for plan in job.plans {
-            match plan {
-                StagePreScanPlan::Single {
-                    stage_idx,
-                    critical,
-                    band,
-                    least_pairs,
-                    checkerboards_exempt,
-                } => {
-                    let snap = &job.snapshots[stage_idx];
-                    let res = pre_scan_bound_single(
-                        &snap.luminance,
-                        width,
-                        critical,
-                        &band,
-                        least_pairs,
-                        checkerboards_exempt,
-                        &snap.block_ranges,
-                        snap.range,
-                        local_bands,
-                        scratch,
-                        &exceeds,
-                    );
-                    let unresolved = matches!(res, PreScanned::Unresolved);
-                    prescanned[stage_idx] = Some(res);
-                    if unresolved {
-                        break;
-                    }
-                }
-                StagePreScanPlan::Pair {
-                    first_idx,
-                    second_idx,
-                    cutoff,
-                    crit_a,
-                    crit_b,
-                    band,
-                    least_pairs,
-                    checkerboards_exempt_a,
-                    checkerboards_exempt_b,
-                } => {
-                    let snap = &job.snapshots[first_idx];
-                    let (res_a, res_b) = pre_scan_bound_pair(
-                        &snap.luminance,
-                        width,
-                        crit_a,
-                        crit_b,
-                        cutoff,
-                        &band,
-                        least_pairs,
-                        checkerboards_exempt_a,
-                        checkerboards_exempt_b,
-                        &snap.block_ranges,
-                        snap.range,
-                        local_bands,
-                        scratch,
-                        &exceeds,
-                    );
-                    let unresolved = matches!(res_a, PreScanned::Unresolved)
-                        || matches!(res_b, PreScanned::Unresolved);
-                    prescanned[first_idx] = Some(res_a);
-                    prescanned[second_idx] = Some(res_b);
-                    if unresolved {
-                        break;
-                    }
-                }
-            }
-        }
+    if shared.cancel.load(Ordering::Relaxed) {
         let _ = shared.tx.send(PreScanOut {
             number: job.number,
             timestamp: job.timestamp,
             offered_end: job.offered_end,
             snapshots: job.snapshots,
             prescanned,
-            cancelled: false,
+            cancelled: true,
         });
+        return;
     }
+    let limits = &job.limits;
+    let pixels = job.pixels;
+    let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
+    for plan in job.plans {
+        match plan {
+            StagePreScanPlan::Single {
+                stage_idx,
+                critical,
+                band,
+                least_pairs,
+                checkerboards_exempt,
+            } => {
+                let snap = &job.snapshots[stage_idx];
+                let res = pre_scan_bound_single(
+                    &snap.luminance,
+                    width,
+                    critical,
+                    &band,
+                    least_pairs,
+                    checkerboards_exempt,
+                    &snap.block_ranges,
+                    snap.range,
+                    local_bands,
+                    scratch,
+                    &exceeds,
+                );
+                let unresolved = matches!(res, PreScanned::Unresolved);
+                prescanned[stage_idx] = Some(res);
+                if unresolved {
+                    break;
+                }
+            }
+            StagePreScanPlan::Pair {
+                first_idx,
+                second_idx,
+                cutoff,
+                crit_a,
+                crit_b,
+                band,
+                least_pairs,
+                checkerboards_exempt_a,
+                checkerboards_exempt_b,
+            } => {
+                let snap = &job.snapshots[first_idx];
+                let (res_a, res_b) = pre_scan_bound_pair(
+                    &snap.luminance,
+                    width,
+                    crit_a,
+                    crit_b,
+                    cutoff,
+                    &band,
+                    least_pairs,
+                    checkerboards_exempt_a,
+                    checkerboards_exempt_b,
+                    &snap.block_ranges,
+                    snap.range,
+                    local_bands,
+                    scratch,
+                    &exceeds,
+                );
+                let unresolved = matches!(res_a, PreScanned::Unresolved)
+                    || matches!(res_b, PreScanned::Unresolved);
+                prescanned[first_idx] = Some(res_a);
+                prescanned[second_idx] = Some(res_b);
+                if unresolved {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = shared.tx.send(PreScanOut {
+        number: job.number,
+        timestamp: job.timestamp,
+        offered_end: job.offered_end,
+        snapshots: job.snapshots,
+        prescanned,
+        cancelled: false,
+    });
 }

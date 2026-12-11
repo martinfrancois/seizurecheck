@@ -157,9 +157,8 @@ fn need_mask(extrema: &[Extrema], before: &[u32], now: &[u32], change: u32) -> u
     for (((flag, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
         let l = ext.low();
         let h = ext.high();
-        *flag = u8::from(
-            (b != v) & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change)),
-        );
+        *flag =
+            u8::from((b != v) & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change)));
     }
     pack_flags_64(&flags, extrema.len().min(before.len()).min(now.len()))
 }
@@ -174,7 +173,11 @@ pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
         let packed = u64::from_le_bytes(bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56;
         mask |= packed << (8 * eighth);
     }
-    if len < 64 { mask & ((1_u64 << len) - 1) } else { mask }
+    if len < 64 {
+        mask & ((1_u64 << len) - 1)
+    } else {
+        mask
+    }
 }
 
 /// The numbers of rising and falling transitions.
@@ -283,9 +286,7 @@ fn short_lookback(
     if fast.bright.is_none() {
         let Some((change, max_dark)) = fast.absolute_only() else {
             transitions.fill(None);
-            if !sparse_origins
-                && let Some(out) = origins
-            {
+            if !sparse_origins && let Some(out) = origins {
                 out.copy_from_slice(now);
             }
             return Some(false);
@@ -1254,7 +1255,17 @@ pub(crate) fn detect_extrema_band(
     now: &[u32],
     critical: CriticalDifference,
 ) -> bool {
-    detect_extrema_band_mode(extrema, transitions, origins, before, now, critical, false, true).0
+    detect_extrema_band_mode(
+        extrema,
+        transitions,
+        origins,
+        before,
+        now,
+        critical,
+        false,
+        true,
+    )
+    .0
 }
 
 /// Like [`detect_extrema_band`], writing `origins[i]` only where `transitions[i]` is `Some`,
@@ -1304,9 +1315,7 @@ fn detect_extrema_band_mode(
             *state = Extrema::pack(value, value, DIR_NONE);
             *transition = None;
         }
-        if !sparse_origins
-            && let Some(origins) = origins
-        {
+        if !sparse_origins && let Some(origins) = origins {
             origins.copy_from_slice(now);
         }
         return (false, false);
@@ -1507,10 +1516,7 @@ fn detect_extrema_band_absolute(
                     }
                     let l = state.low();
                     let h = state.high();
-                    if can_wrap_skip
-                        && v.wrapping_sub(l) < change
-                        && h.wrapping_sub(v) < change
-                    {
+                    if can_wrap_skip && v.wrapping_sub(l) < change && h.wrapping_sub(v) < change {
                         *tr = None;
                         *org = v;
                         continue;

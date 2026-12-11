@@ -975,9 +975,9 @@ pub(super) fn block_row_edge_ub(
     let row = &block_ranges[by * block_cols..(by + 1) * block_cols];
     envelope_edge_ub(
         critical,
-        row.iter().enumerate().map(|(bx, &(bmin, bmax))| {
-            (bmin, bmax, BAND_ROWS.min(width - bx * BAND_ROWS))
-        }),
+        row.iter()
+            .enumerate()
+            .map(|(bx, &(bmin, bmax))| (bmin, bmax, BAND_ROWS.min(width - bx * BAND_ROWS))),
     )
 }
 
@@ -1010,7 +1010,12 @@ struct DiagonalSpan {
 }
 
 /// The block rows that the diagonals of `group` cross, in order, from the top.
-fn diagonal_spans(dir: Direction, group: &[Line], width: usize, height: usize) -> Vec<DiagonalSpan> {
+fn diagonal_spans(
+    dir: Direction,
+    group: &[Line],
+    width: usize,
+    height: usize,
+) -> Vec<DiagonalSpan> {
     let mut min_row = height;
     let mut max_row_end = 0;
     for line in group {
@@ -1087,7 +1092,8 @@ pub(crate) struct BoundLines {
 
 impl BoundLines {
     fn new(width: usize, height: usize) -> Self {
-        let all: [Vec<Line>; 4] = DIRECTIONS.map(|direction| lines(direction, width, height).collect());
+        let all: [Vec<Line>; 4] =
+            DIRECTIONS.map(|direction| lines(direction, width, height).collect());
         let spans = DIRECTIONS.map(|direction| match direction {
             Direction::Rows | Direction::Columns => Vec::new(),
             Direction::DownRight | Direction::DownLeft => all[direction.index()]
@@ -1221,8 +1227,10 @@ pub(super) fn covered_pixels_bounded(
     let band_finest = band.finest;
     // Batch up to 4 groups (64 lines) per Rayon job to reduce scheduling/epoch contention
     // on high-core-count pools.
-    let job_batches: Vec<Vec<(Direction, &[Line], bool)>> =
-        jobs.chunks(4).map(<[(Direction, &[Line], bool)]>::to_vec).collect();
+    let job_batches: Vec<Vec<(Direction, &[Line], bool)>> = jobs
+        .chunks(4)
+        .map(<[(Direction, &[Line], bool)]>::to_vec)
+        .collect();
     let partials = bands.run_scratch(
         job_batches,
         || (Vec::<Edge>::new(), Vec::<u32>::new()),
@@ -1257,14 +1265,7 @@ pub(super) fn covered_pixels_bounded(
                 }
                 if dir != Direction::Rows {
                     gathered.resize(total, 0);
-                    gather_group(
-                        dir,
-                        plane,
-                        width,
-                        group,
-                        &offsets,
-                        gathered,
-                    );
+                    gather_group(dir, plane, width, group, &offsets, gathered);
                 }
                 let mut previous: Option<(&[u32], usize)> = None;
                 let mut sum = 0;
@@ -1458,8 +1459,10 @@ pub(super) fn covered_pixels_bounded_pair(
     let exceeded_a = AtomicBool::new(false);
     let exceeded_b = AtomicBool::new(false);
     let band_finest = band.finest;
-    let job_batches: Vec<Vec<(Direction, &[Line], bool)>> =
-        jobs.chunks(4).map(<[(Direction, &[Line], bool)]>::to_vec).collect();
+    let job_batches: Vec<Vec<(Direction, &[Line], bool)>> = jobs
+        .chunks(4)
+        .map(<[(Direction, &[Line], bool)]>::to_vec)
+        .collect();
     let partials = bands.run_scratch(
         job_batches,
         || (Vec::<Edge>::new(), Vec::<Edge>::new(), Vec::<u32>::new()),
@@ -1508,14 +1511,7 @@ pub(super) fn covered_pixels_bounded_pair(
                 }
                 if dir != Direction::Rows {
                     gathered.resize(total, 0);
-                    gather_group(
-                        dir,
-                        plane,
-                        width,
-                        group,
-                        &offsets,
-                        gathered,
-                    );
+                    gather_group(dir, plane, width, group, &offsets, gathered);
                 }
                 let mut prev_a: Option<(&[u32], usize, usize, bool)> = None;
                 let mut sum_a = 0_usize;
@@ -1532,7 +1528,16 @@ pub(super) fn covered_pixels_bounded_pair(
                         let na = if ca > 0 && !done_a {
                             let ar = ar_a.get_or_insert_with(|| vec![0_u64; row_words]);
                             let ac = ac_a.get_or_insert_with(|| vec![0_u64; col_words]);
-                            covered_by_chains(edges_a, limits, least, band_finest, dir, line, ar, ac)
+                            covered_by_chains(
+                                edges_a,
+                                limits,
+                                least,
+                                band_finest,
+                                dir,
+                                line,
+                                ar,
+                                ac,
+                            )
                         } else {
                             0
                         };
@@ -1540,7 +1545,16 @@ pub(super) fn covered_pixels_bounded_pair(
                             let ar = ar_b.get_or_insert_with(|| vec![0_u64; row_words]);
                             let ac = ac_b.get_or_insert_with(|| vec![0_u64; col_words]);
                             let src_edges = if agreed { &*edges_a } else { &*edges_b };
-                            covered_by_chains(src_edges, limits, least, band_finest, dir, line, ar, ac)
+                            covered_by_chains(
+                                src_edges,
+                                limits,
+                                least,
+                                band_finest,
+                                dir,
+                                line,
+                                ar,
+                                ac,
+                            )
                         } else {
                             0
                         };
@@ -1548,12 +1562,11 @@ pub(super) fn covered_pixels_bounded_pair(
                     } else {
                         let (line_max, has_five_a) =
                             find_edges_with_min(input, critical_a, min_edges, edges_a);
-                        let agreed = !critical_a.can_disagree_within(
-                            critical_b,
-                            Some(cutoff),
-                            line_max,
-                        );
-                        if dir == Direction::Rows && has_five_a && !plateau_a
+                        let agreed =
+                            !critical_a.can_disagree_within(critical_b, Some(cutoff), line_max);
+                        if dir == Direction::Rows
+                            && has_five_a
+                            && !plateau_a
                             && super::detector::plateau::has_possible_plateau_run(input, critical_a)
                         {
                             plateau_a = true;
@@ -1563,10 +1576,21 @@ pub(super) fn covered_pixels_bounded_pair(
                         } else {
                             let ar = ar_a.get_or_insert_with(|| vec![0_u64; row_words]);
                             let ac = ac_a.get_or_insert_with(|| vec![0_u64; col_words]);
-                            covered_by_chains(edges_a, limits, least, band_finest, dir, line, ar, ac)
+                            covered_by_chains(
+                                edges_a,
+                                limits,
+                                least,
+                                band_finest,
+                                dir,
+                                line,
+                                ar,
+                                ac,
+                            )
                         };
                         let nb = if agreed {
-                            if dir == Direction::Rows && has_five_a && !plateau_b
+                            if dir == Direction::Rows
+                                && has_five_a
+                                && !plateau_b
                                 && (plateau_a
                                     || super::detector::plateau::has_possible_plateau_run(
                                         input, critical_a,
@@ -1593,7 +1617,9 @@ pub(super) fn covered_pixels_bounded_pair(
                         } else {
                             let (_, has_five_b) =
                                 find_edges_with_min(input, critical_b, min_edges, edges_b);
-                            if dir == Direction::Rows && has_five_b && !plateau_b
+                            if dir == Direction::Rows
+                                && has_five_b
+                                && !plateau_b
                                 && super::detector::plateau::has_possible_plateau_run(
                                     input, critical_b,
                                 )
@@ -2121,9 +2147,7 @@ impl StagedLines {
                     gathered.resize(total_len, 0);
                 }
                 let gathered = &mut gathered[..total_len];
-                gather_group(
-                    direction, luminance, width, group, &offsets, gathered,
-                );
+                gather_group(direction, luminance, width, group, &offsets, gathered);
                 let mut rest = of_group;
                 let mut previous = None;
                 for (k, (line, edged)) in group.iter().zip(edged).enumerate() {
@@ -2189,7 +2213,15 @@ fn gather_group(
         Direction::DownRight | Direction::DownLeft => {
             gather_diagonals(direction, luminance, width, group, offsets, gathered);
         }
-        Direction::Rows => gather_lines(direction, luminance, width, group, offsets, 0..usize::MAX, gathered),
+        Direction::Rows => gather_lines(
+            direction,
+            luminance,
+            width,
+            group,
+            offsets,
+            0..usize::MAX,
+            gathered,
+        ),
     }
 }
 
@@ -2209,7 +2241,10 @@ fn gather_lines(
             (0, line.length)
         } else {
             let first = rows.start.saturating_sub(line.row).min(line.length);
-            (first, rows.end.saturating_sub(line.row).clamp(first, line.length))
+            (
+                first,
+                rows.end.saturating_sub(line.row).clamp(first, line.length),
+            )
         };
         let start = line.pixel(direction, width, first);
         let dst = &mut gathered[offsets[k] + first..offsets[k] + end];
@@ -2247,20 +2282,56 @@ fn gather_diagonals(
         .zip(0_isize..)
         .all(|(line, k)| key(line) == key(&first) - k);
     let top = group.iter().map(|line| line.row).max().unwrap_or(0);
-    let bottom = group.iter().map(|line| line.row + line.length).min().unwrap_or(0);
+    let bottom = group
+        .iter()
+        .map(|line| line.row + line.length)
+        .min()
+        .unwrap_or(0);
     if group.len() != BAND_ROWS || !(ascending || descending) || bottom < top + BAND_ROWS {
-        gather_lines(direction, luminance, width, group, offsets, 0..usize::MAX, gathered);
+        gather_lines(
+            direction,
+            luminance,
+            width,
+            group,
+            offsets,
+            0..usize::MAX,
+            gathered,
+        );
         return;
     }
     let tiled_end = top + (bottom - top) / BAND_ROWS * BAND_ROWS;
-    gather_lines(direction, luminance, width, group, offsets, 0..top, gathered);
-    gather_lines(direction, luminance, width, group, offsets, tiled_end..usize::MAX, gathered);
+    gather_lines(
+        direction,
+        luminance,
+        width,
+        group,
+        offsets,
+        0..top,
+        gathered,
+    );
+    gather_lines(
+        direction,
+        luminance,
+        width,
+        group,
+        offsets,
+        tiled_end..usize::MAX,
+        gathered,
+    );
     let mut tile = [[0_u32; BAND_ROWS]; BAND_ROWS];
     for tile_top in (top..tiled_end).step_by(BAND_ROWS) {
         for (row, tile_row) in (tile_top..).zip(tile.iter_mut()) {
             let steps = row - first.row;
-            let column = if rightward { first.column + steps } else { first.column - steps };
-            let leftmost = if ascending { column } else { column + 1 - BAND_ROWS };
+            let column = if rightward {
+                first.column + steps
+            } else {
+                first.column - steps
+            };
+            let leftmost = if ascending {
+                column
+            } else {
+                column + 1 - BAND_ROWS
+            };
             tile_row.copy_from_slice(&luminance[row * width + leftmost..][..BAND_ROWS]);
         }
         for (k, line) in group.iter().enumerate() {
@@ -2455,8 +2526,13 @@ pub(crate) mod tests {
     #[test]
     fn gathered_groups_hold_the_pixels_of_their_lines() {
         for (width, height) in [(37, 53), (53, 37), (16, 16), (48, 33), (5, 70)] {
-            let frame: Vec<u32> = (0..width * height).map(|pixel| pixel as u32 * 7 + 1).collect();
-            for direction in DIRECTIONS.into_iter().filter(|&direction| direction != Direction::Rows) {
+            let frame: Vec<u32> = (0..width * height)
+                .map(|pixel| pixel as u32 * 7 + 1)
+                .collect();
+            for direction in DIRECTIONS
+                .into_iter()
+                .filter(|&direction| direction != Direction::Rows)
+            {
                 let all: Vec<Line> = lines(direction, width, height).collect();
                 for group in all.chunks(BAND_ROWS) {
                     let mut offsets = [0; BAND_ROWS];

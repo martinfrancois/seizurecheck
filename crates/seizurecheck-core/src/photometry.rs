@@ -1031,7 +1031,10 @@ mod tests {
                         expected_max = expected_max.max(el);
                         expected_any_red |= er;
                     }
-                    assert_eq!((min, max, any_red), (expected_min, expected_max, expected_any_red));
+                    assert_eq!(
+                        (min, max, any_red),
+                        (expected_min, expected_max, expected_any_red)
+                    );
                 }
             }
         }

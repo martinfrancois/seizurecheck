@@ -257,12 +257,7 @@ impl Cohorts {
         });
     }
 
-    fn measure_groups(
-        &mut self,
-        from: FrameNumber,
-        frame: FrameSize,
-        bands: &Bands,
-    ) {
+    fn measure_groups(&mut self, from: FrameNumber, frame: FrameSize, bands: &Bands) {
         let cap = self.settings.cap;
         let mut measured = HashMap::new();
         for count in 1..=cap {
@@ -415,8 +410,11 @@ impl Settings {
                 pos = row_end;
             }
         }
-        let coarse =
-            crate::flash::window::CoarseTiles::from_band_counts(frame.width, frame.height, &band_counts);
+        let coarse = crate::flash::window::CoarseTiles::from_band_counts(
+            frame.width,
+            frame.height,
+            &band_counts,
+        );
         if !exceeds(u64::from(
             coarse.max_window_upper_bound(self.window.width, self.window.height),
         )) {

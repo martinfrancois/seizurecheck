@@ -307,7 +307,15 @@ mod tests {
                     } * unit;
                 }
                 counter.record(&transitions, None, now, window_from, None, &bands);
-                strengths.record(&transitions, None, &origins, &luminance, &counter, now, &bands);
+                strengths.record(
+                    &transitions,
+                    None,
+                    &origins,
+                    &luminance,
+                    &counter,
+                    now,
+                    &bands,
+                );
                 for pixel in 0..pixels {
                     let group = pixel % 5;
                     let before = if group == 0 {

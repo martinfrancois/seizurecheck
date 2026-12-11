@@ -320,17 +320,11 @@ impl CountingStage {
                 Admitter::All => match self.detection {
                     Detection::Luminance(index) => {
                         let stage = &detections[detection_for(detections, index)];
-                        (
-                            stage.frame_transitions().of_pixels,
-                            stage.band_any_slice(),
-                        )
+                        (stage.frame_transitions().of_pixels, stage.band_any_slice())
                     }
                     Detection::Red(index) => {
                         let stage = &red_detections[index];
-                        (
-                            stage.frame_transitions().of_pixels,
-                            stage.band_any_slice(),
-                        )
+                        (stage.frame_transitions().of_pixels, stage.band_any_slice())
                     }
                 },
                 Admitter::FinePattern { .. } => {
@@ -375,8 +369,9 @@ impl CountingStage {
             self.measurements.areas_under.clear();
             self.measurements.windows.clear();
             self.measurements.coarse.clear();
-            let over_limit = if let Some(pixels) =
-                self.counter.active_pixels(over_the_limit, arrival.window_from)
+            let over_limit = if let Some(pixels) = self
+                .counter
+                .active_pixels(over_the_limit, arrival.window_from)
                 && (pixels == 0
                     || (!self.needs_any_nonzero_bounds
                         && !self.area_checks.is_empty()
@@ -391,8 +386,11 @@ impl CountingStage {
                     under: [pixels; RunReadings::COUNT],
                 }
             } else {
-                self.counter
-                    .flash_area_as_applied_cached(over_the_limit, arrival.window_from, bands)
+                self.counter.flash_area_as_applied_cached(
+                    over_the_limit,
+                    arrival.window_from,
+                    bands,
+                )
             };
             self.measurements.over_limit = over_limit;
         }
@@ -627,11 +625,10 @@ impl CountedFrame<'_> {
         {
             return area;
         }
-        let area = self.stage.counter.flash_area(
-            runs,
-            self.counted.arrival.window_from,
-            self.bands,
-        );
+        let area =
+            self.stage
+                .counter
+                .flash_area(runs, self.counted.arrival.window_from, self.bands);
         self.measurements.areas_under.push((runs, area));
         area
     }
@@ -787,7 +784,8 @@ impl Analyzer {
         let region_pixels = window_of(rule.area.region, self.viewing_condition, &self.format)
             .map_or_else(|| frame_pixels(self.frame), Window::pixels);
         let rule_needs_any = rule.area_test() == AreaTest::EachTransition;
-        let rule_check = (rule.area_test() == AreaTest::FlashArea).then_some((rule.area, region_pixels));
+        let rule_check =
+            (rule.area_test() == AreaTest::FlashArea).then_some((rule.area, region_pixels));
         if let Some(index) = self.countings.iter().position(|stage| {
             stage.detection == detection
                 && stage.transition_limit == transition_limit
@@ -1005,7 +1003,11 @@ impl Analyzer {
                                 .zip(self.bands.of(previous))
                                 .enumerate()
                                 .filter(|(band_idx, _)| {
-                                    detection.band_gradual.get(*band_idx).copied().unwrap_or(true)
+                                    detection
+                                        .band_gradual
+                                        .get(*band_idx)
+                                        .copied()
+                                        .unwrap_or(true)
                                 })
                                 .map(|(_, slices)| slices)
                                 .collect();

@@ -22,9 +22,11 @@ use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
 #[inline]
 pub(crate) fn same<T: Copy + PartialEq>(a: &[T], b: &[T]) -> bool {
     a.len() == b.len()
-        && a.chunks(64)
-            .zip(b.chunks(64))
-            .all(|(x, y)| !x.iter().zip(y).fold(false, |differs, (p, q)| differs | (p != q)))
+        && a.chunks(64).zip(b.chunks(64)).all(|(x, y)| {
+            !x.iter()
+                .zip(y)
+                .fold(false, |differs, (p, q)| differs | (p != q))
+        })
 }
 
 type ScratchItem = Box<dyn Any + Send>;
@@ -207,7 +209,9 @@ impl Bands {
         }
         match &self.pool {
             None => jobs.into_iter().map(work).collect(),
-            Some(pool) => pool.install(|| jobs.into_par_iter().with_max_len(1).map(&work).collect()),
+            Some(pool) => {
+                pool.install(|| jobs.into_par_iter().with_max_len(1).map(&work).collect())
+            }
         }
     }
 

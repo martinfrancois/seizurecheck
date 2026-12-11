@@ -613,10 +613,8 @@ fn detect_single_channel_8(
             let min_b_light = u64::from(table[usize::from(min_b)]);
             let r_max_light = u64::from(table[usize::from(max_r)]);
             let red_impossible = max_light < 4 * (min_g_light + min_b_light);
-            let green_impossible =
-                r_max_light == 0 || r_max_light < 4 * (min_light + min_b_light);
-            let blue_impossible =
-                r_max_light == 0 || r_max_light < 4 * (min_g_light + min_light);
+            let green_impossible = r_max_light == 0 || r_max_light < 4 * (min_light + min_b_light);
+            let blue_impossible = r_max_light == 0 || r_max_light < 4 * (min_g_light + min_light);
             if red_impossible && green_impossible && blue_impossible {
                 continue;
             }
@@ -1530,11 +1528,10 @@ pub(crate) fn detect_share_extrema_8_own(
                             continue;
                         }
                         let seen_red = table[usize::from(seen[0])];
-                        let seen_other =
-                            table[usize::from(seen[1])] + table[usize::from(seen[2])];
+                        let seen_other = table[usize::from(seen[1])] + table[usize::from(seen[2])];
                         let base_red = table[usize::from(h.turning[0])];
-                        let base_other = table[usize::from(h.turning[1])]
-                            + table[usize::from(h.turning[2])];
+                        let base_other =
+                            table[usize::from(h.turning[1])] + table[usize::from(h.turning[2])];
                         // Table entries are <= MAX_LIGHT = 2^30, so seen_red * base_other <= 2^61 fits u64.
                         if u64::from(seen_red) * u64::from(base_other)
                             <= u64::from(base_red) * u64::from(seen_other)

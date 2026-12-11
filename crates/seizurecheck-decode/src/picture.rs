@@ -380,7 +380,15 @@ impl Plan {
                 alpha.is_some(),
             ),
             Samples::YCbCr(readers, subsampling) => (
-                self.ycbcr(picture, readers, *subsampling, size, opacity, backdrop, pool)?,
+                self.ycbcr(
+                    picture,
+                    readers,
+                    *subsampling,
+                    size,
+                    opacity,
+                    backdrop,
+                    pool,
+                )?,
                 alpha.is_some(),
             ),
         };

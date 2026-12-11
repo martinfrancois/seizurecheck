@@ -108,8 +108,14 @@ impl SceneChanges {
             None => Direction::Rising,
         };
         self.latest = Some((direction, handed_over));
-        self.counter
-            .record(&[Some(handed_over)], None, now, window_from, None, &whole_frame());
+        self.counter.record(
+            &[Some(handed_over)],
+            None,
+            now,
+            window_from,
+            None,
+            &whole_frame(),
+        );
         Some(taking_part)
     }
 
