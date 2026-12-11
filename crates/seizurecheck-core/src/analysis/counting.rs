@@ -8,6 +8,7 @@ use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings};
 use crate::flash::detection::Direction;
+use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
 use crate::rule_set::{
     Admission, AreaLimit, AreaTest, COUNTING_WINDOW, FlashKind, FlashRule, Interval,
@@ -373,6 +374,7 @@ impl CountingStage {
             self.measurements.areas.clear();
             self.measurements.areas_under.clear();
             self.measurements.windows.clear();
+            self.measurements.coarse.clear();
             let over_limit = if let Some(pixels) =
                 self.counter.active_pixels(over_the_limit, arrival.window_from)
                 && (pixels == 0
@@ -499,6 +501,9 @@ struct Measurements {
     areas_under: Vec<(usize, FlashArea)>,
     /// Cached densest-window measurements for this counted frame.
     windows: Vec<(usize, RunReadings, Window, (u32, Bounds))>,
+    /// Cached coarse tile counts of the pixels with a number of runs under
+    /// some readings.
+    coarse: Vec<(usize, RunReadings, CoarseTiles)>,
 }
 
 impl CountedFrame<'_> {
@@ -656,12 +661,7 @@ impl CountedFrame<'_> {
                 .push((runs, readings, window, found));
             return exceeds(found.0).then_some(found);
         }
-        let coarse = self.stage.counter.coarse_has_runs(
-            runs,
-            self.counted.arrival.window_from,
-            readings,
-            self.bands,
-        );
+        let coarse = self.coarse_has_runs(runs, readings);
         if !exceeds(coarse.max_window_upper_bound(window.width, window.height)) {
             return None;
         }
@@ -690,12 +690,7 @@ impl CountedFrame<'_> {
         if let Some((count, _)) = self.window_from_bounds(window, readings, active) {
             return exceeds(count);
         }
-        let coarse = self.stage.counter.coarse_has_runs(
-            runs,
-            self.counted.arrival.window_from,
-            readings,
-            self.bands,
-        );
+        let coarse = self.coarse_has_runs(runs, readings);
         if let Some(decided) = coarse.any_window_exceeds(window.width, window.height, &exceeds) {
             return decided;
         }
@@ -709,6 +704,27 @@ impl CountedFrame<'_> {
                 .has_runs(runs, self.counted.arrival.window_from, readings),
         );
         set.any_window_exceeds(window.width, window.height, active, self.bands, exceeds)
+    }
+
+    /// The coarse tile counts of the pixels with at least `runs` runs under
+    /// `readings`, measured once per counted frame.
+    fn coarse_has_runs(&mut self, runs: usize, readings: RunReadings) -> &CoarseTiles {
+        let cached = self
+            .measurements
+            .coarse
+            .iter()
+            .position(|&(r, rd, _)| r == runs && rd == readings);
+        let index = cached.unwrap_or_else(|| {
+            let coarse = self.stage.counter.coarse_has_runs(
+                runs,
+                self.counted.arrival.window_from,
+                readings,
+                self.bands,
+            );
+            self.measurements.coarse.push((runs, readings, coarse));
+            self.measurements.coarse.len() - 1
+        });
+        &self.measurements.coarse[index].2
     }
 
     /// The first densest window when the active pixels fill the frame or fit in one window.
