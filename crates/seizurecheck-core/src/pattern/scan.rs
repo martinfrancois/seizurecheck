@@ -244,6 +244,27 @@ fn absolute_only(critical: CriticalDifference) -> Option<(u32, u32)> {
     Some((change, max_dark))
 }
 
+/// The least and the greatest of 16 samples, in four independent lanes so that the comparisons
+/// do not wait on each other. Flipping the top bit keeps the order of the samples as signed
+/// integers, which baseline x86-64 compares four at a time.
+#[inline(always)]
+fn chunk_min_max(chunk: &[u32]) -> (u32, u32) {
+    const FLIP: u32 = 1 << 31;
+    let chunk: &[u32; 16] = chunk.try_into().expect("16 samples");
+    let mut low = [i32::MAX; 4];
+    let mut high = [i32::MIN; 4];
+    for quad in chunk.chunks_exact(4) {
+        for lane in 0..4 {
+            let value = (quad[lane] ^ FLIP).cast_signed();
+            low[lane] = low[lane].min(value);
+            high[lane] = high[lane].max(value);
+        }
+    }
+    let low = low[0].min(low[1]).min(low[2].min(low[3]));
+    let high = high[0].max(high[1]).max(high[2].max(high[3]));
+    (low.cast_unsigned() ^ FLIP, high.cast_unsigned() ^ FLIP)
+}
+
 /// Fast-path edge finder for absolute-only critical differences, bit-for-bit
 /// identical to [`find_edges_general`] without `ScanBound` enum overhead.
 /// Returns `(line_max, has_plateau_candidate)` where `has_plateau_candidate` is
@@ -297,13 +318,7 @@ fn find_edges_absolute(
     // envelope cannot cross either threshold.
     'state0: {
         while at + 16 <= len {
-            let chunk = &samples[at..at + 16];
-            let mut cmin = u32::MAX;
-            let mut cmax = 0_u32;
-            for &v in chunk {
-                cmin = cmin.min(v);
-                cmax = cmax.max(v);
-            }
+            let (cmin, cmax) = chunk_min_max(&samples[at..at + 16]);
             let nlow = lowest.min(cmin);
             let nhigh = highest.max(cmax);
             let nrise = rise_incl(nlow);
@@ -411,13 +426,7 @@ fn find_edges_absolute(
         if state == 1 {
             'state1: {
                 while at + 16 <= len {
-                    let chunk = &samples[at..at + 16];
-                    let mut cmin = u32::MAX;
-                    let mut cmax = 0_u32;
-                    for &v in chunk {
-                        cmin = cmin.min(v);
-                        cmax = cmax.max(v);
-                    }
+                    let (cmin, cmax) = chunk_min_max(&samples[at..at + 16]);
                     let new_ext = extreme.max(cmax);
                     let new_bound = fall_excl(new_ext);
                     if cmin >= new_bound {
@@ -478,13 +487,7 @@ fn find_edges_absolute(
         } else {
             'state2: {
                 while at + 16 <= len {
-                    let chunk = &samples[at..at + 16];
-                    let mut cmin = u32::MAX;
-                    let mut cmax = 0_u32;
-                    for &v in chunk {
-                        cmin = cmin.min(v);
-                        cmax = cmax.max(v);
-                    }
+                    let (cmin, cmax) = chunk_min_max(&samples[at..at + 16]);
                     let new_ext = extreme.min(cmin);
                     let new_bound = rise_incl(new_ext);
                     if cmax < new_bound {
@@ -995,16 +998,18 @@ pub(super) fn block_col_edge_ub(
     )
 }
 
-/// Exact upper bound on interior edges for any diagonal in `group`.
-fn diag_group_edge_ub(
-    dir: Direction,
-    group: &[Line],
-    block_ranges: &[(u32, u32)],
-    width: usize,
-    height: usize,
-    block_cols: usize,
-    critical: CriticalDifference,
-) -> usize {
+/// One block row that a group of diagonals crosses: the block row, its first and last block
+/// column under the group, and the most samples one diagonal of the group has in it.
+#[derive(Clone, Copy, Debug)]
+struct DiagonalSpan {
+    block_row: usize,
+    first_block: usize,
+    last_block: usize,
+    samples: usize,
+}
+
+/// The block rows that the diagonals of `group` cross, in order, from the top.
+fn diagonal_spans(dir: Direction, group: &[Line], width: usize, height: usize) -> Vec<DiagonalSpan> {
     let mut min_row = height;
     let mut max_row_end = 0;
     for line in group {
@@ -1012,13 +1017,12 @@ fn diag_group_edge_ub(
         max_row_end = max_row_end.max(line.row + line.length);
     }
     if min_row >= max_row_end {
-        return 0;
+        return Vec::new();
     }
     let by_start = min_row / BAND_ROWS;
     let by_end = max_row_end.div_ceil(BAND_ROWS);
-    envelope_edge_ub(
-        critical,
-        (by_start..by_end).filter_map(|by| {
+    (by_start..by_end)
+        .filter_map(|by| {
             let r_lo = by * BAND_ROWS;
             let r_hi = (r_lo + BAND_ROWS).min(height);
             let mut col_min = width;
@@ -1038,19 +1042,33 @@ fn diag_group_edge_ub(
                     col_max = col_max.max(c1);
                 }
             }
-            if max_blen == 0 {
-                return None;
-            }
-            let bx_lo = col_min / BAND_ROWS;
-            let bx_hi = col_max / BAND_ROWS;
-            let mut bmin = u32::MAX;
-            let mut bmax = 0_u32;
-            let row = &block_ranges[by * block_cols..(by + 1) * block_cols];
-            for &(lo, hi) in &row[bx_lo..=bx_hi] {
-                bmin = bmin.min(lo);
-                bmax = bmax.max(hi);
-            }
-            Some((bmin, bmax, max_blen))
+            (max_blen > 0).then_some(DiagonalSpan {
+                block_row: by,
+                first_block: col_min / BAND_ROWS,
+                last_block: col_max / BAND_ROWS,
+                samples: max_blen,
+            })
+        })
+        .collect()
+}
+
+/// Exact upper bound on interior edges for any diagonal of a group that crosses `spans`.
+fn diag_group_edge_ub(
+    spans: &[DiagonalSpan],
+    block_ranges: &[(u32, u32)],
+    block_cols: usize,
+    critical: CriticalDifference,
+) -> usize {
+    envelope_edge_ub(
+        critical,
+        spans.iter().map(|span| {
+            let row = &block_ranges[span.block_row * block_cols..][..block_cols];
+            let (bmin, bmax) = row[span.first_block..=span.last_block]
+                .iter()
+                .fold((u32::MAX, 0_u32), |(bmin, bmax), &(lo, hi)| {
+                    (bmin.min(lo), bmax.max(hi))
+                });
+            (bmin, bmax, span.samples)
         }),
     )
 }
@@ -1061,14 +1079,26 @@ pub(crate) struct BoundLines {
     width: usize,
     height: usize,
     all: [Vec<Line>; 4],
+    /// Per group of [`BAND_ROWS`] lines of each direction, the block rows its diagonals cross;
+    /// empty for rows and columns.
+    spans: [Vec<Vec<DiagonalSpan>>; 4],
 }
 
 impl BoundLines {
     fn new(width: usize, height: usize) -> Self {
+        let all: [Vec<Line>; 4] = DIRECTIONS.map(|direction| lines(direction, width, height).collect());
+        let spans = DIRECTIONS.map(|direction| match direction {
+            Direction::Rows | Direction::Columns => Vec::new(),
+            Direction::DownRight | Direction::DownLeft => all[direction.index()]
+                .chunks(BAND_ROWS)
+                .map(|group| diagonal_spans(direction, group, width, height))
+                .collect(),
+        });
         Self {
             width,
             height,
-            all: DIRECTIONS.map(|direction| lines(direction, width, height).collect()),
+            all,
+            spans,
         }
     }
 }
@@ -1159,9 +1189,12 @@ pub(super) fn covered_pixels_bounded(
                         group_index,
                         critical,
                     ),
-                    Direction::DownRight | Direction::DownLeft => {
-                        diag_group_edge_ub(dir, group, ranges, width, height, block_cols, critical)
-                    }
+                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
+                        &cached.spans[dir.index()][group_index],
+                        ranges,
+                        block_cols,
+                        critical,
+                    ),
                 };
                 if ub < min_interior {
                     if dir == Direction::Rows && ub >= plateau_min_interior {
@@ -1373,9 +1406,12 @@ pub(super) fn covered_pixels_bounded_pair(
                         group_index,
                         critical_a,
                     ),
-                    Direction::DownRight | Direction::DownLeft => {
-                        diag_group_edge_ub(dir, group, ranges, width, height, block_cols, critical_a)
-                    }
+                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
+                        &cached.spans[dir.index()][group_index],
+                        ranges,
+                        block_cols,
+                        critical_a,
+                    ),
                 };
                 let ub_b = match dir {
                     Direction::Rows => {
@@ -1389,9 +1425,12 @@ pub(super) fn covered_pixels_bounded_pair(
                         group_index,
                         critical_b,
                     ),
-                    Direction::DownRight | Direction::DownLeft => {
-                        diag_group_edge_ub(dir, group, ranges, width, height, block_cols, critical_b)
-                    }
+                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
+                        &cached.spans[dir.index()][group_index],
+                        ranges,
+                        block_cols,
+                        critical_b,
+                    ),
                 };
                 let ub = ub_a.max(ub_b);
                 if ub < min_interior {
@@ -1736,11 +1775,8 @@ pub(super) fn covered_union_within(
                         critical,
                     ),
                     Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                        dir,
-                        group,
+                        &cached.spans[dir.index()][group_index],
                         block_ranges,
-                        width,
-                        height,
                         block_cols,
                         critical,
                     ),
