@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/martinfrancois/seizurecheck/compare/v0.2.0...v0.2.1) (2026-12-11)
+
+
+### Performance Improvements
+
+* check pattern bounds with fewer threads ([#666](https://github.com/martinfrancois/seizurecheck/issues/666)) ([264cc8a](https://github.com/martinfrancois/seizurecheck/commit/264cc8ae6e72d1f71446faa0745d013fc219f3cb))
+* check the full Tears of Steel reference in under five minutes ([#660](https://github.com/martinfrancois/seizurecheck/issues/660)) ([4a51b92](https://github.com/martinfrancois/seizurecheck/commit/4a51b92cb381dd726b89b778cbce0452c4f6bc5e))
+* reuse pattern buffers and reduce per-pixel flash work ([#664](https://github.com/martinfrancois/seizurecheck/issues/664)) ([1476aee](https://github.com/martinfrancois/seizurecheck/commit/1476aeef1f4607f966df121fb0382119ba7bbd5c))
+
 ## [0.2.0](https://github.com/martinfrancois/seizurecheck/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
