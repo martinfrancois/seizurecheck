@@ -1790,6 +1790,52 @@ impl Source {
         }
     }
 
+    fn check_packet_rule(packet_rule: &mut PacketRule, packet: &Packet) -> Result<(), String> {
+        let data = packet.data().unwrap_or_default();
+        let colours = match packet_rule {
+            PacketRule::H264(numbers) => {
+                if let Some(configuration) = new_extradata(packet) {
+                    numbers.configure(configuration);
+                }
+                if let Err(gap) = numbers.packet(data) {
+                    // FFmpeg would decode on with a copy of an earlier frame.
+                    return Err(gap.to_string());
+                }
+                numbers
+                    .colours()
+                    .map_err(|mixed| mixed.to_string())
+                    .and_then(|()| numbers.transfers().map_err(|mixed| mixed.to_string()))
+            }
+            PacketRule::Hevc(descriptions) => {
+                if let Some(configuration) = new_extradata(packet) {
+                    descriptions.configure(configuration);
+                }
+                descriptions
+                    .packet(data)
+                    .map_err(|mixed| mixed.to_string())
+                    .and_then(|()| descriptions.transfers().map_err(|mixed| mixed.to_string()))
+            }
+            PacketRule::Av1(descriptions) => {
+                descriptions.packet(data).map_err(|mixed| mixed.to_string())
+            }
+            PacketRule::Mpeg4(descriptions) => {
+                descriptions.packet(data).map_err(|mixed| mixed.to_string())
+            }
+            PacketRule::Png(chunks) => chunks
+                .packet(data)
+                .map_err(|mixed| mixed.to_string())
+                .and_then(|()| one_gamma(chunks.gamma())),
+            PacketRule::Apng(gamma) => one_gamma(gamma.packet(data)),
+            PacketRule::Mjpeg(comments) => comments.packet(data).map_err(|mixed| mixed.to_string()),
+            PacketRule::Theora => theora_frame_packet(data),
+            PacketRule::Plain => Ok(()),
+        };
+        if let Err(message) = colours {
+            return Err(message);
+        }
+        Ok(())
+    }
+
     /// Reads the next packet of the video stream and holds it. `false` is the end of the file.
     fn hold_next(&mut self) -> Result<bool, Fault> {
         let _entered = self.sink.enter();
@@ -1837,52 +1883,7 @@ impl Source {
                     if carries_a_coded_alpha_picture(self.decoder.id(), &packet) {
                         return Err(self.not_read(CODED_ALPHA_PICTURE.to_owned()));
                     }
-                    let data = packet.data().unwrap_or_default();
-                    let colours = match &mut self.packet_rule {
-                        PacketRule::H264(numbers) => {
-                            if let Some(configuration) = new_extradata(&packet) {
-                                numbers.configure(configuration);
-                            }
-                            if let Err(gap) = numbers.packet(data) {
-                                // FFmpeg would decode on with a copy of an earlier frame.
-                                return Err(self.fault(gap.to_string()));
-                            }
-                            numbers
-                                .colours()
-                                .map_err(|mixed| mixed.to_string())
-                                .and_then(|()| {
-                                    numbers.transfers().map_err(|mixed| mixed.to_string())
-                                })
-                        }
-                        PacketRule::Hevc(descriptions) => {
-                            if let Some(configuration) = new_extradata(&packet) {
-                                descriptions.configure(configuration);
-                            }
-                            descriptions
-                                .packet(data)
-                                .map_err(|mixed| mixed.to_string())
-                                .and_then(|()| {
-                                    descriptions.transfers().map_err(|mixed| mixed.to_string())
-                                })
-                        }
-                        PacketRule::Av1(descriptions) => {
-                            descriptions.packet(data).map_err(|mixed| mixed.to_string())
-                        }
-                        PacketRule::Mpeg4(descriptions) => {
-                            descriptions.packet(data).map_err(|mixed| mixed.to_string())
-                        }
-                        PacketRule::Png(chunks) => chunks
-                            .packet(data)
-                            .map_err(|mixed| mixed.to_string())
-                            .and_then(|()| one_gamma(chunks.gamma())),
-                        PacketRule::Apng(gamma) => one_gamma(gamma.packet(data)),
-                        PacketRule::Mjpeg(comments) => {
-                            comments.packet(data).map_err(|mixed| mixed.to_string())
-                        }
-                        PacketRule::Theora => theora_frame_packet(data),
-                        PacketRule::Plain => Ok(()),
-                    };
-                    if let Err(message) = colours {
+                    if let Err(message) = Self::check_packet_rule(&mut self.packet_rule, &packet) {
                         return Err(self.not_read(message));
                     }
                     if let Err(unstated) = self.stated_rates() {
