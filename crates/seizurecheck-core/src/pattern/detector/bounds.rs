@@ -514,9 +514,17 @@ impl PatternDetector {
     ) -> Option<(Dropped, u64)> {
         if areas.is_none() {
             self.last_bound = LastBound::None;
-            if self.recent.0.back().is_none_or(|entry| entry.number != number) {
-                self.recent
-                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+            if self
+                .recent
+                .0
+                .back()
+                .is_none_or(|entry| entry.number != number)
+            {
+                self.recent.push(
+                    number,
+                    RecentData::Luminance(Arc::clone(luminance)),
+                    recycled,
+                );
             }
         }
         areas

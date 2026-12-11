@@ -18,7 +18,7 @@ use super::rule_state::{RuleState, frame_pixels};
 use super::stages::VideoWide;
 use super::{AnalysisError, Analyzer, measure_patterns, track_bounds};
 use crate::frame::{Frame, Timestamp};
-use crate::pattern::{Dropped, MOTION_LOOKBACK, MOTION_WINDOW, OwnedMeasured};
+use crate::pattern::{Dropped, MOTION_LOOKBACK, MOTION_WINDOW, OwnedMeasured, Timeline};
 use crate::rule_set::RuleSet;
 use crate::viewing_condition::ViewingCondition;
 
@@ -146,10 +146,9 @@ impl Ledger {
     }
 
     fn note_inconclusive(&mut self, number: u32) {
-        let (from, restart) = self
-            .restart
-            .as_ref()
-            .map_or((1, None), |(from, restart)| (*from, Some(Arc::clone(restart))));
+        let (from, restart) = self.restart.as_ref().map_or((1, None), |(from, restart)| {
+            (*from, Some(Arc::clone(restart)))
+        });
         // A stretch that would read a frame the one before reads goes on instead: one pass
         // reads each frame once, and a longer detailed pass gives the same patterns.
         if let Some(last) = self.stretches.last_mut()
@@ -290,7 +289,7 @@ impl Analyzer {
     /// last frame stops being shown, where the file states it.
     pub(super) fn replay_stretches(&mut self, stated: Option<Timestamp>) -> Vec<(u32, u32)> {
         self.flush_async_pattern_bounds();
-        let frames = self.timeline.as_ref().map_or(0, |timeline| timeline.frames());
+        let frames = self.timeline.as_ref().map_or(0, Timeline::frames);
         let Some(ledger) = self.ledger.as_deref_mut() else {
             return Vec::new();
         };
@@ -353,8 +352,7 @@ impl Analyzer {
                 .end_patterns(ledger.stated, &mut run.kept)
                 .ok()?;
         }
-        let kept: Vec<Replayed> = run.kept.drain(..).collect();
-        for replayed in kept {
+        for replayed in std::mem::take(&mut run.kept) {
             if let Some(measured) = replayed.number()
                 && ledger.waits_for(measured)
             {
@@ -459,7 +457,13 @@ impl Analyzer {
         let pixels = frame_pixels(self.frame);
         while let Some(entry) = ledger.backlog.front() {
             if let Some(bounds) = &entry.bounds {
-                track_bounds(&mut self.rules, entry.number, entry.reported, pixels, bounds);
+                track_bounds(
+                    &mut self.rules,
+                    entry.number,
+                    entry.reported,
+                    pixels,
+                    bounds,
+                );
             } else {
                 let Some(replayed) = ledger.replayed.remove(&entry.number) else {
                     break;

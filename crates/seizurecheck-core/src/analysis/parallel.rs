@@ -503,7 +503,7 @@ mod tests {
             assert_eq!(unread.finish(None).unwrap(), None);
             let mut grouped = grouped(&frames, threads);
             let stretches = grouped.replay_stretches(None);
-            assert!(!stretches.is_empty());
+            assert_ne!(stretches, Vec::new());
             for (first, last) in stretches {
                 for position in first..=last {
                     grouped.replay(position, &frames[usize::try_from(position).unwrap()]);

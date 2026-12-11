@@ -1259,7 +1259,9 @@ fn measure_patterns(
     let mapping: Vec<usize> = (0..detectors.len())
         .map(|index| pattern_for(detectors, index))
         .collect();
-    let mut replayed = kept.is_some().then(|| replay::Replayed::new(mapping.clone()));
+    let mut replayed = kept
+        .is_some()
+        .then(|| replay::Replayed::new(mapping.clone()));
     for index in 0..detectors.len() {
         let (before, after) = detectors.split_at_mut(index);
         let stage = &mut after[0];
