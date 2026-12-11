@@ -22,3 +22,25 @@ pub(crate) mod red;
 pub(crate) mod scene;
 pub(crate) mod tier;
 pub(crate) mod window;
+
+/// Bit `k` is `hit(&block[k])`, for a block of at most 64 values. Packing
+/// fixed chunks of 16 lets the compiler use byte masks instead of shifting
+/// each bit into place.
+#[inline]
+pub(crate) fn mask_of<T>(block: &[T], hit: impl Fn(&T) -> bool) -> u64 {
+    debug_assert!(block.len() <= 64, "a mask holds 64 values");
+    let (chunks, rest) = block.as_chunks::<16>();
+    let mut mask = 0_u64;
+    for (index, chunk) in chunks.iter().enumerate() {
+        let mut bits = 0_u16;
+        for (bit, value) in chunk.iter().enumerate() {
+            bits |= u16::from(hit(value)) << bit;
+        }
+        mask |= u64::from(bits) << (16 * index);
+    }
+    let start = 16 * chunks.len();
+    for (bit, value) in rest.iter().enumerate() {
+        mask |= u64::from(hit(value)) << (start + bit);
+    }
+    mask
+}

@@ -232,10 +232,7 @@ fn solid_block_cover<'a>(
                 {
                     let mut row_any = false;
                     for (word_slot, chunk) in raw.iter_mut().zip(tr_row.chunks(64)) {
-                        let mut bits = 0_u64;
-                        for (bit, &t) in chunk.iter().enumerate() {
-                            bits |= u64::from(t == target) << bit;
-                        }
+                        let bits = super::mask_of(chunk, |&t| t == target);
                         *word_slot = bits;
                         row_any |= bits != 0;
                     }
@@ -517,10 +514,7 @@ fn restore_band_local(
         let tr_row = &transitions[y * width..(y + 1) * width];
         let mut row_any = false;
         for (word_slot, chunk) in local.raw.iter_mut().zip(tr_row.chunks(64)) {
-            let mut bits = 0_u64;
-            for (bit, &t) in chunk.iter().enumerate() {
-                bits |= u64::from(t == target) << bit;
-            }
+            let bits = super::mask_of(chunk, |&t| t == target);
             *word_slot = bits;
             row_any |= bits != 0;
         }
@@ -1146,10 +1140,7 @@ impl FinePatternFilter {
                         {
                             let mut row_any = false;
                             for (word_slot, chunk) in raw.iter_mut().zip(tr_row.chunks(64)) {
-                                let mut bits = 0_u64;
-                                for (bit, &t) in chunk.iter().enumerate() {
-                                    bits |= u64::from(t == target) << bit;
-                                }
+                                let bits = super::mask_of(chunk, |&t| t == target);
                                 *word_slot = bits;
                                 row_any |= bits != 0;
                             }

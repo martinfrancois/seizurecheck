@@ -1528,10 +1528,7 @@ fn area_of_aligned_band_min(
                         min_active = min_active.min(run.frame());
                     }
                 } else {
-                    let mut mask = 0_u64;
-                    for (bit, run) in block_arr.iter().enumerate() {
-                        mask |= u64::from(run.0 >= min_packed) << bit;
-                    }
+                    let mask = super::mask_of(block_arr, |run| run.0 >= min_packed);
                     if mask != 0 {
                         let count = mask.count_ones() as usize;
                         let left = mask.trailing_zeros() as usize;
@@ -1581,10 +1578,7 @@ fn area_of_unaligned_band_min(
                     }
                 } else {
                     let block = &row_runs[col..col + len];
-                    let mut mask = 0_u64;
-                    for (bit, run) in block.iter().enumerate() {
-                        mask |= u64::from(run.0 >= min_packed) << bit;
-                    }
+                    let mask = super::mask_of(block, |run| run.0 >= min_packed);
                     if mask != 0 {
                         let count = mask.count_ones() as usize;
                         let left = mask.trailing_zeros() as usize;
@@ -1643,10 +1637,7 @@ fn area_of_aligned_band(
                         }
                     }
                 } else {
-                    let mut mask = 0_u64;
-                    for (bit, run) in block_arr.iter().enumerate() {
-                        mask |= u64::from(run.0 >= min_packed) << bit;
-                    }
+                    let mask = super::mask_of(block_arr, |run| run.0 >= min_packed);
                     if mask != 0 {
                         let count = mask.count_ones() as usize;
                         let left = mask.trailing_zeros() as usize;
