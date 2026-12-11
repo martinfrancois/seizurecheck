@@ -194,11 +194,14 @@ impl TierState {
                 frame.bands,
             );
         }
-        let balanced = if area.bounds.is_some() && rule.area.is_exceeded(area.pixels, frame_pixels)
-        {
-            frame.balanced()
+        let over = area.bounds.is_some() && rule.area.is_exceeded(area.pixels, frame_pixels);
+        let balanced = if over { frame.balanced() } else { None };
+        // The counted area holds its pixels under the reading applied only, and the lenient
+        // readings of the tier need each count of its own.
+        let area = if over {
+            frame.area_under_readings(runs_over(frame.stage.transition_limit))
         } else {
-            None
+            area
         };
         let newest = Judged {
             at: arrival.at,
