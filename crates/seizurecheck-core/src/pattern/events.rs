@@ -379,6 +379,30 @@ impl PatternRuleState {
         );
     }
 
+    /// Takes a frame whose bounds prove every pattern below the rule's limits, as
+    /// [`Self::track`] would: nothing over a limit, `dropped` removed by the tile tests and
+    /// `young` pixels not on screen yet.
+    pub(crate) fn track_below_limits(
+        &mut self,
+        number: u32,
+        dropped: super::frame_map::Dropped,
+        young: u64,
+        frame_pixels: u64,
+        reported: bool,
+    ) {
+        for spans in [
+            &mut self.stationary,
+            &mut self.changing,
+            &mut self.add_up,
+            &mut self.flowing,
+        ] {
+            spans.track(number, None, reported);
+        }
+        self.track_dropped(number, dropped, frame_pixels, reported);
+        // A certified frame has too few mature pixels to discard an open short exposure.
+        self.track_short(number, young, 0, frame_pixels, reported);
+    }
+
     /// Tracks pixels that left before reaching the rule's time on screen.
     pub(crate) fn track_short(
         &mut self,

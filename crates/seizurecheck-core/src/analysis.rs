@@ -1225,9 +1225,7 @@ fn track_bounds(
     for rule in rules {
         if let Some(state) = &mut rule.pattern {
             let (dropped, young) = bounds[state.detector];
-            state.track_dropped(number, dropped, pixels, reported);
-            // A certified frame has too few mature pixels to discard an open short exposure.
-            state.track_short(number, young, 0, pixels, reported);
+            state.track_below_limits(number, dropped, young, pixels, reported);
         }
     }
 }
