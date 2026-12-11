@@ -95,7 +95,7 @@ impl ParallelAnalyzer {
             .all(|(index, rule)| !rules[..index].iter().any(|other| other.id == rule.id));
         let separate = parallel
             && groups.len() > 1
-            && count >= groups.len() * 3
+            && count >= 4
             && unique
             && format.field_order == crate::frame::FieldOrder::Progressive
             && matches!(
@@ -104,7 +104,10 @@ impl ParallelAnalyzer {
             );
         let mut work = Vec::new();
         let mut pairs = Vec::new();
-        if separate {
+        if separate && count < groups.len() * 3 {
+            // Share photometry when each group would get fewer than three threads (ADR 0387).
+            work.push((rules, MeasurementPass::FlashAndBounds, 1));
+        } else if separate {
             // Measured shares of the 24-thread budget. The windowed flash rules and
             // the BT.1886 flash stage took the most time on the full-film workload.
             for group in &groups {
@@ -192,7 +195,7 @@ impl ParallelAnalyzer {
         // The time range can truncate the last picture before its physical successor.
         // The presence bound uses whole picture durations.
         for analyzer in &mut self.analyzers {
-            if analyzer.pass == MeasurementPass::Bounds {
+            if analyzer.pass.uses_bounds() {
                 analyzer.unresolved = true;
             }
         }
@@ -200,7 +203,7 @@ impl ParallelAnalyzer {
     }
 
     /// Offers each frame to every group. Once a bound needs detailed history the callback
-    /// receives [`Offered::Ended`], and [`Self::resolved`] is false.
+    /// receives [`Offered::Ended`] on the next offer, and [`Self::resolved`] is false.
     ///
     /// # Errors
     ///
@@ -227,7 +230,7 @@ impl ParallelAnalyzer {
             .analyzers
             .split_first_mut()
             .ok_or(AnalysisError::NoFrames)?;
-        if others.is_empty() {
+        if others.is_empty() && !first.pass.uses_bounds() {
             return Ok(source(&mut |frame, next| first.offer(&frame, next)));
         }
         let incomplete = AtomicBool::new(false);
@@ -267,11 +270,13 @@ impl ParallelAnalyzer {
                     }
                 }
                 let offered = first.offer(&frame, next)?;
-                if !first.pattern_bounds_resolved() {
+                if first.pattern_bounds_resolved() {
+                    captures.observe(frame, first, limit);
+                } else {
+                    // This frame was analysed. Stop the next offer so a first-frame
+                    // replay still tells the decoder it read a picture.
                     incomplete.store(true, Ordering::Relaxed);
-                    return Ok(Offered::Ended);
                 }
-                captures.observe(frame, first, limit);
                 Ok(offered)
             });
             drop(senders);
@@ -295,9 +300,10 @@ impl ParallelAnalyzer {
     /// The errors of [`Analyzer::finish`] and [`Analyzer::finish_at`].
     pub fn finish(mut self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
         if !self.resolved()
-            || self.analyzers.iter().any(|analyzer| {
-                analyzer.pass == MeasurementPass::Bounds && analyzer.offered_end.is_some()
-            })
+            || self
+                .analyzers
+                .iter()
+                .any(|analyzer| analyzer.pass.uses_bounds() && analyzer.offered_end.is_some())
         {
             return Ok(None);
         }
@@ -365,12 +371,12 @@ mod tests {
             .collect()
     }
 
-    fn grouped(frames: &[Frame]) -> ParallelAnalyzer {
+    fn grouped(frames: &[Frame], threads: usize) -> ParallelAnalyzer {
         let mut analysis = ParallelAnalyzer::new(
             &RULES,
             ViewingCondition::Default,
             *frames[0].format(),
-            NonZeroUsize::new(12).unwrap(),
+            NonZeroUsize::new(threads).unwrap(),
             true,
             1 << 24,
         )
@@ -397,21 +403,25 @@ mod tests {
             direct.push(frame).unwrap();
         }
         let expected = direct.finish().unwrap();
-        let mut grouped = grouped(&frames);
-        let captured = grouped.take_pictures();
-        assert!(!captured.is_empty());
-        for (position, picture) in captured {
-            assert_eq!(*picture, frames[usize::try_from(position).unwrap()]);
+        for threads in [4, 12] {
+            let mut grouped = grouped(&frames, threads);
+            let captured = grouped.take_pictures();
+            assert!(!captured.is_empty());
+            for (position, picture) in captured {
+                assert_eq!(*picture, frames[usize::try_from(position).unwrap()]);
+            }
+            assert_eq!(grouped.finish(None).unwrap().unwrap(), expected);
         }
-        assert_eq!(grouped.finish(None).unwrap().unwrap(), expected);
     }
 
     #[test]
     fn a_held_stripe_panel_requires_the_detailed_history() {
         let frames = pictures(true);
-        let grouped = grouped(&frames);
-        assert!(!grouped.resolved());
-        assert_eq!(grouped.finish(None).unwrap(), None);
+        for threads in [4, 12] {
+            let grouped = grouped(&frames, threads);
+            assert!(!grouped.resolved());
+            assert_eq!(grouped.finish(None).unwrap(), None);
+        }
     }
 
     fn source(analysis: &mut ParallelAnalyzer, frames: &[Frame]) {
@@ -556,7 +566,8 @@ mod tests {
             }
             direct.finish().unwrap()
         };
-        let control = detailed(&frames(20));
+        let warning_frames = frames(20);
+        let control = detailed(&warning_frames);
         assert!(
             control
                 .results
@@ -566,8 +577,17 @@ mod tests {
         );
         let frames = frames(0);
         let direct = detailed(&frames);
-        let analysis = grouped(&frames);
-        assert!(analysis.resolved());
-        assert_eq!(analysis.finish(None).unwrap().unwrap(), direct);
+        for threads in [4, 12] {
+            assert_eq!(
+                grouped(&warning_frames, threads)
+                    .finish(None)
+                    .unwrap()
+                    .expect("the exact young area gives the complete short-pattern warning"),
+                control
+            );
+            let analysis = grouped(&frames, threads);
+            assert!(analysis.resolved());
+            assert_eq!(analysis.finish(None).unwrap().unwrap(), direct);
+        }
     }
 }

@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Bound pattern area before classifying motion
 
+Narrowed by [ADR 0387](0387-report-short-pattern-warnings-from-the-presence-map.md), which uses the exact young area for short-pattern warnings.
+
 ## Context and Problem Statement
 
 Checking all six rule sets on the complete 17,620-frame *Tears of Steel* reference

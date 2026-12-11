@@ -1031,6 +1031,39 @@ fn the_number_of_threads_changes_no_result() {
 }
 
 #[test]
+fn a_pattern_on_the_first_frame_replays_with_four_threads() {
+    let video = scratch("first_frame_pattern").join("checkerboard.apng");
+    let mut animation =
+        support::Apng::create_stating(&video, 256, 128, 3, 25, 1, support::ColourChunks::Srgb);
+    for frame in 0..3 {
+        let rgb: Vec<u8> = (0..128)
+            .flat_map(|y| {
+                (0..256).flat_map(move |x| {
+                    let white = (x / 4) % 2 == (y / 4) % 2;
+                    [200 * u8::from(white) + frame; 3]
+                })
+            })
+            .collect();
+        animation.push_rgb(&rgb, (1, 25));
+    }
+    animation.finish();
+    let report = |threads| {
+        let output = seizurecheck_as_given([
+            "--threads",
+            threads,
+            "--memory-mb",
+            "2000",
+            "--json",
+            "-",
+            video.to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        stdout(&output)
+    };
+    assert_eq!(report("4"), report("1"));
+}
+
+#[test]
 fn the_number_of_threads_is_a_whole_number_above_zero() {
     let video = still_video().to_str().expect("a UTF-8 path");
 

@@ -370,12 +370,30 @@ impl PatternRuleState {
         self.add_up.track(number, add_up, reported);
         self.flowing.track(number, flowing, reported);
         self.track_dropped(number, measured.dropped, frame_pixels, reported);
+        self.track_short(
+            number,
+            totals.short,
+            totals.on_screen,
+            frame_pixels,
+            reported,
+        );
+    }
+
+    /// Tracks pixels that left before reaching the rule's time on screen.
+    pub(crate) fn track_short(
+        &mut self,
+        number: u32,
+        young: u64,
+        on_screen: u64,
+        frame_pixels: u64,
+        reported: bool,
+    ) {
         let limit = self.rule.changing_area;
-        let short = (!self.rule.text_states_time && limit.is_exceeded(totals.short, frame_pixels))
-            .then(|| plain(totals.short, (0, 0), limit));
+        let short = (!self.rule.text_states_time && limit.is_exceeded(young, frame_pixels))
+            .then(|| plain(young, (0, 0), limit));
         // Pixels that are on screen once the span ends stayed: the pattern did not leave early,
         // see `docs/adr/0116-a-short-pattern-is-one-that-left-before-its-time-on-screen.md`.
-        if short.is_none() && limit.is_exceeded(totals.on_screen, frame_pixels) {
+        if short.is_none() && limit.is_exceeded(on_screen, frame_pixels) {
             self.short.forget_open();
         }
         self.short.track(number, short, reported);

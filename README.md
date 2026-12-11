@@ -310,6 +310,15 @@ pass can be wrong. For now, seizurecheck leaves out
 seizurecheck finds hazards. It does not write a corrected copy of a video
 ([ADR 0366](docs/adr/0366-seizurecheck-finds-hazards-and-writes-no-corrected-copy-of-a-video.md)).
 
+### How long a film takes
+
+The CLI checked the 12-minute *Tears of Steel* reference file in 4m40s on a
+24-core Intel Core Ultra 9 285. On four 1080p excerpts from the two-hour film
+*Dominion*, the CLI processed 17.4 frames per second on eight threads and 12.2
+on four under all six rule sets. Those rates project to about 2h53m and 4h06m
+for the full film. Scenes that require a detailed pattern check take longer.
+[Film measurements](docs/performance.md#native-1080p-feature-film).
+
 ### When a failure may come from motion
 
 When an edge moves, the pixels it crosses turn brighter and darker as in a flash, so a pan or

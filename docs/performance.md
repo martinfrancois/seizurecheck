@@ -187,6 +187,55 @@ Background work used an estimated 0.18 CPU cores on average in the baseline
 and zero in both runs of the new code. The JSON and HTML matched byte for byte after accounting for the release version printed in each report. The architecture and its fallback conditions are
 recorded in [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md).
 
+### Native 1080p feature film
+
+The publisher's 1080p copy of *Dominion* (2018) contains 179,995 frames at
+25 fps, or 1h59m59.8s of video. It uses H.264, progressive SDR BT.709 and
+4:2:0 sampling. The MP4 is 4,603,402,821 bytes, SHA-256
+`c8b26b838d869c274d66ae10c141ade54ea71622b8ed999b864ddc96b33e018c`.
+The publisher licenses the film under CC BY 4.0.
+[Publisher's download](https://dominionmovement.com/download),
+[licence](https://www.dominionmovement.com/faq).
+
+The unmodified CLI at `4db54443` requested JSON and HTML under all six rule
+sets. The 24- and eight-thread runs read the MP4 from a RAM-backed filesystem.
+The four-thread run read the same bytes from a regular file with the OS page cache enabled. Available RAM was recorded
+before each run. All three reached the one-hour cutoff without a final report. The projections
+divide the full frame count by the measured throughput.
+
+| Threads | Frames reached | Frames/s | Peak RSS | RAM available at start | Projected wall time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 24 (default) | 36,961 | 10.27 | 3.69 GiB | 20.47 GiB | 4h52m |
+| 8 | 30,416 | 8.45 | 2.21 GiB | 20.84 GiB | 5h55m |
+| 4 | 18,247 | 5.07 | 2.20 GiB | 20.93 GiB | 9h52m |
+
+Other processes used 4.66 CPU cores on average during the four-thread run. The CLI reached 10,803 frames in its first 30 minutes. Its full-hour rate includes contention from other work.
+
+The 24-thread run restarted the file after its first short-pattern warning.
+The eight- and four-thread runs used the detailed detector from the beginning.
+[Full-feature benchmark](https://github.com/martinfrancois/seizurecheck/issues/584).
+
+A native-resolution excerpt around that warning has 579 decoded frames. On
+the same machine and settings, the earlier CLI took 53.026 s. Counting the
+young pixels during the first pass took 32.207 s. Reusing each retained
+picture's presence bits took 22.841 s with a peak RSS of 2.87 GiB. Both
+complete reports matched byte for byte, including three short-pattern
+warnings. A separate 532-frame scene took 22.843 s before and 22.813 s
+after the change. These timings cover the excerpts.
+
+The shared flash measurements and pattern bounds ran against four native
+1080p excerpts totalling 2,175 frames, including JSON and HTML output. The
+elapsed times below sum the four runs on the same Intel Core Ultra 9 285.
+
+| Threads | Elapsed time | Frames/s | Peak RSS | Projected whole film |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 125.333 s | 17.35 | 2.50 GiB | 2h53m |
+| 4 | 178.583 s | 12.18 | 2.50 GiB | 4h06m |
+
+Each excerpt produced the same exit code and byte-identical reports as the
+detailed check. The 30-minute target requires 100 frames/s averaged over the
+whole film. [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md).
+
 ### Before the performance work
 
 These figures are for the analysis of commit `56331e0` of `main`. The example and the pictures of

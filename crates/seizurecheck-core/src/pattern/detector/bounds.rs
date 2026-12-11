@@ -12,24 +12,48 @@ use crate::pattern::scan;
 pub(crate) const RETAINED_PLANES: usize = 32;
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct RecentPlanes(VecDeque<(u32, Vec<u32>)>);
+struct RecentPlane {
+    number: u32,
+    values: Vec<u32>,
+    has_presence: bool,
+}
+
+impl RecentPlane {
+    /// Only presence counts when an earlier picture links two appearances.
+    /// Once the map is known, its bits fit in the same allocation as luminance.
+    fn store_presence(&mut self, map: &[super::MapPixel]) {
+        self.values.clear();
+        self.values.extend(map.chunks(32).map(|pixels| {
+            pixels.iter().enumerate().fold(0, |word, (bit, pixel)| {
+                word | (u32::from(pixel.pairs > 0) << bit)
+            })
+        }));
+        self.has_presence = true;
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct RecentPlanes(VecDeque<RecentPlane>);
 
 impl RecentPlanes {
     fn push(&mut self, number: u32, plane: &[u32]) {
         let mut stored = if self.0.len() == RETAINED_PLANES {
-            self.0.pop_front().expect("a full history").1
+            self.0.pop_front().expect("a full history")
         } else {
-            Vec::new()
+            RecentPlane::default()
         };
-        stored.clear();
-        stored.extend_from_slice(plane);
-        self.0.push_back((number, stored));
+        stored.number = number;
+        stored.has_presence = false;
+        stored.values.clear();
+        stored.values.extend_from_slice(plane);
+        self.0.push_back(stored);
     }
 }
 
 impl PatternDetector {
-    /// Returns the dropped pixels when each possible kept area is below every applicable
-    /// limit and no held pattern or stripe turn can affect the result.
+    /// Returns the dropped area and the young pixel count needed for short-pattern warnings.
+    /// A zero count also stands for an area below every rule's limit. Mature patterns, held
+    /// observations and bounded stripe turns need the detailed pass when a bound is inconclusive.
     #[expect(
         clippy::too_many_arguments,
         reason = "the source frame, timing, spatial limits and shared scan buffers"
@@ -45,7 +69,7 @@ impl PatternDetector {
         bands: &Bands,
         staging: &mut Staging,
         exceeds: impl Fn(u64) -> bool,
-    ) -> Option<Dropped> {
+    ) -> Option<(Dropped, u64)> {
         self.recent.push(number, luminance);
         if repeated && range.0 != range.1 {
             self.repeat(number, luminance);
@@ -55,7 +79,7 @@ impl PatternDetector {
         }
         let critical = self.key.critical_difference;
         if !critical.has_possible_edge(range.0, range.1) {
-            return Some(Dropped::default());
+            return Some((Dropped::default(), 0));
         }
         if plateau::possible_cross(luminance, self.width, critical, bands) {
             return None;
@@ -73,7 +97,7 @@ impl PatternDetector {
             bands,
         );
         if !exceeds(covered as u64) {
-            return Some(Dropped::default());
+            return Some((Dropped::default(), 0));
         }
 
         let (_, dropped) = self.scan_map(
@@ -86,10 +110,12 @@ impl PatternDetector {
         );
         let mapped = self.map.iter().filter(|p| p.pairs > 0).count() as u64;
         if !exceeds(mapped) {
-            return Some(dropped);
+            return Some((dropped, 0));
         }
         let mature = self.mature_pixels(number, timeline, end?, bands, staging)?;
-        (!exceeds(mature) && !exceeds(mapped - mature)).then_some(dropped)
+        // Pixels too young for a pattern are counted across the frame, before motion
+        // classes or pair thresholds enter the detailed calculation.
+        (!exceeds(mature)).then_some((dropped, mapped - mature))
     }
 
     /// Follow each current pixel backwards over the same gaps as `update_presence`.
@@ -115,7 +141,7 @@ impl PatternDetector {
             .oldest_within(cutoff + 1, span)
             .saturating_sub(1)
             .max(1);
-        if self.recent.0.front()?.0 > first {
+        if self.recent.0.front()?.number > first {
             return None;
         }
         let oldest: Vec<u32> = (first..=number)
@@ -126,23 +152,31 @@ impl PatternDetector {
             .iter()
             .map(|p| if p.pairs > 0 { number } else { 0 })
             .collect();
-        let recent = core::mem::take(&mut self.recent);
+        let mut recent = core::mem::take(&mut self.recent);
+        recent
+            .0
+            .back_mut()
+            .expect("the current picture")
+            .store_presence(&self.map);
         let mut mature = 0;
         let mut complete = true;
-        for (past, (stored, plane)) in (first..number).rev().zip(recent.0.iter().rev().skip(1)) {
-            if past != *stored {
+        for (past, frame) in (first..number).rev().zip(recent.0.iter_mut().rev().skip(1)) {
+            if past != frame.number {
                 complete = false;
                 break;
             }
-            self.scan_map(
-                plane,
-                false,
-                bands,
-                &mut staging.chains,
-                &mut staging.samples,
-                &mut staging.dot_rows,
-            );
-            mature += mark_mature(&mut seen, &self.map, past, first, cutoff, &oldest);
+            if !frame.has_presence {
+                self.scan_map(
+                    &frame.values,
+                    false,
+                    bands,
+                    &mut staging.chains,
+                    &mut staging.samples,
+                    &mut staging.dot_rows,
+                );
+                frame.store_presence(&self.map);
+            }
+            mature += mark_mature(&mut seen, &frame.values, past, first, cutoff, &oldest);
         }
         self.recent = recent;
         complete.then_some(mature)
@@ -153,21 +187,27 @@ impl PatternDetector {
 /// pixel has been classified already or was absent from the candidate map.
 fn mark_mature(
     seen: &mut [u32],
-    map: &[super::MapPixel],
+    presence: &[u32],
     past: u32,
     first: u32,
     cutoff: u32,
     oldest: &[u32],
 ) -> u64 {
     let mut mature = 0;
-    for (seen, pixel) in seen.iter_mut().zip(map) {
-        if *seen == 0 {
-            continue;
-        }
-        if past < oldest[(*seen - first) as usize] {
-            *seen = 0;
-        } else if pixel.pairs > 0 {
-            if past <= cutoff {
+    // An absent pixel cannot extend a link. Its next appearance checks the same gap
+    // against the most recent frame where it was present.
+    for (block, &bits) in seen.chunks_mut(32).zip(presence) {
+        let mut bits = bits;
+        while bits != 0 {
+            let index = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let seen = &mut block[index];
+            if *seen == 0 {
+                continue;
+            }
+            if past < oldest[(*seen - first) as usize] {
+                *seen = 0;
+            } else if past <= cutoff {
                 mature += 1;
                 *seen = 0;
             } else {
@@ -183,6 +223,31 @@ mod tests {
     use super::*;
     use crate::frame::TimeBase;
     use crate::rule_set::Interval;
+
+    #[test]
+    fn packed_presence_keeps_word_boundaries_and_clears_on_reuse() {
+        let mut recent = RecentPlanes::default();
+        let plane = vec![7; 67];
+        let mut map = vec![super::super::MapPixel::default(); plane.len()];
+        for i in [0, 30, 31, 32, 63, 66] {
+            map[i] = super::super::MapPixel::with_pairs(3);
+        }
+        recent.push(1, &plane);
+        let first = recent.0.back_mut().unwrap();
+        first.store_presence(&map);
+        assert_eq!(first.values, [0xc000_0001, 0x8000_0001, 4]);
+        let mut seen = vec![3; 67];
+        assert_eq!(mark_mature(&mut seen, &first.values, 2, 1, 2, &[0; 3]), 6);
+        for (i, marker) in seen.iter().enumerate() {
+            assert_eq!(*marker == 0, map[i].pairs > 0);
+        }
+        for n in 2..=u32::try_from(RETAINED_PLANES).unwrap() + 1 {
+            recent.push(n, &plane);
+        }
+        let newest = recent.0.back().unwrap();
+        assert!(!newest.has_presence);
+        assert_eq!(newest.values, plane);
+    }
 
     #[test]
     fn reverse_presence_matches_forward_history_across_variable_frame_gaps() {
@@ -215,7 +280,7 @@ mod tests {
             let mut seen = [number];
             let mut mature = 0;
             for past in (first..number).rev() {
-                let pixel = super::super::MapPixel::with_pairs(u8::from(presence(past)));
+                let pixel = u32::from(presence(past));
                 mature += mark_mature(&mut seen, &[pixel], past, first, cutoff, &oldest);
             }
             assert_eq!(mature, u64::from(onset <= cutoff), "presence {mask:b}");
