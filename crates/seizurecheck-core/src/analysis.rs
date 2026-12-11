@@ -460,8 +460,7 @@ impl Analyzer {
                 self.detect_transitions(number);
             }
             self.track_scene_changes(number, at);
-            self.admit_transitions(number, at);
-            self.count_runs(false);
+            self.admit_and_count(number, at);
             return;
         }
         if self.async_pattern.is_some() {
@@ -472,8 +471,7 @@ impl Analyzer {
                         self.detect_transitions(number);
                     }
                     self.track_scene_changes(number, at);
-                    self.admit_transitions(number, at);
-                    self.count_runs(false);
+                    self.admit_and_count(number, at);
                     return;
                 }
                 self.part_from_pattern_stand_ins();
@@ -497,8 +495,7 @@ impl Analyzer {
                         self.detect_transitions(number);
                     }
                     self.track_scene_changes(number, at);
-                    self.admit_transitions(number, at);
-                    self.count_runs(false);
+                    self.admit_and_count(number, at);
                     return;
                 }
             }
@@ -525,8 +522,7 @@ impl Analyzer {
                 self.detect_transitions(number);
             }
             self.track_scene_changes(number, at);
-            self.admit_transitions(number, at);
-            self.count_runs(false);
+            self.admit_and_count(number, at);
             self.drain_async_pattern_bounds(false);
             return;
         }
@@ -551,8 +547,7 @@ impl Analyzer {
                     self.detect_transitions(number);
                 }
                 self.track_scene_changes(number, at);
-                self.admit_transitions(number, at);
-                self.count_runs(false);
+                self.admit_and_count(number, at);
             },
             || {
                 run_pattern_bounds(
@@ -836,8 +831,7 @@ impl Analyzer {
         // Detection and counting work on bands of rows. Admission runs between them on the
         // whole frame, so a step that needs sums over the whole frame belongs there. The
         // photometry history still holds the frame before, which every lookback reaches.
-        self.admit_transitions(number, at);
-        self.count_runs(false);
+        self.admit_and_count(number, at);
         if self.pass == MeasurementPass::FlashAndBounds {
             self.check_pattern_bounds(frame.timestamp());
         } else {

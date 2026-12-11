@@ -178,6 +178,10 @@ pub(super) struct CountingStage {
     /// The frame that is counted next, under an admission rule that decides
     /// a frame as it arrives.
     waiting: Option<Waiting>,
+    /// Whether the newest frame offered has a transition and the admission
+    /// rule decides it as it arrives, so that `admitted_slice` holds its
+    /// admitted transitions.
+    offered_transitions: bool,
     pub(super) counter: Counter,
     /// Frame number already recorded into `counter` during `measure_and_detect_fused`.
     pub(super) fused_recorded_frame: Option<FrameNumber>,
@@ -234,6 +238,8 @@ impl CountingStage {
             arrival,
             has_transitions: found.any,
         };
+        self.offered_transitions =
+            found.any && !matches!(self.admitter, Admitter::SynchronyGate(_));
         match &mut self.admitter {
             Admitter::All => {
                 // Borrow the detection stage's transitions slice directly during
@@ -831,6 +837,7 @@ impl Analyzer {
             admitted: Vec::new(),
             admitted_from_detection: false,
             waiting: None,
+            offered_transitions: false,
             counter: Counter::new(self.format.width, pixels, &limits, leading_edges),
             fused_recorded_frame: None,
             measurements: Measurements::default(),
@@ -944,7 +951,7 @@ impl Analyzer {
                 let stage = &self.countings[kind.counting];
                 let stage = stage.stand_in.map_or(stage, |index| &self.countings[index]);
                 // A no-transition arrival leaves the preceding admission plane in place.
-                let admitted = if stage.waiting.is_some_and(|w| w.has_transitions) {
+                let admitted = if stage.offered_transitions {
                     stage.admitted_slice(&self.detections, &self.red_detections)
                 } else {
                     &[]
@@ -1026,8 +1033,10 @@ impl Analyzer {
     }
 
     /// Hands the transitions of frame `number`, shown at `at`, to the
-    /// admission rule of every counting stage that counts on its own.
-    pub(super) fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
+    /// admission rule of every counting stage that counts on its own, and
+    /// counts the runs of every frame whose admission is then decided:
+    /// [`Self::count_runs`] while the video goes on.
+    pub(super) fn admit_and_count(&mut self, number: FrameNumber, at: FrameTime) {
         self.part_from_stand_ins(number);
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         let clock = &self.clock;
@@ -1037,19 +1046,17 @@ impl Analyzer {
         let bands = &*self.bands;
         // Each count and stage keeps state and buffers of its own and reads
         // the frame's transitions alone, so they take the frame at the same
-        // time.
+        // time, and each stage counts its first decided frame right away. A
+        // stage that a stand-in counts for is offered nothing and decides no
+        // frame.
+        let cohorts = self.red_cohorts.len();
         let jobs: Vec<Admitting<'_>> = self
             .red_cohorts
             .iter_mut()
             .map(Admitting::Cohort)
-            .chain(
-                self.countings
-                    .iter_mut()
-                    .filter(|stage| stage.stand_in.is_none())
-                    .map(Admitting::Stage),
-            )
+            .chain(self.countings.iter_mut().map(Admitting::Stage))
             .collect();
-        bands.run(jobs, |job| match job {
+        let mut first = bands.run(jobs, |job| match job {
             Admitting::Cohort(cohort) => {
                 let arrival = Arrival {
                     at,
@@ -1063,30 +1070,38 @@ impl Analyzer {
                     frame,
                     bands,
                 );
+                None
             }
             Admitting::Stage(stage) => {
-                let arrival = Arrival {
-                    at,
-                    window_from,
-                    merge_from: stage.merge_interval.map(within),
-                };
-                let found = match stage.detection {
-                    Detection::Luminance(index) => {
-                        detections[detection_for(detections, index)].frame_transitions()
-                    }
-                    Detection::Red(index) => red_detections[index].frame_transitions(),
-                };
-                stage.offer(
-                    found,
-                    number,
-                    arrival,
-                    stage.admission.interval().map(within),
-                    frame,
-                    bands,
-                );
+                if stage.stand_in.is_none() {
+                    let arrival = Arrival {
+                        at,
+                        window_from,
+                        merge_from: stage.merge_interval.map(within),
+                    };
+                    let found = match stage.detection {
+                        Detection::Luminance(index) => {
+                            detections[detection_for(detections, index)].frame_transitions()
+                        }
+                        Detection::Red(index) => red_detections[index].frame_transitions(),
+                    };
+                    stage.offer(
+                        found,
+                        number,
+                        arrival,
+                        stage.admission.interval().map(within),
+                        frame,
+                        bands,
+                    );
+                }
+                stage.count_next(false, frame, detections, red_detections, bands)
             }
         });
+        let first = first.split_off(cohorts);
+        // Counting a frame changes nothing the bound reads, and the rule sets
+        // read the bound.
         self.bound_concurrent_area(number, window_from);
+        self.take_counted(first, false);
     }
 
     /// Lets every stage whose runs can merge from frame `number` on count on
@@ -1126,18 +1141,23 @@ impl Analyzer {
     /// [`RuleState::take_counted`]. Once the video has `ended`, every frame
     /// is decided.
     pub(super) fn count_runs(&mut self, ended: bool) {
-        let counting_for = self.countings_for();
         let (frame, detections, red_detections) =
             (self.frame, &self.detections, &self.red_detections);
         let bands = &*self.bands;
-        // The first frame of every stage is counted at the same time: a
-        // stage counts in its own rings and buffers, and the rule sets that
-        // read one stage's frames touch no other stage. The rule sets then
-        // take the frames in the order of the stages, and a stage counts
-        // any further frame only after they took its previous one.
         let first = bands.run(self.countings.iter_mut().collect(), |stage| {
             stage.count_next(ended, frame, detections, red_detections, bands)
         });
+        self.take_counted(first, ended);
+    }
+
+    /// Has the rule sets take `first`, the first frame each counting stage
+    /// counted, in the order of the stages, and counts each further frame
+    /// of a stage after they took its previous one. A stage counts in its
+    /// own rings and buffers, and the rule sets that read one stage's frames
+    /// touch no other stage, so the first frames could be counted at the
+    /// same time.
+    fn take_counted(&mut self, first: Vec<Option<Counted>>, ended: bool) {
+        let counting_for = self.countings_for();
         for ((index, stage), first) in self.countings.iter_mut().enumerate().zip(first) {
             let mut next = first;
             while let Some(counted) = next {
