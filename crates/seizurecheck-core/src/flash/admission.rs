@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 
 use super::clock::FrameNumber;
-use super::detection::Direction;
+use super::detection::{Direction, count_directions};
 use super::window::{COARSE_TILE, CoarseTiles, Cover, Integral};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::rule_set::{AreaLimit, BalanceLimit};
@@ -1383,13 +1383,7 @@ impl<T: Copy> SynchronyGate<T> {
                 let per_band = bands.map(plane.as_mut_slice(), |first, dst| {
                     let src = &transitions[first..][..dst.len()];
                     dst.copy_from_slice(src);
-                    let mut r = 0_usize;
-                    let mut f = 0_usize;
-                    for &t in src {
-                        r += usize::from(t == Some(Direction::Rising));
-                        f += usize::from(t == Some(Direction::Falling));
-                    }
-                    [r, f]
+                    count_directions(src)
                 });
                 let mut total = [0_usize; 2];
                 for [r, f] in per_band {

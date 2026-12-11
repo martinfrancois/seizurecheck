@@ -10,7 +10,8 @@ use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
 use crate::flash::counting::{BandRecordPlan, BandRing, Bounds, Recorded};
 use crate::flash::detection::{
-    Direction, Extrema, detect, detect_extrema_band_sparse, detect_with_sparse_origins,
+    Direction, Extrema, count_directions, detect, detect_extrema_band_sparse,
+    detect_with_sparse_origins,
 };
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes, RedShares};
@@ -1904,7 +1905,7 @@ impl Analyzer {
                     }
                 };
                 let red_count = if found.any && rmeta.needs_count {
-                    tr.iter().filter(|t| t.is_some()).count()
+                    count_directions(tr).iter().sum()
                 } else {
                     0
                 };
@@ -2318,16 +2319,6 @@ impl Analyzer {
             }
         }
     }
-}
-
-fn count_directions(transitions: &[Option<Direction>]) -> [usize; 2] {
-    let mut r = 0_usize;
-    let mut f = 0_usize;
-    for &t in transitions {
-        r += usize::from(t == Some(Direction::Rising));
-        f += usize::from(t == Some(Direction::Falling));
-    }
-    [r, f]
 }
 
 /// The index of the detection stage currently producing transitions for

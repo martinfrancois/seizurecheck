@@ -176,6 +176,23 @@ pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
     if len < 64 { mask & ((1_u64 << len) - 1) } else { mask }
 }
 
+/// The numbers of rising and falling transitions.
+pub(crate) fn count_directions(transitions: &[Option<Direction>]) -> [usize; 2] {
+    let mut counts = [0_usize; 2];
+    // A count of at most 255 fits a byte.
+    for chunk in transitions.chunks(255) {
+        let mut r = 0_u8;
+        let mut f = 0_u8;
+        for &t in chunk {
+            r += u8::from(t == Some(Direction::Rising));
+            f += u8::from(t == Some(Direction::Falling));
+        }
+        counts[0] += usize::from(r);
+        counts[1] += usize::from(f);
+    }
+    counts
+}
+
 /// A mask of the transitions present among up to 64 pixels.
 #[inline]
 pub(crate) fn transitions_mask(block: &[Option<Direction>]) -> u64 {
