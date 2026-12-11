@@ -101,6 +101,9 @@ pub(super) struct Cohorts {
     stretches: Vec<Range<usize>>,
     selected: Vec<bool>,
     live: Vec<Certificate>,
+    /// The buffers this count measures in, its own so that the counts
+    /// advance at the same time.
+    scratch: Scratch,
     pub(super) merged: bool,
     pub(super) count: u32,
     pub(super) area: Option<OverTheLimit>,
@@ -115,6 +118,7 @@ impl Cohorts {
             stretches: Vec::new(),
             selected: Vec::new(),
             live: Vec::new(),
+            scratch: Scratch::default(),
             merged: false,
             count: 0,
             area: None,
@@ -127,7 +131,6 @@ impl Cohorts {
         number: FrameNumber,
         arrival: Arrival,
         frame: FrameSize,
-        scratch: &mut Scratch,
         bands: &Bands,
     ) {
         let from = arrival.window_from;
@@ -151,7 +154,7 @@ impl Cohorts {
                 let coarse = self.settings.admission.admit(
                     &stage.transitions,
                     frame,
-                    scratch,
+                    &mut self.scratch,
                     &mut self.admitted,
                     bands,
                 );
@@ -170,7 +173,7 @@ impl Cohorts {
                             self.record(states, raw, number, arrival);
                         }
                     }
-                    self.measure_groups(from, frame, scratch, bands);
+                    self.measure_groups(from, frame, bands);
                 } else if !self.history.is_empty() {
                     // Even the whole picture has too few events to participate
                     // on this date. Affected pixels begin afresh next time.
@@ -258,7 +261,6 @@ impl Cohorts {
         &mut self,
         from: FrameNumber,
         frame: FrameSize,
-        scratch: &mut Scratch,
         bands: &Bands,
     ) {
         let cap = self.settings.cap;
@@ -275,8 +277,13 @@ impl Cohorts {
                     continue;
                 }
                 let area = *measured.entry((start, offset)).or_insert_with(|| {
-                    self.settings
-                        .measure(spans, frame, &mut self.selected, scratch, bands)
+                    self.settings.measure(
+                        spans,
+                        frame,
+                        &mut self.selected,
+                        &mut self.scratch,
+                        bands,
+                    )
                 });
                 if let Some(area) = area {
                     qualified = true;

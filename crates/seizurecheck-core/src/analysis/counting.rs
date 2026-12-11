@@ -196,6 +196,9 @@ pub(super) struct CountingStage {
     /// counts on its own. See
     /// `docs/adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md`.
     pub(super) stand_in: Option<usize>,
+    /// The buffers the admission rule works in, the stage's own so that the
+    /// stages admit and count a frame at the same time.
+    scratch: Scratch,
 }
 
 impl CountingStage {
@@ -224,7 +227,6 @@ impl CountingStage {
         arrival: Arrival,
         synchronised_from: Option<FrameNumber>,
         frame: FrameSize,
-        scratch: &mut Scratch,
         bands: &Bands,
     ) {
         let waiting = Waiting {
@@ -245,7 +247,7 @@ impl CountingStage {
                         found.band_any,
                         found.dir_counts,
                         frame,
-                        scratch,
+                        &mut self.scratch,
                         &mut self.admitted,
                         bands,
                     );
@@ -404,7 +406,6 @@ impl CountingStage {
         frame: FrameSize,
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
-        scratch: &mut Scratch,
         bands: &Bands,
     ) -> Option<Counted> {
         let Waiting {
@@ -414,7 +415,7 @@ impl CountingStage {
         } = match &mut self.admitter {
             Admitter::All | Admitter::FinePattern { .. } => self.waiting.take(),
             Admitter::SynchronyGate(gate) => gate
-                .next_decided(ended, frame, scratch, &mut self.admitted, bands)
+                .next_decided(ended, frame, &mut self.scratch, &mut self.admitted, bands)
                 .map(|(number, arrival, has_transitions)| Waiting {
                     number,
                     arrival,
@@ -838,6 +839,7 @@ impl Analyzer {
             limits,
             leading_edges,
             stand_in: None,
+            scratch: Scratch::default(),
         });
         self.countings.len() - 1
     }
@@ -1028,49 +1030,62 @@ impl Analyzer {
     pub(super) fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
         self.part_from_stand_ins(number);
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
-        for cohort in &mut self.red_cohorts {
-            cohort.advance(
-                &self.red_detections[cohort.settings.detection],
-                number,
-                Arrival {
+        let clock = &self.clock;
+        let within = |interval| clock.oldest_within(interval, Edge::Inside);
+        let (frame, detections, red_detections) =
+            (self.frame, &self.detections, &self.red_detections);
+        let bands = &*self.bands;
+        // Each count and stage keeps state and buffers of its own and reads
+        // the frame's transitions alone, so they take the frame at the same
+        // time.
+        let jobs: Vec<Admitting<'_>> = self
+            .red_cohorts
+            .iter_mut()
+            .map(Admitting::Cohort)
+            .chain(
+                self.countings
+                    .iter_mut()
+                    .filter(|stage| stage.stand_in.is_none())
+                    .map(Admitting::Stage),
+            )
+            .collect();
+        bands.run(jobs, |job| match job {
+            Admitting::Cohort(cohort) => {
+                let arrival = Arrival {
                     at,
                     window_from,
-                    merge_from: cohort
-                        .settings
-                        .merge_interval
-                        .map(|interval| self.clock.oldest_within(interval, Edge::Inside)),
-                },
-                self.frame,
-                &mut self.scratch,
-                &self.bands,
-            );
-        }
-        for stage in &mut self.countings {
-            if stage.stand_in.is_some() {
-                continue;
+                    merge_from: cohort.settings.merge_interval.map(within),
+                };
+                cohort.advance(
+                    &red_detections[cohort.settings.detection],
+                    number,
+                    arrival,
+                    frame,
+                    bands,
+                );
             }
-            let within = |interval| self.clock.oldest_within(interval, Edge::Inside);
-            let arrival = Arrival {
-                at,
-                window_from,
-                merge_from: stage.merge_interval.map(within),
-            };
-            let found = match stage.detection {
-                Detection::Luminance(index) => {
-                    self.detections[detection_for(&self.detections, index)].frame_transitions()
-                }
-                Detection::Red(index) => self.red_detections[index].frame_transitions(),
-            };
-            stage.offer(
-                found,
-                number,
-                arrival,
-                stage.admission.interval().map(within),
-                self.frame,
-                &mut self.scratch,
-                &self.bands,
-            );
-        }
+            Admitting::Stage(stage) => {
+                let arrival = Arrival {
+                    at,
+                    window_from,
+                    merge_from: stage.merge_interval.map(within),
+                };
+                let found = match stage.detection {
+                    Detection::Luminance(index) => {
+                        detections[detection_for(detections, index)].frame_transitions()
+                    }
+                    Detection::Red(index) => red_detections[index].frame_transitions(),
+                };
+                stage.offer(
+                    found,
+                    number,
+                    arrival,
+                    stage.admission.interval().map(within),
+                    frame,
+                    bands,
+                );
+            }
+        });
         self.bound_concurrent_area(number, window_from);
     }
 
@@ -1112,15 +1127,20 @@ impl Analyzer {
     /// is decided.
     pub(super) fn count_runs(&mut self, ended: bool) {
         let counting_for = self.countings_for();
-        for (index, stage) in self.countings.iter_mut().enumerate() {
-            while let Some(counted) = stage.count_next(
-                ended,
-                self.frame,
-                &self.detections,
-                &self.red_detections,
-                &mut self.scratch,
-                &self.bands,
-            ) {
+        let (frame, detections, red_detections) =
+            (self.frame, &self.detections, &self.red_detections);
+        let bands = &*self.bands;
+        // The first frame of every stage is counted at the same time: a
+        // stage counts in its own rings and buffers, and the rule sets that
+        // read one stage's frames touch no other stage. The rule sets then
+        // take the frames in the order of the stages, and a stage counts
+        // any further frame only after they took its previous one.
+        let first = bands.run(self.countings.iter_mut().collect(), |stage| {
+            stage.count_next(ended, frame, detections, red_detections, bands)
+        });
+        for ((index, stage), first) in self.countings.iter_mut().enumerate().zip(first) {
+            let mut next = first;
+            while let Some(counted) = next {
                 let measurements = core::mem::take(&mut stage.measurements);
                 let mut frame = CountedFrame {
                     counted,
@@ -1142,7 +1162,20 @@ impl Analyzer {
                     rule.take_counted(&mut frame, |state| counting_for[state.counting] == index);
                 }
                 stage.measurements = frame.measurements;
+                next = stage.count_next(
+                    ended,
+                    self.frame,
+                    &self.detections,
+                    &self.red_detections,
+                    &self.bands,
+                );
             }
         }
     }
+}
+
+/// A count or a counting stage that takes the transitions of a frame.
+enum Admitting<'a> {
+    Cohort(&'a mut red_cohorts::Cohorts),
+    Stage(&'a mut CountingStage),
 }
