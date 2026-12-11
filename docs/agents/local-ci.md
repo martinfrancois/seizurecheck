@@ -166,6 +166,14 @@ The repository is public, so GitHub runs these jobs at no cost:
   nothing in seizurecheck uses it. The warning is expected until the crate stops naming it, which
   [its issue about QTKit](https://github.com/zmwangx/rust-ffmpeg-sys/issues/114) tracks. Read the
   logs of every part of all three platforms before merging: any other warning is a finding.
+- The Linux image build prints two expected warnings when uncached layers run in `ci/Containerfile`:
+  - `update-alternatives: warning` for skipped manual-page links (including `lzma.1.gz`) while
+    installing `xz-utils`, because the slim base image excludes `/usr/share/man/*`.
+  - `cargo-fuzz@*` `warning:` from `mise install` suggesting adding the versioned binary directory
+    to `PATH`, because the image already includes the mise shims directory, which resolves the
+    pinned version.
+  To verify both tools in a checkout, run `ci/run xz --version` and `ci/run cargo fuzz --version`.
+  Any other image-build warning is a finding.
 
 The matrix still reads the repository's visibility. On a private repository the macOS and
 Windows jobs would run only when started by hand, as they did before publication
