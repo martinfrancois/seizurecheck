@@ -434,6 +434,10 @@ impl CoarseTiles {
     }
 
     /// Exact maximum upper bound across all positions of a `win_w × win_h` window.
+    #[expect(
+        clippy::similar_names,
+        reason = "tile coordinates and spans come in axis pairs (tx/ty, tw/th), the naming of count"
+    )]
     pub(crate) fn max_window_upper_bound(&self, win_w: u32, win_h: u32) -> u32 {
         if self.frame_width == 0 || self.frame_height == 0 {
             return 0;
@@ -459,6 +463,10 @@ impl CoarseTiles {
     /// `exceeds` using coarse tile bounds alone: returns `Some(true)` if an aligned
     /// lower bound already exceeds, `Some(false)` if no tile upper bound can exceed,
     /// or `None` when exact full-resolution evaluation is needed.
+    #[expect(
+        clippy::similar_names,
+        reason = "tile coordinates and spans come in axis pairs (tx/ty, tw/th), the naming of count"
+    )]
     pub(crate) fn any_window_exceeds(
         &self,
         win_w: u32,

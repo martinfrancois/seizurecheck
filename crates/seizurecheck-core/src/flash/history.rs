@@ -6,6 +6,9 @@ use std::sync::Arc;
 
 use super::clock::FrameNumber;
 
+/// A kept frame: its number and its plane.
+pub(crate) type KeptFrame<T> = (FrameNumber, Arc<Vec<T>>);
+
 /// The planes of one per-pixel value over the newest frames.
 ///
 /// A frame is dropped once the newest frame's lookback no longer reaches it,
@@ -17,7 +20,7 @@ pub(crate) struct History<T> {
     /// The pixels of a frame.
     pixels: usize,
     /// The frames, oldest first, with the newest frame last.
-    frames: VecDeque<(FrameNumber, Arc<Vec<T>>)>,
+    frames: VecDeque<KeptFrame<T>>,
     /// Uniquely owned planes retained from evicted frames to reuse on the next
     /// non-repeat frame without triggering OS allocation and page faults.
     spares: Vec<Vec<T>>,
@@ -112,7 +115,7 @@ impl<T: Copy + Default> History<T> {
 
     /// All earlier frames kept in the history (oldest first), together with
     /// the newest frame to write.
-    pub(crate) fn earlier_and_now_mut(&mut self) -> (&[(FrameNumber, Arc<Vec<T>>)], &mut [T]) {
+    pub(crate) fn earlier_and_now_mut(&mut self) -> (&[KeptFrame<T>], &mut [T]) {
         let slice = self.frames.make_contiguous();
         let Some(((_, now), rest)) = slice.split_last_mut() else {
             return (&[], &mut []);

@@ -20,6 +20,10 @@ use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
 /// Whether two slices are equal, like `==` but 64 elements at a time: `==` on slices calls
 /// `memcmp`, which is a byte loop in musl.
 #[inline]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "branch-free fold over each 64-element chunk; a lazy `||` adds a branch per element and stops the compiler vectorising it"
+)]
 pub(crate) fn same<T: Copy + PartialEq>(a: &[T], b: &[T]) -> bool {
     a.len() == b.len()
         && a.chunks(64).zip(b.chunks(64)).all(|(x, y)| {

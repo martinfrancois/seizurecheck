@@ -221,10 +221,6 @@ impl CountingStage {
     /// the oldest frame within the synchrony interval before it, under an
     /// admission rule with such an interval. The fine pattern test runs on
     /// the threads of `bands`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the frame's transitions and times, and the buffers and threads the admission rules work with; a struct would be built for this call alone"
-    )]
     fn offer(
         &mut self,
         found: FrameTransitions<'_>,
@@ -916,6 +912,10 @@ impl Analyzer {
     /// Bound motion over the source pictures of all transitions that can
     /// contribute to the sampled count. A qualified gradual excursion
     /// between extrema has no fixed lookback.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the rules that caches the changed bounds of each limit for the rules after it"
+    )]
     fn bound_concurrent_area(&mut self, number: FrameNumber, window_from: FrameNumber) {
         if !self.code_values.holds_frame_since(number - 1) {
             return;

@@ -418,6 +418,10 @@ pub(in crate::pattern) const BOTH_AXES: u8 = ROW_AXIS | COLUMN_AXIS;
 /// needs such a crossing. A crossing at an unmapped pixel cannot affect `area::find`,
 /// so restricting to `active_rows` × `active_cols` is exact when those masks
 /// cover every pixel with `map.pairs > 0`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "picks the active bands and column blocks, scans the axis with fewer active lines first and tests the other for a crossing; both orders share those selections"
+)]
 pub(super) fn possible_cross_active(
     plane: &[u32],
     width: usize,

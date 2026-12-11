@@ -140,6 +140,7 @@ pub(crate) fn detect<C: CodeValues>(
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
 ) -> Detected {
+    const BLOCK: usize = 64;
     let mut detected = Detected::default();
     // Most frames have no pixel that changed sides of the saturated-red
     // test, and comparing whole bands finds that out faster than a pass over
@@ -151,7 +152,6 @@ pub(crate) fn detect<C: CodeValues>(
         transitions.fill(None);
         return detected;
     }
-    const BLOCK: usize = 64;
     let mut last_now = None;
     let mut last_pair = None;
     for (block, transitions_of_block) in transitions.chunks_mut(BLOCK).enumerate() {
@@ -549,7 +549,7 @@ fn leg_is_doomed_8(
 fn class_clamp_8(classes: &[u8; 256]) -> Option<(u8, u8)> {
     let steps = || (1..256).filter(|&i| classes[i] != classes[i - 1]);
     let first = steps().next()?;
-    let last = steps().last()?;
+    let last = steps().next_back()?;
     (steps().count() == last - first + 1)
         .then(|| Some((u8::try_from(first - 1).ok()?, u8::try_from(last).ok()?)))
         .flatten()
@@ -558,6 +558,10 @@ fn class_clamp_8(classes: &[u8; 256]) -> Option<(u8, u8)> {
 #[expect(
     clippy::too_many_arguments,
     reason = "specialized 8-bit single-channel band scan"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel single-channel leg scan; the block skip, change mask and leg updates share one block's values (ADR 0310)"
 )]
 fn detect_single_channel_8(
     number: FrameNumber,
@@ -609,12 +613,14 @@ fn detect_single_channel_8(
                 min_g = min_g.min(seen[1]);
                 min_b = min_b.min(seen[2]);
             }
-            let min_g_light = u64::from(table[usize::from(min_g)]);
-            let min_b_light = u64::from(table[usize::from(min_b)]);
-            let r_max_light = u64::from(table[usize::from(max_r)]);
-            let red_impossible = max_light < 4 * (min_g_light + min_b_light);
-            let green_impossible = r_max_light == 0 || r_max_light < 4 * (min_light + min_b_light);
-            let blue_impossible = r_max_light == 0 || r_max_light < 4 * (min_g_light + min_light);
+            let darkest_green = u64::from(table[usize::from(min_g)]);
+            let darkest_blue = u64::from(table[usize::from(min_b)]);
+            let lightest_red = u64::from(table[usize::from(max_r)]);
+            let red_impossible = max_light < 4 * (darkest_green + darkest_blue);
+            let green_impossible =
+                lightest_red == 0 || lightest_red < 4 * (min_light + darkest_blue);
+            let blue_impossible =
+                lightest_red == 0 || lightest_red < 4 * (darkest_green + min_light);
             if red_impossible && green_impossible && blue_impossible {
                 continue;
             }
@@ -637,7 +643,7 @@ fn detect_single_channel_8(
                     *flag = u8::from(shown.clamp(low, high) != seen.clamp(low, high));
                 }
                 let mut flags = [0_u8; BLOCK];
-                for (flag, pixel) in flags.iter_mut().zip(changed.chunks_exact(3)) {
+                for (flag, pixel) in flags.iter_mut().zip(changed.as_chunks::<3>().0) {
                     *flag = u8::from(pixel[0] + pixel[1] + pixel[2] == 1);
                 }
                 pack_flags_64(&flags, now_blk.len())
@@ -647,6 +653,10 @@ fn detect_single_channel_8(
                     let c0 = classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
                     let c1 = classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
                     let c2 = classes[usize::from(shown[2])] != classes[usize::from(seen[2])];
+                    #[expect(
+                        clippy::needless_bitwise_bool,
+                        reason = "branch-free bool arithmetic in the per-pixel loop; lazy operators add branches"
+                    )]
                     let exact1 = (c0 ^ c1 ^ c2) & !(c0 & c1 & c2);
                     mask |= u64::from(exact1) << offset;
                 }
@@ -1417,6 +1427,10 @@ fn after_rising_not_red_8(
     clippy::too_many_arguments,
     reason = "frame number, hot/origin/cold band slices, before/now 8-bit planes, table, photometer, distance and output"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel share-extrema loop; the phase shortcuts and the full advance share one pixel's values (ADR 0310)"
+)]
 pub(crate) fn detect_share_extrema_8_own(
     number: FrameNumber,
     hot: &mut [HotShare8],
@@ -1554,6 +1568,10 @@ pub(crate) fn detect_share_extrema_8_own(
                             continue;
                         }
                     }
+                    #[expect(
+                        clippy::collapsible_match,
+                        reason = "a guard cannot borrow `h` mutably while `h.phase` is matched"
+                    )]
                     PHASE_AFTER_RISING | PHASE_AFTER_RISING_COUNTERED => {
                         if after_rising_not_red_8(
                             h,

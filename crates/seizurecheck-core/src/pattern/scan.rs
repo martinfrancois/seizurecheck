@@ -254,7 +254,7 @@ fn chunk_min_max(chunk: &[u32]) -> (u32, u32) {
     let chunk: &[u32; 16] = chunk.try_into().expect("16 samples");
     let mut low = [i32::MAX; 4];
     let mut high = [i32::MIN; 4];
-    for quad in chunk.chunks_exact(4) {
+    for quad in chunk.as_chunks::<4>().0 {
         for lane in 0..4 {
             let value = (quad[lane] ^ FLIP).cast_signed();
             low[lane] = low[lane].min(value);
@@ -271,6 +271,10 @@ fn chunk_min_max(chunk: &[u32]) -> (u32, u32) {
 /// Returns `(line_max, has_plateau_candidate)` where `has_plateau_candidate` is
 /// `true` whenever `edges` contains 4 consecutive stripes with alternating equal
 /// extremes `[A, B, A, B]` (a necessary condition for any 5-transition plateau run).
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-line edge state machine: the first-edge search and the light- and dark-stripe loops hand the stripe's extremes and position from one to the next"
+)]
 fn find_edges_absolute(
     samples: &[u32],
     change: u32,
@@ -889,6 +893,10 @@ fn mark_bit_range(bits: &mut [u64], from: usize, to: usize) {
 /// The union of the parts of a line covered by chains reaching the selected pair count
 /// and coarser than `band_finest`, recording covered row/column indices into `active_rows`
 /// and `active_cols`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "edges, chain limits, least pair count, finest band, direction, line and the two active-index masks"
+)]
 fn covered_by_chains(
     edges: &[Edge],
     limits: ChainLimits,
@@ -1144,6 +1152,10 @@ fn scan_line(
     clippy::too_many_arguments,
     reason = "plane, dimensions, contrast rule, band, block envelopes, cached lines and limit predicate"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "gathers the lines of each direction, scans them in parallel batches and folds the batch sums with an early exit; the steps share the band, the cached lines and the stop flag"
+)]
 pub(super) fn covered_pixels_bounded(
     plane: &[u32],
     width: usize,
@@ -1350,6 +1362,10 @@ pub(super) fn covered_pixels_bounded(
     clippy::too_many_arguments,
     reason = "shared plane, two contrast rules, cutoff, band, block envelopes, cached lines and limit"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "both rules share one gather and one edge scan per line, which is what the pair variant exists for"
+)]
 pub(super) fn covered_pixels_bounded_pair(
     plane: &[u32],
     width: usize,
@@ -1467,12 +1483,12 @@ pub(super) fn covered_pixels_bounded_pair(
         job_batches,
         || (Vec::<Edge>::new(), Vec::<Edge>::new(), Vec::<u32>::new()),
         |(edges_a, edges_b, gathered), batch| {
-            let mut ar_a: Option<Vec<u64>> = None;
-            let mut ac_a: Option<Vec<u64>> = None;
-            let mut ar_b: Option<Vec<u64>> = None;
-            let mut ac_b: Option<Vec<u64>> = None;
-            let mut sum_a_batch = 0_usize;
-            let mut sum_b_batch = 0_usize;
+            let mut rows_a: Option<Vec<u64>> = None;
+            let mut cols_a: Option<Vec<u64>> = None;
+            let mut rows_b: Option<Vec<u64>> = None;
+            let mut cols_b: Option<Vec<u64>> = None;
+            let mut batch_sum_a = 0_usize;
+            let mut batch_sum_b = 0_usize;
             let mut plateau_a = false;
             let mut plateau_b = false;
             for (dir, group, row_plateau_only) in batch {
@@ -1526,8 +1542,8 @@ pub(super) fn covered_pixels_bounded_pair(
                         && before == input
                     {
                         let na = if ca > 0 && !done_a {
-                            let ar = ar_a.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = ac_a.get_or_insert_with(|| vec![0_u64; col_words]);
+                            let ar = rows_a.get_or_insert_with(|| vec![0_u64; row_words]);
+                            let ac = cols_a.get_or_insert_with(|| vec![0_u64; col_words]);
                             covered_by_chains(
                                 edges_a,
                                 limits,
@@ -1542,8 +1558,8 @@ pub(super) fn covered_pixels_bounded_pair(
                             0
                         };
                         let nb = if cb > 0 && !done_b {
-                            let ar = ar_b.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = ac_b.get_or_insert_with(|| vec![0_u64; col_words]);
+                            let ar = rows_b.get_or_insert_with(|| vec![0_u64; row_words]);
+                            let ac = cols_b.get_or_insert_with(|| vec![0_u64; col_words]);
                             let src_edges = if agreed { &*edges_a } else { &*edges_b };
                             covered_by_chains(
                                 src_edges,
@@ -1574,8 +1590,8 @@ pub(super) fn covered_pixels_bounded_pair(
                         let na = if edges_a.len() < min_edges || done_a {
                             0
                         } else {
-                            let ar = ar_a.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = ac_a.get_or_insert_with(|| vec![0_u64; col_words]);
+                            let ar = rows_a.get_or_insert_with(|| vec![0_u64; row_words]);
+                            let ac = cols_a.get_or_insert_with(|| vec![0_u64; col_words]);
                             covered_by_chains(
                                 edges_a,
                                 limits,
@@ -1601,8 +1617,8 @@ pub(super) fn covered_pixels_bounded_pair(
                             if edges_a.len() < min_edges || done_b {
                                 0
                             } else {
-                                let ar = ar_b.get_or_insert_with(|| vec![0_u64; row_words]);
-                                let ac = ac_b.get_or_insert_with(|| vec![0_u64; col_words]);
+                                let ar = rows_b.get_or_insert_with(|| vec![0_u64; row_words]);
+                                let ac = cols_b.get_or_insert_with(|| vec![0_u64; col_words]);
                                 covered_by_chains(
                                     edges_a,
                                     limits,
@@ -1629,8 +1645,8 @@ pub(super) fn covered_pixels_bounded_pair(
                             if edges_b.len() < min_edges || done_b {
                                 0
                             } else {
-                                let ar = ar_b.get_or_insert_with(|| vec![0_u64; row_words]);
-                                let ac = ac_b.get_or_insert_with(|| vec![0_u64; col_words]);
+                                let ar = rows_b.get_or_insert_with(|| vec![0_u64; row_words]);
+                                let ac = cols_b.get_or_insert_with(|| vec![0_u64; col_words]);
                                 covered_by_chains(
                                     edges_b,
                                     limits,
@@ -1650,14 +1666,14 @@ pub(super) fn covered_pixels_bounded_pair(
                     prev_a = Some((input, ca, cb, agreed));
                 }
                 if sum_a > 0 {
-                    sum_a_batch += sum_a;
+                    batch_sum_a += sum_a;
                     let prev = total_a.fetch_add(sum_a, Ordering::Relaxed);
                     if exceeds(prev.saturating_add(sum_a) as u64) {
                         exceeded_a.store(true, Ordering::Relaxed);
                     }
                 }
                 if sum_b > 0 {
-                    sum_b_batch += sum_b;
+                    batch_sum_b += sum_b;
                     let prev = total_b.fetch_add(sum_b, Ordering::Relaxed);
                     if exceeds(prev.saturating_add(sum_b) as u64) {
                         exceeded_b.store(true, Ordering::Relaxed);
@@ -1665,8 +1681,8 @@ pub(super) fn covered_pixels_bounded_pair(
                 }
             }
             (
-                (sum_a_batch, ar_a.zip(ac_a), plateau_a),
-                (sum_b_batch, ar_b.zip(ac_b), plateau_b),
+                (batch_sum_a, rows_a.zip(cols_a), plateau_a),
+                (batch_sum_b, rows_b.zip(cols_b), plateau_b),
             )
         },
     );
@@ -1743,6 +1759,10 @@ fn mark_new_bit_range(bits: &mut [u64], from: usize, to: usize) -> usize {
 #[expect(
     clippy::too_many_arguments,
     reason = "plane, dimensions, contrast rule, band, block envelopes, cached lines, scratch and limit predicate"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "marks the covered pixels of each direction into one bitset in parallel and counts the union with an early exit; the steps share the marks and the stop flag"
 )]
 pub(super) fn covered_union_within(
     plane: &[u32],
@@ -2527,7 +2547,7 @@ pub(crate) mod tests {
     fn gathered_groups_hold_the_pixels_of_their_lines() {
         for (width, height) in [(37, 53), (53, 37), (16, 16), (48, 33), (5, 70)] {
             let frame: Vec<u32> = (0..width * height)
-                .map(|pixel| pixel as u32 * 7 + 1)
+                .map(|pixel| u32::try_from(pixel).expect("a test frame index fits in u32") * 7 + 1)
                 .collect();
             for direction in DIRECTIONS
                 .into_iter()

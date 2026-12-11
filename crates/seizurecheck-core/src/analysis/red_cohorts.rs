@@ -136,21 +136,7 @@ impl Cohorts {
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
         if stage.any_transition {
-            if !self.settings.exceeds(stage.transition_count) {
-                if !self.history.is_empty() {
-                    // Even the whole picture has too few raw events to participate
-                    // on this date. Affected pixels begin afresh next time.
-                    for (history, event) in self
-                        .history
-                        .chunks_exact_mut(self.settings.cap)
-                        .zip(&stage.transitions)
-                    {
-                        if event.is_some() {
-                            history.fill(Event::default());
-                        }
-                    }
-                }
-            } else {
+            if self.settings.exceeds(stage.transition_count) {
                 let coarse = self.settings.admission.admit(
                     &stage.transitions,
                     frame,
@@ -185,6 +171,18 @@ impl Cohorts {
                         if event.is_some() {
                             history.fill(Event::default());
                         }
+                    }
+                }
+            } else if !self.history.is_empty() {
+                // Even the whole picture has too few raw events to participate
+                // on this date. Affected pixels begin afresh next time.
+                for (history, event) in self
+                    .history
+                    .chunks_exact_mut(self.settings.cap)
+                    .zip(&stage.transitions)
+                {
+                    if event.is_some() {
+                        history.fill(Event::default());
                     }
                 }
             }
@@ -328,6 +326,10 @@ impl Settings {
         self.limit.is_exceeded(pixels as u64, self.window.pixels())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the bounding box, the coarse tiles and the densest window are three tightening tests over the same spans and bounds"
+    )]
     fn measure(
         self,
         spans: &[Range<usize>],

@@ -407,7 +407,7 @@ impl Counter {
     }
 
     /// Advances the per-place frame histogram to `window_from`, retiring expired
-    /// frames from `hist_total` in O(expired_frames * ring).
+    /// frames from `hist_total` in `O(expired_frames * ring)`.
     fn advance_hist_window(&mut self, window_from: FrameNumber) {
         if !self.hist_valid || window_from <= self.hist_window_from {
             return;
@@ -515,7 +515,7 @@ impl Counter {
         } else {
             0
         };
-        let mut planes: Vec<_> = self
+        let mut plane_bands: Vec<_> = self
             .places
             .iter_mut()
             .map(|plane| bands.of_mut(plane))
@@ -530,7 +530,7 @@ impl Counter {
             .zip(&mut self.block_newest)
             .map(|((last, uniform), block_newest)| {
                 let places = RingPlaces::from_iter(
-                    planes
+                    plane_bands
                         .iter_mut()
                         .map(|plane| plane.next().expect("each plane has every band")),
                 );
@@ -639,6 +639,10 @@ impl Counter {
     ///
     /// When the rings keep leading edges and the rule merges fast flashes:
     /// a merge would reorder the runs the edges are read from.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "splits the rings into band jobs, records the bands in parallel and folds their merges and histograms back in order; the steps share the borrowed band views"
+    )]
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
@@ -698,7 +702,7 @@ impl Counter {
         } else {
             0
         };
-        let mut planes: Vec<_> = self
+        let mut plane_bands: Vec<_> = self
             .places
             .iter_mut()
             .map(|plane| bands.of_mut(plane))
@@ -716,7 +720,7 @@ impl Counter {
             .filter_map(
                 |(band_idx, (((last, transitions), uniform), block_newest))| {
                     let places = RingPlaces::from_iter(
-                        planes
+                        plane_bands
                             .iter_mut()
                             .map(|plane| plane.next().expect("each plane has every band")),
                     );
@@ -1443,7 +1447,7 @@ pub(crate) struct WithRuns<'a> {
     window_from: FrameNumber,
 }
 
-impl<'a> WithRuns<'a> {
+impl WithRuns<'_> {
     /// The same for each band of rows, in the order of the bands.
     pub(crate) fn bands(self, bands: &Bands) -> impl Iterator<Item = Self> {
         let window_from = self.window_from;
@@ -1907,7 +1911,7 @@ impl BandRing<'_> {
 
     /// Returns this band's newest-run plane (`places[0]`) and uniform-block flags.
     pub(crate) fn place0_and_uniform(&self) -> (&[Run], &[bool]) {
-        (&self.places.as_slice()[0], self.uniform)
+        (self.places.as_slice()[0], self.uniform)
     }
 }
 

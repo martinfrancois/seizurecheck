@@ -11,6 +11,11 @@ use super::detection::Direction;
 use crate::bands::Bands;
 use crate::rule_set::StrengthLimit;
 
+/// One band's slices of [`RunStrengths`]: the luminance each pixel's newest run started
+/// from, the first frame of that run stronger than the limit, and whether it started after a
+/// pause.
+pub(crate) type StrengthBand<'a> = (&'a mut [u32], &'a mut [FrameNumber], &'a mut [bool]);
+
 /// What the pixels with at least some number of runs show at one frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Flashing {
@@ -55,10 +60,7 @@ impl RunStrengths {
     pub(crate) fn split_bands_mut(
         &mut self,
         bands: &Bands,
-    ) -> (
-        StrengthLimit,
-        Vec<(&mut [u32], &mut [FrameNumber], &mut [bool])>,
-    ) {
+    ) -> (StrengthLimit, Vec<StrengthBand<'_>>) {
         let slices = bands
             .of_mut(&mut self.before)
             .zip(bands.of_mut(&mut self.strong))

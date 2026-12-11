@@ -167,10 +167,9 @@ fn need_mask(extrema: &[Extrema], before: &[u32], now: &[u32], change: u32) -> u
 #[inline]
 pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
     let mut mask = 0_u64;
-    for (eighth, bytes) in flags.chunks_exact(8).enumerate() {
-        let bytes = <[u8; 8]>::try_from(bytes).expect("chunk of 8");
+    for (eighth, bytes) in flags.as_chunks::<8>().0.iter().enumerate() {
         // Each 0/1 byte lands in its own bit of the top byte, with no carries.
-        let packed = u64::from_le_bytes(bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        let packed = u64::from_le_bytes(*bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56;
         mask |= packed << (8 * eighth);
     }
     if len < 64 {
@@ -448,6 +447,10 @@ fn short_one_absolute(
     clippy::too_many_arguments,
     reason = "newest and two earlier slices, threshold bounds, output slices and sparse flag"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel two-step scan kept whole so each pixel loads its three samples once (ADR 0310)"
+)]
 fn short_two_absolute(
     now: &[u32],
     first: &[u32],
@@ -577,6 +580,10 @@ fn short_two_absolute(
     any
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel one-step scan with sparse, dense and absent origin modes sharing one pixel's values (ADR 0310)"
+)]
 fn short_one_general(
     now: &[u32],
     first: &[u32],
@@ -586,7 +593,7 @@ fn short_one_general(
     sparse_origins: bool,
 ) -> bool {
     const BLOCK: usize = 64;
-    let trace_sdr = fast.is_trace_1_17().then(|| (fast.change, fast.max_dark));
+    let trace_sdr = fast.is_trace_1_17().then_some((fast.change, fast.max_dark));
     let min_change = fast.min_change();
     let mut any = false;
     match origins {
@@ -750,8 +757,8 @@ fn short_one_general(
 }
 
 #[expect(
-    clippy::too_many_arguments,
-    reason = "newest and two earlier slices, threshold, output slices and sparse flag"
+    clippy::too_many_lines,
+    reason = "per-pixel two-step scan with sparse, dense and absent origin modes sharing one pixel's values (ADR 0310)"
 )]
 fn short_two_general(
     now: &[u32],
@@ -763,7 +770,7 @@ fn short_two_general(
     sparse_origins: bool,
 ) -> bool {
     const BLOCK: usize = 64;
-    let trace_sdr = fast.is_trace_1_17().then(|| (fast.change, fast.max_dark));
+    let trace_sdr = fast.is_trace_1_17().then_some((fast.change, fast.max_dark));
     let min_change = fast.min_change();
     let mut any = false;
     match origins {
@@ -1084,28 +1091,16 @@ impl Extrema {
     }
 
     #[inline]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "masked to 30 bits, fits u32"
-    )]
     const fn low(self) -> u32 {
         (self.0 & EXTREMA_MASK) as u32
     }
 
     #[inline]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "masked to 30 bits, fits u32"
-    )]
     const fn high(self) -> u32 {
         ((self.0 >> 30) & EXTREMA_MASK) as u32
     }
 
     #[inline]
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "2-bit direction code fits u32"
-    )]
     const fn dir_code(self) -> u32 {
         (self.0 >> DIR_SHIFT) as u32
     }
@@ -1271,10 +1266,6 @@ pub(crate) fn detect_extrema_band(
 /// Like [`detect_extrema_band`], writing `origins[i]` only where `transitions[i]` is `Some`,
 /// skipping redundant `None` clears when `!prev_band_any`, and returning `(any, any_gradual)`
 /// where `any_gradual` reports whether any emitted transition's origin differed from `before`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "band slices, previous/current luminance, threshold and previous-band hint"
-)]
 pub(crate) fn detect_extrema_band_sparse(
     extrema: &mut [Extrema],
     transitions: &mut [Option<Direction>],
@@ -1412,6 +1403,10 @@ fn advance_extrema_absolute(
 #[expect(
     clippy::too_many_arguments,
     reason = "band slices, absolute threshold parameters, sparse-origin mode and previous-band hint"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel extrema update and transition test share one pixel's values (ADR 0310)"
 )]
 fn detect_extrema_band_absolute(
     extrema: &mut [Extrema],
@@ -1589,6 +1584,10 @@ fn detect_extrema_band_absolute(
 #[expect(
     clippy::too_many_arguments,
     reason = "band slices, min-change skip threshold, sparse mode, previous-band hint and advance fn"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel extrema update and transition test share one pixel's values (ADR 0310)"
 )]
 fn detect_extrema_band_inner(
     extrema: &mut [Extrema],

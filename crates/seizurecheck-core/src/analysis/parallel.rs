@@ -141,11 +141,9 @@ impl ParallelAnalyzer {
             let bytes = 6u64
                 .saturating_mul(u64::from(format.width))
                 .saturating_mul(u64::from(format.height));
-            let captures_per_worker = if bytes != 0 {
-                usize::try_from(image_bytes / bytes).unwrap_or(usize::MAX)
-            } else {
-                0
-            };
+            let captures_per_worker = image_bytes.checked_div(bytes).map_or(0, |captures| {
+                usize::try_from(captures).unwrap_or(usize::MAX)
+            });
             return Ok(Self {
                 analyzers: vec![analyzer],
                 order: rules.iter().map(|rule| rule.id).collect(),
@@ -211,6 +209,10 @@ impl ParallelAnalyzer {
     /// # Panics
     ///
     /// Propagates a panic from the source or an analysis worker.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the source loop and the image workers run in one thread scope and share its channels and the stop flag"
+    )]
     pub fn feed<T>(
         &mut self,
         source: impl FnOnce(

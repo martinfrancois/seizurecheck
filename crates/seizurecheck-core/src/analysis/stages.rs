@@ -16,7 +16,7 @@ use crate::flash::detection::{
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
-use crate::flash::tier::RunStrengths;
+use crate::flash::tier::{RunStrengths, StrengthBand};
 use crate::frame::{BitDepth, Frame, Pixels};
 use crate::photometry::{Photometer, PhotometricModel, RedTest, reads_the_red_share_in_bt709};
 use crate::rule_set::{
@@ -27,6 +27,19 @@ use crate::viewing_condition::Window;
 
 use super::rule_state::frame_pixels;
 use super::{Analyzer, oldest_frame_compared};
+
+/// One band's luminance, saturated-red flags and per-block luminance ranges.
+type PhotometryBand<'a> = (&'a mut [u32], &'a mut [bool], &'a mut [(u32, u32)]);
+/// One band's extrema, transitions and origins of a luminance detection, each when kept.
+type DetectionBand<'a> = (
+    Option<&'a mut [Extrema]>,
+    Option<&'a mut [Option<Direction>]>,
+    Option<&'a mut [u32]>,
+);
+/// What one band's photometry found: its lowest and highest luminance, whether a pixel is
+/// saturated red, whether the luminance repeats the previous frame's, the lowest luminance at
+/// or above each cutoff, and the bounds of the changed pixels when they matter.
+type PhotometryBandStats = (u32, u32, bool, bool, Vec<u32>, Option<Bounds>);
 
 /// The R'G'B' code values of the newest frames. Video of 8 bits keeps them in a byte per
 /// component, see `docs/adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md`.
@@ -286,6 +299,10 @@ impl PhotometryStage {
 
     /// Measures the luminance and the saturated-red flag of the newest
     /// frame from its R'G'B' `code_values`, one band at a time.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the per-band conversion and measurement and the fold of the band statistics into frame summaries share the band views and the cutoffs"
+    )]
     fn measure<C: CodeValues>(
         &mut self,
         code_values: &[C],
@@ -947,6 +964,95 @@ impl Analyzer {
         number: FrameNumber,
         keep_from: FrameNumber,
     ) -> bool {
+        struct PhotoMeta<'a> {
+            photometer: &'a Photometer,
+            table_256: &'a [u32; 256],
+            classes_8: [u8; 256],
+            cutoffs: Vec<u32>,
+            earlier_lum: &'a [(FrameNumber, Arc<Vec<u32>>)],
+            earlier_red: &'a [(FrameNumber, Arc<Vec<bool>>)],
+            prev_lum: Option<&'a [u32]>,
+            prev_red: Option<&'a [bool]>,
+        }
+        struct DetMeta {
+            photometry: usize,
+            critical: CriticalDifference,
+            transition_kind: LuminanceTransition,
+            from: FrameNumber,
+            peer: Option<(usize, u32, CriticalDifference)>,
+            active: bool,
+            measures_origins: bool,
+            needs_counts: bool,
+        }
+        struct RedMeta {
+            photometry: usize,
+            distance: ChromaticityDistance,
+            from: FrameNumber,
+            needs_count: bool,
+        }
+        enum RedBandIter<'a> {
+            Sampled,
+            SingleChannel {
+                legs: core::slice::ChunksMut<'a, red::ChannelLeg>,
+                active: core::slice::IterMut<'a, Vec<u64>>,
+            },
+            RedShare8 {
+                hot: core::slice::ChunksMut<'a, red::HotShare8>,
+                origins: core::slice::ChunksMut<'a, FrameNumber>,
+                cold: core::slice::ChunksMut<'a, red::ColdShare8>,
+            },
+        }
+        enum RedBandSlice<'a> {
+            Sampled,
+            SingleChannel {
+                legs: &'a mut [red::ChannelLeg],
+                active: &'a mut [u64],
+            },
+            RedShare8 {
+                hot: &'a mut [red::HotShare8],
+                origins: &'a mut [FrameNumber],
+                cold: &'a mut [red::ColdShare8],
+            },
+        }
+        struct FusedCountMeta {
+            counting_idx: usize,
+            detection: Detection,
+            plan: BandRecordPlan,
+        }
+        struct FusedTierMeta {
+            rule_idx: usize,
+            fused_count_pos: usize,
+            det_idx: usize,
+            photometry_idx: usize,
+            limit: StrengthLimit,
+        }
+        struct FusedSceneMeta {
+            rule_idx: usize,
+            det_idx: usize,
+            photometry_idx: usize,
+            strength: StrengthLimit,
+        }
+        struct FusedBandJob<'a> {
+            band: usize,
+            now_code: &'a mut [[u8; 3]],
+            photos: Vec<PhotometryBand<'a>>,
+            dets: Vec<DetectionBand<'a>>,
+            reds: Vec<(&'a mut [Option<Direction>], RedBandSlice<'a>)>,
+            counts: Vec<BandRing<'a>>,
+            tiers: Vec<StrengthBand<'a>>,
+        }
+        struct FusedBandOut {
+            band: usize,
+            same_code: bool,
+            photo_stats: Vec<PhotometryBandStats>,
+            det_any: Vec<bool>,
+            det_gradual: Vec<bool>,
+            det_counts: Vec<[usize; 2]>,
+            det_band_synced: Vec<bool>,
+            red_out: Vec<(red::Detected, usize)>,
+            count_recorded: Vec<Option<Recorded>>,
+            scene_counts: Vec<(u64, u64)>,
+        }
         if !self.ever_non_grey
             || self.before_sdr_numbers.is_some()
             || !matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
@@ -1174,16 +1280,6 @@ impl Analyzer {
         }
 
         // Split photometry histories into immutable earlier frames + mutable current-frame band iterators.
-        struct PhotoMeta<'a> {
-            photometer: &'a Photometer,
-            table_256: &'a [u32; 256],
-            classes_8: [u8; 256],
-            cutoffs: Vec<u32>,
-            earlier_lum: &'a [(FrameNumber, Arc<Vec<u32>>)],
-            earlier_red: &'a [(FrameNumber, Arc<Vec<bool>>)],
-            prev_lum: Option<&'a [u32]>,
-            prev_red: Option<&'a [bool]>,
-        }
         let mut photo_metas = Vec::with_capacity(num_photos);
         let mut photo_lum_iters = Vec::with_capacity(num_photos);
         let mut photo_red_iters = Vec::with_capacity(num_photos);
@@ -1240,16 +1336,6 @@ impl Analyzer {
         }
 
         // Split detection stages into per-band mutable slice iterators.
-        struct DetMeta {
-            photometry: usize,
-            critical: CriticalDifference,
-            transition_kind: LuminanceTransition,
-            from: FrameNumber,
-            peer: Option<(usize, u32, CriticalDifference)>,
-            active: bool,
-            measures_origins: bool,
-            needs_counts: bool,
-        }
         let det_metas: Vec<DetMeta> = self
             .detections
             .iter()
@@ -1293,36 +1379,6 @@ impl Analyzer {
         }
 
         // Split red detection stages into per-band mutable slice iterators.
-        struct RedMeta {
-            photometry: usize,
-            distance: ChromaticityDistance,
-            from: FrameNumber,
-            needs_count: bool,
-        }
-        enum RedBandIter<'a> {
-            Sampled,
-            SingleChannel {
-                legs: core::slice::ChunksMut<'a, red::ChannelLeg>,
-                active: core::slice::IterMut<'a, Vec<u64>>,
-            },
-            RedShare8 {
-                hot: core::slice::ChunksMut<'a, red::HotShare8>,
-                origins: core::slice::ChunksMut<'a, FrameNumber>,
-                cold: core::slice::ChunksMut<'a, red::ColdShare8>,
-            },
-        }
-        enum RedBandSlice<'a> {
-            Sampled,
-            SingleChannel {
-                legs: &'a mut [red::ChannelLeg],
-                active: &'a mut [u64],
-            },
-            RedShare8 {
-                hot: &'a mut [red::HotShare8],
-                origins: &'a mut [FrameNumber],
-                cold: &'a mut [red::ColdShare8],
-            },
-        }
         let mut red_metas = Vec::with_capacity(num_reds);
         let mut red_tr_iters = Vec::with_capacity(num_reds);
         let mut red_state_iters = Vec::with_capacity(num_reds);
@@ -1355,11 +1411,6 @@ impl Analyzer {
         // Split fusible `Admitter::All` counting stages, relaxed-tier run strengths, and
         // scene-change accumulators into per-band handles so they run while transitions,
         // origins and luminance remain hot in L1/L2 cache.
-        struct FusedCountMeta {
-            counting_idx: usize,
-            detection: Detection,
-            plan: BandRecordPlan,
-        }
         let mut fused_count_metas: Vec<FusedCountMeta> = Vec::new();
         let mut fused_count_iters: Vec<std::vec::IntoIter<BandRing<'_>>> = Vec::new();
         let mut counting_to_fused: Vec<Option<usize>> = vec![None; self.countings.len()];
@@ -1391,23 +1442,8 @@ impl Analyzer {
             }
         }
 
-        struct FusedTierMeta {
-            rule_idx: usize,
-            fused_count_pos: usize,
-            det_idx: usize,
-            photometry_idx: usize,
-            limit: StrengthLimit,
-        }
-        struct FusedSceneMeta {
-            rule_idx: usize,
-            det_idx: usize,
-            photometry_idx: usize,
-            strength: StrengthLimit,
-        }
         let mut fused_tier_metas: Vec<FusedTierMeta> = Vec::new();
-        let mut fused_tier_iters: Vec<
-            std::vec::IntoIter<(&mut [u32], &mut [FrameNumber], &mut [bool])>,
-        > = Vec::new();
+        let mut fused_tier_iters: Vec<std::vec::IntoIter<StrengthBand<'_>>> = Vec::new();
         let mut fused_scene_metas: Vec<FusedSceneMeta> = Vec::new();
         for (ri, rule) in self.rules.iter_mut().enumerate() {
             if let Some(tier) = rule.tier.as_mut() {
@@ -1444,19 +1480,6 @@ impl Analyzer {
         let num_fused_counts = fused_count_metas.len();
         let num_fused_tiers = fused_tier_metas.len();
 
-        struct FusedBandJob<'a> {
-            band: usize,
-            now_code: &'a mut [[u8; 3]],
-            photos: Vec<(&'a mut [u32], &'a mut [bool], &'a mut [(u32, u32)])>,
-            dets: Vec<(
-                Option<&'a mut [Extrema]>,
-                Option<&'a mut [Option<Direction>]>,
-                Option<&'a mut [u32]>,
-            )>,
-            reds: Vec<(&'a mut [Option<Direction>], RedBandSlice<'a>)>,
-            counts: Vec<BandRing<'a>>,
-            tiers: Vec<(&'a mut [u32], &'a mut [FrameNumber], &'a mut [bool])>,
-        }
         let mut jobs = Vec::with_capacity(num_bands);
         for (band, now_code) in self.bands.of_mut(now_code_mut).enumerate() {
             let mut photos = Vec::with_capacity(num_photos);
@@ -1517,18 +1540,6 @@ impl Analyzer {
             });
         }
 
-        struct FusedBandOut {
-            band: usize,
-            same_code: bool,
-            photo_stats: Vec<(u32, u32, bool, bool, Vec<u32>, Option<Bounds>)>,
-            det_any: Vec<bool>,
-            det_gradual: Vec<bool>,
-            det_counts: Vec<[usize; 2]>,
-            det_band_synced: Vec<bool>,
-            red_out: Vec<(red::Detected, usize)>,
-            count_recorded: Vec<Option<Recorded>>,
-            scene_counts: Vec<(u64, u64)>,
-        }
         let photo_metas_ref = &photo_metas;
         let photo_burst_limit_ref = &photo_burst_limit;
         let det_metas_ref = &det_metas;
@@ -1701,11 +1712,7 @@ impl Analyzer {
                         let peer_any = det_any[peer_idx];
                         let (left, right) = job.dets.split_at_mut(di);
                         let dst_tr = right[0].1.as_deref_mut().expect("dst tr present");
-                        if !peer_any {
-                            if prev_det_band_any_ref[di][band] {
-                                dst_tr.fill(None);
-                            }
-                        } else {
+                        if peer_any {
                             let peer_tr = left[peer_idx].1.as_deref().expect("peer tr present");
                             dst_tr.copy_from_slice(peer_tr);
                             if let Some(dst_org) = right[0].2.as_deref_mut() {
@@ -1719,6 +1726,8 @@ impl Analyzer {
                                     }
                                 }
                             }
+                        } else if prev_det_band_any_ref[di][band] {
+                            dst_tr.fill(None);
                         }
                         det_any[di] = peer_any;
                         det_gradual[di] = det_gradual[peer_idx];
@@ -1759,11 +1768,7 @@ impl Analyzer {
                         let peer_any = det_any[peer_idx];
                         let (left, right) = job.dets.split_at_mut(di);
                         let dst_tr = right[0].1.as_deref_mut().expect("dst tr present");
-                        if !peer_any {
-                            if prev_det_band_any_ref[di][band] {
-                                dst_tr.fill(None);
-                            }
-                        } else {
+                        if peer_any {
                             let peer_tr = left[peer_idx].1.as_deref().expect("peer tr present");
                             dst_tr.copy_from_slice(peer_tr);
                             if let Some(dst_org) = right[0].2.as_deref_mut() {
@@ -1777,6 +1782,8 @@ impl Analyzer {
                                     }
                                 }
                             }
+                        } else if prev_det_band_any_ref[di][band] {
+                            dst_tr.fill(None);
                         }
                         det_any[di] = peer_any;
                         det_counts[di] = det_counts[peer_idx];
@@ -2060,9 +2067,9 @@ impl Analyzer {
             for (di, (((flag, grad), [r, f]), synced)) in out
                 .det_any
                 .into_iter()
-                .zip(out.det_gradual.into_iter())
-                .zip(out.det_counts.into_iter())
-                .zip(out.det_band_synced.into_iter())
+                .zip(out.det_gradual)
+                .zip(out.det_counts)
+                .zip(out.det_band_synced)
                 .enumerate()
             {
                 det_band_any[di].push(flag);
@@ -2156,8 +2163,8 @@ impl Analyzer {
         // If any detection stage just detached its stand-in on this frame's luminances
         // (happens at most once per video), evaluate that newly detached stage now.
         self.part_from_detection_stand_ins();
-        for index in 0..self.detections.len() {
-            if was_standing_in[index] && self.detections[index].stand_in.is_none() {
+        for (index, &stood_in) in was_standing_in.iter().enumerate() {
+            if stood_in && self.detections[index].stand_in.is_none() {
                 self.detect_single_luminance_stage(index, number);
                 if self.detections[index].luminance_transition
                     == LuminanceTransition::AdjacentExtrema
@@ -2286,12 +2293,12 @@ impl Analyzer {
                 dst.band_synced.clear();
             }
         }
-        for index in 0..self.detections.len() {
+        for (index, &stood_in) in was_standing_in.iter().enumerate() {
             if self.detections[index].stand_in.is_some() {
                 continue;
             }
             self.detect_single_luminance_stage(index, number);
-            if was_standing_in[index]
+            if stood_in
                 && self.detections[index].luminance_transition
                     == LuminanceTransition::AdjacentExtrema
                 && let Some(peer) = self.detections[index].peer
@@ -2363,6 +2370,10 @@ pub(super) fn detection_for(detections: &[DetectionStage], index: usize) -> usiz
 #[expect(
     clippy::too_many_arguments,
     reason = "stages, histories, clock, threads and frame-level shortcut flags"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per red stage, the shortcuts for repeated, grey and red-free frames precede the band pass and share its earlier planes and lookback"
 )]
 fn detect_red<C: CodeValues>(
     red_detections: &mut [RedDetectionStage],

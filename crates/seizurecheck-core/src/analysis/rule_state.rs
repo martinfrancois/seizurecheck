@@ -555,17 +555,14 @@ impl RuleState {
                     (AreaTest::EachTransition, _) => pixels > 0,
                     (AreaTest::FlashArea, None) => flash.area.is_exceeded(pixels, frame.pixels()),
                     (AreaTest::FlashArea, Some(window)) => {
-                        if !flash.area.is_exceeded(pixels, window.pixels()) {
-                            false
-                        } else {
-                            frame.any_window_exceeds(
+                        flash.area.is_exceeded(pixels, window.pixels())
+                            && frame.any_window_exceeds(
                                 runs,
                                 RunReadings::default(),
                                 window,
                                 None,
                                 |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
                             )
-                        }
                     }
                 }
             } else {

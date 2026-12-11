@@ -66,6 +66,13 @@ pub use result::{
     RuleSetResult, Stages, Verdict, Warning, WarningKind, not_checked,
 };
 
+/// The bound of each pattern stage as `(dropped, young)`, or `None` when detailed history is
+/// required, and the evicted luminance planes, each with its photometry stage.
+type PatternBounds = (
+    Option<Vec<(crate::pattern::Dropped, u64)>>,
+    Vec<(usize, Arc<Vec<u32>>)>,
+);
+
 /// One pattern detector slot: either active or standing in behind another whose
 /// critical difference agrees on every luminance pair seen so far.
 #[derive(Debug)]
@@ -445,6 +452,10 @@ impl Analyzer {
     /// Runs Flash detection/admission/counting concurrently with `check_pattern_bounds`
     /// on the shared thread pool, or via the asynchronous frame-parallel pattern workers
     /// when configured, then applies both results in deterministic order.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "takes the pattern stages, runs the flash steps beside the pattern bounds, inline or on the asynchronous workers, and applies both in frame order; the two paths share the taken stages and the timeline"
+    )]
     fn analyse_flash_and_bounds(&mut self, number: FrameNumber, at: FrameTime, need_detect: bool) {
         let timestamp = at.timestamp;
         let timeline = self
@@ -999,10 +1010,7 @@ fn apply_prescanned_bounds(
     limits: &[crate::rule_set::AreaLimit],
     pixels: u64,
     bands: &Bands,
-) -> (
-    Option<Vec<(crate::pattern::Dropped, u64)>>,
-    Vec<(usize, Arc<Vec<u32>>)>,
-) {
+) -> PatternBounds {
     let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
     let mut bounds: Vec<Option<(crate::pattern::Dropped, u64)>> = vec![None; patterns.len()];
     let mut recycled_all = Vec::new();
@@ -1082,6 +1090,10 @@ fn apply_prescanned_bounds(
     clippy::too_many_arguments,
     reason = "pattern stages, shared staging, timeline, snapshots, limits and thread pool"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the pattern stages in order, where a stage reuses a peer, fuses its scan with a follower or scans alone; the cases share the split stage borrows and the recycled planes"
+)]
 fn run_pattern_bounds(
     patterns: &mut [PatternStage],
     staging: &mut Staging,
@@ -1092,10 +1104,7 @@ fn run_pattern_bounds(
     limits: &[crate::rule_set::AreaLimit],
     pixels: u64,
     bands: &Bands,
-) -> (
-    Option<Vec<(crate::pattern::Dropped, u64)>>,
-    Vec<(usize, Arc<Vec<u32>>)>,
-) {
+) -> PatternBounds {
     let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
     let mut bounds: Vec<Option<(crate::pattern::Dropped, u64)>> = vec![None; patterns.len()];
     let mut recycled_all = Vec::new();

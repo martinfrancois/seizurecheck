@@ -472,6 +472,10 @@ impl LocalRestoreScratch {
     clippy::too_many_arguments,
     reason = "direction, full transitions, band hints, band row range, dimensions, local scratch and band output"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the horizontal erosion, vertical erosion and dilating restore of one band share its row ranges and the reused scratch rows"
+)]
 fn restore_band_local(
     direction: Direction,
     transitions: &[Option<Direction>],
@@ -729,6 +733,8 @@ impl FinePatternFilter {
         admitted: &mut Vec<Option<Direction>>,
         bands: &Bands,
     ) -> Option<(DropResult, [Vec<bool>; 2])> {
+        const MAX_LOCAL_SIDE: usize = 32;
+        const MAX_LOCAL_DIM: usize = COARSE_TILE + MAX_LOCAL_SIDE + 1;
         let width = frame.width;
         let height = frame.height;
         let side = usize::try_from(self.balance_box).unwrap_or(usize::MAX);
@@ -765,19 +771,19 @@ impl FinePatternFilter {
         let mut band_has_mixed = vec![false; th];
         let mut any_mixed = false;
         for ty in 0..th {
-            let ty_from = ty.saturating_sub(r_lo);
-            let ty_to = (ty + r_hi).min(th - 1);
+            let top = ty.saturating_sub(r_lo);
+            let bottom = (ty + r_hi).min(th - 1);
             for tx in 0..tw {
                 let (tr, tf) = tile_rf[ty][tx];
                 if (tr | tf) == 0 {
                     continue;
                 }
-                let tx_from = tx.saturating_sub(r_lo);
-                let tx_to = (tx + r_hi).min(tw - 1);
+                let left = tx.saturating_sub(r_lo);
+                let right = (tx + r_hi).min(tw - 1);
                 let mut nb_r = false;
                 let mut nb_f = false;
-                for ny in ty_from..=ty_to {
-                    for &(nr, nf) in &tile_rf[ny][tx_from..=tx_to] {
+                for row in &tile_rf[top..=bottom] {
+                    for &(nr, nf) in &row[left..=right] {
                         nb_r |= nr > 0;
                         nb_f |= nf > 0;
                     }
@@ -799,8 +805,6 @@ impl FinePatternFilter {
         // Single-pass fused drop + local morphological restoration for `balance_box <= 32`
         // and `2 <= block <= 8` (1080p: `balance_box = 6, block = 4`): collapses 7 dispatches
         // into 1 and keeps all erosion/dilation bitsets L1-resident per band.
-        const MAX_LOCAL_SIDE: usize = 32;
-        const MAX_LOCAL_DIM: usize = COARSE_TILE + MAX_LOCAL_SIDE + 1;
         let block_side = usize::try_from(self.block).unwrap_or(usize::MAX);
         if side <= MAX_LOCAL_SIDE
             && (2..=8).contains(&block_side)
@@ -1398,6 +1402,10 @@ impl<T: Copy> SynchronyGate<T> {
     /// is ready when the newest frame is no longer in step with it, and
     /// every frame is ready once the video has ended. The integral images
     /// of the windows are counted on the threads of `bands`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "finds the ready frame, bounds and counts the windows of the frames in step with it, and retires the frames no later frame reaches; the steps share the in-step range"
+    )]
     pub(crate) fn next_decided(
         &mut self,
         ended: bool,
