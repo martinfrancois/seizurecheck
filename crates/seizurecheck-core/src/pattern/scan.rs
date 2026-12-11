@@ -2388,7 +2388,8 @@ impl Chains {
 pub(crate) mod tests {
     use super::{
         BAND_ROWS, ChainLimits, ChainSample, DIRECTIONS, Direction, EVEN, Edge, Line, StagedLines,
-        find_edges, gather_group, lines, scan_line, within,
+        absolute_only, find_edges, find_edges_absolute, find_edges_general, gather_group, lines,
+        scan_line, within,
     };
     use crate::bands::Bands;
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
@@ -2410,6 +2411,45 @@ pub(crate) mod tests {
 
     fn cd(value: u32) -> u32 {
         value * LUMINANCE_UNITS_PER_CD_M2
+    }
+
+    #[test]
+    fn the_absolute_edge_finder_matches_the_general_one() {
+        let mut state = 0x2545_f491_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+        let unbounded = CriticalDifference {
+            darker_state_below_cd_m2: None,
+            ..CRITICAL
+        };
+        for _ in 0..3_000 {
+            let length = (next() % 300) as usize;
+            let mut line = Vec::with_capacity(length);
+            while line.len() < length {
+                let level = cd(next() % 260) + next() % LUMINANCE_UNITS_PER_CD_M2;
+                let run = 1 + (next() % 24) as usize;
+                let noise = next() % (8 * LUMINANCE_UNITS_PER_CD_M2);
+                for _ in 0..run.min(length - line.len()) {
+                    line.push(level + next() % (noise + 1));
+                }
+            }
+            for critical in [CRITICAL, unbounded] {
+                let (change, max_dark) = absolute_only(critical).expect("absolute only");
+                for min_edges in [0, 13] {
+                    let (mut fast, mut general) = (Vec::new(), Vec::new());
+                    let fast_result =
+                        find_edges_absolute(&line, change, max_dark, min_edges, &mut fast);
+                    let general_result =
+                        find_edges_general(&line, critical, min_edges, &mut general);
+                    assert_eq!(fast_result.0, general_result.0);
+                    assert_eq!(fast, general);
+                }
+            }
+        }
     }
 
     #[test]
