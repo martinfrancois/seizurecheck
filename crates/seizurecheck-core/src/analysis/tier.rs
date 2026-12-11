@@ -2,7 +2,7 @@
 //! limit, with its uses under the lenient readings.
 
 use crate::bands::Bands;
-use crate::flash::clock::Clock;
+use crate::flash::clock::{Clock, FrameNumber};
 use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings};
 use crate::flash::tier::RunStrengths;
 use crate::frame::Timestamp;
@@ -92,7 +92,9 @@ struct TierBreaks {
 #[derive(Debug)]
 pub(super) struct TierState {
     tier: RelaxedTier,
-    strengths: RunStrengths,
+    pub(super) strengths: RunStrengths,
+    /// Frame number whose strengths were already recorded inside `measure_and_detect_fused`.
+    pub(super) fused_strength_frame: Option<FrameNumber>,
     /// The use of the tier that includes the newest frame.
     open: Option<TierUse>,
     /// Whether the flash area was ever over the area limit, so that the tier
@@ -131,6 +133,7 @@ impl TierState {
         Self {
             tier,
             strengths: RunStrengths::new(pixels, strength),
+            fused_strength_frame: None,
             open: None,
             decided: false,
             dated_from_a_full_ring: false,
@@ -177,12 +180,13 @@ impl TierState {
         // A rule set with a tier admits every transition, so the frame is
         // counted as it arrives: the detection stage and the clock still
         // hold it.
-        if has_transitions {
+        if has_transitions && self.fused_strength_frame != Some(number) {
             let detection = &frame.detections[detection_for(frame.detections, detection)];
             self.strengths.record(
                 frame
                     .stage
                     .admitted_slice(frame.detections, frame.red_detections),
+                detection.band_any_slice(),
                 &detection.origins,
                 frame.photometries[detection.photometry].luminance.now(),
                 &frame.stage.counter,

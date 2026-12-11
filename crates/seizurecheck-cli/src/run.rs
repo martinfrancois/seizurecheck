@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, AnalysisError, Offered, not_checked};
-use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{
     Notes, Options, Presentation, PresentationDecodeError, PresentationState, PresentedVideo,
@@ -708,6 +708,9 @@ fn decode(
 ) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
+    let plane_pool = PlanePool::new();
+    video.set_plane_pool(plane_pool.clone());
+    analyzer.set_plane_pool(plane_pool);
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(FRAMES_AHEAD);
         let decoding = scope.spawn(move || {

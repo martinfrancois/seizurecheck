@@ -2,8 +2,12 @@
 //! the detailed detector's history for the video.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
-use super::{Dropped, PatternDetector, Projection, Staging, Timeline, plateau};
+use super::{
+    BandTiles, ChainSample, Chains, Dropped, MapPixel, MapRule, PatternDetector, Projection,
+    Staging, TileRole, TileTests, Tiles, Timeline, frame_map, plateau,
+};
 use crate::bands::Bands;
 use crate::pattern::scan;
 
@@ -11,97 +15,761 @@ use crate::pattern::scan;
 /// more pictures goes through the detailed detector when its mapped area reaches a limit.
 pub(crate) const RETAINED_PLANES: usize = 32;
 
+/// Compact representation of an earlier frame's pattern presence.
+#[derive(Clone, Debug, Default)]
+enum RecentData {
+    /// Proven to have zero mapped pattern pixels (`!has_possible_edge` or `covered == 0`).
+    #[default]
+    Empty,
+    /// Shared luminance plane retained without copying; scanned lazily if `mature_pixels` runs.
+    Luminance(Arc<Vec<u32>>),
+    /// Packed 1-bit-per-pixel presence map (`map[i].pairs > 0`).
+    Presence(Arc<Vec<u32>>),
+}
+
 #[derive(Clone, Debug, Default)]
 struct RecentPlane {
     number: u32,
-    values: Vec<u32>,
-    has_presence: bool,
+    data: RecentData,
 }
 
 impl RecentPlane {
-    /// Only presence counts when an earlier picture links two appearances.
-    /// Once the map is known, its bits fit in the same allocation as luminance.
-    fn store_presence(&mut self, map: &[super::MapPixel]) {
-        self.values.clear();
-        self.values.extend(map.chunks(32).map(|pixels| {
-            pixels.iter().enumerate().fold(0, |word, (bit, pixel)| {
-                word | (u32::from(pixel.pairs > 0) << bit)
-            })
-        }));
-        self.has_presence = true;
+    /// Packs `map[i].pairs > 0` into 1 bit per pixel, returning any replaced luminance buffer.
+    fn store_presence(&mut self, map: &[MapPixel]) -> Option<Arc<Vec<u32>>> {
+        let bits = pack_presence(map);
+        let old = core::mem::replace(&mut self.data, RecentData::Presence(bits));
+        match old {
+            RecentData::Luminance(plane) => Some(plane),
+            RecentData::Empty | RecentData::Presence(_) => None,
+        }
     }
+}
+
+fn pack_presence(map: &[MapPixel]) -> Arc<Vec<u32>> {
+    Arc::new(
+        map.chunks(32)
+            .map(|pixels| {
+                pixels.iter().enumerate().fold(0, |word, (bit, pixel)| {
+                    word | (u32::from(pixel.pairs > 0) << bit)
+                })
+            })
+            .collect(),
+    )
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct RecentPlanes(VecDeque<RecentPlane>);
 
 impl RecentPlanes {
-    fn push(&mut self, number: u32, plane: &[u32]) {
-        let mut stored = if self.0.len() == RETAINED_PLANES {
-            self.0.pop_front().expect("a full history")
-        } else {
-            RecentPlane::default()
-        };
-        stored.number = number;
-        stored.has_presence = false;
-        stored.values.clear();
-        stored.values.extend_from_slice(plane);
-        self.0.push_back(stored);
+    fn push(&mut self, number: u32, data: RecentData, recycled: &mut Vec<Arc<Vec<u32>>>) {
+        if self.0.len() == RETAINED_PLANES
+            && let Some(evicted) = self.0.pop_front()
+            && let RecentData::Luminance(plane) = evicted.data
+        {
+            recycled.push(plane);
+        }
+        self.0.push_back(RecentPlane { number, data });
+    }
+
+    fn push_repeat(&mut self, number: u32, recycled: &mut Vec<Arc<Vec<u32>>>) {
+        let data = self
+            .0
+            .back()
+            .map_or(RecentData::Empty, |prev| prev.data.clone());
+        self.push(number, data, recycled);
+    }
+
+    fn set_back(&mut self, data: RecentData, recycled: &mut Vec<Arc<Vec<u32>>>) {
+        if let Some(back) = self.0.back_mut()
+            && let RecentData::Luminance(plane) = core::mem::replace(&mut back.data, data)
+        {
+            recycled.push(plane);
+        }
     }
 }
 
+/// Certification summary of the most recently bounded frame, reused in O(1) on exact repeats.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum LastBound {
+    #[default]
+    None,
+    /// Certified empty (`!has_possible_edge` or `covered == 0`).
+    Empty,
+    /// Certified below every rule's area limit without `scan_map` (`0 < covered <= limit`).
+    UnderCovered,
+    /// Certified via `scan_map` with `mapped <= limit` and exact `dropped`.
+    UnderMapped(Dropped),
+    /// Exceeded `mapped` limit; `self.map` already holds this frame's map with exact `dropped`.
+    OverMapped {
+        dropped: Dropped,
+        mapped: u64,
+        cross_checked: bool,
+    },
+}
+
+/// Active row and column bitsets and mapped pixel count built from exact `map` (`p.pairs > 0`).
+fn map_active_masks_and_count(map: &[MapPixel], width: usize) -> (u64, Vec<u64>, Vec<u64>) {
+    let height = map.len() / width;
+    let mut rows = vec![0_u64; height.div_ceil(64)];
+    let mut cols = vec![0_u64; width.div_ceil(64)];
+    let mut mapped = 0_u64;
+    for (row, slice) in map.chunks_exact(width).enumerate() {
+        let mut any = false;
+        for (col, pixel) in slice.iter().enumerate() {
+            if pixel.pairs > 0 {
+                mapped += 1;
+                cols[col / 64] |= 1_u64 << (col % 64);
+                any = true;
+            }
+        }
+        if any {
+            rows[row / 64] |= 1_u64 << (row % 64);
+        }
+    }
+    (mapped, rows, cols)
+}
+
+/// Active row and column bitsets built from exact `map` (`p.pairs > 0`).
+fn map_active_masks(map: &[MapPixel], width: usize) -> (Vec<u64>, Vec<u64>) {
+    let (_, rows, cols) = map_active_masks_and_count(map, width);
+    (rows, cols)
+}
+
+/// Reusable per-worker scratch buffers for stateless spatial bound and frame-map pre-scans.
+#[derive(Debug, Default)]
+pub(crate) struct PreScanScratch {
+    pub(crate) bound_lines: Option<scan::BoundLines>,
+    pub(crate) dot_rows: Vec<u32>,
+    chains: Option<Chains>,
+    samples: Vec<ChainSample>,
+    map: Vec<MapPixel>,
+    roles: Vec<TileRole>,
+    band_tests: Vec<BandTiles<TileTests>>,
+}
+
+/// Result of the stateless spatial pre-scan for one pattern detector on one frame.
+#[derive(Debug)]
+pub(crate) enum PreScanned {
+    /// Proven to have zero possible stripe edges or `covered == 0`.
+    Empty,
+    /// Certified below every rule's area limit without `scan_map` (`0 < covered <= limit`),
+    /// and checked against cross-active plateaus.
+    UnderCovered,
+    /// `scan_map` ran and produced `mapped == 0`.
+    MappedZero(Dropped),
+    /// `scan_map` ran with `0 < mapped <= limit`, checked against cross-active plateaus,
+    /// and packed into a 1-bit presence map.
+    UnderMapped {
+        dropped: Dropped,
+        presence: Arc<Vec<u32>>,
+    },
+    /// `scan_map` ran with `mapped > limit`; caller must check `mature_pixels` in frame order.
+    OverMapped {
+        dropped: Dropped,
+        mapped: u64,
+        map: Vec<MapPixel>,
+        active_rows: Vec<u64>,
+        active_cols: Vec<u64>,
+        needs_cross_check: bool,
+    },
+    /// Spatial bound + plateau cross-check was inconclusive; detailed history is required.
+    Unresolved,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "source plane, projected plane, detector parameters, covered bounds, worker scratch and limit"
+)]
+fn finish_prescan_from_covered(
+    luminance: &[u32],
+    pattern_plane: &[u32],
+    width: usize,
+    critical: crate::rule_set::CriticalDifference,
+    band: &crate::pattern::Band,
+    least_pairs: u8,
+    checkerboards_exempt: bool,
+    projection: Option<Projection>,
+    block_ranges: &[(u32, u32)],
+    covered_bounds: scan::CoveredBounds,
+    bands: &Bands,
+    chains: &mut Option<Chains>,
+    samples: &mut Vec<ChainSample>,
+    map: &mut Vec<MapPixel>,
+    roles: &mut Vec<TileRole>,
+    band_tests: &mut Vec<BandTiles<TileTests>>,
+    exceeds: &(impl Fn(u64) -> bool + Sync),
+) -> PreScanned {
+    if covered_bounds.covered == 0 {
+        return PreScanned::Empty;
+    }
+    let needs_cross_check = projection.is_some() || covered_bounds.any_row_plateau;
+    if !exceeds(covered_bounds.covered as u64) {
+        if needs_cross_check
+            && plateau::possible_cross_active(
+                luminance,
+                width,
+                critical,
+                bands,
+                &covered_bounds.active_rows,
+                &covered_bounds.active_cols,
+                Some(block_ranges),
+            )
+        {
+            return PreScanned::Unresolved;
+        }
+        return PreScanned::UnderCovered;
+    }
+
+    let chains = chains.get_or_insert_with(|| Chains::new(width, luminance.len() / width));
+    let tiles = Tiles::new(band.tile, width, luminance.len() / width);
+    if map.len() != luminance.len() {
+        map.resize(luminance.len(), MapPixel::default());
+    }
+    let dropped = frame_map::build_with_scratch(
+        chains,
+        |chains, direction| {
+            chains.scan(direction, pattern_plane, critical, band, bands, samples);
+        },
+        tiles,
+        MapRule {
+            strong_pairs: least_pairs,
+            finest: band.finest,
+            checkerboards_exempt,
+            dot_pitch: projection.map(|p| p.pitch),
+        },
+        bands,
+        map,
+        roles,
+        band_tests,
+    );
+    let (mapped, active_rows, active_cols) = map_active_masks_and_count(map, width);
+    if mapped == 0 {
+        return PreScanned::MappedZero(dropped);
+    }
+    if !exceeds(mapped) {
+        if needs_cross_check
+            && plateau::possible_cross_active(
+                luminance,
+                width,
+                critical,
+                bands,
+                &active_rows,
+                &active_cols,
+                Some(block_ranges),
+            )
+        {
+            return PreScanned::Unresolved;
+        }
+        let presence = pack_presence(map);
+        return PreScanned::UnderMapped { dropped, presence };
+    }
+    PreScanned::OverMapped {
+        dropped,
+        mapped,
+        map: map.clone(),
+        active_rows,
+        active_cols,
+        needs_cross_check,
+    }
+}
+
+/// Runs the stateless spatial bound (and, if needed, frame map) pre-scan for one detector.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "luminance plane, detector parameters, block ranges, local bands/scratch and area limit"
+)]
+pub(crate) fn pre_scan_bound_single(
+    luminance: &[u32],
+    width: usize,
+    critical: crate::rule_set::CriticalDifference,
+    band: &crate::pattern::Band,
+    least_pairs: u8,
+    checkerboards_exempt: bool,
+    block_ranges: &[(u32, u32)],
+    range: (u32, u32),
+    bands: &Bands,
+    scratch: &mut PreScanScratch,
+    exceeds: &(impl Fn(u64) -> bool + Sync),
+) -> PreScanned {
+    if !critical.has_possible_edge(range.0, range.1) {
+        return PreScanned::Empty;
+    }
+    let PreScanScratch {
+        bound_lines,
+        dot_rows,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+    } = scratch;
+    let projection = Projection::find(luminance, width, band);
+    let plane = projection.map_or(luminance, |p| p.apply(luminance, bands, dot_rows));
+    let cov_block_ranges = projection.is_none().then_some(block_ranges);
+    let bounds = scan::covered_pixels_bounded(
+        plane,
+        width,
+        critical,
+        band,
+        least_pairs,
+        cov_block_ranges,
+        bands,
+        bound_lines,
+        exceeds,
+    );
+    finish_prescan_from_covered(
+        luminance,
+        plane,
+        width,
+        critical,
+        band,
+        least_pairs,
+        checkerboards_exempt,
+        projection,
+        block_ranges,
+        bounds,
+        bands,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+        exceeds,
+    )
+}
+
+/// Runs the fused stateless spatial bound (and, if needed, frame map) pre-scan for a peer pair.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared plane, two critical differences, cutoff, band, block ranges, scratch and limit"
+)]
+pub(crate) fn pre_scan_bound_pair(
+    luminance: &[u32],
+    width: usize,
+    crit_a: crate::rule_set::CriticalDifference,
+    crit_b: crate::rule_set::CriticalDifference,
+    cutoff: u32,
+    band: &crate::pattern::Band,
+    least_pairs: u8,
+    checkerboards_exempt_a: bool,
+    checkerboards_exempt_b: bool,
+    block_ranges: &[(u32, u32)],
+    range: (u32, u32),
+    bands: &Bands,
+    scratch: &mut PreScanScratch,
+    exceeds: &(impl Fn(u64) -> bool + Sync),
+) -> (PreScanned, PreScanned) {
+    if !crit_a.has_possible_edge(range.0, range.1) && !crit_b.has_possible_edge(range.0, range.1) {
+        return (PreScanned::Empty, PreScanned::Empty);
+    }
+    let PreScanScratch {
+        bound_lines,
+        dot_rows,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+    } = scratch;
+    let projection = Projection::find(luminance, width, band);
+    let plane = projection.map_or(luminance, |p| p.apply(luminance, bands, dot_rows));
+    let cov_block_ranges = projection.is_none().then_some(block_ranges);
+    let (cov_a, cov_b) = scan::covered_pixels_bounded_pair(
+        plane,
+        width,
+        crit_a,
+        crit_b,
+        cutoff,
+        band,
+        least_pairs,
+        cov_block_ranges,
+        bands,
+        bound_lines,
+        exceeds,
+    );
+    let res_a = finish_prescan_from_covered(
+        luminance,
+        plane,
+        width,
+        crit_a,
+        band,
+        least_pairs,
+        checkerboards_exempt_a,
+        projection,
+        block_ranges,
+        cov_a,
+        bands,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+        exceeds,
+    );
+    if matches!(res_a, PreScanned::Unresolved) {
+        return (PreScanned::Unresolved, PreScanned::Unresolved);
+    }
+    let res_b = finish_prescan_from_covered(
+        luminance,
+        plane,
+        width,
+        crit_b,
+        band,
+        least_pairs,
+        checkerboards_exempt_b,
+        projection,
+        block_ranges,
+        cov_b,
+        bands,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+        exceeds,
+    );
+    (res_a, res_b)
+}
+
 impl PatternDetector {
+    /// Applies a pre-scanned spatial bound result in exact frame order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame metadata, pre-scanned result, staging, recycled planes and limit predicate"
+    )]
+    pub(crate) fn apply_prescanned_bound(
+        &mut self,
+        number: u32,
+        timeline: &Timeline,
+        end: Option<i128>,
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
+        prescanned: PreScanned,
+        bands: &Bands,
+        staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
+    ) -> Option<(Dropped, u64)> {
+        match prescanned {
+            PreScanned::Empty => {
+                self.recent.push(number, RecentData::Empty, recycled);
+                self.last_bound = LastBound::Empty;
+                Some((Dropped::default(), 0))
+            }
+            PreScanned::UnderCovered => {
+                self.recent
+                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                self.last_bound = LastBound::UnderCovered;
+                Some((Dropped::default(), 0))
+            }
+            PreScanned::MappedZero(dropped) => {
+                self.recent.push(number, RecentData::Empty, recycled);
+                self.last_bound = LastBound::UnderMapped(dropped);
+                Some((dropped, 0))
+            }
+            PreScanned::UnderMapped { dropped, presence } => {
+                self.recent
+                    .push(number, RecentData::Presence(presence), recycled);
+                self.last_bound = LastBound::UnderMapped(dropped);
+                Some((dropped, 0))
+            }
+            PreScanned::OverMapped {
+                dropped,
+                mapped,
+                map,
+                active_rows,
+                active_cols,
+                needs_cross_check,
+            } => {
+                self.map = map;
+                self.recent
+                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                let mature =
+                    self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
+                if exceeds(mature) {
+                    self.last_bound = LastBound::None;
+                    return None;
+                }
+                let cross_checked = mature > 0;
+                if cross_checked
+                    && needs_cross_check
+                    && plateau::possible_cross_active(
+                        luminance,
+                        self.width,
+                        self.key.critical_difference,
+                        bands,
+                        &active_rows,
+                        &active_cols,
+                        Some(block_ranges),
+                    )
+                {
+                    self.last_bound = LastBound::None;
+                    return None;
+                }
+                self.last_bound = LastBound::OverMapped {
+                    dropped,
+                    mapped,
+                    cross_checked,
+                };
+                Some((dropped, mapped - mature))
+            }
+            PreScanned::Unresolved => {
+                self.last_bound = LastBound::None;
+                None
+            }
+        }
+    }
     /// Returns the dropped area and the young pixel count needed for short-pattern warnings.
     /// A zero count also stands for an area below every rule's limit. Mature patterns, held
     /// observations and bounded stripe turns need the detailed pass when a bound is inconclusive.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the source frame, timing, spatial limits and shared scan buffers"
+        reason = "the source frame, timing, block envelopes, peer result and shared scan buffers"
     )]
     pub(crate) fn check_bound(
         &mut self,
         number: u32,
         timeline: &Timeline,
         end: Option<i128>,
-        luminance: &[u32],
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
         range: (u32, u32),
         repeated: bool,
+        peer: Option<&Self>,
         bands: &Bands,
         staging: &mut Staging,
-        exceeds: impl Fn(u64) -> bool,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
     ) -> Option<(Dropped, u64)> {
-        self.recent.push(number, luminance);
+        let lum: &[u32] = luminance.as_slice();
         if repeated && range.0 != range.1 {
-            self.repeat(number, luminance);
+            self.repeat(number, lum);
             if self.hold.at(number).is_some() {
+                self.recent.push_repeat(number, recycled);
                 return None;
             }
         }
+        // On an agreeing within-frame peer that already certified this frame, reuse its
+        // per-frame bound outcome directly without re-scanning the 8 MB plane.
+        if let Some(peer) = peer {
+            return self.check_bound_from_peer(
+                number,
+                timeline,
+                end,
+                luminance,
+                block_ranges,
+                peer,
+                bands,
+                staging,
+                recycled,
+                exceeds,
+            );
+        }
+        // O(1) exact repeat-frame certification when hold did not trigger.
+        if repeated && !matches!(self.last_bound, LastBound::None) {
+            self.recent.push_repeat(number, recycled);
+            return match self.last_bound {
+                LastBound::Empty | LastBound::UnderCovered => Some((Dropped::default(), 0)),
+                LastBound::UnderMapped(dropped) => Some((dropped, 0)),
+                LastBound::OverMapped {
+                    dropped,
+                    mapped,
+                    cross_checked,
+                } => {
+                    let mature = self.mature_pixels(
+                        number, timeline, end?, bands, staging, recycled, exceeds,
+                    )?;
+                    if exceeds(mature) {
+                        self.last_bound = LastBound::None;
+                        return None;
+                    }
+                    if mature > 0 && !cross_checked {
+                        let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
+                        if plateau::possible_cross_active(
+                            lum,
+                            self.width,
+                            self.key.critical_difference,
+                            bands,
+                            &active_rows,
+                            &active_cols,
+                            Some(block_ranges),
+                        ) {
+                            self.last_bound = LastBound::None;
+                            return None;
+                        }
+                        self.last_bound = LastBound::OverMapped {
+                            dropped,
+                            mapped,
+                            cross_checked: true,
+                        };
+                    }
+                    Some((dropped, mapped - mature))
+                }
+                LastBound::None => unreachable!(),
+            };
+        }
         let critical = self.key.critical_difference;
         if !critical.has_possible_edge(range.0, range.1) {
+            self.recent.push(number, RecentData::Empty, recycled);
+            self.last_bound = LastBound::Empty;
             return Some((Dropped::default(), 0));
         }
-        if plateau::possible_cross(luminance, self.width, critical, bands) {
-            return None;
-        }
-        let projection = Projection::find(luminance, self.width, &self.band);
-        let plane = projection.map_or(luminance, |p| {
-            p.apply(luminance, bands, &mut staging.dot_rows)
-        });
-        let covered = scan::covered_pixels(
+        let projection = Projection::find(lum, self.width, &self.band);
+        let plane = projection.map_or(lum, |p| p.apply(lum, bands, &mut staging.dot_rows));
+        let cov_block_ranges = projection.is_none().then_some(block_ranges);
+        let covered_bounds = scan::covered_pixels_bounded(
             plane,
             self.width,
             critical,
             &self.band,
             self.key.least_pairs,
+            cov_block_ranges,
             bands,
+            &mut staging.bound_lines,
+            exceeds,
         );
-        if !exceeds(covered as u64) {
+        self.finish_bound_from_covered(
+            number,
+            timeline,
+            end,
+            luminance,
+            block_ranges,
+            projection.is_some(),
+            covered_bounds,
+            bands,
+            staging,
+            recycled,
+            exceeds,
+        )
+    }
+
+    /// Evaluates bounds for two detectors sharing one luminance plane (a peer pair
+    /// whose critical differences disagree only above `cutoff`) in a single fused
+    /// scan over the plane.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "two detectors, shared plane, cutoff, timeline, staging, recycled planes and limit"
+    )]
+    pub(crate) fn check_bound_pair(
+        first: &mut Self,
+        second: &mut Self,
+        cutoff: u32,
+        number: u32,
+        timeline: &Timeline,
+        end: Option<i128>,
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
+        range: (u32, u32),
+        bands: &Bands,
+        staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
+    ) -> Option<((Dropped, u64), (Dropped, u64))> {
+        let lum: &[u32] = luminance.as_slice();
+        let crit_a = first.key.critical_difference;
+        let crit_b = second.key.critical_difference;
+        if !crit_a.has_possible_edge(range.0, range.1)
+            && !crit_b.has_possible_edge(range.0, range.1)
+        {
+            first.recent.push(number, RecentData::Empty, recycled);
+            first.last_bound = LastBound::Empty;
+            second.recent.push(number, RecentData::Empty, recycled);
+            second.last_bound = LastBound::Empty;
+            return Some(((Dropped::default(), 0), (Dropped::default(), 0)));
+        }
+        let projection = Projection::find(lum, first.width, &first.band);
+        let plane = projection.map_or(lum, |p| p.apply(lum, bands, &mut staging.dot_rows));
+        let cov_block_ranges = projection.is_none().then_some(block_ranges);
+        let (cov_a, cov_b) = scan::covered_pixels_bounded_pair(
+            plane,
+            first.width,
+            crit_a,
+            crit_b,
+            cutoff,
+            &first.band,
+            first.key.least_pairs,
+            cov_block_ranges,
+            bands,
+            &mut staging.bound_lines,
+            exceeds,
+        );
+        let res_a = first.finish_bound_from_covered(
+            number,
+            timeline,
+            end,
+            luminance,
+            block_ranges,
+            projection.is_some(),
+            cov_a,
+            bands,
+            staging,
+            recycled,
+            exceeds,
+        )?;
+        let res_b = second.finish_bound_from_covered(
+            number,
+            timeline,
+            end,
+            luminance,
+            block_ranges,
+            projection.is_some(),
+            cov_b,
+            bands,
+            staging,
+            recycled,
+            exceeds,
+        )?;
+        Some((res_a, res_b))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame metadata, covered bounds, staging, recycled planes and limit predicate"
+    )]
+    fn finish_bound_from_covered(
+        &mut self,
+        number: u32,
+        timeline: &Timeline,
+        end: Option<i128>,
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
+        projected: bool,
+        covered_bounds: scan::CoveredBounds,
+        bands: &Bands,
+        staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
+    ) -> Option<(Dropped, u64)> {
+        let lum: &[u32] = luminance.as_slice();
+        let critical = self.key.critical_difference;
+        if covered_bounds.covered == 0 {
+            self.recent.push(number, RecentData::Empty, recycled);
+            self.last_bound = LastBound::Empty;
+            return Some((Dropped::default(), 0));
+        }
+        self.recent
+            .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+        if !exceeds(covered_bounds.covered as u64) {
+            if (projected || covered_bounds.any_row_plateau)
+                && plateau::possible_cross_active(
+                    lum,
+                    self.width,
+                    critical,
+                    bands,
+                    &covered_bounds.active_rows,
+                    &covered_bounds.active_cols,
+                    Some(block_ranges),
+                )
+            {
+                self.last_bound = LastBound::None;
+                return None;
+            }
+            self.last_bound = LastBound::UnderCovered;
             return Some((Dropped::default(), 0));
         }
 
         let (_, dropped) = self.scan_map(
-            luminance,
+            lum,
             false,
             bands,
             &mut staging.chains,
@@ -109,18 +777,149 @@ impl PatternDetector {
             &mut staging.dot_rows,
         );
         let mapped = self.map.iter().filter(|p| p.pairs > 0).count() as u64;
-        if !exceeds(mapped) {
+        if mapped == 0 {
+            self.recent.set_back(RecentData::Empty, recycled);
+            self.last_bound = LastBound::UnderMapped(dropped);
             return Some((dropped, 0));
         }
-        let mature = self.mature_pixels(number, timeline, end?, bands, staging)?;
+        let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
+        if !exceeds(mapped) {
+            if (projected || covered_bounds.any_row_plateau)
+                && plateau::possible_cross_active(
+                    lum,
+                    self.width,
+                    critical,
+                    bands,
+                    &active_rows,
+                    &active_cols,
+                    Some(block_ranges),
+                )
+            {
+                self.last_bound = LastBound::None;
+                return None;
+            }
+            let presence = pack_presence(&self.map);
+            self.recent.set_back(RecentData::Presence(presence), recycled);
+            self.last_bound = LastBound::UnderMapped(dropped);
+            return Some((dropped, 0));
+        }
+        let mature =
+            self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
+        if exceeds(mature) {
+            self.last_bound = LastBound::None;
+            return None;
+        }
+        let cross_checked = mature > 0;
+        if cross_checked
+            && (projected || covered_bounds.any_row_plateau)
+            && plateau::possible_cross_active(
+                lum,
+                self.width,
+                critical,
+                bands,
+                &active_rows,
+                &active_cols,
+                Some(block_ranges),
+            )
+        {
+            self.last_bound = LastBound::None;
+            return None;
+        }
+        self.last_bound = LastBound::OverMapped {
+            dropped,
+            mapped,
+            cross_checked,
+        };
         // Pixels too young for a pattern are counted across the frame, before motion
         // classes or pair thresholds enter the detailed calculation.
-        (!exceeds(mature)).then_some((dropped, mapped - mature))
+        Some((dropped, mapped - mature))
+    }
+
+    /// Reuses an agreeing peer detector's current-frame spatial bound outcome.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "current frame, block ranges, peer state, history and limit predicate"
+    )]
+    fn check_bound_from_peer(
+        &mut self,
+        number: u32,
+        timeline: &Timeline,
+        end: Option<i128>,
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
+        peer: &Self,
+        bands: &Bands,
+        staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
+    ) -> Option<(Dropped, u64)> {
+        self.last_bound = peer.last_bound;
+        match peer.last_bound {
+            LastBound::Empty => {
+                self.recent.push(number, RecentData::Empty, recycled);
+                Some((Dropped::default(), 0))
+            }
+            LastBound::UnderCovered => {
+                self.recent
+                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                Some((Dropped::default(), 0))
+            }
+            LastBound::UnderMapped(dropped) => {
+                let data = peer
+                    .recent
+                    .0
+                    .back()
+                    .map_or(RecentData::Empty, |entry| entry.data.clone());
+                self.recent.push(number, data, recycled);
+                Some((dropped, 0))
+            }
+            LastBound::OverMapped {
+                dropped,
+                mapped,
+                cross_checked,
+            } => {
+                self.map.copy_from_slice(&peer.map);
+                self.recent
+                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+                let mature =
+                    self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
+                if exceeds(mature) {
+                    self.last_bound = LastBound::None;
+                    return None;
+                }
+                if mature > 0 && !cross_checked {
+                    let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
+                    if plateau::possible_cross_active(
+                        luminance,
+                        self.width,
+                        self.key.critical_difference,
+                        bands,
+                        &active_rows,
+                        &active_cols,
+                        Some(block_ranges),
+                    ) {
+                        self.last_bound = LastBound::None;
+                        return None;
+                    }
+                    self.last_bound = LastBound::OverMapped {
+                        dropped,
+                        mapped,
+                        cross_checked: true,
+                    };
+                }
+                Some((dropped, mapped - mature))
+            }
+            LastBound::None => None,
+        }
     }
 
     /// Follow each current pixel backwards over the same gaps as `update_presence`.
     /// Once an appearance reaches the maturity cutoff, earlier appearances cannot change
     /// its age class. The oldest possible link goes back one further gap from the cutoff.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "timeline, scan buffers, recycled plane sink and early-exit limit"
+    )]
     fn mature_pixels(
         &mut self,
         number: u32,
@@ -128,6 +927,8 @@ impl PatternDetector {
         end: i128,
         bands: &Bands,
         staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
     ) -> Option<u64> {
         let span = self.key.time_on_screen;
         let cutoff = timeline.newest_before(end, span);
@@ -153,30 +954,66 @@ impl PatternDetector {
             .map(|p| if p.pairs > 0 { number } else { 0 })
             .collect();
         let mut recent = core::mem::take(&mut self.recent);
-        recent
+        if let Some(old_plane) = recent
             .0
             .back_mut()
             .expect("the current picture")
-            .store_presence(&self.map);
+            .store_presence(&self.map)
+        {
+            recycled.push(old_plane);
+        }
         let mut mature = 0;
         let mut complete = true;
+        let mut last_scanned: Option<(usize, Arc<Vec<u32>>)> = None;
+        let mut scratch_map = Vec::new();
         for (past, frame) in (first..number).rev().zip(recent.0.iter_mut().rev().skip(1)) {
             if past != frame.number {
                 complete = false;
                 break;
             }
-            if !frame.has_presence {
-                self.scan_map(
-                    &frame.values,
-                    false,
-                    bands,
-                    &mut staging.chains,
-                    &mut staging.samples,
-                    &mut staging.dot_rows,
-                );
-                frame.store_presence(&self.map);
+            match &frame.data {
+                RecentData::Empty => continue,
+                RecentData::Presence(bits) => {
+                    mature += mark_mature(&mut seen, bits, past, first, cutoff, &oldest);
+                }
+                RecentData::Luminance(plane) => {
+                    let ptr = Arc::as_ptr(plane) as usize;
+                    let bits = if let Some((prev_ptr, prev_bits)) = &last_scanned
+                        && *prev_ptr == ptr
+                    {
+                        Arc::clone(prev_bits)
+                    } else {
+                        // Preserve `self.map` for repeat-frame `OverMapped` reuse by swapping
+                        // a scratch map in while scanning an earlier retained luminance plane.
+                        if scratch_map.len() != self.map.len() {
+                            scratch_map.resize(self.map.len(), MapPixel::default());
+                        }
+                        core::mem::swap(&mut self.map, &mut scratch_map);
+                        self.scan_map(
+                            plane,
+                            false,
+                            bands,
+                            &mut staging.chains,
+                            &mut staging.samples,
+                            &mut staging.dot_rows,
+                        );
+                        let packed = pack_presence(&self.map);
+                        core::mem::swap(&mut self.map, &mut scratch_map);
+                        last_scanned = Some((ptr, Arc::clone(&packed)));
+                        packed
+                    };
+                    if let RecentData::Luminance(old) =
+                        core::mem::replace(&mut frame.data, RecentData::Presence(Arc::clone(&bits)))
+                    {
+                        recycled.push(old);
+                    }
+                    mature += mark_mature(&mut seen, &bits, past, first, cutoff, &oldest);
+                }
             }
-            mature += mark_mature(&mut seen, &frame.values, past, first, cutoff, &oldest);
+            if exceeds(mature) {
+                self.recent = recent;
+                return None;
+            }
         }
         self.recent = recent;
         complete.then_some(mature)
@@ -227,26 +1064,33 @@ mod tests {
     #[test]
     fn packed_presence_keeps_word_boundaries_and_clears_on_reuse() {
         let mut recent = RecentPlanes::default();
-        let plane = vec![7; 67];
+        let mut recycled = Vec::new();
+        let plane = Arc::new(vec![7; 67]);
         let mut map = vec![super::super::MapPixel::default(); plane.len()];
         for i in [0, 30, 31, 32, 63, 66] {
             map[i] = super::super::MapPixel::with_pairs(3);
         }
-        recent.push(1, &plane);
+        recent.push(1, RecentData::Luminance(Arc::clone(&plane)), &mut recycled);
         let first = recent.0.back_mut().unwrap();
-        first.store_presence(&map);
-        assert_eq!(first.values, [0xc000_0001, 0x8000_0001, 4]);
+        let replaced = first.store_presence(&map);
+        assert!(replaced.is_some());
+        let RecentData::Presence(bits) = &first.data else {
+            panic!("expected packed presence");
+        };
+        assert_eq!(bits.as_slice(), [0xc000_0001, 0x8000_0001, 4]);
         let mut seen = vec![3; 67];
-        assert_eq!(mark_mature(&mut seen, &first.values, 2, 1, 2, &[0; 3]), 6);
+        assert_eq!(mark_mature(&mut seen, bits, 2, 1, 2, &[0; 3]), 6);
         for (i, marker) in seen.iter().enumerate() {
             assert_eq!(*marker == 0, map[i].pairs > 0);
         }
         for n in 2..=u32::try_from(RETAINED_PLANES).unwrap() + 1 {
-            recent.push(n, &plane);
+            recent.push(n, RecentData::Luminance(Arc::clone(&plane)), &mut recycled);
         }
         let newest = recent.0.back().unwrap();
-        assert!(!newest.has_presence);
-        assert_eq!(newest.values, plane);
+        let RecentData::Luminance(newest_plane) = &newest.data else {
+            panic!("expected retained luminance");
+        };
+        assert_eq!(newest_plane.as_slice(), plane.as_slice());
     }
 
     #[test]

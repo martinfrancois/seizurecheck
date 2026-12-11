@@ -192,9 +192,12 @@ impl Bands {
         J: Send,
         R: Send,
     {
+        if jobs.len() <= 1 {
+            return jobs.into_iter().map(work).collect();
+        }
         match &self.pool {
             None => jobs.into_iter().map(work).collect(),
-            Some(pool) => pool.install(|| jobs.into_par_iter().map(&work).collect()),
+            Some(pool) => pool.install(|| jobs.into_par_iter().with_max_len(1).map(&work).collect()),
         }
     }
 
@@ -210,12 +213,21 @@ impl Bands {
         J: Send,
         R: Send,
     {
+        if jobs.len() <= 1 {
+            let mut state = init();
+            return jobs.into_iter().map(|job| work(&mut state, job)).collect();
+        }
         match &self.pool {
             None => {
                 let mut state = init();
                 jobs.into_iter().map(|job| work(&mut state, job)).collect()
             }
-            Some(pool) => pool.install(|| jobs.into_par_iter().map_init(init, &work).collect()),
+            Some(pool) => pool.install(|| {
+                jobs.into_par_iter()
+                    .with_max_len(1)
+                    .map_init(init, &work)
+                    .collect()
+            }),
         }
     }
 
@@ -240,6 +252,22 @@ impl Bands {
             || self.scratch.checkout(&allocate),
             |state, job| work(state.value.as_deref_mut().expect("checked out"), job),
         )
+    }
+
+    /// Runs `work` inside the thread pool so nested dispatches run without external handoff.
+    pub(crate) fn install<R: Send>(&self, work: impl FnOnce() -> R + Send) -> R {
+        match &self.pool {
+            None => work(),
+            Some(pool) => pool.install(work),
+        }
+    }
+
+    /// Spawns a fire-and-forget task onto the thread pool, or runs it inline when single-threaded.
+    pub(crate) fn spawn(&self, work: impl FnOnce() + Send + 'static) {
+        match &self.pool {
+            None => work(),
+            Some(pool) => pool.spawn(work),
+        }
     }
 
     /// Runs `left` and `right` concurrently on the pool when multi-threaded,

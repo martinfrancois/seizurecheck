@@ -6,7 +6,7 @@
 //! `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
 
 use super::clock::FrameNumber;
-use super::counting::{Counter, FlashArea, RunReadings};
+use super::counting::{Counter, FlashArea, Run, RunReadings};
 use super::detection::Direction;
 use crate::bands::Bands;
 use crate::rule_set::StrengthLimit;
@@ -51,13 +51,80 @@ impl RunStrengths {
         }
     }
 
+    /// Splits the strength history into mutable per-band slices for fused recording.
+    pub(crate) fn split_bands_mut(
+        &mut self,
+        bands: &Bands,
+    ) -> (
+        StrengthLimit,
+        Vec<(&mut [u32], &mut [FrameNumber], &mut [bool])>,
+    ) {
+        let slices = bands
+            .of_mut(&mut self.before)
+            .zip(bands.of_mut(&mut self.strong))
+            .zip(bands.of_mut(&mut self.strong_after_a_pause))
+            .map(|((before, strong), after_pause)| (before, strong, after_pause))
+            .collect();
+        (self.limit, slices)
+    }
+
+    /// Updates one band's run strengths directly from L1-hot band slices after
+    /// `BandRing::record` updated `place0` and `uniform` for this band.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "strength limit, mutable band histories, band transitions/origins/luminance and newest runs"
+    )]
+    pub(crate) fn record_band(
+        limit: StrengthLimit,
+        before: &mut [u32],
+        strong: &mut [FrameNumber],
+        after_pause: &mut [bool],
+        transitions: &[Option<Direction>],
+        origins: &[u32],
+        luminance: &[u32],
+        place0: &[Run],
+        uniform: &[bool],
+        now: FrameNumber,
+    ) {
+        for (block, directions) in transitions.chunks(64).enumerate() {
+            if directions.iter().all(Option::is_none) {
+                continue;
+            }
+            let start = block * 64;
+            let is_uniform = uniform[block];
+            let rep_run = place0[start];
+            for (offset, direction) in directions.iter().enumerate() {
+                if direction.is_none() {
+                    continue;
+                }
+                let local = start + offset;
+                let run_val = if is_uniform { rep_run } else { place0[local] };
+                let run = run_val.frame();
+                if run == now {
+                    before[local] = origins[local];
+                }
+                let darker = before[local].min(luminance[local]);
+                let brighter = before[local].max(luminance[local]);
+                if limit.is_exceeded(darker, brighter) {
+                    strong[local] = run;
+                    after_pause[local] = run_val.started_after_a_pause();
+                }
+            }
+        }
+    }
+
     /// Takes the transitions of frame `now`, after `counter` took them.
     ///
     /// `origins` holds the luminance each transition is measured from and
     /// `luminance` the luminance at `now`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "transitions, optional band flags, origins, luminance, counter, frame number and bands"
+    )]
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
+        band_any: Option<&[bool]>,
         origins: &[u32],
         luminance: &[u32],
         counter: &Counter,
@@ -67,11 +134,17 @@ impl RunStrengths {
         // Keep all three histories in the same band; a wrong offset reads another pixel's run.
         // See docs/adr/0276-record-relaxed-tier-strength-on-row-bands.md.
         let limit = self.limit;
-        let jobs = bands
+        let jobs: Vec<_> = bands
             .of_mut(&mut self.before)
             .zip(bands.of_mut(&mut self.strong))
             .zip(bands.of_mut(&mut self.strong_after_a_pause))
             .enumerate()
+            .filter_map(|(index, item)| {
+                if band_any.is_some_and(|flags| !flags[index]) {
+                    return None;
+                }
+                Some((index, item))
+            })
             .collect();
         bands.run(jobs, |(index, ((before, strong), after_pause))| {
             let first = Bands::first_row(index) * bands.width();
@@ -207,8 +280,8 @@ mod tests {
                         _ => unreachable!(),
                     } * unit;
                 }
-                counter.record(&transitions, now, window_from, None, &bands);
-                strengths.record(&transitions, &origins, &luminance, &counter, now, &bands);
+                counter.record(&transitions, None, now, window_from, None, &bands);
+                strengths.record(&transitions, None, &origins, &luminance, &counter, now, &bands);
                 for pixel in 0..pixels {
                     let group = pixel % 5;
                     let before = if group == 0 {

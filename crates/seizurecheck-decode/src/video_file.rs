@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
 
 use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
@@ -123,6 +123,8 @@ pub struct VideoFile {
     /// The grid of the stream's frame rate and the slots left empty on it, for a video file
     /// with such a rate.
     slots: Option<FrameSlots>,
+    /// Optional reusable pool for decoded frame planes.
+    plane_pool: Option<PlanePool>,
 }
 
 fn field_order(facts: &FrameFacts) -> FieldOrder {
@@ -370,6 +372,7 @@ impl VideoFile {
             delays: timing.exact(),
             shown,
             slots: None,
+            plane_pool: None,
         };
         // An animated image states how long each frame lasts, so it has no grid of slots.
         if !file.info.animated_image {
@@ -379,6 +382,11 @@ impl VideoFile {
         }
         file.first = file.frame(&picture)?;
         Ok(file)
+    }
+
+    /// Attaches a reusable sample plane pool to avoid per-frame allocations.
+    pub fn set_plane_pool(&mut self, pool: PlanePool) {
+        self.plane_pool = Some(pool);
     }
 
     /// What the file says about itself and what every frame looks like.
@@ -537,7 +545,10 @@ impl VideoFile {
             }
             slots.frame(pts);
         }
-        let read = self.fixed.plan.read(picture, self.fixed.reading)?;
+        let read = self
+            .fixed
+            .plan
+            .read(picture, self.fixed.reading, self.plane_pool.as_ref())?;
         let timestamp = Timestamp {
             pts,
             time_base: self.clock.time_base(),

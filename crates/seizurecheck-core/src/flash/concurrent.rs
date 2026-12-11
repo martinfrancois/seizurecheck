@@ -13,7 +13,7 @@ use crate::rule_set::{AreaLimit, FlashRule};
 /// The bounding rectangle of every change in displayed RGB, including changes
 /// that did not reach a flash threshold. A partial rectangle already over the
 /// area limit suffices to rule out a small rectangle for this picture.
-fn changed_bounds<C: CodeValues>(
+pub(crate) fn changed_bounds<C: CodeValues>(
     width: usize,
     first_row: usize,
     before: &[C],

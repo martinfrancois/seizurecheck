@@ -22,7 +22,7 @@ use crate::bands::Bands;
 /// memory per pixel is measured in
 /// `docs/adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Run(u32);
+pub(crate) struct Run(u32);
 
 impl Run {
     /// An empty ring place. Frame numbers start at 1, so no run packs to 0,
@@ -67,12 +67,12 @@ impl Run {
 
     /// The frame of the run's first member, or of the transition for a pixel's
     /// last transition, or 0 for an empty place.
-    fn frame(self) -> FrameNumber {
+    pub(crate) fn frame(self) -> FrameNumber {
         self.0 >> Self::FLAG_BITS
     }
 
     /// Whether the run started after a pause.
-    fn started_after_a_pause(self) -> bool {
+    pub(crate) fn started_after_a_pause(self) -> bool {
         self.0 & Self::AFTER_A_PAUSE_BIT != 0
     }
 
@@ -268,6 +268,22 @@ pub(crate) struct Counter {
     /// For each band and 64-pixel block, the newest frame recorded at each ring place.
     /// An older maximum proves that every pixel at that place is outside the window.
     block_newest: Vec<Vec<FrameNumber>>,
+    /// For each band and ring place, the newest frame recorded anywhere in that band.
+    /// An older maximum lets [`Self::area_of`] and coarse window tallies skip the band.
+    band_newest: Vec<Vec<FrameNumber>>,
+    /// Per-place, per-band cached as-applied flash areas (`[place][band]`), reused
+    /// across frames while no new run enters that place and no active pixel expires.
+    band_area_caches: Vec<Vec<BandAreaCache>>,
+    /// Per-place active pixel histogram by run start frame, answering exact
+    /// as-applied active pixel counts for any ring place in O(1).
+    hist_valid: bool,
+    hist_window_from: FrameNumber,
+    hist_cap: usize,
+    /// Flat `[place * hist_cap + (frame % hist_cap)]` count of pixels whose run
+    /// at `place` started at `frame` (`frame >= hist_window_from`).
+    hist_counts: Vec<u64>,
+    /// Exact total number of pixels with `places[place][p].frame() >= hist_window_from`.
+    hist_total: Vec<u64>,
     /// Each pixel's last transition, kept as a run of that transition
     /// alone: its frame and its direction in four bytes. Empty with
     /// `places`.
@@ -301,6 +317,18 @@ struct LeadingEdges {
     /// run: when this run is older than the window, no close pair in its
     /// direction lies within it. Empty with `places`.
     close: Vec<[Run; 2]>,
+}
+
+/// Cached per-band as-applied flash area for one ring place.
+#[derive(Clone, Copy, Debug, Default)]
+struct BandAreaCache {
+    area: FlashArea,
+    /// Smallest `run.frame()` among active pixels counted in `area`, or `u32::MAX` if empty.
+    min_active_frame: FrameNumber,
+    /// Set when [`Counter::record`] writes a run into the cached ring place in this band.
+    dirty: bool,
+    /// The `window_from` for which `area` and `min_active_frame` were computed.
+    valid_for_window: FrameNumber,
 }
 
 /// A ring place that tells whether a pixel has more runs than one limit.
@@ -344,6 +372,13 @@ impl Counter {
             places: Vec::new(),
             uniform: Vec::new(),
             block_newest: Vec::new(),
+            band_newest: Vec::new(),
+            band_area_caches: Vec::new(),
+            hist_valid: true,
+            hist_window_from: 1,
+            hist_cap: 64,
+            hist_counts: vec![0; (highest + 1) * 64],
+            hist_total: vec![0; highest + 1],
             last: Vec::new(),
             merged: false,
             // Whole-video charts query below-limit counts too. Keep an
@@ -369,6 +404,221 @@ impl Counter {
     /// Whether any run merged into an earlier one as a fast flash.
     pub(crate) fn has_merged(&self) -> bool {
         self.merged
+    }
+
+    /// Advances the per-place frame histogram to `window_from`, retiring expired
+    /// frames from `hist_total` in O(expired_frames * ring).
+    fn advance_hist_window(&mut self, window_from: FrameNumber) {
+        if !self.hist_valid || window_from <= self.hist_window_from {
+            return;
+        }
+        let mask = self.hist_cap - 1;
+        let step = window_from - self.hist_window_from;
+        if usize::try_from(step).unwrap_or(usize::MAX) >= self.hist_cap {
+            self.hist_counts.fill(0);
+            self.hist_total.fill(0);
+        } else {
+            for f in self.hist_window_from..window_from {
+                let slot = (f as usize) & mask;
+                for place in 0..self.ring {
+                    let idx = place * self.hist_cap + slot;
+                    let expired = core::mem::take(&mut self.hist_counts[idx]);
+                    self.hist_total[place] -= expired;
+                }
+            }
+        }
+        self.hist_window_from = window_from;
+    }
+
+    /// Grows `hist_cap` (a power of two) to cover at least `needed` frame slots.
+    fn ensure_hist_cap(&mut self, needed: usize, now: FrameNumber) {
+        if !self.hist_valid || needed <= self.hist_cap {
+            return;
+        }
+        let old_cap = self.hist_cap;
+        let mut new_cap = old_cap;
+        while new_cap < needed {
+            new_cap *= 2;
+        }
+        let old_mask = old_cap - 1;
+        let new_mask = new_cap - 1;
+        let mut new_counts = vec![0_u64; self.ring * new_cap];
+        for f in self.hist_window_from..=now {
+            let old_slot = (f as usize) & old_mask;
+            let new_slot = (f as usize) & new_mask;
+            for place in 0..self.ring {
+                new_counts[place * new_cap + new_slot] =
+                    self.hist_counts[place * old_cap + old_slot];
+            }
+        }
+        self.hist_cap = new_cap;
+        self.hist_counts = new_counts;
+    }
+
+    /// Exact number of pixels with at least `runs` runs inside `window_from..`,
+    /// in O(1) when the monotonic frame histogram is valid.
+    pub(crate) fn active_pixels(
+        &mut self,
+        runs: usize,
+        window_from: FrameNumber,
+    ) -> Option<u64> {
+        let asked = self.asked_place(runs);
+        if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
+            return Some(0);
+        }
+        if !self.hist_valid || window_from < self.hist_window_from {
+            return None;
+        }
+        self.advance_hist_window(window_from);
+        Some(self.hist_total[asked.place])
+    }
+
+    /// Whether this counter has allocated its per-pixel ring buffers.
+    pub(crate) fn is_initialized(&self) -> bool {
+        !self.places.is_empty()
+    }
+
+    /// Prepares per-band ring handles for fused recording inside a caller's band loop.
+    /// Returns `None` while the counter is still uninitialized (no transitions seen yet).
+    pub(crate) fn prepare_fused_record(
+        &mut self,
+        now: FrameNumber,
+        window_from: FrameNumber,
+        merge_from: Option<FrameNumber>,
+        bands: &Bands,
+    ) -> Option<(BandRecordPlan, Vec<BandRing<'_>>)> {
+        if self.places.is_empty() {
+            return None;
+        }
+        assert!(
+            self.edges.is_none() || merge_from.is_none(),
+            "leading edges are kept only where no run merges"
+        );
+        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
+        let keep_floor = match edge_frames {
+            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
+            None => window_from,
+        };
+        let track_hist =
+            if self.hist_valid && now >= window_from && window_from >= self.hist_window_from {
+                let span = (now - window_from) as usize + 1;
+                if span <= 4096 {
+                    self.advance_hist_window(window_from);
+                    self.ensure_hist_cap(span, now);
+                    true
+                } else {
+                    self.hist_valid = false;
+                    false
+                }
+            } else {
+                self.hist_valid = false;
+                false
+            };
+        let hist_span = if track_hist {
+            (now - window_from) as usize + 1
+        } else {
+            0
+        };
+        let mut planes: Vec<_> = self
+            .places
+            .iter_mut()
+            .map(|plane| bands.of_mut(plane))
+            .collect();
+        let mut close = self
+            .edges
+            .as_mut()
+            .map(|edges| bands.of_mut(&mut edges.close));
+        let rings = bands
+            .of_mut(&mut self.last)
+            .zip(&mut self.uniform)
+            .zip(&mut self.block_newest)
+            .map(|((last, uniform), block_newest)| {
+                let places = RingPlaces::from_iter(
+                    planes
+                        .iter_mut()
+                        .map(|plane| plane.next().expect("each plane has every band")),
+                );
+                let close = close
+                    .as_mut()
+                    .map(|close| close.next().expect("the edges have every band"));
+                BandRing {
+                    block_newest,
+                    uniform,
+                    places,
+                    last,
+                    close,
+                }
+            })
+            .collect();
+        Some((
+            BandRecordPlan {
+                now,
+                window_from,
+                keep_floor,
+                merge_from,
+                edge_frames,
+                hist_span,
+                track_hist,
+            },
+            rings,
+        ))
+    }
+
+    /// Folds per-band results returned by [`BandRing::record`] into this counter's summaries.
+    pub(crate) fn finish_fused_record(
+        &mut self,
+        plan: BandRecordPlan,
+        recorded: impl IntoIterator<Item = (usize, Recorded)>,
+    ) {
+        let hist_mask = self.hist_cap - 1;
+        for (band_idx, of_band) in recorded {
+            let band_newest = &mut self.band_newest[band_idx];
+            self.merged |= of_band.merged;
+            if of_band.after_a_pause {
+                self.newest_after_a_pause = plan.now;
+            }
+            if plan.track_hist && !of_band.hist_delta.is_empty() {
+                for place in 0..self.ring {
+                    let row = &of_band.hist_delta[place * plan.hist_span..][..plan.hist_span];
+                    let base = place * self.hist_cap;
+                    let mut total_delta = 0_i64;
+                    for (offset, &d) in row.iter().enumerate() {
+                        if d != 0 {
+                            let f =
+                                plan.window_from + u32::try_from(offset).expect("span <= 4096");
+                            let slot = base + ((f as usize) & hist_mask);
+                            self.hist_counts[slot] = self.hist_counts[slot]
+                                .checked_add_signed(i64::from(d))
+                                .expect("histogram count stays non-negative");
+                            total_delta += i64::from(d);
+                        }
+                    }
+                    self.hist_total[place] = self.hist_total[place]
+                        .checked_add_signed(total_delta)
+                        .expect("histogram total stays non-negative");
+                }
+            }
+            let newest_slice = of_band.newest.as_slice();
+            for (place, &newest) in newest_slice.iter().enumerate() {
+                if newest == 0 {
+                    break;
+                }
+                if let Some(place_cache) = self.band_area_caches.get_mut(place)
+                    && let Some(entry) = place_cache.get_mut(band_idx)
+                {
+                    entry.dirty = true;
+                }
+            }
+            for ((asked, band_max), &newest) in self
+                .asked
+                .iter_mut()
+                .zip(band_newest.iter_mut())
+                .zip(newest_slice)
+            {
+                *band_max = (*band_max).max(newest);
+                asked.newest = asked.newest.max(newest);
+            }
+        }
     }
 
     /// Takes the transitions of frame `now`.
@@ -397,6 +647,7 @@ impl Counter {
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
+        band_any: Option<&[bool]>,
         now: FrameNumber,
         window_from: FrameNumber,
         merge_from: Option<FrameNumber>,
@@ -422,60 +673,158 @@ impl Counter {
                 .iter()
                 .map(|uniform| vec![0; uniform.len() * self.ring])
                 .collect();
+            self.band_newest = vec![vec![0; self.ring]; self.uniform.len()];
             if let Some(edges) = &mut self.edges {
                 edges.close = vec![[Run::NONE; 2]; self.pixels];
             }
         }
+        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
+        let keep_floor = match edge_frames {
+            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
+            None => window_from,
+        };
+        let track_hist =
+            if self.hist_valid && now >= window_from && window_from >= self.hist_window_from {
+                let span = (now - window_from) as usize + 1;
+                if span <= 4096 {
+                    self.advance_hist_window(window_from);
+                    self.ensure_hist_cap(span, now);
+                    true
+                } else {
+                    self.hist_valid = false;
+                    false
+                }
+            } else {
+                self.hist_valid = false;
+                false
+            };
+        let hist_span = if track_hist {
+            (now - window_from) as usize + 1
+        } else {
+            0
+        };
         let mut planes: Vec<_> = self
             .places
             .iter_mut()
             .map(|plane| bands.of_mut(plane))
             .collect();
-        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
         let mut close = self
             .edges
             .as_mut()
             .map(|edges| bands.of_mut(&mut edges.close));
-        let jobs = bands
+        let jobs: Vec<_> = bands
             .of_mut(&mut self.last)
             .zip(bands.of(transitions))
             .zip(&mut self.uniform)
             .zip(&mut self.block_newest)
-            .map(|(((last, transitions), uniform), block_newest)| RingBand {
-                block_newest,
-                uniform,
-                places: RingPlaces::from_iter(
+            .enumerate()
+            .filter_map(|(band_idx, (((last, transitions), uniform), block_newest))| {
+                let places = RingPlaces::from_iter(
                     planes
                         .iter_mut()
                         .map(|plane| plane.next().expect("each plane has every band")),
-                ),
-                last,
-                close: close
+                );
+                let close = close
                     .as_mut()
-                    .map(|close| close.next().expect("the edges have every band")),
-                transitions,
+                    .map(|close| close.next().expect("the edges have every band"));
+                if band_any.is_some_and(|flags| !flags[band_idx]) {
+                    return None;
+                }
+                Some((
+                    band_idx,
+                    RingBand {
+                        block_newest,
+                        uniform,
+                        places,
+                        last,
+                        close,
+                        transitions,
+                    },
+                ))
             })
             .collect();
-        let recorded = bands.run(jobs, |band| {
-            band.record(now, window_from, merge_from, edge_frames)
+        let recorded = bands.run(jobs, |(band_idx, band)| {
+            (
+                band_idx,
+                band.record(now, window_from, keep_floor, merge_from, edge_frames, hist_span),
+            )
         });
         // A merge anywhere and the newest frame anywhere: the order of the
         // bands does not matter, and it is kept all the same.
-        for of_band in recorded {
+        let hist_mask = self.hist_cap - 1;
+        for (band_idx, of_band) in recorded {
+            let band_newest = &mut self.band_newest[band_idx];
             self.merged |= of_band.merged;
             if of_band.after_a_pause {
                 self.newest_after_a_pause = now;
             }
-            for (asked, &newest) in self.asked.iter_mut().zip(of_band.newest.as_slice()) {
+            if track_hist && !of_band.hist_delta.is_empty() {
+                for place in 0..self.ring {
+                    let row = &of_band.hist_delta[place * hist_span..][..hist_span];
+                    let base = place * self.hist_cap;
+                    let mut total_delta = 0_i64;
+                    for (offset, &d) in row.iter().enumerate() {
+                        if d != 0 {
+                            let f = window_from + u32::try_from(offset).expect("span <= 4096");
+                            let slot = base + ((f as usize) & hist_mask);
+                            self.hist_counts[slot] = self.hist_counts[slot]
+                                .checked_add_signed(i64::from(d))
+                                .expect("histogram count stays non-negative");
+                            total_delta += i64::from(d);
+                        }
+                    }
+                    self.hist_total[place] = self.hist_total[place]
+                        .checked_add_signed(total_delta)
+                        .expect("histogram total stays non-negative");
+                }
+            }
+            let newest_slice = of_band.newest.as_slice();
+            for (place, &newest) in newest_slice.iter().enumerate() {
+                if newest == 0 {
+                    break;
+                }
+                if let Some(place_cache) = self.band_area_caches.get_mut(place)
+                    && let Some(entry) = place_cache.get_mut(band_idx)
+                {
+                    entry.dirty = true;
+                }
+            }
+            for ((asked, band_max), &newest) in self
+                .asked
+                .iter_mut()
+                .zip(band_newest.iter_mut())
+                .zip(newest_slice)
+            {
+                *band_max = (*band_max).max(newest);
                 asked.newest = asked.newest.max(newest);
             }
+        }
+    }
+
+    /// Resolves `pixel` to its uniform block representative when its 64-pixel
+    /// block has never diverged (so [`RingBand::fill_uniform_block`] runs lazily
+    /// only on block splits).
+    #[inline]
+    fn representative(&self, pixel: usize) -> usize {
+        if self.uniform.is_empty() {
+            return pixel;
+        }
+        let width = usize::try_from(self.width).expect("a width fits in usize");
+        let band_pixels = width * crate::bands::BAND_ROWS;
+        let band = pixel / band_pixels;
+        let in_band = pixel - band * band_pixels;
+        let block = in_band / RING_BLOCK;
+        if self.uniform[band][block] {
+            band * band_pixels + block * RING_BLOCK
+        } else {
+            pixel
         }
     }
 
     /// The first frame of the run at `place` of the ring of `pixel`, where
     /// place 0 holds the newest run, or 0 when the ring has no run there.
     pub(crate) fn run_frame(&self, pixel: usize, place: usize) -> FrameNumber {
-        self.places[place][pixel].frame()
+        self.places[place][self.representative(pixel)].frame()
     }
 
     /// Whether the run at `place` of the ring of `pixel` counts under
@@ -493,7 +842,7 @@ impl Counter {
     /// Whether the run at `place` of the ring of `pixel` started after a
     /// pause.
     pub(crate) fn started_after_a_pause(&self, pixel: usize, place: usize) -> bool {
-        self.places[place][pixel].started_after_a_pause()
+        self.places[place][self.representative(pixel)].started_after_a_pause()
     }
 
     /// Whether a run that started after a pause can be inside the counting
@@ -533,17 +882,54 @@ impl Counter {
         mut visit: impl FnMut(usize, u32, u32),
     ) {
         let asked = self.asked_place(runs);
-        if asked.newest < window_from {
+        if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
             return;
         }
+        let min_packed = window_from << Run::FLAG_BITS;
         let width = usize::try_from(self.width).expect("a width fits in usize");
-        visit_runs_from(
-            &self.places[asked.place],
-            width,
-            0,
-            window_from,
-            |pixel, column, row, _| visit(pixel, column, row),
-        );
+        let band_pixels = width * crate::bands::BAND_ROWS;
+        let plane = &self.places[asked.place];
+        for (band_idx, band_slice) in plane.chunks(band_pixels).enumerate() {
+            if self.band_newest[band_idx][asked.place] < window_from {
+                continue;
+            }
+            let uniform_band = &self.uniform[band_idx];
+            let num_blocks = uniform_band.len();
+            let place_newest =
+                &self.block_newest[band_idx][asked.place * num_blocks..][..num_blocks];
+            let band_base = band_idx * band_pixels;
+            let first_row = Bands::first_row(band_idx);
+            for (row_offset, row_runs) in band_slice.chunks_exact(width).enumerate() {
+                let row = u32::try_from(first_row + row_offset).expect("a row fits in 32 bits");
+                let mut col = 0_usize;
+                while col < width {
+                    let in_band = row_offset * width + col;
+                    let len = (RING_BLOCK - in_band % RING_BLOCK).min(width - col);
+                    let block_idx = in_band / RING_BLOCK;
+                    if place_newest[block_idx] >= window_from {
+                        if uniform_band[block_idx] {
+                            let rep = band_slice[block_idx * RING_BLOCK];
+                            if rep.0 >= min_packed {
+                                for dx in 0..len {
+                                    let column =
+                                        u32::try_from(col + dx).expect("a column fits in 32 bits");
+                                    visit(band_base + in_band + dx, column, row);
+                                }
+                            }
+                        } else {
+                            for (dx, &run) in row_runs[col..col + len].iter().enumerate() {
+                                if run.0 >= min_packed {
+                                    let column =
+                                        u32::try_from(col + dx).expect("a column fits in 32 bits");
+                                    visit(band_base + in_band + dx, column, row);
+                                }
+                            }
+                        }
+                    }
+                    col += len;
+                }
+            }
+        }
     }
 
     /// Whether a pixel, given by its index in row order, has at least
@@ -563,13 +949,110 @@ impl Counter {
         let close = self.edges.as_ref().map(|edges| edges.close.as_slice());
         let lenient = readings != RunReadings::default();
         let ring_place = &self.places[place];
+        let min_packed = window_from << Run::FLAG_BITS;
         move |pixel| {
-            let run = ring_place[pixel];
-            run.frame() >= window_from
+            let rep = self.representative(pixel);
+            let run = ring_place[rep];
+            run.0 >= min_packed
                 && (!lenient
-                    || kept_under(run, close.map(|close| close[pixel]), window_from)
+                    || kept_under(run, close.map(|close| close[rep]), window_from)
                         [readings.index()])
         }
+    }
+
+    /// Tallies `16×16` coarse tile counts of pixels with at least `runs` runs
+    /// inside the counting window under `readings`, skipping inactive bands and
+    /// 64-pixel blocks.
+    pub(crate) fn coarse_has_runs(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        readings: RunReadings,
+        bands: &Bands,
+    ) -> super::window::CoarseTiles {
+        let width = usize::try_from(self.width).expect("a width fits in usize");
+        let height = self.pixels / width;
+        let tw = width.div_ceil(super::window::COARSE_TILE);
+        let th = height.div_ceil(super::window::COARSE_TILE);
+        let asked = self.asked_place(runs);
+        if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
+            return super::window::CoarseTiles::from_band_counts(
+                width,
+                height,
+                &vec![vec![0_u32; tw]; th],
+            );
+        }
+        let min_packed = window_from << Run::FLAG_BITS;
+        let lenient = readings != RunReadings::default();
+        let reading_idx = readings.index();
+        let close_all = self.edges.as_ref().map(|edges| edges.close.as_slice());
+        let band_pixels = width * crate::bands::BAND_ROWS;
+        let jobs: Vec<_> = bands
+            .of(&self.places[asked.place])
+            .enumerate()
+            .collect();
+        let band_counts: Vec<Vec<u32>> = bands.run(jobs, |(band_idx, band_runs)| {
+            let mut counts = vec![0_u32; tw];
+            if self.band_newest[band_idx][asked.place] < window_from {
+                return counts;
+            }
+            let uniform_band = &self.uniform[band_idx];
+            let num_blocks = uniform_band.len();
+            let place_newest =
+                &self.block_newest[band_idx][asked.place * num_blocks..][..num_blocks];
+            let close_band = close_all.map(|c| &c[band_idx * band_pixels..][..band_runs.len()]);
+            for (row_offset, row_runs) in band_runs.chunks_exact(width).enumerate() {
+                let mut col = 0_usize;
+                while col < width {
+                    let in_band = row_offset * width + col;
+                    let len = (RING_BLOCK - in_band % RING_BLOCK).min(width - col);
+                    let block_idx = in_band / RING_BLOCK;
+                    if place_newest[block_idx] >= window_from {
+                        if uniform_band[block_idx] {
+                            let rep = block_idx * RING_BLOCK;
+                            let run = band_runs[rep];
+                            let active = run.0 >= min_packed
+                                && (!lenient
+                                    || kept_under(
+                                        run,
+                                        close_band.map(|c| c[rep]),
+                                        window_from,
+                                    )[reading_idx]);
+                            if active {
+                                let mut c = col;
+                                let end = col + len;
+                                while c < end {
+                                    let tx = c / super::window::COARSE_TILE;
+                                    let next_edge = ((tx + 1) * super::window::COARSE_TILE).min(end);
+                                    counts[tx] += u32::try_from(next_edge - c).expect("fits");
+                                    c = next_edge;
+                                }
+                            }
+                        } else if !lenient {
+                            for (dx, &run) in row_runs[col..col + len].iter().enumerate() {
+                                counts[(col + dx) / super::window::COARSE_TILE] +=
+                                    u32::from(run.0 >= min_packed);
+                            }
+                        } else {
+                            for (dx, &run) in row_runs[col..col + len].iter().enumerate() {
+                                if run.0 >= min_packed
+                                    && kept_under(
+                                        run,
+                                        close_band.map(|c| c[in_band + dx]),
+                                        window_from,
+                                    )[reading_idx]
+                                {
+                                    counts[(col + dx) / super::window::COARSE_TILE] += 1;
+                                }
+                            }
+                        }
+                    }
+                    col += len;
+                }
+            }
+            counts
+        });
+        super::window::CoarseTiles::from_band_counts(width, height, &band_counts)
     }
 
     /// Which pixels have at least `runs` runs among the frames from
@@ -580,8 +1063,14 @@ impl Counter {
     /// When `runs` is zero or exceeds the retained ring capacity.
     pub(crate) fn with_runs(&self, runs: usize, window_from: FrameNumber) -> Option<WithRuns<'_>> {
         let asked = self.asked_place(runs);
+        let width = usize::try_from(self.width).expect("a width fits in usize");
         (asked.newest >= window_from).then(|| WithRuns {
-            place: &self.places[asked.place],
+            band_place: &self.places[asked.place],
+            offset: 0,
+            len: self.pixels,
+            uniform_band: None,
+            uniform_all: &self.uniform,
+            band_pixels: width * crate::bands::BAND_ROWS,
             window_from,
         })
     }
@@ -614,6 +1103,105 @@ impl Counter {
         self.area_of(runs, window_from, bands, false)
     }
 
+    /// [`Self::flash_area_as_applied`] with per-band caching across advancing
+    /// counting windows: bands with no new run at `runs` and no expiring active
+    /// pixel reuse their cached [`FlashArea`] in O(1).
+    pub(crate) fn flash_area_as_applied_cached(
+        &mut self,
+        runs: usize,
+        window_from: FrameNumber,
+        bands: &Bands,
+    ) -> FlashArea {
+        let asked = self.asked_place(runs);
+        if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
+            return FlashArea::default();
+        }
+        let num_bands = self.uniform.len();
+        if self.band_area_caches.len() < self.ring {
+            self.band_area_caches.resize_with(self.ring, Vec::new);
+        }
+        let place_cache = &mut self.band_area_caches[asked.place];
+        if place_cache.len() != num_bands {
+            *place_cache = vec![
+                BandAreaCache {
+                    area: FlashArea::default(),
+                    min_active_frame: FrameNumber::MAX,
+                    dirty: true,
+                    valid_for_window: 0,
+                };
+                num_bands
+            ];
+        }
+        let min_packed = window_from << Run::FLAG_BITS;
+        let width = usize::try_from(self.width).expect("a width fits in usize");
+        assert_eq!(bands.width(), width, "bands of frames as wide as the rings");
+        let aligned_blocks = width.is_multiple_of(RING_BLOCK);
+        let mut jobs: Vec<(usize, &[Run])> = Vec::new();
+        for (index, runs_of_band) in bands.of(&self.places[asked.place]).enumerate() {
+            let entry = &mut place_cache[index];
+            if self.band_newest[index][asked.place] < window_from {
+                entry.area = FlashArea::default();
+                entry.min_active_frame = FrameNumber::MAX;
+                entry.dirty = false;
+                entry.valid_for_window = window_from;
+                continue;
+            }
+            if !entry.dirty
+                && window_from >= entry.valid_for_window
+                && (entry.area.pixels == 0 || entry.min_active_frame >= window_from)
+            {
+                entry.valid_for_window = window_from;
+                continue;
+            }
+            jobs.push((index, runs_of_band));
+        }
+        if !jobs.is_empty() {
+            let uniform = &self.uniform;
+            let block_newest = &self.block_newest;
+            let place = asked.place;
+            let computed = bands.run(jobs, |(index, runs_of_band)| {
+                let first_row = Bands::first_row(index);
+                let uniform_band = &uniform[index];
+                let num_blocks = uniform_band.len();
+                let place_newest = &block_newest[index][place * num_blocks..][..num_blocks];
+                let (mut area, min_active) = if aligned_blocks {
+                    area_of_aligned_band_min(
+                        runs_of_band,
+                        uniform_band,
+                        place_newest,
+                        width,
+                        first_row,
+                        window_from,
+                        min_packed,
+                    )
+                } else {
+                    area_of_unaligned_band_min(
+                        runs_of_band,
+                        uniform_band,
+                        place_newest,
+                        width,
+                        first_row,
+                        window_from,
+                        min_packed,
+                    )
+                };
+                area.under = [area.pixels; RunReadings::COUNT];
+                (index, area, min_active)
+            });
+            for (index, area, min_active) in computed {
+                place_cache[index] = BandAreaCache {
+                    area,
+                    min_active_frame: min_active,
+                    dirty: false,
+                    valid_for_window: window_from,
+                };
+            }
+        }
+        place_cache
+            .iter()
+            .fold(FlashArea::default(), |acc, entry| acc.join(entry.area))
+    }
+
     /// [`Self::flash_area`], with the counts under the lenient readings only
     /// when `count_under_readings` asks for them.
     fn area_of(
@@ -624,23 +1212,27 @@ impl Counter {
         count_under_readings: bool,
     ) -> FlashArea {
         let asked = self.asked_place(runs);
-        if asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
+        if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
             return FlashArea::default();
         }
         let min_packed = window_from << Run::FLAG_BITS;
         let width = usize::try_from(self.width).expect("a width fits in usize");
         assert_eq!(bands.width(), width, "bands of frames as wide as the rings");
         let mut close_bands = self.edges.as_ref().map(|edges| bands.of(&edges.close));
-        let jobs = bands
+        let jobs: Vec<_> = bands
             .of(&self.places[asked.place])
             .enumerate()
-            .map(|(index, runs_of_band)| {
+            .filter_map(|(index, runs_of_band)| {
                 let close = close_bands
                     .as_mut()
                     .map(|iter| iter.next().expect("every band"));
-                (index, runs_of_band, close)
+                (self.band_newest[index][asked.place] >= window_from)
+                    .then_some((index, runs_of_band, close))
             })
             .collect();
+        if jobs.is_empty() {
+            return FlashArea::default();
+        }
         let readings_matter = count_under_readings && self.readings_matter(window_from);
         let aligned_blocks = width.is_multiple_of(RING_BLOCK);
         let areas = bands.run(jobs, |(index, runs_of_band, close)| {
@@ -737,9 +1329,10 @@ impl Counter {
         window_from: FrameNumber,
         readings: RunReadings,
     ) -> Option<FrameNumber> {
+        let rep = self.representative(pixel);
         let older = self.places[place..]
             .iter()
-            .position(|plane| plane[pixel].frame() < window_from);
+            .position(|plane| plane[rep].frame() < window_from);
         let oldest = older.map_or(self.ring - 1, |older| place + older - 1);
         // A run that started after a pause is the oldest in any counting
         // window it is in, because the pixel had no transition in the second
@@ -787,59 +1380,71 @@ fn kept_under(
 /// pixel, and the oldest frame of the window.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WithRuns<'a> {
-    place: &'a [Run],
+    band_place: &'a [Run],
+    offset: usize,
+    len: usize,
+    uniform_band: Option<&'a [bool]>,
+    uniform_all: &'a [Vec<bool>],
+    band_pixels: usize,
     window_from: FrameNumber,
 }
 
 impl<'a> WithRuns<'a> {
     /// The same for each band of rows, in the order of the bands.
     pub(crate) fn bands(self, bands: &Bands) -> impl Iterator<Item = Self> {
-        self.chunks(bands.of(self.place))
+        let window_from = self.window_from;
+        let uniform_all = self.uniform_all;
+        let band_pixels = self.band_pixels;
+        bands
+            .of(self.band_place)
+            .enumerate()
+            .map(move |(band_idx, band_place)| Self {
+                band_place,
+                offset: 0,
+                len: band_place.len(),
+                uniform_band: uniform_all.get(band_idx).map(Vec::as_slice),
+                uniform_all: &[],
+                band_pixels,
+                window_from,
+            })
     }
 
     /// The same for each `pixels` pixels in turn, the last with those left
     /// over.
     pub(crate) fn every(self, pixels: usize) -> impl Iterator<Item = Self> {
-        self.chunks(self.place.chunks(pixels))
-    }
-
-    fn chunks(self, places: core::slice::Chunks<'a, Run>) -> impl Iterator<Item = Self> {
-        let window_from = self.window_from;
-        places.map(move |place| Self { place, window_from })
+        (0..self.len).step_by(pixels).map(move |start| Self {
+            offset: self.offset + start,
+            len: pixels.min(self.len - start),
+            ..self
+        })
     }
 
     /// Whether the pixel at `index`, counted in row order, has the runs.
     pub(crate) fn has(self, index: usize) -> bool {
+        let in_band = self.offset + index;
+        let run = if let Some(uniform) = self.uniform_band {
+            let block = in_band / RING_BLOCK;
+            if uniform[block] {
+                self.band_place[block * RING_BLOCK]
+            } else {
+                self.band_place[in_band]
+            }
+        } else if !self.uniform_all.is_empty() {
+            let band = in_band / self.band_pixels;
+            let pos = in_band - band * self.band_pixels;
+            let block = pos / RING_BLOCK;
+            if self.uniform_all[band][block] {
+                self.band_place[band * self.band_pixels + block * RING_BLOCK]
+            } else {
+                self.band_place[in_band]
+            }
+        } else {
+            self.band_place[in_band]
+        };
         // The places of a ring are in the order of their frames, so when
         // the run at this place is inside the window, all the newer ones
         // are.
-        self.place[index].frame() >= self.window_from
-    }
-}
-
-/// Calls `visit` with the index in `runs`, the column, the row and the run of
-/// every run of `runs` from `window_from` on, in row order. `runs` is one
-/// ring place of whole rows of `width` pixels, the first of them row
-/// `first_row`.
-fn visit_runs_from(
-    runs: &[Run],
-    width: usize,
-    first_row: usize,
-    window_from: FrameNumber,
-    mut visit: impl FnMut(usize, u32, u32, Run),
-) {
-    let mut pixel = 0;
-    for (row, runs_of_row) in (first_row..).zip(runs.chunks_exact(width)) {
-        let row = u32::try_from(row).expect("a row fits in 32 bits");
-        for (column, &run) in (0_u32..).zip(runs_of_row) {
-            // The places of a ring are in the order of their frames, so when
-            // the run at this place is inside the window, all the newer ones
-            // are.
-            if run.frame() >= window_from {
-                visit(pixel, column, row, run);
-            }
-            pixel += 1;
-        }
+        run.frame() >= self.window_from
     }
 }
 
@@ -847,6 +1452,108 @@ fn visit_runs_from(
 // See docs/adr/0375-reuse-flash-measurements-while-their-inputs-agree.md.
 const RING_BLOCK: usize = 64;
 const RING_BLOCK_U64: u64 = 64;
+
+fn area_of_aligned_band_min(
+    runs_of_band: &[Run],
+    uniform_band: &[bool],
+    place_newest: &[FrameNumber],
+    width: usize,
+    first_row: usize,
+    window_from: FrameNumber,
+    min_packed: u32,
+) -> (FlashArea, FrameNumber) {
+    let mut area = FlashArea::default();
+    let mut min_active = FrameNumber::MAX;
+    let mut block_idx = 0;
+    for (row, row_runs) in runs_of_band.chunks_exact(width).enumerate() {
+        let mut col = 0;
+        for block_arr in row_runs.as_chunks::<RING_BLOCK>().0 {
+            if place_newest[block_idx] >= window_from {
+                if uniform_band[block_idx] {
+                    let run = block_arr[0];
+                    if run.0 >= min_packed {
+                        area.include_row(first_row + row, col, col + RING_BLOCK, RING_BLOCK);
+                        min_active = min_active.min(run.frame());
+                    }
+                } else {
+                    let mut mask = 0_u64;
+                    for (bit, run) in block_arr.iter().enumerate() {
+                        mask |= u64::from(run.0 >= min_packed) << bit;
+                    }
+                    if mask != 0 {
+                        let count = mask.count_ones() as usize;
+                        let left = mask.trailing_zeros() as usize;
+                        let right = RING_BLOCK - mask.leading_zeros() as usize;
+                        area.include_row(first_row + row, col + left, col + right, count);
+                        let mut bits = mask;
+                        let mut block_min = FrameNumber::MAX;
+                        while bits != 0 {
+                            let offset = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            block_min = block_min.min(block_arr[offset].0);
+                        }
+                        min_active = min_active.min(block_min >> Run::FLAG_BITS);
+                    }
+                }
+            }
+            block_idx += 1;
+            col += RING_BLOCK;
+        }
+    }
+    (area, min_active)
+}
+
+fn area_of_unaligned_band_min(
+    runs_of_band: &[Run],
+    uniform_band: &[bool],
+    place_newest: &[FrameNumber],
+    width: usize,
+    first_row: usize,
+    window_from: FrameNumber,
+    min_packed: u32,
+) -> (FlashArea, FrameNumber) {
+    let mut area = FlashArea::default();
+    let mut min_active = FrameNumber::MAX;
+    for (row, row_runs) in runs_of_band.chunks_exact(width).enumerate() {
+        let mut col = 0;
+        while col < width {
+            let first = row * width + col;
+            let len = (RING_BLOCK - first % RING_BLOCK).min(width - col);
+            let block_idx = first / RING_BLOCK;
+            if place_newest[block_idx] >= window_from {
+                if uniform_band[block_idx] {
+                    let run = runs_of_band[block_idx * RING_BLOCK];
+                    if run.0 >= min_packed {
+                        area.include_row(first_row + row, col, col + len, len);
+                        min_active = min_active.min(run.frame());
+                    }
+                } else {
+                    let block = &row_runs[col..col + len];
+                    let mut mask = 0_u64;
+                    for (bit, run) in block.iter().enumerate() {
+                        mask |= u64::from(run.0 >= min_packed) << bit;
+                    }
+                    if mask != 0 {
+                        let count = mask.count_ones() as usize;
+                        let left = mask.trailing_zeros() as usize;
+                        let right = RING_BLOCK - mask.leading_zeros() as usize;
+                        area.include_row(first_row + row, col + left, col + right, count);
+                        let mut bits = mask;
+                        let mut block_min = FrameNumber::MAX;
+                        while bits != 0 {
+                            let offset = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            block_min = block_min.min(block[offset].0);
+                        }
+                        min_active = min_active.min(block_min >> Run::FLAG_BITS);
+                    }
+                }
+            }
+            col += len;
+        }
+    }
+    (area, min_active)
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -884,31 +1591,25 @@ fn area_of_aligned_band(
                         }
                     }
                 } else {
-                    let count: u32 = block_arr
-                        .iter()
-                        .map(|run| u32::from(run.0 >= min_packed))
-                        .sum();
-                    let count = usize::try_from(count).expect("a ring block fits");
-                    if count > 0 {
-                        let (left, right) = if count == RING_BLOCK {
-                            (0, RING_BLOCK)
-                        } else {
-                            let inside = |run: &Run| run.0 >= min_packed;
-                            (
-                                block_arr.iter().position(inside).expect("an active pixel"),
-                                block_arr.iter().rposition(inside).expect("an active pixel") + 1,
-                            )
-                        };
+                    let mut mask = 0_u64;
+                    for (bit, run) in block_arr.iter().enumerate() {
+                        mask |= u64::from(run.0 >= min_packed) << bit;
+                    }
+                    if mask != 0 {
+                        let count = mask.count_ones() as usize;
+                        let left = mask.trailing_zeros() as usize;
+                        let right = RING_BLOCK - mask.leading_zeros() as usize;
                         area.include_row(first_row + row, col + left, col + right, count);
                         if readings_matter {
-                            for (offset, &run) in block_arr[left..right].iter().enumerate() {
-                                if run.0 >= min_packed {
-                                    area.count_under(kept_under(
-                                        run,
-                                        close.map(|c| c[first + left + offset]),
-                                        window_from,
-                                    ));
-                                }
+                            let mut bits = mask;
+                            while bits != 0 {
+                                let offset = bits.trailing_zeros() as usize;
+                                bits &= bits - 1;
+                                area.count_under(kept_under(
+                                    block_arr[offset],
+                                    close.map(|c| c[first + offset]),
+                                    window_from,
+                                ));
                             }
                         }
                     }
@@ -949,11 +1650,12 @@ fn area_of_unaligned_band(
             }
             let block = &row_runs[col..col + len];
             if uniform_band[block_idx] {
-                let run = block[0];
+                let rep = block_idx * RING_BLOCK;
+                let run = runs_of_band[rep];
                 if run.0 >= min_packed {
                     area.include_row(first_row + row, col, col + len, len);
                     if readings_matter {
-                        let kept = kept_under(run, close.map(|c| c[first]), window_from);
+                        let kept = kept_under(run, close.map(|c| c[rep]), window_from);
                         for (under, kept) in area.under.iter_mut().zip(kept) {
                             if kept {
                                 *under += u64::try_from(len).expect("one ring block");
@@ -1081,8 +1783,8 @@ impl RingNewest {
     }
 }
 
-/// Writes updated per-place block maxima back to the `SoA` band array and folds them into the
-/// band's frame maxima.
+/// Merges newly recorded per-place maxima into the `SoA` band array and folds
+/// them into the band's frame maxima, touching only places that changed.
 #[inline]
 fn store_block_newest(
     blocks: &mut [FrameNumber],
@@ -1091,15 +1793,82 @@ fn store_block_newest(
     newest: &[FrameNumber],
     band_max: &mut [FrameNumber],
 ) {
+    if newest.first().copied().unwrap_or(0) == 0 {
+        return;
+    }
     for (p, (&value, max_slot)) in newest.iter().zip(band_max).enumerate() {
-        blocks[p * num_blocks + index] = value;
+        if value == 0 {
+            break;
+        }
+        let slot = &mut blocks[p * num_blocks + index];
+        if value > *slot {
+            *slot = value;
+        }
         *max_slot = (*max_slot).max(value);
+    }
+}
+
+/// Parameters shared by every band during one frame's counter update.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BandRecordPlan {
+    now: FrameNumber,
+    window_from: FrameNumber,
+    keep_floor: FrameNumber,
+    merge_from: Option<FrameNumber>,
+    edge_frames: Option<u32>,
+    hist_span: usize,
+    track_hist: bool,
+}
+
+/// Mutable handle to one band of a [`Counter`] for fused per-band updates.
+pub(crate) struct BandRing<'a> {
+    block_newest: &'a mut [FrameNumber],
+    uniform: &'a mut [bool],
+    places: RingPlaces<'a>,
+    last: &'a mut [Run],
+    close: Option<&'a mut [[Run; 2]]>,
+}
+
+impl BandRing<'_> {
+    /// Records `transitions` into this band's run rings in place.
+    pub(crate) fn record(
+        &mut self,
+        transitions: &[Option<Direction>],
+        plan: BandRecordPlan,
+    ) -> Recorded {
+        let mut band = RingBand {
+            block_newest: core::mem::take(&mut self.block_newest),
+            uniform: core::mem::take(&mut self.uniform),
+            places: core::mem::replace(&mut self.places, RingPlaces::Wide(Vec::new())),
+            last: core::mem::take(&mut self.last),
+            close: self.close.take(),
+            transitions,
+        };
+        let recorded = band.record_in_place(
+            plan.now,
+            plan.window_from,
+            plan.keep_floor,
+            plan.merge_from,
+            plan.edge_frames,
+            plan.hist_span,
+        );
+        self.block_newest = band.block_newest;
+        self.uniform = band.uniform;
+        self.places = band.places;
+        self.last = band.last;
+        self.close = band.close;
+        recorded
+    }
+
+    /// Returns this band's newest-run plane (`places[0]`) and uniform-block flags.
+    pub(crate) fn place0_and_uniform(&self) -> (&[Run], &[bool]) {
+        (&self.places.as_slice()[0], self.uniform)
     }
 }
 
 /// The rings of the pixels of one band, and the transitions of the newest
 /// frame there.
-struct RingBand<'a> {
+struct RingBand<'a, 't> {
     /// Stored `SoA` as `place * num_blocks + block_idx` for contiguous scanning in [`Counter::area_of`].
     block_newest: &'a mut [FrameNumber],
     uniform: &'a mut [bool],
@@ -1109,20 +1878,23 @@ struct RingBand<'a> {
     /// The older runs of the newest close pairs in each direction, when the
     /// rings keep leading edges.
     close: Option<&'a mut [[Run; 2]]>,
-    transitions: &'a [Option<Direction>],
+    transitions: &'t [Option<Direction>],
 }
 
 /// What recording a frame in one band found.
-struct Recorded {
+pub(crate) struct Recorded {
     /// Whether any run merged into an earlier one.
     merged: bool,
     /// Whether any run started after a pause.
     after_a_pause: bool,
     /// The newest frame of any run that reached each asked place during this frame.
     newest: RingNewest,
+    /// Per-place, per-frame delta `[place * span + (frame - window_from)]` for the
+    /// active pixel histogram; empty if this band had no transitions or histogram tracking is off.
+    hist_delta: Vec<i32>,
 }
 
-impl RingBand<'_> {
+impl RingBand<'_, '_> {
     fn fill_uniform_block(&mut self, first: usize, len: usize) {
         let rest = first + 1..first + len;
         let last = self.last[first];
@@ -1144,8 +1916,22 @@ impl RingBand<'_> {
         mut self,
         now: FrameNumber,
         window_from: FrameNumber,
+        keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
         edge_frames: Option<u32>,
+        hist_span: usize,
+    ) -> Recorded {
+        self.record_in_place(now, window_from, keep_floor, merge_from, edge_frames, hist_span)
+    }
+
+    fn record_in_place(
+        &mut self,
+        now: FrameNumber,
+        window_from: FrameNumber,
+        keep_floor: FrameNumber,
+        merge_from: Option<FrameNumber>,
+        edge_frames: Option<u32>,
+        hist_span: usize,
     ) -> Recorded {
         let ring = self.places.len();
         let num_blocks = self.uniform.len();
@@ -1153,33 +1939,47 @@ impl RingBand<'_> {
             merged: false,
             after_a_pause: false,
             newest: RingNewest::zeroes(ring),
+            hist_delta: Vec::new(),
         };
         let blocks = core::mem::take(&mut self.block_newest);
         let mut local_newest = RingNewest::zeroes(ring);
         for (index, block) in self.transitions.chunks(RING_BLOCK).enumerate() {
-            let first = index * RING_BLOCK;
-            let transition = block[0];
-            if transition.is_none() && block.iter().all(Option::is_none) {
+            let mut mask = 0_u64;
+            for (offset, &t) in block.iter().enumerate() {
+                mask |= u64::from(t.is_some()) << offset;
+            }
+            if mask == 0 {
                 continue;
             }
-            let newest = local_newest.as_slice_mut();
-            for (p, slot) in newest.iter_mut().enumerate() {
-                *slot = blocks[p * num_blocks + index];
+            if hist_span > 0 && recorded.hist_delta.is_empty() {
+                recorded.hist_delta.resize(ring * hist_span, 0);
             }
+            let first = index * RING_BLOCK;
+            let transition = block[0];
+            let newest = local_newest.as_slice_mut();
+            newest.fill(0);
             if self.uniform[index] {
-                if block.iter().all(|&other| other == transition) {
+                let full_mask = if block.len() == RING_BLOCK {
+                    !0_u64
+                } else {
+                    (1_u64 << block.len()) - 1
+                };
+                if mask == full_mask && block.iter().all(|&other| other == transition) {
                     if let Some(direction) = transition {
+                        let weight = i32::try_from(block.len()).expect("block fits i32");
                         self.record_pixel(
                             first,
                             direction,
                             now,
                             window_from,
+                            keep_floor,
                             merge_from,
                             edge_frames,
+                            weight,
+                            hist_span,
                             &mut recorded,
                             newest,
                         );
-                        self.fill_uniform_block(first, block.len());
                         store_block_newest(
                             blocks,
                             num_blocks,
@@ -1190,15 +1990,19 @@ impl RingBand<'_> {
                     }
                     continue;
                 }
+                self.fill_uniform_block(first, block.len());
                 self.uniform[index] = false;
             }
             self.record_mixed_block(
                 first,
                 block,
+                mask,
                 now,
                 window_from,
+                keep_floor,
                 merge_from,
                 edge_frames,
+                hist_span,
                 &mut recorded,
                 newest,
             );
@@ -1210,6 +2014,7 @@ impl RingBand<'_> {
                 recorded.newest.as_slice_mut(),
             );
         }
+        self.block_newest = blocks;
         recorded
     }
 
@@ -1221,56 +2026,71 @@ impl RingBand<'_> {
         &mut self,
         first: usize,
         block: &[Option<Direction>],
+        mut mask: u64,
         now: FrameNumber,
         window_from: FrameNumber,
+        keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
         edge_frames: Option<u32>,
+        hist_span: usize,
         recorded: &mut Recorded,
         newest: &mut [FrameNumber],
     ) {
         match (edge_frames, merge_from) {
             (None, None) => {
-                for (offset, &transition) in block.iter().enumerate() {
-                    if let Some(direction) = transition {
-                        self.record_pixel_plain(
-                            first + offset,
-                            direction,
-                            now,
-                            window_from,
-                            recorded,
-                            newest,
-                        );
-                    }
+                while mask != 0 {
+                    let offset = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let direction = block[offset].expect("mask bit set for Some transition");
+                    self.record_pixel_plain(
+                        first + offset,
+                        direction,
+                        now,
+                        window_from,
+                        keep_floor,
+                        1,
+                        hist_span,
+                        recorded,
+                        newest,
+                    );
                 }
             }
             (Some(frames), None) => {
-                for (offset, &transition) in block.iter().enumerate() {
-                    if let Some(direction) = transition {
-                        self.record_pixel_with_edges(
-                            first + offset,
-                            direction,
-                            now,
-                            window_from,
-                            frames,
-                            recorded,
-                            newest,
-                        );
-                    }
+                while mask != 0 {
+                    let offset = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let direction = block[offset].expect("mask bit set for Some transition");
+                    self.record_pixel_with_edges(
+                        first + offset,
+                        direction,
+                        now,
+                        window_from,
+                        keep_floor,
+                        frames,
+                        1,
+                        hist_span,
+                        recorded,
+                        newest,
+                    );
                 }
             }
             (None, Some(merge)) => {
-                for (offset, &transition) in block.iter().enumerate() {
-                    if let Some(direction) = transition {
-                        self.record_pixel_with_merge(
-                            first + offset,
-                            direction,
-                            now,
-                            window_from,
-                            merge,
-                            recorded,
-                            newest,
-                        );
-                    }
+                while mask != 0 {
+                    let offset = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let direction = block[offset].expect("mask bit set for Some transition");
+                    self.record_pixel_with_merge(
+                        first + offset,
+                        direction,
+                        now,
+                        window_from,
+                        keep_floor,
+                        merge,
+                        1,
+                        hist_span,
+                        recorded,
+                        newest,
+                    );
                 }
             }
             (Some(_), Some(_)) => unreachable!("leading edges never combine with merge"),
@@ -1278,12 +2098,19 @@ impl RingBand<'_> {
     }
 
     #[inline]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "updates one pixel and its active-frame histogram delta"
+    )]
     fn record_pixel_plain(
         &mut self,
         pixel: usize,
         direction: Direction,
         now: FrameNumber,
         window_from: FrameNumber,
+        keep_floor: FrameNumber,
+        weight: i32,
+        hist_span: usize,
         recorded: &mut Recorded,
         block_newest: &mut [FrameNumber],
     ) {
@@ -1299,7 +2126,17 @@ impl RingBand<'_> {
             Run::new(now, direction)
         };
         let dropped = self.places.len() - 1;
-        self.make_newest(pixel, run, dropped, block_newest);
+        self.make_newest(
+            pixel,
+            run,
+            dropped,
+            window_from,
+            keep_floor,
+            weight,
+            hist_span,
+            &mut recorded.hist_delta,
+            block_newest,
+        );
     }
 
     #[inline]
@@ -1313,7 +2150,10 @@ impl RingBand<'_> {
         direction: Direction,
         now: FrameNumber,
         window_from: FrameNumber,
+        keep_floor: FrameNumber,
         frames: u32,
+        weight: i32,
+        hist_span: usize,
         recorded: &mut Recorded,
         block_newest: &mut [FrameNumber],
     ) {
@@ -1341,7 +2181,17 @@ impl RingBand<'_> {
             }
         }
         let dropped = self.places.len() - 1;
-        self.make_newest(pixel, run, dropped, block_newest);
+        self.make_newest(
+            pixel,
+            run,
+            dropped,
+            window_from,
+            keep_floor,
+            weight,
+            hist_span,
+            &mut recorded.hist_delta,
+            block_newest,
+        );
     }
 
     #[inline]
@@ -1355,7 +2205,10 @@ impl RingBand<'_> {
         direction: Direction,
         now: FrameNumber,
         window_from: FrameNumber,
+        keep_floor: FrameNumber,
         merge_from: FrameNumber,
+        weight: i32,
+        hist_span: usize,
         recorded: &mut Recorded,
         block_newest: &mut [FrameNumber],
     ) {
@@ -1373,7 +2226,17 @@ impl RingBand<'_> {
         let merged_into = self.place_to_merge_into(pixel, direction, merge_from);
         let dropped = merged_into.unwrap_or(self.places.len() - 1);
         recorded.merged |= merged_into.is_some();
-        self.make_newest(pixel, run, dropped, block_newest);
+        self.make_newest(
+            pixel,
+            run,
+            dropped,
+            window_from,
+            keep_floor,
+            weight,
+            hist_span,
+            &mut recorded.hist_delta,
+            block_newest,
+        );
     }
 
     #[expect(
@@ -1386,21 +2249,37 @@ impl RingBand<'_> {
         direction: Direction,
         now: FrameNumber,
         window_from: FrameNumber,
+        keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
         edge_frames: Option<u32>,
+        weight: i32,
+        hist_span: usize,
         recorded: &mut Recorded,
         block_newest: &mut [FrameNumber],
     ) {
         match (edge_frames, merge_from) {
             (None, None) => {
-                self.record_pixel_plain(pixel, direction, now, window_from, recorded, block_newest);
+                self.record_pixel_plain(
+                    pixel,
+                    direction,
+                    now,
+                    window_from,
+                    keep_floor,
+                    weight,
+                    hist_span,
+                    recorded,
+                    block_newest,
+                );
             }
             (Some(frames), None) => self.record_pixel_with_edges(
                 pixel,
                 direction,
                 now,
                 window_from,
+                keep_floor,
                 frames,
+                weight,
+                hist_span,
                 recorded,
                 block_newest,
             ),
@@ -1409,7 +2288,10 @@ impl RingBand<'_> {
                 direction,
                 now,
                 window_from,
+                keep_floor,
                 merge,
+                weight,
+                hist_span,
                 recorded,
                 block_newest,
             ),
@@ -1440,16 +2322,46 @@ impl RingBand<'_> {
     /// Makes `run` the pixel's newest run and drops the run at the place
     /// `dropped`: the runs newer than that one each move one place on, so the
     /// ring stays in the order of the runs' frames, updating `newest` per place.
+    /// Stops once the displaced run is older than `keep_floor`, since rings are
+    /// monotonically non-increasing and all older places are already expired.
     #[inline]
-    fn make_newest(&mut self, pixel: usize, run: Run, dropped: usize, newest: &mut [FrameNumber]) {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shifts the pixel's ring places and updates per-place maxima and histogram deltas"
+    )]
+    fn make_newest(
+        &mut self,
+        pixel: usize,
+        run: Run,
+        dropped: usize,
+        window_from: FrameNumber,
+        keep_floor: FrameNumber,
+        weight: i32,
+        hist_span: usize,
+        hist_delta: &mut [i32],
+        newest: &mut [FrameNumber],
+    ) {
         let mut moving = run;
-        for (plane, newest_at) in self.places.as_slice_mut()[..=dropped]
+        for (place, (plane, newest_at)) in self.places.as_slice_mut()[..=dropped]
             .iter_mut()
             .zip(newest)
+            .enumerate()
         {
-            *newest_at = (*newest_at).max(moving.frame());
-            moving = core::mem::replace(&mut plane[pixel], moving);
-            if moving == Run::NONE {
+            let m_frame = moving.frame();
+            *newest_at = (*newest_at).max(m_frame);
+            let old = core::mem::replace(&mut plane[pixel], moving);
+            if hist_span > 0 {
+                let row_base = place * hist_span;
+                if m_frame >= window_from {
+                    hist_delta[row_base + (m_frame - window_from) as usize] += weight;
+                }
+                let o_frame = old.frame();
+                if o_frame >= window_from {
+                    hist_delta[row_base + (o_frame - window_from) as usize] -= weight;
+                }
+            }
+            moving = old;
+            if moving.frame() < keep_floor {
                 break;
             }
         }
@@ -1469,6 +2381,23 @@ mod tests {
                 let mut grouped =
                     Counter::new(u32::try_from(width).expect("width"), pixels, &[1, 3], edges);
                 let mut separate = grouped.clone();
+                // Pre-initialize `separate` with uniform tracking disabled so it always
+                // updates every pixel independently as the reference oracle.
+                separate.places = vec![vec![Run::NONE; pixels]; separate.ring];
+                separate.last = vec![Run::NONE; pixels];
+                separate.uniform = bands
+                    .of(&separate.last)
+                    .map(|band| vec![false; band.len().div_ceil(RING_BLOCK)])
+                    .collect();
+                separate.block_newest = separate
+                    .uniform
+                    .iter()
+                    .map(|uniform| vec![0; uniform.len() * separate.ring])
+                    .collect();
+                separate.band_newest = vec![vec![0; separate.ring]; separate.uniform.len()];
+                if let Some(edges) = &mut separate.edges {
+                    edges.close = vec![[Run::NONE; 2]; pixels];
+                }
                 for number in 1_u32..=18 {
                     let direction = if number.is_multiple_of(2) {
                         Direction::Falling
@@ -1483,13 +2412,15 @@ mod tests {
                     }
                     let window = number.saturating_sub(4).max(1);
                     let merge = edges.is_none().then_some(number.saturating_sub(1).max(1));
-                    grouped.record(&transitions, number, window, merge, &bands);
-                    separate.record(&transitions, number, window, merge, &bands);
-                    for band in &mut separate.uniform {
-                        band.fill(false);
+                    grouped.record(&transitions, None, number, window, merge, &bands);
+                    separate.record(&transitions, None, number, window, merge, &bands);
+                    for p in 0..pixels {
+                        assert_eq!(grouped.run_frame(p, 0), separate.run_frame(p, 0));
+                        assert_eq!(
+                            grouped.started_after_a_pause(p, 0),
+                            separate.started_after_a_pause(p, 0)
+                        );
                     }
-                    assert_eq!(grouped.places, separate.places);
-                    assert_eq!(grouped.last, separate.last);
                     for runs in 1..=4 {
                         let mut expected = FlashArea::default();
                         for (pixel, &run) in separate.places[runs - 1].iter().enumerate() {
@@ -1503,10 +2434,18 @@ mod tests {
                             }
                         }
                         assert_eq!(grouped.flash_area(runs, window, &bands), expected);
+                        assert_eq!(
+                            grouped.active_pixels(runs, window),
+                            Some(expected.pixels)
+                        );
                         expected.under = [expected.pixels; RunReadings::COUNT];
                         assert_eq!(
                             grouped.flash_area_as_applied(runs, window, &bands),
                             expected
+                        );
+                        assert_eq!(
+                            grouped.flashing_since(runs, window, RunReadings::default(), false),
+                            separate.flashing_since(runs, window, RunReadings::default(), false)
                         );
                     }
                 }
@@ -1523,13 +2462,13 @@ mod tests {
             let mut counter = Counter::new(last_column + 1, width, &[0], None);
             let mut transitions = vec![None; width];
             transitions[0] = Some(Direction::Rising);
-            counter.record(&transitions, 1, 1, None, &bands);
+            counter.record(&transitions, None, 1, 1, None, &bands);
 
             transitions.fill(None);
             transitions[..count].fill(Some(Direction::Falling));
             // The last pixel keeps the frame active even when the first block is empty.
             transitions[RING_BLOCK] = Some(Direction::Falling);
-            counter.record(&transitions, 2, 1, None, &bands);
+            counter.record(&transitions, None, 2, 1, None, &bands);
             let area = counter.flash_area_as_applied(1, 2, &bands);
             assert_eq!(area.pixels, u64::try_from(count + 1).expect("one row"));
             assert_eq!(

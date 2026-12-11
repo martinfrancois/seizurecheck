@@ -749,9 +749,81 @@ impl Photometer {
         )
     }
 
+    /// Whether this photometer supports the fast 8-bit own-primaries band path.
+    pub(crate) fn has_fast_own_8(&self) -> bool {
+        self.weighted8.is_some() && self.table.len() == 256
+    }
+
+    /// Measures luminance, own-primaries saturated-red, and per-16×16-block luminance
+    /// `(min, max)` envelopes for an 8-bit non-HLG band in a single pass.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
+    )]
+    pub(crate) fn measure_band_own_8_with_blocks(
+        &self,
+        codes: &[[u8; 3]],
+        luminance: &mut [u32],
+        saturated_red: &mut [bool],
+        width: usize,
+        block_row: &mut [(u32, u32)],
+    ) -> Option<(u32, u32, bool)> {
+        let [wr, wg, wb] = self.weighted8.as_deref()?;
+        let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
+        block_row.fill((u32::MAX, 0));
+        let mut minimum = u32::MAX;
+        let mut maximum = 0_u32;
+        let mut any_red = false;
+        for ((code_row, lum_row), red_row) in codes
+            .chunks_exact(width)
+            .zip(luminance.chunks_exact_mut(width))
+            .zip(saturated_red.chunks_exact_mut(width))
+        {
+            for ((block_slot, code_chunk), (lum_chunk, red_chunk)) in block_row
+                .iter_mut()
+                .zip(code_row.chunks(crate::bands::BAND_ROWS))
+                .zip(
+                    lum_row
+                        .chunks_mut(crate::bands::BAND_ROWS)
+                        .zip(red_row.chunks_mut(crate::bands::BAND_ROWS)),
+                )
+            {
+                let mut blo = block_slot.0;
+                let mut bhi = block_slot.1;
+                for ((&[r, g, b], lum), red) in code_chunk
+                    .iter()
+                    .zip(lum_chunk.iter_mut())
+                    .zip(red_chunk.iter_mut())
+                {
+                    let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                        >> FRACTION_BITS) as u32;
+                    *lum = l;
+                    blo = blo.min(l);
+                    bhi = bhi.max(l);
+                    let is_red = if r > g && r > b {
+                        let rl = u64::from(table[usize::from(r)]);
+                        let gl = u64::from(table[usize::from(g)]);
+                        let bl = u64::from(table[usize::from(b)]);
+                        rl > 0 && rl >= ((gl + bl) << 2)
+                    } else {
+                        false
+                    };
+                    *red = is_red;
+                    any_red |= is_red;
+                }
+                *block_slot = (blo, bhi);
+            }
+        }
+        for &(blo, bhi) in block_row.iter() {
+            minimum = minimum.min(blo);
+            maximum = maximum.max(bhi);
+        }
+        Some((minimum, maximum, any_red))
+    }
+
     /// Measures luminance and own-primaries saturated-red for an 8-bit non-HLG band in a single
-    /// pass, returning `(min_luminance, max_luminance)`, or `None` when the fast tables do not
-    /// apply.
+    /// pass, returning `(min_luminance, max_luminance, any_saturated_red)`, or `None` when the
+    /// fast tables do not apply.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
@@ -761,11 +833,12 @@ impl Photometer {
         codes: &[[u8; 3]],
         luminance: &mut [u32],
         saturated_red: &mut [bool],
-    ) -> Option<(u32, u32)> {
+    ) -> Option<(u32, u32, bool)> {
         let [wr, wg, wb] = self.weighted8.as_deref()?;
         let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
         let mut minimum = u32::MAX;
         let mut maximum = 0_u32;
+        let mut any_red = false;
         for ((&[r, g, b], lum), red) in codes.iter().zip(luminance).zip(saturated_red) {
             let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
                 >> FRACTION_BITS) as u32;
@@ -774,7 +847,7 @@ impl Photometer {
             maximum = maximum.max(l);
             // `table` is monotonically non-decreasing, so `r <= g` or `r <= b` cannot satisfy
             // `R > 0 && 5R >= 4(R + G + B) <=> R >= 4(G + B)`.
-            *red = if r > g && r > b {
+            let is_red = if r > g && r > b {
                 let rl = u64::from(table[usize::from(r)]);
                 let gl = u64::from(table[usize::from(g)]);
                 let bl = u64::from(table[usize::from(b)]);
@@ -782,8 +855,10 @@ impl Photometer {
             } else {
                 false
             };
+            *red = is_red;
+            any_red |= is_red;
         }
-        Some((minimum, maximum))
+        Some((minimum, maximum, any_red))
     }
 
     /// Whether one pixel is a saturated red in BT.709 primaries, for
@@ -943,18 +1018,20 @@ mod tests {
                     let photometer = Photometer::new(model, depth, range, primaries);
                     let mut lum = vec![0_u32; codes.len()];
                     let mut red = vec![false; codes.len()];
-                    let (min, max) = photometer
+                    let (min, max, any_red) = photometer
                         .measure_band_own_8(&codes, &mut lum, &mut red)
                         .expect("8-bit non-HLG uses fast tables");
                     let mut expected_min = u32::MAX;
                     let mut expected_max = 0_u32;
+                    let mut expected_any_red = false;
                     for (i, &rgb) in codes.iter().enumerate() {
                         let (el, er) = photometer.luminance_and_own_red(rgb.map(u16::from));
                         assert_eq!((lum[i], red[i]), (el, er), "{model:?} {range:?} {rgb:?}");
                         expected_min = expected_min.min(el);
                         expected_max = expected_max.max(el);
+                        expected_any_red |= er;
                     }
-                    assert_eq!((min, max), (expected_min, expected_max));
+                    assert_eq!((min, max, any_red), (expected_min, expected_max, expected_any_red));
                 }
             }
         }

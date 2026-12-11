@@ -133,39 +133,55 @@ impl Cohorts {
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
         if stage.any_transition {
-            let coarse = self.settings.admission.admit(
-                &stage.transitions,
-                frame,
-                scratch,
-                &mut self.admitted,
-                bands,
-            );
-            let pixels = || self.admitted.iter().filter(|event| event.is_some()).count();
-            if coarse && self.settings.exceeds(pixels()) {
-                let raw = &stage.transitions;
-                match stage
-                    .gradual
-                    .as_ref()
-                    .expect("a stage of a gradual reading")
-                {
-                    GradualRed::SingleChannel(legs) => {
-                        self.record(legs.as_slice(), raw, number, arrival);
-                    }
-                    GradualRed::RedShare { states, .. } => {
-                        self.record(states, raw, number, arrival);
+            if !self.settings.exceeds(stage.transition_count) {
+                if !self.history.is_empty() {
+                    // Even the whole picture has too few raw events to participate
+                    // on this date. Affected pixels begin afresh next time.
+                    for (history, event) in self
+                        .history
+                        .chunks_exact_mut(self.settings.cap)
+                        .zip(&stage.transitions)
+                    {
+                        if event.is_some() {
+                            history.fill(Event::default());
+                        }
                     }
                 }
-                self.measure_groups(from, frame, scratch, bands);
-            } else if !self.history.is_empty() {
-                // Even the whole picture has too few events to participate
-                // on this date. Affected pixels begin afresh next time.
-                for (history, event) in self
-                    .history
-                    .chunks_exact_mut(self.settings.cap)
-                    .zip(&stage.transitions)
-                {
-                    if event.is_some() {
-                        history.fill(Event::default());
+            } else {
+                let coarse = self.settings.admission.admit(
+                    &stage.transitions,
+                    frame,
+                    scratch,
+                    &mut self.admitted,
+                    bands,
+                );
+                let pixels = || self.admitted.iter().filter(|event| event.is_some()).count();
+                if coarse && self.settings.exceeds(pixels()) {
+                    let raw = &stage.transitions;
+                    match stage
+                        .gradual
+                        .as_ref()
+                        .expect("a stage of a gradual reading")
+                    {
+                        GradualRed::SingleChannel(legs) => {
+                            self.record(legs.as_slice(), raw, number, arrival);
+                        }
+                        GradualRed::RedShare { states, .. } => {
+                            self.record(states, raw, number, arrival);
+                        }
+                    }
+                    self.measure_groups(from, frame, scratch, bands);
+                } else if !self.history.is_empty() {
+                    // Even the whole picture has too few events to participate
+                    // on this date. Affected pixels begin afresh next time.
+                    for (history, event) in self
+                        .history
+                        .chunks_exact_mut(self.settings.cap)
+                        .zip(&stage.transitions)
+                    {
+                        if event.is_some() {
+                            history.fill(Event::default());
+                        }
                     }
                 }
             }
@@ -370,6 +386,34 @@ impl Settings {
                 window: Some(window),
                 bounds,
             });
+        }
+        let tw = frame.width.div_ceil(crate::flash::window::COARSE_TILE);
+        let th = frame.height.div_ceil(crate::flash::window::COARSE_TILE);
+        let mut band_counts = vec![vec![0_u32; tw]; th];
+        for span in spans {
+            let mut pos = span.start;
+            while pos < span.end {
+                let row = pos / frame.width;
+                let col = pos % frame.width;
+                let row_end = ((row + 1) * frame.width).min(span.end);
+                let mut c = col;
+                let c_end = col + (row_end - pos);
+                while c < c_end {
+                    let tx = c / crate::flash::window::COARSE_TILE;
+                    let next_edge = ((tx + 1) * crate::flash::window::COARSE_TILE).min(c_end);
+                    band_counts[row / crate::flash::window::COARSE_TILE][tx] +=
+                        u32::try_from(next_edge - c).expect("fits");
+                    c = next_edge;
+                }
+                pos = row_end;
+            }
+        }
+        let coarse =
+            crate::flash::window::CoarseTiles::from_band_counts(frame.width, frame.height, &band_counts);
+        if !exceeds(u64::from(
+            coarse.max_window_upper_bound(self.window.width, self.window.height),
+        )) {
+            return None;
         }
         selected.resize(frame.width * frame.height, false);
         for span in spans {

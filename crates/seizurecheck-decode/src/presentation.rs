@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use crate::{DecodeError, DisplayMatrix, Notes, Orientation, Unproved, VideoFile, VideoInfo};
-use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, PlanePool, Timestamp};
 use seizurecheck_core::presentation::{
     IntervalOrigin, PresentationError, PresentationSample, SampleOrigin, SourceField,
     SourcePicture, SpatialBobRepeat,
@@ -169,6 +169,11 @@ impl PresentedVideo {
             end: None,
             failed: false,
         }
+    }
+
+    /// Attaches a reusable sample plane pool to the underlying decoder.
+    pub fn set_plane_pool(&mut self, pool: PlanePool) {
+        self.video.set_plane_pool(pool);
     }
 
     /// The unchanged source description. Its format is the one of the stored frames, before

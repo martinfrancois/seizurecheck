@@ -10,8 +10,7 @@ use std::sync::{
 use std::thread;
 
 use super::{Analysis, AnalysisError, Analyzer, MeasurementPass, Offered};
-use crate::frame::{Frame, FrameFormat, Timestamp};
-use crate::photometry::SdrVideoDisplay;
+use crate::frame::{Frame, FrameFormat, PlanePool, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
 use crate::time_range::{Margins, TimeRange};
 use crate::viewing_condition::ViewingCondition;
@@ -24,9 +23,9 @@ type FrameJob = (Arc<Frame>, Option<Timestamp>);
 pub struct ParallelAnalyzer {
     analyzers: Vec<Analyzer>,
     order: Vec<RuleSetId>,
-    pairs: Vec<(usize, usize)>,
     captures: BTreeMap<u64, Arc<Frame>>,
     captures_per_worker: usize,
+    plane_pool: Option<PlanePool>,
 }
 
 #[derive(Default)]
@@ -35,14 +34,31 @@ struct Captures {
     saved: BTreeMap<u64, Arc<Frame>>,
 }
 
+fn recycle_frame(frame: Arc<Frame>, pool: Option<&PlanePool>) {
+    if let Some(pool) = pool
+        && let Ok(owned) = Arc::try_unwrap(frame)
+    {
+        pool.put_frame(owned);
+    }
+}
+
 impl Captures {
-    fn observe(&mut self, frame: Arc<Frame>, analyzer: &Analyzer, limit: usize) {
-        if self.saved.len() >= limit || analyzer.pass == MeasurementPass::Bounds {
+    fn observe(
+        &mut self,
+        frame: Arc<Frame>,
+        analyzer: &Analyzer,
+        limit: usize,
+        pool: Option<&PlanePool>,
+    ) {
+        if self.saved.len() >= limit {
+            recycle_frame(frame, pool);
             return;
         }
         self.recent.push_back(frame);
-        if self.recent.len() > RECENT {
-            self.recent.pop_front();
+        if self.recent.len() > RECENT
+            && let Some(evicted) = self.recent.pop_front()
+        {
+            recycle_frame(evicted, pool);
         }
         for start in analyzer.flash_starts() {
             if self.saved.len() >= limit {
@@ -57,6 +73,12 @@ impl Captures {
             {
                 entry.insert(Arc::clone(frame));
             }
+        }
+    }
+
+    fn drain_recent(&mut self, pool: Option<&PlanePool>) {
+        for evicted in self.recent.drain(..) {
+            recycle_frame(evicted, pool);
         }
     }
 }
@@ -102,73 +124,50 @@ impl ParallelAnalyzer {
                 format.colour.transfer,
                 crate::colour::Transfer::SdrVideo | crate::colour::Transfer::Srgb
             );
-        let mut work = Vec::new();
-        let mut pairs = Vec::new();
-        if separate && count < groups.len() * 3 {
-            // Share photometry when each group would get fewer than three threads (ADR 0387).
-            work.push((rules, MeasurementPass::FlashAndBounds, 1));
-        } else if separate {
-            // Measured shares of the 24-thread budget. The windowed flash rules and
-            // the BT.1886 flash stage took the most time on the full-film workload.
-            for group in &groups {
-                if group[0].pattern.is_some() {
-                    let index = work.len();
-                    let bt = group[0].sdr_video_display == SdrVideoDisplay::Bt1886;
-                    work.push((
-                        group.as_slice(),
-                        MeasurementPass::Flash,
-                        if bt { 7 } else { 4 },
-                    ));
-                    work.push((
-                        group.as_slice(),
-                        MeasurementPass::Bounds,
-                        if bt { 3 } else { 2 },
-                    ));
-                    pairs.push((index, index + 1));
-                } else {
-                    work.push((group.as_slice(), MeasurementPass::Both, 8));
-                }
-            }
-        } else {
-            work.push((rules, MeasurementPass::Both, 1));
-        }
-        let weight: usize = work.iter().map(|(_, _, weight)| weight).sum();
-        let mut remaining = count;
-        let mut analyzers = Vec::with_capacity(work.len());
-        let images = work
-            .iter()
-            .filter(|(_, pass, _)| *pass != MeasurementPass::Bounds)
-            .count();
-        for (i, (group, pass, w)) in work.iter().enumerate() {
-            let following = work.len() - i - 1;
-            let workers = if following == 0 {
-                remaining
+        if separate {
+            // Share one photometry, detection and thread pool across all rule sets and
+            // run pattern bounds asynchronously as dynamic single-threaded tasks on the
+            // same pool so unused pattern capacity returns to flash bands automatically.
+            let pattern_workers = if count >= 16 {
+                (count / 4).max(2)
+            } else if count >= 8 {
+                2
             } else {
-                (count / weight * w + (count % weight) * w / weight)
-                    .max(1)
-                    .min(remaining - following)
+                1
             };
-            let mut analyzer = Analyzer::new(group, viewing, format)?
-                .with_threads(NonZeroUsize::new(workers).unwrap_or(NonZeroUsize::MIN))?;
-            analyzer.measure_part(*pass);
-            analyzers.push(analyzer);
-            remaining -= workers;
+            let mut analyzer = Analyzer::new(rules, viewing, format)?.with_threads(threads)?;
+            analyzer.measure_part(MeasurementPass::FlashAndBounds);
+            analyzer.enable_async_pattern_bounds(pattern_workers);
+            let bytes = 6u64
+                .saturating_mul(u64::from(format.width))
+                .saturating_mul(u64::from(format.height));
+            let captures_per_worker = if bytes != 0 {
+                usize::try_from(image_bytes / bytes).unwrap_or(usize::MAX)
+            } else {
+                0
+            };
+            return Ok(Self {
+                analyzers: vec![analyzer],
+                order: rules.iter().map(|rule| rule.id).collect(),
+                captures: BTreeMap::new(),
+                captures_per_worker,
+                plane_pool: None,
+            });
         }
-        let bytes = 6u64
-            .saturating_mul(u64::from(format.width))
-            .saturating_mul(u64::from(format.height));
-        let captures_per_worker = if separate && bytes != 0 {
-            usize::try_from(image_bytes / bytes).unwrap_or(usize::MAX) / images
-        } else {
-            0
-        };
+        let mut analyzer = Analyzer::new(rules, viewing, format)?.with_threads(threads)?;
+        analyzer.measure_part(MeasurementPass::Both);
         Ok(Self {
-            analyzers,
+            analyzers: vec![analyzer],
             order: rules.iter().map(|rule| rule.id).collect(),
-            pairs,
             captures: BTreeMap::new(),
-            captures_per_worker,
+            captures_per_worker: 0,
+            plane_pool: None,
         })
+    }
+
+    /// Attaches a plane pool so decoded sample buffers are returned to the decoder once consumed.
+    pub fn set_plane_pool(&mut self, pool: PlanePool) {
+        self.plane_pool = Some(pool);
     }
 
     /// Whether every measured pattern bound was conclusive.
@@ -218,11 +217,7 @@ impl ParallelAnalyzer {
             &mut dyn FnMut(Frame, Option<Timestamp>) -> Result<Offered, AnalysisError>,
         ) -> T,
     ) -> Result<T, AnalysisError> {
-        let image_workers = self
-            .analyzers
-            .iter()
-            .filter(|worker| worker.pass != MeasurementPass::Bounds)
-            .count();
+        let image_workers = self.analyzers.len();
         let limit = self
             .captures_per_worker
             .saturating_sub(self.captures.len().div_ceil(image_workers));
@@ -230,11 +225,65 @@ impl ParallelAnalyzer {
             .analyzers
             .split_first_mut()
             .ok_or(AnalysisError::NoFrames)?;
+        let plane_pool = self.plane_pool.as_ref();
         if others.is_empty() && !first.pass.uses_bounds() {
-            return Ok(source(&mut |frame, next| first.offer(&frame, next)));
+            return Ok(source(&mut |frame, next| {
+                let offered = first.offer(&frame, next)?;
+                if let Some(pool) = plane_pool {
+                    pool.put_frame(frame);
+                }
+                Ok(offered)
+            }));
         }
         let incomplete = AtomicBool::new(false);
         thread::scope(|scope| {
+            if others.is_empty() && first.pass.uses_bounds() {
+                let (sender, frames) = mpsc::sync_channel::<FrameJob>(QUEUE);
+                let incomplete = &incomplete;
+                let worker_pool = plane_pool.cloned();
+                let worker = thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let bands = Arc::clone(&first.bands);
+                        bands.install(move || {
+                            let mut captures = Captures::default();
+                            for (frame, next) in frames {
+                                first.offer(&frame, next)?;
+                                if !first.pattern_bounds_resolved() {
+                                    recycle_frame(frame, worker_pool.as_ref());
+                                    incomplete.store(true, Ordering::Relaxed);
+                                    break;
+                                }
+                                captures.observe(frame, first, limit, worker_pool.as_ref());
+                            }
+                            first.flush_async_pattern_bounds();
+                            captures.drain_recent(worker_pool.as_ref());
+                            if !first.pattern_bounds_resolved() {
+                                incomplete.store(true, Ordering::Relaxed);
+                            }
+                            Ok::<_, AnalysisError>(captures.saved)
+                        })
+                    })
+                    .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+                let result = source(&mut |frame, next| {
+                    if incomplete.load(Ordering::Relaxed) {
+                        if let Some(pool) = plane_pool {
+                            pool.put_frame(frame);
+                        }
+                        return Ok(Offered::Ended);
+                    }
+                    if sender.send((Arc::new(frame), next)).is_err() {
+                        return Ok(Offered::Ended);
+                    }
+                    Ok(Offered::Analysed)
+                });
+                drop(sender);
+                self.captures.extend(
+                    worker
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+                );
+                return Ok(result);
+            }
             let mut senders = Vec::new();
             let mut workers = Vec::new();
             for analyzer in others {
@@ -251,7 +300,7 @@ impl ParallelAnalyzer {
                                     incomplete.store(true, Ordering::Relaxed);
                                     break;
                                 }
-                                captures.observe(frame, analyzer, limit);
+                                captures.observe(frame, analyzer, limit, None);
                             }
                             Ok::<_, AnalysisError>(captures.saved)
                         })
@@ -271,7 +320,7 @@ impl ParallelAnalyzer {
                 }
                 let offered = first.offer(&frame, next)?;
                 if first.pattern_bounds_resolved() {
-                    captures.observe(frame, first, limit);
+                    captures.observe(frame, first, limit, None);
                 } else {
                     // This frame was analysed. Stop the next offer so a first-frame
                     // replay still tells the decoder it read a picture.
@@ -298,7 +347,7 @@ impl ParallelAnalyzer {
     /// # Errors
     ///
     /// The errors of [`Analyzer::finish`] and [`Analyzer::finish_at`].
-    pub fn finish(mut self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
+    pub fn finish(self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
         if !self.resolved()
             || self
                 .analyzers
@@ -306,10 +355,6 @@ impl ParallelAnalyzer {
                 .any(|analyzer| analyzer.pass.uses_bounds() && analyzer.offered_end.is_some())
         {
             return Ok(None);
-        }
-        for (flash, pattern) in self.pairs.into_iter().rev() {
-            let source = self.analyzers.remove(pattern);
-            self.analyzers[flash].receive_patterns(source);
         }
         let mut finished = self.analyzers.into_iter().map(|a| match end {
             Some(end) => a.finish_at(end),

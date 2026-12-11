@@ -395,12 +395,14 @@ pub(crate) fn detect_single_channel<C: CodeValues>(
     active: &mut [u64],
     before: RedPlanes<'_, C>,
     now: RedPlanes<'_, C>,
-    photometer: &Photometer,
+    shares: RedShares<'_>,
     classes_8: Option<&[u8; 256]>,
+    no_red_either: bool,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
 ) -> bool {
     const BLOCK: usize = 64;
+    let photometer = shares.photometer;
     if let (Some(before_8), Some(now_8), Some(classes)) = (
         C::as_bytes(before.code_values),
         C::as_bytes(now.code_values),
@@ -414,8 +416,9 @@ pub(crate) fn detect_single_channel<C: CodeValues>(
             now_8,
             before.saturated_red,
             now.saturated_red,
-            photometer,
+            shares,
             classes,
+            no_red_either,
             distance,
             transitions,
         );
@@ -502,36 +505,177 @@ fn detect_single_channel_8(
     now_codes: &[[u8; 3]],
     before_red: &[bool],
     now_red: &[bool],
-    photometer: &Photometer,
+    shares: RedShares<'_>,
     classes: &[u8; 256],
+    no_red_either: bool,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
 ) -> bool {
     const BLOCK: usize = 64;
+    let photometer = shares.photometer;
+    let table: &[u32; 256] = photometer
+        .table()
+        .try_into()
+        .expect("8-bit classes imply a 256-entry table");
+    let own_test = shares.test == RedTest::Own;
+    let min_light = u64::from(table[0]);
+    let max_light = u64::from(table[255]);
+    let min_nonzero = table.iter().position(|&v| v > 0).unwrap_or(256);
+    let mut strict_end = min_nonzero;
+    while strict_end < 255 && table[strict_end + 1] > table[strict_end] {
+        strict_end += 1;
+    }
+    let lo_strict = u8::try_from(min_nonzero).unwrap_or(u8::MAX);
+    let hi_strict = u8::try_from(strict_end).unwrap_or(0);
     let mut added = false;
     for (block_idx, (before_blk, now_blk)) in before_codes
         .chunks(BLOCK)
         .zip(now_codes.chunks(BLOCK))
         .enumerate()
     {
+        let mut active_word = active[block_idx];
+        // When no pixel in the block has an active leg and neither frame has saturated red,
+        // check block-level `(max_r, min_g, min_b)` on `now_blk` alone: if every channel's
+        // fresh single-channel leg is guaranteed doomed, skip the block without reading `before_blk`.
+        if active_word == 0 && own_test && no_red_either {
+            let mut max_r = 0_u8;
+            let mut min_g = 255_u8;
+            let mut min_b = 255_u8;
+            for &seen in now_blk {
+                max_r = max_r.max(seen[0]);
+                min_g = min_g.min(seen[1]);
+                min_b = min_b.min(seen[2]);
+            }
+            let min_g_light = u64::from(table[usize::from(min_g)]);
+            let min_b_light = u64::from(table[usize::from(min_b)]);
+            let r_max_light = u64::from(table[usize::from(max_r)]);
+            let red_impossible = max_light < 4 * (min_g_light + min_b_light);
+            let green_impossible =
+                r_max_light == 0 || r_max_light < 4 * (min_light + min_b_light);
+            let blue_impossible =
+                r_max_light == 0 || r_max_light < 4 * (min_g_light + min_light);
+            if red_impossible && green_impossible && blue_impossible {
+                continue;
+            }
+        }
         if before_blk == now_blk {
             continue;
         }
-        let mut active_word = active[block_idx];
         let mut word_changed = false;
         let base = block_idx * BLOCK;
+        if active_word == 0 {
+            // Exact branchless 64-pixel filter: a pixel with no active leg can only start a leg
+            // when exactly one light class changes.
+            let mut cand_mask = 0_u64;
+            for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
+                let c0 = classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
+                let c1 = classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
+                let c2 = classes[usize::from(shown[2])] != classes[usize::from(seen[2])];
+                let exact1 = (c0 ^ c1 ^ c2) & !(c0 & c1 & c2);
+                cand_mask |= u64::from(exact1) << offset;
+            }
+            while cand_mask != 0 {
+                let offset = cand_mask.trailing_zeros() as usize;
+                cand_mask &= cand_mask - 1;
+                let shown = before_blk[offset];
+                let seen = now_blk[offset];
+                let c0 = classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
+                let c1 = classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
+                let i = base + offset;
+                let (b_red, n_red) = if no_red_either {
+                    (false, false)
+                } else {
+                    (before_red[i], now_red[i])
+                };
+                let channel = if c0 {
+                    Channel::Red
+                } else if c1 {
+                    Channel::Green
+                } else {
+                    Channel::Blue
+                };
+                if own_test && !b_red && !n_red {
+                    let doomed = match channel {
+                        Channel::Red => {
+                            seen[0] < shown[0]
+                                || max_light
+                                    < 4 * (u64::from(table[usize::from(seen[1])])
+                                        + u64::from(table[usize::from(seen[2])]))
+                        }
+                        Channel::Green => {
+                            if seen[1] > shown[1] {
+                                true
+                            } else {
+                                let r = u64::from(table[usize::from(seen[0])]);
+                                r == 0
+                                    || r < 4 * (min_light + u64::from(table[usize::from(seen[2])]))
+                            }
+                        }
+                        Channel::Blue => {
+                            if seen[2] > shown[2] {
+                                true
+                            } else {
+                                let r = u64::from(table[usize::from(seen[0])]);
+                                r == 0
+                                    || r < 4 * (u64::from(table[usize::from(seen[1])]) + min_light)
+                            }
+                        }
+                    };
+                    if doomed {
+                        continue;
+                    }
+                }
+                active_word |= 1_u64 << offset;
+                word_changed = true;
+                added |= emit_single_channel(
+                    &mut legs[i],
+                    channel,
+                    shown.map(u16::from),
+                    seen.map(u16::from),
+                    b_red,
+                    n_red,
+                    number,
+                    photometer,
+                    distance,
+                    &mut transitions[i],
+                );
+            }
+            if word_changed {
+                active[block_idx] = active_word;
+            }
+            continue;
+        }
         for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
             if shown == seen {
                 continue;
             }
-            let c0 = classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
-            let c1 = classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
-            let c2 = classes[usize::from(shown[2])] != classes[usize::from(seen[2])];
+            let d0 = shown[0] != seen[0];
+            let d1 = shown[1] != seen[1];
+            let d2 = shown[2] != seen[2];
+            let raw_count = u8::from(d0) + u8::from(d1) + u8::from(d2);
+            let bit = 1_u64 << offset;
+            // Fast path when no leg is active and >= 2 components differ strictly inside
+            // the 1-to-1 light range: no `classes` lookup is needed to prove `count >= 2`.
+            if raw_count > 1 && (active_word & bit) == 0 {
+                let strict_ch = |c: usize| {
+                    let a = shown[c];
+                    let b = seen[c];
+                    a != b && a >= lo_strict && a <= hi_strict && b >= lo_strict && b <= hi_strict
+                };
+                let strict_cnt = u8::from(d0 && strict_ch(0))
+                    + u8::from(d1 && strict_ch(1))
+                    + u8::from(d2 && strict_ch(2));
+                if strict_cnt > 1 {
+                    continue;
+                }
+            }
+            let c0 = d0 && classes[usize::from(shown[0])] != classes[usize::from(seen[0])];
+            let c1 = d1 && classes[usize::from(shown[1])] != classes[usize::from(seen[1])];
+            let c2 = d2 && classes[usize::from(shown[2])] != classes[usize::from(seen[2])];
             let count = u8::from(c0) + u8::from(c1) + u8::from(c2);
             if count == 0 {
                 continue;
             }
-            let bit = 1_u64 << offset;
             if count > 1 {
                 if active_word & bit != 0 {
                     active_word &= !bit;
@@ -542,6 +686,12 @@ fn detect_single_channel_8(
                 }
                 continue;
             }
+            let i = base + offset;
+            let (b_red, n_red) = if no_red_either {
+                (false, false)
+            } else {
+                (before_red[i], now_red[i])
+            };
             let channel = if c0 {
                 Channel::Red
             } else if c1 {
@@ -550,17 +700,51 @@ fn detect_single_channel_8(
                 Channel::Blue
             };
             if active_word & bit == 0 {
+                // Under `RedTest::Own`, a fresh non-red monotonic single-channel leg that
+                // cannot possibly reach `R > 0 && R >= 4*(G + B)` by continuing along its
+                // channel can never emit, and any reversal or channel switch overwrites
+                // `continuous_from`. Skipping it avoids reading or writing `legs[i]`.
+                if own_test && !b_red && !n_red {
+                    let doomed = match channel {
+                        Channel::Red => {
+                            seen[0] < shown[0]
+                                || max_light
+                                    < 4 * (u64::from(table[usize::from(seen[1])])
+                                        + u64::from(table[usize::from(seen[2])]))
+                        }
+                        Channel::Green => {
+                            if seen[1] > shown[1] {
+                                true
+                            } else {
+                                let r = u64::from(table[usize::from(seen[0])]);
+                                r == 0
+                                    || r < 4 * (min_light + u64::from(table[usize::from(seen[2])]))
+                            }
+                        }
+                        Channel::Blue => {
+                            if seen[2] > shown[2] {
+                                true
+                            } else {
+                                let r = u64::from(table[usize::from(seen[0])]);
+                                r == 0
+                                    || r < 4 * (u64::from(table[usize::from(seen[1])]) + min_light)
+                            }
+                        }
+                    };
+                    if doomed {
+                        continue;
+                    }
+                }
                 active_word |= bit;
                 word_changed = true;
             }
-            let i = base + offset;
             added |= emit_single_channel(
                 &mut legs[i],
                 channel,
                 shown.map(u16::from),
                 seen.map(u16::from),
-                before_red[i],
-                now_red[i],
+                b_red,
+                n_red,
                 number,
                 photometer,
                 distance,
@@ -925,13 +1109,14 @@ const PHASE_AFTER_RISING_COUNTERED: u8 = 5;
 const PHASE_AFTER_FALLING: u8 = 6;
 const PHASE_AFTER_FALLING_COUNTERED: u8 = 7;
 
-/// Hot 8-byte per-pixel state for 8-bit own-primaries red-share tracking.
-/// Ordinary non-red pixels read and update only this slice (16.6 MB at 1080p vs 58.1 MB).
+/// Hot 4-byte per-pixel state for 8-bit own-primaries red-share tracking:
+/// `[turning_r, turning_g, turning_b, phase]`. Halves DRAM streaming traffic
+/// (8.3 MB at 1080p vs 16.6 MB) because `origin_frame` is only touched when
+/// `turning` changes or matches `shown`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HotShare8 {
     turning: [u8; 3],
     phase: u8,
-    origin_frame: FrameNumber,
 }
 
 /// Cold 12-byte per-pixel state touched only on dark, saturated-red, or post-transition pixels.
@@ -943,11 +1128,11 @@ pub(crate) struct ColdShare8 {
     continuous_from: FrameNumber,
 }
 
-const _: () = assert!(size_of::<HotShare8>() == 8);
+const _: () = assert!(size_of::<HotShare8>() == 4);
 const _: () = assert!(size_of::<ColdShare8>() == 12);
 
 impl ShareExtrema {
-    fn from_8(hot: HotShare8, cold: ColdShare8) -> Self {
+    fn from_8(hot: HotShare8, origin_frame: FrameNumber, cold: ColdShare8) -> Self {
         let phase = match hot.phase {
             PHASE_DARK => Phase::Dark,
             PHASE_BEFORE_NOT_RED | PHASE_BEFORE_ZERO_RED => Phase::Before { red: false },
@@ -972,7 +1157,7 @@ impl ShareExtrema {
         Self {
             turning: hot.turning.map(u16::from),
             extreme: cold.extreme.map(u16::from),
-            origin_frame: hot.origin_frame,
+            origin_frame,
             extreme_frame: cold.extreme_frame,
             continuous_from: cold.continuous_from,
             phase,
@@ -983,7 +1168,7 @@ impl ShareExtrema {
         clippy::cast_possible_truncation,
         reason = "8-bit video code values are in 0..=255"
     )]
-    fn to_8(self, table: &[u32; 256]) -> (HotShare8, ColdShare8) {
+    fn to_8(self, table: &[u32; 256]) -> (HotShare8, FrameNumber, ColdShare8) {
         let turning = self.turning.map(|c| c as u8);
         let phase = match self.phase {
             Phase::Dark => PHASE_DARK,
@@ -1013,11 +1198,8 @@ impl ShareExtrema {
             } => PHASE_AFTER_FALLING_COUNTERED,
         };
         (
-            HotShare8 {
-                turning,
-                phase,
-                origin_frame: self.origin_frame,
-            },
+            HotShare8 { turning, phase },
+            self.origin_frame,
             ColdShare8 {
                 extreme: self.extreme.map(|c| c as u8),
                 _pad: 0,
@@ -1028,7 +1210,7 @@ impl ShareExtrema {
     }
 }
 
-/// Storage for per-pixel red-share extrema: hot/cold split for 8-bit own-primaries video,
+/// Storage for per-pixel red-share extrema: hot/warm/cold split for 8-bit own-primaries video,
 /// full `ShareExtrema` otherwise.
 #[derive(Debug, Default)]
 pub(crate) enum ShareStates {
@@ -1036,6 +1218,7 @@ pub(crate) enum ShareStates {
     Empty,
     EightOwn {
         hot: Vec<HotShare8>,
+        origins: Vec<FrameNumber>,
         cold: Vec<ColdShare8>,
     },
     General(Vec<ShareExtrema>),
@@ -1048,13 +1231,14 @@ impl ShareStates {
 
     pub(crate) fn init_eight_own(&mut self, pixels: usize, last_dark: &[FrameNumber]) {
         let hot = vec![HotShare8::default(); pixels];
+        let origins = vec![0_u32; pixels];
         let mut cold = vec![ColdShare8::default(); pixels];
         if !last_dark.is_empty() {
             for (slot, &dark_at) in cold.iter_mut().zip(last_dark) {
                 slot.continuous_from = dark_at;
             }
         }
-        *self = Self::EightOwn { hot, cold };
+        *self = Self::EightOwn { hot, origins, cold };
     }
 
     pub(crate) fn init_general(&mut self, pixels: usize, last_dark: &[FrameNumber]) {
@@ -1080,7 +1264,7 @@ impl ExcursionSource for ShareStates {
     fn origin_frame(&self, index: usize) -> FrameNumber {
         match self {
             Self::Empty => 0,
-            Self::EightOwn { hot, .. } => hot[index].origin_frame,
+            Self::EightOwn { origins, .. } => origins[index],
             Self::General(states) => states[index].origin_frame(),
         }
     }
@@ -1094,24 +1278,27 @@ impl ExcursionSource for ShareStates {
     }
 }
 
-/// Specialized 8-bit own-primaries band loop using the 8-byte hot slice and 64-bit share
-/// comparisons (no `i128`, no cold-slice access on ordinary non-red pixels).
+/// Specialized 8-bit own-primaries band loop using the 4-byte hot slice and 64-bit share
+/// comparisons (no `i128`, no cold/origin-slice access on ordinary rejected non-red pixels).
 #[expect(
     clippy::too_many_arguments,
-    reason = "frame number, hot/cold band slices, before/now 8-bit planes, table, photometer, distance and output"
+    reason = "frame number, hot/origin/cold band slices, before/now 8-bit planes, table, photometer, distance and output"
 )]
 pub(crate) fn detect_share_extrema_8_own(
     number: FrameNumber,
     hot: &mut [HotShare8],
+    origins: &mut [FrameNumber],
     cold: &mut [ColdShare8],
     before: RedPlanes<'_, [u8; 3]>,
     now: RedPlanes<'_, [u8; 3]>,
     table: &[u32; 256],
+    no_red_now: bool,
     photometer: &Photometer,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
 ) -> bool {
     const BLOCK: usize = 64;
+    let min_nonzero = table.iter().position(|&v| v > 0).unwrap_or(256);
     let mut added = false;
     for (block_idx, (before_blk, now_blk)) in before
         .code_values
@@ -1119,73 +1306,112 @@ pub(crate) fn detect_share_extrema_8_own(
         .zip(now.code_values.chunks(BLOCK))
         .enumerate()
     {
-        if before_blk == now_blk {
+        let mut diff_mask = 0_u64;
+        for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
+            diff_mask |= u64::from(shown != seen) << offset;
+        }
+        if diff_mask == 0 {
             continue;
         }
         let base = block_idx * BLOCK;
-        for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
-            if shown == seen {
-                continue;
-            }
+        while diff_mask != 0 {
+            let offset = diff_mask.trailing_zeros() as usize;
+            diff_mask &= diff_mask - 1;
+            let shown = before_blk[offset];
+            let seen = now_blk[offset];
             let i = base + offset;
-            let now_red = now.saturated_red[i];
+            let now_red = !no_red_now && now.saturated_red[i];
             let h = &mut hot[i];
             if !now_red {
-                if h.phase == PHASE_BEFORE_ZERO_RED {
-                    let seen_red = table[usize::from(seen[0])];
-                    if seen_red > 0 {
+                let seen_r_zero = usize::from(seen[0]) < min_nonzero;
+                // Any dark pixel resets every phase to `PHASE_DARK` without invoking `ShareExtrema`.
+                if seen_r_zero
+                    && usize::from(seen[1]) < min_nonzero
+                    && usize::from(seen[2]) < min_nonzero
+                {
+                    if h.phase != PHASE_DARK {
+                        *h = HotShare8::default();
+                        origins[i] = 0;
+                    }
+                    cold[i] = ColdShare8 {
+                        continuous_from: number,
+                        ..ColdShare8::default()
+                    };
+                    continue;
+                }
+                match h.phase {
+                    PHASE_DARK => {
+                        if usize::from(shown[0]) < min_nonzero
+                            && usize::from(shown[1]) < min_nonzero
+                            && usize::from(shown[2]) < min_nonzero
+                        {
+                            h.turning = seen;
+                            origins[i] = number;
+                            h.phase = if seen_r_zero {
+                                PHASE_BEFORE_ZERO_RED
+                            } else {
+                                PHASE_BEFORE_NOT_RED
+                            };
+                            continue;
+                        }
+                    }
+                    PHASE_BEFORE_ZERO_RED => {
+                        if !seen_r_zero {
+                            if shown == h.turning {
+                                origins[i] = number - 1;
+                            }
+                            continue;
+                        }
+                        h.turning = seen;
+                        origins[i] = number;
+                        continue;
+                    }
+                    PHASE_BEFORE_NOT_RED => {
+                        if seen_r_zero {
+                            h.turning = seen;
+                            origins[i] = number;
+                            h.phase = PHASE_BEFORE_ZERO_RED;
+                            continue;
+                        }
                         if shown == h.turning {
-                            h.origin_frame = number - 1;
+                            origins[i] = number - 1;
+                        }
+                        if seen[0] == seen[1] && seen[1] == seen[2] {
+                            // Grey pixel has exact red share 1/3 (R / (G + B) = 1/2).
+                            let t = h.turning;
+                            if t[0] == t[1] && t[1] == t[2] {
+                                h.turning = seen;
+                                origins[i] = number;
+                                continue;
+                            }
+                            let base_red = u64::from(table[usize::from(t[0])]);
+                            let base_other = u64::from(table[usize::from(t[1])])
+                                + u64::from(table[usize::from(t[2])]);
+                            if base_other <= 2 * base_red {
+                                h.turning = seen;
+                                origins[i] = number;
+                            }
+                            continue;
+                        }
+                        let seen_red = table[usize::from(seen[0])];
+                        let seen_other =
+                            table[usize::from(seen[1])] + table[usize::from(seen[2])];
+                        let base_red = table[usize::from(h.turning[0])];
+                        let base_other = table[usize::from(h.turning[1])]
+                            + table[usize::from(h.turning[2])];
+                        // Table entries are <= MAX_LIGHT = 2^30, so seen_red * base_other <= 2^61 fits u64.
+                        if u64::from(seen_red) * u64::from(base_other)
+                            <= u64::from(base_red) * u64::from(seen_other)
+                        {
+                            h.turning = seen;
+                            origins[i] = number;
                         }
                         continue;
                     }
-                    let seen_other = table[usize::from(seen[1])] + table[usize::from(seen[2])];
-                    if seen_other == 0 {
-                        *h = HotShare8::default();
-                        cold[i] = ColdShare8 {
-                            continuous_from: number,
-                            ..ColdShare8::default()
-                        };
-                        continue;
-                    }
-                    h.turning = seen;
-                    h.origin_frame = number;
-                    continue;
-                }
-                if h.phase == PHASE_BEFORE_NOT_RED {
-                    let seen_red = table[usize::from(seen[0])];
-                    let seen_other = table[usize::from(seen[1])] + table[usize::from(seen[2])];
-                    if (seen_red | seen_other) == 0 {
-                        *h = HotShare8::default();
-                        cold[i] = ColdShare8 {
-                            continuous_from: number,
-                            ..ColdShare8::default()
-                        };
-                        continue;
-                    }
-                    if seen_red == 0 {
-                        h.turning = seen;
-                        h.origin_frame = number;
-                        h.phase = PHASE_BEFORE_ZERO_RED;
-                        continue;
-                    }
-                    if shown == h.turning {
-                        h.origin_frame = number - 1;
-                    }
-                    let base_red = table[usize::from(h.turning[0])];
-                    let base_other =
-                        table[usize::from(h.turning[1])] + table[usize::from(h.turning[2])];
-                    // Table entries are <= MAX_LIGHT = 2^30, so seen_red * base_other <= 2^61 fits u64.
-                    if u64::from(seen_red) * u64::from(base_other)
-                        <= u64::from(base_red) * u64::from(seen_other)
-                    {
-                        h.turning = seen;
-                        h.origin_frame = number;
-                    }
-                    continue;
+                    _ => {}
                 }
             }
-            let mut state = ShareExtrema::from_8(*h, cold[i]);
+            let mut state = ShareExtrema::from_8(*h, origins[i], cold[i]);
             let found = state.advance(&Sample {
                 before: shown.map(u16::from),
                 now: seen.map(u16::from),
@@ -1195,7 +1421,7 @@ pub(crate) fn detect_share_extrema_8_own(
                 test: RedTest::Own,
                 distance,
             });
-            (*h, cold[i]) = state.to_8(table);
+            (*h, origins[i], cold[i]) = state.to_8(table);
             if found.is_some() {
                 transitions[i] = found;
                 added = true;
@@ -1535,6 +1761,7 @@ mod tests {
                     saturated_red: &curr_red,
                     code_values: curr,
                 };
+                let no_red_either = !prev_red.contains(&true) && !curr_red.contains(&true);
                 let mut actual_tr = vec![None; pixels];
                 let actual_any = detect_single_channel(
                     number,
@@ -1542,8 +1769,12 @@ mod tests {
                     &mut active,
                     before,
                     now,
-                    &photometer,
+                    RedShares {
+                        photometer: &photometer,
+                        test: RedTest::Own,
+                    },
                     Some(&classes),
+                    no_red_either,
                     distance,
                     &mut actual_tr,
                 );
@@ -1584,6 +1815,7 @@ mod tests {
             };
             let mut expected_states = vec![ShareExtrema::default(); pixels];
             let mut hot = vec![HotShare8::default(); pixels];
+            let mut origins = vec![0_u32; pixels];
             let mut cold = vec![ColdShare8::default(); pixels];
             for idx in 1..frames.len() {
                 let number = u32::try_from(idx + 1).expect("frame fits");
@@ -1615,14 +1847,17 @@ mod tests {
                     distance,
                     &mut expected_tr,
                 );
+                let no_red_now = !curr_red.contains(&true);
                 let mut actual_tr = vec![None; pixels];
                 let actual_any = detect_share_extrema_8_own(
                     number,
                     &mut hot,
+                    &mut origins,
                     &mut cold,
                     before,
                     now,
                     table,
+                    no_red_now,
                     &photometer,
                     distance,
                     &mut actual_tr,
@@ -1631,7 +1866,7 @@ mod tests {
                 assert_eq!(actual_tr, expected_tr);
                 for i in 0..pixels {
                     if expected_tr[i].is_some() {
-                        assert_eq!(hot[i].origin_frame, expected_states[i].origin_frame());
+                        assert_eq!(origins[i], expected_states[i].origin_frame());
                         assert_eq!(
                             cold[i].continuous_from,
                             expected_states[i].continuous_from()

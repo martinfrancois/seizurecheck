@@ -7,6 +7,7 @@
 //! that shows it has ended 0.5 s or more after the pixel became one.
 
 mod bounds;
+pub(crate) use bounds::{PreScanScratch, PreScanned, pre_scan_bound_pair, pre_scan_bound_single};
 mod held;
 pub(super) mod plateau;
 
@@ -111,6 +112,7 @@ pub(crate) struct PatternDetector {
     tiles: Tiles,
     map: Vec<MapPixel>,
     recent: bounds::RecentPlanes,
+    last_bound: bounds::LastBound,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
     /// Reusable per-band tile test counts for [`frame_map::build_with_scratch`].
@@ -160,6 +162,7 @@ impl PatternDetector {
             tiles,
             map: vec![MapPixel::default(); pixels],
             recent: bounds::RecentPlanes::default(),
+            last_bound: bounds::LastBound::None,
             roles: Vec::new(),
             band_tests: Vec::new(),
             last_dropped: Dropped::default(),
@@ -259,6 +262,7 @@ impl PatternDetector {
             returned,
             dot_rows,
             tracks,
+            bound_lines: _,
         } = staging;
         let has_before = number > 1;
         let critical = self.key.critical_difference;
