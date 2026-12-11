@@ -1,6 +1,7 @@
 //! Transition detection: whether a pixel's luminance reached a new high or
 //! low that differs from an earlier sample by the critical difference.
 
+use crate::bands::same;
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
@@ -389,7 +390,7 @@ fn short_one_absolute(
                 .zip(transitions.chunks_mut(BLOCK))
                 .zip(out.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -469,7 +470,7 @@ fn short_two_absolute(
                 .zip(transitions.chunks_mut(BLOCK))
                 .zip(out.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     continue;
                 }
@@ -510,7 +511,7 @@ fn short_two_absolute(
                 .zip(transitions.chunks_mut(BLOCK))
                 .zip(out.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -547,7 +548,7 @@ fn short_two_absolute(
                 .zip(second.chunks(BLOCK))
                 .zip(transitions.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     continue;
                 }
@@ -636,7 +637,7 @@ fn short_one_general(
                 .zip(transitions.chunks_mut(BLOCK))
                 .zip(out.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -825,7 +826,7 @@ fn short_two_general(
                 .zip(transitions.chunks_mut(BLOCK))
                 .zip(out.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -864,7 +865,7 @@ fn short_two_general(
                     .zip(second.chunks(BLOCK))
                     .zip(transitions.chunks_mut(BLOCK))
                 {
-                    if bef_blk == now_blk {
+                    if same(bef_blk, now_blk) {
                         tr_blk.fill(None);
                         continue;
                     }
@@ -929,7 +930,7 @@ fn short_two_general(
                 .zip(second.chunks(BLOCK))
                 .zip(transitions.chunks_mut(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     continue;
                 }
@@ -1433,7 +1434,7 @@ fn detect_extrema_band_absolute(
                 if prev_band_any {
                     tr_blk.fill(None);
                 }
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     continue;
                 }
                 if can_wrap_skip {
@@ -1487,7 +1488,7 @@ fn detect_extrema_band_absolute(
                 .zip(before.chunks(BLOCK))
                 .zip(now.chunks(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -1537,7 +1538,7 @@ fn detect_extrema_band_absolute(
                 if prev_band_any {
                     tr_blk.fill(None);
                 }
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     continue;
                 }
                 if can_wrap_skip {
@@ -1610,7 +1611,7 @@ fn detect_extrema_band_inner(
                 if prev_band_any {
                     tr_blk.fill(None);
                 }
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     continue;
                 }
                 if let Some(change) = wrap_change {
@@ -1658,7 +1659,7 @@ fn detect_extrema_band_inner(
                 .zip(before.chunks(BLOCK))
                 .zip(now.chunks(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -1698,7 +1699,7 @@ fn detect_extrema_band_inner(
                 if prev_band_any {
                     tr_blk.fill(None);
                 }
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
                     continue;
                 }
                 if let Some(change) = wrap_change {

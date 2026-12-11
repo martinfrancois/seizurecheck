@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::bands::Bands;
+use crate::bands::{Bands, same};
 use crate::conversion::{CodeValues, rgb_row_into};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
@@ -367,7 +367,7 @@ impl PhotometryStage {
                     }
                 }
             }
-            let same = prev_lum.is_some_and(|prev| &prev[first..][..luminance.len()] == luminance);
+            let same = prev_lum.is_some_and(|prev| same(&prev[first..][..luminance.len()], luminance));
             let minima: Vec<_> = cutoffs
                 .iter()
                 .map(|tracker| {
@@ -1544,7 +1544,7 @@ impl Analyzer {
                 rgb_row_into(frame, row, out_row);
             }
             let prev_code_band = prev_code_all.map(|prev| &prev[first..][..len]);
-            let same_code = prev_code_band.is_some_and(|prev| prev == job.now_code);
+            let same_code = prev_code_band.is_some_and(|prev| same(prev.as_flattened(), job.now_code.as_flattened()));
 
             let mut photo_stats = Vec::with_capacity(num_photos);
             for (pi, (now_lum, now_red, block_row)) in job.photos.iter_mut().enumerate() {
@@ -1575,7 +1575,7 @@ impl Analyzer {
                             block_row,
                         )
                         .expect("has_fast_own_8 guarantees fast path");
-                    let same = prev_lum_band.is_some_and(|pl| pl == *now_lum);
+                    let same = prev_lum_band.is_some_and(|pl| same(pl, now_lum));
                     (mn, mx, any_red, same)
                 };
                 let minima: Vec<u32> = meta

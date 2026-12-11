@@ -8,6 +8,7 @@ use core::cmp::Ordering;
 
 use super::clock::FrameNumber;
 use super::detection::{Direction, pack_flags_64};
+use crate::bands::same;
 use crate::conversion::CodeValues;
 use crate::photometry::{
     ExactChromaticity, Photometer, RedTest, component_changed, is_saturated_red,
@@ -145,7 +146,7 @@ pub(crate) fn detect<C: CodeValues>(
     // the pixels.
     if earlier
         .iter()
-        .all(|frame| frame.saturated_red == now.saturated_red)
+        .all(|frame| same(frame.saturated_red, now.saturated_red))
     {
         transitions.fill(None);
         return detected;
@@ -160,7 +161,7 @@ pub(crate) fn detect<C: CodeValues>(
         // A pixel on the same side of the saturated-red test in every frame has no transition.
         if earlier
             .iter()
-            .all(|frame| &frame.saturated_red[first..][..len] == now_flags)
+            .all(|frame| same(&frame.saturated_red[first..][..len], now_flags))
         {
             transitions_of_block.fill(None);
             continue;
@@ -620,7 +621,7 @@ fn detect_single_channel_8(
                 continue;
             }
         }
-        if before_blk == now_blk {
+        if same(before_blk.as_flattened(), now_blk.as_flattened()) {
             continue;
         }
         let mut word_changed = false;

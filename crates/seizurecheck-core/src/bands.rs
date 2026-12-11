@@ -17,6 +17,16 @@ use std::sync::{Arc, Mutex};
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
 
+/// Whether two slices are equal, like `==` but 64 elements at a time: `==` on slices calls
+/// `memcmp`, which is a byte loop in musl.
+#[inline]
+pub(crate) fn same<T: Copy + PartialEq>(a: &[T], b: &[T]) -> bool {
+    a.len() == b.len()
+        && a.chunks(64)
+            .zip(b.chunks(64))
+            .all(|(x, y)| !x.iter().zip(y).fold(false, |differs, (p, q)| differs | (p != q)))
+}
+
 type ScratchItem = Box<dyn Any + Send>;
 type ScratchBucket = (TypeId, Vec<ScratchItem>);
 
