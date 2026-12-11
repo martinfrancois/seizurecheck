@@ -145,6 +145,7 @@ pub(crate) struct PreScanScratch {
     map: Vec<MapPixel>,
     roles: Vec<TileRole>,
     band_tests: Vec<BandTiles<TileTests>>,
+    union_marks: Vec<u64>,
 }
 
 /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
@@ -152,8 +153,9 @@ pub(crate) struct PreScanScratch {
 pub(crate) enum PreScanned {
     /// Proven to have zero possible stripe edges or `covered == 0`.
     Empty,
-    /// Certified below every rule's area limit without `scan_map` (`0 < covered <= limit`),
-    /// and checked against cross-active plateaus.
+    /// Certified below every rule's area limit without `scan_map`, by the sum of the covered
+    /// pixels over the directions or by the pixels any direction covers, and checked against
+    /// cross-active plateaus.
     UnderCovered,
     /// `scan_map` ran and produced `mapped == 0`.
     MappedZero(Dropped),
@@ -192,6 +194,8 @@ fn finish_prescan_from_covered(
     block_ranges: &[(u32, u32)],
     covered_bounds: scan::CoveredBounds,
     bands: &Bands,
+    bound_lines: &mut Option<scan::BoundLines>,
+    union_marks: &mut Vec<u64>,
     chains: &mut Option<Chains>,
     samples: &mut Vec<ChainSample>,
     map: &mut Vec<MapPixel>,
@@ -217,6 +221,32 @@ fn finish_prescan_from_covered(
         {
             return PreScanned::Unresolved;
         }
+        return PreScanned::UnderCovered;
+    }
+    // The map's pixels and the pixels the tile tests drop all lie under covered chains, and its
+    // active rows and columns among theirs, so the frame map can only find the area under
+    // every limit and the plateau check can only clear it as well.
+    if let Some((active_rows, active_cols)) = scan::covered_union_within(
+        pattern_plane,
+        width,
+        critical,
+        band,
+        least_pairs,
+        projection.is_none().then_some(block_ranges),
+        bound_lines,
+        union_marks,
+        exceeds,
+    ) && !(needs_cross_check
+        && plateau::possible_cross_active(
+            luminance,
+            width,
+            critical,
+            bands,
+            &active_rows,
+            &active_cols,
+            Some(block_ranges),
+        ))
+    {
         return PreScanned::UnderCovered;
     }
 
@@ -302,6 +332,7 @@ pub(crate) fn pre_scan_bound_single(
         map,
         roles,
         band_tests,
+        union_marks,
     } = scratch;
     let projection = Projection::find(luminance, width, band);
     let plane = projection.map_or(luminance, |p| p.apply(luminance, bands, dot_rows));
@@ -329,6 +360,8 @@ pub(crate) fn pre_scan_bound_single(
         block_ranges,
         bounds,
         bands,
+        bound_lines,
+        union_marks,
         chains,
         samples,
         map,
@@ -370,6 +403,7 @@ pub(crate) fn pre_scan_bound_pair(
         map,
         roles,
         band_tests,
+        union_marks,
     } = scratch;
     let projection = Projection::find(luminance, width, band);
     let plane = projection.map_or(luminance, |p| p.apply(luminance, bands, dot_rows));
@@ -399,6 +433,8 @@ pub(crate) fn pre_scan_bound_pair(
         block_ranges,
         cov_a,
         bands,
+        bound_lines,
+        union_marks,
         chains,
         samples,
         map,
@@ -421,6 +457,8 @@ pub(crate) fn pre_scan_bound_pair(
         block_ranges,
         cov_b,
         bands,
+        bound_lines,
+        union_marks,
         chains,
         samples,
         map,

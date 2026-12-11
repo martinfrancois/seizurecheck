@@ -1645,6 +1645,187 @@ pub(super) fn covered_pixels_bounded_pair(
     (cov_a, cov_b)
 }
 
+/// Marks bits `[from..to)` in `bits` and returns how many were clear before.
+fn mark_new_bit_range(bits: &mut [u64], from: usize, to: usize) -> usize {
+    if from >= to {
+        return 0;
+    }
+    let first_word = from / 64;
+    let last_word = (to - 1) / 64;
+    let first_mask = !0_u64 << (from % 64);
+    let last_mask = !0_u64 >> (63 - (to - 1) % 64);
+    let set = |word: &mut u64, mask: u64| {
+        let new = (mask & !*word).count_ones() as usize;
+        *word |= mask;
+        new
+    };
+    if first_word == last_word {
+        return set(&mut bits[first_word], first_mask & last_mask);
+    }
+    let mut new = set(&mut bits[first_word], first_mask);
+    for word in &mut bits[first_word + 1..last_word] {
+        new += set(word, !0_u64);
+    }
+    new + set(&mut bits[last_word], last_mask)
+}
+
+/// The pixels that some selected chain of [`covered_pixels_bounded`] covers, each counted once
+/// however many directions cover it. Every pixel of the frame map lies under a chain of the
+/// selected pair count whose period lies in the band, so this bounds the mapped pixels and the
+/// pixels the tile tests drop, more tightly than the sum over the directions.
+///
+/// Returns the active row and column bitsets of all covered pixels, or `None` once the count
+/// `exceeds`. `marks` is scratch space for one bit per pixel.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "plane, dimensions, contrast rule, band, block envelopes, cached lines, scratch and limit predicate"
+)]
+pub(super) fn covered_union_within(
+    plane: &[u32],
+    width: usize,
+    critical: CriticalDifference,
+    band: &Band,
+    least: u8,
+    block_ranges: Option<&[(u32, u32)]>,
+    cache: &mut Option<BoundLines>,
+    marks: &mut Vec<u64>,
+    exceeds: &impl Fn(u64) -> bool,
+) -> Option<(Vec<u64>, Vec<u64>)> {
+    let height = plane.len() / width;
+    if least == 0 {
+        return (!exceeds(plane.len() as u64)).then(|| {
+            let mut active_rows = vec![0_u64; height.div_ceil(64)];
+            let mut active_cols = vec![0_u64; width.div_ceil(64)];
+            mark_bit_range(&mut active_rows, 0, height);
+            mark_bit_range(&mut active_cols, 0, width);
+            (active_rows, active_cols)
+        });
+    }
+    let cached = match cache {
+        Some(existing) if existing.width == width && existing.height == height => existing,
+        slot => slot.insert(BoundLines::new(width, height)),
+    };
+    marks.clear();
+    marks.resize(plane.len().div_ceil(64), 0);
+    let mut active_rows = vec![0_u64; height.div_ceil(64)];
+    let mut active_cols = vec![0_u64; width.div_ceil(64)];
+    let min_edges = 2 * usize::from(least);
+    let min_interior = min_edges.saturating_sub(2);
+    let block_cols = width.div_ceil(BAND_ROWS);
+    let block_rows = height.div_ceil(BAND_ROWS);
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let mut union = 0_usize;
+    let mut edges = Vec::new();
+    let mut gathered = Vec::new();
+    let mut ranges = Vec::new();
+    for (dir_lines, dir) in cached.all.iter().zip(DIRECTIONS) {
+        let limits = ChainLimits::new(dir, band);
+        let stride = dir.stride(width);
+        for (group_index, group) in dir_lines.chunks(BAND_ROWS).enumerate() {
+            if let Some(block_ranges) = block_ranges {
+                let ub = match dir {
+                    Direction::Rows => {
+                        block_row_edge_ub(block_ranges, width, block_cols, group_index, critical)
+                    }
+                    Direction::Columns => block_col_edge_ub(
+                        block_ranges,
+                        height,
+                        block_cols,
+                        block_rows,
+                        group_index,
+                        critical,
+                    ),
+                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
+                        dir,
+                        group,
+                        block_ranges,
+                        width,
+                        height,
+                        block_cols,
+                        critical,
+                    ),
+                };
+                if ub < min_interior {
+                    continue;
+                }
+            }
+            let mut offsets = [0; BAND_ROWS];
+            let mut total = 0;
+            for (i, line) in group.iter().enumerate() {
+                offsets[i] = total;
+                total += line.length;
+            }
+            if dir != Direction::Rows {
+                gathered.resize(total, 0);
+                gather_group(dir, plane, width, stride, group, &offsets, &mut gathered);
+            }
+            let mut previous: Option<&[u32]> = None;
+            for (i, &line) in group.iter().enumerate() {
+                let input = if dir == Direction::Rows {
+                    &plane[line.row * width..(line.row + 1) * width]
+                } else {
+                    &gathered[offsets[i]..offsets[i] + line.length]
+                };
+                if previous != Some(input) {
+                    ranges.clear();
+                    find_edges_with_min(input, critical, min_edges, &mut edges);
+                    if edges.len() >= min_edges {
+                        regular_runs(&edges, limits, |start, end, cut| {
+                            if in_band(&edges, start, end, cut, limits).is_some_and(|chain| {
+                                chain.pairs >= least
+                                    && fine_unit * (u64::from(chain.period) + 1) > band.finest
+                            }) {
+                                ranges.push((edges[start].at, edges[end].at));
+                            }
+                        });
+                    }
+                    previous = Some(input);
+                }
+                for &(from, to) in &ranges {
+                    if from >= to {
+                        continue;
+                    }
+                    let first = line.pixel(dir, width, from);
+                    match dir {
+                        Direction::Rows => {
+                            active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
+                            mark_bit_range(&mut active_cols, from, to);
+                            union += mark_new_bit_range(marks, first, first + (to - from));
+                        }
+                        Direction::Columns => {
+                            active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
+                            mark_bit_range(&mut active_rows, from, to);
+                        }
+                        Direction::DownRight => {
+                            mark_bit_range(&mut active_rows, line.row + from, line.row + to);
+                            mark_bit_range(&mut active_cols, line.column + from, line.column + to);
+                        }
+                        Direction::DownLeft => {
+                            mark_bit_range(&mut active_rows, line.row + from, line.row + to);
+                            mark_bit_range(
+                                &mut active_cols,
+                                line.column + 1 - to,
+                                line.column + 1 - from,
+                            );
+                        }
+                    }
+                    if dir != Direction::Rows {
+                        for pixel in (first..).step_by(stride).take(to - from) {
+                            let (word, bit) = (pixel / 64, 1_u64 << (pixel % 64));
+                            union += usize::from(marks[word] & bit == 0);
+                            marks[word] |= bit;
+                        }
+                    }
+                }
+            }
+            if exceeds(union as u64) {
+                return None;
+            }
+        }
+    }
+    Some((active_rows, active_cols))
+}
+
 /// Adjacent lines in one direction use the same thresholds. Identical luminance samples
 /// therefore have identical chains, including their distances to the ends of the stripes.
 fn scan_next_line(
