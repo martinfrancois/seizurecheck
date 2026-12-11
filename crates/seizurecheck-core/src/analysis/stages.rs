@@ -511,6 +511,31 @@ impl PhotometryStage {
             .iter()
             .any(|level| level.luminance == luminance && level.exceeded)
     }
+
+    /// What the frames so far left in this stage beyond the newest frames it keeps.
+    pub(super) fn video_wide(&self) -> VideoWide {
+        VideoWide {
+            levels: self.levels.clone(),
+            cutoffs: self.cutoffs.clone(),
+            video_max_luminance: self.video_max_luminance,
+        }
+    }
+
+    /// Continues from `seen`, which [`Self::video_wide`] took from a stage with the same model,
+    /// levels and cutoffs.
+    pub(super) fn continue_from(&mut self, seen: &VideoWide) {
+        self.levels.clone_from(&seen.levels);
+        self.cutoffs.clone_from(&seen.cutoffs);
+        self.video_max_luminance = seen.video_max_luminance;
+    }
+}
+
+/// The extremes and levels a photometry stage keeps over the whole video.
+#[derive(Clone, Debug)]
+pub(super) struct VideoWide {
+    levels: Vec<Level>,
+    cutoffs: Vec<CutoffTracker>,
+    video_max_luminance: u32,
 }
 
 fn update_cutoff_min(tracker: &mut CutoffTracker, min_ge: u32) {

@@ -31,6 +31,16 @@ impl Timeline {
         self.pts.push(pts);
     }
 
+    /// The timeline as it was once its first `frames` frames had arrived.
+    pub(crate) fn first(&self, frames: u32) -> Self {
+        let frames = usize::try_from(frames).expect("a frame count fits in usize");
+        Self {
+            time_base: self.time_base,
+            pts: self.pts[..frames].to_vec(),
+            end: None,
+        }
+    }
+
     /// How many frames have arrived.
     pub(crate) fn frames(&self) -> u32 {
         u32::try_from(self.pts.len()).expect("the clock numbers frames in 32 bits")

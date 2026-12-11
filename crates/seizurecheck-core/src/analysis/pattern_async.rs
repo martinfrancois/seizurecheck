@@ -14,6 +14,7 @@ use std::sync::{
     mpsc,
 };
 
+use super::replay::Restart;
 use crate::bands::Bands;
 use crate::frame::Timestamp;
 use crate::pattern::{
@@ -62,6 +63,8 @@ pub(super) struct PreScanJob {
     pub(super) plans: Vec<StagePreScanPlan>,
     pub(super) limits: Arc<[AreaLimit]>,
     pub(super) pixels: u64,
+    /// What a detailed pattern pass from the next frame takes over, when one can follow.
+    pub(super) restart: Option<Arc<Restart>>,
 }
 
 /// Completed frame pre-scan returned to the analyzer thread for ordered application.
@@ -74,6 +77,7 @@ pub(super) struct PreScanOut {
     /// stand-in, repeated, or agreeing-peer stages handled directly in order.
     pub(super) prescanned: Vec<Option<PreScanned>>,
     pub(super) cancelled: bool,
+    pub(super) restart: Option<Arc<Restart>>,
 }
 
 /// Single-threaded bands and pre-scan buffers kept warm between worker tasks.
@@ -197,6 +201,7 @@ impl AsyncPatternBounds {
                     snapshots: job.snapshots,
                     prescanned,
                     cancelled,
+                    restart: job.restart,
                 },
             );
             return;
@@ -304,6 +309,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
             snapshots: job.snapshots,
             prescanned,
             cancelled: true,
+            restart: job.restart,
         });
         return;
     }
@@ -384,5 +390,6 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         snapshots: job.snapshots,
         prescanned,
         cancelled: false,
+        restart: job.restart,
     });
 }

@@ -488,6 +488,65 @@ impl PatternDetector {
         recycled: &mut Vec<Arc<Vec<u32>>>,
         exceeds: &(impl Fn(u64) -> bool + Sync),
     ) -> Option<(Dropped, u64)> {
+        let areas = self.apply_prescanned_bound_inner(
+            number,
+            timeline,
+            end,
+            luminance,
+            block_ranges,
+            prescanned,
+            bands,
+            staging,
+            recycled,
+            exceeds,
+        );
+        self.settle_bound(number, luminance, areas, recycled)
+    }
+
+    /// Keeps the bound history exact for later frames when frame `number` is inconclusive:
+    /// the frame's picture stays in `recent` and no repeat reuses a stale certification.
+    fn settle_bound(
+        &mut self,
+        number: u32,
+        luminance: &Arc<Vec<u32>>,
+        areas: Option<(Dropped, u64)>,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+    ) -> Option<(Dropped, u64)> {
+        if areas.is_none() {
+            self.last_bound = LastBound::None;
+            if self.recent.0.back().is_none_or(|entry| entry.number != number) {
+                self.recent
+                    .push(number, RecentData::Luminance(Arc::clone(luminance)), recycled);
+            }
+        }
+        areas
+    }
+
+    /// Whether frame `number`, the newest bounded, is proven to have no pattern pixel.
+    pub(crate) fn bound_map_empty(&self, number: u32) -> bool {
+        self.recent
+            .0
+            .back()
+            .is_some_and(|entry| entry.number == number && matches!(entry.data, RecentData::Empty))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame metadata, pre-scanned result, staging, recycled planes and limit predicate"
+    )]
+    fn apply_prescanned_bound_inner(
+        &mut self,
+        number: u32,
+        timeline: &Timeline,
+        end: Option<i128>,
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
+        prescanned: PreScanned,
+        bands: &Bands,
+        staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
+    ) -> Option<(Dropped, u64)> {
         match prescanned {
             PreScanned::Empty => {
                 self.recent.push(number, RecentData::Empty, recycled);
@@ -571,6 +630,42 @@ impl PatternDetector {
         reason = "the source frame, timing, block envelopes, peer result and shared scan buffers"
     )]
     pub(crate) fn check_bound(
+        &mut self,
+        number: u32,
+        timeline: &Timeline,
+        end: Option<i128>,
+        luminance: &Arc<Vec<u32>>,
+        block_ranges: &[(u32, u32)],
+        range: (u32, u32),
+        repeated: bool,
+        peer: Option<&Self>,
+        bands: &Bands,
+        staging: &mut Staging,
+        recycled: &mut Vec<Arc<Vec<u32>>>,
+        exceeds: &(impl Fn(u64) -> bool + Sync),
+    ) -> Option<(Dropped, u64)> {
+        let areas = self.check_bound_inner(
+            number,
+            timeline,
+            end,
+            luminance,
+            block_ranges,
+            range,
+            repeated,
+            peer,
+            bands,
+            staging,
+            recycled,
+            exceeds,
+        );
+        self.settle_bound(number, luminance, areas, recycled)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the source frame, timing, block envelopes, peer result and shared scan buffers"
+    )]
+    fn check_bound_inner(
         &mut self,
         number: u32,
         timeline: &Timeline,
@@ -748,7 +843,8 @@ impl PatternDetector {
             staging,
             recycled,
             exceeds,
-        )?;
+        );
+        let res_a = first.settle_bound(number, luminance, res_a, recycled);
         let res_b = second.finish_bound_from_covered(
             number,
             timeline,
@@ -761,8 +857,9 @@ impl PatternDetector {
             staging,
             recycled,
             exceeds,
-        )?;
-        Some((res_a, res_b))
+        );
+        let res_b = second.settle_bound(number, luminance, res_b, recycled);
+        Some((res_a?, res_b?))
     }
 
     #[expect(

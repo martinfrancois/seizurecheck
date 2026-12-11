@@ -65,7 +65,7 @@ impl Analyzer {
     /// when a frame after it ended the analysis, else at `stated`, when either
     /// lies after the newest frame's start. Gives that end in ticks of the
     /// frames' time base.
-    fn end_last_frame(&mut self, stated: Option<Timestamp>) -> Result<Option<i64>, AnalysisError> {
+    pub(super) fn end_last_frame(&mut self, stated: Option<Timestamp>) -> Result<Option<i64>, AnalysisError> {
         let Some(end) = self.margin_end.or(stated) else {
             return Ok(None);
         };
@@ -108,6 +108,7 @@ impl Analyzer {
                 frame_pixels,
                 self.gate,
                 &self.bands,
+                None,
             );
         }
         let patterns = &self.patterns;

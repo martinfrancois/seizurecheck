@@ -24,9 +24,10 @@ mod timeline;
 
 pub(crate) use band::Band;
 pub(crate) use detector::{
-    DetectorKey, PatternDetector, PreScanScratch, PreScanned, SharedPeer, pre_scan_bound_pair,
-    pre_scan_bound_single,
+    DetectorKey, OwnedMeasured, PatternDetector, PreScanScratch, PreScanned, SharedPeer,
+    pre_scan_bound_pair, pre_scan_bound_single,
 };
+pub(crate) use motion::WINDOW as MOTION_WINDOW;
 pub(crate) use events::PatternRuleState;
 pub(crate) use frame_map::Dropped;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;

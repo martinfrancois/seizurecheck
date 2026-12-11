@@ -132,6 +132,7 @@ impl Analyzer {
             async_pattern: None,
             before_sdr_numbers: None,
             margin_end: None,
+            ledger: None,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.

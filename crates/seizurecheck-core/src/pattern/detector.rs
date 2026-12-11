@@ -57,7 +57,7 @@ pub(super) struct HeldPattern {
 
 /// A partial held observation at one pair threshold. The two increments contain
 /// only pixels absent from the corresponding native count.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct DotArea {
     pub(super) components: Vec<HeldPattern>,
     pub(super) mature_added: u64,
@@ -87,6 +87,48 @@ impl Measured<'_> {
             .iter()
             .position(|&asked| asked == least)
             .expect("the detector counts the rule's pairs")
+    }
+
+    /// The same patterns, kept apart from the detector that measured them.
+    pub(crate) fn to_owned(&self) -> OwnedMeasured {
+        OwnedMeasured {
+            number: self.number,
+            dropped: self.dropped,
+            patterns: self.patterns.clone(),
+            held: self.held,
+            dots: self.dots.clone(),
+            pairs: self.pairs.to_vec(),
+        }
+    }
+}
+
+/// The patterns of one frame measured by another detector, until the rule sets read them.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedMeasured {
+    number: u32,
+    dropped: Dropped,
+    patterns: FramePatterns,
+    held: Option<HeldPattern>,
+    dots: Vec<DotArea>,
+    pairs: Vec<u8>,
+}
+
+impl OwnedMeasured {
+    /// The frame's number, from 1.
+    pub(crate) const fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// The patterns as the rule sets read them.
+    pub(crate) fn as_measured(&self) -> Measured<'_> {
+        Measured {
+            number: self.number,
+            dropped: self.dropped,
+            patterns: &self.patterns,
+            held: self.held,
+            dots: self.dots.clone(),
+            pairs: &self.pairs,
+        }
     }
 }
 

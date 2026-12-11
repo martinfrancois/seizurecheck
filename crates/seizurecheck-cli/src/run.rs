@@ -157,10 +157,17 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
     {
         return Err(NoVerdict::file(path, beyond));
     }
+    let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
+    if !stretches.is_empty() {
+        replay(path, &options, &stretches, &mut analyzer);
+    }
     let captured = analyzer.take_pictures();
-    let analysis = file_read
+    let Some(analysis) = file_read
         .finish(analyzer)
-        .map_err(|error| NoVerdict::file(path, error))?;
+        .map_err(|error| NoVerdict::file(path, error))?
+    else {
+        return check_using(check, input, false);
+    };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
     let frame_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
@@ -577,7 +584,10 @@ fn measure_fields(
             ));
         }
     };
-    let analysis = match (read.decoded.finish(analyzer), &stopped) {
+    let finished = read.decoded.finish(analyzer).map(|analysis| {
+        analysis.expect("an analysis of the fields measures patterns in full detail")
+    });
+    let analysis = match (finished, &stopped) {
         (Ok(analysis), _) => analysis,
         // The frames of the range give the verdict; the fields of it were never read.
         (Err(AnalysisError::NoFrameInTheTimeRange), Some(stopped)) => {
@@ -660,6 +670,47 @@ fn notices(
         .collect()
 }
 
+/// Reads the frames of `path` at `stretches`, positions from 0 and inclusive, again for the
+/// analysis's detailed pattern replay. A frame that can't be read ends the replay, and the
+/// analysis then asks for the whole file in full detail.
+fn replay(
+    path: &Path,
+    options: &Options,
+    stretches: &[(u64, u64)],
+    analyzer: &mut ParallelAnalyzer,
+) {
+    let Some(&(_, last)) = stretches.last() else {
+        return;
+    };
+    let Ok(mut video) = PresentedVideo::open_with(path, options, Presentation::StoredPictures)
+    else {
+        return;
+    };
+    thread::scope(|scope| {
+        let (sender, frames) = mpsc::sync_channel(FRAMES_AHEAD);
+        let reading = scope.spawn(move || {
+            let mut stretch = 0;
+            for position in 0..=last {
+                let Some(Ok(frame)) = video.next() else {
+                    break;
+                };
+                while stretches[stretch].1 < position {
+                    stretch += 1;
+                }
+                if position >= stretches[stretch].0 && sender.send((position, frame)).is_err() {
+                    break;
+                }
+            }
+        });
+        for (position, frame) in frames {
+            analyzer.replay(position, &frame);
+        }
+        reading
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    });
+}
+
 /// What decoding the file gave besides the frames.
 struct Decoded {
     /// Time from the first frame.
@@ -677,10 +728,9 @@ impl Decoded {
     /// Ends the analysis with the last frame shown as long as the file says. After a time range
     /// stopped the run, the analysis ends it at the end of the margin after the range
     /// (`docs/adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md`).
-    fn finish(&self, analyzer: ParallelAnalyzer) -> Result<Analysis, AnalysisError> {
-        analyzer
-            .finish(self.last_frame_ends)
-            .map(|result| result.expect("pattern bounds were checked after decoding"))
+    /// Gives `None` when pattern bounds stayed inconclusive after the replay.
+    fn finish(&self, analyzer: ParallelAnalyzer) -> Result<Option<Analysis>, AnalysisError> {
+        analyzer.finish(self.last_frame_ends)
     }
 
     /// The time range `range`, read with `margins`, as the report states it. Without --to the

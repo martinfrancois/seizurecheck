@@ -138,6 +138,7 @@ impl ParallelAnalyzer {
             let mut analyzer = Analyzer::new(rules, viewing, format)?.with_threads(threads)?;
             analyzer.measure_part(MeasurementPass::FlashAndBounds);
             analyzer.enable_async_pattern_bounds(pattern_workers);
+            analyzer.enable_pattern_replay(rules, viewing);
             let bytes = 6u64
                 .saturating_mul(u64::from(format.width))
                 .saturating_mul(u64::from(format.height));
@@ -194,6 +195,7 @@ impl ParallelAnalyzer {
         for analyzer in &mut self.analyzers {
             if analyzer.pass.uses_bounds() {
                 analyzer.unresolved = true;
+                analyzer.ledger = None;
             }
         }
         Ok(())
@@ -343,13 +345,39 @@ impl ParallelAnalyzer {
         })
     }
 
-    /// Returns all results in the requested order. An inconclusive bound returns `None` and
-    /// the source must be read again with the detailed detector.
+    /// The stretches of frames, by position from 0 and inclusive, in order, whose patterns
+    /// the analysis measures again in detail through [`Self::replay`] once every frame was
+    /// offered. `end` is the end of the last frame, as for [`Self::finish`].
+    pub fn replay_stretches(&mut self, end: Option<Timestamp>) -> Vec<(u64, u64)> {
+        self.analyzers
+            .iter_mut()
+            .flat_map(|analyzer| analyzer.replay_stretches(end))
+            .map(|(first, last)| (u64::from(first - 1), u64::from(last - 1)))
+            .collect()
+    }
+
+    /// Takes the frame at `position` again. Every frame of [`Self::replay_stretches`] comes
+    /// once, in order; a frame missing or not the one offered before leaves the bounds
+    /// inconclusive.
+    pub fn replay(&mut self, position: u64, frame: &Frame) {
+        let Some(number) = position.checked_add(1).and_then(|n| u32::try_from(n).ok()) else {
+            return;
+        };
+        for analyzer in &mut self.analyzers {
+            analyzer.replay(number, frame);
+        }
+    }
+
+    /// Returns all results in the requested order. An inconclusive bound that no replay
+    /// settled returns `None` and the source must be read again with the detailed detector.
     ///
     /// # Errors
     ///
     /// The errors of [`Analyzer::finish`] and [`Analyzer::finish_at`].
-    pub fn finish(self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
+    pub fn finish(mut self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
+        if !self.analyzers.iter_mut().all(Analyzer::settle_replay) {
+            return Ok(None);
+        }
         if !self.resolved()
             || self
                 .analyzers
@@ -464,10 +492,24 @@ mod tests {
     #[test]
     fn a_held_stripe_panel_requires_the_detailed_history() {
         let frames = pictures(true);
+        let mut direct =
+            Analyzer::new(&RULES, ViewingCondition::Default, *frames[0].format()).unwrap();
+        for frame in &frames {
+            direct.push(frame).unwrap();
+        }
+        let expected = direct.finish().unwrap();
         for threads in [4, 12] {
-            let grouped = grouped(&frames, threads);
-            assert!(!grouped.resolved());
-            assert_eq!(grouped.finish(None).unwrap(), None);
+            let unread = grouped(&frames, threads);
+            assert_eq!(unread.finish(None).unwrap(), None);
+            let mut grouped = grouped(&frames, threads);
+            let stretches = grouped.replay_stretches(None);
+            assert!(!stretches.is_empty());
+            for (first, last) in stretches {
+                for position in first..=last {
+                    grouped.replay(position, &frames[usize::try_from(position).unwrap()]);
+                }
+            }
+            assert_eq!(grouped.finish(None).unwrap().unwrap(), expected);
         }
     }
 
