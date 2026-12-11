@@ -5,6 +5,7 @@
 //! is scanned on its own and writes only the samples on it, and every pixel lies on one line of
 //! each direction, so the lines of a direction can be scanned in any order.
 
+use core::ops::Range;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
@@ -1260,7 +1261,6 @@ pub(super) fn covered_pixels_bounded(
                         dir,
                         plane,
                         width,
-                        dir.stride(width),
                         group,
                         &offsets,
                         gathered,
@@ -1512,7 +1512,6 @@ pub(super) fn covered_pixels_bounded_pair(
                         dir,
                         plane,
                         width,
-                        dir.stride(width),
                         group,
                         &offsets,
                         gathered,
@@ -1793,7 +1792,7 @@ pub(super) fn covered_union_within(
             }
             if dir != Direction::Rows {
                 gathered.resize(total, 0);
-                gather_group(dir, plane, width, stride, group, &offsets, &mut gathered);
+                gather_group(dir, plane, width, group, &offsets, &mut gathered);
             }
             let mut previous: Option<&[u32]> = None;
             for (i, &line) in group.iter().enumerate() {
@@ -2096,7 +2095,6 @@ impl StagedLines {
         staged: &mut [ChainSample],
     ) {
         let direction = self.direction;
-        let stride = direction.stride(width);
         let mut rest = staged;
         let mut jobs = Vec::new();
         let groups = self
@@ -2124,7 +2122,7 @@ impl StagedLines {
                 }
                 let gathered = &mut gathered[..total_len];
                 gather_group(
-                    direction, luminance, width, stride, group, &offsets, gathered,
+                    direction, luminance, width, group, &offsets, gathered,
                 );
                 let mut rest = of_group;
                 let mut previous = None;
@@ -2182,75 +2180,94 @@ fn gather_group(
     direction: Direction,
     luminance: &[u32],
     width: usize,
-    stride: usize,
     group: &[Line],
     offsets: &[usize; BAND_ROWS],
     gathered: &mut [u32],
 ) {
-    let count = group.len();
-    let all_top = group[0].row == 0 && group[count - 1].row == 0;
     match direction {
         Direction::Columns => gather_columns(luminance, width, group[0].column, gathered),
-        Direction::DownRight if all_top => {
-            let c0 = group[0].column;
-            let max_len = group[0].length;
-            for row in 0..max_len {
-                let col_start = c0 + row;
-                let active = count.min(width - col_start);
-                let src = &luminance[row * width + col_start..][..active];
-                for (k, &val) in src.iter().enumerate() {
-                    gathered[offsets[k] + row] = val;
-                }
-            }
+        Direction::DownRight | Direction::DownLeft => {
+            gather_diagonals(direction, luminance, width, group, offsets, gathered);
         }
-        Direction::DownRight if group[0].column == 0 && group[count - 1].column == 0 => {
-            let r0 = group[0].row;
-            let last = group[count - 1];
-            let rows = &luminance[r0 * width..(last.row + last.length) * width];
-            for (row_offset, src_row) in rows.chunks_exact(width).enumerate() {
-                let k_end = (row_offset + 1).min(count);
-                let k_start = (row_offset + 1).saturating_sub(width);
-                for k in k_start..k_end {
-                    let step = row_offset - k;
-                    gathered[offsets[k] + step] = src_row[step];
-                }
-            }
+        Direction::Rows => gather_lines(direction, luminance, width, group, offsets, 0..usize::MAX, gathered),
+    }
+}
+
+/// Copies the samples of `group`'s lines on the frame rows in `rows`, one line at a time.
+fn gather_lines(
+    direction: Direction,
+    luminance: &[u32],
+    width: usize,
+    group: &[Line],
+    offsets: &[usize; BAND_ROWS],
+    rows: Range<usize>,
+    gathered: &mut [u32],
+) {
+    let stride = direction.stride(width);
+    for (k, line) in group.iter().enumerate() {
+        let (first, end) = if direction == Direction::Rows {
+            (0, line.length)
+        } else {
+            let first = rows.start.saturating_sub(line.row).min(line.length);
+            (first, rows.end.saturating_sub(line.row).clamp(first, line.length))
+        };
+        let start = line.pixel(direction, width, first);
+        let dst = &mut gathered[offsets[k] + first..offsets[k] + end];
+        for (at, slot) in dst.iter_mut().enumerate() {
+            *slot = luminance[start + at * stride];
         }
-        Direction::DownLeft if all_top => {
-            let c0 = group[0].column;
-            let max_len = group[count - 1].length;
-            for row in 0..max_len {
-                let k_start = row.saturating_sub(c0);
-                let col_start = c0 + k_start - row;
-                let active = count - k_start;
-                let src = &luminance[row * width + col_start..][..active];
-                for (i, &val) in src.iter().enumerate() {
-                    gathered[offsets[k_start + i] + row] = val;
-                }
-            }
+    }
+}
+
+/// Gathers diagonals through a tile of [`BAND_ROWS`] frame rows when the group's lines are
+/// adjacent on every row and all of them cross the tile; the other rows go line by line.
+fn gather_diagonals(
+    direction: Direction,
+    luminance: &[u32],
+    width: usize,
+    group: &[Line],
+    offsets: &[usize; BAND_ROWS],
+    gathered: &mut [u32],
+) {
+    let rightward = direction == Direction::DownRight;
+    let key = |line: &Line| {
+        if rightward {
+            line.column.cast_signed() - line.row.cast_signed()
+        } else {
+            (line.column + line.row).cast_signed()
         }
-        Direction::DownLeft
-            if group[0].column == width - 1 && group[count - 1].column == width - 1 =>
-        {
-            let r0 = group[0].row;
-            let last = group[count - 1];
-            let rows = &luminance[r0 * width..(last.row + last.length) * width];
-            for (row_offset, src_row) in rows.chunks_exact(width).enumerate() {
-                let k_end = (row_offset + 1).min(count);
-                let k_start = (row_offset + 1).saturating_sub(width);
-                for k in k_start..k_end {
-                    let step = row_offset - k;
-                    gathered[offsets[k] + step] = src_row[width - 1 - step];
-                }
-            }
+    };
+    let first = group[0];
+    let ascending = group
+        .iter()
+        .zip(0_isize..)
+        .all(|(line, k)| key(line) == key(&first) + k);
+    let descending = group
+        .iter()
+        .zip(0_isize..)
+        .all(|(line, k)| key(line) == key(&first) - k);
+    let top = group.iter().map(|line| line.row).max().unwrap_or(0);
+    let bottom = group.iter().map(|line| line.row + line.length).min().unwrap_or(0);
+    if group.len() != BAND_ROWS || !(ascending || descending) || bottom < top + BAND_ROWS {
+        gather_lines(direction, luminance, width, group, offsets, 0..usize::MAX, gathered);
+        return;
+    }
+    let tiled_end = top + (bottom - top) / BAND_ROWS * BAND_ROWS;
+    gather_lines(direction, luminance, width, group, offsets, 0..top, gathered);
+    gather_lines(direction, luminance, width, group, offsets, tiled_end..usize::MAX, gathered);
+    let mut tile = [[0_u32; BAND_ROWS]; BAND_ROWS];
+    for tile_top in (top..tiled_end).step_by(BAND_ROWS) {
+        for (row, tile_row) in (tile_top..).zip(tile.iter_mut()) {
+            let steps = row - first.row;
+            let column = if rightward { first.column + steps } else { first.column - steps };
+            let leftmost = if ascending { column } else { column + 1 - BAND_ROWS };
+            tile_row.copy_from_slice(&luminance[row * width + leftmost..][..BAND_ROWS]);
         }
-        _ => {
-            for (k, line) in group.iter().enumerate() {
-                let first = line.pixel(direction, width, 0);
-                let dst = &mut gathered[offsets[k]..offsets[k] + line.length];
-                for (at, slot) in dst.iter_mut().enumerate() {
-                    *slot = luminance[first + at * stride];
-                }
+        for (k, line) in group.iter().enumerate() {
+            let lane = if ascending { k } else { BAND_ROWS - 1 - k };
+            let dst = &mut gathered[offsets[k] + tile_top - line.row..][..BAND_ROWS];
+            for (slot, tile_row) in dst.iter_mut().zip(&tile) {
+                *slot = tile_row[lane];
             }
         }
     }
@@ -2370,8 +2387,8 @@ impl Chains {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        ChainLimits, ChainSample, DIRECTIONS, Direction, EVEN, Edge, Line, StagedLines, find_edges,
-        lines, scan_line, within,
+        BAND_ROWS, ChainLimits, ChainSample, DIRECTIONS, Direction, EVEN, Edge, Line, StagedLines,
+        find_edges, gather_group, lines, scan_line, within,
     };
     use crate::bands::Bands;
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
@@ -2393,6 +2410,33 @@ pub(crate) mod tests {
 
     fn cd(value: u32) -> u32 {
         value * LUMINANCE_UNITS_PER_CD_M2
+    }
+
+    #[test]
+    fn gathered_groups_hold_the_pixels_of_their_lines() {
+        for (width, height) in [(37, 53), (53, 37), (16, 16), (48, 33), (5, 70)] {
+            let frame: Vec<u32> = (0..width * height).map(|pixel| pixel as u32 * 7 + 1).collect();
+            for direction in DIRECTIONS.into_iter().filter(|&direction| direction != Direction::Rows) {
+                let all: Vec<Line> = lines(direction, width, height).collect();
+                for group in all.chunks(BAND_ROWS) {
+                    let mut offsets = [0; BAND_ROWS];
+                    let mut total = 0;
+                    for (offset, line) in offsets.iter_mut().zip(group) {
+                        *offset = total;
+                        total += line.length;
+                    }
+                    let mut gathered = vec![0; total];
+                    gather_group(direction, &frame, width, group, &offsets, &mut gathered);
+                    let expected: Vec<u32> = group
+                        .iter()
+                        .flat_map(|line| {
+                            (0..line.length).map(|at| frame[line.pixel(direction, width, at)])
+                        })
+                        .collect();
+                    assert_eq!(gathered, expected, "{direction:?} at {width} x {height}");
+                }
+            }
+        }
     }
 
     /// Light stripes of `light` samples on a dark ground of `dark` samples, `stripes` times,
