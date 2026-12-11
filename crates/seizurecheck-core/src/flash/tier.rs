@@ -176,59 +176,85 @@ impl RunStrengths {
     }
 
     /// What the pixels with at least `runs` runs from `window_from` on show
-    /// at frame `now`, where `counter` holds their runs.
+    /// at frame `now`, where `counter` holds their runs. The bands of
+    /// `bands` measure their own pixels, and their areas join in any order.
     pub(crate) fn measure(
         &self,
         counter: &Counter,
         runs: usize,
         window_from: FrameNumber,
         now: FrameNumber,
+        bands: &Bands,
     ) -> Flashing {
-        let mut flashing = Flashing {
+        let empty = || Flashing {
             strong: FlashArea::default(),
             run_started: false,
             run_started_without_pauses: false,
         };
+        let join = |all: Flashing, band: Flashing| Flashing {
+            strong: all.strong.join(band.strong),
+            run_started: all.run_started | band.run_started,
+            run_started_without_pauses: all.run_started_without_pauses
+                | band.run_started_without_pauses,
+        };
         if !counter.pauses_matter(window_from) {
             // Without a pause inside the window every reading has the same
             // runs.
-            counter.for_each_with_runs(runs, window_from, |pixel, column, row| {
-                flashing.run_started |= counter.run_frame(pixel, 0) == now;
-                if self.strong[pixel] >= window_from {
-                    flashing.strong.include(column, row);
-                }
-            });
+            let mut flashing = counter
+                .fold_bands_with_runs(
+                    runs,
+                    window_from,
+                    bands,
+                    empty,
+                    |flashing, pixel, column, row| {
+                        flashing.run_started |= counter.run_frame(pixel, 0) == now;
+                        if self.strong[pixel] >= window_from {
+                            flashing.strong.include(column, row);
+                        }
+                    },
+                )
+                .into_iter()
+                .fold(empty(), join);
             flashing.run_started_without_pauses = flashing.run_started;
             flashing.strong.under = [flashing.strong.pixels; RunReadings::COUNT];
             return flashing;
         }
         let place = runs - 1;
-        counter.for_each_with_runs(runs, window_from, |pixel, column, row| {
-            let started = counter.run_frame(pixel, 0) == now;
-            flashing.run_started |= started;
-            let has_runs_without_pauses =
-                counter.run_counts_under(pixel, place, RunReadings::WITHOUT_PAUSES);
-            flashing.run_started_without_pauses |= started
-                && has_runs_without_pauses
-                && counter.run_counts_under(pixel, 0, RunReadings::WITHOUT_PAUSES);
-            let strong = self.strong[pixel];
-            if strong >= window_from {
-                // A strong run that started after a pause is no run under the
-                // lenient reading: its members continue a run older than the
-                // window, which is no strong run of the window. A newer
-                // strong run would have taken its place here.
-                let strong_without_pauses =
-                    has_runs_without_pauses && !self.strong_after_a_pause[pixel];
-                flashing.strong.include(column, row);
-                flashing.strong.count_under([
-                    true,
-                    strong_without_pauses,
-                    true,
-                    strong_without_pauses,
-                ]);
-            }
-        });
-        flashing
+        counter
+            .fold_bands_with_runs(
+                runs,
+                window_from,
+                bands,
+                empty,
+                |flashing, pixel, column, row| {
+                    let started = counter.run_frame(pixel, 0) == now;
+                    flashing.run_started |= started;
+                    let has_runs_without_pauses =
+                        counter.run_counts_under(pixel, place, RunReadings::WITHOUT_PAUSES);
+                    flashing.run_started_without_pauses |= started
+                        && has_runs_without_pauses
+                        && counter.run_counts_under(pixel, 0, RunReadings::WITHOUT_PAUSES);
+                    let strong = self.strong[pixel];
+                    if strong >= window_from {
+                        // A strong run that started after a pause is no run
+                        // under the lenient reading: its members continue a
+                        // run older than the window, which is no strong run
+                        // of the window. A newer strong run would have taken
+                        // its place here.
+                        let strong_without_pauses =
+                            has_runs_without_pauses && !self.strong_after_a_pause[pixel];
+                        flashing.strong.include(column, row);
+                        flashing.strong.count_under([
+                            true,
+                            strong_without_pauses,
+                            true,
+                            strong_without_pauses,
+                        ]);
+                    }
+                },
+            )
+            .into_iter()
+            .fold(empty(), join)
     }
 }
 

@@ -254,7 +254,7 @@ impl TierState {
         let window_from = newest.window_from;
         let flashing = self
             .strengths
-            .measure(counter, entry_runs, window_from, newest.number);
+            .measure(counter, entry_runs, window_from, newest.number, bands);
         let tier_use = match &mut self.open {
             Some(tier_use) => tier_use,
             open @ None => {

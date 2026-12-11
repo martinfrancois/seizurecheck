@@ -217,7 +217,7 @@ impl FlashArea {
     }
 
     /// The flash area of the pixels of both areas, which share no pixel.
-    fn join(self, other: Self) -> Self {
+    pub(crate) fn join(self, other: Self) -> Self {
         let mut under = self.under;
         for (under, other) in under.iter_mut().zip(other.under) {
             *under += other;
@@ -885,49 +885,101 @@ impl Counter {
         if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
             return;
         }
+        let width = usize::try_from(self.width).expect("a width fits in usize");
+        let band_pixels = width * crate::bands::BAND_ROWS;
+        for (band_idx, band_slice) in self.places[asked.place].chunks(band_pixels).enumerate() {
+            self.visit_band_with_runs(asked.place, band_idx, band_slice, window_from, &mut visit);
+        }
+    }
+
+    /// [`Self::for_each_with_runs`] on the threads of `bands`: each band
+    /// visits its own pixels in row order into a state that `init` makes,
+    /// and the states come back in the order of the bands that have a
+    /// pixel with the runs.
+    ///
+    /// # Panics
+    ///
+    /// When `runs` is zero or exceeds the retained ring capacity.
+    pub(crate) fn fold_bands_with_runs<R: Send>(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        bands: &Bands,
+        init: impl Fn() -> R + Sync,
+        visit: impl Fn(&mut R, usize, u32, u32) + Sync,
+    ) -> Vec<R> {
+        let asked = self.asked_place(runs);
+        if self.places.is_empty() || asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
+            return Vec::new();
+        }
+        let jobs: Vec<_> = bands
+            .of(&self.places[asked.place])
+            .enumerate()
+            .filter(|&(band_idx, _)| self.band_newest[band_idx][asked.place] >= window_from)
+            .collect();
+        bands.run(jobs, |(band_idx, band_slice)| {
+            let mut state = init();
+            self.visit_band_with_runs(
+                asked.place,
+                band_idx,
+                band_slice,
+                window_from,
+                &mut |pixel, column, row| visit(&mut state, pixel, column, row),
+            );
+            state
+        })
+    }
+
+    /// Calls `visit` for every pixel of the band at `band_idx`, whose runs
+    /// at `place` are `band_slice`, that has a run there from `window_from`
+    /// on, in row order.
+    fn visit_band_with_runs(
+        &self,
+        place: usize,
+        band_idx: usize,
+        band_slice: &[Run],
+        window_from: FrameNumber,
+        visit: &mut impl FnMut(usize, u32, u32),
+    ) {
+        if self.band_newest[band_idx][place] < window_from {
+            return;
+        }
         let min_packed = window_from << Run::FLAG_BITS;
         let width = usize::try_from(self.width).expect("a width fits in usize");
         let band_pixels = width * crate::bands::BAND_ROWS;
-        let plane = &self.places[asked.place];
-        for (band_idx, band_slice) in plane.chunks(band_pixels).enumerate() {
-            if self.band_newest[band_idx][asked.place] < window_from {
-                continue;
-            }
-            let uniform_band = &self.uniform[band_idx];
-            let num_blocks = uniform_band.len();
-            let place_newest =
-                &self.block_newest[band_idx][asked.place * num_blocks..][..num_blocks];
-            let band_base = band_idx * band_pixels;
-            let first_row = Bands::first_row(band_idx);
-            for (row_offset, row_runs) in band_slice.chunks_exact(width).enumerate() {
-                let row = u32::try_from(first_row + row_offset).expect("a row fits in 32 bits");
-                let mut col = 0_usize;
-                while col < width {
-                    let in_band = row_offset * width + col;
-                    let len = (RING_BLOCK - in_band % RING_BLOCK).min(width - col);
-                    let block_idx = in_band / RING_BLOCK;
-                    if place_newest[block_idx] >= window_from {
-                        if uniform_band[block_idx] {
-                            let rep = band_slice[block_idx * RING_BLOCK];
-                            if rep.0 >= min_packed {
-                                for dx in 0..len {
-                                    let column =
-                                        u32::try_from(col + dx).expect("a column fits in 32 bits");
-                                    visit(band_base + in_band + dx, column, row);
-                                }
+        let uniform_band = &self.uniform[band_idx];
+        let num_blocks = uniform_band.len();
+        let place_newest = &self.block_newest[band_idx][place * num_blocks..][..num_blocks];
+        let band_base = band_idx * band_pixels;
+        let first_row = Bands::first_row(band_idx);
+        for (row_offset, row_runs) in band_slice.chunks_exact(width).enumerate() {
+            let row = u32::try_from(first_row + row_offset).expect("a row fits in 32 bits");
+            let mut col = 0_usize;
+            while col < width {
+                let in_band = row_offset * width + col;
+                let len = (RING_BLOCK - in_band % RING_BLOCK).min(width - col);
+                let block_idx = in_band / RING_BLOCK;
+                if place_newest[block_idx] >= window_from {
+                    if uniform_band[block_idx] {
+                        let rep = band_slice[block_idx * RING_BLOCK];
+                        if rep.0 >= min_packed {
+                            for dx in 0..len {
+                                let column =
+                                    u32::try_from(col + dx).expect("a column fits in 32 bits");
+                                visit(band_base + in_band + dx, column, row);
                             }
-                        } else {
-                            for (dx, &run) in row_runs[col..col + len].iter().enumerate() {
-                                if run.0 >= min_packed {
-                                    let column =
-                                        u32::try_from(col + dx).expect("a column fits in 32 bits");
-                                    visit(band_base + in_band + dx, column, row);
-                                }
+                        }
+                    } else {
+                        for (dx, &run) in row_runs[col..col + len].iter().enumerate() {
+                            if run.0 >= min_packed {
+                                let column =
+                                    u32::try_from(col + dx).expect("a column fits in 32 bits");
+                                visit(band_base + in_band + dx, column, row);
                             }
                         }
                     }
-                    col += len;
                 }
+                col += len;
             }
         }
     }
