@@ -376,12 +376,7 @@ fn analyzer_for(
         .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator)));
     let estimate = memory::needed_at_most(format.width, format.height, fps, &check.rule_sets);
     let pixels = u64::from(format.width) * u64::from(format.height);
-    // Each pattern rule can use two detectors. Each keeps 32 recent luminance planes
-    // and each work queue holds up to 16 input pictures, at six bytes per pixel.
-    let rules = u64::try_from(check.rule_sets.len()).expect("the selected rules fit in 64 bits");
-    let queues = pixels
-        .saturating_mul(rules)
-        .saturating_mul(2 * 32 * 4 + 2 * (16 + 32) * 6);
+    let queues = parallel_buffer_bytes(pixels, check.rule_sets.len(), check.threads.get());
     let reserve = estimate.saturating_mul(2).saturating_add(queues);
     let parallel = parallel
         && check.time_range.is_none()
@@ -407,6 +402,18 @@ fn analyzer_for(
         parallel,
         image_bytes,
     )
+}
+
+/// Recent luminance for two pattern detectors per rule, plus 16 queued pictures and
+/// 32 recent pictures per worker. A decoded picture holds up to six bytes per pixel.
+fn parallel_buffer_bytes(pixels: u64, rules: usize, threads: usize) -> u64 {
+    let rules = u64::try_from(rules).expect("the selected rules fit in 64 bits");
+    let threads = u64::try_from(threads).expect("the thread count fits in 64 bits");
+    let possible_workers = rules.saturating_mul(2);
+    let workers = possible_workers.min(threads);
+    let history = rules.saturating_mul(2 * 32 * 4);
+    let pictures = workers.saturating_mul((16 + 32) * 6);
+    pixels.saturating_mul(history.saturating_add(pictures))
 }
 
 fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
@@ -1176,6 +1183,18 @@ fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_parallel_reserve_counts_only_workers_the_thread_budget_can_start() {
+        assert_eq!(super::parallel_buffer_bytes(1, 6, 4), 2_688);
+        assert_eq!(super::parallel_buffer_bytes(1, 6, 8), 3_840);
+        assert_eq!(super::parallel_buffer_bytes(1, 6, 24), 4_992);
+        assert_eq!(super::parallel_buffer_bytes(1, 1, 24), 832);
+        assert_eq!(
+            super::parallel_buffer_bytes(u64::MAX, usize::MAX, usize::MAX),
+            u64::MAX
+        );
+    }
+
     use std::path::PathBuf;
 
     use seizurecheck_decode::Backdrop;

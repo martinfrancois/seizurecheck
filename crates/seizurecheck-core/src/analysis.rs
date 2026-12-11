@@ -178,6 +178,14 @@ enum MeasurementPass {
     Flash,
     /// Prove area limits from the spatial and temporal bounds.
     Bounds,
+    /// Measure flashes and prove the pattern limits from their shared photometry.
+    FlashAndBounds,
+}
+
+impl MeasurementPass {
+    const fn uses_bounds(self) -> bool {
+        matches!(self, Self::Bounds | Self::FlashAndBounds)
+    }
 }
 
 /// What [`Analyzer::offer`] did with a frame.
@@ -236,11 +244,11 @@ impl Analyzer {
             .flat_map(|p| [p.stationary_area, p.changing_area])
             .collect();
         let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
-        let mut frame_drops = Vec::<crate::pattern::Dropped>::new();
+        let mut bounds = Vec::<(crate::pattern::Dropped, u64)>::new();
         for stage in &mut self.patterns {
-            let dropped = if let Some(detector) = stage.detector.as_mut() {
+            let result = if let Some(detector) = stage.detector.as_mut() {
                 let photo = &self.photometries[stage.key.photometry];
-                let Some(dropped) = detector.check_bound(
+                let Some(areas) = detector.check_bound(
                     number,
                     timeline,
                     self.offered_end
@@ -256,14 +264,14 @@ impl Analyzer {
                     self.unresolved = true;
                     return;
                 };
-                dropped
+                areas
             } else {
-                frame_drops[stage
+                bounds[stage
                     .stand_in
                     .expect("an inactive detector has a stand-in")
                     .index]
             };
-            frame_drops.push(dropped);
+            bounds.push(result);
         }
         let reported = self.gate.reports(FrameTime {
             frame: self.gate.position(number),
@@ -271,7 +279,10 @@ impl Analyzer {
         });
         for rule in &mut self.rules {
             if let Some(state) = &mut rule.pattern {
-                state.track_dropped(number, frame_drops[state.detector], pixels, reported);
+                let (dropped, young) = bounds[state.detector];
+                state.track_dropped(number, dropped, pixels, reported);
+                // A certified frame has too few mature pixels to discard an open short exposure.
+                state.track_short(number, young, 0, pixels, reported);
             }
         }
     }
@@ -390,7 +401,7 @@ impl Analyzer {
         frame: &Frame,
         next: Option<Timestamp>,
     ) -> Result<Offered, AnalysisError> {
-        if self.pass == MeasurementPass::Bounds
+        if self.pass.uses_bounds()
             && self
                 .offered_end
                 .is_some_and(|expected| expected != frame.timestamp())
@@ -478,7 +489,11 @@ impl Analyzer {
         // photometry history still holds the frame before, which every lookback reaches.
         self.admit_transitions(number, at);
         self.count_runs(false);
-        self.check_patterns(frame.timestamp());
+        if self.pass == MeasurementPass::FlashAndBounds {
+            self.check_pattern_bounds(frame.timestamp());
+        } else {
+            self.check_patterns(frame.timestamp());
+        }
         self.frames += 1;
         Ok(())
     }
