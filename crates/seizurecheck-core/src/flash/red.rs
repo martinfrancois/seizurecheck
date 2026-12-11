@@ -150,23 +150,37 @@ pub(crate) fn detect<C: CodeValues>(
         transitions.fill(None);
         return detected;
     }
+    const BLOCK: usize = 64;
     let mut last_now = None;
     let mut last_pair = None;
-    for (pixel, transition_of_pixel) in transitions.iter_mut().enumerate() {
-        let found = transition(
-            pixel,
-            now,
-            earlier,
-            photometer,
-            distance,
-            &mut last_now,
-            &mut last_pair,
-        );
-        if let Some(found) = found {
-            detected.any = true;
-            detected.against_black |= found.against_black;
+    for (block, transitions_of_block) in transitions.chunks_mut(BLOCK).enumerate() {
+        let first = block * BLOCK;
+        let len = transitions_of_block.len();
+        let now_flags = &now.saturated_red[first..][..len];
+        // A pixel on the same side of the saturated-red test in every frame has no transition.
+        if earlier
+            .iter()
+            .all(|frame| &frame.saturated_red[first..][..len] == now_flags)
+        {
+            transitions_of_block.fill(None);
+            continue;
         }
-        *transition_of_pixel = found.map(|found| found.direction);
+        for (offset, transition_of_pixel) in transitions_of_block.iter_mut().enumerate() {
+            let found = transition(
+                first + offset,
+                now,
+                earlier,
+                photometer,
+                distance,
+                &mut last_now,
+                &mut last_pair,
+            );
+            if let Some(found) = found {
+                detected.any = true;
+                detected.against_black |= found.against_black;
+            }
+            *transition_of_pixel = found.map(|found| found.direction);
+        }
     }
     detected
 }
@@ -493,6 +507,41 @@ pub(crate) fn detect_single_channel<C: CodeValues>(
     added
 }
 
+/// Whether a non-red leg on `channel` that moved from `shown` to `seen` can never reach a
+/// saturated red in the content's own primaries by going on along that channel: either it
+/// moves away from red, or even the extreme code value of the channel stays below
+/// `R >= 4 * (G + B)` with the other two components held.
+#[inline]
+fn leg_is_doomed_8(
+    channel: Channel,
+    shown: [u8; 3],
+    seen: [u8; 3],
+    table: &[u32; 256],
+    min_light: u64,
+    max_light: u64,
+) -> bool {
+    match channel {
+        Channel::Red => {
+            seen[0] < shown[0]
+                || max_light
+                    < 4 * (u64::from(table[usize::from(seen[1])])
+                        + u64::from(table[usize::from(seen[2])]))
+        }
+        Channel::Green => {
+            seen[1] > shown[1] || {
+                let r = u64::from(table[usize::from(seen[0])]);
+                r == 0 || r < 4 * (min_light + u64::from(table[usize::from(seen[2])]))
+            }
+        }
+        Channel::Blue => {
+            seen[2] > shown[2] || {
+                let r = u64::from(table[usize::from(seen[0])]);
+                r == 0 || r < 4 * (u64::from(table[usize::from(seen[1])]) + min_light)
+            }
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "specialized 8-bit single-channel band scan"
@@ -594,36 +643,12 @@ fn detect_single_channel_8(
                 } else {
                     Channel::Blue
                 };
-                if own_test && !b_red && !n_red {
-                    let doomed = match channel {
-                        Channel::Red => {
-                            seen[0] < shown[0]
-                                || max_light
-                                    < 4 * (u64::from(table[usize::from(seen[1])])
-                                        + u64::from(table[usize::from(seen[2])]))
-                        }
-                        Channel::Green => {
-                            if seen[1] > shown[1] {
-                                true
-                            } else {
-                                let r = u64::from(table[usize::from(seen[0])]);
-                                r == 0
-                                    || r < 4 * (min_light + u64::from(table[usize::from(seen[2])]))
-                            }
-                        }
-                        Channel::Blue => {
-                            if seen[2] > shown[2] {
-                                true
-                            } else {
-                                let r = u64::from(table[usize::from(seen[0])]);
-                                r == 0
-                                    || r < 4 * (u64::from(table[usize::from(seen[1])]) + min_light)
-                            }
-                        }
-                    };
-                    if doomed {
-                        continue;
-                    }
+                if own_test
+                    && !b_red
+                    && !n_red
+                    && leg_is_doomed_8(channel, shown, seen, table, min_light, max_light)
+                {
+                    continue;
                 }
                 active_word |= 1_u64 << offset;
                 word_changed = true;
@@ -704,36 +729,12 @@ fn detect_single_channel_8(
                 // cannot possibly reach `R > 0 && R >= 4*(G + B)` by continuing along its
                 // channel can never emit, and any reversal or channel switch overwrites
                 // `continuous_from`. Skipping it avoids reading or writing `legs[i]`.
-                if own_test && !b_red && !n_red {
-                    let doomed = match channel {
-                        Channel::Red => {
-                            seen[0] < shown[0]
-                                || max_light
-                                    < 4 * (u64::from(table[usize::from(seen[1])])
-                                        + u64::from(table[usize::from(seen[2])]))
-                        }
-                        Channel::Green => {
-                            if seen[1] > shown[1] {
-                                true
-                            } else {
-                                let r = u64::from(table[usize::from(seen[0])]);
-                                r == 0
-                                    || r < 4 * (min_light + u64::from(table[usize::from(seen[2])]))
-                            }
-                        }
-                        Channel::Blue => {
-                            if seen[2] > shown[2] {
-                                true
-                            } else {
-                                let r = u64::from(table[usize::from(seen[0])]);
-                                r == 0
-                                    || r < 4 * (u64::from(table[usize::from(seen[1])]) + min_light)
-                            }
-                        }
-                    };
-                    if doomed {
-                        continue;
-                    }
+                if own_test
+                    && !b_red
+                    && !n_red
+                    && leg_is_doomed_8(channel, shown, seen, table, min_light, max_light)
+                {
+                    continue;
                 }
                 active_word |= bit;
                 word_changed = true;
@@ -750,6 +751,20 @@ fn detect_single_channel_8(
                 distance,
                 &mut transitions[i],
             );
+            // A leg that has emitted nothing, did not start at a saturated red and cannot reach
+            // one along its channel ends without emitting, and its next start overwrites all of
+            // it, as for a leg never started.
+            let leg = &mut legs[i];
+            if own_test
+                && !n_red
+                && !leg.emitted()
+                && !leg.origin_red()
+                && leg_is_doomed_8(channel, shown, seen, table, min_light, max_light)
+            {
+                leg.channel = None;
+                active_word &= !bit;
+                word_changed = true;
+            }
         }
         if word_changed {
             active[block_idx] = active_word;
@@ -1278,6 +1293,95 @@ impl ExcursionSource for ShareStates {
     }
 }
 
+/// The light of 8-bit code values in the content's own primaries.
+#[inline]
+fn light_8(table: &[u32; 256], code: [u8; 3]) -> [u64; 3] {
+    code.map(|c| u64::from(table[usize::from(c)]))
+}
+
+/// [`compare_shares`] on own-primaries light from a 256-entry table: entries are at most
+/// 2^30, so each product stays below 2^61.
+#[inline]
+fn compare_shares_8(
+    [red, green, blue]: [u64; 3],
+    [other_red, other_green, other_blue]: [u64; 3],
+) -> Ordering {
+    (red * (other_green + other_blue)).cmp(&(other_red * (green + blue)))
+}
+
+/// [`ShareExtrema::advance`] for a pixel after a falling red transition and a sample with
+/// light that is no saturated red, where no chromaticity decides. Returns `false`, with the
+/// state untouched, when the turning point is a saturated red, whose distance decides.
+#[inline]
+fn after_falling_not_red_8(
+    hot: &mut HotShare8,
+    origin_frame: &mut FrameNumber,
+    cold: &mut ColdShare8,
+    shown: [u8; 3],
+    seen: [u8; 3],
+    table: &[u32; 256],
+    number: FrameNumber,
+) -> bool {
+    let countered = hot.phase == PHASE_AFTER_FALLING_COUNTERED;
+    let seen_light = light_8(table, seen);
+    if compare_shares_8(seen_light, light_8(table, cold.extreme)) != Ordering::Greater {
+        if countered && shown == hot.turning {
+            *origin_frame = number - 1;
+        }
+        cold.extreme = seen;
+        cold.extreme_frame = number;
+        hot.phase = PHASE_AFTER_FALLING;
+        return true;
+    }
+    if countered {
+        let turning_light = light_8(table, hot.turning);
+        let [red, green, blue] = turning_light;
+        if red > 0 && red >= 4 * (green + blue) {
+            return false;
+        }
+        if shown == cold.extreme {
+            cold.extreme_frame = number - 1;
+        }
+        if compare_shares_8(seen_light, turning_light) == Ordering::Less {
+            if shown == hot.turning {
+                *origin_frame = number - 1;
+            }
+            return true;
+        }
+    } else if shown == cold.extreme {
+        cold.extreme_frame = number - 1;
+    }
+    hot.turning = seen;
+    *origin_frame = number;
+    hot.phase = PHASE_AFTER_FALLING_COUNTERED;
+    true
+}
+
+/// [`ShareExtrema::advance`] for a pixel after a rising red transition and a sample with
+/// light that is no saturated red, when the sample's share reaches the extreme. Returns
+/// `false`, with the state untouched, when it falls short, where the distance decides.
+#[inline]
+fn after_rising_not_red_8(
+    hot: &mut HotShare8,
+    origin_frame: &mut FrameNumber,
+    cold: &mut ColdShare8,
+    shown: [u8; 3],
+    seen: [u8; 3],
+    table: &[u32; 256],
+    number: FrameNumber,
+) -> bool {
+    if compare_shares_8(light_8(table, seen), light_8(table, cold.extreme)) == Ordering::Less {
+        return false;
+    }
+    if hot.phase == PHASE_AFTER_RISING_COUNTERED && shown == hot.turning {
+        *origin_frame = number - 1;
+    }
+    cold.extreme = seen;
+    cold.extreme_frame = number;
+    hot.phase = PHASE_AFTER_RISING;
+    true
+}
+
 /// Specialized 8-bit own-primaries band loop using the 4-byte hot slice and 64-bit share
 /// comparisons (no `i128`, no cold/origin-slice access on ordinary rejected non-red pixels).
 #[expect(
@@ -1407,6 +1511,32 @@ pub(crate) fn detect_share_extrema_8_own(
                             origins[i] = number;
                         }
                         continue;
+                    }
+                    PHASE_AFTER_FALLING | PHASE_AFTER_FALLING_COUNTERED => {
+                        if after_falling_not_red_8(
+                            h,
+                            &mut origins[i],
+                            &mut cold[i],
+                            shown,
+                            seen,
+                            table,
+                            number,
+                        ) {
+                            continue;
+                        }
+                    }
+                    PHASE_AFTER_RISING | PHASE_AFTER_RISING_COUNTERED => {
+                        if after_rising_not_red_8(
+                            h,
+                            &mut origins[i],
+                            &mut cold[i],
+                            shown,
+                            seen,
+                            table,
+                            number,
+                        ) {
+                            continue;
+                        }
                     }
                     _ => {}
                 }
