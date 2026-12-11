@@ -5,6 +5,7 @@ mod lattice;
 
 use super::super::scan::LEAST_PAIRS;
 use crate::bands::{BAND_ROWS, Bands};
+use crate::flash::detection::FastCritical;
 use crate::rule_set::CriticalDifference;
 use core::cmp::Ordering;
 use core::ops::Range;
@@ -221,33 +222,50 @@ impl LineScan {
         let Some((&first, rest)) = samples.split_first() else {
             return;
         };
+        let fast = FastCritical::new(critical);
         let (mut previous, mut last) = (first, first);
         let mut first_edge = 0;
         let mut first_rises = false;
+        // 0 = pair unchecked, 1 = qualifies, 2 = below critical difference.
+        let mut pair_state = 0_u8;
         for (offset, &value) in rest.iter().enumerate() {
             if value == last {
                 continue;
             }
             let at = offset + 1;
             if value == previous {
-                // Returning to the preceding level gives the first pair of alternating edges.
-                if self.edges.is_empty() {
-                    self.edges
-                        .push(u32::try_from(first_edge).expect("a frame dimension fits in u32"));
+                if pair_state == 0 {
+                    let (lo, hi) = if previous < last {
+                        (previous, last)
+                    } else {
+                        (last, previous)
+                    };
+                    pair_state = if fast.is_reached(lo, hi) { 1 } else { 2 };
                 }
-                self.edges
-                    .push(u32::try_from(at).expect("a frame dimension fits in u32"));
+                if pair_state == 1 {
+                    // Returning to the preceding level gives the first pair of alternating edges.
+                    if self.edges.is_empty() {
+                        self.edges.push(
+                            u32::try_from(first_edge).expect("a frame dimension fits in u32"),
+                        );
+                    }
+                    self.edges
+                        .push(u32::try_from(at).expect("a frame dimension fits in u32"));
+                }
             } else {
                 if !self.edges.is_empty() {
                     self.finish_levels(previous, last, first_rises, critical);
                 }
                 first_edge = at;
                 first_rises = value > last;
+                pair_state = 0;
             }
             previous = last;
             last = value;
         }
-        self.finish_levels(previous, last, first_rises, critical);
+        if !self.edges.is_empty() {
+            self.finish_levels(previous, last, first_rises, critical);
+        }
     }
 
     /// Reads `samples` (reusing the previous adjacent line's parse or matched
@@ -351,19 +369,34 @@ pub(super) fn possible_cross(
     critical: CriticalDifference,
     bands: &Bands,
 ) -> bool {
-    let rows: Vec<_> = plane.chunks_exact(width).collect();
-    let row_ranges: Vec<Vec<_>> = bands.run_init(rows, LineScan::default, |scan, samples| {
-        scan.raw.clear();
-        scan.read_slice_into_raw(samples, critical);
-        scan.raw
-            .runs
-            .iter()
-            .map(|run| {
-                let positions = &scan.raw.positions[run.range()];
-                positions[0] as usize..*positions.last().unwrap() as usize
-            })
-            .collect()
-    });
+    let row_bands: Vec<&[u32]> = plane.chunks(width * BAND_ROWS).collect();
+    let band_ranges: Vec<Vec<Vec<Range<usize>>>> =
+        bands.run_scratch(row_bands, LineScan::default, |scan, band_slice| {
+            let mut out = Vec::with_capacity(band_slice.len() / width);
+            let mut prev: Option<&[u32]> = None;
+            let mut last_ranges: Vec<Range<usize>> = Vec::new();
+            for samples in band_slice.chunks_exact(width) {
+                if prev == Some(samples) {
+                    out.push(last_ranges.clone());
+                    continue;
+                }
+                scan.raw.clear();
+                scan.read_slice_into_raw(samples, critical);
+                last_ranges = scan
+                    .raw
+                    .runs
+                    .iter()
+                    .map(|run| {
+                        let positions = &scan.raw.positions[run.range()];
+                        positions[0] as usize..*positions.last().unwrap() as usize
+                    })
+                    .collect();
+                out.push(last_ranges.clone());
+                prev = Some(samples);
+            }
+            out
+        });
+    let row_ranges: Vec<Vec<Range<usize>>> = band_ranges.into_iter().flatten().collect();
     let mut columns = vec![false; width];
     for range in row_ranges.iter().flatten() {
         columns[range.clone()].fill(true);
@@ -374,7 +407,7 @@ pub(super) fn possible_cross(
         .filter_map(|(i, &candidate)| candidate.then_some(i))
         .collect();
     bands
-        .run_init(
+        .run_scratch(
             cols,
             || (LineScan::default(), Vec::new()),
             |(scan, samples), col| {
@@ -514,7 +547,7 @@ impl PlateauMotion {
         columns.resize_with(width, LineRuns::default);
         let groups = columns.chunks_mut(BAND_ROWS).enumerate().collect();
         // The columns with a run that turned at `from` or later, the only ones that can claim.
-        let col_results = bands.run_init(
+        let col_results = bands.run_scratch(
             groups,
             || (Vec::<u32>::new(), LineScan::default()),
             |(gathered, scan), (group, lines)| {
@@ -566,7 +599,7 @@ impl PlateauMotion {
             .enumerate()
             .collect();
         let row_results =
-            bands.run_init(jobs, LineScan::default, |scan, (band, (claim, lines))| {
+            bands.run_scratch(jobs, LineScan::default, |scan, (band, (claim, lines))| {
                 let first_row = Bands::first_row(band);
                 if had_claim {
                     claim.fill(0);

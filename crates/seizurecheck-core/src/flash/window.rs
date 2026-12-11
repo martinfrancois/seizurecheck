@@ -39,9 +39,56 @@ impl Integral {
         bands: &Bands,
         is_member: impl Fn(usize) -> bool + Sync,
     ) {
-        self.fill_coords(width, height, bands, |column, row| {
-            is_member(row * width + column)
+        let stride = width + 1;
+        self.width = width;
+        self.height = height;
+        self.sums.resize(stride * (height + 1), 0);
+        self.sums[..stride].fill(0);
+        if bands.is_single_threaded() {
+            for row in 0..height {
+                let row_base = row * width;
+                let (above_part, cur_part) = self.sums.split_at_mut((row + 1) * stride);
+                let above = &above_part[row * stride + 1..][..width];
+                let sums = &mut cur_part[..stride];
+                sums[0] = 0;
+                let mut in_this_row = 0_u32;
+                for (column, (sum, &above_sum)) in sums[1..].iter_mut().zip(above).enumerate() {
+                    in_this_row += u32::from(is_member(row_base + column));
+                    *sum = above_sum + in_this_row;
+                }
+            }
+            return;
+        }
+        let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
+            .enumerate()
+            .collect();
+        bands.run(jobs, |(band, of_band)| {
+            let mut rows = of_band.chunks_exact_mut(stride);
+            let Some(first_sums) = rows.next() else {
+                return;
+            };
+            let first_row = Bands::first_row(band);
+            let first_base = first_row * width;
+            first_sums[0] = 0;
+            let mut in_this_row = 0_u32;
+            for (column, sum) in first_sums[1..].iter_mut().enumerate() {
+                in_this_row += u32::from(is_member(first_base + column));
+                *sum = in_this_row;
+            }
+            let mut above: &[u32] = first_sums;
+            for (offset, sums) in rows.enumerate() {
+                let row_base = (first_row + offset + 1) * width;
+                sums[0] = 0;
+                let mut in_this_row = 0_u32;
+                for (column, (sum, &above_sum)) in sums[1..].iter_mut().zip(&above[1..]).enumerate()
+                {
+                    in_this_row += u32::from(is_member(row_base + column));
+                    *sum = above_sum + in_this_row;
+                }
+                above = sums;
+            }
         });
+        self.carry_band_prefixes(stride, bands);
     }
 
     /// Counts the set of grid cells `(column, row)` for which `is_member` holds,
@@ -64,13 +111,13 @@ impl Integral {
         if bands.is_single_threaded() {
             for row in 0..height {
                 let (above_part, cur_part) = self.sums.split_at_mut((row + 1) * stride);
-                let above = &above_part[row * stride..];
+                let above = &above_part[row * stride + 1..][..width];
                 let sums = &mut cur_part[..stride];
                 sums[0] = 0;
                 let mut in_this_row = 0_u32;
-                for column in 0..width {
+                for (column, (sum, &above_sum)) in sums[1..].iter_mut().zip(above).enumerate() {
                     in_this_row += u32::from(is_member(column, row));
-                    sums[column + 1] = above[column + 1] + in_this_row;
+                    *sum = above_sum + in_this_row;
                 }
             }
             return;
@@ -79,20 +126,34 @@ impl Integral {
             .enumerate()
             .collect();
         bands.run(jobs, |(band, of_band)| {
-            let mut above: Option<&mut [u32]> = None;
-            for (offset, sums) in of_band.chunks_exact_mut(stride).enumerate() {
-                let row = Bands::first_row(band) + offset;
-                // The first sum of a row counts no column.
+            let mut rows = of_band.chunks_exact_mut(stride);
+            let Some(first_sums) = rows.next() else {
+                return;
+            };
+            let first_row = Bands::first_row(band);
+            first_sums[0] = 0;
+            let mut in_this_row = 0_u32;
+            for (column, sum) in first_sums[1..].iter_mut().enumerate() {
+                in_this_row += u32::from(is_member(column, first_row));
+                *sum = in_this_row;
+            }
+            let mut above: &[u32] = first_sums;
+            for (offset, sums) in rows.enumerate() {
+                let row = first_row + offset + 1;
                 sums[0] = 0;
                 let mut in_this_row = 0_u32;
-                for column in 0..width {
+                for (column, (sum, &above_sum)) in sums[1..].iter_mut().zip(&above[1..]).enumerate()
+                {
                     in_this_row += u32::from(is_member(column, row));
-                    let in_rows_above = above.as_ref().map_or(0, |above| above[column + 1]);
-                    sums[column + 1] = in_rows_above + in_this_row;
+                    *sum = above_sum + in_this_row;
                 }
-                above = Some(sums);
+                above = sums;
             }
         });
+        self.carry_band_prefixes(stride, bands);
+    }
+
+    fn carry_band_prefixes(&mut self, stride: usize, bands: &Bands) {
         // What the bands above each band hold, one row per band: 0 for the
         // first band, then the row above plus the last row of the band above.
         self.band_prefix.clear();
@@ -103,17 +164,23 @@ impl Integral {
             let last_row = &of_band[of_band.len() - stride..];
             let start = self.band_prefix.len();
             self.band_prefix.extend_from_within(start - stride..);
-            for (above, sum) in self.band_prefix[start..].iter_mut().zip(last_row) {
-                *above += sum;
+            if last_row[stride - 1] != 0 {
+                for (above, sum) in self.band_prefix[start..].iter_mut().zip(last_row) {
+                    *above += sum;
+                }
             }
         }
-        let jobs = Bands::of_grid_mut(&mut self.sums[stride..], stride)
+        let jobs: Vec<_> = Bands::of_grid_mut(&mut self.sums[stride..], stride)
             .zip(self.band_prefix.chunks_exact(stride))
             .skip(1)
+            .filter(|(_, above)| above[stride - 1] != 0)
             .collect();
+        if jobs.is_empty() {
+            return;
+        }
         bands.run(jobs, |(of_band, above): (&mut [u32], &[u32])| {
             for sums in of_band.chunks_exact_mut(stride) {
-                for (sum, above) in sums.iter_mut().zip(above) {
+                for (sum, above) in sums[1..].iter_mut().zip(&above[1..]) {
                     *sum += above;
                 }
             }

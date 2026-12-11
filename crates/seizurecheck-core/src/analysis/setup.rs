@@ -537,7 +537,7 @@ impl Analyzer {
                 .single_channel_extrema
                 .then(|| GradualRed::SingleChannel(Vec::new())),
             red_rule.red_share_extrema.then(|| GradualRed::RedShare {
-                states: Vec::new(),
+                states: crate::flash::red::ShareStates::default(),
                 last_dark: Vec::new(),
             }),
         ];

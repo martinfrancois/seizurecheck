@@ -10,10 +10,81 @@
 //! band. `docs/adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md` in the
 //! repository says why the bands are rows and why 16.
 
+use core::any::{Any, TypeId};
 use core::num::NonZeroUsize;
+use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
+
+type ScratchItem = Box<dyn Any + Send>;
+type ScratchBucket = (TypeId, Vec<ScratchItem>);
+
+/// Reusable per-type worker scratch buffers owned by [`Bands`], keeping
+/// temporary per-worker allocations warm across calls and frames instead of
+/// repeatedly allocating and freeing them on every parallel dispatch.
+#[derive(Default)]
+struct ScratchPool {
+    buckets: Mutex<Vec<ScratchBucket>>,
+}
+
+impl core::fmt::Debug for ScratchPool {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ScratchPool").finish_non_exhaustive()
+    }
+}
+
+struct PooledScratch<'a, S: Send + 'static> {
+    pool: &'a ScratchPool,
+    value: Option<Box<S>>,
+}
+
+impl<S: Send + 'static> Drop for PooledScratch<'_, S> {
+    fn drop(&mut self) {
+        if !std::thread::panicking()
+            && let Some(value) = self.value.take()
+        {
+            self.pool.put(value);
+        }
+    }
+}
+
+impl ScratchPool {
+    fn checkout<S: Send + 'static>(&self, init: &(impl Fn() -> S + Sync)) -> PooledScratch<'_, S> {
+        let tid = TypeId::of::<S>();
+        let cached = {
+            let mut guard = self
+                .buckets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard
+                .iter_mut()
+                .find(|(id, _)| *id == tid)
+                .and_then(|(_, items)| items.pop())
+        };
+        let value = match cached {
+            Some(boxed) => boxed.downcast::<S>().expect("scratch TypeId matches"),
+            None => Box::new(init()),
+        };
+        PooledScratch {
+            pool: self,
+            value: Some(value),
+        }
+    }
+
+    fn put<S: Send + 'static>(&self, value: Box<S>) {
+        let tid = TypeId::of::<S>();
+        let mut guard = self
+            .buckets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, items)) = guard.iter_mut().find(|(id, _)| *id == tid) {
+            items.push(value);
+        } else {
+            guard.push((tid, vec![value]));
+        }
+    }
+}
 
 /// The rows of a band.
 pub(crate) const BAND_ROWS: usize = 16;
@@ -27,6 +98,8 @@ pub(crate) struct Bands {
     pixels: usize,
     /// The threads, or `None` to work on the calling thread alone.
     pool: Option<ThreadPool>,
+    /// Reusable worker scratch buffers kept across [`Self::run_scratch`] calls.
+    scratch: Arc<ScratchPool>,
 }
 
 impl Bands {
@@ -37,6 +110,7 @@ impl Bands {
             width,
             pixels: width * BAND_ROWS,
             pool: None,
+            scratch: Arc::new(ScratchPool::default()),
         }
     }
 
@@ -145,6 +219,29 @@ impl Bands {
         }
     }
 
+    /// Borrows scratch left by any previous job using the same type. Each job must
+    /// reset or overwrite every field it reads, including dimensions and thresholds.
+    /// `allocate` runs only when all buffers of this type are in use or none exists.
+    /// Freeing the buffers each frame caused page faults on musl. See
+    /// `docs/adr/0386-reuse-pattern-worker-buffers-across-frames.md`.
+    pub(crate) fn run_scratch<J, S, R>(
+        &self,
+        jobs: Vec<J>,
+        allocate: impl Fn() -> S + Sync,
+        work: impl Fn(&mut S, J) -> R + Sync,
+    ) -> Vec<R>
+    where
+        J: Send,
+        S: Send + 'static,
+        R: Send,
+    {
+        self.run_init(
+            jobs,
+            || self.scratch.checkout(&allocate),
+            |state, job| work(state.value.as_deref_mut().expect("checked out"), job),
+        )
+    }
+
     /// Runs `left` and `right` concurrently on the pool when multi-threaded,
     /// or sequentially on the calling thread when single-threaded.
     pub(crate) fn join<A, B, RA, RB>(&self, left: A, right: B) -> (RA, RB)
@@ -209,6 +306,48 @@ mod tests {
 
     fn threads(count: usize) -> NonZeroUsize {
         NonZeroUsize::new(count).expect("at least one thread")
+    }
+
+    #[test]
+    fn each_dispatch_initializes_its_workers_with_its_own_value() {
+        for count in [1, 2] {
+            let bands = Bands::with_threads(3, threads(count)).expect("threads");
+            for initial in [1_u32, 2] {
+                let found = bands.run_init(vec![()], || initial, |state, ()| *state);
+                assert_eq!(found, [initial]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_nested_dispatch_has_its_own_scratch() {
+        let bands = Bands::new(3);
+        bands.run_scratch(vec![()], Vec::<u32>::new, |outer, ()| {
+            outer.push(1);
+            bands.run_scratch(vec![()], Vec::<u32>::new, |inner, ()| {
+                inner.push(2);
+                assert_eq!(inner, &[2]);
+            });
+            assert_eq!(outer, &[1]);
+        });
+    }
+
+    #[test]
+    fn an_unwinding_worker_discards_its_scratch() {
+        let bands = Bands::new(3);
+        bands.run_scratch(vec![()], Vec::<u32>::new, |state, ()| state.reserve(8));
+        let reused = bands.run_scratch(vec![()], Vec::<u32>::new, |state, ()| state.capacity());
+        assert!(reused[0] >= 8);
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bands.run_scratch(vec![()], Vec::<u32>::new, |state, ()| {
+                state.push(1);
+                panic!("worker failed");
+            });
+        }));
+        assert!(failed.is_err());
+        bands.run_scratch(vec![()], Vec::<u32>::new, |state, ()| {
+            assert_eq!(state.capacity(), 0);
+        });
     }
 
     #[test]

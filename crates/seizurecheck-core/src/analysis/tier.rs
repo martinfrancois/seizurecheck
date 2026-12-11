@@ -165,42 +165,47 @@ impl TierState {
         &mut self,
         rule: &FlashRule,
         detection: usize,
-        frame: &CountedFrame<'_>,
+        frame: &mut CountedFrame<'_>,
     ) {
         let Counted {
             number,
             arrival,
             has_transitions,
             area,
-            balanced,
         } = frame.counted;
-        let counter = &frame.stage.counter;
+        let frame_pixels = frame.pixels();
         // A rule set with a tier admits every transition, so the frame is
         // counted as it arrives: the detection stage and the clock still
         // hold it.
-        let detection = &frame.detections[detection_for(frame.detections, detection)];
         if has_transitions {
+            let detection = &frame.detections[detection_for(frame.detections, detection)];
             self.strengths.record(
                 frame
                     .stage
                     .admitted_slice(frame.detections, frame.red_detections),
                 &detection.origins,
                 frame.photometries[detection.photometry].luminance.now(),
-                counter,
+                &frame.stage.counter,
                 number,
                 frame.bands,
             );
         }
+        let balanced = if area.bounds.is_some() && rule.area.is_exceeded(area.pixels, frame_pixels)
+        {
+            frame.balanced()
+        } else {
+            None
+        };
         let newest = Judged {
             at: arrival.at,
             number,
             window_from: arrival.window_from,
-            frame_pixels: frame.pixels(),
+            frame_pixels,
             balanced,
         };
         self.track(
             rule,
-            counter,
+            &frame.stage.counter,
             area,
             frame.clock,
             newest,

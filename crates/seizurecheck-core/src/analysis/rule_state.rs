@@ -472,12 +472,7 @@ impl RuleState {
         frame: &mut CountedFrame<'_>,
     ) -> Option<Failure> {
         let state = &self.kinds[kind_index];
-        let Counted {
-            arrival,
-            area,
-            balanced,
-            ..
-        } = frame.counted;
+        let Counted { arrival, area, .. } = frame.counted;
         let found = Found {
             kind: state.kind,
             clause: state.clause,
@@ -488,6 +483,7 @@ impl RuleState {
         let failure = over.map(|over| {
             let runs = self.runs_over_the_flash_limit();
             let lenient = self.lenient_flash_failure(state.kind, area, runs, frame);
+            let balanced = frame.balanced();
             found.failure(arrival.at, over, region_pixels, balanced, lenient)
         });
         // The area of the first synchronized reading that has one stands.

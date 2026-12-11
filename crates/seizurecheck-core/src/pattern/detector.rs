@@ -13,7 +13,7 @@ pub(super) mod plateau;
 use super::area::{self, AreaScratch, FramePatterns, PixelStats};
 use super::band::Band;
 use super::dot_rows::Projection;
-use super::frame_map::{self, Dropped, MapPixel, MapRule, TileRole, Tiles};
+use super::frame_map::{self, BandTiles, Dropped, MapPixel, MapRule, TileRole, TileTests, Tiles};
 use super::motion::{Class, MotionWindow, Planes};
 use super::scan::{ChainSample, Chains, Staging};
 use super::still::{GreyCodes, Observed, Stillness};
@@ -113,6 +113,8 @@ pub(crate) struct PatternDetector {
     recent: bounds::RecentPlanes,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
+    /// Reusable per-band tile test counts for [`frame_map::build_with_scratch`].
+    band_tests: Vec<BandTiles<TileTests>>,
     /// What the tile tests dropped on the most recently scanned frame.
     last_dropped: Dropped,
     /// Both maps have no pattern pixels after consecutive clears.
@@ -159,6 +161,7 @@ impl PatternDetector {
             map: vec![MapPixel::default(); pixels],
             recent: bounds::RecentPlanes::default(),
             roles: Vec::new(),
+            band_tests: Vec::new(),
             last_dropped: Dropped::default(),
             both_maps_empty: false,
             map_is_empty: true,
@@ -601,7 +604,7 @@ impl PatternDetector {
             core::mem::swap(&mut self.map, &mut self.before);
             self.map.resize(self.before.len(), MapPixel::default());
         }
-        let dropped = frame_map::build(
+        let dropped = frame_map::build_with_scratch(
             chains,
             |chains, direction| {
                 chains.scan(direction, pattern_plane, critical, band, bands, samples);
@@ -616,6 +619,7 @@ impl PatternDetector {
             bands,
             &mut self.map,
             &mut self.roles,
+            &mut self.band_tests,
         );
         self.both_maps_empty = false;
         self.map_is_empty = self.roles.iter().all(|&role| role == TileRole::Dropped);

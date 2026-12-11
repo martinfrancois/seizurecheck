@@ -502,8 +502,13 @@ fn pulse_weight(map: MapPixel) -> u32 {
 type OfBand = (BandTiles<Counters>, BandTiles<u32>, BandTiles<Seen>);
 
 /// Counts the pixels of the band that starts at row `first_row`, whose stripe moves so far are
-/// `pending`, as [`MotionWindow::push`] does for the frame. Returns the band tallies and whether
-/// any pattern pixel in the band ended with an uninitialized (`NO_LEVEL`) pulse track.
+/// `pending`, as [`MotionWindow::push`] does for the frame. Returns `(has_data, any_unsettled)`
+/// after filling `of_band` when the band contains mapped pixels.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "frame planes, band slices, tiles, frame numbers, worker levels and reusable band tallies"
+)]
 fn count_band(
     planes: Planes<'_>,
     first_row: usize,
@@ -512,7 +517,8 @@ fn count_band(
     tile_of: &TileOf,
     (number, oldest): (u32, u32),
     levels: &mut Levels,
-) -> (OfBand, bool) {
+    of_band: &mut OfBand,
+) -> (bool, bool) {
     let Planes {
         before,
         now,
@@ -521,18 +527,34 @@ fn count_band(
         width,
         critical,
     } = planes;
+    let band_start = first_row * width;
+    if !now[band_start..band_start + pending.len()]
+        .iter()
+        .any(|m| m.pairs != 0)
+    {
+        pending.fill([0; 2]);
+        tracks.fill(Track::default());
+        return (false, false);
+    }
     let height = now.len() / width;
     levels.reset(width, height, first_row, critical);
     let rows = pending.len() / width;
-    let mut counters: BandTiles<Counters> = BandTiles::new(tiles, first_row, rows);
-    let mut present = BandTiles::new(tiles, first_row, rows);
-    let mut seen: BandTiles<Seen> = BandTiles::new(tiles, first_row, rows);
+    let (counters, present, seen) = of_band;
+    counters.reset(tiles, first_row, rows);
+    present.reset(tiles, first_row, rows);
+    seen.reset(tiles, first_row, rows);
     let mut any_unsettled = false;
     let rows_of = pending
         .chunks_exact_mut(width)
         .zip(tracks.chunks_exact_mut(width));
     for (row, (pending, tracks)) in (first_row..).zip(rows_of) {
         let row_base = row * width;
+        if !now[row_base..row_base + width].iter().any(|m| m.pairs != 0) {
+            pending.fill([0; 2]);
+            tracks.fill(Track::default());
+            levels.skip_row(row);
+            continue;
+        }
         let row_tile = tile_of.row[row];
         for (column, (pending, track)) in pending.iter_mut().zip(tracks).enumerate() {
             let pixel = row_base + column;
@@ -612,7 +634,7 @@ fn count_band(
             tile[FORWARD + direction] += u32::from(forward);
         }
     }
-    ((counters, present, seen), any_unsettled)
+    (true, any_unsettled)
 }
 
 /// Count edge moves and unreachable stripe ends without reading temporal marks.
@@ -1010,6 +1032,8 @@ pub(crate) struct MotionWindow {
     readable: Vec<u8>,
     /// The tile of each pixel of the frame.
     tile_of: TileOf,
+    /// Reusable per-band tallies kept across frames.
+    band_scratch: Vec<OfBand>,
 }
 
 impl MotionWindow {
@@ -1041,6 +1065,7 @@ impl MotionWindow {
             extended_turns: vec![0; tiles.count()],
             readable: Vec::with_capacity(tiles.count()),
             tile_of: TileOf::new(tiles, width, pixels / width),
+            band_scratch: Vec::new(),
         }
     }
 
@@ -1157,15 +1182,18 @@ impl MotionWindow {
             tracks.resize(self.tracks.len(), Track::default());
             let carried = &self.tracks;
             let height = planes.now.len() / planes.width;
+            let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+            self.band_scratch.resize_with(num_bands, OfBand::default);
             let jobs = bands
                 .of_mut(&mut self.pending)
                 .zip(bands.of_mut(tracks.as_mut_slice()))
+                .zip(self.band_scratch.iter_mut())
                 .enumerate()
                 .collect();
-            let of_bands = bands.run_init(
+            let band_flags = bands.run_scratch(
                 jobs,
                 || Levels::new(planes.width, height, 0, planes.critical),
-                |levels, (band, (pending, tracks))| {
+                |levels, (band, ((pending, tracks), of_band))| {
                     count_band(
                         planes,
                         Bands::first_row(band),
@@ -1174,16 +1202,21 @@ impl MotionWindow {
                         tile_of,
                         (number, oldest),
                         levels,
+                        of_band,
                     )
                 },
             );
             core::mem::swap(&mut self.tracks, &mut spare.0);
             let mut any_unsettled = false;
-            for ((of_band_counters, of_band_present, of_band_seen), band_unsettled) in &of_bands {
-                of_band_counters.add_into(&mut frame.counters, add_counters);
-                of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
-                of_band_seen.add_into(&mut self.seen, Seen::add);
-                any_unsettled |= *band_unsettled;
+            for ((of_band_counters, of_band_present, of_band_seen), (has_data, band_unsettled)) in
+                self.band_scratch.iter().zip(band_flags)
+            {
+                if has_data {
+                    of_band_counters.add_into(&mut frame.counters, add_counters);
+                    of_band_present.add_into(&mut self.present, |sum, new| *sum += new);
+                    of_band_seen.add_into(&mut self.seen, Seen::add);
+                }
+                any_unsettled |= band_unsettled;
             }
             for (sum, new) in self.sums.iter_mut().zip(&frame.counters) {
                 add_counters(sum, new);
@@ -1219,7 +1252,7 @@ impl MotionWindow {
             .zip(bands.of_mut(&mut self.tracks))
             .enumerate()
             .collect();
-        bands.run_init(
+        bands.run_scratch(
             jobs,
             || Levels::new(width, height, 0, planes.critical),
             |levels, (band, (map_band, track_band))| {
@@ -1306,11 +1339,23 @@ impl MotionWindow {
         let tiles = self.tiles;
         let width = planes.width;
         let height = planes.now.len() / width;
-        let jobs = bands.of(planes.now).enumerate().collect();
-        let of_bands = bands.run(jobs, |(band, pixels)| {
+        let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+        self.band_scratch.resize_with(num_bands, OfBand::default);
+        let jobs = bands
+            .of(planes.now)
+            .zip(self.band_scratch.iter_mut())
+            .enumerate()
+            .collect();
+        let active = bands.run(jobs, |(band, (pixels, (_, _, reads)))| {
+            if !pixels.iter().any(|m| m.pairs != 0) {
+                return false;
+            }
             let first_row = Bands::first_row(band);
-            let mut reads = BandTiles::<Seen>::new(tiles, first_row, pixels.len() / width);
+            reads.reset(tiles, first_row, pixels.len() / width);
             for (row, line) in (first_row..).zip(pixels.chunks_exact(width)) {
+                if !line.iter().any(|m| m.pairs != 0) {
+                    continue;
+                }
                 let mut endpoints = RowEndpointMarks::default();
                 let row_tile = tile_of.row[row];
                 for (column, &map) in line.iter().enumerate() {
@@ -1337,10 +1382,12 @@ impl MotionWindow {
                     }
                 }
             }
-            reads
+            true
         });
-        for reads in of_bands {
-            reads.add_into(&mut self.seen, Seen::add);
+        for ((_, _, reads), is_active) in self.band_scratch.iter().zip(active) {
+            if is_active {
+                reads.add_into(&mut self.seen, Seen::add);
+            }
         }
     }
 

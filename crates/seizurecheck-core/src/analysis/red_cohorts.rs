@@ -17,7 +17,7 @@ use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch};
 use crate::flash::clock::FrameNumber;
 use crate::flash::counting::Bounds;
 use crate::flash::detection::Direction;
-use crate::flash::red::Excursion;
+use crate::flash::red::ExcursionSource;
 use crate::rule_set::{AreaLimit, Interval, Region};
 use crate::viewing_condition::Window;
 use std::collections::HashMap;
@@ -148,7 +148,9 @@ impl Cohorts {
                     .as_ref()
                     .expect("a stage of a gradual reading")
                 {
-                    GradualRed::SingleChannel(legs) => self.record(legs, raw, number, arrival),
+                    GradualRed::SingleChannel(legs) => {
+                        self.record(legs.as_slice(), raw, number, arrival);
+                    }
                     GradualRed::RedShare { states, .. } => {
                         self.record(states, raw, number, arrival);
                     }
@@ -185,7 +187,7 @@ impl Cohorts {
 
     fn record(
         &mut self,
-        legs: &[impl Excursion],
+        legs: &(impl ExcursionSource + ?Sized),
         raw: &[Option<Direction>],
         number: FrameNumber,
         arrival: Arrival,
@@ -194,16 +196,16 @@ impl Cohorts {
         self.stretches.clear();
         let cap = self.settings.cap;
         self.history.resize(cap * legs.len(), Event::default());
-        for (i, leg) in legs.iter().enumerate() {
-            if raw[i].is_none() {
+        for (i, raw_event) in raw.iter().enumerate() {
+            if raw_event.is_none() {
                 continue;
             }
             let history = &mut self.history[i * cap..][..cap];
-            if self.admitted[i].is_none() || leg.origin_frame() < from {
+            if self.admitted[i].is_none() || legs.origin_frame(i) < from {
                 history.fill(Event::default());
                 continue;
             }
-            if history[0].date < leg.continuous_from().max(from) {
+            if history[0].date < legs.continuous_from(i).max(from) {
                 history.fill(Event::default());
             } else if history.len() >= 2
                 && arrival
@@ -220,7 +222,7 @@ impl Cohorts {
             }
             history[0] = Event {
                 date: number,
-                origin: leg.origin_frame(),
+                origin: legs.origin_frame(i),
             };
             if let Some(stretch) = self.stretches.last_mut()
                 && stretch.end == i
