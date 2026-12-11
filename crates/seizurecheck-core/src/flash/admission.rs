@@ -551,11 +551,15 @@ fn restore_band_local(
         .enumerate()
     {
         let mut row_has_drop = false;
-        for (&tr, &kept) in tr_row.iter().zip(out_row.iter()) {
-            if tr == target && kept.is_none() {
-                row_has_drop = true;
-                break;
-            }
+        for ((need, tr_chunk), out_chunk) in local
+            .raw
+            .iter_mut()
+            .zip(tr_row.chunks(64))
+            .zip(out_row.chunks(64))
+        {
+            *need = super::mask_of(tr_chunk, |&t| t == target)
+                & super::mask_of(out_chunk, Option::is_none);
+            row_has_drop |= *need != 0;
         }
         if !row_has_drop {
             continue;
@@ -583,20 +587,18 @@ fn restore_band_local(
             &mut local.cur,
             &mut local.tmp,
         );
-        for (word_idx, (tr_chunk, out_chunk)) in tr_row
-            .chunks(64)
+        for ((&need, &cover), out_chunk) in local
+            .raw
+            .iter()
+            .zip(&local.c_row)
             .zip(out_row.chunks_mut(64))
-            .enumerate()
         {
-            let cover = local.c_row[word_idx];
-            for (bit, (&tr, kept)) in tr_chunk.iter().zip(out_chunk.iter_mut()).enumerate() {
-                if tr == target && kept.is_none() {
-                    if (cover >> bit) & 1 != 0 {
-                        *kept = target;
-                    } else {
-                        still_dropped = true;
-                    }
-                }
+            still_dropped |= need & !cover != 0;
+            let mut restored = need & cover;
+            while restored != 0 {
+                let bit = restored.trailing_zeros() as usize;
+                restored &= restored - 1;
+                out_chunk[bit] = target;
             }
         }
     }
