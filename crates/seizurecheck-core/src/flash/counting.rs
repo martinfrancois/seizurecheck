@@ -443,7 +443,13 @@ impl Counter {
         let old_mask = old_cap - 1;
         let new_mask = new_cap - 1;
         let mut new_counts = vec![0_u64; self.ring * new_cap];
-        for f in self.hist_window_from..=now {
+        // The old slots hold `old_cap` frames from `hist_window_from` on; a later frame shares a
+        // slot with one of them and has no count of its own yet.
+        let held_until = now.min(
+            self.hist_window_from + u32::try_from(old_cap).expect("a histogram cap fits in u32")
+                - 1,
+        );
+        for f in self.hist_window_from..=held_until {
             let old_slot = (f as usize) & old_mask;
             let new_slot = (f as usize) & new_mask;
             for place in 0..self.ring {
