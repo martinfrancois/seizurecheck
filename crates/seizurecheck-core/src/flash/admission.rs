@@ -833,8 +833,9 @@ impl FinePatternFilter {
                     let y1 = (r1 - 1 + after).min(height);
                     let lh = y1 - y0;
                     let mut dropped_dir = [false; 2];
-                    let mut loc_r = [0_u16; MAX_LOCAL_DIM * MAX_LOCAL_DIM];
-                    let mut loc_f = [0_u16; MAX_LOCAL_DIM * MAX_LOCAL_DIM];
+                    // Rising counts in the low half, falling in the high half. A box
+                    // holds at most `MAX_LOCAL_DIM²` pixels, so no half carries.
+                    let mut loc = [0_u32; MAX_LOCAL_DIM * MAX_LOCAL_DIM];
                     for tx in 0..tw {
                         if !mixed_ref[ty * tw + tx] {
                             continue;
@@ -845,22 +846,23 @@ impl FinePatternFilter {
                         let x1 = (c1 - 1 + after).min(width);
                         let lw = x1 - x0;
                         let stride = lw + 1;
-                        loc_r[..stride].fill(0);
-                        loc_f[..stride].fill(0);
+                        loc[..stride].fill(0);
                         for ly in 0..lh {
                             let tr_row =
                                 &transitions[(y0 + ly) * width + x0..(y0 + ly) * width + x1];
-                            let above_base = ly * stride;
-                            let cur_base = (ly + 1) * stride;
-                            loc_r[cur_base] = 0;
-                            loc_f[cur_base] = 0;
-                            let mut acc_r = 0_u16;
-                            let mut acc_f = 0_u16;
-                            for (lx, &t) in tr_row.iter().enumerate() {
-                                acc_r += u16::from(t == Some(Direction::Rising));
-                                acc_f += u16::from(t == Some(Direction::Falling));
-                                loc_r[cur_base + lx + 1] = loc_r[above_base + lx + 1] + acc_r;
-                                loc_f[cur_base + lx + 1] = loc_f[above_base + lx + 1] + acc_f;
+                            let (above, cur) =
+                                loc[ly * stride..(ly + 2) * stride].split_at_mut(stride);
+                            cur[0] = 0;
+                            let mut acc = 0_u32;
+                            for ((sum, &above_sum), &t) in
+                                cur[1..].iter_mut().zip(&above[1..]).zip(tr_row)
+                            {
+                                acc += match t {
+                                    Some(Direction::Rising) => 1,
+                                    Some(Direction::Falling) => 1 << 16,
+                                    None => 0,
+                                };
+                                *sum = above_sum + acc;
                             }
                         }
                         for row in r0..r1 {
@@ -877,14 +879,9 @@ impl FinePatternFilter {
                                 let column = c0 + dx;
                                 let left = column.saturating_sub(before) - x0;
                                 let right = (column + after).min(width) - x0;
-                                let rising = u32::from(
-                                    (loc_r[bot_off + right] - loc_r[top_off + right])
-                                        - (loc_r[bot_off + left] - loc_r[top_off + left]),
-                                );
-                                let falling = u32::from(
-                                    (loc_f[bot_off + right] - loc_f[top_off + right])
-                                        - (loc_f[bot_off + left] - loc_f[top_off + left]),
-                                );
+                                let counts = (loc[bot_off + right] - loc[top_off + right])
+                                    - (loc[bot_off + left] - loc[top_off + left]);
+                                let (rising, falling) = (counts & 0xffff, counts >> 16);
                                 if self.balance.is_balanced(rising, falling) {
                                     *transition = None;
                                     dropped_dir[direction.index()] = true;
