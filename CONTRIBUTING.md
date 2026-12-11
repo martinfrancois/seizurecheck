@@ -39,20 +39,14 @@ can accept. So every contribution takes one of these paths:
 
 ## Solve an issue
 
-I add the `help wanted` label to issues where contributions are especially welcome and the
-`good first issue` label to tasks suited to new contributors.
+[Browse Todo issues open to contributors](https://github.com/martinfrancois/seizurecheck/issues?q=is%3Aissue%20is%3Aopen%20status%3ATodo%20label%3A%22help%20wanted%22%20no%3Aassignee).
+These issues are ready to start, have the `help wanted` label and have no assignee.
+For a first contribution, look for `good first issue` in that list.
 
-Before you start on an issue, check that nobody is assigned to it and that no open pull request
-already addresses it. The issue's **Development** section in the sidebar lists the linked pull
-requests. Then claim it by commenting `/take` on a line of its own, and wait until you're assigned
-before you open a pull request. If the issue has the `help wanted` or `good first issue` label,
-nobody holds it and no open pull request addresses it, a bot assigns it to you right away;
-otherwise it replies with the reason. Nobody can take an issue that someone else holds, and you can
-hold up to 3 issues at a time (set in the [claim workflow](.github/workflows/claim-issue.yml)). A
-new issue keeps the `needs triage` label until I've looked at it, and it can't be claimed before.
-For other issues without those labels, leave a comment asking if you can work on it and I'll get
-back to you. If you ask in plain words on a labeled issue ("can I take this?"), the bot answers
-once and tells you whether `/take` would work.
+Check the issue's **Development** section for a pull request that already addresses it.
+To claim the issue, comment `/take` on a line of its own and wait for the bot to assign you
+before you open a pull request. You can hold up to three open issues at a time. If the bot
+declines your claim, its reply explains why.
 
 If you haven't opened a pull request for the issue 14 days after you were assigned (or after your
 last comment there), the bot asks in the issue whether you're still working on it. Reply there or

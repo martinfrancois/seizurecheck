@@ -11,6 +11,8 @@ informed: [Future maintainers]
 Narrowed by [ADR 0372](0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md):
 a workflow runs the audit and sets the status itself where the rules leave one choice.
 
+Narrowed by [ADR 0388](0388-todo-and-contributor-eligibility.md), which separates readiness to start from eligibility for outside contributions.
+
 ## Context and Problem Statement
 
 The repository had 40 open issues with three labels between them: `bug`, `enhancement` and

@@ -10,6 +10,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0382](0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md), which changes how pull requests start the audit and where its findings appear.
 
+Narrowed by [ADR 0388](0388-todo-and-contributor-eligibility.md), which separates readiness to start from eligibility for outside contributions.
+
 ## Context and Problem Statement
 
 [ADR 0301](0301-an-issue-shows-its-state-through-its-status-field.md) keeps an issue's state in
