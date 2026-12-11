@@ -405,10 +405,28 @@ release-please.
 
 The [Homebrew tap](https://github.com/martinfrancois/homebrew-tap#install-seizurecheck)
 installs the published macOS and Linux binaries. Its updater checks the latest release and opens
-a formula update when the version changes. [Issue 310](https://github.com/martinfrancois/seizurecheck/issues/310)
-tracks the first automatic update. The macOS and Windows archives ship unsigned under
+a formula update when the version changes. The [v0.2.0 formula update](https://github.com/martinfrancois/homebrew-tap/pull/2)
+passed on both supported Mac and Linux architectures. The macOS and Windows archives ship unsigned under
 [ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md). Each archive's
 `README.txt` explains how to remove the quarantine mark or unblock the executable.
+
+## Windows Package Manager distribution
+
+Each version of `martinfrancois.seizurecheck` needs a manifest in
+[Microsoft's WinGet repository](https://github.com/microsoft/winget-pkgs). After publishing a
+release, check the package's open pull requests before preparing an update. Use the versioned
+Windows x86-64 ZIP and its SHA-256 from the release's verified `checksums.txt`. The portable
+command alias is `seizurecheck`. The executable sits in a directory named for the new version,
+so check the nested path whenever the version changes.
+
+Until the [Dumplings updater](https://github.com/martinfrancois/seizurecheck/issues/635) is in
+place, a maintainer submits the update with [Komac](https://github.com/russellbanks/Komac) after
+the preceding version appears in the catalog. Validate the manifests on Windows, install the
+package, check `seizurecheck --version` and run the demo before submitting. Check that the
+installed executable has its README, licences and FFmpeg notices beside it. The manifest release
+notes must preserve the LGPL notice and link the exact FFmpeg source release for that build.
+Compare the submitted manifests with the files tested on Windows. After Microsoft
+publishes the update, check the version with `winget show --exact --id martinfrancois.seizurecheck`.
 
 ## Not done yet
 
