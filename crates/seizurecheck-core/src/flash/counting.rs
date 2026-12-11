@@ -13,7 +13,7 @@
 //! `docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md`.
 
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
-use super::detection::Direction;
+use super::detection::{Direction, transitions_mask};
 use crate::bands::Bands;
 
 /// One run, or a pixel's last transition: the frame of the run's first member
@@ -1996,10 +1996,7 @@ impl RingBand<'_, '_> {
         let blocks = core::mem::take(&mut self.block_newest);
         let mut local_newest = RingNewest::zeroes(ring);
         for (index, block) in self.transitions.chunks(RING_BLOCK).enumerate() {
-            let mut mask = 0_u64;
-            for (offset, &t) in block.iter().enumerate() {
-                mask |= u64::from(t.is_some()) << offset;
-            }
+            let mask = transitions_mask(block);
             if mask == 0 {
                 continue;
             }

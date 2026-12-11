@@ -148,6 +148,44 @@ impl Direction {
     }
 }
 
+/// A mask of the pixels among up to 64 whose luminance changed to outside `[low, high]` by at
+/// least `change`, in wrapping arithmetic.
+#[inline]
+fn need_mask(extrema: &[Extrema], before: &[u32], now: &[u32], change: u32) -> u64 {
+    let mut flags = [0_u8; 64];
+    for (((flag, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
+        let l = ext.low();
+        let h = ext.high();
+        *flag = u8::from(
+            (b != v) & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change)),
+        );
+    }
+    pack_flags_64(&flags, extrema.len().min(before.len()).min(now.len()))
+}
+
+/// Packs the first `len` of 64 flags, each 0 or 1, into the low bits of a mask.
+#[inline]
+pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
+    let mut mask = 0_u64;
+    for (eighth, bytes) in flags.chunks_exact(8).enumerate() {
+        let bytes = <[u8; 8]>::try_from(bytes).expect("chunk of 8");
+        // Each 0/1 byte lands in its own bit of the top byte, with no carries.
+        let packed = u64::from_le_bytes(bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        mask |= packed << (8 * eighth);
+    }
+    if len < 64 { mask & ((1_u64 << len) - 1) } else { mask }
+}
+
+/// A mask of the transitions present among up to 64 pixels.
+#[inline]
+pub(crate) fn transitions_mask(block: &[Option<Direction>]) -> u64 {
+    let mut flags = [0_u8; 64];
+    for (flag, transition) in flags.iter_mut().zip(block) {
+        *flag = u8::from(transition.is_some());
+    }
+    pack_flags_64(&flags, block.len())
+}
+
 /// A transition of one pixel with the luminance it is measured from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Measured {
@@ -1382,16 +1420,7 @@ fn detect_extrema_band_absolute(
                     continue;
                 }
                 if can_wrap_skip {
-                    let mut mask = 0_u64;
-                    for (k, ((ext, &b), &v)) in
-                        ext_blk.iter().zip(bef_blk).zip(now_blk).enumerate()
-                    {
-                        let l = ext.low();
-                        let h = ext.high();
-                        let need = (b != v)
-                            & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change));
-                        mask |= u64::from(need) << k;
-                    }
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -1495,16 +1524,7 @@ fn detect_extrema_band_absolute(
                     continue;
                 }
                 if can_wrap_skip {
-                    let mut mask = 0_u64;
-                    for (k, ((ext, &b), &v)) in
-                        ext_blk.iter().zip(bef_blk).zip(now_blk).enumerate()
-                    {
-                        let l = ext.low();
-                        let h = ext.high();
-                        let need = (b != v)
-                            & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change));
-                        mask |= u64::from(need) << k;
-                    }
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -1577,16 +1597,7 @@ fn detect_extrema_band_inner(
                     continue;
                 }
                 if let Some(change) = wrap_change {
-                    let mut mask = 0_u64;
-                    for (k, ((ext, &b), &v)) in
-                        ext_blk.iter().zip(bef_blk).zip(now_blk).enumerate()
-                    {
-                        let l = ext.low();
-                        let h = ext.high();
-                        let need = (b != v)
-                            & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change));
-                        mask |= u64::from(need) << k;
-                    }
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -1674,16 +1685,7 @@ fn detect_extrema_band_inner(
                     continue;
                 }
                 if let Some(change) = wrap_change {
-                    let mut mask = 0_u64;
-                    for (k, ((ext, &b), &v)) in
-                        ext_blk.iter().zip(bef_blk).zip(now_blk).enumerate()
-                    {
-                        let l = ext.low();
-                        let h = ext.high();
-                        let need = (b != v)
-                            & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change));
-                        mask |= u64::from(need) << k;
-                    }
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;

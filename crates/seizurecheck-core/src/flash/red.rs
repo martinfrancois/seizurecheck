@@ -7,7 +7,7 @@
 use core::cmp::Ordering;
 
 use super::clock::FrameNumber;
-use super::detection::Direction;
+use super::detection::{Direction, pack_flags_64};
 use crate::conversion::CodeValues;
 use crate::photometry::{
     ExactChromaticity, Photometer, RedTest, component_changed, is_saturated_red,
@@ -1410,10 +1410,11 @@ pub(crate) fn detect_share_extrema_8_own(
         .zip(now.code_values.chunks(BLOCK))
         .enumerate()
     {
-        let mut diff_mask = 0_u64;
-        for (offset, (&shown, &seen)) in before_blk.iter().zip(now_blk).enumerate() {
-            diff_mask |= u64::from(shown != seen) << offset;
+        let mut diff_flags = [0_u8; BLOCK];
+        for ((flag, shown), seen) in diff_flags.iter_mut().zip(before_blk).zip(now_blk) {
+            *flag = u8::from(shown != seen);
         }
+        let mut diff_mask = pack_flags_64(&diff_flags, now_blk.len());
         if diff_mask == 0 {
             continue;
         }
