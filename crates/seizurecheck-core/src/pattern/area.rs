@@ -104,11 +104,18 @@ impl TileStats {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct BandStatsPool {
+    bands: Vec<BandStats>,
+}
+
 /// The work buffers of the area stage, kept between frames.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AreaScratch {
     /// Per pair count, per tile.
     tiles: Vec<Vec<TileStats>>,
+    /// Reusable per-band tile tallies kept across frames.
+    band_stats: Option<Box<BandStatsPool>>,
     labels: Vec<u32>,
     stack: Vec<usize>,
     /// Earliest start among mapped pixels still waiting for the time on screen.
@@ -160,25 +167,39 @@ pub(crate) fn find(
         counts.clear();
         counts.resize(tiles.count(), TileStats::default());
     }
+    let num_bands = (map.len() / width).div_ceil(crate::bands::BAND_ROWS);
+    let band_stats = &mut scratch
+        .band_stats
+        .get_or_insert_with(Default::default)
+        .bands;
+    band_stats.resize_with(num_bands, BandStats::default);
     let jobs = bands
         .of(map)
         .zip(bands.of(first))
         .zip(bands.of(claims))
+        .zip(band_stats.iter_mut())
         .enumerate()
         .collect();
-    let of_bands = bands.run(jobs, |(band, ((map, first), claims))| {
-        BandStats::of(
+    let active = bands.run(jobs, |(band, (((map, first), claims), stats))| {
+        if !map.iter().any(|m| m.pairs != 0) {
+            return false;
+        }
+        stats.fill(
             (map, first, claims),
             Bands::first_row(band),
             on_screen_from,
             width,
             tiles,
             pairs,
-        )
+        );
+        true
     });
     out.not_on_screen = 0;
     scratch.next_onset = u32::MAX;
-    for of_band in &of_bands {
+    for (of_band, is_active) in band_stats.iter().zip(active) {
+        if !is_active {
+            continue;
+        }
         out.not_on_screen += of_band.not_on_screen;
         scratch.next_onset = scratch.next_onset.min(of_band.next_onset);
         for (counts, of_band_counts) in scratch.tiles.iter_mut().zip(&of_band.tiles) {
@@ -247,6 +268,7 @@ impl AreaScratch {
 }
 
 /// The sums of the tiles that one band of rows reaches.
+#[derive(Clone, Debug, Default)]
 struct BandStats {
     /// Per pair count.
     tiles: Vec<BandTiles<TileStats>>,
@@ -256,24 +278,33 @@ struct BandStats {
 }
 
 impl BandStats {
-    /// Sums each mapped pixel with its first frame on screen and current stripe ownership.
-    fn of(
+    /// Sums each mapped pixel with its first frame on screen and current stripe ownership,
+    /// reusing this band's tile buffers across frames.
+    fn fill(
+        &mut self,
         (pixels, first, claims): (&[MapPixel], &[u32], &[u8]),
         first_row: usize,
         on_screen_from: u32,
         width: usize,
         tiles: Tiles,
         pairs: &[u8],
-    ) -> Self {
+    ) {
         let rows = pixels.len() / width;
-        let mut stats = Self {
-            tiles: vec![BandTiles::new(tiles, first_row, rows); pairs.len()],
-            not_on_screen: 0,
-            next_onset: u32::MAX,
-        };
+        self.tiles.resize_with(pairs.len(), BandTiles::default);
+        for band_tiles in &mut self.tiles {
+            band_tiles.reset(tiles, first_row, rows);
+        }
+        self.not_on_screen = 0;
+        self.next_onset = u32::MAX;
         for (row, line) in pixels.chunks_exact(width).enumerate() {
+            if !line.iter().any(|m| m.pairs != 0) {
+                continue;
+            }
             let tile_row = (first_row + row) / tiles.side * tiles.columns;
             for (column, cells) in line.chunks(tiles.side).enumerate() {
+                if !cells.iter().any(|m| m.pairs != 0) {
+                    continue;
+                }
                 let start = row * width + column * tiles.side;
                 for (offset, &map) in cells.iter().enumerate() {
                     if map.pairs == 0 {
@@ -281,13 +312,13 @@ impl BandStats {
                     }
                     let first = first[start + offset];
                     if first > on_screen_from {
-                        stats.not_on_screen += 1;
-                        stats.next_onset = stats.next_onset.min(first);
+                        self.not_on_screen += 1;
+                        self.next_onset = self.next_onset.min(first);
                         continue;
                     }
                     let claimed = claims[start + offset] == super::detector::plateau::BOTH_AXES;
                     if let Some(highest) = pairs.iter().rposition(|&least| map.pairs >= least) {
-                        let tile = stats.tiles[highest].of_tile(tile_row + column);
+                        let tile = self.tiles[highest].of_tile(tile_row + column);
                         if claimed {
                             tile.changing.add_pixel(map, first);
                         } else {
@@ -297,7 +328,6 @@ impl BandStats {
                 }
             }
         }
-        stats
     }
 }
 

@@ -580,6 +580,9 @@ pub struct Photometer {
     table: Vec<u32>,
     /// See [`Self::system_gamma_table`].
     system_gamma: Option<Vec<u32>>,
+    /// Pre-weighted `[R, G, B]` luminance tables for 8-bit non-HLG content, with `HALF` folded
+    /// into the red channel so luminance is two additions and a shift.
+    weighted8: Option<Box<[[u64; 256]; 3]>>,
 }
 
 /// Whether two codes produce different light in one component of this transfer table.
@@ -600,13 +603,18 @@ impl Photometer {
         range: Range,
         primaries: Primaries,
     ) -> Self {
+        let table = table::build(model, bit_depth, range);
+        let system_gamma = (model == PhotometricModel::Hlg).then(table::build_system_gamma);
+        let weighted8 = (system_gamma.is_none() && table.len() == 256 && table.is_sorted())
+            .then(|| build_weighted8(&table, &constants(primaries).luminance_weights));
         Self {
             model,
             bit_depth,
             range,
             primaries,
-            table: table::build(model, bit_depth, range),
-            system_gamma: (model == PhotometricModel::Hlg).then(table::build_system_gamma),
+            table,
+            system_gamma,
+            weighted8,
         }
     }
 
@@ -741,6 +749,43 @@ impl Photometer {
         )
     }
 
+    /// Measures luminance and own-primaries saturated-red for an 8-bit non-HLG band in a single
+    /// pass, returning `(min_luminance, max_luminance)`, or `None` when the fast tables do not
+    /// apply.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
+    )]
+    pub(crate) fn measure_band_own_8(
+        &self,
+        codes: &[[u8; 3]],
+        luminance: &mut [u32],
+        saturated_red: &mut [bool],
+    ) -> Option<(u32, u32)> {
+        let [wr, wg, wb] = self.weighted8.as_deref()?;
+        let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
+        let mut minimum = u32::MAX;
+        let mut maximum = 0_u32;
+        for ((&[r, g, b], lum), red) in codes.iter().zip(luminance).zip(saturated_red) {
+            let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                >> FRACTION_BITS) as u32;
+            *lum = l;
+            minimum = minimum.min(l);
+            maximum = maximum.max(l);
+            // `table` is monotonically non-decreasing, so `r <= g` or `r <= b` cannot satisfy
+            // `R > 0 && 5R >= 4(R + G + B) <=> R >= 4(G + B)`.
+            *red = if r > g && r > b {
+                let rl = u64::from(table[usize::from(r)]);
+                let gl = u64::from(table[usize::from(g)]);
+                let bl = u64::from(table[usize::from(b)]);
+                rl > 0 && rl >= ((gl + bl) << 2)
+            } else {
+                false
+            };
+        }
+        Some((minimum, maximum))
+    }
+
     /// Whether one pixel is a saturated red in BT.709 primaries, for
     /// content that has that test.
     pub(crate) fn is_red_in_bt709(&self, rgb: [u16; 3]) -> bool {
@@ -779,6 +824,17 @@ impl Photometer {
             None => weighted,
         }
     }
+}
+
+fn build_weighted8(table: &[u32], weights: &[u64; 3]) -> Box<[[u64; 256]; 3]> {
+    let mut weighted = Box::new([[0_u64; 256]; 3]);
+    for (i, &entry) in table.iter().enumerate() {
+        let light = u64::from(entry);
+        weighted[0][i] = weights[0] * light + HALF;
+        weighted[1][i] = weights[1] * light;
+        weighted[2][i] = weights[2] * light;
+    }
+    weighted
 }
 
 /// The weighted mean of the three components' light, with weights that sum
@@ -861,5 +917,46 @@ mod tests {
         assert_eq!(wide_sum((0, u128::MAX), (0, 1)), (1, 0));
         assert_eq!(wide_sum((2, u128::MAX), (3, u128::MAX)), (6, u128::MAX - 1));
         assert_eq!(wide_sum((2, 5), (3, 7)), (5, 12));
+    }
+
+    #[test]
+    fn measure_band_own_8_matches_scalar_luminance_and_own_red() {
+        let depth = BitDepth::new(8).expect("8-bit depth");
+        let sample = [0_u8, 1, 15, 16, 17, 64, 128, 192, 234, 235, 254, 255];
+        let mut codes = Vec::new();
+        for &r in &sample {
+            for &g in &sample {
+                for &b in &sample {
+                    codes.push([r, g, b]);
+                }
+            }
+        }
+        for model in [
+            PhotometricModel::Srgb,
+            PhotometricModel::Bt1886,
+            PhotometricModel::OfcomTable,
+            PhotometricModel::Gamma22,
+            PhotometricModel::Pq,
+        ] {
+            for range in [Range::Narrow, Range::Full] {
+                for primaries in [Primaries::Bt709, Primaries::Bt2020, Primaries::P3D65] {
+                    let photometer = Photometer::new(model, depth, range, primaries);
+                    let mut lum = vec![0_u32; codes.len()];
+                    let mut red = vec![false; codes.len()];
+                    let (min, max) = photometer
+                        .measure_band_own_8(&codes, &mut lum, &mut red)
+                        .expect("8-bit non-HLG uses fast tables");
+                    let mut expected_min = u32::MAX;
+                    let mut expected_max = 0_u32;
+                    for (i, &rgb) in codes.iter().enumerate() {
+                        let (el, er) = photometer.luminance_and_own_red(rgb.map(u16::from));
+                        assert_eq!((lum[i], red[i]), (el, er), "{model:?} {range:?} {rgb:?}");
+                        expected_min = expected_min.min(el);
+                        expected_max = expected_max.max(el);
+                    }
+                    assert_eq!((min, max), (expected_min, expected_max));
+                }
+            }
+        }
     }
 }

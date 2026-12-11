@@ -94,6 +94,12 @@ impl Levels {
         self.rows[1][column] = NO_LEVEL;
     }
 
+    /// Records that no pixel of `row` takes a level.
+    pub(crate) fn skip_row(&mut self, row: usize) {
+        self.advance(row);
+        self.rows[1].fill(NO_LEVEL);
+    }
+
     /// Rotate before lookup so column zero cannot read two rows back.
     /// See `docs/adr/0272-rotate-stripe-level-rows-before-reading.md`.
     fn advance(&mut self, row: usize) {

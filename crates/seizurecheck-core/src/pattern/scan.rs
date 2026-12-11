@@ -509,7 +509,7 @@ pub(super) fn covered_pixels(
         .flat_map(|(lines, dir)| lines.chunks(BAND_ROWS).map(move |group| (dir, group)))
         .collect();
     bands
-        .run_init(
+        .run_scratch(
             jobs,
             || (Vec::new(), Vec::new()),
             |(edges, gathered), (dir, group)| {
@@ -804,7 +804,7 @@ impl StagedLines {
             jobs.push((group, edged, of_group));
             rest = after;
         }
-        bands.run_init(
+        bands.run_scratch(
             jobs,
             || (Vec::<u32>::new(), Vec::<Edge>::new()),
             |(gathered, edges), (group, edged, of_group)| {

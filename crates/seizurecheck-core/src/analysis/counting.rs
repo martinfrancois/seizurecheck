@@ -152,9 +152,6 @@ pub(super) struct Counted {
     pub(super) has_transitions: bool,
     /// The pixels with more runs than the stage's transition limit.
     pub(super) area: FlashArea,
-    /// How many of the frame's transitions at those pixels are balanced,
-    /// for luminance transitions.
-    pub(super) balanced: Option<BalancedTransitions>,
 }
 
 /// The run rings for one kind of transition, transition limit, ring size,
@@ -262,7 +259,6 @@ impl CountingStage {
         &mut self,
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
-        boxes: Boxes,
         bands: &Bands,
     ) -> Option<Counted> {
         if matches!(self.admitter, Admitter::SynchronyGate(_)) {
@@ -279,15 +275,10 @@ impl CountingStage {
             has_transitions,
             detections,
             red_detections,
-            boxes,
             bands,
         ))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "frame arrival, detection slices, boxes and thread pool"
-    )]
     fn finish_counting(
         &mut self,
         number: FrameNumber,
@@ -295,7 +286,6 @@ impl CountingStage {
         has_transitions: bool,
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
-        boxes: Boxes,
         bands: &Bands,
     ) -> Counted {
         // A frame without a transition changes no run.
@@ -320,14 +310,6 @@ impl CountingStage {
             );
         }
         let over_the_limit = runs_over(self.transition_limit);
-        // Red flash failures report no balance, so a red stage measures none.
-        let balanced = (has_transitions && matches!(self.detection, Detection::Luminance(_)))
-            .then(|| self.counter.with_runs(over_the_limit, arrival.window_from))
-            .flatten()
-            .and_then(|over| {
-                let admitted = self.admitted_slice(detections, red_detections);
-                boxes.measure(over, admitted, bands)
-            });
         // Only a new run or a different window can change the pixels counted.
         if has_transitions || self.measurements.window_from != Some(arrival.window_from) {
             self.measurements.window_from = Some(arrival.window_from);
@@ -342,7 +324,6 @@ impl CountingStage {
             arrival,
             has_transitions,
             area: self.measurements.over_limit,
-            balanced,
         }
     }
 
@@ -350,10 +331,6 @@ impl CountingStage {
     /// decided, and returns that frame with its flash area. The synchrony
     /// gate decides a frame when later frames have arrived, or when the
     /// video has `ended`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "counting state, detection slices, scratch, boxes and thread pool"
-    )]
     fn count_next(
         &mut self,
         ended: bool,
@@ -361,7 +338,6 @@ impl CountingStage {
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
         scratch: &mut Scratch,
-        boxes: Boxes,
         bands: &Bands,
     ) -> Option<Counted> {
         let Waiting {
@@ -384,7 +360,6 @@ impl CountingStage {
             has_transitions,
             detections,
             red_detections,
-            boxes,
             bands,
         ))
     }
@@ -410,6 +385,13 @@ impl CountingStage {
     }
 }
 
+/// Cached lazy result of measuring balanced transitions on a counted frame.
+#[derive(Clone, Copy, Debug)]
+enum BalancedCache {
+    Unmeasured,
+    Measured(Option<BalancedTransitions>),
+}
+
 /// A frame a counting stage has counted, as the rule sets that read the stage
 /// see it. It holds the stage, whose rings are as the frame left them, and
 /// what the analysis lends for measuring the frame: its other stages, its
@@ -427,6 +409,8 @@ pub(super) struct CountedFrame<'a> {
     pub(super) photometries: &'a [PhotometryStage],
     pub(super) red_cohorts: &'a [red_cohorts::Cohorts],
     scratch: &'a mut Scratch,
+    boxes: Boxes,
+    balanced_cache: BalancedCache,
     pub(super) bands: &'a Bands,
     measurements: Measurements,
 }
@@ -450,6 +434,31 @@ impl CountedFrame<'_> {
     /// The pixels of the frame.
     pub(super) fn pixels(&self) -> u64 {
         frame_pixels(self.size)
+    }
+
+    /// How many of the frame's transitions at the pixels over the flash limit
+    /// are balanced, computed lazily on the first failing rule set that asks.
+    pub(super) fn balanced(&mut self) -> Option<BalancedTransitions> {
+        if let BalancedCache::Measured(cached) = self.balanced_cache {
+            return cached;
+        }
+        let over_the_limit = runs_over(self.stage.transition_limit);
+        let computed = (self.counted.has_transitions
+            && matches!(self.stage.detection, Detection::Luminance(_)))
+        .then(|| {
+            self.stage
+                .counter
+                .with_runs(over_the_limit, self.counted.arrival.window_from)
+        })
+        .flatten()
+        .and_then(|over| {
+            let admitted = self
+                .stage
+                .admitted_slice(self.detections, self.red_detections);
+            self.boxes.measure(over, admitted, self.bands)
+        });
+        self.balanced_cache = BalancedCache::Measured(computed);
+        computed
     }
 
     /// The pixels with at least `runs` runs within the counting window that
@@ -894,11 +903,10 @@ impl Analyzer {
             if ready_count > 1 && !self.bands.is_single_threaded() {
                 let detections = &self.detections;
                 let red_detections = &self.red_detections;
-                let boxes = self.boxes;
                 let bands = &self.bands;
                 let jobs: Vec<_> = self.countings.iter_mut().collect();
                 bands.run(jobs, |stage| {
-                    stage.count_ready(detections, red_detections, boxes, bands)
+                    stage.count_ready(detections, red_detections, bands)
                 })
             } else {
                 vec![None; self.countings.len()]
@@ -912,7 +920,6 @@ impl Analyzer {
                     &self.detections,
                     &self.red_detections,
                     &mut self.scratch,
-                    self.boxes,
                     &self.bands,
                 )
             }) {
@@ -928,6 +935,8 @@ impl Analyzer {
                     photometries: &self.photometries,
                     red_cohorts: &self.red_cohorts,
                     scratch: &mut self.scratch,
+                    boxes: self.boxes,
+                    balanced_cache: BalancedCache::Unmeasured,
                     bands: &self.bands,
                     measurements,
                 };

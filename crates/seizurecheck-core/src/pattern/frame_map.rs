@@ -176,7 +176,7 @@ pub(crate) enum TileRole {
 
 /// The counts of one tile behind its two tests.
 #[derive(Clone, Copy, Debug, Default)]
-struct TileTests {
+pub(crate) struct TileTests {
     /// Pixels with a strong chain in some direction.
     strong: u64,
     /// Agreement using the ordinary neighbour, or the horizontal or vertical step to
@@ -195,7 +195,7 @@ struct TileTests {
 
 /// A value per tile for the rows of tiles that one band of rows reaches. A step on the bands
 /// fills one per band from the band's own pixels.
-#[derive(Clone)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BandTiles<T> {
     /// The index of the band's first tile.
     first: usize,
@@ -210,6 +210,15 @@ impl<T: Clone + Default> BandTiles<T> {
             first: reached.start,
             values: vec![T::default(); reached.len()],
         }
+    }
+
+    /// Resets this buffer in place for the tiles covering `rows` rows from `first_row`,
+    /// reusing the backing allocation across frames.
+    pub(crate) fn reset(&mut self, tiles: Tiles, first_row: usize, rows: usize) {
+        let reached = tiles.of_rows(first_row, rows);
+        self.first = reached.start;
+        self.values.resize(reached.len(), T::default());
+        self.values.fill(T::default());
     }
 
     /// The value of `tile`, which the band reaches.
@@ -317,20 +326,50 @@ const DIAGONALS: u8 = 1 << 6;
 /// number of threads.
 pub(crate) fn build(
     chains: &mut Chains,
-    mut scan: impl FnMut(&mut Chains, Direction),
+    scan: impl FnMut(&mut Chains, Direction),
     tiles: Tiles,
     rule: MapRule,
     bands: &Bands,
     out: &mut [MapPixel],
     roles: &mut Vec<TileRole>,
 ) -> Dropped {
+    let mut band_tests = Vec::new();
+    build_with_scratch(
+        chains,
+        scan,
+        tiles,
+        rule,
+        bands,
+        out,
+        roles,
+        &mut band_tests,
+    )
+}
+
+/// Like [`build`], reusing per-band `TileTests` buffers across frames.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "chains, scanner, tiles, rule, bands, map output, role output and reusable band tests"
+)]
+pub(crate) fn build_with_scratch(
+    chains: &mut Chains,
+    mut scan: impl FnMut(&mut Chains, Direction),
+    tiles: Tiles,
+    rule: MapRule,
+    bands: &Bands,
+    out: &mut [MapPixel],
+    roles: &mut Vec<TileRole>,
+    band_tests: &mut Vec<BandTiles<TileTests>>,
+) -> Dropped {
     let width = bands.width();
     let height = out.len() / width;
+    let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+    band_tests.resize_with(num_bands, BandTiles::default);
     let mut partial = core::mem::take(&mut chains.partial);
     partial.resize(out.len(), Partial::default());
-    let mut of_bands = Vec::new();
     let mut any_non_empty = false;
     let can_skip_empty = rule.strong_pairs > 0;
+    let band_pixels = width * crate::bands::BAND_ROWS;
     for (index, direction) in DIRECTIONS.into_iter().enumerate() {
         scan(chains, direction);
         let last = index == LAST;
@@ -355,52 +394,67 @@ pub(crate) fn build(
                 roles.resize(tiles.count(), TileRole::Dropped);
                 return Dropped::default();
             }
-            of_bands = bands.map_two(out, &mut partial, |first, of_band, partial| {
-                let first_row = first / width;
-                let mut tests = BandTiles::new(tiles, first_row, of_band.len() / width);
-                finish_without_last(
-                    width,
-                    first_row,
-                    tiles,
-                    rule,
-                    (of_band, partial),
-                    &mut tests,
-                );
-                Some(tests)
+            let jobs = bands
+                .of_mut(out)
+                .zip(bands.of(&partial))
+                .zip(band_tests.iter_mut())
+                .enumerate()
+                .collect();
+            bands.run(jobs, |(band, ((of_band, partial), tests))| {
+                let first_row = (band * band_pixels) / width;
+                tests.reset(tiles, first_row, of_band.len() / width);
+                finish_without_last(width, first_row, tiles, rule, (of_band, partial), tests);
             });
             continue;
         }
         let chains = &*chains;
         any_non_empty = true;
-        of_bands = bands.map_two(out, &mut partial, |first, of_band, partial| {
-            let read = match index {
-                0 => read_direction::<0>,
-                1 => read_direction::<1>,
-                2 => read_direction::<2>,
-                _ => read_direction::<3>,
-            };
-            let first_row = first / width;
-            // Only the last direction counts the tile tests.
-            let mut tests = last.then(|| BandTiles::new(tiles, first_row, of_band.len() / width));
-            read(
-                chains,
-                height,
-                first_row,
-                tiles,
-                rule,
-                (of_band, partial),
-                tests.as_mut(),
-            );
-            tests
-        });
+        if last {
+            let jobs = bands
+                .of_mut(out)
+                .zip(bands.of_mut(&mut partial))
+                .zip(band_tests.iter_mut())
+                .enumerate()
+                .collect();
+            bands.run(jobs, |(band, ((of_band, partial), tests))| {
+                let first_row = (band * band_pixels) / width;
+                tests.reset(tiles, first_row, of_band.len() / width);
+                read_direction::<3>(
+                    chains,
+                    height,
+                    first_row,
+                    tiles,
+                    rule,
+                    (of_band, partial),
+                    Some(tests),
+                );
+            });
+        } else {
+            bands.map_two(out, &mut partial, |first, of_band, partial| {
+                let read = match index {
+                    0 => read_direction::<0>,
+                    1 => read_direction::<1>,
+                    _ => read_direction::<2>,
+                };
+                read(
+                    chains,
+                    height,
+                    first / width,
+                    tiles,
+                    rule,
+                    (of_band, partial),
+                    None,
+                );
+            });
+        }
     }
     chains.partial = partial;
-    finish_tile_roles(&of_bands, tiles, rule, width, bands, out, roles)
+    finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)
 }
 
 /// Combines per-band tile counts into tile roles and clears pixels in dropped tiles.
 fn finish_tile_roles(
-    of_bands: &[Option<BandTiles<TileTests>>],
+    of_bands: &[BandTiles<TileTests>],
     tiles: Tiles,
     rule: MapRule,
     width: usize,
@@ -409,7 +463,7 @@ fn finish_tile_roles(
     roles: &mut Vec<TileRole>,
 ) -> Dropped {
     let mut tests = vec![TileTests::default(); tiles.count()];
-    for of_band in of_bands.iter().flatten() {
+    for of_band in of_bands {
         of_band.add_into(&mut tests, TileTests::add);
     }
     let kept: Vec<(bool, bool)> = tests
@@ -630,13 +684,31 @@ fn read_direction<const DIRECTION: usize>(
             .is_some_and(|neighbour| neighbour / tiles.side != tile_row);
         for (tile_column, samples) in samples.chunks(tiles.side).enumerate() {
             let first_column = tile_column * tiles.side;
+            let end_column = first_column + samples.len();
+            if !samples.iter().any(|c| c.pairs >= fewest) {
+                if !last {
+                    continue;
+                }
+                if !partial[first_column..end_column]
+                    .iter()
+                    .any(|p| p.bits & STRONG != 0)
+                {
+                    let row_slice = &mut of_row[first_column..end_column];
+                    if row_slice.iter().any(|m| m.pairs != 0) {
+                        for pixel in row_slice {
+                            pixel.pairs = 0;
+                        }
+                    }
+                    continue;
+                }
+            }
             let mut counts = tests
                 .as_deref_mut()
                 .map(|tests| tests.of_tile(tile_row * tiles.columns + tile_column));
             for (offset, &chain) in samples.iter().enumerate() {
                 let column = first_column + offset;
                 if chain.pairs < fewest && !(last && partial[column].bits & STRONG != 0) {
-                    if last {
+                    if last && of_row[column].pairs != 0 {
                         // The most pairs of a direction without a strong chain.
                         of_row[column].pairs = 0;
                     }

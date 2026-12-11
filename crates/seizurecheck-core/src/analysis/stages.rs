@@ -7,7 +7,9 @@ use crate::conversion::{CodeValues, rgb_row_into};
 use crate::flash::clock::{Clock, FrameNumber};
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::Bounds;
-use crate::flash::detection::{Direction, Extrema, detect, detect_with_origins};
+use crate::flash::detection::{
+    Direction, Extrema, detect, detect_extrema_band, detect_with_origins,
+};
 use crate::flash::history::History;
 use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::frame::{BitDepth, Frame, Pixels};
@@ -214,21 +216,37 @@ impl PhotometryStage {
         let cutoffs = &self.cutoffs;
         let stats = bands.map_two(now_lum, now_red, |first, luminance, saturated_red| {
             let codes = &code_values[first..][..luminance.len()];
-            if let Some(table) = grey_table {
+            let (minimum, maximum) = if let Some(table) = grey_table {
                 // The luminance weights sum to one. Equal components give the
                 // table entry itself, except in HLG which applies system gamma.
+                let mut minimum = u32::MAX;
+                let mut maximum = 0_u32;
                 for (&code, lum) in codes.iter().zip(luminance.iter_mut()) {
-                    *lum = table[usize::from(code.rgb()[0])];
+                    let l = table[usize::from(code.rgb()[0])];
+                    *lum = l;
+                    minimum = minimum.min(l);
+                    maximum = maximum.max(l);
                 }
                 saturated_red.fill(false);
+                (minimum, maximum)
+            } else if let Some(codes8) = C::as_bytes(codes)
+                && let Some(bounds) =
+                    photometer.measure_band_own_8(codes8, luminance, saturated_red)
+            {
+                bounds
             } else {
+                let mut minimum = u32::MAX;
+                let mut maximum = 0_u32;
                 for ((&code, lum), red) in codes.iter().zip(luminance.iter_mut()).zip(saturated_red)
                 {
-                    (*lum, *red) = photometer.luminance_and_own_red(code.rgb());
+                    let (l, r) = photometer.luminance_and_own_red(code.rgb());
+                    *lum = l;
+                    *red = r;
+                    minimum = minimum.min(l);
+                    maximum = maximum.max(l);
                 }
-            }
-            let minimum = luminance.iter().copied().min().unwrap_or(u32::MAX);
-            let maximum = luminance.iter().copied().max().unwrap_or(0);
+                (minimum, maximum)
+            };
             let same = prev_lum.is_some_and(|prev| &prev[first..][..luminance.len()] == luminance);
             let minima: Vec<_> = cutoffs
                 .iter()
@@ -382,7 +400,7 @@ pub(super) struct DetectionStage {
 pub(super) enum GradualRed {
     SingleChannel(Vec<red::ChannelLeg>),
     RedShare {
-        states: Vec<red::ShareExtrema>,
+        states: red::ShareStates,
         /// While `!ever_non_grey`, records the latest frame where a changed
         /// greyscale pixel had zero light, so `ShareExtrema::continuous_from`
         /// is exact when `states` materializes on the first non-grey frame.
@@ -397,6 +415,8 @@ pub(super) struct RedDetectionStage {
     test: RedTest,
     /// The reading the stage applies in place of the sampled comparison.
     pub(super) gradual: Option<GradualRed>,
+    /// Per-band active-leg bitset for [`GradualRed::SingleChannel`].
+    single_channel_active: Vec<Vec<u64>>,
     /// The index of the photometry stage it reads.
     photometry: usize,
     distance: ChromaticityDistance,
@@ -433,56 +453,45 @@ impl DetectionStage {
         self.extrema.resize(now.len(), Extrema::default());
         self.transitions.resize(now.len(), None);
         let critical = self.critical_difference;
-        let any = bands.map_two(
-            &mut self.extrema,
-            &mut self.transitions,
-            |first, extrema, transitions| {
-                let mut any = false;
-                let now = &now[first..][..extrema.len()];
-                if let Some(before) = before {
-                    let before = &before[first..][..extrema.len()];
-                    for (((state, transition), &value), &before) in
-                        extrema.iter_mut().zip(transitions).zip(now).zip(before)
-                    {
-                        if before == value {
-                            *transition = None;
-                            continue;
-                        }
-                        *transition = state.advance(Some(before), value, critical);
-                        any |= transition.is_some();
-                    }
-                } else {
-                    for ((state, transition), &value) in
-                        extrema.iter_mut().zip(transitions).zip(now)
-                    {
-                        *transition = state.advance(None, value, critical);
-                        any |= transition.is_some();
-                    }
-                }
-                any
-            },
-        );
-        self.any_transition = any.contains(&true);
-        if self.measures_origins && self.any_transition {
+        let any = if self.measures_origins {
             self.origins.resize(now.len(), 0);
             let jobs = bands
-                .of_mut(&mut self.origins)
-                .zip(bands.of(&self.extrema))
-                .zip(bands.of(&self.transitions))
-                .zip(bands.of(now))
+                .of_mut(&mut self.extrema)
+                .zip(bands.of_mut(&mut self.transitions))
+                .zip(bands.of_mut(&mut self.origins))
+                .enumerate()
                 .collect();
-            bands.run(jobs, |(((origins, extrema), transitions), now)| {
-                for (((origin, state), transition), &value) in
-                    origins.iter_mut().zip(extrema).zip(transitions).zip(now)
-                {
-                    *origin = if transition.is_some() {
-                        state.origin()
-                    } else {
-                        value
-                    };
-                }
-            });
-        }
+            let band_pixels = bands.width() * crate::bands::BAND_ROWS;
+            bands.run(jobs, |(band, ((extrema, transitions), origins))| {
+                let first = band * band_pixels;
+                let len = extrema.len();
+                detect_extrema_band(
+                    extrema,
+                    transitions,
+                    Some(origins),
+                    before.map(|b| &b[first..][..len]),
+                    &now[first..][..len],
+                    critical,
+                )
+            })
+        } else {
+            bands.map_two(
+                &mut self.extrema,
+                &mut self.transitions,
+                |first, extrema, transitions| {
+                    let len = extrema.len();
+                    detect_extrema_band(
+                        extrema,
+                        transitions,
+                        None,
+                        before.map(|b| &b[first..][..len]),
+                        &now[first..][..len],
+                        critical,
+                    )
+                },
+            )
+        };
+        self.any_transition = any.contains(&true);
     }
 
     pub(super) fn frame_transitions(&self) -> FrameTransitions<'_> {
@@ -660,6 +669,7 @@ impl Analyzer {
             photometry,
             test,
             gradual,
+            single_channel_active: Vec::new(),
             distance,
             lookback,
             transitions: Vec::new(),
@@ -883,6 +893,7 @@ fn detect_red<C: CodeValues>(
                 stage.any_transition = detect_gradual_red(
                     number,
                     gradual,
+                    &mut stage.single_channel_active,
                     *before,
                     now,
                     shares,
@@ -955,6 +966,7 @@ fn record_grey_red_share<C: CodeValues>(
 fn detect_gradual_red<C: CodeValues>(
     number: FrameNumber,
     gradual: &mut GradualRed,
+    single_channel_active: &mut Vec<Vec<u64>>,
     before: RedPlanes<'_, C>,
     now: RedPlanes<'_, C>,
     shares: RedShares<'_>,
@@ -964,32 +976,122 @@ fn detect_gradual_red<C: CodeValues>(
 ) -> bool {
     let found = match gradual {
         GradualRed::SingleChannel(legs) => {
-            legs.resize(now.code_values.len(), red::ChannelLeg::default());
-            bands.map_two(legs, transitions, |first, legs, transitions| {
+            if legs.is_empty() {
+                legs.resize(now.code_values.len(), red::ChannelLeg::default());
+                *single_channel_active = bands
+                    .of(now.code_values)
+                    .map(|band| vec![0_u64; band.len().div_ceil(64)])
+                    .collect();
+            }
+            let classes_8 = red::light_classes_8(shares.photometer.table());
+            let band_pixels = bands.width() * crate::bands::BAND_ROWS;
+            let jobs = bands
+                .of_mut(legs)
+                .zip(single_channel_active.iter_mut())
+                .zip(bands.of_mut(transitions))
+                .enumerate()
+                .collect();
+            bands.run(jobs, |(band, ((legs, active), transitions))| {
+                let first = band * band_pixels;
                 let pixels = legs.len();
                 red::detect_single_channel(
                     number,
                     legs,
+                    active,
                     before.band(first, pixels),
                     now.band(first, pixels),
+                    shares.photometer,
+                    classes_8.as_ref(),
+                    distance,
+                    transitions,
+                )
+            })
+        }
+        GradualRed::RedShare { states, last_dark } => detect_red_share(
+            number,
+            states,
+            last_dark,
+            before,
+            now,
+            shares,
+            distance,
+            transitions,
+            bands,
+        ),
+    };
+    found.contains(&true)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "frame number, share state, darkness history, before/now planes, shares, distance, output and bands"
+)]
+fn detect_red_share<C: CodeValues>(
+    number: FrameNumber,
+    states: &mut red::ShareStates,
+    last_dark: &mut Vec<FrameNumber>,
+    before: RedPlanes<'_, C>,
+    now: RedPlanes<'_, C>,
+    shares: RedShares<'_>,
+    distance: ChromaticityDistance,
+    transitions: &mut [Option<Direction>],
+    bands: &Bands,
+) -> Vec<bool> {
+    if states.is_empty() {
+        let use_eight_own = shares.test == RedTest::Own
+            && C::as_bytes(now.code_values).is_some()
+            && shares.photometer.table().len() == 256;
+        if use_eight_own {
+            states.init_eight_own(now.code_values.len(), last_dark);
+        } else {
+            states.init_general(now.code_values.len(), last_dark);
+        }
+        *last_dark = Vec::new();
+    }
+    match states {
+        red::ShareStates::Empty => Vec::new(),
+        red::ShareStates::EightOwn { hot, cold } => {
+            let before_8 =
+                C::as_bytes(before.code_values).expect("8-bit state matches 8-bit code values");
+            let now_8 =
+                C::as_bytes(now.code_values).expect("8-bit state matches 8-bit code values");
+            let table: &[u32; 256] = shares
+                .photometer
+                .table()
+                .try_into()
+                .expect("8-bit table has 256 entries");
+            let before_planes = RedPlanes {
+                saturated_red: before.saturated_red,
+                code_values: before_8,
+            };
+            let now_planes = RedPlanes {
+                saturated_red: now.saturated_red,
+                code_values: now_8,
+            };
+            let band_pixels = bands.width() * crate::bands::BAND_ROWS;
+            let jobs = bands
+                .of_mut(hot)
+                .zip(bands.of_mut(cold))
+                .zip(bands.of_mut(transitions))
+                .enumerate()
+                .collect();
+            bands.run(jobs, |(band, ((hot, cold), transitions))| {
+                let first = band * band_pixels;
+                let pixels = hot.len();
+                red::detect_share_extrema_8_own(
+                    number,
+                    hot,
+                    cold,
+                    before_planes.band(first, pixels),
+                    now_planes.band(first, pixels),
+                    table,
                     shares.photometer,
                     distance,
                     transitions,
                 )
             })
         }
-        GradualRed::RedShare { states, last_dark } => {
-            if states.is_empty() {
-                states.resize(now.code_values.len(), red::ShareExtrema::default());
-                if !last_dark.is_empty() {
-                    bands.map(states, |first, states_band| {
-                        for (state, &dark_at) in states_band.iter_mut().zip(&last_dark[first..]) {
-                            *state = red::ShareExtrema::with_continuous_from(dark_at);
-                        }
-                    });
-                    *last_dark = Vec::new();
-                }
-            }
+        red::ShareStates::General(states) => {
             bands.map_two(states, transitions, |first, states, transitions| {
                 let pixels = states.len();
                 red::detect_share_extrema(
@@ -1003,8 +1105,7 @@ fn detect_gradual_red<C: CodeValues>(
                 )
             })
         }
-    };
-    found.contains(&true)
+    }
 }
 
 #[cfg(test)]

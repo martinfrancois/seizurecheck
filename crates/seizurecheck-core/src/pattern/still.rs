@@ -71,7 +71,13 @@ pub(crate) struct GreyCodes {
     shift: u32,
     /// Per bucket, how many code values have a grey below the bucket's first luminance.
     below: Vec<u32>,
+    /// Direct grey code per bucket when every luminance in the bucket maps to one code,
+    /// or [`SLOW_BUCKET`] when the bucket straddles one or more thresholds.
+    fast: Vec<u16>,
 }
+
+/// Sentinel in [`GreyCodes::fast`] indicating a bucket that requires checking [`GreyCodes::levels`].
+const SLOW_BUCKET: u16 = 0x8000;
 
 /// A luminance has at most this many bits of bucket, 4,096 buckets, so that a bucket of a gamma
 /// curve holds few code values.
@@ -83,29 +89,56 @@ impl GreyCodes {
     pub(crate) fn new(levels: Vec<u32>) -> Self {
         let top = levels.iter().copied().max().unwrap_or(0);
         let shift = top.bit_width().saturating_sub(BUCKET_BITS);
-        let below = (0..=(top >> shift) + 1)
+        let below: Vec<u32> = (0..=(top >> shift) + 1)
             .map(|bucket| {
                 let from = u64::from(bucket) << shift;
                 let codes = levels.partition_point(|&level| u64::from(level) < from);
                 u32::try_from(codes).expect("at most 65,536 code values")
             })
             .collect();
-        let brightest = levels.partition_point(|&level| level < top);
+        let brightest =
+            u16::try_from(levels.partition_point(|&level| level < top)).expect("a code value");
+        let bucket_count = below.len() - 1;
+        let fast = (0..bucket_count)
+            .map(|bucket| {
+                let from = usize::try_from(below[bucket]).expect("a code value");
+                let to = usize::try_from(below[bucket + 1]).expect("a code value");
+                if from == to || (from == 0 && to == 1) {
+                    let code = u16::try_from(from.saturating_sub(1))
+                        .expect("a code value")
+                        .min(brightest);
+                    if code < SLOW_BUCKET {
+                        return code;
+                    }
+                }
+                SLOW_BUCKET
+            })
+            .collect();
         Self {
-            brightest: u16::try_from(brightest).expect("a code value"),
             levels,
+            brightest,
             shift,
             below,
+            fast,
         }
     }
 
+    #[inline]
     fn code(&self, luminance: u32) -> u16 {
-        let bucket = usize::try_from(luminance >> self.shift)
-            .expect("a bucket")
-            .min(self.below.len() - 2);
+        let bucket = usize::try_from(luminance >> self.shift).expect("a bucket");
+        let Some(&entry) = self.fast.get(bucket) else {
+            return self.brightest;
+        };
+        if entry < SLOW_BUCKET {
+            return entry;
+        }
         let from = usize::try_from(self.below[bucket]).expect("a code value");
         let to = usize::try_from(self.below[bucket + 1]).expect("a code value");
-        let not_above = from + self.levels[from..to].partition_point(|&level| level <= luminance);
+        let not_above = if to == from + 1 {
+            from + usize::from(self.levels[from] <= luminance)
+        } else {
+            from + self.levels[from..to].partition_point(|&level| level <= luminance)
+        };
         u16::try_from(not_above.saturating_sub(1))
             .expect("a code value")
             .min(self.brightest)
@@ -611,6 +644,10 @@ pub(crate) struct Stillness {
     /// Per tile and series, whether it stayed within its floor: scratch of [`Self::show`].
     within: Vec<[bool; SERIES]>,
     still: Vec<Still>,
+    /// Reusable per-band row-sum scratch buffers kept across frames.
+    row_parts: Vec<(usize, Vec<Sums>)>,
+    /// Reusable per-tile-column vertical-edge scratch buffers kept across frames.
+    col_parts: Vec<Vec<[Edges; KINDS]>>,
 }
 
 impl Stillness {
@@ -640,6 +677,8 @@ impl Stillness {
             spare: Vec::new(),
             within: vec![[false; SERIES]; tiles.count()],
             still: vec![Still::default(); tiles.count()],
+            row_parts: Vec::new(),
+            col_parts: Vec::new(),
         }
     }
 
@@ -798,11 +837,6 @@ impl Stillness {
             .zip(bands.of(frame.luminance))
             .collect();
         bands.run(jobs, |(codes, luminance)| {
-            let Some((&first_lum, _)) = luminance.split_first() else {
-                return;
-            };
-            let first_code = grey.code(first_lum);
-            let mut cache = [(first_lum, first_code); 2];
             let mut prev_lum: Option<&[u32]> = None;
             let mut prev_code_start = 0;
             for row_idx in 0..luminance.len() / width {
@@ -814,17 +848,7 @@ impl Stillness {
                 }
                 let code_row = &mut codes[start..start + width];
                 for (code, &lum) in code_row.iter_mut().zip(lum_row) {
-                    if lum == cache[0].0 {
-                        *code = cache[0].1;
-                    } else if lum == cache[1].0 {
-                        *code = cache[1].1;
-                        cache.swap(0, 1);
-                    } else {
-                        let c = grey.code(lum);
-                        cache[1] = cache[0];
-                        cache[0] = (lum, c);
-                        *code = c;
-                    }
+                    *code = grey.code(lum);
                 }
                 prev_lum = Some(lum_row);
                 prev_code_start = start;
@@ -857,15 +881,72 @@ impl Stillness {
     /// Sums the edges along rows and columns and the stripes of every tile.
     fn sum(&mut self, bands: &Bands) {
         let tiles = self.tiles;
+        let width = self.width;
+        let height = self.held.len() / width;
+        let num_bands = height.div_ceil(BAND_ROWS);
+        self.row_parts.resize_with(num_bands, || (0, Vec::new()));
+        if self.held_has_vertical_edges {
+            self.col_parts.resize_with(tiles.columns, Vec::new);
+        }
+        let read = Read {
+            held: &self.held,
+            now: &self.now,
+            before: &self.before,
+            reference: &self.reference,
+        };
+        let grey = &self.grey;
+        let col_tile = &self.col_tile;
+        let row_tile = &self.row_tile;
+        let before_equals_now = self.code_state.before_equals_now();
+        let has_vertical = self.held_has_vertical_edges;
+        let row_parts = &mut self.row_parts;
+        let col_parts = &mut self.col_parts;
         // Run the independent row-band and column-tile passes concurrently on the pool.
-        let (of_rows, of_columns) = bands.join(|| self.sum_rows(bands), || self.sum_columns(bands));
+        let (active_rows, active_cols) = bands.join(
+            || {
+                sum_rows_into(
+                    read,
+                    tiles,
+                    width,
+                    height,
+                    grey,
+                    col_tile,
+                    row_tile,
+                    before_equals_now,
+                    row_parts,
+                    bands,
+                )
+            },
+            || {
+                if has_vertical {
+                    sum_columns_into(
+                        read,
+                        tiles,
+                        width,
+                        height,
+                        row_tile,
+                        before_equals_now,
+                        col_parts,
+                        bands,
+                    )
+                } else {
+                    Vec::new()
+                }
+            },
+        );
         self.sums.fill(Sums::default());
-        for (first, part) in &of_rows {
+        for ((first, part), active) in self.row_parts.iter().zip(active_rows) {
+            if !active {
+                continue;
+            }
             for (sums, part) in self.sums[*first..].iter_mut().zip(part) {
                 sums.add(part);
             }
         }
-        for (tile_column, part) in of_columns.iter().enumerate() {
+        for (tile_column, (part, active)) in self.col_parts.iter().zip(active_cols).enumerate() {
+            if !active {
+                continue;
+            }
             for (tile_row, part) in part.iter().enumerate() {
                 let sums = &mut self.sums[tile_row * tiles.columns + tile_column];
                 for (edges, part) in sums.edges[1].iter_mut().zip(part) {
@@ -874,183 +955,203 @@ impl Stillness {
             }
         }
     }
+}
 
-    fn read_planes(&self) -> Read<'_> {
-        Read {
-            held: &self.held,
-            now: &self.now,
-            before: &self.before,
-            reference: &self.reference,
-        }
-    }
-
-    fn sum_rows(&self, bands: &Bands) -> Vec<(usize, Vec<Sums>)> {
-        let (tiles, width) = (self.tiles, self.width);
-        let height = self.held.len() / width;
-        let read = self.read_planes();
-        let grey = &self.grey;
-        let col_tile = &self.col_tile;
-        let row_tile = &self.row_tile;
-        let before_equals_now = self.code_state.before_equals_now();
-        bands.run_init(
-            (0..height.div_ceil(BAND_ROWS)).collect(),
-            || vec![Sums::default(); tiles.columns],
-            |row_sums, band| {
-                let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
-                let first = tiles.of(0, rows.start);
-                let mut part = vec![Sums::default(); tiles.of(width - 1, rows.end - 1) + 1 - first];
-                let mut prev_row_start: Option<usize> = None;
-                let mut row_has_held = false;
-                for row in rows {
-                    let row_tile_offset = row_tile[row] * tiles.columns - first;
-                    let row_start = row * width;
-                    let held_row = &read.held[row_start..row_start + width];
-                    let same_as_prev = prev_row_start.is_some_and(|prev| {
-                        read.held[prev..prev + width] == *held_row
-                            && (!row_has_held
-                                || (read.now[prev..prev + width]
-                                    == read.now[row_start..row_start + width]
-                                    && (before_equals_now
-                                        || read.before[prev..prev + width]
-                                            == read.before[row_start..row_start + width])
-                                    && read.reference[prev..prev + width]
-                                        == read.reference[row_start..row_start + width]))
-                    });
-                    if !same_as_prev {
-                        row_sums.fill(Sums::default());
-                        row_has_held = false;
-                        if before_equals_now {
-                            for (column, &h) in held_row.iter().enumerate() {
-                                if h == 0 {
-                                    continue;
-                                }
-                                row_has_held = true;
-                                let light = usize::from(h & LIGHT != 0);
-                                row_sums[col_tile[column]].stripes[light].pixels += 1;
+#[expect(
+    clippy::too_many_arguments,
+    reason = "read planes, geometry, lookup tables, repeat flag, reusable band outputs and pool"
+)]
+fn sum_rows_into(
+    read: Read<'_>,
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    grey: &GreyCodes,
+    col_tile: &[usize],
+    row_tile: &[usize],
+    before_equals_now: bool,
+    row_parts: &mut [(usize, Vec<Sums>)],
+    bands: &Bands,
+) -> Vec<bool> {
+    let jobs: Vec<_> = row_parts.iter_mut().enumerate().collect();
+    bands.run_scratch(
+        jobs,
+        || vec![Sums::default(); tiles.columns],
+        |row_sums, (band, (first_out, part))| {
+            let rows = Bands::first_row(band)..(Bands::first_row(band) + BAND_ROWS).min(height);
+            let band_start = rows.start * width;
+            let band_end = rows.end * width;
+            if !read.held[band_start..band_end].iter().any(|&h| h != 0) {
+                return false;
+            }
+            if row_sums.len() != tiles.columns {
+                row_sums.resize(tiles.columns, Sums::default());
+            }
+            let first = tiles.of(0, rows.start);
+            *first_out = first;
+            let need = tiles.of(width - 1, rows.end - 1) + 1 - first;
+            part.resize(need, Sums::default());
+            part.fill(Sums::default());
+            let mut prev_row_start: Option<usize> = None;
+            let mut row_has_held = false;
+            for row in rows {
+                let row_tile_offset = row_tile[row] * tiles.columns - first;
+                let row_start = row * width;
+                let held_row = &read.held[row_start..row_start + width];
+                let same_as_prev = prev_row_start.is_some_and(|prev| {
+                    read.held[prev..prev + width] == *held_row
+                        && (!row_has_held
+                            || (read.now[prev..prev + width]
+                                == read.now[row_start..row_start + width]
+                                && (before_equals_now
+                                    || read.before[prev..prev + width]
+                                        == read.before[row_start..row_start + width])
+                                && read.reference[prev..prev + width]
+                                    == read.reference[row_start..row_start + width]))
+                });
+                if !same_as_prev {
+                    row_sums.fill(Sums::default());
+                    row_has_held = false;
+                    if before_equals_now {
+                        for (column, &h) in held_row.iter().enumerate() {
+                            if h == 0 {
+                                continue;
                             }
-                        } else {
-                            let now_row = &read.now[row_start..row_start + width];
-                            let before_row = &read.before[row_start..row_start + width];
-                            for column in 0..width {
-                                let h = held_row[column];
-                                if h == 0 {
-                                    continue;
-                                }
-                                row_has_held = true;
-                                let light = usize::from(h & LIGHT != 0);
-                                let stripes = &mut row_sums[col_tile[column]].stripes[light];
-                                stripes.changed +=
-                                    grey.level(now_row[column]) - grey.level(before_row[column]);
-                                stripes.pixels += 1;
+                            row_has_held = true;
+                            let light = usize::from(h & LIGHT != 0);
+                            row_sums[col_tile[column]].stripes[light].pixels += 1;
+                        }
+                    } else {
+                        let now_row = &read.now[row_start..row_start + width];
+                        let before_row = &read.before[row_start..row_start + width];
+                        for column in 0..width {
+                            let h = held_row[column];
+                            if h == 0 {
+                                continue;
                             }
+                            row_has_held = true;
+                            let light = usize::from(h & LIGHT != 0);
+                            let stripes = &mut row_sums[col_tile[column]].stripes[light];
+                            stripes.changed +=
+                                grey.level(now_row[column]) - grey.level(before_row[column]);
+                            stripes.pixels += 1;
                         }
-                        if row_has_held {
-                            let line = Line {
-                                first: row_start,
-                                stride: 1,
-                                length: width,
-                            };
-                            read.edges_along_indexed(
-                                line,
-                                |column, rising, moved, share, jumped| {
-                                    row_sums[col_tile[column]].edges[0][usize::from(rising)]
-                                        .add(&Edges::of_pixel(moved, share, jumped));
-                                },
-                            );
-                        }
-                        prev_row_start = Some(row_start);
                     }
                     if row_has_held {
-                        for (dst, src) in part[row_tile_offset..].iter_mut().zip(row_sums.iter()) {
-                            dst.add(src);
-                        }
-                    }
-                }
-                (first, part)
-            },
-        )
-    }
-
-    fn sum_columns(&self, bands: &Bands) -> Vec<Vec<[Edges; KINDS]>> {
-        if !self.held_has_vertical_edges {
-            return Vec::new();
-        }
-        let (tiles, width) = (self.tiles, self.width);
-        let height = self.held.len() / width;
-        let read = self.read_planes();
-        let row_tile = &self.row_tile;
-        let before_equals_now = self.code_state.before_equals_now();
-        // Gather each tile-column's columns in row order into reusable worker buffers
-        // so all 4 planes (`held`, `now`, `before`, `reference`) hit L1/L2 cache.
-        bands.run_init(
-            (0..tiles.columns).collect(),
-            || {
-                (
-                    ColumnBuffers::default(),
-                    vec![[Edges::default(); KINDS]; tiles.rows],
-                )
-            },
-            |(bufs, col_edges), tile_column| {
-                let mut part = vec![[Edges::default(); KINDS]; tiles.rows];
-                let col_start = tile_column * tiles.side;
-                let count = ((tile_column + 1) * tiles.side).min(width) - col_start;
-                let Some((col_has_held, need)) =
-                    bufs.gather(read, width, height, col_start, count, before_equals_now)
-                else {
-                    return part;
-                };
-                let held_slice = &bufs.held[..need];
-                let now_slice = &bufs.now[..need];
-                let ref_slice = &bufs.reference[..need];
-                let before_read: &[u16] = if before_equals_now {
-                    now_slice
-                } else {
-                    &bufs.before[..need]
-                };
-                let col_read = Read {
-                    held: held_slice,
-                    now: now_slice,
-                    before: before_read,
-                    reference: ref_slice,
-                };
-                let mut prev_k: Option<usize> = None;
-                for k in 0..count {
-                    if k < col_has_held.len() && !col_has_held[k] {
-                        continue;
-                    }
-                    let cur = k * height..(k + 1) * height;
-                    let same_as_prev = prev_k.is_some_and(|pk| {
-                        let prev = pk * height..(pk + 1) * height;
-                        held_slice[prev.clone()] == held_slice[cur.clone()]
-                            && now_slice[prev.clone()] == now_slice[cur.clone()]
-                            && (before_equals_now
-                                || before_read[prev.clone()] == before_read[cur.clone()])
-                            && ref_slice[prev] == ref_slice[cur]
-                    });
-                    if !same_as_prev {
-                        col_edges.fill([Edges::default(); KINDS]);
                         let line = Line {
-                            first: k * height,
+                            first: row_start,
                             stride: 1,
-                            length: height,
+                            length: width,
                         };
-                        col_read.edges_along_indexed(line, |row, rising, moved, share, jumped| {
-                            col_edges[row_tile[row]][usize::from(rising)]
+                        read.edges_along_indexed(line, |column, rising, moved, share, jumped| {
+                            row_sums[col_tile[column]].edges[0][usize::from(rising)]
                                 .add(&Edges::of_pixel(moved, share, jumped));
                         });
-                        prev_k = Some(k);
                     }
-                    for (dst, src) in part.iter_mut().zip(col_edges.iter()) {
-                        for (d, s) in dst.iter_mut().zip(src) {
-                            d.add(s);
-                        }
+                    prev_row_start = Some(row_start);
+                }
+                if row_has_held {
+                    for (dst, src) in part[row_tile_offset..].iter_mut().zip(row_sums.iter()) {
+                        dst.add(src);
                     }
                 }
-                part
-            },
-        )
-    }
+            }
+            true
+        },
+    )
+}
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "read planes, geometry, row tile lookup, repeat flag, reusable column outputs and pool"
+)]
+fn sum_columns_into(
+    read: Read<'_>,
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    row_tile: &[usize],
+    before_equals_now: bool,
+    col_parts: &mut [Vec<[Edges; KINDS]>],
+    bands: &Bands,
+) -> Vec<bool> {
+    let jobs: Vec<_> = col_parts.iter_mut().enumerate().collect();
+    // Gather each tile-column's columns in row order into reusable worker buffers
+    // so all 4 planes (`held`, `now`, `before`, `reference`) hit L1/L2 cache.
+    bands.run_scratch(
+        jobs,
+        || {
+            (
+                ColumnBuffers::default(),
+                vec![[Edges::default(); KINDS]; tiles.rows],
+            )
+        },
+        |(bufs, col_edges), (tile_column, part)| {
+            let col_start = tile_column * tiles.side;
+            let count = ((tile_column + 1) * tiles.side).min(width) - col_start;
+            let Some((col_has_held, need)) =
+                bufs.gather(read, width, height, col_start, count, before_equals_now)
+            else {
+                return false;
+            };
+            if col_edges.len() != tiles.rows {
+                col_edges.resize(tiles.rows, [Edges::default(); KINDS]);
+            }
+            part.resize(tiles.rows, [Edges::default(); KINDS]);
+            part.fill([Edges::default(); KINDS]);
+            let held_slice = &bufs.held[..need];
+            let now_slice = &bufs.now[..need];
+            let ref_slice = &bufs.reference[..need];
+            let before_read: &[u16] = if before_equals_now {
+                now_slice
+            } else {
+                &bufs.before[..need]
+            };
+            let col_read = Read {
+                held: held_slice,
+                now: now_slice,
+                before: before_read,
+                reference: ref_slice,
+            };
+            let mut prev_k: Option<usize> = None;
+            for k in 0..count {
+                if k < col_has_held.len() && !col_has_held[k] {
+                    continue;
+                }
+                let cur = k * height..(k + 1) * height;
+                let same_as_prev = prev_k.is_some_and(|pk| {
+                    let prev = pk * height..(pk + 1) * height;
+                    held_slice[prev.clone()] == held_slice[cur.clone()]
+                        && now_slice[prev.clone()] == now_slice[cur.clone()]
+                        && (before_equals_now
+                            || before_read[prev.clone()] == before_read[cur.clone()])
+                        && ref_slice[prev] == ref_slice[cur]
+                });
+                if !same_as_prev {
+                    col_edges.fill([Edges::default(); KINDS]);
+                    let line = Line {
+                        first: k * height,
+                        stride: 1,
+                        length: height,
+                    };
+                    col_read.edges_along_indexed(line, |row, rising, moved, share, jumped| {
+                        col_edges[row_tile[row]][usize::from(rising)]
+                            .add(&Edges::of_pixel(moved, share, jumped));
+                    });
+                    prev_k = Some(k);
+                }
+                for (dst, src) in part.iter_mut().zip(col_edges.iter()) {
+                    for (d, s) in dst.iter_mut().zip(src) {
+                        d.add(s);
+                    }
+                }
+            }
+            true
+        },
+    )
+}
+
+impl Stillness {
     /// Sums the tiles within [`REACH`] of every tile via a two-pass separable
     /// sliding window (horizontal then vertical).
     fn sum_around(&mut self) {
@@ -1740,5 +1841,55 @@ mod tests {
         // not moved, although frame 20 is still inside the turn memory.
         let away = |frame| !(20..40).contains(&frame);
         assert_eq!(middle_tile(45, row, away), UNCHANGED);
+    }
+
+    #[test]
+    fn grey_codes_fast_bucket_matches_partition_point() {
+        use crate::colour::{Primaries, Range};
+        use crate::frame::BitDepth;
+        use crate::photometry::{Photometer, PhotometricModel};
+
+        for bits in [8_u8, 10] {
+            let depth = BitDepth::new(bits).expect("valid depth");
+            for model in [
+                PhotometricModel::Srgb,
+                PhotometricModel::Bt1886,
+                PhotometricModel::OfcomTable,
+                PhotometricModel::Gamma22,
+                PhotometricModel::Pq,
+            ] {
+                for range in [Range::Narrow, Range::Full] {
+                    let photometer = Photometer::new(model, depth, range, Primaries::Bt709);
+                    let levels = photometer.table().to_vec();
+                    let grey = GreyCodes::new(levels.clone());
+                    let top = levels.iter().copied().max().unwrap_or(0);
+                    let brightest = u16::try_from(levels.partition_point(|&l| l < top)).unwrap();
+                    let mut probes = vec![
+                        0_u32,
+                        1,
+                        top.saturating_sub(1),
+                        top,
+                        top.saturating_add(1),
+                        u32::MAX,
+                    ];
+                    for &level in &levels {
+                        probes.push(level.saturating_sub(1));
+                        probes.push(level);
+                        probes.push(level.saturating_add(1));
+                    }
+                    for lum in probes {
+                        let expected =
+                            u16::try_from(levels.partition_point(|&l| l <= lum).saturating_sub(1))
+                                .unwrap()
+                                .min(brightest);
+                        assert_eq!(
+                            grey.code(lum),
+                            expected,
+                            "{bits}-bit {model:?} {range:?} lum={lum}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
