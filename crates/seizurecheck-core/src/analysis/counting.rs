@@ -1133,13 +1133,7 @@ impl Analyzer {
             else {
                 continue;
             };
-            let merge_from = self.clock.oldest_within(merge_interval, Edge::Inside);
-            let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
-            // Merging requires an earlier run of the same direction inside `merge_interval`.
-            // Because a same-direction transition on the previous frame continues the open
-            // run rather than starting a new one (while `window_from < number`), a merge
-            // cannot occur until at least two earlier frames lie within `merge_interval`.
-            if merge_from == number || (merge_from + 1 == number && window_from < number) {
+            if self.clock.oldest_within(merge_interval, Edge::Inside) == number {
                 continue;
             }
             let stand_in = &self.countings[stand_in];
