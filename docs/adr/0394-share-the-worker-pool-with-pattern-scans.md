@@ -58,9 +58,47 @@ at the same input value. The detector records these differences until the
 states agree again. Near the red chromaticity threshold it uses the full
 integer comparison whenever the error bound reaches the threshold.
 
+### Memory for a single rule set
+
+For a single rule set with a pattern check, four to seven threads allow
+one scan at a time. Eight or more allow two. A worker takes one of that
+many scratch sets before it starts. It checks for more work and returns
+the set under the same queue lock. Releasing a separate worker counter
+first let the next scan allocate another set while the previous one
+still held its buffers.
+
+The CLI reserves twice the estimate for flashing video, plus 832 bytes
+per pixel for one rule set. That extra allowance counts two histories of
+32 four-byte samples and two sets of 48 six-byte pictures. The actual
+workers share pictures. The following counts describe what overlaps.
+
+* The first pass holds up to 16 pattern jobs in total, including active
+  scans and completed results awaiting earlier frames. A result takes
+  over the job's luminance plane. The history and the motion probe can
+  refer to the same plane. When the image budget covers a full
+  frame, the capture ring retains up to 32 originals after eviction.
+  The decode and analysis queues hold two and 16 frames respectively.
+* Before replay the first pass drains the jobs and recent pictures.
+  Scratch and recycled planes can remain. The original analyzer and the
+  analyzer for detailed replay overlap. A trial restart can hold 32
+  unresolved pictures and the one that decides whether to keep trying.
+  A single rule gets no extra replay window from `keep_recent`.
+* HTML thumbnails use the space above the reserve, up to 4 GiB. As in
+  [ADR 0337](0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md),
+  the estimate guides admission. The allocator, decoder, metadata and
+  report size also affect resident memory.
+
+At 1920 by 1080 and 25 fps the first whole megabyte that permits this path
+is 3,788 for ITU-R, 4,078 for ISO, 4,119 for NHK/JBA and 4,223 for Ofcom.
+Below that threshold an input that fits the ordinary check still uses
+the requested thread count. WCAG and the Trace proposal alone always
+take the ordinary path.
+
 ### Confirmation
 
-Run `ofcom_alone_replays_stripes_and_matches_the_direct_pass` and
+Run `one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits`,
+`a_replacement_worker_reuses_the_returned_scratch`,
+`ofcom_alone_replays_stripes_and_matches_the_direct_pass` and
 `shared_turns_and_short_readings_match_the_scalar_rules`. Compare the
 two reports and exit codes on the same file with one and several threads.
 

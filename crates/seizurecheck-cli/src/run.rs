@@ -1328,23 +1328,25 @@ mod tests {
             denominator: 2,
         });
         let format = info.format;
-        let pixels = u64::from(format.width) * u64::from(format.height);
-
-        for rule in crate::mapping::offered_rule_sets() {
-            let id = rule.id.as_str();
+        // For 128 pixels at 61 fps, count 160 MB plus 54 shared bytes and
+        // the rule's flashing allowance per pixel. Parallel analysis reserves
+        // twice that estimate plus 832 bytes per pixel for queued work.
+        assert_eq!((format.width, format.height), (16, 8));
+        let cases = [
+            ("wcag-2-3-1", 160_029_312, 320_165_120, false),
+            ("trace-2024", 160_021_632, 320_149_760, false),
+            ("iso-9241-391", 160_063_232, 320_232_960, true),
+            ("itu-r-bt1702-3", 160_054_272, 320_215_040, true),
+            ("ofcom-annex-1", 160_067_712, 320_241_920, true),
+            ("nhk-jba-2020", 160_064_512, 320_235_520, true),
+        ];
+        assert_eq!(cases.len(), crate::mapping::offered_rule_sets().len());
+        for (id, estimate, reserve, eligible) in cases {
             let args = ["--standard", id, "--threads", "4", "--to", "1", "video"].map(Into::into);
             let super::Request::Check(mut check) = super::arguments::parse(&args) else {
                 panic!("the command accepts {id}");
             };
             let range = check.time_range.take().expect("--to limits the check");
-            let estimate = crate::memory::needed_at_most(
-                format.width,
-                format.height,
-                Some(61),
-                &check.rule_sets,
-            );
-            let reserve = 2 * estimate + super::parallel_buffer_bytes(pixels, 1, 4);
-
             let uses_bounds = |check: &super::Check, format, parallel| {
                 let (mut analyzer, _) =
                     super::analyzer_for(check, format, &info, parallel).expect("analyzer starts");
@@ -1355,7 +1357,6 @@ mod tests {
                     .expect("valid range");
                 !analyzer.resolved()
             };
-            let eligible = rule.pattern.is_some();
             check.memory = Some(estimate);
             assert_eq!(super::memory_fit(&check, &info, 1), Fit::Enough, "{id}");
             assert!(!uses_bounds(&check, format, true), "{id}");
