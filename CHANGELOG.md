@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/martinfrancois/seizurecheck/compare/v0.2.1...v0.2.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **decode:** keep missing H.264 frames classified as damage ([d1d8408](https://github.com/martinfrancois/seizurecheck/commit/d1d8408064fb6b8fae942da2de390cc32451ef4d))
+
 ## [0.2.1](https://github.com/martinfrancois/seizurecheck/compare/v0.2.0...v0.2.1) (2026-12-11)
 
 

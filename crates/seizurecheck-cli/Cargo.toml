@@ -15,9 +15,9 @@ name = "seizurecheck"
 path = "src/main.rs"
 
 [dependencies]
-seizurecheck-core = { version = "=0.2.1", path = "../seizurecheck-core" } # x-release-please-version
-seizurecheck-decode = { version = "=0.2.1", path = "../seizurecheck-decode" } # x-release-please-version
-seizurecheck-report = { version = "=0.2.1", path = "../seizurecheck-report" } # x-release-please-version
+seizurecheck-core = { version = "=0.2.2", path = "../seizurecheck-core" } # x-release-please-version
+seizurecheck-decode = { version = "=0.2.2", path = "../seizurecheck-decode" } # x-release-please-version
+seizurecheck-report = { version = "=0.2.2", path = "../seizurecheck-report" } # x-release-please-version
 # Styles of the summary: bold, red and green. clap depends on it already.
 anstyle = { version = "=1.0.14", default-features = false, features = ["std"] }
 # Writes the summary with its styles to a terminal that shows them and strips them otherwise,
@@ -42,7 +42,7 @@ base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 # Writes the animated PNG files the tests check, and reads the still frames back.
 png = { version = "=0.18.1", default-features = false }
 # Renders the Trace Center's test videos.
-seizurecheck-testgen = { version = "=0.2.1", path = "../seizurecheck-testgen" } # x-release-please-version
+seizurecheck-testgen = { version = "=0.2.2", path = "../seizurecheck-testgen" } # x-release-please-version
 # Reads the JSON report.
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 
