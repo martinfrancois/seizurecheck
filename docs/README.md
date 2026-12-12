@@ -745,6 +745,8 @@ How the work is run:
   the pull request template and the issue forms ask for the AI prompts, and an outside
   contributor's pull request waits until its author ticks the understanding box
 - [ADR 0389](adr/0389-ask-for-the-ai-harness-and-model.md) records how the templates ask for the AI tool and model.
+- [ADR 0390](adr/0390-give-contributors-guidance-when-they-can-act-on-it.md) explains when to
+  flag missing pull request sections and remove resolved claim warnings.
 - [ADR 0037](adr/0037-build-order.md): the build order
 - [ADR 0350](adr/0350-the-readme-serves-six-goals-for-the-person-with-a-video.md): the README
   serves six goals for the person with a video, in the order of [The README](agents/readme.md),

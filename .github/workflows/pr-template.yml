@@ -1,0 +1,66 @@
+name: Pull request template
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  # Keep the reminder separate from the issue audit signal.
+  # docs/adr/0390-give-contributors-guidance-when-they-can-act-on-it.md
+  guidance:
+    if: github.event.pull_request.user.login != github.repository_owner && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    env:
+      REQUIRED_HEADINGS: |
+        Summary
+        Linked issue
+        Behaviour a user can see
+        Bug fix details
+        Verification
+        Review checklist
+        AI assistance (if used)
+    steps:
+      - name: Point contributors to missing template sections
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          body = event["pull_request"].get("body") or ""
+          required = os.environ["REQUIRED_HEADINGS"].splitlines()
+          headings = set()
+          fence = None
+          comment = False
+          for line in body.splitlines():
+              if fence:
+                  if re.fullmatch(r" {0,3}" + fence + r"\s*", line):
+                      fence = None
+              elif comment or line.lstrip().startswith("<!--"):
+                  comment = "-->" not in line
+              elif match := re.match(r" {0,3}(```+|~~~+)", line):
+                  marker = match.group(1)
+                  fence = marker[0] + "{" + str(len(marker)) + ",}"
+              elif match := re.match(r" {0,3}##\s+(.+)", line):
+                  title = re.sub(r"<!--.*?-->", "", match.group(1))
+                  visible, opener, _ = title.partition("<!--")
+                  comment = bool(opener)
+                  headings.add(visible.strip())
+
+          missing = [title for title in required if title not in headings]
+          if missing:
+              url = "https://github.com/martinfrancois/seizurecheck/blob/main/.github/pull_request_template.md"
+              sections = ", ".join(missing)
+              print(f"::warning title=Missing PR sections::Please add {sections}. Copy the template from {url}")
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print("Thanks for contributing! Please edit your PR description and copy "
+                        f"these sections from the [pull request template]({url}).\n", file=summary)
+                  for title in missing:
+                      print(f"- {title}", file=summary)
+                  print("\nIf you use `gh` or the API, start with the template file "
+                        "before submitting the body.", file=summary)

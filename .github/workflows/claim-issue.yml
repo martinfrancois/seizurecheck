@@ -16,9 +16,22 @@ jobs:
     permissions:
       issues: write
       pull-requests: read
-    uses: martinfrancois/.github/.github/workflows/claim-issue.yml@423c307b43882072b0dcb6a3e091d483d9dca059 # v1.3.0
+    uses: martinfrancois/.github/.github/workflows/claim-issue.yml@a41c22c08596066340b960ffbd97ecf14515ad14 # v1.4.1
     with:
       max-open-claims: 3
       claim-labels: help wanted
       blocking-labels: blocked,needs triage
       available-issues-url: https://github.com/martinfrancois/seizurecheck/issues?q=is%3Aissue%20is%3Aopen%20status%3ATodo%20label%3A%22help%20wanted%22%20no%3Aassignee
+
+  # A successful claim can clear a warning before the next hourly check.
+  # docs/adr/0390-give-contributors-guidance-when-they-can-act-on-it.md
+  cleanup:
+    needs: claim
+    if: needs.claim.outputs.claimed == 'true'
+    permissions:
+      issues: read
+      pull-requests: write
+    uses: martinfrancois/.github/.github/workflows/pr-claim-check.yml@a41c22c08596066340b960ffbd97ecf14515ad14 # v1.4.1
+    with:
+      cleanup-only: true
+      delete-resolved: true

@@ -59,6 +59,17 @@ take it.
 
 A contributor's pull request that closes an issue its author doesn't hold, or an issue that another
 open pull request already closes, gets a comment and the `claim conflict` label.
+After a successful `/take`, the bot checks existing warnings on pull requests that close
+that issue. It removes its comment and the label once all claim conflicts on the pull
+request clear. The hourly check also catches manual assignments and edited descriptions.
+
+## Open a pull request
+
+Start with the [pull request template](.github/pull_request_template.md). If you use
+`gh` or the API, copy the file into your draft before filling it in. Keep the section
+headings, including the review checklist and both AI choices. If a heading is missing,
+the **Pull request template** workflow lists it in the job summary. Edit the description
+to add it. The reminder checks headings only.
 
 ## How changes are made
 

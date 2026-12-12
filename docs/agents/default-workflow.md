@@ -191,7 +191,14 @@ After the merge, or when you stop before the issue is done, bring the issue up t
 An outside contributor's pull request is one whose author is neither martinfrancois nor a bot.
 These rules apply to martinfrancois and to the agents that work for him on such a pull request. The
 review of the posted comments, the branch history and the description's edit history is the
-evidence; no automation checks them.
+evidence. The [template reminder](../../.github/workflows/pr-template.yml) checks headings
+only. It cannot establish who ticked a box.
+
+When a contributor misses a requirement, check where they first needed that information.
+Consider whether a change there would prevent the same mistake. For example, someone who
+supplies a PR body through an API needs the template link before submitting. Improve the
+earliest useful guidance and verify it through the same submission path. If the fix needs
+separate work, record it in an issue.
 
 - Until the contributor's account has ticked `I understand and reviewed the change`, as the body
   as first posted or GitHub's edit history of it shows, leave the pull request alone: no review,
