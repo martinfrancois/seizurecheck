@@ -1309,6 +1309,84 @@ mod tests {
         );
     }
 
+    #[test]
+    fn one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits() {
+        use std::num::NonZeroUsize;
+
+        use seizurecheck_core::colour::Transfer;
+        use seizurecheck_decode::{Rational, VideoFile};
+
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let mut info = VideoFile::open(path)
+            .expect("the fixture opens")
+            .info()
+            .clone();
+        // Just above 60 fps, the estimate must include the cost of the 61st frame.
+        info.frame_rate = Some(Rational {
+            numerator: 121,
+            denominator: 2,
+        });
+        let format = info.format;
+        let pixels = u64::from(format.width) * u64::from(format.height);
+
+        for rule in crate::mapping::offered_rule_sets() {
+            let id = rule.id.as_str();
+            let args = ["--standard", id, "--threads", "4", "--to", "1", "video"].map(Into::into);
+            let super::Request::Check(mut check) = super::arguments::parse(&args) else {
+                panic!("the command accepts {id}");
+            };
+            let range = check.time_range.take().expect("--to limits the check");
+            let estimate = crate::memory::needed_at_most(
+                format.width,
+                format.height,
+                Some(61),
+                &check.rule_sets,
+            );
+            let reserve = 2 * estimate + super::parallel_buffer_bytes(pixels, 1, 4);
+
+            let uses_bounds = |check: &super::Check, format, parallel| {
+                let (mut analyzer, _) =
+                    super::analyzer_for(check, format, &info, parallel).expect("analyzer starts");
+                // Only the whole-picture bounds pass needs a retry when given a range
+                // after construction. This distinguishes the passes before decoding.
+                assert!(analyzer.resolved());
+                crate::time_range::limit(&mut analyzer, range, &check.rule_sets)
+                    .expect("valid range");
+                !analyzer.resolved()
+            };
+            let eligible = rule.pattern.is_some();
+            check.memory = Some(estimate);
+            assert_eq!(super::memory_fit(&check, &info, 1), Fit::Enough, "{id}");
+            assert!(!uses_bounds(&check, format, true), "{id}");
+            check.memory = Some(reserve - 1);
+            assert!(!uses_bounds(&check, format, true), "{id}");
+            check.memory = Some(reserve);
+            assert_eq!(uses_bounds(&check, format, true), eligible, "{id}");
+            assert!(!uses_bounds(&check, format, false), "{id} retry");
+
+            check.time_range = Some(range);
+            assert!(!uses_bounds(&check, format, true), "{id} partial range");
+            check.time_range = None;
+            for threads in [1, 3] {
+                check.threads = NonZeroUsize::new(threads).expect("positive thread count");
+                assert!(
+                    !uses_bounds(&check, format, true),
+                    "{id}, threads={threads}"
+                );
+            }
+            check.threads = NonZeroUsize::new(8).expect("positive thread count");
+            let mut video = format;
+            video.colour.transfer = Transfer::SdrVideo;
+            assert_eq!(uses_bounds(&check, video, true), eligible, "{id} SDR");
+            video.field_order = super::FieldOrder::TopFieldFirst;
+            assert!(!uses_bounds(&check, video, true), "{id} interlaced");
+            let mut hdr = format;
+            hdr.colour.transfer = Transfer::Pq;
+            assert!(!uses_bounds(&check, hdr, true), "{id} HDR");
+        }
+    }
+
     use std::path::PathBuf;
 
     use seizurecheck_decode::Backdrop;
