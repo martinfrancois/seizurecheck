@@ -974,6 +974,11 @@ enum PacketRule {
     Plain,
 }
 
+enum PacketFault {
+    MissingFrame(crate::h264::Gap),
+    NotRead(String),
+}
+
 impl Source {
     /// Opens with source timestamp provenance required for explicit MPEG-TS presentation.
     pub(crate) fn open_for_presentation(
@@ -1790,17 +1795,15 @@ impl Source {
         }
     }
 
-    fn check_packet_rule(packet_rule: &mut PacketRule, packet: &Packet) -> Result<(), String> {
+    fn check_packet_rule(packet_rule: &mut PacketRule, packet: &Packet) -> Result<(), PacketFault> {
         let data = packet.data().unwrap_or_default();
         let colours = match packet_rule {
             PacketRule::H264(numbers) => {
                 if let Some(configuration) = new_extradata(packet) {
                     numbers.configure(configuration);
                 }
-                if let Err(gap) = numbers.packet(data) {
-                    // FFmpeg would decode on with a copy of an earlier frame.
-                    return Err(gap.to_string());
-                }
+                // FFmpeg would decode on with a copy of an earlier frame.
+                numbers.packet(data).map_err(PacketFault::MissingFrame)?;
                 numbers
                     .colours()
                     .map_err(|mixed| mixed.to_string())
@@ -1830,10 +1833,7 @@ impl Source {
             PacketRule::Theora => theora_frame_packet(data),
             PacketRule::Plain => Ok(()),
         };
-        if let Err(message) = colours {
-            return Err(message);
-        }
-        Ok(())
+        colours.map_err(PacketFault::NotRead)
     }
 
     /// Reads the next packet of the video stream and holds it. `false` is the end of the file.
@@ -1883,9 +1883,12 @@ impl Source {
                     if carries_a_coded_alpha_picture(self.decoder.id(), &packet) {
                         return Err(self.not_read(CODED_ALPHA_PICTURE.to_owned()));
                     }
-                    if let Err(message) = Self::check_packet_rule(&mut self.packet_rule, &packet) {
-                        return Err(self.not_read(message));
-                    }
+                    Self::check_packet_rule(&mut self.packet_rule, &packet).map_err(|fault| {
+                        match fault {
+                            PacketFault::MissingFrame(gap) => self.fault(gap.to_string()),
+                            PacketFault::NotRead(message) => self.not_read(message),
+                        }
+                    })?;
                     if let Err(unstated) = self.stated_rates() {
                         return Err(self.not_read(unstated.to_string()));
                     }
