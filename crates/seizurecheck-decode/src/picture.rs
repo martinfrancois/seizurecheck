@@ -492,17 +492,26 @@ impl Plan {
             }
         }
         if as_rgb {
-            return Ok(Pixels::PackedRgb(
-                luma.iter().flat_map(|&sample| [sample; 3]).collect(),
-            ));
+            let len = luma.len() * 3;
+            let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+            samples.extend(luma.iter().flat_map(|&sample| [sample; 3]));
+            if let Some(pool) = pool {
+                pool.put(luma);
+            }
+            return Ok(Pixels::PackedRgb(samples));
         }
-        // The smallest chroma planes a frame can have.
-        let chroma = vec![backdrop.neutral; width.div_ceil(2) * height.div_ceil(2)];
+        // Use the same sizes when taking and returning the neutral planes.
+        let chroma = || {
+            let len = width.div_ceil(2) * height.div_ceil(2);
+            let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+            samples.resize(len, backdrop.neutral);
+            samples
+        };
         Ok(Pixels::PlanarYCbCr {
             subsampling: ChromaSubsampling::Cs420,
             y: luma,
-            cb: chroma.clone(),
-            cr: chroma,
+            cb: chroma(),
+            cr: chroma(),
         })
     }
 
