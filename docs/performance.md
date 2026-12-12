@@ -647,6 +647,42 @@ Peak memory stays within 1%: 1,258 to 1,260 MiB on the meadow clip, and 4,851 Mi
 4,861 MiB with both changes on the forest clip. `cargo xtask benchmark` on 1 and 4 threads, at a
 load of 31 before and 16 after, gave 90 to 103% of `main`. Every report is the same as on `main`.
 
+### Grouping the synchrony gate's windows
+
+The synchrony gate of the Trace proposal marks the window positions that reach the area limit
+([ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md)). `Cover::mark`
+tests every position on its own. Grouping 32 consecutive left edges can skip most of those tests:
+when the union of a group's windows stays below the limit, no position of the group passes, and
+when their intersection reaches it, every position passes.
+
+Measured with `analysis_speed` on generated sRGB flashing frames, the picture that changes in
+every pixel of every frame, so that every window of the gate passes, under Trace 2024 alone at
+1920 by 1080 and 30 frames per second, 60 frames three times, in a release build of Rust 1.99.1 on
+a Linux x86-64 machine, 180 decisions of the gate:
+
+```sh
+cargo build --release -p seizurecheck-core --example analysis_speed
+target/release/examples/analysis_speed "Trace 2024" --content sRGB --picture flashing --frames 30 --repeat 3 --threads 1
+```
+
+The gate's time, split into the first integral image, marking the windows and copying the
+admitted transitions, with a direct test of every position and with groups of 32:
+
+| Threads | Marking | First image | Marking | Copying | Time per frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | every position | 0.165 s | 0.256 s | 0.412 s | 25.2 ms |
+| 1 | groups of 32 | 0.169 s | 0.228 s | 0.400 s | 24.8 ms |
+| 8 | every position | 0.161 s | 0.187 s | 0.224 s | 16.0 ms |
+| 8 | groups of 32 | 0.162 s | 0.173 s | 0.221 s | 15.9 ms |
+
+Grouping takes 7 to 11% off the marking. The marking holds about a third of the gate and a tenth
+of the analysis here, and the time per frame moves by 0.6 to 1.6%, within the spread between runs
+of one build. The grouped marking matched a direct enumeration of every position on generated
+inputs at 1, 2, 3 and 16 threads, with exact ties, clipped windows and partial bands. It is not
+kept, because the marking never dominates. Figures of 2026-12-12.
+[#682](https://github.com/martinfrancois/seizurecheck/issues/682) has the earlier trial that
+accumulated spans per row and row masks, which found no end-to-end saving either.
+
 ### The pattern scan reads its lines in order
 
 The pattern scan writes the chains of the columns and both diagonals line by line into a staging
