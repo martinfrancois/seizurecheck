@@ -10,7 +10,7 @@
 //! `docs/adr/0076-transparent-pictures-are-put-on-a-white-backdrop.md`.
 
 use seizurecheck_core::colour::Range;
-use seizurecheck_core::frame::{BitDepth, ChromaSubsampling, Pixels};
+use seizurecheck_core::frame::{BitDepth, ChromaSubsampling, Pixels, PlanePool};
 
 use crate::colour::Components;
 use crate::error::DecodeError;
@@ -338,17 +338,24 @@ impl Plan {
         reader: &Reader,
         width: usize,
         height: usize,
+        pool: Option<&PlanePool>,
     ) -> Result<Vec<u16>, DecodeError> {
         self.fits(picture, reader, width)?;
-        let mut samples = Vec::with_capacity(width * height);
+        let len = width * height;
+        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
         for y in 0..height {
             reader.append(picture.row(reader.plane, y), width, &mut samples);
         }
         Ok(samples)
     }
 
-    /// Reads a picture.
-    pub(crate) fn read(&self, picture: &Picture, reading: Reading) -> Result<Read, DecodeError> {
+    /// Reads a picture, reusing sample buffers from `pool` when provided.
+    pub(crate) fn read(
+        &self,
+        picture: &Picture,
+        reading: Reading,
+        pool: Option<&PlanePool>,
+    ) -> Result<Read, DecodeError> {
         let Reading {
             size,
             grey_is_rgb,
@@ -357,26 +364,37 @@ impl Plan {
         let max = self.bit_depth.max_code();
         let alpha = self
             .alpha
-            .map(|reader| self.plane(picture, &reader, size.0, size.1))
+            .map(|reader| self.plane(picture, &reader, size.0, size.1, pool))
             .transpose()?
             // A plane that is opaque everywhere changes nothing.
             .filter(|alpha| alpha.iter().any(|&opacity| opacity != max));
         let opacity = alpha.as_deref();
         let (pixels, transparent) = match &self.samples {
-            Samples::Palette(reader) => self.palette(picture, reader, size, backdrop)?,
+            Samples::Palette(reader) => self.palette(picture, reader, size, backdrop, pool)?,
             Samples::Rgb(readers) => (
-                self.rgb(picture, readers, size, opacity, backdrop)?,
+                self.rgb(picture, readers, size, opacity, backdrop, pool)?,
                 alpha.is_some(),
             ),
             Samples::Grey(reader) => (
-                self.grey(picture, reader, size, opacity, grey_is_rgb, backdrop)?,
+                self.grey(picture, reader, size, opacity, grey_is_rgb, backdrop, pool)?,
                 alpha.is_some(),
             ),
             Samples::YCbCr(readers, subsampling) => (
-                self.ycbcr(picture, readers, *subsampling, size, opacity, backdrop)?,
+                self.ycbcr(
+                    picture,
+                    readers,
+                    *subsampling,
+                    size,
+                    opacity,
+                    backdrop,
+                    pool,
+                )?,
                 alpha.is_some(),
             ),
         };
+        if let (Some(alpha), Some(pool)) = (alpha, pool) {
+            pool.put(alpha);
+        }
         Ok(Read {
             pixels,
             transparent,
@@ -390,11 +408,13 @@ impl Plan {
         reader: &Reader,
         (width, height): (usize, usize),
         backdrop: BackdropLevels,
+        pool: Option<&PlanePool>,
     ) -> Result<(Pixels, bool), DecodeError> {
         self.fits(picture, reader, width)?;
         let max = self.bit_depth.max_code();
         let palette = picture.palette();
-        let mut samples = Vec::with_capacity(width * height * 3);
+        let len = width * height * 3;
+        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
         let mut transparent = false;
         for y in 0..height {
             let row = picture.row(reader.plane, y);
@@ -427,12 +447,14 @@ impl Plan {
         (width, height): (usize, usize),
         alpha: Option<&[u16]>,
         backdrop: BackdropLevels,
+        pool: Option<&PlanePool>,
     ) -> Result<Pixels, DecodeError> {
         for reader in readers {
             self.fits(picture, reader, width)?;
         }
         let max = self.bit_depth.max_code();
-        let mut samples = Vec::with_capacity(width * height * 3);
+        let len = width * height * 3;
+        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
         for y in 0..height {
             let rows = readers.map(|reader| picture.row(reader.plane, y));
             for x in 0..width {
@@ -448,6 +470,10 @@ impl Plan {
         Ok(Pixels::PackedRgb(samples))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "picture, reader, size, optional alpha, grey mode, backdrop and optional plane pool"
+    )]
     fn grey(
         &self,
         picture: &Picture,
@@ -456,29 +482,43 @@ impl Plan {
         alpha: Option<&[u16]>,
         as_rgb: bool,
         backdrop: BackdropLevels,
+        pool: Option<&PlanePool>,
     ) -> Result<Pixels, DecodeError> {
         let max = self.bit_depth.max_code();
-        let mut luma = self.plane(picture, reader, width, height)?;
+        let mut luma = self.plane(picture, reader, width, height, pool)?;
         if let Some(alpha) = alpha {
             for (sample, &opacity) in luma.iter_mut().zip(alpha) {
                 *sample = composite(*sample, opacity, backdrop.level, max);
             }
         }
         if as_rgb {
-            return Ok(Pixels::PackedRgb(
-                luma.iter().flat_map(|&sample| [sample; 3]).collect(),
-            ));
+            let len = luma.len() * 3;
+            let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+            samples.extend(luma.iter().flat_map(|&sample| [sample; 3]));
+            if let Some(pool) = pool {
+                pool.put(luma);
+            }
+            return Ok(Pixels::PackedRgb(samples));
         }
-        // The smallest chroma planes a frame can have.
-        let chroma = vec![backdrop.neutral; width.div_ceil(2) * height.div_ceil(2)];
+        // Use the same sizes when taking and returning the neutral planes.
+        let chroma = || {
+            let len = width.div_ceil(2) * height.div_ceil(2);
+            let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+            samples.resize(len, backdrop.neutral);
+            samples
+        };
         Ok(Pixels::PlanarYCbCr {
             subsampling: ChromaSubsampling::Cs420,
             y: luma,
-            cb: chroma.clone(),
-            cr: chroma,
+            cb: chroma(),
+            cr: chroma(),
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "picture, component readers, subsampling, size, optional alpha, backdrop and optional plane pool"
+    )]
     fn ycbcr(
         &self,
         picture: &Picture,
@@ -487,14 +527,15 @@ impl Plan {
         (width, height): (usize, usize),
         alpha: Option<&[u16]>,
         backdrop: BackdropLevels,
+        pool: Option<&PlanePool>,
     ) -> Result<Pixels, DecodeError> {
         let max = self.bit_depth.max_code();
         let (shift_x, shift_y) = (subsampling.horizontal_shift(), subsampling.vertical_shift());
         let chroma_width = width.div_ceil(1 << shift_x);
         let chroma_height = height.div_ceil(1 << shift_y);
-        let mut y = self.plane(picture, luma, width, height)?;
-        let mut cb = self.plane(picture, blue, chroma_width, chroma_height)?;
-        let mut cr = self.plane(picture, red, chroma_width, chroma_height)?;
+        let mut y = self.plane(picture, luma, width, height, pool)?;
+        let mut cb = self.plane(picture, blue, chroma_width, chroma_height, pool)?;
+        let mut cr = self.plane(picture, red, chroma_width, chroma_height, pool)?;
         if let Some(alpha) = alpha {
             for (sample, &opacity) in y.iter_mut().zip(alpha) {
                 *sample = composite(*sample, opacity, backdrop.level, max);

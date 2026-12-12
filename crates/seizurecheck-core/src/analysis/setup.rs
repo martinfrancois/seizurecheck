@@ -1,6 +1,8 @@
 //! Setting up an analysis: the state of each selected rule set, its pattern detectors and its
 //! readings of gradual red changes.
 
+use std::sync::Arc;
+
 use super::stages::CodeValueHistory;
 use crate::bands::Bands;
 use crate::colour::{Primaries, Transfer};
@@ -119,7 +121,7 @@ impl Analyzer {
             pass: super::MeasurementPass::Both,
             unresolved: false,
             offered_end: None,
-            bands: Bands::new(frame.width),
+            bands: Arc::new(Bands::new(frame.width)),
             boxes: Boxes::new(format.width, format.height),
             scratch: Scratch::default(),
             timeline: None,
@@ -127,8 +129,10 @@ impl Analyzer {
             limits: None,
             gate: Gate::EVERY_FRAME,
             pattern_staging: Staging::default(),
+            async_pattern: None,
             before_sdr_numbers: None,
             margin_end: None,
+            ledger: None,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -385,8 +389,10 @@ impl Analyzer {
     /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
     /// the threads.
     pub fn with_threads(mut self, threads: NonZeroUsize) -> Result<Self, AnalysisError> {
-        self.bands = Bands::with_threads(self.frame.width, threads)
-            .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+        self.bands = Arc::new(
+            Bands::with_threads(self.frame.width, threads)
+                .map_err(|_| AnalysisError::ThreadsNotStarted)?,
+        );
         Ok(self)
     }
 
@@ -511,6 +517,7 @@ impl Analyzer {
             spans: Spans::default(),
             counts: Counts::default(),
             largest: 0,
+            fused_counts: None,
         }
     }
 

@@ -65,7 +65,10 @@ impl Analyzer {
     /// when a frame after it ended the analysis, else at `stated`, when either
     /// lies after the newest frame's start. Gives that end in ticks of the
     /// frames' time base.
-    fn end_last_frame(&mut self, stated: Option<Timestamp>) -> Result<Option<i64>, AnalysisError> {
+    pub(super) fn end_last_frame(
+        &mut self,
+        stated: Option<Timestamp>,
+    ) -> Result<Option<i64>, AnalysisError> {
         let Some(end) = self.margin_end.or(stated) else {
             return Ok(None);
         };
@@ -88,6 +91,7 @@ impl Analyzer {
         reason = "finishes the shared stages once, then assembles each rule's findings and count timeline"
     )]
     fn finish_with(mut self, stated: Option<Timestamp>) -> Result<Analysis, AnalysisError> {
+        self.flush_async_pattern_bounds();
         debug_assert!(self.pattern_bounds_resolved());
         if self.frames == 0 {
             return Err(AnalysisError::NoFrames);
@@ -107,6 +111,7 @@ impl Analyzer {
                 frame_pixels,
                 self.gate,
                 &self.bands,
+                None,
             );
         }
         let patterns = &self.patterns;

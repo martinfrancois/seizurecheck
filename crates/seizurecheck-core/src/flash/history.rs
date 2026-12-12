@@ -6,6 +6,9 @@ use std::sync::Arc;
 
 use super::clock::FrameNumber;
 
+/// A kept frame: its number and its plane.
+pub(crate) type KeptFrame<T> = (FrameNumber, Arc<Vec<T>>);
+
 /// The planes of one per-pixel value over the newest frames.
 ///
 /// A frame is dropped once the newest frame's lookback no longer reaches it,
@@ -17,10 +20,10 @@ pub(crate) struct History<T> {
     /// The pixels of a frame.
     pixels: usize,
     /// The frames, oldest first, with the newest frame last.
-    frames: VecDeque<(FrameNumber, Arc<Vec<T>>)>,
-    /// One uniquely owned plane retained from an evicted frame to reuse on the
-    /// next non-repeat frame without triggering OS allocation and page faults.
-    spare: Option<Vec<T>>,
+    frames: VecDeque<KeptFrame<T>>,
+    /// Uniquely owned planes retained from evicted frames to reuse on the next
+    /// non-repeat frame without triggering OS allocation and page faults.
+    spares: Vec<Vec<T>>,
 }
 
 impl<T: Copy + Default> History<T> {
@@ -29,19 +32,25 @@ impl<T: Copy + Default> History<T> {
         Self {
             pixels,
             frames: VecDeque::new(),
-            spare: None,
+            spares: Vec::new(),
         }
     }
 
-    /// Drops frames older than `keep_from`, retaining at most one uniquely
-    /// owned buffer in `self.spare` for reuse.
+    /// Recycles the plane when no other stage holds a reference.
+    pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
+        if self.spares.len() < 4
+            && let Ok(buffer) = Arc::try_unwrap(plane)
+            && buffer.len() == self.pixels
+        {
+            self.spares.push(buffer);
+        }
+    }
+
+    /// Drops frames older than `keep_from`, retaining uniquely owned buffers
+    /// in `self.spares` for reuse.
     fn evict_before(&mut self, keep_from: FrameNumber) {
         while let Some((_, plane)) = self.frames.pop_front_if(|(oldest, _)| *oldest < keep_from) {
-            if self.spare.is_none()
-                && let Ok(buffer) = Arc::try_unwrap(plane)
-            {
-                self.spare = Some(buffer);
-            }
+            self.recycle(plane);
         }
     }
 
@@ -54,8 +63,8 @@ impl<T: Copy + Default> History<T> {
         // A plane taken over from a dropped frame has the right size, and the
         // values of the new frame overwrite all of it.
         let plane = self
-            .spare
-            .take()
+            .spares
+            .pop()
             .unwrap_or_else(|| vec![T::default(); self.pixels]);
         self.frames.push_back((number, Arc::new(plane)));
     }
@@ -78,6 +87,11 @@ impl<T: Copy + Default> History<T> {
             .map_or(&[], |(_, plane)| plane.as_slice())
     }
 
+    /// A shared handle to the newest frame plane, for zero-copy retention.
+    pub(crate) fn now_arc(&self) -> Option<Arc<Vec<T>>> {
+        self.frames.back().map(|(_, plane)| Arc::clone(plane))
+    }
+
     /// The newest frame, to set its values.
     pub(crate) fn now_mut(&mut self) -> &mut [T] {
         self.frames
@@ -97,6 +111,16 @@ impl<T: Copy + Default> History<T> {
             .filter(|(frame, _)| *frame == before)
             .map(|(_, plane)| plane.as_slice());
         (previous, Arc::make_mut(now).as_mut_slice())
+    }
+
+    /// All earlier frames kept in the history (oldest first), together with
+    /// the newest frame to write.
+    pub(crate) fn earlier_and_now_mut(&mut self) -> (&[KeptFrame<T>], &mut [T]) {
+        let slice = self.frames.make_contiguous();
+        let Some(((_, now), rest)) = slice.split_last_mut() else {
+            return (&[], &mut []);
+        };
+        (rest, Arc::make_mut(now).as_mut_slice())
     }
 
     /// The frames before the newest one from frame `from` on, newest first.

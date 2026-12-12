@@ -61,6 +61,8 @@ pub(super) struct SceneState {
     /// The most pixels of one scene change since the count last went over
     /// the limit, 0 while it is not over.
     pub(super) largest: u64,
+    /// Pre-accumulated `(frame, rising, falling)` counts computed inside `measure_and_detect_fused`.
+    pub(super) fused_counts: Option<(FrameNumber, u64, u64)>,
 }
 
 impl SceneState {
@@ -205,16 +207,21 @@ impl RuleState {
         runs: usize,
         frame: &mut CountedFrame<'_>,
     ) -> LenientOutcome {
+        let mut area_under = None;
         LenientOutcome::of_frame(&self.evaluated, |readings| {
             if kind == FlashKind::Red && !self.reads_red_under(readings) {
                 return false;
             }
             let pixels = run_readings(readings);
-            // The same pixels break the limit as under the reading applied.
-            if area.pixels_under(pixels) == area.pixels {
+            if pixels == RunReadings::default() {
                 return true;
             }
-            self.over_under(area, pixels, runs, frame)
+            let detailed = *area_under.get_or_insert_with(|| frame.area_under_readings(runs));
+            // The same pixels break the limit as under the reading applied.
+            if detailed.pixels_under(pixels) == area.pixels {
+                return true;
+            }
+            self.over_under(detailed, pixels, runs, frame)
         })
     }
 
@@ -290,20 +297,18 @@ impl RuleState {
                 if !flash.area.is_exceeded(area.pixels, window.pixels()) {
                     return None;
                 }
-                let (pixels, place) = frame.densest_window(
+                let (pixels, place) = frame.densest_window_if_exceeds(
                     runs,
                     RunReadings::default(),
                     window,
                     Some((area.pixels, bounds)),
-                );
-                flash
-                    .area
-                    .is_exceeded(u64::from(pixels), window.pixels())
-                    .then_some(OverTheLimit {
-                        area_pixels: u64::from(pixels),
-                        bounds,
-                        window: Some(place),
-                    })
+                    |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
+                )?;
+                Some(OverTheLimit {
+                    area_pixels: u64::from(pixels),
+                    bounds,
+                    window: Some(place),
+                })
             }
         }
     }
@@ -540,11 +545,31 @@ impl RuleState {
         if low < high && self.only_small_bursts(kind, frame) {
             return 0;
         }
+        let flash = &self.rule_set.luminance_flash;
+        let area_test = flash.area_test();
         while low < high {
             let middle = low + (high - low).div_ceil(2);
             let runs = usize::try_from(middle).expect("a count fits in usize");
-            let area = frame.area_with(runs);
-            if area.bounds.is_some() && self.over_under(area, RunReadings::default(), runs, frame) {
+            let supported = if let Some(pixels) = frame.active_pixels(runs) {
+                match (area_test, self.window) {
+                    (AreaTest::EachTransition, _) => pixels > 0,
+                    (AreaTest::FlashArea, None) => flash.area.is_exceeded(pixels, frame.pixels()),
+                    (AreaTest::FlashArea, Some(window)) => {
+                        flash.area.is_exceeded(pixels, window.pixels())
+                            && frame.any_window_exceeds(
+                                runs,
+                                RunReadings::default(),
+                                window,
+                                None,
+                                |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
+                            )
+                    }
+                }
+            } else {
+                let area = frame.area_with(runs);
+                area.bounds.is_some() && self.over_under(area, RunReadings::default(), runs, frame)
+            };
+            if supported {
                 low = middle;
             } else {
                 high = middle - 1;
@@ -565,14 +590,25 @@ impl RuleState {
         else {
             return;
         };
-        // A warning rests on no lenient reading.
-        let area = frame.area_with(runs);
-        let near = self
-            .measure(FlashKind::Luminance, area, runs, frame)
-            .map(|over| Near {
-                area_pixels: over.area_pixels,
-                bounds: over.bounds,
-            });
+        let flash = &self.rule_set.luminance_flash;
+        let near = if let Some(pixels) = frame.active_pixels(runs)
+            && (pixels == 0
+                || (flash.area_test() == AreaTest::FlashArea
+                    && !flash.area.is_exceeded(
+                        pixels,
+                        self.window.map_or_else(|| frame.pixels(), Window::pixels),
+                    )))
+        {
+            None
+        } else {
+            // A warning rests on no lenient reading.
+            let area = frame.area_with(runs);
+            self.measure(FlashKind::Luminance, area, runs, frame)
+                .map(|over| Near {
+                    area_pixels: over.area_pixels,
+                    bounds: over.bounds,
+                })
+        };
         if let Some(extended) = &mut self.extended {
             extended.track(frame.counted.arrival.at, near, frame.is_reported());
         }
@@ -643,17 +679,32 @@ impl Analyzer {
             let detection = &self.detections[detection_for(&self.detections, scene.detection)];
             let luminance = self.photometries[detection.photometry].luminance.now();
             // A frame without a transition is no scene change.
-            let taking_part = detection.any_transition.then(|| {
-                scene.changes.record(
-                    &detection.transitions,
-                    &detection.origins,
-                    luminance,
-                    newest.frame_pixels,
-                    number,
-                    newest.window_from,
-                    &self.bands,
-                )
-            });
+            let taking_part = if let Some((fused_frame, rising, falling)) = scene.fused_counts
+                && fused_frame == number
+            {
+                detection.any_transition.then(|| {
+                    scene.changes.record_counts(
+                        rising,
+                        falling,
+                        newest.frame_pixels,
+                        number,
+                        newest.window_from,
+                    )
+                })
+            } else {
+                detection.any_transition.then(|| {
+                    scene.changes.record(
+                        &detection.transitions,
+                        detection.band_any_slice(),
+                        &detection.origins,
+                        luminance,
+                        newest.frame_pixels,
+                        number,
+                        newest.window_from,
+                        &self.bands,
+                    )
+                })
+            };
             let found = Found {
                 kind: FlashKind::Luminance,
                 clause: scene.rule.clause,

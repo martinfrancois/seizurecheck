@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use askama::Template;
 
@@ -52,7 +53,7 @@ const MIN_BAR_WIDTH: f64 = 3.0;
 /// A still frame with its PNG ready to embed.
 pub(crate) struct EncodedStill<'report> {
     pub(crate) still: &'report Still,
-    pub(crate) data_uri: String,
+    pub(crate) data_uri: Arc<str>,
     pub(crate) source: Option<&'report crate::SourceSample>,
 }
 
@@ -144,7 +145,7 @@ struct FailureView {
 }
 
 struct StillView {
-    data_uri: String,
+    data_uri: Arc<str>,
     width: u32,
     height: u32,
     outline: Option<Rectangle>,
@@ -1146,7 +1147,7 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
         .expect("writing into a string succeeds");
     }
     StillView {
-        data_uri: encoded.data_uri.clone(),
+        data_uri: Arc::clone(&encoded.data_uri),
         width: still.image.width.get(),
         height: still.image.height.get(),
         outline,

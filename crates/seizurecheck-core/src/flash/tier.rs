@@ -6,10 +6,15 @@
 //! `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
 
 use super::clock::FrameNumber;
-use super::counting::{Counter, FlashArea, RunReadings};
+use super::counting::{Counter, FlashArea, Run, RunReadings};
 use super::detection::Direction;
 use crate::bands::Bands;
 use crate::rule_set::StrengthLimit;
+
+/// One band's slices of [`RunStrengths`]: the luminance each pixel's newest run started
+/// from, the first frame of that run stronger than the limit, and whether it started after a
+/// pause.
+pub(crate) type StrengthBand<'a> = (&'a mut [u32], &'a mut [FrameNumber], &'a mut [bool]);
 
 /// What the pixels with at least some number of runs show at one frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,11 +38,11 @@ pub(crate) struct RunStrengths {
     before: Vec<u32>,
     /// Per pixel, the first frame of its newest run that is stronger than
     /// the limit, or 0 when it has had none.
-    strong: Vec<FrameNumber>,
+    pub(crate) strong: Vec<FrameNumber>,
     /// Per pixel, whether that run started after a pause. The ring can drop
     /// the run while it is still inside the counting window, so this is kept
     /// with the frame.
-    strong_after_a_pause: Vec<bool>,
+    pub(crate) strong_after_a_pause: Vec<bool>,
 }
 
 impl RunStrengths {
@@ -51,13 +56,77 @@ impl RunStrengths {
         }
     }
 
+    /// Splits the strength history into mutable per-band slices for fused recording.
+    pub(crate) fn split_bands_mut(
+        &mut self,
+        bands: &Bands,
+    ) -> (StrengthLimit, Vec<StrengthBand<'_>>) {
+        let slices = bands
+            .of_mut(&mut self.before)
+            .zip(bands.of_mut(&mut self.strong))
+            .zip(bands.of_mut(&mut self.strong_after_a_pause))
+            .map(|((before, strong), after_pause)| (before, strong, after_pause))
+            .collect();
+        (self.limit, slices)
+    }
+
+    /// Updates one band's run strengths directly from L1-hot band slices after
+    /// `BandRing::record` updated `place0` and `uniform` for this band.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "strength limit, mutable band histories, band transitions/origins/luminance and newest runs"
+    )]
+    pub(crate) fn record_band(
+        limit: StrengthLimit,
+        before: &mut [u32],
+        strong: &mut [FrameNumber],
+        after_pause: &mut [bool],
+        transitions: &[Option<Direction>],
+        origins: &[u32],
+        luminance: &[u32],
+        place0: &[Run],
+        uniform: &[bool],
+        now: FrameNumber,
+    ) {
+        for (block, directions) in transitions.chunks(64).enumerate() {
+            if directions.iter().all(Option::is_none) {
+                continue;
+            }
+            let start = block * 64;
+            let is_uniform = uniform[block];
+            let rep_run = place0[start];
+            for (offset, direction) in directions.iter().enumerate() {
+                if direction.is_none() {
+                    continue;
+                }
+                let local = start + offset;
+                let run_val = if is_uniform { rep_run } else { place0[local] };
+                let run = run_val.frame();
+                if run == now {
+                    before[local] = origins[local];
+                }
+                let darker = before[local].min(luminance[local]);
+                let brighter = before[local].max(luminance[local]);
+                if limit.is_exceeded(darker, brighter) {
+                    strong[local] = run;
+                    after_pause[local] = run_val.started_after_a_pause();
+                }
+            }
+        }
+    }
+
     /// Takes the transitions of frame `now`, after `counter` took them.
     ///
     /// `origins` holds the luminance each transition is measured from and
     /// `luminance` the luminance at `now`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "transitions, optional band flags, origins, luminance, counter, frame number and bands"
+    )]
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
+        band_any: Option<&[bool]>,
         origins: &[u32],
         luminance: &[u32],
         counter: &Counter,
@@ -67,11 +136,17 @@ impl RunStrengths {
         // Keep all three histories in the same band; a wrong offset reads another pixel's run.
         // See docs/adr/0276-record-relaxed-tier-strength-on-row-bands.md.
         let limit = self.limit;
-        let jobs = bands
+        let jobs: Vec<_> = bands
             .of_mut(&mut self.before)
             .zip(bands.of_mut(&mut self.strong))
             .zip(bands.of_mut(&mut self.strong_after_a_pause))
             .enumerate()
+            .filter_map(|(index, item)| {
+                if band_any.is_some_and(|flags| !flags[index]) {
+                    return None;
+                }
+                Some((index, item))
+            })
             .collect();
         bands.run(jobs, |(index, ((before, strong), after_pause))| {
             let first = Bands::first_row(index) * bands.width();
@@ -103,59 +178,85 @@ impl RunStrengths {
     }
 
     /// What the pixels with at least `runs` runs from `window_from` on show
-    /// at frame `now`, where `counter` holds their runs.
+    /// at frame `now`, where `counter` holds their runs. The bands of
+    /// `bands` measure their own pixels, and their areas join in any order.
     pub(crate) fn measure(
         &self,
         counter: &Counter,
         runs: usize,
         window_from: FrameNumber,
         now: FrameNumber,
+        bands: &Bands,
     ) -> Flashing {
-        let mut flashing = Flashing {
+        let empty = || Flashing {
             strong: FlashArea::default(),
             run_started: false,
             run_started_without_pauses: false,
         };
+        let join = |all: Flashing, band: Flashing| Flashing {
+            strong: all.strong.join(band.strong),
+            run_started: all.run_started | band.run_started,
+            run_started_without_pauses: all.run_started_without_pauses
+                | band.run_started_without_pauses,
+        };
         if !counter.pauses_matter(window_from) {
             // Without a pause inside the window every reading has the same
             // runs.
-            counter.for_each_with_runs(runs, window_from, |pixel, column, row| {
-                flashing.run_started |= counter.run_frame(pixel, 0) == now;
-                if self.strong[pixel] >= window_from {
-                    flashing.strong.include(column, row);
-                }
-            });
+            let mut flashing = counter
+                .fold_bands_with_runs(
+                    runs,
+                    window_from,
+                    bands,
+                    empty,
+                    |flashing, pixel, column, row| {
+                        flashing.run_started |= counter.run_frame(pixel, 0) == now;
+                        if self.strong[pixel] >= window_from {
+                            flashing.strong.include(column, row);
+                        }
+                    },
+                )
+                .into_iter()
+                .fold(empty(), join);
             flashing.run_started_without_pauses = flashing.run_started;
             flashing.strong.under = [flashing.strong.pixels; RunReadings::COUNT];
             return flashing;
         }
         let place = runs - 1;
-        counter.for_each_with_runs(runs, window_from, |pixel, column, row| {
-            let started = counter.run_frame(pixel, 0) == now;
-            flashing.run_started |= started;
-            let has_runs_without_pauses =
-                counter.run_counts_under(pixel, place, RunReadings::WITHOUT_PAUSES);
-            flashing.run_started_without_pauses |= started
-                && has_runs_without_pauses
-                && counter.run_counts_under(pixel, 0, RunReadings::WITHOUT_PAUSES);
-            let strong = self.strong[pixel];
-            if strong >= window_from {
-                // A strong run that started after a pause is no run under the
-                // lenient reading: its members continue a run older than the
-                // window, which is no strong run of the window. A newer
-                // strong run would have taken its place here.
-                let strong_without_pauses =
-                    has_runs_without_pauses && !self.strong_after_a_pause[pixel];
-                flashing.strong.include(column, row);
-                flashing.strong.count_under([
-                    true,
-                    strong_without_pauses,
-                    true,
-                    strong_without_pauses,
-                ]);
-            }
-        });
-        flashing
+        counter
+            .fold_bands_with_runs(
+                runs,
+                window_from,
+                bands,
+                empty,
+                |flashing, pixel, column, row| {
+                    let started = counter.run_frame(pixel, 0) == now;
+                    flashing.run_started |= started;
+                    let has_runs_without_pauses =
+                        counter.run_counts_under(pixel, place, RunReadings::WITHOUT_PAUSES);
+                    flashing.run_started_without_pauses |= started
+                        && has_runs_without_pauses
+                        && counter.run_counts_under(pixel, 0, RunReadings::WITHOUT_PAUSES);
+                    let strong = self.strong[pixel];
+                    if strong >= window_from {
+                        // A strong run that started after a pause is no run
+                        // under the lenient reading: its members continue a
+                        // run older than the window, which is no strong run
+                        // of the window. A newer strong run would have taken
+                        // its place here.
+                        let strong_without_pauses =
+                            has_runs_without_pauses && !self.strong_after_a_pause[pixel];
+                        flashing.strong.include(column, row);
+                        flashing.strong.count_under([
+                            true,
+                            strong_without_pauses,
+                            true,
+                            strong_without_pauses,
+                        ]);
+                    }
+                },
+            )
+            .into_iter()
+            .fold(empty(), join)
     }
 }
 
@@ -207,8 +308,16 @@ mod tests {
                         _ => unreachable!(),
                     } * unit;
                 }
-                counter.record(&transitions, now, window_from, None, &bands);
-                strengths.record(&transitions, &origins, &luminance, &counter, now, &bands);
+                counter.record(&transitions, None, now, window_from, None, &bands);
+                strengths.record(
+                    &transitions,
+                    None,
+                    &origins,
+                    &luminance,
+                    &counter,
+                    now,
+                    &bands,
+                );
                 for pixel in 0..pixels {
                     let group = pixel % 5;
                     let before = if group == 0 {

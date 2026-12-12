@@ -320,3 +320,29 @@ fn fcc_preserves_every_source_sample() {
     check(&long("ffv1-fcc-narrow.mkv", "yuv420p", 1));
     check(&long("ffv1-fcc-full.mkv", "yuv444p", 1));
 }
+
+#[test]
+fn grey_outputs_reuse_returned_rgb_and_chroma_planes() {
+    use seizurecheck_core::frame::PlanePool;
+
+    fn outputs(pixels: &Pixels) -> Vec<*const u16> {
+        match pixels {
+            Pixels::PackedRgb(samples) => vec![samples.as_ptr()],
+            Pixels::PlanarYCbCr { cb, cr, .. } => vec![cb.as_ptr(), cr.as_ptr()],
+        }
+    }
+
+    for name in ["apng-gray-8.apng", "apng-graya-16.apng", "ffv1-gray-8.mkv"] {
+        let pool = PlanePool::new();
+        let mut video = crate::open(name, &once());
+        video.set_plane_pool(pool.clone());
+        let first = video.next().unwrap().unwrap();
+        let previous = outputs(first.pixels());
+        pool.put_frame(first);
+        let second = video.next().unwrap().unwrap();
+        assert_eq!(second.pixels(), frames(name, &once())[1].pixels(), "{name}");
+        for ptr in outputs(second.pixels()) {
+            assert!(previous.contains(&ptr), "unused plane for {name}");
+        }
+    }
+}

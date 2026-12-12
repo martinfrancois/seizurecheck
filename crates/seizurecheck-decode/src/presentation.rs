@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use crate::{DecodeError, DisplayMatrix, Notes, Orientation, Unproved, VideoFile, VideoInfo};
-use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, PlanePool, Timestamp};
 use seizurecheck_core::presentation::{
     IntervalOrigin, PresentationError, PresentationSample, SampleOrigin, SourceField,
     SourcePicture, SpatialBobRepeat,
@@ -171,6 +171,11 @@ impl PresentedVideo {
         }
     }
 
+    /// Attaches a reusable sample plane pool to the underlying decoder.
+    pub fn set_plane_pool(&mut self, pool: PlanePool) {
+        self.video.set_plane_pool(pool);
+    }
+
     /// The unchanged source description. Its format is the one of the stored frames, before
     /// the turn.
     #[must_use]
@@ -271,6 +276,17 @@ impl Iterator for PresentedVideo {
 }
 
 impl PresentedVideo {
+    /// Advances past one picture in a file already checked in full.
+    /// Returns false at the end or on decode error. Skipped pictures
+    /// do not contribute pixel statistics to the replay decoder's notes.
+    pub fn skip_replay_picture(&mut self) -> bool {
+        if self.presentation == Presentation::StoredPictures {
+            self.video.skip_for_replay()
+        } else {
+            self.next().is_some_and(|p| p.is_ok())
+        }
+    }
+
     /// The next frame of the selected presentation, before the turn.
     fn next_as_stored(&mut self) -> Option<Result<Frame, PresentationDecodeError>> {
         if self.failed {

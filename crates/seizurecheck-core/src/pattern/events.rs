@@ -153,6 +153,13 @@ pub(crate) struct PatternRuleState {
 }
 
 impl PatternRuleState {
+    pub(crate) fn recent_starts(&self) -> impl Iterator<Item = u32> + '_ {
+        [&self.stationary, &self.changing]
+            .into_iter()
+            .flat_map(|spans| spans.open.iter().chain(spans.closed.last()))
+            .filter_map(|span| span.reported.map(|shown| shown.start))
+    }
+
     pub(crate) fn new(rule: PatternRule, detector: usize, evaluated: Vec<LenientReading>) -> Self {
         Self {
             rule,
@@ -377,6 +384,30 @@ impl PatternRuleState {
             frame_pixels,
             reported,
         );
+    }
+
+    /// Takes a frame whose bounds prove every pattern below the rule's limits, as
+    /// [`Self::track`] would: nothing over a limit, `dropped` removed by the tile tests and
+    /// `young` pixels not on screen yet.
+    pub(crate) fn track_below_limits(
+        &mut self,
+        number: u32,
+        dropped: super::frame_map::Dropped,
+        young: u64,
+        mature: u64,
+        frame_pixels: u64,
+        reported: bool,
+    ) {
+        for spans in [
+            &mut self.stationary,
+            &mut self.changing,
+            &mut self.add_up,
+            &mut self.flowing,
+        ] {
+            spans.track(number, None, reported);
+        }
+        self.track_dropped(number, dropped, frame_pixels, reported);
+        self.track_short(number, young, mature, frame_pixels, reported);
     }
 
     /// Tracks pixels that left before reaching the rule's time on screen.

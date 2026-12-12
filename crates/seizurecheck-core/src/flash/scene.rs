@@ -41,6 +41,84 @@ impl SceneChanges {
         }
     }
 
+    /// The strength limit applied to transitions taking part in a scene change.
+    pub(crate) const fn strength(&self) -> StrengthLimit {
+        self.strength
+    }
+
+    /// Counts strong rising and falling transitions in one band.
+    pub(crate) fn count_band(
+        strength: StrengthLimit,
+        transitions: &[Option<Direction>],
+        origins: &[u32],
+        luminance: &[u32],
+    ) -> (u64, u64) {
+        let mut rising: u64 = 0;
+        let mut falling: u64 = 0;
+        for ((tr_blk, org_blk), lum_blk) in transitions
+            .chunks(64)
+            .zip(origins.chunks(64))
+            .zip(luminance.chunks(64))
+        {
+            if tr_blk.iter().all(Option::is_none) {
+                continue;
+            }
+            for ((transition, &origin), &luminance) in tr_blk.iter().zip(org_blk).zip(lum_blk) {
+                match transition {
+                    Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => {
+                        rising += 1;
+                    }
+                    Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
+                        falling += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (rising, falling)
+    }
+
+    /// Records a frame from pre-accumulated strong `(rising, falling)` pixel counts.
+    pub(crate) fn record_counts(
+        &mut self,
+        rising: u64,
+        falling: u64,
+        frame_pixels: u64,
+        now: FrameNumber,
+        window_from: FrameNumber,
+    ) -> Option<u64> {
+        let taking_part = rising + falling;
+        if !self.rule.area.is_exceeded(taking_part, frame_pixels) {
+            return None;
+        }
+        let area = self.rule.area;
+        let direction = match (
+            area.is_exceeded(rising, frame_pixels),
+            area.is_exceeded(falling, frame_pixels),
+        ) {
+            (true, false) => Some(Direction::Rising),
+            (false, true) => Some(Direction::Falling),
+            (true, true) | (false, false) => None,
+        };
+        let handed_over = match self.latest {
+            Some((before, handed_over)) if direction.is_some() && direction == before => {
+                handed_over
+            }
+            Some((_, handed_over)) => handed_over.opposite(),
+            None => Direction::Rising,
+        };
+        self.latest = Some((direction, handed_over));
+        self.counter.record(
+            &[Some(handed_over)],
+            None,
+            now,
+            window_from,
+            None,
+            &whole_frame(),
+        );
+        Some(taking_part)
+    }
+
     /// Takes the transitions of frame `now` and returns how many pixels took
     /// part in a scene change, when the frame is one. `window_from` is the
     /// oldest frame inside the counting window that ends at `now`.
@@ -62,6 +140,7 @@ impl SceneChanges {
     pub(crate) fn record(
         &mut self,
         transitions: &[Option<Direction>],
+        band_any: Option<&[bool]>,
         origins: &[u32],
         luminance: &[u32],
         frame_pixels: u64,
@@ -70,58 +149,25 @@ impl SceneChanges {
         bands: &Bands,
     ) -> Option<u64> {
         let strength = self.strength;
-        let jobs = bands
+        let jobs: Vec<_> = bands
             .of(transitions)
             .zip(bands.of(origins))
             .zip(bands.of(luminance))
+            .enumerate()
+            .filter_map(|(band_idx, item)| {
+                if band_any.is_some_and(|flags| !flags[band_idx]) {
+                    return None;
+                }
+                Some(item)
+            })
             .collect();
         let counts = bands.run(jobs, |((transitions, origins), luminance)| {
-            let mut rising: u64 = 0;
-            let mut falling: u64 = 0;
-            for ((transition, &origin), &luminance) in
-                transitions.iter().zip(origins).zip(luminance)
-            {
-                match transition {
-                    Some(Direction::Rising) if strength.is_exceeded(origin, luminance) => {
-                        rising += 1;
-                    }
-                    Some(Direction::Falling) if strength.is_exceeded(luminance, origin) => {
-                        falling += 1;
-                    }
-                    _ => {}
-                }
-            }
-            (rising, falling)
+            Self::count_band(strength, transitions, origins, luminance)
         });
         let (rising, falling) = counts
             .into_iter()
             .fold((0_u64, 0_u64), |(r, f), (br, bf)| (r + br, f + bf));
-        let taking_part = rising + falling;
-        if !self.rule.area.is_exceeded(taking_part, frame_pixels) {
-            return None;
-        }
-        let area = self.rule.area;
-        let direction = match (
-            area.is_exceeded(rising, frame_pixels),
-            area.is_exceeded(falling, frame_pixels),
-        ) {
-            (true, false) => Some(Direction::Rising),
-            (false, true) => Some(Direction::Falling),
-            // Both can break a limit below half the frame, which a caller
-            // of the library can set.
-            (true, true) | (false, false) => None,
-        };
-        let handed_over = match self.latest {
-            Some((before, handed_over)) if direction.is_some() && direction == before => {
-                handed_over
-            }
-            Some((_, handed_over)) => handed_over.opposite(),
-            None => Direction::Rising,
-        };
-        self.latest = Some((direction, handed_over));
-        self.counter
-            .record(&[Some(handed_over)], now, window_from, None, &whole_frame());
-        Some(taking_part)
+        self.record_counts(rising, falling, frame_pixels, now, window_from)
     }
 
     /// The admitted scene-change count, saturated at one above its limit.

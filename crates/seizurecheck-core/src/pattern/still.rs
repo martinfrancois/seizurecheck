@@ -627,7 +627,7 @@ pub(crate) struct Stillness {
     /// held pixel after one with none, and then the first frame read after the reference has
     /// left the turn memory.
     reference: Vec<u16>,
-    reference_at: u32,
+    pub(crate) reference_at: u32,
     sums: Vec<Sums>,
     /// Horizontal sliding-window scratch for [`Self::sum_around`].
     horiz_around: Vec<Around>,
@@ -639,6 +639,7 @@ pub(crate) struct Stillness {
     frames: VecDeque<Kept>,
     /// The luminance floor used to classify the retained readings.
     last_floor: Option<i64>,
+    pub(crate) history_only: bool,
     /// The entries of frames that left the memory, for reuse.
     spare: Vec<Vec<Entry>>,
     /// Per tile and series, whether it stayed within its floor: scratch of [`Self::show`].
@@ -674,6 +675,7 @@ impl Stillness {
             row_tile: (0..height).map(|r| r / tiles.side).collect(),
             frames: VecDeque::new(),
             last_floor: None,
+            history_only: false,
             spare: Vec::new(),
             within: vec![[false; SERIES]; tiles.count()],
             still: vec![Still::default(); tiles.count()],
@@ -748,7 +750,9 @@ impl Stillness {
             }
         }
         let new_reading = self.keep(frame.number);
-        if new_reading || expired || self.last_floor != Some(frame.least_change) {
+        if self.history_only {
+            self.last_floor = None;
+        } else if new_reading || expired || self.last_floor != Some(frame.least_change) {
             self.show(frame.least_change, bands);
             self.last_floor = Some(frame.least_change);
         }

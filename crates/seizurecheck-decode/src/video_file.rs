@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
 
 use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
@@ -123,6 +123,8 @@ pub struct VideoFile {
     /// The grid of the stream's frame rate and the slots left empty on it, for a video file
     /// with such a rate.
     slots: Option<FrameSlots>,
+    /// Optional reusable pool for decoded frame planes.
+    plane_pool: Option<PlanePool>,
 }
 
 fn field_order(facts: &FrameFacts) -> FieldOrder {
@@ -370,6 +372,7 @@ impl VideoFile {
             delays: timing.exact(),
             shown,
             slots: None,
+            plane_pool: None,
         };
         // An animated image states how long each frame lasts, so it has no grid of slots.
         if !file.info.animated_image {
@@ -377,8 +380,13 @@ impl VideoFile {
                 FrameSlots::new(rate, file.clock.time_base(), file.clock.stored_tick())
             });
         }
-        file.first = file.frame(&picture)?;
+        file.first = file.frame(&picture, false)?;
         Ok(file)
+    }
+
+    /// Attaches a reusable sample plane pool to avoid per-frame allocations.
+    pub fn set_plane_pool(&mut self, pool: PlanePool) {
+        self.plane_pool = Some(pool);
     }
 
     /// What the file says about itself and what every frame looks like.
@@ -505,7 +513,11 @@ impl VideoFile {
 
     /// Turns a decoded picture into a frame. `None` means the picture starts after the end of
     /// the loop tail.
-    fn frame(&mut self, picture: &Picture) -> Result<Option<DecodedPicture>, DecodeError> {
+    fn frame(
+        &mut self,
+        picture: &Picture,
+        discard: bool,
+    ) -> Result<Option<DecodedPicture>, DecodeError> {
         self.check_unchanged(picture)?;
         let facts = picture.facts();
         let position = self.here();
@@ -537,7 +549,15 @@ impl VideoFile {
             }
             slots.frame(pts);
         }
-        let read = self.fixed.plan.read(picture, self.fixed.reading)?;
+        if discard {
+            self.pass_frames += 1;
+            self.decoded_pictures += 1;
+            return Ok(None);
+        }
+        let read = self
+            .fixed
+            .plan
+            .read(picture, self.fixed.reading, self.plane_pool.as_ref())?;
         let timestamp = Timestamp {
             pts,
             time_base: self.clock.time_base(),
@@ -649,7 +669,7 @@ impl VideoFile {
         Ok(true)
     }
 
-    fn advance(&mut self) -> Result<Option<DecodedPicture>, DecodeError> {
+    fn advance(&mut self, discard: bool) -> Result<Option<DecodedPicture>, DecodeError> {
         loop {
             let Some(source) = self.source.as_mut() else {
                 return Ok(None);
@@ -669,7 +689,7 @@ impl VideoFile {
                 .max(self.notes.b_pictures_without_a_forward_reference);
             self.notes.last_picture_cut_short |= left_out.last_picture_cut_short;
             match picture.map_err(|fault| stopped(frames, fault))? {
-                Some(picture) => return self.frame(&picture),
+                Some(picture) => return self.frame(&picture, discard),
                 None if self.repeat()? => {}
                 None => {
                     let missing = self.source.as_ref().and_then(Source::missing_at_the_end);
@@ -684,6 +704,18 @@ impl VideoFile {
 }
 
 impl VideoFile {
+    pub(crate) fn skip_for_replay(&mut self) -> bool {
+        if self.first.is_some() || self.info.animated_image {
+            return self.next().is_some_and(|p| p.is_ok());
+        }
+        let seen = self.decoded_pictures;
+        if self.advance(true).is_ok() && self.decoded_pictures > seen {
+            return true;
+        }
+        self.source = None;
+        false
+    }
+
     /// Reads the next raw picture together with its individual decoder facts.
     ///
     /// This advances the same iterator as [`Iterator::next`]. Raw frame formats stay fixed;
@@ -693,7 +725,7 @@ impl VideoFile {
         if let Some(frame) = self.first.take() {
             return Some(Ok(frame));
         }
-        let next = self.advance().transpose();
+        let next = self.advance(false).transpose();
         if !matches!(next, Some(Ok(_))) {
             // Closes the file. Nothing follows the last frame or an error.
             self.source = None;

@@ -195,6 +195,27 @@ pub struct ExactChromaticity {
 }
 
 impl ExactChromaticity {
+    #[inline]
+    pub(crate) fn near_fifth(self, other: Self) -> Option<bool> {
+        let reduce = |point: Self| {
+            let shift = 50u32.saturating_sub(point.denominator.leading_zeros());
+            [
+                point.u_numerator >> shift,
+                point.v_numerator >> shift,
+                point.denominator >> shift,
+            ]
+        };
+        let [ua, va, da] = reduce(self);
+        let [ub, vb, db] = reduce(other);
+        let du = (ua * db).abs_diff(ub * da);
+        let dv = (va * db).abs_diff(vb * da);
+        let base = da * db;
+        let measured = 25 * (du * du + dv * dv);
+        let limit = base * base;
+        let e = 1u64 << 15;
+        let margin = e * (50 * (du + dv + e) + 2 * base + e);
+        (measured.abs_diff(limit) > margin).then_some(measured > limit)
+    }
     /// The point rounded to units of 1/65,536, half up.
     #[must_use]
     pub fn rounded(self) -> Chromaticity {
@@ -583,6 +604,8 @@ pub struct Photometer {
     /// Pre-weighted `[R, G, B]` luminance tables for 8-bit non-HLG content, with `HALF` folded
     /// into the red channel so luminance is two additions and a shift.
     weighted8: Option<Box<[[u64; 256]; 3]>>,
+    /// Contributions of each channel to the exact u'v' numerators and denominator.
+    chroma8: Option<Box<[[[u64; 3]; 256]; 3]>>,
 }
 
 /// Whether two codes produce different light in one component of this transfer table.
@@ -607,6 +630,16 @@ impl Photometer {
         let system_gamma = (model == PhotometricModel::Hlg).then(table::build_system_gamma);
         let weighted8 = (system_gamma.is_none() && table.len() == 256 && table.is_sorted())
             .then(|| build_weighted8(&table, &constants(primaries).luminance_weights));
+        let chroma8 = (table.len() == 256).then(|| {
+            let xyz = constants(primaries).xyz;
+            Box::new(core::array::from_fn(|axis| {
+                core::array::from_fn(|code| {
+                    let light = u64::from(table[code]);
+                    let [x, y, z] = xyz.map(|row| row[axis] * light);
+                    [4 * x, 9 * y, x + 15 * y + 3 * z]
+                })
+            }))
+        });
         Self {
             model,
             bit_depth,
@@ -615,7 +648,18 @@ impl Photometer {
             table,
             system_gamma,
             weighted8,
+            chroma8,
         }
+    }
+
+    /// Exact unrounded homogeneous coordinates for an eight-bit sample.
+    #[inline]
+    pub(crate) fn chroma8(&self, [r, g, b]: [u8; 3]) -> [u64; 3] {
+        let table = self.chroma8.as_ref().expect("8-bit photometry");
+        let red = table[0][usize::from(r)];
+        let green = table[1][usize::from(g)];
+        let blue = table[2][usize::from(b)];
+        core::array::from_fn(|i| red[i] + green[i] + blue[i])
     }
 
     /// The lookup table: for each code value from 0 to the highest of the bit
@@ -678,6 +722,15 @@ impl Photometer {
     /// [`Self::measure`] before its rounding, without the rest.
     #[must_use]
     pub fn chromaticity(&self, rgb: [u16; 3]) -> Option<ExactChromaticity> {
+        if self.chroma8.is_some() {
+            let [u_numerator, v_numerator, denominator] =
+                self.chroma8(rgb.map(|v| v.min(255) as u8));
+            return (denominator > 0).then_some(ExactChromaticity {
+                u_numerator,
+                v_numerator,
+                denominator,
+            });
+        }
         self.exact_chromaticity(rgb.map(|code| self.light(code)))
     }
 
@@ -749,9 +802,93 @@ impl Photometer {
         )
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the three luminance weights sum to 65,536, so the rounded mean fits u32"
+    )]
+    pub(crate) fn replay_row(&self, codes: &[[u8; 3]], out: &mut [u32]) {
+        let [wr, wg, wb] = self.weighted8.as_deref().expect("8-bit replay");
+        for (&[r, g, b], value) in codes.iter().zip(out) {
+            *value = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                >> FRACTION_BITS) as u32;
+        }
+    }
+
+    /// Whether this photometer supports the fast 8-bit own-primaries band path.
+    pub(crate) fn has_fast_own_8(&self) -> bool {
+        self.weighted8.is_some() && self.table.len() == 256
+    }
+
+    /// Measures luminance, own-primaries saturated-red, and per-16×16-block luminance
+    /// `(min, max)` envelopes for an 8-bit non-HLG band in a single pass.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
+    )]
+    pub(crate) fn measure_band_own_8_with_blocks(
+        &self,
+        codes: &[[u8; 3]],
+        luminance: &mut [u32],
+        saturated_red: &mut [bool],
+        width: usize,
+        block_row: &mut [(u32, u32)],
+    ) -> Option<(u32, u32, bool)> {
+        let [wr, wg, wb] = self.weighted8.as_deref()?;
+        let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
+        block_row.fill((u32::MAX, 0));
+        let mut minimum = u32::MAX;
+        let mut maximum = 0_u32;
+        let mut any_red = false;
+        for ((code_row, lum_row), red_row) in codes
+            .chunks_exact(width)
+            .zip(luminance.chunks_exact_mut(width))
+            .zip(saturated_red.chunks_exact_mut(width))
+        {
+            for ((block_slot, code_chunk), (lum_chunk, red_chunk)) in block_row
+                .iter_mut()
+                .zip(code_row.chunks(crate::bands::BAND_ROWS))
+                .zip(
+                    lum_row
+                        .chunks_mut(crate::bands::BAND_ROWS)
+                        .zip(red_row.chunks_mut(crate::bands::BAND_ROWS)),
+                )
+            {
+                let mut blo = block_slot.0;
+                let mut bhi = block_slot.1;
+                for ((&[r, g, b], lum), red) in code_chunk
+                    .iter()
+                    .zip(lum_chunk.iter_mut())
+                    .zip(red_chunk.iter_mut())
+                {
+                    let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                        >> FRACTION_BITS) as u32;
+                    *lum = l;
+                    blo = blo.min(l);
+                    bhi = bhi.max(l);
+                    let is_red = if r > g && r > b {
+                        let rl = u64::from(table[usize::from(r)]);
+                        let gl = u64::from(table[usize::from(g)]);
+                        let bl = u64::from(table[usize::from(b)]);
+                        rl > 0 && rl >= ((gl + bl) << 2)
+                    } else {
+                        false
+                    };
+                    *red = is_red;
+                    any_red |= is_red;
+                }
+                *block_slot = (blo, bhi);
+            }
+        }
+        for &(blo, bhi) in block_row.iter() {
+            minimum = minimum.min(blo);
+            maximum = maximum.max(bhi);
+        }
+        Some((minimum, maximum, any_red))
+    }
+
     /// Measures luminance and own-primaries saturated-red for an 8-bit non-HLG band in a single
-    /// pass, returning `(min_luminance, max_luminance)`, or `None` when the fast tables do not
-    /// apply.
+    /// pass, returning `(min_luminance, max_luminance, any_saturated_red)`, or `None` when the
+    /// fast tables do not apply.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
@@ -761,11 +898,12 @@ impl Photometer {
         codes: &[[u8; 3]],
         luminance: &mut [u32],
         saturated_red: &mut [bool],
-    ) -> Option<(u32, u32)> {
+    ) -> Option<(u32, u32, bool)> {
         let [wr, wg, wb] = self.weighted8.as_deref()?;
         let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
         let mut minimum = u32::MAX;
         let mut maximum = 0_u32;
+        let mut any_red = false;
         for ((&[r, g, b], lum), red) in codes.iter().zip(luminance).zip(saturated_red) {
             let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
                 >> FRACTION_BITS) as u32;
@@ -774,7 +912,7 @@ impl Photometer {
             maximum = maximum.max(l);
             // `table` is monotonically non-decreasing, so `r <= g` or `r <= b` cannot satisfy
             // `R > 0 && 5R >= 4(R + G + B) <=> R >= 4(G + B)`.
-            *red = if r > g && r > b {
+            let is_red = if r > g && r > b {
                 let rl = u64::from(table[usize::from(r)]);
                 let gl = u64::from(table[usize::from(g)]);
                 let bl = u64::from(table[usize::from(b)]);
@@ -782,8 +920,10 @@ impl Photometer {
             } else {
                 false
             };
+            *red = is_red;
+            any_red |= is_red;
         }
-        Some((minimum, maximum))
+        Some((minimum, maximum, any_red))
     }
 
     /// Whether one pixel is a saturated red in BT.709 primaries, for
@@ -943,19 +1083,60 @@ mod tests {
                     let photometer = Photometer::new(model, depth, range, primaries);
                     let mut lum = vec![0_u32; codes.len()];
                     let mut red = vec![false; codes.len()];
-                    let (min, max) = photometer
+                    let (min, max, any_red) = photometer
                         .measure_band_own_8(&codes, &mut lum, &mut red)
                         .expect("8-bit non-HLG uses fast tables");
                     let mut expected_min = u32::MAX;
                     let mut expected_max = 0_u32;
+                    let mut expected_any_red = false;
                     for (i, &rgb) in codes.iter().enumerate() {
                         let (el, er) = photometer.luminance_and_own_red(rgb.map(u16::from));
                         assert_eq!((lum[i], red[i]), (el, er), "{model:?} {range:?} {rgb:?}");
                         expected_min = expected_min.min(el);
                         expected_max = expected_max.max(el);
+                        expected_any_red |= er;
                     }
-                    assert_eq!((min, max), (expected_min, expected_max));
+                    assert_eq!(
+                        (min, max, any_red),
+                        (expected_min, expected_max, expected_any_red)
+                    );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_distance_matches_exact() {
+    let mut rng = 7_263_948_u32;
+    let mut get = || {
+        rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [r, g, b, _] = rng.to_le_bytes();
+        [r, g, b].map(u16::from)
+    };
+    for model in [PhotometricModel::Bt1886, PhotometricModel::OfcomTable] {
+        let meter = Photometer::new(
+            model,
+            BitDepth::new(8).unwrap(),
+            Range::Narrow,
+            Primaries::Bt709,
+        );
+        for _ in 0..200_000 {
+            let (a, b) = (get(), get());
+            let direct = |code: [u16; 3]| meter.exact_chromaticity(code.map(|v| meter.light(v)));
+            for comparison in [
+                crate::rule_set::Comparison::MoreThan,
+                crate::rule_set::Comparison::OrMore,
+            ] {
+                let d = crate::rule_set::ChromaticityDistance {
+                    numerator: 1,
+                    denominator: 5,
+                    comparison,
+                };
+                assert_eq!(
+                    d.separates(meter.chromaticity(a), meter.chromaticity(b)),
+                    d.wide_check(direct(a), direct(b))
+                );
             }
         }
     }

@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, AnalysisError, Offered, not_checked};
-use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{
     Notes, Options, Presentation, PresentationDecodeError, PresentationState, PresentedVideo,
@@ -129,7 +129,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         &input.name,
         info.frame_count.filter(|_| !info.animated_image),
     );
-    let mut analyzer = analyzer_for(check, *first.format(), &info, parallel)
+    let (mut analyzer, mut pictures) = analyzer_for(check, *first.format(), &info, parallel)
         .map_err(|error| NoVerdict::file(path, error))?;
     let limited = check
         .time_range
@@ -139,9 +139,17 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         })
         .transpose()
         .map_err(NoVerdict::run)?;
-    let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    let read = decode(
+        video,
+        first,
+        &mut analyzer,
+        &mut progress,
+        path,
+        &mut pictures,
+    )?;
     if !analyzer.resolved() {
         drop(analyzer);
+        drop(pictures);
         return check_using(check, input, false);
     }
     if let Some(error) = read.refused {
@@ -157,10 +165,25 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
     {
         return Err(NoVerdict::file(path, beyond));
     }
-    let captured = analyzer.take_pictures();
-    let analysis = file_read
+    analyzer.replay_recent(file_read.last_frame_ends, |position, frame| {
+        pictures.capture(position, frame);
+    });
+    analyzer.allow_retry();
+    let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
+    if !stretches.is_empty() {
+        replay(path, &options, &stretches, &mut analyzer, &mut pictures);
+        let retry = analyzer.retry_stretches();
+        if !retry.is_empty() {
+            replay(path, &options, &retry, &mut analyzer, &mut pictures);
+        }
+    }
+    let Some(analysis) = file_read
         .finish(analyzer)
-        .map_err(|error| NoVerdict::file(path, error))?;
+        .map_err(|error| NoVerdict::file(path, error))?
+    else {
+        drop(pictures);
+        return check_using(check, input, false);
+    };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
     let frame_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
@@ -264,7 +287,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
             Presentation::StoredPictures,
             None,
             &wanted,
-            &captured,
+            pictures,
         )?;
         if let (FieldMeasurement::Measured(fields), Some(field_entries)) = (&fields, &field_entries)
         {
@@ -279,7 +302,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
             )?);
         }
         let page = report
-            .to_html(&stills)
+            .to_html_with_threads(stills, check.threads)
             .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
         match check.html.path() {
             Some(html) => outputs.push((html.clone(), page)),
@@ -369,7 +392,7 @@ fn analyzer_for(
     format: seizurecheck_core::frame::FrameFormat,
     info: &VideoInfo,
     parallel: bool,
-) -> Result<ParallelAnalyzer, AnalysisError> {
+) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
     let bytes = check.memory.or_else(memory::available).unwrap_or(0);
     let fps = info
         .frame_rate
@@ -390,7 +413,7 @@ fn analyzer_for(
     let capture = check.html.path().is_some()
         || (check.html == Html::Automatic && check.json != Some(Destination::StandardOutput));
     let image_bytes = if capture && parallel {
-        (bytes - reserve).min(2 * 1024 * 1024 * 1024)
+        (bytes - reserve).min(4 * 1024 * 1024 * 1024)
     } else {
         0
     };
@@ -402,6 +425,18 @@ fn analyzer_for(
         parallel,
         image_bytes,
     )
+    .map(|mut analyzer| {
+        // The shared bounds worker uses just one of the input queues
+        // reserved above. Share the spare space with pattern replay.
+        if parallel
+            && check.rule_sets.len() >= 6
+            && check.threads.get() >= 12
+            && let Ok(budget) = usize::try_from(pixels.saturating_mul(6 * 11 * 48))
+        {
+            analyzer.keep_recent(budget);
+        }
+        (analyzer, stills::Pictures::new(image_bytes))
+    })
 }
 
 /// Recent luminance for two pattern detectors per rule, plus 16 queued pictures and
@@ -547,12 +582,19 @@ fn measure_fields(
             .filter(|_| !info.animated_image)
             .map(|frames| frames.saturating_mul(2)),
     );
-    let mut analyzer = analyzer_for(check, *first.format(), info, false)
+    let (mut analyzer, mut pictures) = analyzer_for(check, *first.format(), info, false)
         .map_err(|error| NoVerdict::file(path, error))?;
     if let Some(range) = check.time_range {
         time_range::limit(&mut analyzer, range, &check.rule_sets).map_err(NoVerdict::run)?;
     }
-    let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    let read = decode(
+        video,
+        first,
+        &mut analyzer,
+        &mut progress,
+        path,
+        &mut pictures,
+    )?;
     progress.clear();
     let Some(state) = read.presentation else {
         return Err(NoVerdict::run(
@@ -577,7 +619,10 @@ fn measure_fields(
             ));
         }
     };
-    let analysis = match (read.decoded.finish(analyzer), &stopped) {
+    let finished = read.decoded.finish(analyzer).map(|analysis| {
+        analysis.expect("an analysis of the fields measures patterns in full detail")
+    });
+    let analysis = match (finished, &stopped) {
         (Ok(analysis), _) => analysis,
         // The frames of the range give the verdict; the fields of it were never read.
         (Err(AnalysisError::NoFrameInTheTimeRange), Some(stopped)) => {
@@ -660,6 +705,69 @@ fn notices(
         .collect()
 }
 
+/// Reads the frames of `path` at `stretches`, positions from 0 and inclusive, again for the
+/// analysis's detailed pattern replay. A frame that can't be read ends the replay, and the
+/// analysis then asks for the whole file in full detail.
+fn replay(
+    path: &Path,
+    options: &Options,
+    stretches: &[(u64, u64)],
+    analyzer: &mut ParallelAnalyzer,
+    pictures: &mut stills::Pictures,
+) {
+    let Some(&(_, last)) = stretches.last() else {
+        return;
+    };
+    let Ok(mut video) = PresentedVideo::open_with(path, options, Presentation::StoredPictures)
+    else {
+        return;
+    };
+    thread::scope(|scope| {
+        let (sender, frames) = mpsc::sync_channel(FRAMES_AHEAD);
+        let reading = scope.spawn(move || {
+            let mut stretch = 0;
+            for position in 0..=last {
+                while stretches[stretch].1 < position {
+                    stretch += 1;
+                }
+                if position < stretches[stretch].0 {
+                    if !video.skip_replay_picture() {
+                        break;
+                    }
+                    continue;
+                }
+                let Some(Ok(frame)) = video.next() else {
+                    break;
+                };
+                if sender.send((position, frame)).is_err() {
+                    break;
+                }
+            }
+        });
+        // The next frame settles the preceding one. At end of file the
+        // final call also measures the last picture itself.
+        let mut previous = None;
+        for (position, frame) in frames {
+            analyzer.replay(position, &frame);
+            if analyzer.replay_needs_retry() {
+                break;
+            }
+            if let Some((index, before)) = previous.take()
+                && analyzer.pattern_started_at(index)
+            {
+                pictures.capture(index, &before);
+            }
+            if position == last && analyzer.pattern_started_at(position) {
+                pictures.capture(position, &frame);
+            }
+            previous = Some((position, frame));
+        }
+        reading
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    });
+}
+
 /// What decoding the file gave besides the frames.
 struct Decoded {
     /// Time from the first frame.
@@ -677,10 +785,9 @@ impl Decoded {
     /// Ends the analysis with the last frame shown as long as the file says. After a time range
     /// stopped the run, the analysis ends it at the end of the margin after the range
     /// (`docs/adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md`).
-    fn finish(&self, analyzer: ParallelAnalyzer) -> Result<Analysis, AnalysisError> {
-        analyzer
-            .finish(self.last_frame_ends)
-            .map(|result| result.expect("pattern bounds were checked after decoding"))
+    /// Gives `None` when pattern bounds stayed inconclusive after the replay.
+    fn finish(&self, analyzer: ParallelAnalyzer) -> Result<Option<Analysis>, AnalysisError> {
+        analyzer.finish(self.last_frame_ends)
     }
 
     /// The time range `range`, read with `margins`, as the report states it. Without --to the
@@ -705,9 +812,13 @@ fn decode(
     analyzer: &mut ParallelAnalyzer,
     progress: &mut Progress,
     path: &Path,
+    pictures: &mut stills::Pictures,
 ) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
+    let plane_pool = PlanePool::new();
+    video.set_plane_pool(plane_pool.clone());
+    analyzer.set_plane_pool(plane_pool);
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(FRAMES_AHEAD);
         let decoding = scope.spawn(move || {
@@ -725,7 +836,10 @@ fn decode(
                 frame
             }));
         let offered = analyzer
-            .feed(|worker| offer(frames, worker, progress, path))
+            .feed_with_pictures(
+                |worker| offer(frames, worker, progress, path),
+                |position, frame| pictures.capture(position, frame),
+            )
             .map_err(|error| NoVerdict::file(path, error))
             .and_then(|offered| offered);
         drop(decoded);

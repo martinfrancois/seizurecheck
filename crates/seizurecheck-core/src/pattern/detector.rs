@@ -7,6 +7,9 @@
 //! that shows it has ended 0.5 s or more after the pixel became one.
 
 mod bounds;
+mod jump;
+mod probe;
+pub(crate) use bounds::{PreScanScratch, PreScanned, pre_scan_bound_pair, pre_scan_bound_single};
 mod held;
 pub(super) mod plateau;
 
@@ -56,7 +59,7 @@ pub(super) struct HeldPattern {
 
 /// A partial held observation at one pair threshold. The two increments contain
 /// only pixels absent from the corresponding native count.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct DotArea {
     pub(super) components: Vec<HeldPattern>,
     pub(super) mature_added: u64,
@@ -87,6 +90,48 @@ impl Measured<'_> {
             .position(|&asked| asked == least)
             .expect("the detector counts the rule's pairs")
     }
+
+    /// The same patterns, kept apart from the detector that measured them.
+    pub(crate) fn to_owned(&self) -> OwnedMeasured {
+        OwnedMeasured {
+            number: self.number,
+            dropped: self.dropped,
+            patterns: self.patterns.clone(),
+            held: self.held,
+            dots: self.dots.clone(),
+            pairs: self.pairs.to_vec(),
+        }
+    }
+}
+
+/// The patterns of one frame measured by another detector, until the rule sets read them.
+#[derive(Clone, Debug)]
+pub(crate) struct OwnedMeasured {
+    number: u32,
+    dropped: Dropped,
+    patterns: FramePatterns,
+    held: Option<HeldPattern>,
+    dots: Vec<DotArea>,
+    pairs: Vec<u8>,
+}
+
+impl OwnedMeasured {
+    /// The frame's number, from 1.
+    pub(crate) const fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// The patterns as the rule sets read them.
+    pub(crate) fn as_measured(&self) -> Measured<'_> {
+        Measured {
+            number: self.number,
+            dropped: self.dropped,
+            patterns: &self.patterns,
+            held: self.held,
+            dots: self.dots.clone(),
+            pairs: &self.pairs,
+        }
+    }
 }
 
 /// A peer detector whose critical difference agrees with this detector's on the
@@ -111,6 +156,8 @@ pub(crate) struct PatternDetector {
     tiles: Tiles,
     map: Vec<MapPixel>,
     recent: bounds::RecentPlanes,
+    probe: probe::Probe,
+    last_bound: bounds::LastBound,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
     /// Reusable per-band tile test counts for [`frame_map::build_with_scratch`].
@@ -130,6 +177,9 @@ pub(crate) struct PatternDetector {
     last: Vec<u32>,
     /// Motion history starts at the first frame with a mapped pattern pixel.
     motion: Option<MotionWindow>,
+    pub(crate) history_only: bool,
+    pub(crate) reuse_min: Option<u32>,
+    trial: Option<Box<jump::Trial>>,
     classes: Vec<Class>,
     stillness: Stillness,
     plateau: plateau::PlateauMotion,
@@ -160,6 +210,8 @@ impl PatternDetector {
             tiles,
             map: vec![MapPixel::default(); pixels],
             recent: bounds::RecentPlanes::default(),
+            probe: probe::Probe::default(),
+            last_bound: bounds::LastBound::None,
             roles: Vec::new(),
             band_tests: Vec::new(),
             last_dropped: Dropped::default(),
@@ -170,6 +222,9 @@ impl PatternDetector {
             first: vec![0; pixels],
             last: vec![0; pixels],
             motion: None,
+            history_only: false,
+            reuse_min: None,
+            trial: None,
             classes: vec![Class::Stationary; tiles.count()],
             stillness: Stillness::new(tiles, width, pixels, grey),
             plateau: plateau::PlateauMotion::default(),
@@ -259,6 +314,7 @@ impl PatternDetector {
             returned,
             dot_rows,
             tracks,
+            bound_lines: _,
         } = staging;
         let has_before = number > 1;
         let critical = self.key.critical_difference;
@@ -266,12 +322,13 @@ impl PatternDetector {
         // docs/adr/0376-reuse-pattern-measurements-on-repeated-pictures.md.
         let can_reuse_map = same_luminance_as_before && has_before;
         let synced_peer = shared.filter(|s| s.synced_state).map(|s| s.detector);
-        let has_any_claim = synced_peer.map_or(self.plateau.has_any_claim, |peer| {
-            peer.plateau.has_any_claim
+        // Stripe claims can expire on a repeat. A synced peer has already
+        // advanced its claims, so follow its decision to discard the old sums
+        // even when the last claim just expired.
+        let can_reuse_area = synced_peer.map_or(!self.plateau.has_any_claim, |peer| {
+            peer.pending.is_some() && peer.area_cutoff.is_some()
         });
-        // On a repeated map every mapped pixel keeps its first frame. Stripe claims can
-        // expire during a repeat, so only reuse sums from a frame without claims.
-        if !can_reuse_map || has_any_claim {
+        if !can_reuse_map || !can_reuse_area {
             self.area_cutoff = None;
         }
         let has_possible_edge = critical.has_possible_edge(frame_min, frame_max);
@@ -375,6 +432,7 @@ impl PatternDetector {
         let motion = self.motion.get_or_insert_with(|| {
             MotionWindow::after_empty_frames(self.tiles, self.width, luminance.len(), number - 1)
         });
+        self.stillness.history_only = self.history_only;
         if let Some(peer) = synced_peer {
             motion.push_sharing_tracks_with_repeat(
                 number,
@@ -384,8 +442,9 @@ impl PatternDetector {
                 turn_from,
                 bands,
                 tracks,
+                !self.history_only,
             );
-            return motion.classes(peer.stillness.still(), &mut self.classes);
+            return !self.history_only && motion.classes(peer.stillness.still(), &mut self.classes);
         }
         let observed = Observed {
             number,
@@ -411,6 +470,7 @@ impl PatternDetector {
                     turn_from,
                     bands,
                     tracks,
+                    !self.history_only,
                 );
             },
             || {
@@ -431,7 +491,7 @@ impl PatternDetector {
                 );
             },
         );
-        motion.classes(self.stillness.still(), &mut self.classes)
+        !self.history_only && motion.classes(self.stillness.still(), &mut self.classes)
     }
 
     /// Measures the patterns of the frame scanned last, which ended at `end` in ticks of the
@@ -444,6 +504,13 @@ impl PatternDetector {
         bands: &Bands,
     ) -> Option<Measured<'_>> {
         self.measure_with_claims(end, timeline, bands, None)
+    }
+
+    /// The first pass already settled this frame. Keep its motion and hold
+    /// history, but force a fresh area count if the next picture repeats.
+    pub(crate) fn skip_area(&mut self) {
+        self.pending = None;
+        self.area_cutoff = None;
     }
 
     /// Measures the patterns of the frame scanned last, reading `shared_claims`
@@ -604,11 +671,16 @@ impl PatternDetector {
             core::mem::swap(&mut self.map, &mut self.before);
             self.map.resize(self.before.len(), MapPixel::default());
         }
-        let dropped = frame_map::build_with_scratch(
-            chains,
-            |chains, direction| {
-                chains.scan(direction, pattern_plane, critical, band, bands, samples);
-            },
+        let detailed = chains.detailed(
+            pattern_plane,
+            critical,
+            band,
+            bands,
+            samples,
+            self.reuse_min,
+        );
+        let dropped = frame_map::build_detailed(
+            &detailed,
             self.tiles,
             MapRule {
                 strong_pairs: self.key.least_pairs,
@@ -790,5 +862,82 @@ mod tests {
             }
         }
         assert!(saw_pattern);
+    }
+
+    #[test]
+    fn shared_claims_expire_on_a_repeated_picture() {
+        let band = Band::new(ViewingCondition::Default, 96, 96);
+        let bands = Bands::new(96);
+        let levels = (0..=255)
+            .map(|code| code * LUMINANCE_UNITS_PER_CD_M2)
+            .collect();
+        let key = DetectorKey {
+            photometry: 0,
+            critical_difference: CRITICAL,
+            least_pairs: 6,
+            checkerboards_exempt: true,
+            time_on_screen: Interval::fraction(1, 2),
+        };
+        let mut peer = PatternDetector::new(key, band, 96, 96 * 96, GreyCodes::new(levels));
+        let mut follower = peer.clone();
+        let mut staging = Staging::default();
+        let mut timeline = Timeline::new(TimeBase::new(1, 1000).unwrap());
+        let bright = 200 * LUMINANCE_UNITS_PER_CD_M2;
+        // The stripes reverse at 300 ms. Their final turn expires one second later.
+        for (pts, end, shift) in [
+            (0, 100, 2),
+            (100, 300, 1),
+            (300, 700, 2),
+            (700, 1299, 2),
+            (1299, 1300, 2),
+            (1300, 1400, 2),
+        ] {
+            let plane: Vec<_> = (0..96_usize * 96)
+                .map(|i| {
+                    let (x, y) = (i % 96, i / 96);
+                    let center = (24..72).contains(&x) && (24..72).contains(&y);
+                    let phase = if center { 0 } else { shift };
+                    if ((x + y + phase) / 5).is_multiple_of(2) {
+                        0
+                    } else {
+                        bright
+                    }
+                })
+                .collect();
+            timeline.push(pts);
+            let number = timeline.frames();
+            let repeated = pts > 300;
+            peer.scan(
+                number,
+                &plane,
+                repeated,
+                (0, bright),
+                &timeline,
+                &bands,
+                &mut staging,
+            );
+            assert_eq!(
+                peer.plateau.claim.contains(&plateau::BOTH_AXES),
+                (300..1300).contains(&pts)
+            );
+            follower.scan_with_peer(
+                number,
+                &plane,
+                repeated,
+                (0, bright),
+                &timeline,
+                &bands,
+                &mut staging,
+                Some(SharedPeer {
+                    detector: &peer,
+                    synced_state: true,
+                }),
+            );
+            let measured = follower
+                .measure_with_claims(end, &timeline, &bands, Some(peer.plateau_claims()))
+                .unwrap();
+            let direct = peer.measure(end, &timeline, &bands).unwrap();
+            assert_eq!(measured.patterns, direct.patterns, "areas at {pts} ms");
+        }
     }
 }

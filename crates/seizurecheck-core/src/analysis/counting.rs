@@ -8,10 +8,11 @@ use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings};
 use crate::flash::detection::Direction;
+use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
 use crate::rule_set::{
-    Admission, AreaLimit, COUNTING_WINDOW, FlashKind, FlashRule, Interval, LuminanceTransition,
-    Region,
+    Admission, AreaLimit, AreaTest, COUNTING_WINDOW, FlashKind, FlashRule, Interval,
+    LuminanceTransition, Region,
 };
 use crate::viewing_condition::{ViewingCondition, Window};
 
@@ -172,11 +173,27 @@ pub(super) struct CountingStage {
     admitter: Admitter,
     /// The admitted transitions of the frame that is counted next.
     pub(super) admitted: Vec<Option<Direction>>,
+    /// For [`Admitter::FinePattern`], true when the current frame had no balanced
+    /// pixels so `admitted_slice` borrows directly from the detection stage.
+    admitted_from_detection: bool,
     /// The frame that is counted next, under an admission rule that decides
     /// a frame as it arrives.
     waiting: Option<Waiting>,
+    /// Whether the newest frame offered has a transition and the admission
+    /// rule decides it as it arrives, so that `admitted_slice` holds its
+    /// admitted transitions.
+    offered_transitions: bool,
     pub(super) counter: Counter,
+    /// Frame number already recorded into `counter` during `measure_and_detect_fused`.
+    pub(super) fused_recorded_frame: Option<FrameNumber>,
     measurements: Measurements,
+    /// `(area_limit, region_pixels)` for every `AreaTest::FlashArea` rule reading
+    /// this stage; used to skip computing `FlashArea::bounds` when the exact O(1)
+    /// active pixel count cannot exceed any rule's area threshold.
+    area_checks: Vec<(AreaLimit, u64)>,
+    /// True when any rule reading this stage uses `AreaTest::EachTransition` and
+    /// therefore needs `bounds` whenever at least one pixel exceeds the limit.
+    needs_any_nonzero_bounds: bool,
     /// The stage that counts in place of this one, which merges fast
     /// flashes, while no two frames have come within its merge interval:
     /// until then no run can merge, and the stage named here, the same but
@@ -184,17 +201,26 @@ pub(super) struct CountingStage {
     /// counts on its own. See
     /// `docs/adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md`.
     pub(super) stand_in: Option<usize>,
+    /// The buffers the admission rule works in, the stage's own so that the
+    /// stages admit and count a frame at the same time.
+    scratch: Scratch,
 }
 
 impl CountingStage {
+    /// Whether this stage admits every transition directly without spatial filtering or gating.
+    pub(super) fn is_admit_all(&self) -> bool {
+        matches!(self.admitter, Admitter::All)
+    }
+
+    /// Optional fast-flash merge interval of this counting stage.
+    pub(super) const fn merge_interval(&self) -> Option<Interval> {
+        self.merge_interval
+    }
+
     /// Takes the transitions of the frame `number`. `synchronised_from` is
     /// the oldest frame within the synchrony interval before it, under an
     /// admission rule with such an interval. The fine pattern test runs on
     /// the threads of `bands`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the frame's transitions and times, and the buffers and threads the admission rules work with; a struct would be built for this call alone"
-    )]
     fn offer(
         &mut self,
         found: FrameTransitions<'_>,
@@ -202,7 +228,6 @@ impl CountingStage {
         arrival: Arrival,
         synchronised_from: Option<FrameNumber>,
         frame: FrameSize,
-        scratch: &mut Scratch,
         bands: &Bands,
     ) {
         let waiting = Waiting {
@@ -210,6 +235,8 @@ impl CountingStage {
             arrival,
             has_transitions: found.any,
         };
+        self.offered_transitions =
+            found.any && !matches!(self.admitter, Admitter::SynchronyGate(_));
         match &mut self.admitter {
             Admitter::All => {
                 // Borrow the detection stage's transitions slice directly during
@@ -217,9 +244,45 @@ impl CountingStage {
                 self.waiting = Some(waiting);
             }
             Admitter::FinePattern { filter, dropped } => {
-                if found.any {
-                    *dropped |=
-                        filter.admit(found.of_pixels, frame, scratch, &mut self.admitted, bands);
+                if found.any
+                    && filter.balance_box == 6
+                    && filter.block == 4
+                    && crate::bands::BAND_ROWS == 16
+                    && found.dir_counts.is_some_and(|[r, f]| r > 0 && f > 0)
+                    && let Some((plan, rings)) = self.counter.prepare_fused_record(
+                        number,
+                        arrival.window_from,
+                        arrival.merge_from,
+                        bands,
+                    )
+                {
+                    let (dropped_any, recorded) = filter.filter_words(
+                        found.of_pixels,
+                        found.band_any,
+                        frame,
+                        &mut self.admitted,
+                        bands,
+                        plan,
+                        rings,
+                    );
+                    self.counter.finish_fused_record(plan, recorded);
+                    self.fused_recorded_frame = Some(number);
+                    *dropped |= dropped_any;
+                    self.admitted_from_detection = !dropped_any;
+                } else if found.any {
+                    let (dropped_any, kept_same) = filter.admit_fast(
+                        found.of_pixels,
+                        found.band_any,
+                        found.dir_counts,
+                        frame,
+                        &mut self.scratch,
+                        &mut self.admitted,
+                        bands,
+                    );
+                    *dropped |= dropped_any;
+                    self.admitted_from_detection = kept_same;
+                } else {
+                    self.admitted_from_detection = true;
                 }
                 self.waiting = Some(waiting);
             }
@@ -229,6 +292,8 @@ impl CountingStage {
                 arrival,
                 found.of_pixels,
                 found.any,
+                found.dir_counts,
+                bands,
             ),
         }
     }
@@ -249,34 +314,16 @@ impl CountingStage {
                 }
                 Detection::Red(index) => red_detections[index].frame_transitions().of_pixels,
             },
+            Admitter::FinePattern { .. } if self.admitted_from_detection => match self.detection {
+                Detection::Luminance(index) => {
+                    detections[detection_for(detections, index)]
+                        .frame_transitions()
+                        .of_pixels
+                }
+                Detection::Red(index) => red_detections[index].frame_transitions().of_pixels,
+            },
             Admitter::FinePattern { .. } | Admitter::SynchronyGate(_) => &self.admitted,
         }
-    }
-
-    /// Counts a ready non-synchrony-gate frame without touching shared `Scratch`,
-    /// enabling concurrent execution across independent counting stages.
-    fn count_ready(
-        &mut self,
-        detections: &[DetectionStage],
-        red_detections: &[RedDetectionStage],
-        bands: &Bands,
-    ) -> Option<Counted> {
-        if matches!(self.admitter, Admitter::SynchronyGate(_)) {
-            return None;
-        }
-        let Waiting {
-            number,
-            arrival,
-            has_transitions,
-        } = self.waiting.take()?;
-        Some(self.finish_counting(
-            number,
-            arrival,
-            has_transitions,
-            detections,
-            red_detections,
-            bands,
-        ))
     }
 
     fn finish_counting(
@@ -289,20 +336,46 @@ impl CountingStage {
         bands: &Bands,
     ) -> Counted {
         // A frame without a transition changes no run.
-        if has_transitions {
-            let admitted = match &self.admitter {
+        if has_transitions && self.fused_recorded_frame != Some(number) {
+            let (admitted, band_any) = match &self.admitter {
                 Admitter::All => match self.detection {
                     Detection::Luminance(index) => {
-                        detections[detection_for(detections, index)]
-                            .frame_transitions()
-                            .of_pixels
+                        let stage = &detections[detection_for(detections, index)];
+                        (stage.frame_transitions().of_pixels, stage.band_any_slice())
                     }
-                    Detection::Red(index) => red_detections[index].frame_transitions().of_pixels,
+                    Detection::Red(index) => {
+                        let stage = &red_detections[index];
+                        (stage.frame_transitions().of_pixels, stage.band_any_slice())
+                    }
                 },
-                Admitter::FinePattern { .. } | Admitter::SynchronyGate(_) => &self.admitted,
+                Admitter::FinePattern { .. } => {
+                    let band_any = match self.detection {
+                        Detection::Luminance(index) => {
+                            detections[detection_for(detections, index)].band_any_slice()
+                        }
+                        Detection::Red(index) => red_detections[index].band_any_slice(),
+                    };
+                    let slice = if self.admitted_from_detection {
+                        match self.detection {
+                            Detection::Luminance(index) => {
+                                detections[detection_for(detections, index)]
+                                    .frame_transitions()
+                                    .of_pixels
+                            }
+                            Detection::Red(index) => {
+                                red_detections[index].frame_transitions().of_pixels
+                            }
+                        }
+                    } else {
+                        self.admitted.as_slice()
+                    };
+                    (slice, band_any)
+                }
+                Admitter::SynchronyGate(_) => (self.admitted.as_slice(), None),
             };
             self.counter.record(
                 admitted,
+                band_any,
                 number,
                 arrival.window_from,
                 arrival.merge_from,
@@ -314,10 +387,33 @@ impl CountingStage {
         if has_transitions || self.measurements.window_from != Some(arrival.window_from) {
             self.measurements.window_from = Some(arrival.window_from);
             self.measurements.areas.clear();
+            self.measurements.areas_under.clear();
             self.measurements.windows.clear();
-            self.measurements.over_limit =
-                self.counter
-                    .flash_area(over_the_limit, arrival.window_from, bands);
+            self.measurements.coarse.clear();
+            let over_limit = if let Some(pixels) = self
+                .counter
+                .active_pixels(over_the_limit, arrival.window_from)
+                && (pixels == 0
+                    || (!self.needs_any_nonzero_bounds
+                        && !self.area_checks.is_empty()
+                        && !self
+                            .area_checks
+                            .iter()
+                            .any(|&(limit, region)| limit.is_exceeded(pixels, region))))
+            {
+                FlashArea {
+                    pixels,
+                    bounds: None,
+                    under: [pixels; RunReadings::COUNT],
+                }
+            } else {
+                self.counter.flash_area_as_applied_cached(
+                    over_the_limit,
+                    arrival.window_from,
+                    bands,
+                )
+            };
+            self.measurements.over_limit = over_limit;
         }
         Counted {
             number,
@@ -337,7 +433,6 @@ impl CountingStage {
         frame: FrameSize,
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
-        scratch: &mut Scratch,
         bands: &Bands,
     ) -> Option<Counted> {
         let Waiting {
@@ -347,7 +442,7 @@ impl CountingStage {
         } = match &mut self.admitter {
             Admitter::All | Admitter::FinePattern { .. } => self.waiting.take(),
             Admitter::SynchronyGate(gate) => gate
-                .next_decided(ended, frame, scratch, &mut self.admitted, bands)
+                .next_decided(ended, frame, &mut self.scratch, &mut self.admitted, bands)
                 .map(|(number, arrival, has_transitions)| Waiting {
                     number,
                     arrival,
@@ -399,7 +494,7 @@ enum BalancedCache {
 pub(super) struct CountedFrame<'a> {
     pub(super) counted: Counted,
     /// The stage that counted the frame.
-    pub(super) stage: &'a CountingStage,
+    pub(super) stage: &'a mut CountingStage,
     size: FrameSize,
     /// The frames whose findings are reported.
     pub(super) gate: Gate,
@@ -421,8 +516,13 @@ struct Measurements {
     window_from: Option<FrameNumber>,
     over_limit: FlashArea,
     areas: Vec<(usize, FlashArea)>,
+    /// Lazily populated lenient-readings flash areas, computed only on failing frames.
+    areas_under: Vec<(usize, FlashArea)>,
     /// Cached densest-window measurements for this counted frame.
     windows: Vec<(usize, RunReadings, Window, (u32, Bounds))>,
+    /// Cached coarse tile counts of the pixels with a number of runs under
+    /// some readings.
+    coarse: Vec<(usize, RunReadings, CoarseTiles)>,
 }
 
 impl CountedFrame<'_> {
@@ -461,10 +561,18 @@ impl CountedFrame<'_> {
         computed
     }
 
+    /// Exact count of pixels with at least `runs` runs within the counting window
+    /// in O(1) when the monotonic frame histogram is available.
+    pub(super) fn active_pixels(&mut self, runs: usize) -> Option<u64> {
+        self.stage
+            .counter
+            .active_pixels(runs, self.counted.arrival.window_from)
+    }
+
     /// The pixels with at least `runs` runs within the counting window that
     /// ends at the frame, under the readings seizurecheck applies.
     pub(super) fn area_with(&mut self, runs: usize) -> FlashArea {
-        if runs == runs_over(self.stage.transition_limit) {
+        if runs == runs_over(self.stage.transition_limit) && self.counted.area.bounds.is_some() {
             let area = self.counted.area;
             return FlashArea {
                 under: [area.pixels; RunReadings::COUNT],
@@ -479,7 +587,7 @@ impl CountedFrame<'_> {
         {
             return area;
         }
-        let area = self.stage.counter.flash_area_as_applied(
+        let area = self.stage.counter.flash_area_as_applied_cached(
             runs,
             self.counted.arrival.window_from,
             self.bands,
@@ -526,6 +634,88 @@ impl CountedFrame<'_> {
         found
     }
 
+    /// The pixels with at least `runs` runs within the counting window that
+    /// ends at the frame, under every combination of lenient readings, computed
+    /// lazily on failing frames.
+    pub(super) fn area_under_readings(&mut self, runs: usize) -> FlashArea {
+        if let Some(&(_, area)) = self
+            .measurements
+            .areas_under
+            .iter()
+            .find(|&&(measured, _)| measured == runs)
+        {
+            return area;
+        }
+        let area =
+            self.stage
+                .counter
+                .flash_area(runs, self.counted.arrival.window_from, self.bands);
+        self.measurements.areas_under.push((runs, area));
+        area
+    }
+
+    /// The densest window holding pixels with `runs` under `readings`, returning
+    /// `None` without building a full-resolution integral when a `16×16` coarse
+    /// tile upper bound proves no window can satisfy `exceeds`.
+    pub(super) fn densest_window_if_exceeds(
+        &mut self,
+        runs: usize,
+        readings: RunReadings,
+        window: Window,
+        active: Option<(u64, Bounds)>,
+        exceeds: impl Fn(u32) -> bool,
+    ) -> Option<(u32, Bounds)> {
+        if let Some(&(_, _, _, found)) = self
+            .measurements
+            .windows
+            .iter()
+            .find(|&&(r, rd, w, _)| r == runs && rd == readings && w == window)
+        {
+            return exceeds(found.0).then_some(found);
+        }
+        if let Some(found) = self.window_from_bounds(window, readings, active) {
+            self.measurements
+                .windows
+                .push((runs, readings, window, found));
+            return exceeds(found.0).then_some(found);
+        }
+        let crop = self.coarse_has_runs(runs, readings).candidate_pixels(
+            window.width,
+            window.height,
+            &exceeds,
+        )?;
+        self.fill_crop(runs, readings, crop);
+        let (count, mut bounds) =
+            self.scratch
+                .set
+                .densest_window_on(window.width, window.height, None, self.bands);
+        if !exceeds(count) {
+            return None;
+        }
+        bounds.left += crop.left;
+        bounds.right += crop.left;
+        bounds.top += crop.top;
+        bounds.bottom += crop.top;
+        let found = (count, bounds);
+        self.measurements
+            .windows
+            .push((runs, readings, window, found));
+        Some(found)
+    }
+
+    fn fill_crop(&mut self, runs: usize, readings: RunReadings, crop: Bounds) {
+        let member =
+            self.stage
+                .counter
+                .has_runs_at(runs, self.counted.arrival.window_from, readings);
+        self.scratch.set.fill_coords(
+            (crop.right - crop.left) as usize,
+            (crop.bottom - crop.top) as usize,
+            self.bands,
+            |x, y| member(x + crop.left as usize, y + crop.top as usize),
+        );
+    }
+
     /// Whether any window of `window` holds enough pixels with `runs` under
     /// `readings` to satisfy `exceeds`, stopping as soon as one qualifies.
     pub(super) fn any_window_exceeds(
@@ -547,16 +737,58 @@ impl CountedFrame<'_> {
         if let Some((count, _)) = self.window_from_bounds(window, readings, active) {
             return exceeds(count);
         }
-        let set = &mut self.scratch.set;
-        set.fill(
-            self.size.width,
-            self.size.height,
-            self.bands,
-            self.stage
-                .counter
-                .has_runs(runs, self.counted.arrival.window_from, readings),
-        );
-        set.any_window_exceeds(window.width, window.height, active, self.bands, exceeds)
+        // Cover the frame by windows, sliding the last in each row
+        // and column back to the frame edge. Some window must contain
+        // at least the average share of all active pixels.
+        if window.width != 0
+            && window.height != 0
+            && let Some(total) = active.map(|(count, _)| count).or_else(|| {
+                if readings == RunReadings::default() {
+                    self.active_pixels(runs)
+                } else {
+                    None
+                }
+            })
+        {
+            let columns = self.size.width.div_ceil(window.width as usize);
+            let rows = self.size.height.div_ceil(window.height as usize);
+            let lower = total.div_ceil((columns * rows) as u64);
+            if exceeds(u32::try_from(lower).expect("a window count fits in 32 bits")) {
+                return true;
+            }
+        }
+        let coarse = self.coarse_has_runs(runs, readings);
+        if let Some(decided) = coarse.any_window_exceeds(window.width, window.height, &exceeds) {
+            return decided;
+        }
+        let Some(crop) = coarse.candidate_pixels(window.width, window.height, &exceeds) else {
+            return false;
+        };
+        self.fill_crop(runs, readings, crop);
+        self.scratch
+            .set
+            .any_window_exceeds(window.width, window.height, None, self.bands, exceeds)
+    }
+
+    /// The coarse tile counts of the pixels with at least `runs` runs under
+    /// `readings`, measured once per counted frame.
+    fn coarse_has_runs(&mut self, runs: usize, readings: RunReadings) -> &CoarseTiles {
+        let cached = self
+            .measurements
+            .coarse
+            .iter()
+            .position(|&(r, rd, _)| r == runs && rd == readings);
+        let index = cached.unwrap_or_else(|| {
+            let coarse = self.stage.counter.coarse_has_runs(
+                runs,
+                self.counted.arrival.window_from,
+                readings,
+                self.bands,
+            );
+            self.measurements.coarse.push((runs, readings, coarse));
+            self.measurements.coarse.len() - 1
+        });
+        &self.measurements.coarse[index].2
     }
 
     /// The first densest window when the active pixels fill the frame or fit in one window.
@@ -616,6 +848,11 @@ impl Analyzer {
         pixels: usize,
     ) -> usize {
         let transition_limit = rule.transition_limit();
+        let region_pixels = window_of(rule.area.region, self.viewing_condition, &self.format)
+            .map_or_else(|| frame_pixels(self.frame), Window::pixels);
+        let rule_needs_any = rule.area_test() == AreaTest::EachTransition;
+        let rule_check =
+            (rule.area_test() == AreaTest::FlashArea).then_some((rule.area, region_pixels));
         if let Some(index) = self.countings.iter().position(|stage| {
             stage.detection == detection
                 && stage.transition_limit == transition_limit
@@ -626,6 +863,12 @@ impl Analyzer {
             // smaller ring, so one ring serves every limit of every rule set
             // that counts here. The rings are still empty here.
             let stage = &mut self.countings[index];
+            stage.needs_any_nonzero_bounds |= rule_needs_any;
+            if let Some(check) = rule_check
+                && !stage.area_checks.contains(&check)
+            {
+                stage.area_checks.push(check);
+            }
             let mut changed = false;
             for limit in asked.into_iter().filter(|&limit| limit > 0) {
                 if let Err(at) = stage.limits.binary_search(&limit) {
@@ -648,6 +891,10 @@ impl Analyzer {
                     pixels,
                     &stage.limits,
                     stage.leading_edges,
+                )
+                .compact(
+                    &stage.limits,
+                    matches!(admission, AdmissionRule::FinePattern(_)),
                 );
             }
             return index;
@@ -673,12 +920,19 @@ impl Analyzer {
                 }
             },
             admitted: Vec::new(),
+            admitted_from_detection: false,
             waiting: None,
-            counter: Counter::new(self.format.width, pixels, &limits, leading_edges),
+            offered_transitions: false,
+            counter: Counter::new(self.format.width, pixels, &limits, leading_edges)
+                .compact(&limits, matches!(admission, AdmissionRule::FinePattern(_))),
+            fused_recorded_frame: None,
             measurements: Measurements::default(),
+            area_checks: rule_check.into_iter().collect(),
+            needs_any_nonzero_bounds: rule_needs_any,
             limits,
             leading_edges,
             stand_in: None,
+            scratch: Scratch::default(),
         });
         self.countings.len() - 1
     }
@@ -703,6 +957,17 @@ impl Analyzer {
             let stand_in = candidates
                 .iter()
                 .position(|stage| stage.can_stand_in_for(merging));
+            if let Some(stand_in_idx) = stand_in {
+                let needs_any = self.countings[index].needs_any_nonzero_bounds;
+                let checks = self.countings[index].area_checks.clone();
+                let target = &mut self.countings[stand_in_idx];
+                target.needs_any_nonzero_bounds |= needs_any;
+                for check in checks {
+                    if !target.area_checks.contains(&check) {
+                        target.area_checks.push(check);
+                    }
+                }
+            }
             self.countings[index].stand_in = stand_in;
         }
     }
@@ -723,6 +988,10 @@ impl Analyzer {
     /// Bound motion over the source pictures of all transitions that can
     /// contribute to the sampled count. A qualified gradual excursion
     /// between extrema has no fixed lookback.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the rules that caches the changed bounds of each limit for the rules after it"
+    )]
     fn bound_concurrent_area(&mut self, number: FrameNumber, window_from: FrameNumber) {
         if !self.code_values.holds_frame_since(number - 1) {
             return;
@@ -745,6 +1014,14 @@ impl Analyzer {
                     p == detection.photometry && a == key_area && r == region_pixels
                 }) {
                     found
+                } else if let Some((fused_frame, f_area, f_region, found)) =
+                    self.photometries[detection.photometry].fused_changed_bounds
+                    && fused_frame == number
+                    && f_area == key_area
+                    && f_region == region_pixels
+                {
+                    cached_changes.push((detection.photometry, key_area, region_pixels, found));
+                    found
                 } else {
                     let found = self.code_values.picture_changes(
                         &bursts[0],
@@ -764,7 +1041,7 @@ impl Analyzer {
                 let stage = &self.countings[kind.counting];
                 let stage = stage.stand_in.map_or(stage, |index| &self.countings[index]);
                 // A no-transition arrival leaves the preceding admission plane in place.
-                let admitted = if stage.waiting.is_some_and(|w| w.has_transitions) {
+                let admitted = if stage.offered_transitions {
                     stage.admitted_slice(&self.detections, &self.red_detections)
                 } else {
                     &[]
@@ -773,35 +1050,75 @@ impl Analyzer {
                     || detection.luminance_transition == LuminanceTransition::WithinLookback;
                 let sampled = bounded
                     && !admitted.is_empty()
-                    && self
-                        .bands
-                        .run(self.bands.of(admitted).collect(), |band| {
-                            band.iter().any(Option::is_some)
-                        })
-                        .contains(&true);
+                    && (stage.is_admit_all()
+                        || stage.admitted_from_detection
+                        || self
+                            .bands
+                            .run(self.bands.of(admitted).collect(), |band| {
+                                band.iter().any(Option::is_some)
+                            })
+                            .contains(&true));
                 let sampled_from =
                     sampled.then(|| self.clock.oldest_within(detection.lookback, Edge::Inside));
                 let gradual = !bounded && !admitted.is_empty() && {
-                    let previous = self.photometries[detection.photometry]
-                        .luminance
-                        .since(number - 1)
-                        .next()
-                        .expect("the RGB predecessor has luminance");
-                    let jobs = self
-                        .bands
-                        .of(admitted)
-                        .zip(self.bands.of(&detection.extrema))
-                        .zip(self.bands.of(previous))
-                        .collect();
-                    self.bands
-                        .run(jobs, |((admitted, extrema), previous)| {
-                            admitted.iter().zip(extrema).zip(previous).any(
-                                |((transition, state), &old)| {
-                                    transition.is_some() && state.origin() != old
-                                },
-                            )
-                        })
-                        .contains(&true)
+                    if let Some(any_gradual) = detection.any_gradual {
+                        if !any_gradual {
+                            false
+                        } else if stage.is_admit_all() || stage.admitted_from_detection {
+                            true
+                        } else {
+                            let previous = self.photometries[detection.photometry]
+                                .luminance
+                                .since(number - 1)
+                                .next()
+                                .expect("the RGB predecessor has luminance");
+                            let jobs: Vec<_> = self
+                                .bands
+                                .of(admitted)
+                                .zip(self.bands.of(&detection.extrema))
+                                .zip(self.bands.of(previous))
+                                .enumerate()
+                                .filter(|(band_idx, _)| {
+                                    detection
+                                        .band_gradual
+                                        .get(*band_idx)
+                                        .copied()
+                                        .unwrap_or(true)
+                                })
+                                .map(|(_, slices)| slices)
+                                .collect();
+                            self.bands
+                                .run(jobs, |((admitted, extrema), previous)| {
+                                    admitted.iter().zip(extrema).zip(previous).any(
+                                        |((transition, state), &old)| {
+                                            transition.is_some() && state.origin() != old
+                                        },
+                                    )
+                                })
+                                .contains(&true)
+                        }
+                    } else {
+                        let previous = self.photometries[detection.photometry]
+                            .luminance
+                            .since(number - 1)
+                            .next()
+                            .expect("the RGB predecessor has luminance");
+                        let jobs = self
+                            .bands
+                            .of(admitted)
+                            .zip(self.bands.of(&detection.extrema))
+                            .zip(self.bands.of(previous))
+                            .collect();
+                        self.bands
+                            .run(jobs, |((admitted, extrema), previous)| {
+                                admitted.iter().zip(extrema).zip(previous).any(
+                                    |((transition, state), &old)| {
+                                        transition.is_some() && state.origin() != old
+                                    },
+                                )
+                            })
+                            .contains(&true)
+                    }
                 };
                 let from = bursts.include_sources(number, window_from, sampled_from, gradual);
                 bursts.observe(number, from, changed);
@@ -810,61 +1127,166 @@ impl Analyzer {
     }
 
     /// Hands the transitions of frame `number`, shown at `at`, to the
-    /// admission rule of every counting stage that counts on its own.
-    pub(super) fn admit_transitions(&mut self, number: FrameNumber, at: FrameTime) {
+    /// admission rule of every counting stage that counts on its own, and
+    /// counts the runs of every frame whose admission is then decided:
+    /// [`Self::count_runs`] while the video goes on.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the parallel jobs borrow disjoint parts of the same frame until the ordered join"
+    )]
+    pub(super) fn admit_and_count(&mut self, number: FrameNumber, at: FrameTime) {
         self.part_from_stand_ins(number);
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
-        for cohort in &mut self.red_cohorts {
-            cohort.advance(
-                &self.red_detections[cohort.settings.detection],
-                number,
-                Arrival {
+        let clock = &self.clock;
+        let within = |interval| clock.oldest_within(interval, Edge::Inside);
+        let (frame, detections, red_detections) =
+            (self.frame, &self.detections, &self.red_detections);
+        let bands = &*self.bands;
+        // Each count and stage keeps state and buffers of its own and reads
+        // the frame's transitions alone, so they take the frame at the same
+        // time, and each stage counts its first decided frame right away. A
+        // stage that a stand-in counts for is offered nothing and decides no
+        // frame.
+        let cohorts = self.red_cohorts.len();
+        let next = self.offered_end.filter(|t| {
+            self.pass.uses_bounds()
+                && t.time_base == at.timestamp.time_base
+                && t.pts > at.timestamp.pts
+        });
+        let counting_for = self.countings_for();
+        let mut early: Vec<Vec<&mut super::rule_state::RuleState>> =
+            (0..self.countings.len()).map(|_| Vec::new()).collect();
+        let mut blocked = vec![false; self.countings.len()];
+        for rule in &mut self.rules {
+            let kind = &rule.kinds[0];
+            let index = counting_for[kind.counting];
+            blocked[index] |= rule.small_bursts.is_some() || !kind.cohorts.is_empty();
+            early[index].push(rule);
+        }
+        let jobs: Vec<Admitting<'_>> = self
+            .red_cohorts
+            .iter_mut()
+            .map(Admitting::Cohort)
+            .chain(
+                self.countings
+                    .iter_mut()
+                    .zip(early)
+                    .enumerate()
+                    .map(|(i, (stage, targets))| Admitting::Stage(i, stage, targets)),
+            )
+            .collect();
+        let mut first = bands.run_scratch(jobs, Scratch::default, |scratch, job| match job {
+            Admitting::Cohort(cohort) => {
+                let arrival = Arrival {
                     at,
                     window_from,
-                    merge_from: cohort
-                        .settings
-                        .merge_interval
-                        .map(|interval| self.clock.oldest_within(interval, Edge::Inside)),
-                },
-                self.frame,
-                &mut self.scratch,
-                &self.bands,
-            );
-        }
-        for stage in &mut self.countings {
-            if stage.stand_in.is_some() {
-                continue;
+                    merge_from: cohort.settings.merge_interval.map(within),
+                };
+                cohort.advance(
+                    &red_detections[cohort.settings.detection],
+                    number,
+                    arrival,
+                    frame,
+                    bands,
+                );
+                None
             }
-            let within = |interval| self.clock.oldest_within(interval, Edge::Inside);
-            let arrival = Arrival {
-                at,
-                window_from,
-                merge_from: stage.merge_interval.map(within),
-            };
-            let found = match stage.detection {
-                Detection::Luminance(index) => {
-                    self.detections[detection_for(&self.detections, index)].frame_transitions()
+            Admitting::Stage(index, stage, mut targets) => {
+                if stage.stand_in.is_none() {
+                    let arrival = Arrival {
+                        at,
+                        window_from,
+                        merge_from: stage.merge_interval.map(within),
+                    };
+                    let mut found = match stage.detection {
+                        Detection::Luminance(index) => {
+                            detections[detection_for(detections, index)].frame_transitions()
+                        }
+                        Detection::Red(index) => red_detections[index].frame_transitions(),
+                    };
+                    if found.any
+                        && let AdmissionRule::SynchronyGate {
+                            within: gap,
+                            window,
+                            limit,
+                        } = stage.admission
+                        && within(gap) == number
+                        && next.is_some_and(|t| clock.is_longer_apart(at.timestamp, t, gap))
+                        && found.dir_counts.is_some_and(|counts| {
+                            counts
+                                .into_iter()
+                                .all(|n| !limit.is_exceeded(n as u64, window.pixels()))
+                        })
+                    {
+                        found.any = false;
+                        found.dir_counts = Some([0, 0]);
+                    }
+                    stage.offer(
+                        found,
+                        number,
+                        arrival,
+                        stage.admission.interval().map(within),
+                        frame,
+                        bands,
+                    );
                 }
-                Detection::Red(index) => self.red_detections[index].frame_transitions(),
-            };
-            stage.offer(
-                found,
-                number,
-                arrival,
-                stage.admission.interval().map(within),
-                self.frame,
-                &mut self.scratch,
-                &self.bands,
-            );
-        }
+                let first = stage.count_next(false, frame, detections, red_detections, bands);
+                if first.is_none()
+                    || blocked[index]
+                    || targets.is_empty()
+                    || !matches!(stage.detection, Detection::Luminance(_))
+                    || !stage.is_admit_all()
+                {
+                    return first;
+                }
+                let mut next = first;
+                while let Some(counted) = next {
+                    let measurements = core::mem::take(&mut stage.measurements);
+                    let mut frame = CountedFrame {
+                        counted,
+                        stage,
+                        size: self.frame,
+                        gate: self.gate,
+                        clock: &self.clock,
+                        detections: &self.detections,
+                        red_detections: &self.red_detections,
+                        photometries: &self.photometries,
+                        red_cohorts: &[],
+                        scratch,
+                        boxes: self.boxes,
+                        balanced_cache: BalancedCache::Unmeasured,
+                        bands: &self.bands,
+                        measurements,
+                    };
+                    for rule in &mut targets {
+                        rule.take_counted(&mut frame, |state| {
+                            counting_for[state.counting] == index
+                        });
+                    }
+                    stage.measurements = frame.measurements;
+                    next = stage.count_next(
+                        false,
+                        self.frame,
+                        &self.detections,
+                        &self.red_detections,
+                        &self.bands,
+                    );
+                }
+                None
+            }
+        });
+        let first = first.split_off(cohorts);
+        // Counting a frame changes nothing the bound reads, and the rule sets
+        // read the bound.
         self.bound_concurrent_area(number, window_from);
+        self.take_counted(first, false);
     }
 
     /// Lets every stage whose runs can merge from frame `number` on count on
     /// its own, from the runs its stand-in counted up to the frame before.
     /// A run of frame `number` can merge when an earlier frame is within the
     /// stage's merge interval.
-    fn part_from_stand_ins(&mut self, number: FrameNumber) {
+    pub(super) fn part_from_stand_ins(&mut self, number: FrameNumber) {
         for index in 0..self.countings.len() {
             let stage = &self.countings[index];
             let (Some(stand_in), Some(merge_interval)) = (stage.stand_in, stage.merge_interval)
@@ -891,38 +1313,26 @@ impl Analyzer {
     /// [`RuleState::take_counted`]. Once the video has `ended`, every frame
     /// is decided.
     pub(super) fn count_runs(&mut self, ended: bool) {
+        let (frame, detections, red_detections) =
+            (self.frame, &self.detections, &self.red_detections);
+        let bands = &*self.bands;
+        let first = bands.run(self.countings.iter_mut().collect(), |stage| {
+            stage.count_next(ended, frame, detections, red_detections, bands)
+        });
+        self.take_counted(first, ended);
+    }
+
+    /// Has the rule sets take `first`, the first frame each counting stage
+    /// counted, in the order of the stages, and counts each further frame
+    /// of a stage after they took its previous one. A stage counts in its
+    /// own rings and buffers, and the rule sets that read one stage's frames
+    /// touch no other stage, so the first frames could be counted at the
+    /// same time.
+    fn take_counted(&mut self, first: Vec<Option<Counted>>, ended: bool) {
         let counting_for = self.countings_for();
-        let ready_count = self
-            .countings
-            .iter()
-            .filter(|stage| {
-                stage.waiting.is_some() && !matches!(stage.admitter, Admitter::SynchronyGate(_))
-            })
-            .count();
-        let precounted: Vec<Option<Counted>> =
-            if ready_count > 1 && !self.bands.is_single_threaded() {
-                let detections = &self.detections;
-                let red_detections = &self.red_detections;
-                let bands = &self.bands;
-                let jobs: Vec<_> = self.countings.iter_mut().collect();
-                bands.run(jobs, |stage| {
-                    stage.count_ready(detections, red_detections, bands)
-                })
-            } else {
-                vec![None; self.countings.len()]
-            };
-        for (index, (stage, precounted)) in self.countings.iter_mut().zip(precounted).enumerate() {
-            let mut precounted = precounted;
-            while let Some(counted) = precounted.take().or_else(|| {
-                stage.count_next(
-                    ended,
-                    self.frame,
-                    &self.detections,
-                    &self.red_detections,
-                    &mut self.scratch,
-                    &self.bands,
-                )
-            }) {
+        for ((index, stage), first) in self.countings.iter_mut().enumerate().zip(first) {
+            let mut next = first;
+            while let Some(counted) = next {
                 let measurements = core::mem::take(&mut stage.measurements);
                 let mut frame = CountedFrame {
                     counted,
@@ -944,7 +1354,24 @@ impl Analyzer {
                     rule.take_counted(&mut frame, |state| counting_for[state.counting] == index);
                 }
                 stage.measurements = frame.measurements;
+                next = stage.count_next(
+                    ended,
+                    self.frame,
+                    &self.detections,
+                    &self.red_detections,
+                    &self.bands,
+                );
             }
         }
     }
+}
+
+/// A count or a counting stage that takes the transitions of a frame.
+enum Admitting<'a> {
+    Cohort(&'a mut red_cohorts::Cohorts),
+    Stage(
+        usize,
+        &'a mut CountingStage,
+        Vec<&'a mut super::rule_state::RuleState>,
+    ),
 }

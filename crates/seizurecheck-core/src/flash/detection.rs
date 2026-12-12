@@ -1,6 +1,7 @@
 //! Transition detection: whether a pixel's luminance reached a new high or
 //! low that differs from an earlier sample by the critical difference.
 
+use crate::bands::same;
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
@@ -42,6 +43,49 @@ impl FastCritical {
         Some((self.change?, self.max_dark?))
     }
 
+    /// Whether `self` uses Trace 2024's exact `1/17` (`OrMore`) bright-state contrast.
+    #[inline]
+    fn is_trace_1_17(self) -> bool {
+        matches!(
+            self.bright,
+            Some(MichelsonContrast {
+                numerator: 1,
+                denominator: 17,
+                comparison: Comparison::OrMore,
+            })
+        )
+    }
+
+    /// Minimum luminance difference `brighter - darker` required to reach this threshold
+    /// at any luminance (`>= 1` when reachable). Returns `None` if no luminance pair can reach it.
+    #[inline]
+    fn min_change(self) -> Option<u32> {
+        let abs_min = self.change.filter(|_| self.max_dark.is_some());
+        let bright_min = self.bright.and_then(|c| {
+            if c.numerator == 0 {
+                return Some(u32::from(c.comparison == Comparison::MoreThan));
+            }
+            if c.numerator >= c.denominator {
+                return None;
+            }
+            let d_min = u128::from(self.max_dark.map_or(0, |m| m.saturating_add(1)));
+            let num = u128::from(c.numerator);
+            let den_minus_num = u128::from(c.denominator - c.numerator);
+            let rhs = 2 * num * d_min;
+            let needed = match c.comparison {
+                Comparison::OrMore => rhs.div_ceil(den_minus_num),
+                Comparison::MoreThan => rhs / den_minus_num + 1,
+            };
+            u32::try_from(needed).ok()
+        });
+        match (abs_min, bright_min) {
+            (Some(a), Some(b)) => Some(a.min(b).max(1)),
+            (Some(a), None) => Some(a.max(1)),
+            (None, Some(b)) => Some(b.max(1)),
+            (None, None) => None,
+        }
+    }
+
     /// Whether the change from `darker` to `brighter` (`darker <= brighter`) reaches the critical
     /// difference.
     #[inline]
@@ -54,6 +98,14 @@ impl FastCritical {
         let Some(contrast) = self.bright else {
             return false;
         };
+        if contrast.numerator == 1
+            && contrast.denominator == 17
+            && contrast.comparison == Comparison::OrMore
+            && brighter <= u32::MAX / 9
+        {
+            // (b - d) * 17 >= (b + d) * 1 <=> 16b >= 18d <=> 8b >= 9d.
+            return brighter * 8 >= darker * 9;
+        }
         if contrast.numerator <= (1_u32 << 31) {
             let diff = u64::from(brighter.saturating_sub(darker));
             let sum = u64::from(brighter) + u64::from(darker);
@@ -95,6 +147,315 @@ impl Direction {
             Self::Falling => Self::Rising,
         }
     }
+}
+
+/// A mask of the pixels among up to 64 whose luminance changed to outside `[low, high]` by at
+/// least `change`, in wrapping arithmetic.
+#[inline]
+fn need_mask(extrema: &[Extrema], before: &[u32], now: &[u32], change: u32) -> u64 {
+    let mut flags = [0_u8; 64];
+    for (((flag, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
+        let l = ext.low();
+        let h = ext.high();
+        *flag =
+            u8::from((b != v) & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change)));
+    }
+    pack_flags_64(&flags, extrema.len().min(before.len()).min(now.len()))
+}
+
+/// Once a pixel has a direction, only the active end of its excursion
+/// matters. A changed sample at that end qualifies again, but the open
+/// interval between it and the reversal threshold leaves the state alone.
+/// Before the first turn, preserve samples that extend either end.
+#[inline]
+fn turn_mask(extrema: &[Extrema], before: &[u32], now: &[u32]) -> u64 {
+    const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    let mut flags = [0_u8; 64];
+    for (((out, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
+        const MID: u64 = 0x4000_0000_4000_0000;
+        let input = u64::from(v) | ((EXTREMA_MASK - u64::from(v)) << 32);
+        let delta = (ext.0 ^ EXTREMA_MASK).wrapping_add(input);
+        let adjusted = delta.wrapping_sub((u64::from(STEP) - 1) * 0x0001_0000_0001);
+        let kept = (delta ^ adjusted) | (ext.0 >> 1);
+        *out = u8::from(v != b) & u8::from((kept & MID) != MID);
+    }
+    pack_flags_64(&flags, extrema.len())
+}
+
+/// For a shared history, each masked sample after the first turn either
+/// reaches the active end again or reverses by at least the threshold.
+/// The limited rule also ignores reversals above its darker-state cutoff.
+#[inline]
+fn masked_turn<const LIMITED: bool>(
+    state: &mut Extrema,
+    prior: u32,
+    value: u32,
+) -> Option<Direction> {
+    const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    const MAX: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+    if state.dir_code() == DIR_NONE || (LIMITED && value > MAX) {
+        return advance_extrema_absolute(
+            state,
+            prior,
+            value,
+            STEP,
+            if LIMITED { MAX } else { u32::MAX },
+        );
+    }
+    let up = value > prior;
+    let rise = Extrema::pack(state.low(), value, DIR_RISING);
+    let fall = Extrema::pack(value, state.high(), DIR_FALLING);
+    *state = if up { rise } else { fall };
+    Some(if up {
+        Direction::Rising
+    } else {
+        Direction::Falling
+    })
+}
+
+/// Check the short reading only when the longer excursion qualifies.
+/// The most extreme of the last two luminances on the same leg is
+/// bounded by the retained turning point.
+pub(crate) fn detect_short_turns(
+    states: &mut [Extrema],
+    transitions: [&mut [Option<Direction>]; 2],
+    clear: [bool; 2],
+    older: &[u32],
+    before: &[u32],
+    now: &[u32],
+) -> (bool, bool, bool) {
+    const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    const CUTOFF: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+    let [long, short] = transitions;
+    if clear[0] {
+        long.fill(None);
+    }
+    if clear[1] {
+        short.fill(None);
+    }
+    let mut present = false;
+    let mut gradual = false;
+    let mut recent = false;
+    for (block, ((state, prev), cur)) in states
+        .chunks_mut(64)
+        .zip(before.chunks(64))
+        .zip(now.chunks(64))
+        .enumerate()
+    {
+        if same(prev, cur) {
+            continue;
+        }
+        let mut mask = turn_mask(state, prev, cur);
+        while mask != 0 {
+            let offset = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let prior = prev[offset];
+            let value = cur[offset];
+            let event = masked_turn::<true>(&mut state[offset], prior, value);
+            if event.is_none() {
+                continue;
+            }
+            let pixel = 64 * block + offset;
+            long[pixel] = event;
+            present = true;
+            gradual |= state[offset].origin() != prior;
+            let origin = if prior < value {
+                prior.min(older[pixel])
+            } else {
+                prior.max(older[pixel])
+            };
+            if value.abs_diff(origin) >= CHANGE && value.min(origin) < CUTOFF {
+                short[pixel] = event;
+                recent = true;
+            }
+        }
+    }
+    (present, gradual, recent)
+}
+
+pub(crate) struct TurningBand<'a> {
+    pub(crate) extrema: &'a mut [Extrema],
+    pub(crate) transitions: &'a mut [Option<Direction>],
+    pub(crate) origins: &'a mut [u32],
+    pub(crate) clear: bool,
+}
+
+pub(crate) fn restore_turns(dst: &mut [Extrema], src: &[Extrema], split: &[u64]) {
+    for ((out, orig), &mask) in dst.chunks_mut(64).zip(src.chunks(64)).zip(split) {
+        if mask == 0 {
+            out.copy_from_slice(orig);
+        } else {
+            for (i, (d, &s)) in out.iter_mut().zip(orig).enumerate() {
+                if mask >> i & 1 == 0 {
+                    *d = s;
+                }
+            }
+        }
+    }
+}
+
+fn different_extrema(a: &[Extrema], b: &[Extrema]) -> u64 {
+    let mut mask = 0;
+    for (k, (x, y)) in a.iter().zip(b).enumerate() {
+        mask |= u64::from(x.0 != y.0) << k;
+    }
+    mask
+}
+
+pub(crate) fn detect_turns(
+    mut bands: [TurningBand<'_>; 2],
+    split: &mut [u64],
+    first: bool,
+    before: &[u32],
+    now: &[u32],
+    mut visit: impl FnMut(usize, u32, u32, Direction),
+) -> [(bool, bool); 2] {
+    const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    const CUTOFF: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+    for band in &mut bands {
+        if band.clear {
+            band.transitions.fill(None);
+        }
+    }
+    let [lim, all] = &mut bands;
+    let mut found = [(false, false); 2];
+    for (block, ((prev, cur), different)) in
+        before.chunks(64).zip(now.chunks(64)).zip(split).enumerate()
+    {
+        let start = block * 64;
+        let a = &mut lim.extrema[start..start + cur.len()];
+        let b = &mut all.extrema[start..start + cur.len()];
+        if first {
+            *different = different_extrema(a, b);
+        }
+        if same(prev, cur) {
+            continue;
+        }
+        let mask = turn_mask(a, prev, cur);
+        let mut shared = mask & !*different;
+        let mut separate_pixels = *different;
+        while shared != 0 {
+            let k = shared.trailing_zeros() as usize;
+            shared &= shared - 1;
+            let old = prev[k];
+            let v = cur[k];
+            let mut next = a[k];
+            if let Some(dir) = masked_turn::<false>(&mut next, old, v) {
+                let origin = next.origin();
+                if v.min(origin) >= CUTOFF {
+                    separate_pixels |= 1_u64 << k;
+                    continue;
+                }
+                let pix = start + k;
+                lim.transitions[pix] = Some(dir);
+                all.transitions[pix] = Some(dir);
+                lim.origins[pix] = origin;
+                all.origins[pix] = origin;
+                found[0].0 = true;
+                found[1].0 = true;
+                found[0].1 |= origin != old;
+                found[1].1 |= origin != old;
+                visit(pix, old, v, dir);
+            }
+            a[k] = next;
+        }
+        let mut mask = separate_pixels;
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let old = prev[k];
+            let v = cur[k];
+            if old == v {
+                continue;
+            }
+            let pix = start + k;
+            let bit = 1_u64 << k;
+            let separate = (*different & bit) != 0;
+            let mut next = if separate { b[k] } else { a[k] };
+            let event = advance_extrema_absolute(&mut next, old, v, CHANGE, u32::MAX);
+            // Without a transition the unlimited update is also valid
+            // under the cutoff. A bright-to-bright transition is the
+            // first point at which identical histories can diverge.
+            let mut common = !separate;
+            if let Some(direction) = event {
+                let origin = next.origin();
+                all.transitions[pix] = event;
+                all.origins[pix] = origin;
+                found[1].0 = true;
+                found[1].1 |= origin != old;
+                visit(pix, old, v, direction);
+                common &= v.min(origin) < CUTOFF;
+                if common {
+                    lim.transitions[pix] = event;
+                    lim.origins[pix] = origin;
+                    found[0].0 = true;
+                    found[0].1 |= origin != old;
+                }
+            }
+            if common {
+                a[k] = next;
+                continue;
+            }
+            let limited = advance_extrema_absolute(&mut a[k], old, v, CHANGE, CUTOFF - 1);
+            if limited.is_some() {
+                let origin = a[k].origin();
+                lim.transitions[pix] = limited;
+                lim.origins[pix] = origin;
+                found[0].0 = true;
+                found[0].1 |= origin != old;
+            }
+            if next.0 == a[k].0 {
+                *different &= !bit;
+            } else {
+                *different |= bit;
+                b[k] = next;
+            }
+        }
+    }
+    found
+}
+
+/// Packs the first `len` of 64 flags, each 0 or 1, into the low bits of a mask.
+#[inline]
+pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
+    let mut mask = 0_u64;
+    for (eighth, bytes) in flags.as_chunks::<8>().0.iter().enumerate() {
+        // Each 0/1 byte lands in its own bit of the top byte, with no carries.
+        let packed = u64::from_le_bytes(*bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        mask |= packed << (8 * eighth);
+    }
+    if len < 64 {
+        mask & ((1_u64 << len) - 1)
+    } else {
+        mask
+    }
+}
+
+/// The numbers of rising and falling transitions.
+pub(crate) fn count_directions(transitions: &[Option<Direction>]) -> [usize; 2] {
+    let mut counts = [0_usize; 2];
+    // A count of at most 255 fits a byte.
+    for chunk in transitions.chunks(255) {
+        let mut r = 0_u8;
+        let mut f = 0_u8;
+        for &t in chunk {
+            r += u8::from(t == Some(Direction::Rising));
+            f += u8::from(t == Some(Direction::Falling));
+        }
+        counts[0] += usize::from(r);
+        counts[1] += usize::from(f);
+    }
+    counts
+}
+
+/// A mask of the transitions present among up to 64 pixels.
+#[inline]
+pub(crate) fn transitions_mask(block: &[Option<Direction>]) -> u64 {
+    let mut flags = [0_u8; 64];
+    for (flag, transition) in flags.iter_mut().zip(block) {
+        *flag = u8::from(transition.is_some());
+    }
+    pack_flags_64(&flags, block.len())
 }
 
 /// A transition of one pixel with the luminance it is measured from.
@@ -170,12 +531,13 @@ fn short_lookback(
     critical: CriticalDifference,
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
+    sparse_origins: bool,
 ) -> Option<bool> {
     let fast = FastCritical::new(critical);
     if fast.bright.is_none() {
         let Some((change, max_dark)) = fast.absolute_only() else {
             transitions.fill(None);
-            if let Some(out) = origins {
+            if !sparse_origins && let Some(out) = origins {
                 out.copy_from_slice(now);
             }
             return Some(false);
@@ -188,6 +550,7 @@ fn short_lookback(
                 max_dark,
                 transitions,
                 origins,
+                sparse_origins,
             )),
             [first, second] => Some(short_two_absolute(
                 now,
@@ -197,12 +560,20 @@ fn short_lookback(
                 max_dark,
                 transitions,
                 origins,
+                sparse_origins,
             )),
             _ => None,
         };
     }
     match earlier {
-        [first] => Some(short_one_general(now, first, fast, transitions, origins)),
+        [first] => Some(short_one_general(
+            now,
+            first,
+            fast,
+            transitions,
+            origins,
+            sparse_origins,
+        )),
         [first, second] => Some(short_two_general(
             now,
             first,
@@ -210,6 +581,7 @@ fn short_lookback(
             fast,
             transitions,
             origins,
+            sparse_origins,
         )),
         _ => None,
     }
@@ -222,40 +594,115 @@ fn short_one_absolute(
     max_dark: u32,
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
+    sparse_origins: bool,
 ) -> bool {
+    const BLOCK: usize = 64;
     let mut any = false;
     match origins {
+        Some(out) if sparse_origins => {
+            for (((now_blk, bef_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
+            {
+                let min_change = change.max(1);
+                let mut block_has_change = false;
+                for (&v, &before) in now_blk.iter().zip(bef_blk) {
+                    block_has_change |= v.abs_diff(before) >= min_change;
+                }
+                if !block_has_change {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for (((&v, &before), dir), origin) in
+                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
+                {
+                    let up = before < v;
+                    let dark = before.min(v);
+                    let present = dark <= max_dark && before.abs_diff(v) >= min_change;
+                    if present {
+                        *dir = Some(if up {
+                            Direction::Rising
+                        } else {
+                            Direction::Falling
+                        });
+                        *origin = before;
+                        any = true;
+                    } else {
+                        *dir = None;
+                    }
+                }
+            }
+        }
         Some(out) => {
-            for (((&v, &before), dir), origin) in now.iter().zip(first).zip(transitions).zip(out) {
-                let up = before < v;
-                let dark = before.min(v);
-                let present = before != v && dark <= max_dark && before.abs_diff(v) >= change;
-                *dir = present.then_some(if up {
-                    Direction::Rising
-                } else {
-                    Direction::Falling
-                });
-                *origin = if present { before } else { v };
-                any |= present;
+            for (((now_blk, bef_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
+            {
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    org_blk.copy_from_slice(now_blk);
+                    continue;
+                }
+                for (((&v, &before), dir), origin) in
+                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
+                {
+                    let up = before < v;
+                    let dark = before.min(v);
+                    let present = before != v && dark <= max_dark && before.abs_diff(v) >= change;
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    *origin = if present { before } else { v };
+                    any |= present;
+                }
             }
         }
         None => {
-            for ((&v, &before), dir) in now.iter().zip(first).zip(transitions) {
-                let up = before < v;
-                let dark = before.min(v);
-                let present = before != v && dark <= max_dark && before.abs_diff(v) >= change;
-                *dir = present.then_some(if up {
-                    Direction::Rising
-                } else {
-                    Direction::Falling
-                });
-                any |= present;
+            for ((now_blk, bef_blk), tr_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+            {
+                let min_change = change.max(1);
+                let mut block_has_change = false;
+                for (&v, &before) in now_blk.iter().zip(bef_blk) {
+                    block_has_change |= v.abs_diff(before) >= min_change;
+                }
+                if !block_has_change {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
+                    let up = before < v;
+                    let dark = before.min(v);
+                    let present = dark <= max_dark && before.abs_diff(v) >= min_change;
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    any |= present;
+                }
             }
         }
     }
     any
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "newest and two earlier slices, threshold bounds, output slices and sparse flag"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel two-step scan kept whole so each pixel loads its three samples once (ADR 0310)"
+)]
 fn short_two_absolute(
     now: &[u32],
     first: &[u32],
@@ -264,105 +711,307 @@ fn short_two_absolute(
     max_dark: u32,
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
+    sparse_origins: bool,
 ) -> bool {
     // The nearest sample sets the direction. With two samples only the extremum in
     // that direction can move the origin, so the second sample needs no search loop.
+    const BLOCK: usize = 64;
     let mut any = false;
     match origins {
-        Some(out) => {
-            for ((((&v, &before), &older), dir), origin) in
-                now.iter().zip(first).zip(second).zip(transitions).zip(out)
+        Some(out) if sparse_origins => {
+            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(second.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
             {
-                let up = before < v;
-                let from = if up {
-                    before.min(older)
-                } else {
-                    before.max(older)
-                };
-                let present = before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
-                *dir = present.then_some(if up {
-                    Direction::Rising
-                } else {
-                    Direction::Falling
-                });
-                *origin = if present { from } else { v };
-                any |= present;
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for ((((&v, &before), &older), dir), origin) in now_blk
+                    .iter()
+                    .zip(bef_blk)
+                    .zip(old_blk)
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                {
+                    let up = before < v;
+                    let from = if up {
+                        before.min(older)
+                    } else {
+                        before.max(older)
+                    };
+                    let present =
+                        before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
+                    if present {
+                        *dir = Some(if up {
+                            Direction::Rising
+                        } else {
+                            Direction::Falling
+                        });
+                        *origin = from;
+                        any = true;
+                    } else {
+                        *dir = None;
+                    }
+                }
+            }
+        }
+        Some(out) => {
+            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(second.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
+            {
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    org_blk.copy_from_slice(now_blk);
+                    continue;
+                }
+                for ((((&v, &before), &older), dir), origin) in now_blk
+                    .iter()
+                    .zip(bef_blk)
+                    .zip(old_blk)
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                {
+                    let up = before < v;
+                    let from = if up {
+                        before.min(older)
+                    } else {
+                        before.max(older)
+                    };
+                    let present =
+                        before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    *origin = if present { from } else { v };
+                    any |= present;
+                }
             }
         }
         None => {
-            for (((&v, &before), &older), dir) in now.iter().zip(first).zip(second).zip(transitions)
+            for (((now_blk, bef_blk), old_blk), tr_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(second.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
             {
-                let up = before < v;
-                let from = if up {
-                    before.min(older)
-                } else {
-                    before.max(older)
-                };
-                let present = before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
-                *dir = present.then_some(if up {
-                    Direction::Rising
-                } else {
-                    Direction::Falling
-                });
-                any |= present;
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for (((&v, &before), &older), dir) in
+                    now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
+                {
+                    let up = before < v;
+                    let from = if up {
+                        before.min(older)
+                    } else {
+                        before.max(older)
+                    };
+                    let present =
+                        before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    any |= present;
+                }
             }
         }
     }
     any
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel one-step scan with sparse, dense and absent origin modes sharing one pixel's values (ADR 0310)"
+)]
 fn short_one_general(
     now: &[u32],
     first: &[u32],
     fast: FastCritical,
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
+    sparse_origins: bool,
 ) -> bool {
+    const BLOCK: usize = 64;
+    let trace_sdr = fast.is_trace_1_17().then_some((fast.change, fast.max_dark));
+    let min_change = fast.min_change();
     let mut any = false;
     match origins {
+        Some(out) if sparse_origins => {
+            for (((now_blk, bef_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
+            {
+                if let Some(min_c) = min_change {
+                    let mut block_has = false;
+                    for (&v, &b) in now_blk.iter().zip(bef_blk) {
+                        block_has |= v.abs_diff(b) >= min_c;
+                    }
+                    if !block_has {
+                        tr_blk.fill(None);
+                        continue;
+                    }
+                } else {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for (((&v, &before), dir), origin) in
+                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
+                {
+                    let up = before < v;
+                    let dark = before.min(v);
+                    let bright = before.max(v);
+                    let present = before != v && fast.is_reached(dark, bright);
+                    if present {
+                        *dir = Some(if up {
+                            Direction::Rising
+                        } else {
+                            Direction::Falling
+                        });
+                        *origin = before;
+                        any = true;
+                    } else {
+                        *dir = None;
+                    }
+                }
+            }
+        }
         Some(out) => {
-            for (((&v, &before), dir), origin) in now.iter().zip(first).zip(transitions).zip(out) {
-                let (d, o) = match before.cmp(&v) {
-                    core::cmp::Ordering::Equal => (None, v),
-                    core::cmp::Ordering::Less => {
-                        if fast.is_reached(before, v) {
-                            (Some(Direction::Rising), before)
-                        } else {
-                            (None, v)
-                        }
-                    }
-                    core::cmp::Ordering::Greater => {
-                        if fast.is_reached(v, before) {
-                            (Some(Direction::Falling), before)
-                        } else {
-                            (None, v)
-                        }
-                    }
-                };
-                *dir = d;
-                *origin = o;
-                any |= d.is_some();
+            for (((now_blk, bef_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
+            {
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    org_blk.copy_from_slice(now_blk);
+                    continue;
+                }
+                for (((&v, &before), dir), origin) in
+                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
+                {
+                    let up = before < v;
+                    let dark = before.min(v);
+                    let bright = before.max(v);
+                    let present = before != v && fast.is_reached(dark, bright);
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    *origin = if present { before } else { v };
+                    any |= present;
+                }
             }
         }
         None => {
-            for ((&v, &before), dir) in now.iter().zip(first).zip(transitions) {
-                let d = match before.cmp(&v) {
-                    core::cmp::Ordering::Equal => None,
-                    core::cmp::Ordering::Less => {
-                        fast.is_reached(before, v).then_some(Direction::Rising)
+            if let Some((Some(change), Some(max_dark))) = trace_sdr {
+                let min_c = min_change.unwrap_or(1);
+                for ((now_blk, bef_blk), tr_blk) in now
+                    .chunks(BLOCK)
+                    .zip(first.chunks(BLOCK))
+                    .zip(transitions.chunks_mut(BLOCK))
+                {
+                    let mut block_has = false;
+                    let mut max_v = 0_u32;
+                    for (&v, &b) in now_blk.iter().zip(bef_blk) {
+                        block_has |= v.abs_diff(b) >= min_c;
+                        max_v = max_v.max(v).max(b);
                     }
-                    core::cmp::Ordering::Greater => {
-                        fast.is_reached(v, before).then_some(Direction::Falling)
+                    if !block_has {
+                        tr_blk.fill(None);
+                        continue;
                     }
-                };
-                *dir = d;
-                any |= d.is_some();
+                    if max_v <= u32::MAX / 9 {
+                        for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
+                            let up = before < v;
+                            let dark = before.min(v);
+                            let bright = before.max(v);
+                            let reached = if dark <= max_dark {
+                                bright - dark >= change
+                            } else {
+                                bright * 8 >= dark * 9
+                            };
+                            let present = before != v && reached;
+                            *dir = present.then_some(if up {
+                                Direction::Rising
+                            } else {
+                                Direction::Falling
+                            });
+                            any |= present;
+                        }
+                    } else {
+                        for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
+                            let up = before < v;
+                            let dark = before.min(v);
+                            let bright = before.max(v);
+                            let present = before != v && fast.is_reached(dark, bright);
+                            *dir = present.then_some(if up {
+                                Direction::Rising
+                            } else {
+                                Direction::Falling
+                            });
+                            any |= present;
+                        }
+                    }
+                }
+                return any;
+            }
+            for ((now_blk, bef_blk), tr_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+            {
+                if let Some(min_c) = min_change {
+                    let mut block_has = false;
+                    for (&v, &b) in now_blk.iter().zip(bef_blk) {
+                        block_has |= v.abs_diff(b) >= min_c;
+                    }
+                    if !block_has {
+                        tr_blk.fill(None);
+                        continue;
+                    }
+                } else {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
+                    let up = before < v;
+                    let dark = before.min(v);
+                    let bright = before.max(v);
+                    let present = before != v && fast.is_reached(dark, bright);
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    any |= present;
+                }
             }
         }
     }
     any
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel two-step scan with sparse, dense and absent origin modes sharing one pixel's values (ADR 0310)"
+)]
 fn short_two_general(
     now: &[u32],
     first: &[u32],
@@ -370,53 +1019,200 @@ fn short_two_general(
     fast: FastCritical,
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
+    sparse_origins: bool,
 ) -> bool {
+    const BLOCK: usize = 64;
+    let trace_sdr = fast.is_trace_1_17().then_some((fast.change, fast.max_dark));
+    let min_change = fast.min_change();
     let mut any = false;
     match origins {
-        Some(out) => {
-            for ((((&v, &before), &older), dir), origin) in
-                now.iter().zip(first).zip(second).zip(transitions).zip(out)
+        Some(out) if sparse_origins => {
+            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(second.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
             {
-                let (d, o) = match before.cmp(&v) {
-                    core::cmp::Ordering::Equal => (None, v),
-                    core::cmp::Ordering::Less => {
-                        let from = before.min(older);
-                        if fast.is_reached(from, v) {
-                            (Some(Direction::Rising), from)
-                        } else {
-                            (None, v)
-                        }
+                if let Some(min_c) = min_change {
+                    let mut block_has = false;
+                    for ((&v, &b), &o) in now_blk.iter().zip(bef_blk).zip(old_blk) {
+                        block_has |=
+                            (b != v) & ((v.abs_diff(b) >= min_c) | (v.abs_diff(o) >= min_c));
                     }
-                    core::cmp::Ordering::Greater => {
-                        let from = before.max(older);
-                        if fast.is_reached(v, from) {
-                            (Some(Direction::Falling), from)
-                        } else {
-                            (None, v)
-                        }
+                    if !block_has {
+                        tr_blk.fill(None);
+                        continue;
                     }
-                };
-                *dir = d;
-                *origin = o;
-                any |= d.is_some();
+                } else {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for ((((&v, &before), &older), dir), origin) in now_blk
+                    .iter()
+                    .zip(bef_blk)
+                    .zip(old_blk)
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                {
+                    let up = before < v;
+                    let from = if up {
+                        before.min(older)
+                    } else {
+                        before.max(older)
+                    };
+                    let dark = from.min(v);
+                    let bright = from.max(v);
+                    let present = before != v && fast.is_reached(dark, bright);
+                    if present {
+                        *dir = Some(if up {
+                            Direction::Rising
+                        } else {
+                            Direction::Falling
+                        });
+                        *origin = from;
+                        any = true;
+                    } else {
+                        *dir = None;
+                    }
+                }
+            }
+        }
+        Some(out) => {
+            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(second.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(out.chunks_mut(BLOCK))
+            {
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    org_blk.copy_from_slice(now_blk);
+                    continue;
+                }
+                for ((((&v, &before), &older), dir), origin) in now_blk
+                    .iter()
+                    .zip(bef_blk)
+                    .zip(old_blk)
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                {
+                    let up = before < v;
+                    let from = if up {
+                        before.min(older)
+                    } else {
+                        before.max(older)
+                    };
+                    let dark = from.min(v);
+                    let bright = from.max(v);
+                    let present = before != v && fast.is_reached(dark, bright);
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    *origin = if present { from } else { v };
+                    any |= present;
+                }
             }
         }
         None => {
-            for (((&v, &before), &older), dir) in now.iter().zip(first).zip(second).zip(transitions)
+            if let Some((Some(change), Some(max_dark))) = trace_sdr {
+                for (((now_blk, bef_blk), old_blk), tr_blk) in now
+                    .chunks(BLOCK)
+                    .zip(first.chunks(BLOCK))
+                    .zip(second.chunks(BLOCK))
+                    .zip(transitions.chunks_mut(BLOCK))
+                {
+                    if same(bef_blk, now_blk) {
+                        tr_blk.fill(None);
+                        continue;
+                    }
+                    let max_v = now_blk
+                        .iter()
+                        .chain(bef_blk)
+                        .chain(old_blk)
+                        .copied()
+                        .fold(0_u32, u32::max);
+                    if max_v <= u32::MAX / 9 {
+                        for (((&v, &before), &older), dir) in
+                            now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
+                        {
+                            let up = before < v;
+                            let from = if up {
+                                before.min(older)
+                            } else {
+                                before.max(older)
+                            };
+                            let dark = from.min(v);
+                            let bright = from.max(v);
+                            let reached = if dark <= max_dark {
+                                bright - dark >= change
+                            } else {
+                                bright * 8 >= dark * 9
+                            };
+                            let present = before != v && reached;
+                            *dir = present.then_some(if up {
+                                Direction::Rising
+                            } else {
+                                Direction::Falling
+                            });
+                            any |= present;
+                        }
+                    } else {
+                        for (((&v, &before), &older), dir) in
+                            now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
+                        {
+                            let up = before < v;
+                            let from = if up {
+                                before.min(older)
+                            } else {
+                                before.max(older)
+                            };
+                            let dark = from.min(v);
+                            let bright = from.max(v);
+                            let present = before != v && fast.is_reached(dark, bright);
+                            *dir = present.then_some(if up {
+                                Direction::Rising
+                            } else {
+                                Direction::Falling
+                            });
+                            any |= present;
+                        }
+                    }
+                }
+                return any;
+            }
+            for (((now_blk, bef_blk), old_blk), tr_blk) in now
+                .chunks(BLOCK)
+                .zip(first.chunks(BLOCK))
+                .zip(second.chunks(BLOCK))
+                .zip(transitions.chunks_mut(BLOCK))
             {
-                let d = match before.cmp(&v) {
-                    core::cmp::Ordering::Equal => None,
-                    core::cmp::Ordering::Less => {
-                        let from = before.min(older);
-                        fast.is_reached(from, v).then_some(Direction::Rising)
-                    }
-                    core::cmp::Ordering::Greater => {
-                        let from = before.max(older);
-                        fast.is_reached(v, from).then_some(Direction::Falling)
-                    }
-                };
-                *dir = d;
-                any |= d.is_some();
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    continue;
+                }
+                for (((&v, &before), &older), dir) in
+                    now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
+                {
+                    let up = before < v;
+                    let from = if up {
+                        before.min(older)
+                    } else {
+                        before.max(older)
+                    };
+                    let dark = from.min(v);
+                    let bright = from.max(v);
+                    let present = before != v && fast.is_reached(dark, bright);
+                    *dir = present.then_some(if up {
+                        Direction::Rising
+                    } else {
+                        Direction::Falling
+                    });
+                    any |= present;
+                }
             }
         }
     }
@@ -435,7 +1231,7 @@ pub(crate) fn detect(
     critical: CriticalDifference,
     transitions: &mut [Option<Direction>],
 ) -> bool {
-    if let Some(any) = short_lookback(now, earlier, critical, transitions, None) {
+    if let Some(any) = short_lookback(now, earlier, critical, transitions, None, false) {
         return any;
     }
     if earlier.is_empty() {
@@ -459,6 +1255,7 @@ pub(crate) fn detect(
 /// luminance at the newest frame. So the change between a pixel's origin and
 /// its luminance now is the strength of its transition, and no change where
 /// it has none.
+#[cfg(test)]
 pub(crate) fn detect_with_origins(
     now: &[u32],
     earlier: &[&[u32]],
@@ -466,7 +1263,7 @@ pub(crate) fn detect_with_origins(
     transitions: &mut [Option<Direction>],
     origins: &mut [u32],
 ) -> bool {
-    if let Some(any) = short_lookback(now, earlier, critical, transitions, Some(origins)) {
+    if let Some(any) = short_lookback(now, earlier, critical, transitions, Some(origins), false) {
         return any;
     }
     if earlier.is_empty() {
@@ -486,24 +1283,84 @@ pub(crate) fn detect_with_origins(
     any
 }
 
-/// The turning points of one pixel. Keeping a turning point avoids retaining
-/// every frame of a slow WCAG luminance change.
-/// See docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md.
-///
-/// The preceding sample is the pixel's luminance in the frame before, which
-/// the photometry history keeps, so the state does not hold it again.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Extrema {
-    low: u32,
-    high: u32,
-    direction: Option<Direction>,
+/// Like [`detect_with_origins`], writing `origins[pixel]` only where `transitions[pixel]`
+/// is `Some(...)`. Every analysis consumer (`RunStrengths::record`, `SceneChanges::record`)
+/// reads `origins` strictly where a transition occurred, avoiding full-frame origin writes.
+pub(crate) fn detect_with_sparse_origins(
+    now: &[u32],
+    earlier: &[&[u32]],
+    critical: CriticalDifference,
+    transitions: &mut [Option<Direction>],
+    origins: &mut [u32],
+) -> bool {
+    if let Some(any) = short_lookback(now, earlier, critical, transitions, Some(origins), true) {
+        return any;
+    }
+    if earlier.is_empty() {
+        transitions.fill(None);
+        return false;
+    }
+    let mut any = false;
+    for (pixel, ((&luminance, transition_of_pixel), origin)) in
+        now.iter().zip(transitions).zip(origins).enumerate()
+    {
+        let found = measured_at(luminance, pixel, earlier, critical);
+        if let Some(found) = found {
+            any = true;
+            *transition_of_pixel = Some(found.direction);
+            *origin = found.origin;
+        } else {
+            *transition_of_pixel = None;
+        }
+    }
+    any
 }
 
-// A larger state costs every pixel under WCAG, see
-// docs/adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md.
-const _: () = assert!(size_of::<Extrema>() == 12);
+/// Bits `0..30` store the low turning point and bits `32..62` the high one.
+/// Bit 31 marks a rise and bit 63 a fall. Both are clear before the first turn.
+///
+/// Every luminance produced by [`crate::photometry::Photometer`] is at most
+/// `10,000 * 65,536 = 655,360,000 < 2^30`, so both extrema fit in 30 bits.
+/// Keeping a turning point avoids retaining every frame of a slow WCAG
+/// luminance change (`docs/adr/0235-wcag-luminance-transitions-follow-adjacent-extrema.md`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Extrema(u64);
+
+const EXTREMA_MASK: u64 = (1_u64 << 30) - 1;
+const DIR_SHIFT: u32 = 31;
+const DIR_NONE: u32 = 0;
+const DIR_RISING: u32 = 1;
+const DIR_FALLING: u32 = 2;
+
+// Tighter than the 12-byte unpacked layout, saving 33% bandwidth & RAM per stage.
+const _: () = assert!(size_of::<Extrema>() == 8);
 
 impl Extrema {
+    #[inline]
+    const fn pack(low: u32, high: u32, dir: u32) -> Self {
+        Self(
+            (low as u64)
+                | ((high as u64) << 32)
+                | (((dir & 1) as u64) << DIR_SHIFT)
+                | (((dir >> 1) as u64) << 63),
+        )
+    }
+
+    #[inline]
+    const fn low(self) -> u32 {
+        (self.0 & EXTREMA_MASK) as u32
+    }
+
+    #[inline]
+    const fn high(self) -> u32 {
+        ((self.0 >> 32) & EXTREMA_MASK) as u32
+    }
+
+    #[inline]
+    const fn dir_code(self) -> u32 {
+        ((self.0 >> DIR_SHIFT) & 1) as u32 | ((self.0 >> 62) & 2) as u32
+    }
+
     /// Extends the current excursion from `before`, the luminance of the
     /// frame before, or `None` at the first frame, to `now`. A reversal
     /// starts a new excursion only when it reaches the critical difference; a
@@ -517,206 +1374,122 @@ impl Extrema {
         critical: CriticalDifference,
     ) -> Option<Direction> {
         let Some(before) = before else {
-            self.low = now;
-            self.high = now;
+            *self = Self::pack(now, now, DIR_NONE);
             return None;
         };
         if before == now {
             return None;
         }
-        match self.direction {
-            Some(Direction::Rising) => {
-                if now < self.high && critical.is_reached(now, self.high) {
-                    self.low = now;
-                    self.direction = Some(Direction::Falling);
+        let mut low = self.low();
+        let mut high = self.high();
+        let mut dir = self.dir_code();
+        let out = match dir {
+            DIR_RISING => {
+                if now < high && critical.is_reached(now, high) {
+                    low = now;
+                    dir = DIR_FALLING;
                     Some(Direction::Falling)
-                } else if now >= self.high {
-                    self.high = now;
-                    critical
-                        .is_reached(self.low, now)
-                        .then_some(Direction::Rising)
+                } else if now >= high {
+                    high = now;
+                    critical.is_reached(low, now).then_some(Direction::Rising)
                 } else {
                     None
                 }
             }
-            Some(Direction::Falling) => {
-                if now > self.low && critical.is_reached(self.low, now) {
-                    self.high = now;
-                    self.direction = Some(Direction::Rising);
+            DIR_FALLING => {
+                if now > low && critical.is_reached(low, now) {
+                    high = now;
+                    dir = DIR_RISING;
                     Some(Direction::Rising)
-                } else if now <= self.low {
-                    self.low = now;
-                    critical
-                        .is_reached(now, self.high)
-                        .then_some(Direction::Falling)
+                } else if now <= low {
+                    low = now;
+                    critical.is_reached(now, high).then_some(Direction::Falling)
                 } else {
                     None
                 }
             }
-            None => {
-                self.low = self.low.min(now);
-                self.high = self.high.max(now);
-                let direction = if now > before && critical.is_reached(self.low, now) {
-                    self.high = now;
+            _ => {
+                low = low.min(now);
+                high = high.max(now);
+                if now > before && critical.is_reached(low, now) {
+                    high = now;
+                    dir = DIR_RISING;
                     Some(Direction::Rising)
-                } else if now < before && critical.is_reached(now, self.high) {
-                    self.low = now;
+                } else if now < before && critical.is_reached(now, high) {
+                    low = now;
+                    dir = DIR_FALLING;
                     Some(Direction::Falling)
                 } else {
                     None
-                };
-                self.direction = direction;
-                direction
+                }
             }
-        }
+        };
+        *self = Self::pack(low, high, dir);
+        out
     }
 
     /// The qualifying turning point from which the current change is measured.
     pub(crate) const fn origin(self) -> u32 {
-        match self.direction {
-            Some(Direction::Rising) | None => self.low,
-            Some(Direction::Falling) => self.high,
-        }
-    }
-
-    /// Like `Extrema::advance` for a changed sample (`before != now`) under an absolute-only rule,
-    /// avoiding cache-line writes when `self` does not change.
-    #[inline]
-    fn advance_absolute(
-        &mut self,
-        before: u32,
-        now: u32,
-        change: u32,
-        max_dark: u32,
-    ) -> Option<Direction> {
-        match self.direction {
-            Some(Direction::Rising) => {
-                if now < self.high {
-                    if now <= max_dark && self.high - now >= change {
-                        self.low = now;
-                        self.direction = Some(Direction::Falling);
-                        Some(Direction::Falling)
-                    } else {
-                        None
-                    }
-                } else {
-                    if now > self.high {
-                        self.high = now;
-                    }
-                    (self.low <= max_dark && now - self.low >= change).then_some(Direction::Rising)
-                }
-            }
-            Some(Direction::Falling) => {
-                if now > self.low {
-                    if self.low <= max_dark && now - self.low >= change {
-                        self.high = now;
-                        self.direction = Some(Direction::Rising);
-                        Some(Direction::Rising)
-                    } else {
-                        None
-                    }
-                } else {
-                    if now < self.low {
-                        self.low = now;
-                    }
-                    (now <= max_dark && self.high - now >= change).then_some(Direction::Falling)
-                }
-            }
-            None => {
-                let mut low = self.low;
-                let mut high = self.high;
-                let mut dirty = false;
-                if now < low {
-                    low = now;
-                    dirty = true;
-                }
-                if now > high {
-                    high = now;
-                    dirty = true;
-                }
-                let dir = if now > before && low <= max_dark && now - low >= change {
-                    high = now;
-                    Some(Direction::Rising)
-                } else if now < before && now <= max_dark && high - now >= change {
-                    low = now;
-                    Some(Direction::Falling)
-                } else {
-                    None
-                };
-                if dirty || dir.is_some() {
-                    self.low = low;
-                    self.high = high;
-                    self.direction = dir;
-                }
-                dir
-            }
+        if self.dir_code() == DIR_FALLING {
+            self.high()
+        } else {
+            self.low()
         }
     }
 
     /// Like `Extrema::advance` for a changed sample (`before != now`) using [`FastCritical`].
     #[inline]
     fn advance_fast(&mut self, before: u32, now: u32, fast: FastCritical) -> Option<Direction> {
-        match self.direction {
-            Some(Direction::Rising) => {
-                if now < self.high {
-                    if fast.is_reached(now, self.high) {
-                        self.low = now;
-                        self.direction = Some(Direction::Falling);
+        let low = self.low();
+        let high = self.high();
+        match self.dir_code() {
+            DIR_RISING => {
+                if now < high {
+                    if fast.is_reached(now, high) {
+                        *self = Self::pack(now, high, DIR_FALLING);
                         Some(Direction::Falling)
                     } else {
                         None
                     }
                 } else {
-                    if now > self.high {
-                        self.high = now;
+                    if now > high {
+                        *self = Self::pack(low, now, DIR_RISING);
                     }
-                    fast.is_reached(self.low, now).then_some(Direction::Rising)
+                    fast.is_reached(low, now).then_some(Direction::Rising)
                 }
             }
-            Some(Direction::Falling) => {
-                if now > self.low {
-                    if fast.is_reached(self.low, now) {
-                        self.high = now;
-                        self.direction = Some(Direction::Rising);
+            DIR_FALLING => {
+                if now > low {
+                    if fast.is_reached(low, now) {
+                        *self = Self::pack(low, now, DIR_RISING);
                         Some(Direction::Rising)
                     } else {
                         None
                     }
                 } else {
-                    if now < self.low {
-                        self.low = now;
+                    if now < low {
+                        *self = Self::pack(now, high, DIR_FALLING);
                     }
-                    fast.is_reached(now, self.high)
-                        .then_some(Direction::Falling)
+                    fast.is_reached(now, high).then_some(Direction::Falling)
                 }
             }
-            None => {
-                let mut low = self.low;
-                let mut high = self.high;
-                let mut dirty = false;
-                if now < low {
-                    low = now;
-                    dirty = true;
-                }
-                if now > high {
-                    high = now;
-                    dirty = true;
-                }
-                let dir = if now > before && fast.is_reached(low, now) {
-                    high = now;
-                    Some(Direction::Rising)
-                } else if now < before && fast.is_reached(now, high) {
-                    low = now;
-                    Some(Direction::Falling)
+            _ => {
+                let mut new_low = low.min(now);
+                let mut new_high = high.max(now);
+                let (dir, out) = if now > before && fast.is_reached(new_low, now) {
+                    new_high = now;
+                    (DIR_RISING, Some(Direction::Rising))
+                } else if now < before && fast.is_reached(now, new_high) {
+                    new_low = now;
+                    (DIR_FALLING, Some(Direction::Falling))
                 } else {
-                    None
+                    (DIR_NONE, None)
                 };
-                if dirty || dir.is_some() {
-                    self.low = low;
-                    self.high = high;
-                    self.direction = dir;
+                let packed = Self::pack(new_low, new_high, dir);
+                if packed.0 != self.0 {
+                    *self = packed;
                 }
-                dir
+                out
             }
         }
     }
@@ -724,6 +1497,7 @@ impl Extrema {
 
 /// Advances adjacent-extrema luminance detection on one band, optionally writing `origins` in the
 /// same pass to avoid a second full-frame memory sweep.
+#[cfg(test)]
 pub(crate) fn detect_extrema_band(
     extrema: &mut [Extrema],
     transitions: &mut [Option<Direction>],
@@ -732,39 +1506,240 @@ pub(crate) fn detect_extrema_band(
     now: &[u32],
     critical: CriticalDifference,
 ) -> bool {
+    detect_extrema_band_mode(
+        extrema,
+        transitions,
+        origins,
+        before,
+        now,
+        critical,
+        false,
+        true,
+    )
+    .0
+}
+
+/// Like [`detect_extrema_band`], writing `origins[i]` only where `transitions[i]` is `Some`,
+/// skipping redundant `None` clears when `!prev_band_any`, and returning `(any, any_gradual)`
+/// where `any_gradual` reports whether any emitted transition's origin differed from `before`.
+pub(crate) fn detect_extrema_band_sparse(
+    extrema: &mut [Extrema],
+    transitions: &mut [Option<Direction>],
+    origins: Option<&mut [u32]>,
+    before: Option<&[u32]>,
+    now: &[u32],
+    critical: CriticalDifference,
+    prev_band_any: bool,
+) -> (bool, bool) {
+    detect_extrema_band_mode(
+        extrema,
+        transitions,
+        origins,
+        before,
+        now,
+        critical,
+        true,
+        prev_band_any,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "band slices, previous/current luminance, threshold, sparse mode and previous-band hint"
+)]
+fn detect_extrema_band_mode(
+    extrema: &mut [Extrema],
+    transitions: &mut [Option<Direction>],
+    origins: Option<&mut [u32]>,
+    before: Option<&[u32]>,
+    now: &[u32],
+    critical: CriticalDifference,
+    sparse_origins: bool,
+    prev_band_any: bool,
+) -> (bool, bool) {
     let Some(before) = before else {
         for ((state, transition), &value) in extrema.iter_mut().zip(transitions).zip(now) {
-            state.low = value;
-            state.high = value;
+            *state = Extrema::pack(value, value, DIR_NONE);
             *transition = None;
         }
-        if let Some(origins) = origins {
+        if !sparse_origins && let Some(origins) = origins {
             origins.copy_from_slice(now);
         }
-        return false;
+        return (false, false);
     };
     let fast = FastCritical::new(critical);
     if let Some((change, max_dark)) = fast.absolute_only() {
-        return detect_extrema_band_inner(extrema, transitions, origins, before, now, |s, b, v| {
-            s.advance_absolute(b, v, change, max_dark)
-        });
+        return detect_extrema_band_absolute(
+            extrema,
+            transitions,
+            origins,
+            before,
+            now,
+            change,
+            max_dark,
+            sparse_origins,
+            prev_band_any,
+        );
     }
-    detect_extrema_band_inner(extrema, transitions, origins, before, now, |s, b, v| {
-        s.advance_fast(b, v, fast)
-    })
+    detect_extrema_band_inner(
+        extrema,
+        transitions,
+        origins,
+        before,
+        now,
+        fast.min_change(),
+        sparse_origins,
+        prev_band_any,
+        |s, b, v| s.advance_fast(b, v, fast),
+    )
 }
 
-fn detect_extrema_band_inner(
+/// 64-pixel block adjacent-extrema detector for absolute-only rules with fast
+/// unchanged-pixel and in-range no-op skips on the 8-byte packed `Extrema`.
+#[inline]
+fn advance_extrema_absolute(
+    state: &mut Extrema,
+    b: u32,
+    v: u32,
+    change: u32,
+    max_dark: u32,
+) -> Option<Direction> {
+    let l = state.low();
+    let h = state.high();
+    match state.dir_code() {
+        DIR_RISING => {
+            if v < h {
+                if v <= max_dark && h - v >= change {
+                    *state = Extrema::pack(v, h, DIR_FALLING);
+                    Some(Direction::Falling)
+                } else {
+                    None
+                }
+            } else {
+                if v > h {
+                    *state = Extrema::pack(l, v, DIR_RISING);
+                }
+                (l <= max_dark && v - l >= change).then_some(Direction::Rising)
+            }
+        }
+        DIR_FALLING => {
+            if v > l {
+                if l <= max_dark && v - l >= change {
+                    *state = Extrema::pack(l, v, DIR_RISING);
+                    Some(Direction::Rising)
+                } else {
+                    None
+                }
+            } else {
+                if v < l {
+                    *state = Extrema::pack(v, h, DIR_FALLING);
+                }
+                (v <= max_dark && h - v >= change).then_some(Direction::Falling)
+            }
+        }
+        _ => {
+            let nl = l.min(v);
+            let nh = h.max(v);
+            if v > b && nl <= max_dark && v - nl >= change {
+                *state = Extrema::pack(nl, v, DIR_RISING);
+                Some(Direction::Rising)
+            } else if v < b && v <= max_dark && nh - v >= change {
+                *state = Extrema::pack(v, nh, DIR_FALLING);
+                Some(Direction::Falling)
+            } else {
+                if nl != l || nh != h {
+                    *state = Extrema::pack(nl, nh, DIR_NONE);
+                }
+                None
+            }
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "band slices, absolute threshold parameters, sparse-origin mode and previous-band hint"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel extrema update and transition test share one pixel's values (ADR 0310)"
+)]
+fn detect_extrema_band_absolute(
     extrema: &mut [Extrema],
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
     before: &[u32],
     now: &[u32],
-    advance: impl Fn(&mut Extrema, u32, u32) -> Option<Direction>,
-) -> bool {
+    change: u32,
+    max_dark: u32,
+    sparse_origins: bool,
+    prev_band_any: bool,
+) -> (bool, bool) {
     const BLOCK: usize = 64;
     let mut any = false;
+    let mut any_gradual = false;
+    // Every photometric luminance is < 2^30; when `change < 2^30`, `(v - l) < change && (h - v) < change`
+    // in wrapping u32 arithmetic holds iff `l <= v <= h` and `v` cannot trigger any rise, fall, or
+    // extrema update in any state (`DIR_NONE`, `DIR_RISING`, `DIR_FALLING`).
+    let can_wrap_skip = change < (1_u32 << 30);
     match origins {
+        Some(origins) if sparse_origins => {
+            for ((((ext_blk, tr_blk), org_blk), bef_blk), now_blk) in extrema
+                .chunks_mut(BLOCK)
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(origins.chunks_mut(BLOCK))
+                .zip(before.chunks(BLOCK))
+                .zip(now.chunks(BLOCK))
+            {
+                if prev_band_any {
+                    tr_blk.fill(None);
+                }
+                if same(bef_blk, now_blk) {
+                    continue;
+                }
+                if can_wrap_skip {
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                    while mask != 0 {
+                        let k = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let dir = advance_extrema_absolute(
+                            &mut ext_blk[k],
+                            bef_blk[k],
+                            now_blk[k],
+                            change,
+                            max_dark,
+                        );
+                        if dir.is_some() {
+                            let origin = ext_blk[k].origin();
+                            tr_blk[k] = dir;
+                            org_blk[k] = origin;
+                            any = true;
+                            any_gradual |= origin != bef_blk[k];
+                        }
+                    }
+                    continue;
+                }
+                for ((((state, tr), org), &b), &v) in ext_blk
+                    .iter_mut()
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                    .zip(bef_blk)
+                    .zip(now_blk)
+                {
+                    if b == v {
+                        continue;
+                    }
+                    let dir = advance_extrema_absolute(state, b, v, change, max_dark);
+                    if dir.is_some() {
+                        let origin = state.origin();
+                        *tr = dir;
+                        *org = origin;
+                        any = true;
+                        any_gradual |= origin != b;
+                    }
+                }
+            }
+        }
         Some(origins) => {
             for ((((ext_blk, tr_blk), org_blk), bef_blk), now_blk) in extrema
                 .chunks_mut(BLOCK)
@@ -773,7 +1748,179 @@ fn detect_extrema_band_inner(
                 .zip(before.chunks(BLOCK))
                 .zip(now.chunks(BLOCK))
             {
-                if bef_blk == now_blk {
+                if same(bef_blk, now_blk) {
+                    tr_blk.fill(None);
+                    org_blk.copy_from_slice(now_blk);
+                    continue;
+                }
+                for ((((state, tr), org), &b), &v) in ext_blk
+                    .iter_mut()
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                    .zip(bef_blk)
+                    .zip(now_blk)
+                {
+                    if b == v {
+                        *tr = None;
+                        *org = v;
+                        continue;
+                    }
+                    let l = state.low();
+                    let h = state.high();
+                    if can_wrap_skip && v.wrapping_sub(l) < change && h.wrapping_sub(v) < change {
+                        *tr = None;
+                        *org = v;
+                        continue;
+                    }
+                    let dir = advance_extrema_absolute(state, b, v, change, max_dark);
+                    *tr = dir;
+                    if dir.is_some() {
+                        let origin = state.origin();
+                        *org = origin;
+                        any = true;
+                        any_gradual |= origin != b;
+                    } else {
+                        *org = v;
+                    }
+                }
+            }
+        }
+        None => {
+            for (((ext_blk, tr_blk), bef_blk), now_blk) in extrema
+                .chunks_mut(BLOCK)
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(before.chunks(BLOCK))
+                .zip(now.chunks(BLOCK))
+            {
+                if prev_band_any {
+                    tr_blk.fill(None);
+                }
+                if same(bef_blk, now_blk) {
+                    continue;
+                }
+                if can_wrap_skip {
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                    while mask != 0 {
+                        let k = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let dir = advance_extrema_absolute(
+                            &mut ext_blk[k],
+                            bef_blk[k],
+                            now_blk[k],
+                            change,
+                            max_dark,
+                        );
+                        if dir.is_some() {
+                            tr_blk[k] = dir;
+                            any = true;
+                            any_gradual |= ext_blk[k].origin() != bef_blk[k];
+                        }
+                    }
+                    continue;
+                }
+                for (((state, tr), &b), &v) in
+                    ext_blk.iter_mut().zip(tr_blk).zip(bef_blk).zip(now_blk)
+                {
+                    if b == v {
+                        continue;
+                    }
+                    let dir = advance_extrema_absolute(state, b, v, change, max_dark);
+                    if dir.is_some() {
+                        *tr = dir;
+                        any = true;
+                        any_gradual |= state.origin() != b;
+                    }
+                }
+            }
+        }
+    }
+    (any, any_gradual)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "band slices, min-change skip threshold, sparse mode, previous-band hint and advance fn"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-pixel extrema update and transition test share one pixel's values (ADR 0310)"
+)]
+fn detect_extrema_band_inner(
+    extrema: &mut [Extrema],
+    transitions: &mut [Option<Direction>],
+    origins: Option<&mut [u32]>,
+    before: &[u32],
+    now: &[u32],
+    min_change: Option<u32>,
+    sparse_origins: bool,
+    prev_band_any: bool,
+    advance: impl Fn(&mut Extrema, u32, u32) -> Option<Direction>,
+) -> (bool, bool) {
+    const BLOCK: usize = 64;
+    let mut any = false;
+    let mut any_gradual = false;
+    let wrap_change = min_change.filter(|&c| c < (1_u32 << 30));
+    match origins {
+        Some(origins) if sparse_origins => {
+            for ((((ext_blk, tr_blk), org_blk), bef_blk), now_blk) in extrema
+                .chunks_mut(BLOCK)
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(origins.chunks_mut(BLOCK))
+                .zip(before.chunks(BLOCK))
+                .zip(now.chunks(BLOCK))
+            {
+                if prev_band_any {
+                    tr_blk.fill(None);
+                }
+                if same(bef_blk, now_blk) {
+                    continue;
+                }
+                if let Some(change) = wrap_change {
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                    while mask != 0 {
+                        let k = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let dir = advance(&mut ext_blk[k], bef_blk[k], now_blk[k]);
+                        if dir.is_some() {
+                            let origin = ext_blk[k].origin();
+                            tr_blk[k] = dir;
+                            org_blk[k] = origin;
+                            any = true;
+                            any_gradual |= origin != bef_blk[k];
+                        }
+                    }
+                    continue;
+                }
+                for ((((state, tr), org), &b), &v) in ext_blk
+                    .iter_mut()
+                    .zip(tr_blk)
+                    .zip(org_blk)
+                    .zip(bef_blk)
+                    .zip(now_blk)
+                {
+                    if b == v {
+                        continue;
+                    }
+                    let dir = advance(state, b, v);
+                    if dir.is_some() {
+                        let origin = state.origin();
+                        *tr = dir;
+                        *org = origin;
+                        any = true;
+                        any_gradual |= origin != b;
+                    }
+                }
+            }
+        }
+        Some(origins) => {
+            for ((((ext_blk, tr_blk), org_blk), bef_blk), now_blk) in extrema
+                .chunks_mut(BLOCK)
+                .zip(transitions.chunks_mut(BLOCK))
+                .zip(origins.chunks_mut(BLOCK))
+                .zip(before.chunks(BLOCK))
+                .zip(now.chunks(BLOCK))
+            {
+                if same(bef_blk, now_blk) {
                     tr_blk.fill(None);
                     org_blk.copy_from_slice(now_blk);
                     continue;
@@ -792,8 +1939,14 @@ fn detect_extrema_band_inner(
                     }
                     let dir = advance(state, b, v);
                     *tr = dir;
-                    *org = if dir.is_some() { state.origin() } else { v };
-                    any |= dir.is_some();
+                    if dir.is_some() {
+                        let origin = state.origin();
+                        *org = origin;
+                        any = true;
+                        any_gradual |= origin != b;
+                    } else {
+                        *org = v;
+                    }
                 }
             }
         }
@@ -804,25 +1957,43 @@ fn detect_extrema_band_inner(
                 .zip(before.chunks(BLOCK))
                 .zip(now.chunks(BLOCK))
             {
-                if bef_blk == now_blk {
+                if prev_band_any {
                     tr_blk.fill(None);
+                }
+                if same(bef_blk, now_blk) {
+                    continue;
+                }
+                if let Some(change) = wrap_change {
+                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                    while mask != 0 {
+                        let k = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let dir = advance(&mut ext_blk[k], bef_blk[k], now_blk[k]);
+                        if dir.is_some() {
+                            tr_blk[k] = dir;
+                            any = true;
+                            any_gradual |= ext_blk[k].origin() != bef_blk[k];
+                        }
+                    }
                     continue;
                 }
                 for (((state, tr), &b), &v) in
                     ext_blk.iter_mut().zip(tr_blk).zip(bef_blk).zip(now_blk)
                 {
                     if b == v {
-                        *tr = None;
                         continue;
                     }
                     let dir = advance(state, b, v);
-                    *tr = dir;
-                    any |= dir.is_some();
+                    if dir.is_some() {
+                        *tr = dir;
+                        any = true;
+                        any_gradual |= state.origin() != b;
+                    }
                 }
             }
         }
     }
-    any
+    (any, any_gradual)
 }
 
 #[cfg(test)]
@@ -1001,6 +2172,162 @@ mod short_lookback_tests {
                 assert_eq!(fast_tr_plain, ref_tr);
                 assert_eq!(fast_org, ref_org);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+fn test_band<'a>(
+    extrema: &'a mut [Extrema],
+    transitions: &'a mut [Option<Direction>],
+    origins: &'a mut [u32],
+    clear: bool,
+) -> TurningBand<'a> {
+    TurningBand {
+        extrema,
+        transitions,
+        origins,
+        clear,
+    }
+}
+
+#[cfg(test)]
+type TestEvents = [Vec<Option<Direction>>; 2];
+
+#[cfg(test)]
+fn reference_turns(
+    reference: &mut [Vec<Extrema>; 2],
+    rules: [CriticalDifference; 2],
+    before: &[u32],
+    now: &[u32],
+) -> ([(bool, bool); 2], TestEvents) {
+    let n = now.len();
+    let mut summary = [(false, false); 2];
+    let mut expected = rules.map(|_| vec![None; n]);
+
+    for (i, v) in now.iter().enumerate() {
+        for id in 0..2 {
+            let tr = reference[id][i].advance(Some(before[i]), *v, rules[id]);
+            expected[id][i] = tr;
+            if tr.is_some() {
+                summary[id].0 = true;
+                summary[id].1 |= reference[id][i].origin() != before[i];
+            }
+        }
+    }
+    (summary, expected)
+}
+
+#[cfg(test)]
+fn fill_turn_frame(seed: &mut u64, frame: usize, before: &[u32], now: &mut [u32]) {
+    let cd = LUMINANCE_UNITS_PER_CD_M2;
+    let palette = [
+        0,
+        1,
+        20 * cd - 1,
+        20 * cd,
+        40 * cd,
+        141 * cd,
+        160 * cd - 1,
+        160 * cd,
+        180 * cd - 1,
+        180 * cd,
+        199 * cd,
+        200 * cd,
+    ];
+    for (i, v) in now.iter_mut().enumerate() {
+        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let next = usize::try_from(*seed >> 39).unwrap();
+        *v = if frame.is_multiple_of(41) || i / 64 == 1 && frame.is_multiple_of(3) {
+            before[i]
+        } else if next.is_multiple_of(4) {
+            u32::try_from(next).unwrap()
+        } else {
+            palette[next % palette.len()]
+        };
+    }
+}
+#[test]
+fn shared_turns_and_short_readings_match_the_scalar_rules() {
+    let cd = LUMINANCE_UNITS_PER_CD_M2;
+    let rules = [Some(160), None].map(|limit| CriticalDifference {
+        least_change_cd_m2: 20,
+        darker_state_below_cd_m2: limit,
+        bright_state_contrast: None,
+    });
+    let mut seed = 0xbfed_0512_9dad_fc36u64;
+    for n in [1usize, 63, 64, 65, 194, 1021] {
+        let [mut older, mut before, mut now] = [(); 3].map(|()| vec![0; n]);
+        let mut split = vec![0; n.div_ceil(64)];
+        let mut reference = rules.map(|_| vec![Extrema::default(); n]);
+        let mut states = reference.clone();
+        let mut origins = rules.map(|_| vec![0; n]);
+        let mut events = rules.map(|_| vec![None; n]);
+        let mut prior = [false; 2];
+        for frame in 0_usize..500 {
+            fill_turn_frame(&mut seed, frame, &before, &mut now);
+            let (summary, expected) = reference_turns(&mut reference, rules, &before, &now);
+            let [left, right] = &mut states;
+            let [first, second] = &mut events;
+            let [a, b] = &mut origins;
+            let buffers = [
+                test_band(left, first, a, prior[0]),
+                test_band(right, second, b, prior[1]),
+            ];
+            let mut wide = vec![None; n];
+            let past = if frame.is_multiple_of(5) {
+                &before
+            } else {
+                &older
+            };
+            let actual = detect_turns(
+                buffers,
+                &mut split,
+                frame.is_multiple_of(37),
+                &before,
+                &now,
+                |pixel, p, v, direction| {
+                    assert_eq!(p, before[pixel]);
+                    assert_eq!(v, now[pixel]);
+                    let origin = if p < v {
+                        p.min(past[pixel])
+                    } else {
+                        p.max(past[pixel])
+                    };
+                    if v.abs_diff(origin) >= 20 * cd {
+                        wide[pixel] = Some(Measured { direction, origin });
+                    }
+                },
+            );
+            let [lim, all] = &mut states;
+            let mut restored = all.clone();
+            restore_turns(&mut restored, lim, &split);
+            if frame % 37 == 36 {
+                all.clone_from(&restored);
+            }
+            assert_eq!(summary, actual);
+            assert_eq!(events, expected);
+            for (id, checked) in [lim.as_slice(), restored.as_slice()]
+                .into_iter()
+                .enumerate()
+            {
+                for (i, state) in checked.iter().enumerate() {
+                    assert_eq!(
+                        state.0, reference[id][i].0,
+                        "frame {frame} id {id} pixel {i}"
+                    );
+                    if expected[id][i].is_some() {
+                        assert_eq!(origins[id][i], reference[id][i].origin());
+                    }
+                    let measured = measured_at(now[i], i, &[&before, past], rules[id]);
+                    if id == 1 {
+                        assert_eq!(measured, wide[i]);
+                    }
+                }
+            }
+            prior = summary.map(|s| s.0);
+            core::mem::swap(&mut older, &mut before);
+            core::mem::swap(&mut now, &mut before);
         }
     }
 }

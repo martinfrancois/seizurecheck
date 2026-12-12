@@ -698,6 +698,36 @@ impl ChromaticityDistance {
         let (Some(one), Some(other)) = (one, other) else {
             return true;
         };
+        if self.numerator == 1
+            && self.denominator == 5
+            && let Some(far) = one.near_fifth(other)
+        {
+            return far;
+        }
+        // `distance^2 = n / d^2` against `(numerator / denominator)^2`,
+        // cross-multiplied: `n * denominator^2` against
+        // `(numerator * d)^2`. With `n` below 2^205 and `d` below 2^102 both
+        // sides stay below 2^238.
+        let SquaredDistance {
+            numerator: (high, low),
+            denominator,
+        } = one.distance_squared(other);
+        let scale = u128::from(self.denominator) * u128::from(self.denominator);
+        let (carry, scaled_low) = wide_product(low, scale);
+        let measured = (high * scale + carry, scaled_low);
+        let limit = u128::from(self.numerator) * denominator;
+        self.comparison
+            .is_broken(measured, wide_product(limit, limit))
+    }
+    #[cfg(test)]
+    pub(crate) fn wide_check(
+        self,
+        one: Option<ExactChromaticity>,
+        other: Option<ExactChromaticity>,
+    ) -> bool {
+        let (Some(one), Some(other)) = (one, other) else {
+            return true;
+        };
         // `distance^2 = n / d^2` against `(numerator / denominator)^2`,
         // cross-multiplied: `n * denominator^2` against
         // `(numerator * d)^2`. With `n` below 2^205 and `d` below 2^102 both

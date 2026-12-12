@@ -375,6 +375,184 @@ impl Integral {
     }
 }
 
+/// Side of one coarse tile in pixels, matching [`crate::bands::BAND_ROWS`].
+pub(crate) const COARSE_TILE: usize = crate::bands::BAND_ROWS;
+
+/// A `16×16`-tile integral image (`~33 KB` at 1080p) providing exact upper and
+/// lower bounds on every sliding window position before falling back to a
+/// full-resolution [`Integral`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CoarseTiles {
+    frame_width: usize,
+    frame_height: usize,
+    tile_w: usize,
+    tile_h: usize,
+    /// `(tile_h + 1)` rows of `(tile_w + 1)` prefix sums.
+    sums: Vec<u32>,
+}
+
+impl CoarseTiles {
+    /// Builds the coarse tile integral from per-band tile counts (`tile_h` bands,
+    /// each of length `tile_w`).
+    pub(crate) fn from_band_counts(
+        frame_width: usize,
+        frame_height: usize,
+        band_counts: &[Vec<u32>],
+    ) -> Self {
+        let tile_w = frame_width.div_ceil(COARSE_TILE);
+        let tile_h = frame_height.div_ceil(COARSE_TILE);
+        let stride = tile_w + 1;
+        let mut sums = vec![0_u32; stride * (tile_h + 1)];
+        for (ty, row_counts) in band_counts.iter().enumerate() {
+            let above_base = ty * stride;
+            let cur_base = (ty + 1) * stride;
+            let mut row_acc = 0_u32;
+            for (tx, &c) in row_counts.iter().enumerate() {
+                row_acc += c;
+                sums[cur_base + tx + 1] = sums[above_base + tx + 1] + row_acc;
+            }
+        }
+        Self {
+            frame_width,
+            frame_height,
+            tile_w,
+            tile_h,
+            sums,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn total(&self) -> u32 {
+        self.sums.last().copied().unwrap_or(0)
+    }
+
+    #[inline]
+    fn count(&self, tx0: usize, ty0: usize, tx1: usize, ty1: usize) -> u32 {
+        let stride = self.tile_w + 1;
+        let up_to = |tx: usize| self.sums[ty1 * stride + tx] - self.sums[ty0 * stride + tx];
+        up_to(tx1) - up_to(tx0)
+    }
+
+    /// Exact maximum upper bound across all positions of a `win_w × win_h` window.
+    #[expect(
+        clippy::similar_names,
+        reason = "tile coordinates and spans come in axis pairs (tx/ty, tw/th), the naming of count"
+    )]
+    pub(crate) fn max_window_upper_bound(&self, win_w: u32, win_h: u32) -> u32 {
+        if self.frame_width == 0 || self.frame_height == 0 {
+            return 0;
+        }
+        let w = clipped(win_w, self.frame_width);
+        let h = clipped(win_h, self.frame_height);
+        let max_tx = (self.frame_width - w) / COARSE_TILE;
+        let max_ty = (self.frame_height - h) / COARSE_TILE;
+        let tw_sup = (w + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let th_sup = (h + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let mut best = 0_u32;
+        for ty in 0..=max_ty {
+            let ty_end = (ty + th_sup).min(self.tile_h);
+            for tx in 0..=max_tx {
+                let tx_end = (tx + tw_sup).min(self.tile_w);
+                best = best.max(self.count(tx, ty, tx_end, ty_end));
+            }
+        }
+        best
+    }
+
+    /// Bound all windows that can pass the threshold and tie or beat
+    /// the best aligned tile rectangle that fits inside a window.
+    pub(crate) fn candidate_pixels(
+        &self,
+        win_w: u32,
+        win_h: u32,
+        exceeds: impl Fn(u32) -> bool,
+    ) -> Option<Bounds> {
+        let w = clipped(win_w, self.frame_width);
+        let h = clipped(win_h, self.frame_height);
+        let last_column = (self.frame_width - w) / COARSE_TILE;
+        let last_row = (self.frame_height - h) / COARSE_TILE;
+        let mut best = 0;
+        for ty in 0..=last_row {
+            for tx in 0..=last_column {
+                best = best.max(self.count(tx, ty, tx + w / COARSE_TILE, ty + h / COARSE_TILE));
+            }
+        }
+        let tw = (w + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let th = (h + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let mut left = self.tile_w;
+        let mut top = self.tile_h;
+        let mut right = 0;
+        let mut bottom = 0;
+        for ty in 0..=last_row {
+            let end_y = (ty + th).min(self.tile_h);
+            for tx in 0..=last_column {
+                let end_x = (tx + tw).min(self.tile_w);
+                let upper = self.count(tx, ty, end_x, end_y);
+                if upper >= best && exceeds(upper) {
+                    left = left.min(tx);
+                    top = top.min(ty);
+                    right = right.max(end_x);
+                    bottom = bottom.max(end_y);
+                }
+            }
+        }
+        let edge = |n| u32::try_from(n).expect("frame edges fit in 32 bits");
+        (right != 0).then(|| Bounds {
+            left: edge(left * COARSE_TILE),
+            top: edge(top * COARSE_TILE),
+            right: edge((right * COARSE_TILE).min(self.frame_width)),
+            bottom: edge((bottom * COARSE_TILE).min(self.frame_height)),
+        })
+    }
+
+    /// Decides whether any `win_w × win_h` window satisfies the monotone predicate
+    /// `exceeds` using coarse tile bounds alone: returns `Some(true)` if an aligned
+    /// lower bound already exceeds, `Some(false)` if no tile upper bound can exceed,
+    /// or `None` when exact full-resolution evaluation is needed.
+    #[expect(
+        clippy::similar_names,
+        reason = "tile coordinates and spans come in axis pairs (tx/ty, tw/th), the naming of count"
+    )]
+    pub(crate) fn any_window_exceeds(
+        &self,
+        win_w: u32,
+        win_h: u32,
+        exceeds: impl Fn(u32) -> bool,
+    ) -> Option<bool> {
+        if self.frame_width == 0 || self.frame_height == 0 {
+            return Some(exceeds(0));
+        }
+        let w = clipped(win_w, self.frame_width);
+        let h = clipped(win_h, self.frame_height);
+        let max_tx = (self.frame_width - w) / COARSE_TILE;
+        let max_ty = (self.frame_height - h) / COARSE_TILE;
+        let tw_sup = (w + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let th_sup = (h + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let tw_inf = w / COARSE_TILE;
+        let th_inf = h / COARSE_TILE;
+        let can_align = tw_inf > 0 && th_inf > 0;
+        let mut maybe = false;
+        for ty in 0..=max_ty {
+            let ty_end = (ty + th_sup).min(self.tile_h);
+            let y_aligned = can_align && ty * COARSE_TILE + h <= self.frame_height;
+            for tx in 0..=max_tx {
+                let tx_end = (tx + tw_sup).min(self.tile_w);
+                let ub = self.count(tx, ty, tx_end, ty_end);
+                if exceeds(ub) {
+                    if y_aligned && tx * COARSE_TILE + w <= self.frame_width {
+                        let lb = self.count(tx, ty, tx + tw_inf, ty + th_inf);
+                        if exceeds(lb) {
+                            return Some(true);
+                        }
+                    }
+                    maybe = true;
+                }
+            }
+        }
+        (!maybe).then_some(false)
+    }
+}
+
 /// A window side in pixels, no longer than the frame's.
 fn clipped(side: u32, frame_side: usize) -> usize {
     usize::try_from(side).map_or(frame_side, |side| side.min(frame_side))

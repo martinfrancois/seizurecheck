@@ -13,6 +13,8 @@ now does without being asked.
 
 Narrowed by [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md). The HTML report can use a picture retained when the analyzer observed a flash onset and reads the file again for missing pictures.
 
+Narrowed by [ADR 0393](0393-keep-thumbnails-for-the-html-report.md). The parallel check retains thumbnails for flash and pattern starts.
+
 ## Context and Problem Statement
 
 The HTML report shows a still frame for each failure, which the caller decodes

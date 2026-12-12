@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use super::clock::FrameNumber;
 use super::counting::Bounds;
-use crate::bands::Bands;
+use crate::bands::{Bands, same};
 use crate::conversion::CodeValues;
 use crate::photometry::component_changed;
 use crate::rule_set::{AreaLimit, FlashRule};
@@ -13,7 +13,7 @@ use crate::rule_set::{AreaLimit, FlashRule};
 /// The bounding rectangle of every change in displayed RGB, including changes
 /// that did not reach a flash threshold. A partial rectangle already over the
 /// area limit suffices to rule out a small rectangle for this picture.
-fn changed_bounds<C: CodeValues>(
+pub(crate) fn changed_bounds<C: CodeValues>(
     width: usize,
     first_row: usize,
     before: &[C],
@@ -27,7 +27,7 @@ fn changed_bounds<C: CodeValues>(
         .zip(now.chunks_exact(width))
         .enumerate()
     {
-        if old == new {
+        if same(old, new) {
             continue;
         }
         let moved = |(a, b): (&C, &C)| {

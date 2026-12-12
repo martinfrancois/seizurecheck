@@ -7,6 +7,7 @@
 
 use core::fmt;
 use core::num::NonZeroU32;
+use std::sync::{Arc, Mutex};
 
 use crate::colour::{ColourDescription, Matrix, Transfer};
 
@@ -312,6 +313,75 @@ impl Frame {
     /// The height in pixels, as an index into the rows.
     pub(crate) fn height(&self) -> usize {
         self.height
+    }
+
+    /// Consumes the frame and returns its owned sample buffers.
+    #[must_use]
+    pub fn into_pixels(self) -> Pixels {
+        self.pixels
+    }
+}
+
+/// Bounded pool of reusable `Vec<u16>` sample planes shared between a decoder and analyzer
+/// so decoded frames recycle warm virtual memory instead of triggering per-frame `mmap`/`munmap`.
+#[derive(Clone, Debug, Default)]
+pub struct PlanePool {
+    buffers: Arc<Mutex<Vec<Vec<u16>>>>,
+}
+
+impl PlanePool {
+    const MAX_CACHED: usize = 128;
+
+    /// Creates an empty plane pool.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns a cleared buffer with capacity at least `len`, reusing a pooled one when available.
+    #[must_use]
+    pub fn take(&self, len: usize) -> Vec<u16> {
+        let mut guard = self
+            .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pos) = guard
+            .iter()
+            .position(|buf| buf.capacity() >= len && buf.capacity() <= len.saturating_mul(2))
+        {
+            let mut buf = guard.swap_remove(pos);
+            buf.clear();
+            return buf;
+        }
+        drop(guard);
+        Vec::with_capacity(len)
+    }
+
+    /// Returns a sample plane buffer to the pool if capacity remains.
+    pub fn put(&self, mut buf: Vec<u16>) {
+        if buf.capacity() == 0 {
+            return;
+        }
+        let mut guard = self
+            .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() < Self::MAX_CACHED {
+            buf.clear();
+            guard.push(buf);
+        }
+    }
+
+    /// Returns all sample planes of `frame` to the pool.
+    pub fn put_frame(&self, frame: Frame) {
+        match frame.into_pixels() {
+            Pixels::PackedRgb(samples) => self.put(samples),
+            Pixels::PlanarYCbCr { y, cb, cr, .. } => {
+                self.put(y);
+                self.put(cb);
+                self.put(cr);
+            }
+        }
     }
 }
 

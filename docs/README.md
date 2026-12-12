@@ -235,7 +235,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is built one direction at a time
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
-- [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps.
+- [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
+- [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file.
+- [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
+- [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis.
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
@@ -351,7 +354,8 @@ The program:
   HTML report without being asked, in the working directory or else the temporary directory, and
   `--no-html` turns it off, narrowed by ADR 0362
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
-  from a second pass over the file, narrowed by ADR 0356 and ADR 0385
+  from a second pass over the file, narrowed by ADR 0356, ADR 0385 and ADR 0393
+- [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI retains for the HTML report.
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
   printed to a terminal replace control characters with their escapes, narrowed by ADR 0356 and
   ADR 0362

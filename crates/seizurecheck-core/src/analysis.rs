@@ -19,6 +19,8 @@
 // Every number here is compared with a limit of a standard.
 #![deny(clippy::float_arithmetic)]
 
+use std::sync::Arc;
+
 use crate::bands::Bands;
 use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
@@ -36,7 +38,9 @@ mod finish;
 mod join;
 mod parallel;
 pub use parallel::ParallelAnalyzer;
+mod pattern_async;
 mod red_cohorts;
+mod replay;
 mod result;
 mod rule_state;
 mod setup;
@@ -45,6 +49,9 @@ mod stages;
 mod tier;
 
 use counting::CountingStage;
+use pattern_async::{
+    AsyncPatternBounds, BoundStageSnapshot, PreScanJob, PreScanOut, StagePreScanPlan,
+};
 use rule_state::{RuleState, frame_pixels};
 use setup::Lengths;
 use spans::Gate;
@@ -59,6 +66,13 @@ pub use result::{
     Analysis, AnalysisError, CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit,
     RuleSetResult, Stages, Verdict, Warning, WarningKind, not_checked,
 };
+
+/// The bound of each pattern stage as `(dropped, young, on_screen)`, or `None` when detailed history is
+/// required, and the evicted luminance planes, each with its photometry stage.
+type PatternBounds = (
+    Option<Vec<(crate::pattern::Dropped, u64, u64)>>,
+    Vec<(usize, Arc<Vec<u32>>)>,
+);
 
 /// One pattern detector slot: either active or standing in behind another whose
 /// critical difference agrees on every luminance pair seen so far.
@@ -143,7 +157,7 @@ pub struct Analyzer {
     rules: Vec<RuleState>,
     /// The bands that conversion, photometry, detection and counting split
     /// the frame into, and the threads that work on them.
-    bands: Bands,
+    bands: Arc<Bands>,
     /// The boxes in which the transitions of a flash area are held against
     /// each other.
     boxes: Boxes,
@@ -157,6 +171,8 @@ pub struct Analyzer {
     gate: Gate,
     /// The staging plane the pattern detectors share.
     pattern_staging: Staging,
+    /// Optional frame-parallel worker pool for pattern-bound pre-scans.
+    async_pattern: Option<AsyncPatternBounds>,
     /// The lengths of the lists of states and stages before the states that
     /// measure HDR content with the numbers for SDR content, while there are
     /// such states.
@@ -166,25 +182,24 @@ pub struct Analyzer {
     /// that holds only the frames read
     /// (`docs/adr/0214-the-last-frame-lasts-as-long-as-the-file-says.md`).
     margin_end: Option<Timestamp>,
+    /// The pattern bound results held back behind inconclusive frames, when a detailed pass
+    /// over stretches of the video can settle them.
+    ledger: Option<Box<replay::Ledger>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// The stages included in this measurement.
 enum MeasurementPass {
     #[default]
-    /// Measure flashes and patterns.
+    /// Measure flashes and patterns in full detail.
     Both,
-    /// Measure flash and scene changes.
-    Flash,
-    /// Prove area limits from the spatial and temporal bounds.
-    Bounds,
     /// Measure flashes and prove the pattern limits from their shared photometry.
     FlashAndBounds,
 }
 
 impl MeasurementPass {
     const fn uses_bounds(self) -> bool {
-        matches!(self, Self::Bounds | Self::FlashAndBounds)
+        matches!(self, Self::FlashAndBounds)
     }
 }
 
@@ -232,81 +247,427 @@ impl Analyzer {
             return;
         }
         self.part_from_pattern_stand_ins();
+        let snapshots = self.pattern_bound_snapshots();
+        let limits = self.pattern_area_limits();
+        let pixels = frame_pixels(self.frame);
+        let offered_end = self
+            .offered_end
+            .filter(|t| t.time_base == timestamp.time_base && t.pts > timestamp.pts)
+            .map(|t| i128::from(t.pts));
         let timeline = self
             .timeline
             .as_ref()
             .expect("the newest timestamp was pushed");
+        let (result, recycled) = run_pattern_bounds(
+            &mut self.patterns,
+            &mut self.pattern_staging,
+            number,
+            timeline,
+            offered_end,
+            &snapshots,
+            &limits,
+            pixels,
+            &self.bands,
+        );
+        drop(snapshots);
+        for (photometry, plane) in recycled {
+            self.photometries[photometry].luminance.recycle(plane);
+        }
+        self.apply_pattern_bounds(number, timestamp, pixels, result);
+    }
+
+    /// Enables asynchronous frame-parallel pattern-bound pre-scans up to `workers` concurrent tasks.
+    pub(super) fn enable_async_pattern_bounds(&mut self, workers: usize) {
+        if self.patterns.is_empty() {
+            return;
+        }
+        self.async_pattern = Some(AsyncPatternBounds::new(
+            workers,
+            self.frame.width,
+            Arc::clone(&self.bands),
+        ));
+    }
+
+    /// Waits for all in-flight asynchronous pattern-bound pre-scans and applies them in order.
+    pub(super) fn flush_async_pattern_bounds(&mut self) {
+        self.drain_async_pattern_bounds(true);
+    }
+
+    /// Drains ready asynchronous pattern-bound results (`blocking == false`), or blocks until all
+    /// submitted frames have been applied in strict frame order (`blocking == true`).
+    fn drain_async_pattern_bounds(&mut self, blocking: bool) {
+        loop {
+            let next = {
+                let Some(pool) = self.async_pattern.as_mut() else {
+                    return;
+                };
+                if blocking {
+                    pool.take_next_blocking()
+                } else {
+                    pool.try_take_ready()
+                }
+            };
+            let Some(done) = next else {
+                return;
+            };
+            self.apply_prescanned_pattern_frame(done);
+        }
+    }
+
+    fn needs_pattern_stand_in_change(&self) -> bool {
+        for stage in &self.patterns {
+            if let Some(stand_in) = stage.stand_in {
+                let stage_critical = stage.key.critical_difference;
+                let stand_in_critical = self.patterns[stand_in.index].key.critical_difference;
+                let photometry = &self.photometries[stage.key.photometry];
+                if stand_in_critical.can_disagree_within(
+                    stage_critical,
+                    photometry.min_at_or_above(stand_in.cutoff),
+                    photometry.video_max_luminance,
+                ) {
+                    return true;
+                }
+            }
+            if stage.synced_with_peer
+                && let Some(peer) = stage.peer
+            {
+                let stage_critical = stage.key.critical_difference;
+                let peer_critical = self.patterns[peer.index].key.critical_difference;
+                let photometry = &self.photometries[stage.key.photometry];
+                if peer_critical.can_disagree_within(
+                    stage_critical,
+                    photometry.frame_min_at_or_above(peer.cutoff),
+                    photometry.frame_max_luminance,
+                ) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn build_prescan_plans(&self, snapshots: &[BoundStageSnapshot]) -> Vec<StagePreScanPlan> {
+        let mut handled = vec![false; self.patterns.len()];
+        let mut plans = Vec::with_capacity(self.patterns.len());
+        for index in 0..self.patterns.len() {
+            if handled[index] {
+                continue;
+            }
+            let snap = &snapshots[index];
+            let stage = &self.patterns[index];
+            if stage.detector.is_none() || snap.repeated || snap.peer_index.is_some() {
+                handled[index] = true;
+                continue;
+            }
+            let paired_follower = ((index + 1)..self.patterns.len()).find(|&other| {
+                !handled[other]
+                    && self.patterns[other].detector.is_some()
+                    && self.patterns[other]
+                        .peer
+                        .is_some_and(|peer| peer.index == index)
+                    && snapshots[other].peer_index.is_none()
+                    && !snapshots[other].repeated
+                    && snapshots[other].photometry == snap.photometry
+                    && self.patterns[other].key.least_pairs == stage.key.least_pairs
+            });
+            if let Some(follower) = paired_follower {
+                let cutoff = self.patterns[follower]
+                    .peer
+                    .expect("paired follower has a peer")
+                    .cutoff;
+                plans.push(StagePreScanPlan::Pair {
+                    first_idx: index,
+                    second_idx: follower,
+                    cutoff,
+                    crit_a: stage.key.critical_difference,
+                    crit_b: self.patterns[follower].key.critical_difference,
+                    band: stage.band,
+                    least_pairs: stage.key.least_pairs,
+                    checkerboards_exempt_a: stage.key.checkerboards_exempt,
+                    checkerboards_exempt_b: self.patterns[follower].key.checkerboards_exempt,
+                });
+                handled[index] = true;
+                handled[follower] = true;
+            } else {
+                plans.push(StagePreScanPlan::Single {
+                    stage_idx: index,
+                    critical: stage.key.critical_difference,
+                    band: stage.band,
+                    least_pairs: stage.key.least_pairs,
+                    checkerboards_exempt: stage.key.checkerboards_exempt,
+                });
+                handled[index] = true;
+            }
+        }
+        plans
+    }
+
+    fn apply_prescanned_pattern_frame(&mut self, done: PreScanOut) {
+        let PreScanOut {
+            number,
+            timestamp,
+            offered_end,
+            snapshots,
+            prescanned,
+            cancelled,
+            restart,
+        } = done;
+        if cancelled || self.unresolved {
+            for snap in snapshots {
+                self.photometries[snap.photometry]
+                    .luminance
+                    .recycle(snap.luminance);
+            }
+            return;
+        }
+        let limits = self.pattern_area_limits();
         let pixels = frame_pixels(self.frame);
-        let limits: Vec<_> = self
-            .rules
+        let timeline = self
+            .timeline
+            .as_ref()
+            .expect("timeline holds every submitted frame");
+        let can_probe = self
+            .ledger
+            .as_ref()
+            .is_some_and(|ledger| ledger.worth_probing(number))
+            && self
+                .rules
+                .iter()
+                .filter_map(|r| r.rule_set.pattern)
+                .all(|p| {
+                    p.changing_pairs == 6 && !p.stationary_area.is_exceeded(pixels * 2 / 5, pixels)
+                });
+        let (result, recycled) = apply_prescanned_bounds(
+            can_probe,
+            &mut self.patterns,
+            &mut self.pattern_staging,
+            number,
+            timeline,
+            offered_end,
+            &snapshots,
+            prescanned,
+            &limits,
+            pixels,
+            &self.bands,
+        );
+        self.note_restart(number, &snapshots, result.is_some(), restart);
+        for snap in snapshots {
+            self.photometries[snap.photometry]
+                .luminance
+                .recycle(snap.luminance);
+        }
+        for (photometry, plane) in recycled {
+            self.photometries[photometry].luminance.recycle(plane);
+        }
+        self.apply_pattern_bounds(number, timestamp, pixels, result);
+        if let (Some(pool), Some(ledger)) = (&self.async_pattern, &self.ledger) {
+            pool.detailed(ledger.detailed_run());
+        }
+        if self.unresolved
+            && let Some(pool) = &self.async_pattern
+        {
+            pool.cancel();
+        }
+    }
+
+    /// Runs Flash detection/admission/counting concurrently with `check_pattern_bounds`
+    /// on the shared thread pool, or via the asynchronous frame-parallel pattern workers
+    /// when configured, then applies both results in deterministic order.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "takes the pattern stages, runs the flash steps beside the pattern bounds, inline or on the asynchronous workers, and applies both in frame order; the two paths share the taken stages and the timeline"
+    )]
+    fn analyse_flash_and_bounds(&mut self, number: FrameNumber, at: FrameTime, need_detect: bool) {
+        let timestamp = at.timestamp;
+        let timeline = self
+            .timeline
+            .get_or_insert_with(|| Timeline::new(timestamp.time_base));
+        timeline.push(timestamp.pts);
+        let pattern_number = timeline.frames();
+        if self.unresolved {
+            if let Some(pool) = &self.async_pattern {
+                pool.cancel();
+            }
+            if need_detect {
+                self.detect_transitions(number);
+            }
+            self.track_scene_changes(number, at);
+            self.admit_and_count(number, at);
+            return;
+        }
+        if self.async_pattern.is_some() {
+            if self.needs_pattern_stand_in_change() {
+                self.flush_async_pattern_bounds();
+                if self.unresolved {
+                    if need_detect {
+                        self.detect_transitions(number);
+                    }
+                    self.track_scene_changes(number, at);
+                    self.admit_and_count(number, at);
+                    return;
+                }
+                self.part_from_pattern_stand_ins();
+            }
+            // Enforce bounded in-flight memory before submitting another frame.
+            while self
+                .async_pattern
+                .as_ref()
+                .is_some_and(AsyncPatternBounds::is_full)
+            {
+                let next = self
+                    .async_pattern
+                    .as_mut()
+                    .and_then(AsyncPatternBounds::take_next_blocking);
+                let Some(done) = next else {
+                    break;
+                };
+                self.apply_prescanned_pattern_frame(done);
+                if self.unresolved {
+                    if need_detect {
+                        self.detect_transitions(number);
+                    }
+                    self.track_scene_changes(number, at);
+                    self.admit_and_count(number, at);
+                    return;
+                }
+            }
+            let snapshots = self.pattern_bound_snapshots();
+            let plans = self.build_prescan_plans(&snapshots);
+            let limits: Arc<[crate::rule_set::AreaLimit]> = self.pattern_area_limits().into();
+            let pixels = frame_pixels(self.frame);
+            let offered_end = self
+                .offered_end
+                .filter(|t| t.time_base == timestamp.time_base && t.pts > timestamp.pts)
+                .map(|t| i128::from(t.pts));
+            let restart = self.restart_after_newest();
+            if let Some(pool) = self.async_pattern.as_mut() {
+                pool.submit(PreScanJob {
+                    number: pattern_number,
+                    timestamp,
+                    offered_end,
+                    snapshots,
+                    plans,
+                    limits,
+                    pixels,
+                    restart,
+                });
+            }
+            if need_detect {
+                self.detect_transitions(number);
+            }
+            self.track_scene_changes(number, at);
+            self.admit_and_count(number, at);
+            self.drain_async_pattern_bounds(false);
+            return;
+        }
+        self.part_from_pattern_stand_ins();
+        let snapshots = self.pattern_bound_snapshots();
+        let limits = self.pattern_area_limits();
+        let pixels = frame_pixels(self.frame);
+        let offered_end = self
+            .offered_end
+            .filter(|t| t.time_base == timestamp.time_base && t.pts > timestamp.pts)
+            .map(|t| i128::from(t.pts));
+        let mut patterns = core::mem::take(&mut self.patterns);
+        let mut pattern_staging = core::mem::take(&mut self.pattern_staging);
+        let timeline = self
+            .timeline
+            .take()
+            .expect("the newest timestamp was pushed");
+        let bands = Arc::clone(&self.bands);
+        let ((), (result, recycled)) = bands.join(
+            || {
+                if need_detect {
+                    self.detect_transitions(number);
+                }
+                self.track_scene_changes(number, at);
+                self.admit_and_count(number, at);
+            },
+            || {
+                run_pattern_bounds(
+                    &mut patterns,
+                    &mut pattern_staging,
+                    pattern_number,
+                    &timeline,
+                    offered_end,
+                    &snapshots,
+                    &limits,
+                    pixels,
+                    &bands,
+                )
+            },
+        );
+        self.patterns = patterns;
+        self.pattern_staging = pattern_staging;
+        self.timeline = Some(timeline);
+        drop(snapshots);
+        for (photometry, plane) in recycled {
+            self.photometries[photometry].luminance.recycle(plane);
+        }
+        self.apply_pattern_bounds(pattern_number, timestamp, pixels, result);
+    }
+
+    fn pattern_area_limits(&self) -> Vec<crate::rule_set::AreaLimit> {
+        self.rules
             .iter()
             .filter_map(|r| r.rule_set.pattern)
             .flat_map(|p| [p.stationary_area, p.changing_area])
-            .collect();
-        let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
-        let mut bounds = Vec::<(crate::pattern::Dropped, u64)>::new();
-        for stage in &mut self.patterns {
-            let result = if let Some(detector) = stage.detector.as_mut() {
+            .collect()
+    }
+
+    fn pattern_bound_snapshots(&self) -> Vec<BoundStageSnapshot> {
+        self.patterns
+            .iter()
+            .map(|stage| {
                 let photo = &self.photometries[stage.key.photometry];
-                let Some(areas) = detector.check_bound(
-                    number,
-                    timeline,
-                    self.offered_end
-                        .filter(|t| t.time_base == timestamp.time_base && t.pts > timestamp.pts)
-                        .map(|t| i128::from(t.pts)),
-                    photo.luminance.now(),
-                    (photo.frame_min_luminance, photo.frame_max_luminance),
-                    photo.same_luminance_as_before,
-                    &self.bands,
-                    &mut self.pattern_staging,
-                    exceeds,
-                ) else {
-                    self.unresolved = true;
-                    return;
-                };
-                areas
-            } else {
-                bounds[stage
-                    .stand_in
-                    .expect("an inactive detector has a stand-in")
-                    .index]
-            };
-            bounds.push(result);
-        }
+                let peer_agrees = stage.peer.is_some_and(|peer| {
+                    let peer_stage = &self.patterns[peer.index];
+                    !peer_stage.key.critical_difference.can_disagree_within(
+                        stage.key.critical_difference,
+                        photo.frame_min_at_or_above(peer.cutoff),
+                        photo.frame_max_luminance,
+                    )
+                });
+                BoundStageSnapshot {
+                    photometry: stage.key.photometry,
+                    luminance: photo
+                        .luminance
+                        .now_arc()
+                        .expect("current frame luminance exists"),
+                    block_ranges: Arc::clone(&photo.block_ranges),
+                    range: (photo.frame_min_luminance, photo.frame_max_luminance),
+                    repeated: photo.same_luminance_as_before,
+                    peer_index: peer_agrees
+                        .then(|| stage.peer.expect("peer_agrees implies peer").index),
+                }
+            })
+            .collect()
+    }
+
+    fn apply_pattern_bounds(
+        &mut self,
+        number: u32,
+        timestamp: Timestamp,
+        pixels: u64,
+        result: Option<Vec<(crate::pattern::Dropped, u64, u64)>>,
+    ) {
         let reported = self.gate.reports(FrameTime {
             frame: self.gate.position(number),
             timestamp,
         });
-        for rule in &mut self.rules {
-            if let Some(state) = &mut rule.pattern {
-                let (dropped, young) = bounds[state.detector];
-                state.track_dropped(number, dropped, pixels, reported);
-                // A certified frame has too few mature pixels to discard an open short exposure.
-                state.track_short(number, young, 0, pixels, reported);
-            }
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.hold(number, reported, result);
+            self.drain_ledger();
+        } else if let Some(bounds) = result {
+            track_bounds(&mut self.rules, number, reported, pixels, &bounds);
+        } else {
+            self.unresolved = true;
         }
     }
 
     /// Chooses which stages this worker measures.
     fn measure_part(&mut self, pass: MeasurementPass) {
         self.pass = pass;
-        if pass == MeasurementPass::Flash {
-            self.patterns.clear();
-            for rule in &mut self.rules {
-                rule.pattern = None;
-            }
-        }
-    }
-
-    /// Transfers the pattern history of these same rules and frames.
-    fn receive_patterns(&mut self, source: Self) {
-        assert!(source.pattern_bounds_resolved());
-        self.patterns = source.patterns;
-        self.timeline = source.timeline;
-        for (rule, other) in self.rules.iter_mut().zip(source.rules) {
-            assert_eq!(rule.rule_set.id, other.rule_set.id);
-            rule.pattern = other.pattern;
-        }
     }
 
     /// Drops the states that measure HDR content with the numbers for SDR
@@ -323,6 +684,7 @@ impl Analyzer {
         {
             return;
         }
+        self.flush_async_pattern_bounds();
         self.rules.truncate(before.rules);
         self.detections.truncate(before.detections);
         self.red_detections.truncate(before.red_detections);
@@ -407,6 +769,9 @@ impl Analyzer {
                 .is_some_and(|expected| expected != frame.timestamp())
         {
             self.unresolved = true;
+            if let Some(pool) = &self.async_pattern {
+                pool.cancel();
+            }
         }
         self.offered_end = next;
         let Some(limits) = &mut self.limits else {
@@ -471,14 +836,23 @@ impl Analyzer {
             })?;
 
         let keep_from = self.oldest_frame_reached();
-        self.measure(frame, number, keep_from);
+        let fused_detected = self.measure_and_detect_fused(frame, number, keep_from);
+        if !fused_detected {
+            self.measure(frame, number, keep_from);
+        }
         self.drop_the_sdr_numbers_once_exceeded();
-        if self.pass == MeasurementPass::Bounds {
-            self.check_pattern_bounds(frame.timestamp());
+        if self.pass == MeasurementPass::FlashAndBounds && !self.patterns.is_empty() {
+            let at = FrameTime {
+                frame: position,
+                timestamp: frame.timestamp(),
+            };
+            self.analyse_flash_and_bounds(number, at, !fused_detected);
             self.frames += 1;
             return Ok(());
         }
-        self.detect_transitions(number);
+        if !fused_detected {
+            self.detect_transitions(number);
+        }
         let at = FrameTime {
             frame: position,
             timestamp: frame.timestamp(),
@@ -487,8 +861,7 @@ impl Analyzer {
         // Detection and counting work on bands of rows. Admission runs between them on the
         // whole frame, so a step that needs sums over the whole frame belongs there. The
         // photometry history still holds the frame before, which every lookback reaches.
-        self.admit_transitions(number, at);
-        self.count_runs(false);
+        self.admit_and_count(number, at);
         if self.pass == MeasurementPass::FlashAndBounds {
             self.check_pattern_bounds(frame.timestamp());
         } else {
@@ -513,6 +886,19 @@ impl Analyzer {
     /// Measures the patterns of the frame before, which ends where the frame
     /// at `timestamp` starts, then scans the newest frame for patterns.
     fn check_patterns(&mut self, timestamp: Timestamp) {
+        self.check_patterns_keeping(timestamp, None);
+    }
+
+    /// [`Self::check_patterns`], keeping the patterns measured in `kept` when given.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the direct and replay passes advance the same pattern stages in frame order"
+    )]
+    fn check_patterns_keeping(
+        &mut self,
+        timestamp: Timestamp,
+        kept: Option<&mut Vec<replay::Replayed>>,
+    ) {
         if self.patterns.is_empty() {
             return;
         }
@@ -532,6 +918,7 @@ impl Analyzer {
                 detector.repeat(number, photometry.luminance.now());
             }
         }
+        let replaying = kept.is_some();
         let frame_pixels = frame_pixels(self.frame);
         measure_patterns(
             &mut self.patterns,
@@ -541,48 +928,104 @@ impl Analyzer {
             frame_pixels,
             self.gate,
             &self.bands,
+            kept,
         );
         self.part_from_pattern_stand_ins();
         let timeline = self
             .timeline
             .as_ref()
             .expect("the timeline was created above");
-        for index in 0..self.patterns.len() {
-            let (before, after) = self.patterns.split_at_mut(index);
-            let stage = &mut after[0];
-            let Some(detector) = stage.detector.as_mut() else {
-                continue;
-            };
-            let photometry = &self.photometries[stage.key.photometry];
-            let shared = stage.peer.and_then(|peer| {
-                let peer_stage = &before[peer.index];
-                let within_frame_disagrees =
-                    peer_stage.key.critical_difference.can_disagree_within(
-                        stage.key.critical_difference,
-                        photometry.frame_min_at_or_above(peer.cutoff),
+        // Each family reads its own maps and shares one set of scan buffers.
+        // A detector follows its peer immediately so it can reuse the chains.
+        let family = |i: usize, stage: &PatternStage| stage.peer.map_or(i, |p| p.index);
+        let mut order: Vec<_> = self.patterns.iter_mut().enumerate().collect();
+        order.sort_by_key(|(i, stage)| family(*i, stage));
+        let groups = order
+            .chunk_by_mut(|(i, a), (j, b)| family(*i, a) == family(*j, b))
+            .collect::<Vec<_>>();
+        let photometries = &self.photometries;
+        let pool = &self.bands;
+        let scan = |staging: &mut Staging, group: &mut [(usize, &mut PatternStage)]| {
+            let mut previous = None;
+            for position in 0..group.len() {
+                let (before, after) = group.split_at_mut(position);
+                let (index, stage) = &mut after[0];
+                let Some(detector) = stage.detector.as_mut() else {
+                    continue;
+                };
+                let photometry = &photometries[stage.key.photometry];
+                let shared = stage.peer.and_then(|peer| {
+                    let peer_stage = &before[0].1;
+                    let within_frame_disagrees =
+                        peer_stage.key.critical_difference.can_disagree_within(
+                            stage.key.critical_difference,
+                            photometry.frame_min_at_or_above(peer.cutoff),
+                            photometry.frame_max_luminance,
+                        );
+                    (!within_frame_disagrees).then(|| SharedPeer {
+                        detector: peer_stage
+                            .detector
+                            .as_ref()
+                            .expect("a peer pattern detector is active"),
+                        synced_state: stage.synced_with_peer,
+                    })
+                });
+                let critical = stage.key.critical_difference;
+                detector.reuse_min = stage.peer.and_then(|peer| {
+                    if previous != Some(peer.index)
+                        || shared.is_some()
+                        || critical.bright_state_contrast.is_some()
+                        || before[0]
+                            .1
+                            .key
+                            .critical_difference
+                            .bright_state_contrast
+                            .is_some()
+                    {
+                        return None;
+                    }
+                    peer.cutoff.checked_add(
+                        critical
+                            .least_change_cd_m2
+                            .checked_mul(crate::photometry::LUMINANCE_UNITS_PER_CD_M2)?,
+                    )
+                });
+                previous = (stage.peer.is_none()
+                    && !photometry.same_luminance_as_before
+                    && critical.has_possible_edge(
+                        photometry.frame_min_luminance,
                         photometry.frame_max_luminance,
-                    );
-                (!within_frame_disagrees).then(|| SharedPeer {
-                    detector: peer_stage
-                        .detector
-                        .as_ref()
-                        .expect("a peer pattern detector is active"),
-                    synced_state: stage.synced_with_peer,
-                })
-            });
-            detector.scan_with_peer(
-                number,
-                photometry.luminance.now(),
-                photometry.same_luminance_as_before,
-                (
-                    photometry.frame_min_luminance,
-                    photometry.frame_max_luminance,
-                ),
-                timeline,
-                &self.bands,
-                &mut self.pattern_staging,
-                shared,
-            );
+                    ))
+                .then_some(*index);
+                detector.scan_with_peer(
+                    number,
+                    photometry.luminance.now(),
+                    photometry.same_luminance_as_before,
+                    (
+                        photometry.frame_min_luminance,
+                        photometry.frame_max_luminance,
+                    ),
+                    timeline,
+                    pool,
+                    staging,
+                    shared,
+                );
+                detector.reuse_min = None;
+                detector.check_trial(
+                    number,
+                    photometry.same_luminance_as_before,
+                    timeline,
+                    shared.filter(|s| s.synced_state).map(|s| s.detector),
+                );
+            }
+        };
+        if replaying && groups.len() > 1 && !pool.is_single_threaded() && frame_pixels <= 2_100_000
+        {
+            pool.run_scratch(groups, Staging::default, scan);
+        } else {
+            for group in groups {
+                scan(&mut self.pattern_staging, group);
+            }
         }
     }
 
@@ -640,6 +1083,240 @@ impl Analyzer {
     }
 }
 
+/// Applies pre-scanned spatial pattern-bound results for frame `number` in strict frame order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pattern stages, shared staging, timeline, snapshots, prescanned bounds, limits and pool"
+)]
+fn apply_prescanned_bounds(
+    can_probe: bool,
+    patterns: &mut [PatternStage],
+    staging: &mut Staging,
+    number: u32,
+    timeline: &Timeline,
+    offered_end: Option<i128>,
+    snapshots: &[BoundStageSnapshot],
+    mut prescanned: Vec<Option<crate::pattern::PreScanned>>,
+    limits: &[crate::rule_set::AreaLimit],
+    pixels: u64,
+    bands: &Bands,
+) -> PatternBounds {
+    let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
+    let mut bounds: Vec<Option<(crate::pattern::Dropped, u64, u64)>> = vec![None; patterns.len()];
+    let mut recycled_all = Vec::new();
+    let mut recycled_stage = Vec::new();
+    for index in 0..patterns.len() {
+        let snap = &snapshots[index];
+        let (before, after) = patterns.split_at_mut(index);
+        let stage = &mut after[0];
+        let result = if let Some(detector) = stage.detector.as_mut() {
+            recycled_stage.clear();
+            detector.begin_probe(
+                number,
+                &snap.luminance,
+                can_probe && !snap.repeated,
+                &mut recycled_stage,
+            );
+            let areas = if let Some(ps) = prescanned[index].take() {
+                detector.apply_prescanned_bound(
+                    number,
+                    timeline,
+                    offered_end,
+                    &snap.luminance,
+                    &snap.block_ranges,
+                    ps,
+                    bands,
+                    staging,
+                    &mut recycled_stage,
+                    &exceeds,
+                )
+            } else {
+                let peer = snap.peer_index.map(|peer_idx| {
+                    before[peer_idx]
+                        .detector
+                        .as_ref()
+                        .expect("an agreeing peer pattern detector is active")
+                });
+                detector.check_bound(
+                    number,
+                    timeline,
+                    offered_end,
+                    &snap.luminance,
+                    &snap.block_ranges,
+                    snap.range,
+                    snap.repeated,
+                    peer,
+                    bands,
+                    staging,
+                    &mut recycled_stage,
+                    &exceeds,
+                )
+            };
+            for plane in recycled_stage.drain(..) {
+                recycled_all.push((snap.photometry, plane));
+            }
+            areas.map(|(d, y)| (d, y, detector.certified_mature(number)))
+        } else {
+            bounds[stage
+                .stand_in
+                .expect("an inactive detector has a stand-in")
+                .index]
+        };
+        bounds[index] = result;
+    }
+    (bounds.into_iter().collect(), recycled_all)
+}
+
+/// Evaluates all pattern bounds for frame `number`, returning either per-stage
+/// `(dropped, young)` results or `None` when detailed history is required, plus
+/// evicted luminance planes to return to photometry reuse pools.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pattern stages, shared staging, timeline, snapshots, limits and thread pool"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the pattern stages in order, where a stage reuses a peer, fuses its scan with a follower or scans alone; the cases share the split stage borrows and the recycled planes"
+)]
+fn run_pattern_bounds(
+    patterns: &mut [PatternStage],
+    staging: &mut Staging,
+    number: u32,
+    timeline: &Timeline,
+    offered_end: Option<i128>,
+    snapshots: &[BoundStageSnapshot],
+    limits: &[crate::rule_set::AreaLimit],
+    pixels: u64,
+    bands: &Bands,
+) -> PatternBounds {
+    let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
+    let mut bounds: Vec<Option<(crate::pattern::Dropped, u64)>> = vec![None; patterns.len()];
+    let mut evaluated = vec![false; patterns.len()];
+    let mut recycled_all = Vec::new();
+    let mut recycled_stage = Vec::new();
+    for index in 0..patterns.len() {
+        if evaluated[index] {
+            continue;
+        }
+        evaluated[index] = true;
+        let snap = &snapshots[index];
+        // When a bright frame prevents whole-frame peer reuse for a following detector on the
+        // same luminance plane (e.g. ITU-R BT.1702-3 + NHK/JBA on BT.1886), fuse both scans
+        // so non-row gathers and agreeing lines run once.
+        let paired_follower = if patterns[index].detector.is_some() && !snap.repeated {
+            let least_a = patterns[index].key.least_pairs;
+            ((index + 1)..patterns.len()).find(|&other| {
+                !evaluated[other]
+                    && patterns[other].detector.is_some()
+                    && patterns[other].peer.is_some_and(|peer| peer.index == index)
+                    && snapshots[other].peer_index.is_none()
+                    && !snapshots[other].repeated
+                    && snapshots[other].photometry == snap.photometry
+                    && patterns[other].key.least_pairs == least_a
+            })
+        } else {
+            None
+        };
+        if let Some(follower) = paired_follower {
+            let cutoff = patterns[follower]
+                .peer
+                .expect("paired follower has a peer")
+                .cutoff;
+            let (left, right) = patterns.split_at_mut(follower);
+            let first = left[index]
+                .detector
+                .as_mut()
+                .expect("first paired detector is active");
+            let second = right[0]
+                .detector
+                .as_mut()
+                .expect("second paired detector is active");
+            recycled_stage.clear();
+            let areas = crate::pattern::PatternDetector::check_bound_pair(
+                first,
+                second,
+                cutoff,
+                number,
+                timeline,
+                offered_end,
+                &snap.luminance,
+                &snap.block_ranges,
+                snap.range,
+                bands,
+                staging,
+                &mut recycled_stage,
+                &exceeds,
+            );
+            for plane in recycled_stage.drain(..) {
+                recycled_all.push((snap.photometry, plane));
+            }
+            let (res_a, res_b) = areas.map_or((None, None), |(a, b)| (Some(a), Some(b)));
+            bounds[index] = res_a;
+            bounds[follower] = res_b;
+            evaluated[follower] = true;
+            continue;
+        }
+        let (before, after) = patterns.split_at_mut(index);
+        let stage = &mut after[0];
+        let result = if let Some(detector) = stage.detector.as_mut() {
+            let peer = snap.peer_index.map(|peer_idx| {
+                before[peer_idx]
+                    .detector
+                    .as_ref()
+                    .expect("an agreeing peer pattern detector is active")
+            });
+            recycled_stage.clear();
+            let areas = detector.check_bound(
+                number,
+                timeline,
+                offered_end,
+                &snap.luminance,
+                &snap.block_ranges,
+                snap.range,
+                snap.repeated,
+                peer,
+                bands,
+                staging,
+                &mut recycled_stage,
+                &exceeds,
+            );
+            for plane in recycled_stage.drain(..) {
+                recycled_all.push((snap.photometry, plane));
+            }
+            areas
+        } else {
+            bounds[stage
+                .stand_in
+                .expect("an inactive detector has a stand-in")
+                .index]
+        };
+        bounds[index] = result;
+    }
+    (
+        bounds
+            .into_iter()
+            .map(|b| b.map(|(d, y)| (d, y, 0)))
+            .collect(),
+        recycled_all,
+    )
+}
+
+/// Hands the bound results of frame `number` to the rule sets that read patterns.
+fn track_bounds(
+    rules: &mut [RuleState],
+    number: u32,
+    reported: bool,
+    pixels: u64,
+    bounds: &[(crate::pattern::Dropped, u64, u64)],
+) {
+    for rule in rules {
+        if let Some(state) = &mut rule.pattern {
+            let (dropped, young, mature) = bounds[state.detector];
+            state.track_below_limits(number, dropped, young, mature, pixels, reported);
+        }
+    }
+}
+
 /// The index of the pattern stage currently serving `index`.
 fn pattern_for(stages: &[PatternStage], index: usize) -> usize {
     stages[index]
@@ -650,7 +1327,12 @@ fn pattern_for(stages: &[PatternStage], index: usize) -> usize {
 /// Measures the patterns of the frame each detector scanned last, which
 /// ended at `end` in ticks of the timeline, and hands them to the rule sets
 /// that read the detector, with whether `gate` reports the frame. The
-/// pixels are measured on the threads of `bands`.
+/// pixels are measured on the threads of `bands`. With `kept`, the
+/// patterns go there instead, for rule sets of another analysis.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "detectors, their readers, the frame's end and size, the gate, threads and the replay's list"
+)]
 fn measure_patterns(
     detectors: &mut [PatternStage],
     rules: &mut [RuleState],
@@ -659,10 +1341,14 @@ fn measure_patterns(
     frame_pixels: u64,
     gate: Gate,
     bands: &Bands,
+    kept: Option<&mut Vec<replay::Replayed>>,
 ) {
     let mapping: Vec<usize> = (0..detectors.len())
         .map(|index| pattern_for(detectors, index))
         .collect();
+    let mut replayed = kept
+        .is_some()
+        .then(|| replay::Replayed::new(mapping.clone()));
     for index in 0..detectors.len() {
         let (before, after) = detectors.split_at_mut(index);
         let stage = &mut after[0];
@@ -681,6 +1367,10 @@ fn measure_patterns(
         else {
             continue;
         };
+        if let Some(replayed) = &mut replayed {
+            replayed.keep(index, measured.to_owned());
+            continue;
+        }
         let reported = gate.reports(FrameTime {
             frame: gate.position(measured.number),
             timestamp: timeline.timestamp(measured.number),
@@ -690,6 +1380,11 @@ fn measure_patterns(
                 state.track(&measured, frame_pixels, reported);
             }
         }
+    }
+    if let (Some(kept), Some(replayed)) = (kept, replayed)
+        && !replayed.is_empty()
+    {
+        kept.push(replayed);
     }
 }
 
