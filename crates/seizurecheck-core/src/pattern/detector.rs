@@ -111,6 +111,10 @@ pub(crate) struct PatternDetector {
     tiles: Tiles,
     map: Vec<MapPixel>,
     recent: bounds::RecentPlanes,
+    /// Whether `first` and `last` saw every picture since the bounds pass began.
+    bounds_exact: bool,
+    /// The last picture whose map the bounds pass saw.
+    bounds_seen: u32,
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
     /// Reusable per-band tile test counts for [`frame_map::build_with_scratch`].
@@ -160,6 +164,8 @@ impl PatternDetector {
             tiles,
             map: vec![MapPixel::default(); pixels],
             recent: bounds::RecentPlanes::default(),
+            bounds_exact: true,
+            bounds_seen: 0,
             roles: Vec::new(),
             band_tests: Vec::new(),
             last_dropped: Dropped::default(),
