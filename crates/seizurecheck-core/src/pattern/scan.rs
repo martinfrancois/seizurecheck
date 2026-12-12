@@ -827,7 +827,19 @@ fn in_band(
 }
 
 fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) -> bool {
+    write_strided(edges, limits, out, 0, 1)
+}
+#[inline]
+fn write_strided(
+    edges: &[Edge],
+    limits: ChainLimits,
+    out: &mut [ChainSample],
+    base: usize,
+    stride: usize,
+) -> bool {
     let mut wrote = false;
+    let mut previous_end = 0;
+    let mut previous_pairs = 0;
     regular_runs(edges, limits, |start, end, cut| {
         let Some(Chain {
             first,
@@ -839,6 +851,13 @@ fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) ->
             return;
         };
         wrote = true;
+        let start = if previous_pairs >= pairs {
+            previous_end.max(start)
+        } else {
+            start
+        };
+        previous_end = end;
+        previous_pairs = pairs;
         let even = (first + 3..=last).all(|index| {
             within(
                 self::period(edges, index),
@@ -849,16 +868,14 @@ fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) ->
         for stripe in start..end {
             let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
             let flags = if edges[stripe].rising { LIGHT } else { 0 } | if even { EVEN } else { 0 };
-            for (offset, sample) in out[from..to].iter_mut().enumerate() {
-                if pairs > sample.pairs {
-                    *sample = ChainSample {
-                        pairs,
-                        flags,
-                        to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
-                        to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
-                        period,
-                    };
-                }
+            for offset in 0..to - from {
+                out[base + (from + offset) * stride] = ChainSample {
+                    pairs,
+                    flags,
+                    to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
+                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
+                    period,
+                };
             }
         }
     });
@@ -1749,84 +1766,611 @@ fn mark_new_bit_range(bits: &mut [u64], from: usize, to: usize) -> usize {
     new + set(&mut bits[last_word], last_mask)
 }
 
+/// Store at most four MiB of edge positions per rule. Incomplete groups fall back to scanning.
+#[derive(Debug, Default)]
+pub(super) struct EdgeCache {
+    strong: Vec<(Direction, usize)>,
+    positions: Vec<u16>,
+    spans: [Vec<Option<(usize, usize, bool)>>; 4],
+}
+impl EdgeCache {
+    fn reset(&mut self, lines: &BoundLines) {
+        self.positions.clear();
+        self.strong.clear();
+        for (spans, dir_lines) in self.spans.iter_mut().zip(&lines.all) {
+            spans.clear();
+            spans.resize(dir_lines.len(), None);
+        }
+    }
+    fn store(&mut self, dir: Direction, line: usize, edges: &[Edge]) {
+        let from = self.positions.len();
+        let end = from + edges.len();
+        if end > 2 * 1024 * 1024
+            || edges
+                .last()
+                .is_some_and(|edge| edge.at > usize::from(u16::MAX))
+        {
+            return;
+        }
+        self.positions.extend(
+            edges
+                .iter()
+                .map(|e| u16::try_from(e.at).expect("line fits in u16")),
+        );
+        self.spans[dir.index()][line] = Some((from, end, edges.first().is_some_and(|e| e.rising)));
+    }
+}
+
+pub(super) fn short_periods(band: &Band) -> bool {
+    band.coarsest_along_a_line / (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) < 1 << 14
+}
+
+fn write_compact_chains(
+    edges: &[Edge],
+    limits: ChainLimits,
+    least: u8,
+    target: &mut [u16],
+    base: usize,
+    step: usize,
+) {
+    let mut previous_end = 0;
+    let mut previous_pairs = 0;
+    regular_runs(edges, limits, |start, end, cut| {
+        let Some(chain) = in_band(edges, start, end, cut, limits) else {
+            return;
+        };
+        let start = if previous_pairs >= chain.pairs {
+            previous_end.max(start)
+        } else {
+            start
+        };
+        previous_end = end;
+        previous_pairs = chain.pairs;
+        let mut p = base + edges[start].at * step;
+        if chain.pairs < least {
+            for _ in edges[start].at..edges[end].at {
+                target[p] = chain.period;
+                p += step;
+            }
+        } else {
+            for stripe in start..end {
+                let value = chain.period | 32768 | (u16::from(edges[stripe].rising) << 14);
+                for _ in edges[stripe].at..edges[stripe + 1].at {
+                    target[p] = value;
+                    p += step;
+                }
+            }
+        }
+    });
+}
+
+fn mark_changed_tiles(dirty: &mut [bool], width: usize, height: usize, side: usize, p: usize) {
+    let columns = width.div_ceil(side);
+    // The tile tests inspect at most one pixel beyond each side.
+    let x = p % width;
+    let y = p / width;
+    let left = x.saturating_sub(1) / side;
+    let right = (x + 1).min(width - 1) / side;
+    for r in y.saturating_sub(1) / side..=(y + 1).min(height - 1) / side {
+        dirty[r * columns + left..=r * columns + right].fill(true);
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the caller supplies the scan geometry, cached edges, rule and optional peer to update the same output planes"
+)]
+pub(super) fn compact_planes(
+    output: &mut [Vec<u16>; 4],
+    width: usize,
+    plane: &[u32],
+    critical: CriticalDifference,
+    band: &Band,
+    cache: &EdgeCache,
+    lines: &BoundLines,
+    least: u8,
+    peer: Option<(&EdgeCache, &mut [bool])>,
+) {
+    let mut updated = Vec::new();
+    let (earlier, dirty) = match peer {
+        Some((cache, tiles)) => (Some(cache), tiles),
+        None => (None, &mut [][..]),
+    };
+    let side = band.tile as usize;
+    let height = plane.len() / width;
+    let fast = absolute_only(critical).filter(|&(change, _)| {
+        i32::try_from(change).is_ok()
+            && i32::try_from(plane.iter().fold(0u32, |mask, &v| mask | v)).is_ok()
+    });
+    let mut scanners = std::array::from_fn::<Lane, BAND_ROWS, _>(|_| Lane::default());
+    for (dir, out) in DIRECTIONS.into_iter().zip(output) {
+        if earlier.is_none() {
+            out.clear();
+            out.resize(plane.len(), 0);
+        }
+        let stride = dir.stride(width);
+        let limits = ChainLimits::new(dir, band);
+        let mut edges = Vec::new();
+        let mut gathered = Vec::new();
+        for (group_index, group) in lines.all[dir.index()].chunks(BAND_ROWS).enumerate() {
+            let spans = &cache.spans[dir.index()][group_index * BAND_ROWS..][..group.len()];
+            let mut offsets = [0; BAND_ROWS];
+            let missing = dir != Direction::Rows && spans.iter().any(Option::is_none);
+            let vector = missing
+                && group.len() == BAND_ROWS
+                && fast.is_some_and(|(change, dark)| {
+                    lane_group(
+                        plane,
+                        width,
+                        dir,
+                        group,
+                        LaneLimits::new(change, dark, u32::MAX),
+                        &mut scanners,
+                    )
+                });
+            if missing && !vector {
+                let mut length = 0;
+                for (offset, line) in offsets.iter_mut().zip(group) {
+                    *offset = length;
+                    length += line.length;
+                }
+                gathered.resize(length, 0);
+                gather_group(dir, plane, width, group, &offsets, &mut gathered);
+            }
+            for (i, &line) in group.iter().enumerate() {
+                if let Some(prev) = earlier
+                    && let Some((a, b, rise)) = prev.spans[dir.index()][group_index * BAND_ROWS + i]
+                    && let Some((c, d, now)) = spans[i]
+                    && rise == now
+                    && prev.positions[a..b] == cache.positions[c..d]
+                {
+                    continue;
+                }
+                let exact = if cache
+                    .restore(dir, group_index * BAND_ROWS + i, &mut edges)
+                    .is_some()
+                {
+                    &edges
+                } else if vector {
+                    &scanners[i].edges
+                } else {
+                    let input = if dir == Direction::Rows {
+                        &plane[line.row * width..][..width]
+                    } else {
+                        &gathered[offsets[i]..][..line.length]
+                    };
+                    find_edges_with_min(input, critical, 2 * LEAST_PAIRS, &mut edges);
+                    &edges
+                };
+                let first = line.pixel(dir, width, 0);
+                let (target, base, step) = if earlier.is_some() {
+                    updated.clear();
+                    updated.resize(line.length, 0u16);
+                    (updated.as_mut_slice(), 0, 1)
+                } else {
+                    if exact.len() < 2 * LEAST_PAIRS {
+                        continue;
+                    }
+                    (out.as_mut_slice(), first, stride)
+                };
+                write_compact_chains(exact, limits, least, target, base, step);
+                if earlier.is_some() {
+                    let mut p = first;
+                    for &value in &updated {
+                        if out[p] != value {
+                            out[p] = value;
+                            mark_changed_tiles(dirty, width, height, side, p);
+                        }
+                        p += stride;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Chains {
+    pub(super) fn scan_cached(
+        &mut self,
+        dir: Direction,
+        plane: &[u32],
+        critical: CriticalDifference,
+        band: &Band,
+        cache: &EdgeCache,
+        lines: &BoundLines,
+    ) {
+        self.direction = dir;
+        self.empty = true;
+        self.samples.fill(ChainSample::default());
+        let width = self.width;
+        let stride = dir.stride(width);
+        let limits = ChainLimits::new(dir, band);
+        let mut edges = Vec::new();
+        let mut gathered = Vec::new();
+        for (group_index, group) in lines.all[dir.index()].chunks(BAND_ROWS).enumerate() {
+            let spans = &cache.spans[dir.index()][group_index * BAND_ROWS..][..group.len()];
+            let mut offsets = [0; BAND_ROWS];
+            if dir != Direction::Rows && spans.iter().any(Option::is_none) {
+                let mut length = 0;
+                for (offset, line) in offsets.iter_mut().zip(group) {
+                    *offset = length;
+                    length += line.length;
+                }
+                gathered.resize(length, 0);
+                gather_group(dir, plane, width, group, &offsets, &mut gathered);
+            }
+            for (i, &line) in group.iter().enumerate() {
+                if let Some((from, end, rising)) = spans[i] {
+                    if from == end {
+                        continue;
+                    }
+                    edges.clear();
+                    edges.extend(
+                        cache.positions[from..end]
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &at)| Edge {
+                                at: usize::from(at),
+                                rising: rising ^ (i % 2 != 0),
+                                extreme: 0,
+                            }),
+                    );
+                } else {
+                    let input = if dir == Direction::Rows {
+                        &plane[line.row * width..][..width]
+                    } else {
+                        &gathered[offsets[i]..][..line.length]
+                    };
+                    find_edges_with_min(input, critical, 2 * LEAST_PAIRS, &mut edges);
+                    if edges.is_empty() {
+                        continue;
+                    }
+                }
+                if write_strided(
+                    &edges,
+                    limits,
+                    &mut self.samples,
+                    line.pixel(dir, width, 0),
+                    stride,
+                ) {
+                    self.empty = false;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Lane {
+    edges: Vec<Edge>,
+    agrees: bool,
+}
+
+#[derive(Clone, Copy)]
+struct LaneLimits {
+    change: i32,
+    dark: i32,
+    peer: i32,
+}
+
+impl LaneLimits {
+    fn new(change: u32, dark: u32, peer: u32) -> Self {
+        Self {
+            change: change.cast_signed(),
+            dark: dark.min(i32::MAX as u32).cast_signed(),
+            peer: peer.min(i32::MAX as u32).cast_signed(),
+        }
+    }
+}
+
+impl Lane {
+    #[inline]
+    fn take(&mut self, at: usize, value: i32, lo: &mut i32, hi: &mut i32, limits: LaneLimits) {
+        *lo = (*lo).min(value);
+        *hi = (*hi).max(value);
+        if *hi - *lo >= limits.change && *lo <= limits.dark {
+            let rising = value == *hi;
+            if self.edges.len() == 1 || self.edges.last().expect("stripe").rising != rising {
+                self.agrees &= *lo <= limits.peer;
+                self.edges.last_mut().expect("stripe").extreme =
+                    if rising { *lo } else { *hi }.cast_unsigned();
+                self.edges.push(Edge {
+                    at,
+                    rising,
+                    extreme: 0,
+                });
+            }
+            *lo = value;
+            *hi = value;
+        }
+    }
+    fn finish(&mut self, plane: &[u32], base: usize, stride: usize, len: usize, lo: i32, hi: i32) {
+        let edges = &mut self.edges;
+        if edges.len() + 1 < 2 * LEAST_PAIRS {
+            edges.clear();
+            return;
+        }
+        edges[0].rising = !edges[1].rising;
+        let end = edges.last_mut().expect("stripe");
+        let rising = !end.rising;
+        end.extreme = if rising { lo } else { hi }.cast_unsigned();
+        let mut before = edges[0].extreme;
+        for edge in &mut edges[1..] {
+            let flip = u32::from(edge.rising).wrapping_sub(1);
+            let high = edge.extreme ^ flip;
+            let low = before ^ flip;
+            let middle = high - ((high - low) / 2);
+            let past = |i: usize| (plane[base + i * stride] ^ flip) >= middle;
+            let mut at = edge.at;
+            if past(at) {
+                while past(at - 1) {
+                    at -= 1;
+                }
+            } else {
+                while !past(at) {
+                    at += 1;
+                }
+            }
+            edge.at = at;
+            before = edge.extreme;
+        }
+        edges.push(Edge {
+            at: len,
+            rising,
+            extreme: 0,
+        });
+    }
+}
+
+// Each partition spans less than the threshold. A partition starts on a new extreme.
+// When the direction repeats, the new extreme extends the stripe already in progress.
+// Opposite directions are exactly the transitions of the alternating scan.
+fn lane_group(
+    plane: &[u32],
+    width: usize,
+    dir: Direction,
+    group: &[Line],
+    limits: LaneLimits,
+    lanes: &mut [Lane; BAND_ROWS],
+) -> bool {
+    const STEP: usize = 4;
+    let stride = dir.stride(width);
+    let row = group.iter().map(|l| l.row).max().unwrap();
+    let end = group.iter().map(|l| l.row + l.length).min().unwrap();
+    if end < row + 16 {
+        return false;
+    }
+    let base = group
+        .iter()
+        .map(|&l| l.pixel(dir, width, row - l.row))
+        .min()
+        .unwrap();
+    let mut offsets = [0; BAND_ROWS];
+    let mut lookup = [0; BAND_ROWS];
+    let mut lo = [0i32; BAND_ROWS];
+    let mut hi = lo;
+    for (k, &line) in group.iter().enumerate() {
+        let col = line.pixel(dir, width, row - line.row) - base;
+        if col >= BAND_ROWS {
+            return false;
+        }
+        lookup[k] = col;
+        offsets[col] = row - line.row;
+        let lane = &mut lanes[col];
+        lane.edges.clear();
+        lane.agrees = true;
+        lane.edges.push(Edge {
+            at: 0,
+            rising: false,
+            extreme: 0,
+        });
+        let first = line.pixel(dir, width, 0);
+        lo[col] = plane[first].cast_signed();
+        hi[col] = lo[col];
+        for at in 1..offsets[col] {
+            lane.take(
+                at,
+                plane[first + stride * at].cast_signed(),
+                &mut lo[col],
+                &mut hi[col],
+                limits,
+            );
+        }
+    }
+    let common = (end - row) / STEP * STEP;
+    for pos in (0..common).step_by(STEP) {
+        let block = base + pos * stride;
+        let mut lows = lo;
+        let mut highs = hi;
+        for t in 0..STEP {
+            let input: &[u32; BAND_ROWS] =
+                plane[block + t * stride..][..BAND_ROWS].try_into().unwrap();
+            for k in 0..BAND_ROWS {
+                let v = input[k].cast_signed();
+                lows[k] = lows[k].min(v);
+                highs[k] = highs[k].max(v);
+            }
+        }
+        let mut mask = 0u32;
+        for k in 0..BAND_ROWS {
+            let crossing = highs[k] - lows[k] >= limits.change && lows[k] <= limits.dark;
+            mask |= u32::from(crossing) << k;
+        }
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let lane = &mut lanes[k];
+            let (mut lower, mut upper) = (lo[k], hi[k]);
+            for t in 0..STEP {
+                lane.take(
+                    offsets[k] + pos + t,
+                    plane[block + t * stride + k].cast_signed(),
+                    &mut lower,
+                    &mut upper,
+                    limits,
+                );
+            }
+            lows[k] = lower;
+            highs[k] = upper;
+        }
+        lo = lows;
+        hi = highs;
+    }
+    for (k, &line) in group.iter().enumerate() {
+        let col = lookup[k];
+        let lane = &mut lanes[col];
+        let first = line.pixel(dir, width, 0);
+        for at in offsets[col] + common..line.length {
+            lane.take(
+                at,
+                plane[first + stride * at].cast_signed(),
+                &mut lo[col],
+                &mut hi[col],
+                limits,
+            );
+        }
+        lane.finish(plane, first, stride, line.length, lo[col], hi[col]);
+    }
+    restore_lane_order(&lookup, lanes)
+}
+
+fn restore_lane_order(lookup: &[usize; BAND_ROWS], lanes: &mut [Lane; BAND_ROWS]) -> bool {
+    // Diagonals that enter from the side run in reverse column order.
+    for (k, &col) in lookup.iter().enumerate() {
+        if col > k {
+            if lookup[col] != k {
+                return false;
+            }
+            lanes.swap(col, k);
+        }
+    }
+    true
+}
+
 /// The pixels that some selected chain of [`covered_pixels_bounded`] covers, each counted once
 /// however many directions cover it. Every pixel of the frame map lies under a chain of the
 /// selected pair count whose period lies in the band, so this bounds the mapped pixels and the
 /// pixels the tile tests drop, more tightly than the sum over the directions.
-///
-/// Returns the active row and column bitsets of all covered pixels, or `None` once the count
-/// `exceeds`. `marks` is scratch space for one bit per pixel.
 #[expect(
     clippy::too_many_arguments,
     reason = "plane, dimensions, contrast rule, band, block envelopes, cached lines, scratch and limit predicate"
 )]
 #[expect(
     clippy::too_many_lines,
-    reason = "marks the covered pixels of each direction into one bitset in parallel and counts the union with an early exit; the steps share the marks and the stop flag"
+    reason = "counts the union for both criteria while they share scan lines and edge detection"
 )]
-pub(super) fn covered_union_within(
+pub(super) fn covered_union<const N: usize>(
     plane: &[u32],
     width: usize,
-    critical: CriticalDifference,
+    rules: [CriticalDifference; N],
+    cutoff: Option<u32>,
     band: &Band,
     least: u8,
     block_ranges: Option<&[(u32, u32)]>,
     cache: &mut Option<BoundLines>,
-    marks: &mut Vec<u64>,
+    bitmaps: &mut [Vec<u64>; 2],
+    edge_cache: &mut [EdgeCache; 2],
     exceeds: &impl Fn(u64) -> bool,
-) -> Option<(Vec<u64>, Vec<u64>)> {
+) -> [(CoveredBounds, bool); N] {
     let height = plane.len() / width;
-    if least == 0 {
-        return (!exceeds(plane.len() as u64)).then(|| {
-            let mut active_rows = vec![0_u64; height.div_ceil(64)];
-            let mut active_cols = vec![0_u64; width.div_ceil(64)];
-            mark_bit_range(&mut active_rows, 0, height);
-            mark_bit_range(&mut active_cols, 0, width);
-            (active_rows, active_cols)
-        });
-    }
+
+    let mut results: [CoveredBounds; N] = std::array::from_fn(|i| {
+        bitmaps[i].clear();
+        bitmaps[i].resize(plane.len().div_ceil(64), 0);
+        CoveredBounds {
+            covered: 0,
+            active_rows: vec![0; height.div_ceil(64)],
+            active_cols: vec![0; width.div_ceil(64)],
+            any_row_plateau: false,
+        }
+    });
+    // A pair that exceeds the bound needs both exact maps. Finish recording the
+    // shared edges so the second map only replaces lines that differ.
+    let pair =
+        N == 2 && least >= 2 && block_ranges.is_some() && band.tile <= 32 && short_periods(band);
+    let mut finished = [false; N];
+    let mut sum = [0usize; N];
+    let mut runs: [Vec<(usize, usize)>; N] = std::array::from_fn(|_| Vec::new());
     let cached = match cache {
         Some(existing) if existing.width == width && existing.height == height => existing,
         slot => slot.insert(BoundLines::new(width, height)),
     };
-    marks.clear();
-    marks.resize(plane.len().div_ceil(64), 0);
-    let mut active_rows = vec![0_u64; height.div_ceil(64)];
-    let mut active_cols = vec![0_u64; width.div_ceil(64)];
+    for bucket in &mut edge_cache[..N] {
+        bucket.reset(cached);
+    }
     let min_edges = 2 * usize::from(least);
     let min_interior = min_edges.saturating_sub(2);
     let block_cols = width.div_ceil(BAND_ROWS);
     let block_rows = height.div_ceil(BAND_ROWS);
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
-    let mut union = 0_usize;
+
     let mut edges = Vec::new();
     let mut gathered = Vec::new();
-    let mut ranges = Vec::new();
-    for (dir_lines, dir) in cached.all.iter().zip(DIRECTIONS) {
+
+    let lane_params =
+        if block_ranges.is_some_and(|r| r.iter().all(|&(_, max)| i32::try_from(max).is_ok())) {
+            absolute_only(rules[0])
+                .zip(absolute_only(rules[N - 1]))
+                .filter(|(a, b)| a.0 == b.0 && i32::try_from(a.0).is_ok())
+        } else {
+            None
+        };
+    let mut lanes: [Lane; BAND_ROWS] = std::array::from_fn(|_| Lane::default());
+    let mut fallback = Vec::new();
+    let mut possible_overlap = [block_ranges.is_none(); N];
+    let mut spans: [Vec<(usize, usize)>; N] = std::array::from_fn(|_| Vec::new());
+    let mut extent = [(usize::MAX, 0usize); N];
+    'scans: for (dir_lines, dir) in cached.all.iter().zip(DIRECTIONS) {
         let limits = ChainLimits::new(dir, band);
+        for j in 0..N {
+            if !possible_overlap[j] {
+                spans[j].clear();
+                spans[j].resize(width + height + 4, (usize::MAX, 0));
+            }
+        }
         let stride = dir.stride(width);
         for (group_index, group) in dir_lines.chunks(BAND_ROWS).enumerate() {
             if let Some(block_ranges) = block_ranges {
-                let ub = match dir {
-                    Direction::Rows => {
-                        block_row_edge_ub(block_ranges, width, block_cols, group_index, critical)
-                    }
-                    Direction::Columns => block_col_edge_ub(
-                        block_ranges,
-                        height,
-                        block_cols,
-                        block_rows,
-                        group_index,
-                        critical,
-                    ),
-                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                        &cached.spans[dir.index()][group_index],
-                        block_ranges,
-                        block_cols,
-                        critical,
-                    ),
-                };
+                let ub = rules
+                    .iter()
+                    .map(|&critical| match dir {
+                        Direction::Rows => block_row_edge_ub(
+                            block_ranges,
+                            width,
+                            block_cols,
+                            group_index,
+                            critical,
+                        ),
+                        Direction::Columns => block_col_edge_ub(
+                            block_ranges,
+                            height,
+                            block_cols,
+                            block_rows,
+                            group_index,
+                            critical,
+                        ),
+                        Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
+                            &cached.spans[dir.index()][group_index],
+                            block_ranges,
+                            block_cols,
+                            critical,
+                        ),
+                    })
+                    .max()
+                    .unwrap();
                 if ub < min_interior {
+                    if dir == Direction::Rows && ub > 2 * LEAST_PAIRS {
+                        for j in 0..N {
+                            if !results[j].any_row_plateau {
+                                results[j].any_row_plateau = group.iter().any(|line| {
+                                    super::detector::plateau::has_possible_plateau_run(
+                                        &plane[line.row * width..(line.row + 1) * width],
+                                        rules[j],
+                                    )
+                                });
+                            }
+                        }
+                    }
                     continue;
                 }
             }
@@ -1836,75 +2380,220 @@ pub(super) fn covered_union_within(
                 offsets[i] = total;
                 total += line.length;
             }
-            if dir != Direction::Rows {
+
+            let vector = dir != Direction::Rows
+                && group.len() == BAND_ROWS
+                && lane_params.is_some_and(|(a, b)| {
+                    lane_group(
+                        plane,
+                        width,
+                        dir,
+                        group,
+                        LaneLimits::new(a.0, a.1.max(b.1), a.1.min(b.1)),
+                        &mut lanes,
+                    )
+                });
+            if dir != Direction::Rows && !vector {
                 gathered.resize(total, 0);
                 gather_group(dir, plane, width, group, &offsets, &mut gathered);
             }
             let mut previous: Option<&[u32]> = None;
             for (i, &line) in group.iter().enumerate() {
-                let input = if dir == Direction::Rows {
-                    &plane[line.row * width..(line.row + 1) * width]
-                } else {
-                    &gathered[offsets[i]..offsets[i] + line.length]
-                };
-                if previous != Some(input) {
-                    ranges.clear();
-                    find_edges_with_min(input, critical, min_edges, &mut edges);
-                    if edges.len() >= min_edges {
-                        regular_runs(&edges, limits, |start, end, cut| {
-                            if in_band(&edges, start, end, cut, limits).is_some_and(|chain| {
-                                chain.pairs >= least
-                                    && fine_unit * (u64::from(chain.period) + 1) > band.finest
-                            }) {
-                                ranges.push((edges[start].at, edges[end].at));
+                if vector {
+                    let (a, b) = lane_params.unwrap();
+                    let wide = usize::from(b.1 > a.1);
+                    for j in 0..N {
+                        if finished[j] && !pair {
+                            continue;
+                        }
+                        runs[j].clear();
+                        extent[j] = (usize::MAX, 0);
+                        let exact = if j == wide || lanes[i].agrees {
+                            &lanes[i].edges
+                        } else {
+                            fallback.resize(line.length, 0);
+                            let start = line.pixel(dir, width, 0);
+                            for (at, v) in fallback.iter_mut().enumerate() {
+                                *v = plane[start + at * stride];
                             }
-                        });
+                            find_edges_with_min(&fallback, rules[j], 2 * LEAST_PAIRS, &mut edges);
+                            &edges
+                        };
+                        edge_cache[j].store(dir, group_index * BAND_ROWS + i, exact);
+                        if !finished[j] && exact.len() >= min_edges {
+                            regular_runs(exact, limits, |start, end, cut| {
+                                if let Some(chain) = in_band(exact, start, end, cut, limits)
+                                    && chain.pairs >= least
+                                {
+                                    let range = (exact[start].at, exact[end].at);
+                                    extent[j].0 = extent[j].0.min(range.0);
+                                    extent[j].1 = extent[j].1.max(range.1);
+                                    if fine_unit * (u64::from(chain.period) + 1) > band.finest {
+                                        runs[j].push(range);
+                                    }
+                                }
+                            });
+                        }
                     }
-                    previous = Some(input);
+                } else {
+                    let input = if dir == Direction::Rows {
+                        &plane[line.row * width..(line.row + 1) * width]
+                    } else {
+                        &gathered[offsets[i]..offsets[i] + line.length]
+                    };
+                    if previous == Some(input) {
+                        let line_index = group_index * BAND_ROWS + i;
+                        for bucket in &mut edge_cache[..N] {
+                            let records = &mut bucket.spans[dir.index()];
+                            records[line_index] = records[line_index - 1];
+                        }
+                    } else {
+                        let mut shared = None;
+                        for j in 0..N {
+                            if finished[j] && !pair {
+                                continue;
+                            }
+                            runs[j].clear();
+                            extent[j] = (usize::MAX, 0);
+                            let critical = rules[j];
+                            let five = if let Some(five) = shared {
+                                five
+                            } else {
+                                let (line_max, five) = find_edges_with_min(
+                                    input,
+                                    critical,
+                                    2 * LEAST_PAIRS,
+                                    &mut edges,
+                                );
+                                if j + 1 < N
+                                    && !critical.can_disagree_within(rules[j + 1], cutoff, line_max)
+                                {
+                                    shared = Some(five);
+                                }
+                                five
+                            };
+                            if dir == Direction::Rows && five && !results[j].any_row_plateau {
+                                results[j].any_row_plateau =
+                                    super::detector::plateau::has_possible_plateau_run(
+                                        input, critical,
+                                    );
+                            }
+
+                            edge_cache[j].store(dir, group_index * BAND_ROWS + i, &edges);
+                            if !finished[j] && edges.len() >= min_edges {
+                                regular_runs(&edges, limits, |start, end, cut| {
+                                    if let Some(chain) = in_band(&edges, start, end, cut, limits)
+                                        && chain.pairs >= least
+                                    {
+                                        let range = (edges[start].at, edges[end].at);
+                                        extent[j].0 = extent[j].0.min(range.0);
+                                        extent[j].1 = extent[j].1.max(range.1);
+                                        if fine_unit * (u64::from(chain.period) + 1) > band.finest {
+                                            runs[j].push(range);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        previous = Some(input);
+                    }
                 }
-                for &(from, to) in &ranges {
-                    if from >= to {
+                for j in 0..N {
+                    if finished[j] {
                         continue;
                     }
-                    let first = line.pixel(dir, width, from);
-                    match dir {
-                        Direction::Rows => {
-                            active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
-                            mark_bit_range(&mut active_cols, from, to);
-                            union += mark_new_bit_range(marks, first, first + (to - from));
-                        }
-                        Direction::Columns => {
-                            active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
-                            mark_bit_range(&mut active_rows, from, to);
-                        }
-                        Direction::DownRight => {
-                            mark_bit_range(&mut active_rows, line.row + from, line.row + to);
-                            mark_bit_range(&mut active_cols, line.column + from, line.column + to);
-                        }
-                        Direction::DownLeft => {
-                            mark_bit_range(&mut active_rows, line.row + from, line.row + to);
-                            mark_bit_range(
-                                &mut active_cols,
-                                line.column + 1 - to,
-                                line.column + 1 - from,
-                            );
-                        }
+                    if extent[j].0 < extent[j].1 && edge_cache[j].strong.len() <= 384 {
+                        edge_cache[j]
+                            .strong
+                            .push((dir, group_index * BAND_ROWS + i));
                     }
-                    if dir != Direction::Rows {
-                        for pixel in (first..).step_by(stride).take(to - from) {
-                            let (word, bit) = (pixel / 64, 1_u64 << (pixel % 64));
-                            union += usize::from(marks[word] & bit == 0);
-                            marks[word] |= bit;
+                    if !possible_overlap[j] && extent[j].0 < extent[j].1 {
+                        let (key, radius, offset) = match dir {
+                            Direction::Rows => (line.row + 2, 1, 0),
+                            Direction::Columns => (line.column + 2, 1, 0),
+                            Direction::DownRight => {
+                                (height + 1 + line.column - line.row, 2, line.row)
+                            }
+                            Direction::DownLeft => (line.row + line.column + 2, 2, line.row),
+                        };
+                        let start = extent[j].0 + offset;
+                        let end = extent[j].1 + offset;
+                        possible_overlap[j] = spans[j][key - radius..=key + radius]
+                            .iter()
+                            .any(|&(a, b)| a <= end && start <= b);
+                        spans[j][key] = (start, end);
+                    }
+                    let marks = &mut bitmaps[j];
+                    let CoveredBounds {
+                        covered: union,
+                        active_rows,
+                        active_cols,
+                        ..
+                    } = &mut results[j];
+                    let mut previous_end = 0;
+                    for &(from, to) in &runs[j] {
+                        sum[j] = sum[j].saturating_add(to.saturating_sub(previous_end.max(from)));
+                        previous_end = previous_end.max(to);
+                        if from >= to {
+                            continue;
+                        }
+                        let first = line.pixel(dir, width, from);
+                        match dir {
+                            Direction::Rows => {
+                                active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
+                                mark_bit_range(active_cols, from, to);
+                                *union += mark_new_bit_range(marks, first, first + (to - from));
+                            }
+                            Direction::Columns => {
+                                active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
+                                mark_bit_range(active_rows, from, to);
+                            }
+                            Direction::DownRight => {
+                                mark_bit_range(active_rows, line.row + from, line.row + to);
+                                mark_bit_range(active_cols, line.column + from, line.column + to);
+                            }
+                            Direction::DownLeft => {
+                                mark_bit_range(active_rows, line.row + from, line.row + to);
+                                mark_bit_range(
+                                    active_cols,
+                                    line.column + 1 - to,
+                                    line.column + 1 - from,
+                                );
+                            }
+                        }
+                        if dir != Direction::Rows {
+                            for pixel in (first..).step_by(stride).take(to - from) {
+                                let (word, bit) = (pixel / 64, 1_u64 << (pixel % 64));
+                                *union += usize::from(marks[word] & bit == 0);
+                                marks[word] |= bit;
+                            }
                         }
                     }
                 }
             }
-            if exceeds(union as u64) {
-                return None;
+            for j in 0..N {
+                if !finished[j] && exceeds(results[j].covered as u64) {
+                    finished[j] = true;
+                    if dir == Direction::Rows {
+                        results[j].any_row_plateau = true;
+                    }
+                }
+            }
+            if !pair && finished.iter().all(|&v| v) {
+                break 'scans;
             }
         }
     }
-    Some((active_rows, active_cols))
+    // With no overlapping parallel strong lines, no strong pixel has an agreeing
+    // neighbour. Every occupied tile fails coherence, and no tile can join an edge.
+    // The area cap also bounds every drop tally, so the empty history is exact.
+    for j in 0..N {
+        if !finished[j] && !possible_overlap[j] {
+            results[j].covered = 0;
+        }
+    }
+    let mut sums = sum.into_iter();
+    results.map(|bound| (bound, exceeds(sums.next().unwrap() as u64)))
 }
 
 /// Adjacent lines in one direction use the same thresholds. Identical luminance samples
@@ -2010,6 +2699,8 @@ pub(crate) struct Chains {
     samples: Vec<ChainSample>,
     /// The lines of each direction but rows, whose lines are the rows of the bands.
     lines: [StagedLines; 3],
+    extra: [Vec<ChainSample>; 2],
+    changed: Option<[Vec<bool>; 4]>,
     /// Per pixel, what the frame map keeps between directions.
     pub(super) partial: Vec<super::frame_map::Partial>,
 }
@@ -2131,6 +2822,10 @@ impl StagedLines {
 
     /// Scans every line into its stretch of `staged`, in groups of [`BAND_ROWS`] lines on the
     /// threads of `bands`, gathering each group in row order to share cache lines.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the scan shares the frame, rule and workers while each group writes its own samples using optional change and range hints"
+    )]
     fn scan(
         &mut self,
         luminance: &[u32],
@@ -2139,6 +2834,8 @@ impl StagedLines {
         limits: ChainLimits,
         bands: &Bands,
         staged: &mut [ChainSample],
+        changed: Option<&[bool]>,
+        small: Option<bool>,
     ) {
         let direction = self.direction;
         let mut rest = staged;
@@ -2147,16 +2844,57 @@ impl StagedLines {
             .lines
             .chunks(BAND_ROWS)
             .zip(self.edged.chunks_mut(BAND_ROWS));
-        for (group, edged) in groups {
+        for (index, (group, edged)) in groups.enumerate() {
             let length = group.iter().map(|line| line.length).sum();
             let (of_group, after) = rest.split_at_mut(length);
-            jobs.push((group, edged, of_group));
+            if changed.is_none_or(|marks| marks[index]) {
+                jobs.push((group, edged, of_group));
+            }
             rest = after;
         }
+
+        let fast = absolute_only(critical).filter(|&(change, _)| {
+            i32::try_from(change).is_ok()
+                && small.unwrap_or_else(|| {
+                    i32::try_from(luminance.iter().fold(0u32, |mask, &sample| mask | sample))
+                        .is_ok()
+                })
+        });
         bands.run_scratch(
             jobs,
-            || (Vec::<u32>::new(), Vec::<Edge>::new()),
-            |(gathered, edges), (group, edged, of_group)| {
+            || {
+                (
+                    Vec::<u32>::new(),
+                    Vec::<Edge>::new(),
+                    std::array::from_fn::<Lane, BAND_ROWS, _>(|_| Lane::default()),
+                )
+            },
+            |(gathered, edges, lanes), (group, edged, of_group)| {
+                if group.len() == BAND_ROWS
+                    && let Some((change, dark)) = fast
+                    && lane_group(
+                        luminance,
+                        width,
+                        direction,
+                        group,
+                        LaneLimits::new(change, dark, u32::MAX),
+                        lanes,
+                    )
+                {
+                    let mut rest = of_group;
+                    for (i, (line, edged)) in group.iter().zip(edged).enumerate() {
+                        let (of_line, after) = rest.split_at_mut(line.length);
+                        let transitions = &lanes[i].edges;
+                        *edged = if transitions.len() < 2 * LEAST_PAIRS {
+                            false
+                        } else {
+                            of_line.fill(ChainSample::default());
+                            write_chains(transitions, limits, of_line)
+                        };
+                        rest = after;
+                    }
+                    return;
+                }
                 let mut offsets = [0_usize; BAND_ROWS];
                 let mut total_len = 0;
                 for (k, line) in group.iter().enumerate() {
@@ -2373,6 +3111,8 @@ impl Chains {
             direction: Direction::Rows,
             empty: false,
             samples: vec![ChainSample::default(); width * height],
+            extra: Default::default(),
+            changed: None,
             lines: [columns, down_right, down_left]
                 .map(|direction| StagedLines::new(direction, width, height)),
             partial: vec![super::frame_map::Partial::default(); width * height],
@@ -2429,7 +3169,11 @@ impl Chains {
             .iter_mut()
             .find(|lines| lines.direction == direction)
         else {
+            let changed = self.changed.as_ref();
             let wrote = bands.map(&mut self.samples, |first, of_band| {
+                if changed.is_some_and(|mask| !mask[0][first / width / BAND_ROWS]) {
+                    return true;
+                }
                 let mut edges = Vec::new();
                 let mut any = false;
                 let luminance = luminance[first..first + of_band.len()].chunks(width);
@@ -2448,7 +3192,9 @@ impl Chains {
             return;
         };
         staged.resize(luminance.len(), ChainSample::default());
-        lines.scan(luminance, width, critical, limits, bands, staged);
+        lines.scan(
+            luminance, width, critical, limits, bands, staged, None, None,
+        );
         let (lines, staged) = (&*lines, staged.as_slice());
         let edged_lines: Vec<usize> = lines
             .edged
@@ -2466,12 +3212,333 @@ impl Chains {
         });
     }
 
+    pub(super) fn detailed<'a>(
+        &'a mut self,
+        luminance: &[u32],
+        critical: CriticalDifference,
+        band: &Band,
+        bands: &Bands,
+        staged: &'a mut Vec<ChainSample>,
+        reuse_min: Option<u32>,
+    ) -> Detailed<'a> {
+        // The two absolute rules can disagree only when the darker sample
+        // reaches the cutoff and the brighter exceeds it by the least change.
+        // Keep every group that has no such bright sample in its lines.
+        let width = self.width;
+        let height = luminance.len() / width;
+        let mut small = None;
+        self.changed = reuse_min.map(|limit| {
+            let cols = width.div_ceil(BAND_ROWS);
+            let mut maxima = vec![0u32; cols * height.div_ceil(BAND_ROWS)];
+            let jobs = bands.of(luminance).zip(maxima.chunks_mut(cols)).collect();
+            bands.run(jobs, |(rows, high)| {
+                for row in rows.chunks_exact(width) {
+                    let (blocks, tail) = row.as_chunks::<BAND_ROWS>();
+                    for (samples, peak) in blocks.iter().zip(&mut *high) {
+                        *peak = (*peak).max(samples.iter().copied().max().unwrap());
+                    }
+                    if let Some(tail_peak) = tail.iter().copied().max() {
+                        high[blocks.len()] = high[blocks.len()].max(tail_peak);
+                    }
+                }
+            });
+            small = Some(maxima.iter().all(|&v| i32::try_from(v).is_ok()));
+            let mut marks = [height, width, width + height - 1, width + height - 1]
+                .map(|size| vec![false; size.div_ceil(BAND_ROWS)]);
+            for (block_y, row) in maxima.chunks_exact(cols).enumerate() {
+                let y = block_y * BAND_ROWS;
+                let bottom = (y + BAND_ROWS).min(height) - 1;
+                for (block_x, &peak) in row.iter().enumerate() {
+                    if peak < limit {
+                        continue;
+                    }
+                    marks[0][block_y] = true;
+                    marks[1][block_x] = true;
+                    let x = block_x * BAND_ROWS;
+                    let right = (x + BAND_ROWS).min(width) - 1;
+                    marks[3][(x + y) / BAND_ROWS..=(right + bottom) / BAND_ROWS].fill(true);
+                    if right >= y {
+                        marks[2][x.saturating_sub(bottom) / BAND_ROWS..=(right - y) / BAND_ROWS]
+                            .fill(true);
+                    }
+                    if x < bottom {
+                        let first = width + y.saturating_sub(right + 1);
+                        let last = width + bottom - 1 - x;
+                        marks[2][first / BAND_ROWS..=last / BAND_ROWS].fill(true);
+                    }
+                }
+            }
+            marks
+        });
+        self.scan(Direction::Rows, luminance, critical, band, bands, staged);
+        let [right, left] = &mut self.extra;
+        let mut jobs = Vec::new();
+        for (lines, target) in self.lines.iter_mut().zip([&mut *staged, right, left]) {
+            target.resize(luminance.len(), ChainSample::default());
+            jobs.push((lines, target));
+        }
+        let width = self.width;
+        bands.run(jobs, |(lines, target)| {
+            let limits = ChainLimits::new(lines.direction, band);
+            let mask = self
+                .changed
+                .as_ref()
+                .map(|m| m[lines.direction.index()].as_slice());
+            lines.scan(
+                luminance, width, critical, limits, bands, target, mask, small,
+            );
+        });
+        self.changed = None;
+        Detailed {
+            rows: &self.samples,
+            planes: [staged, &self.extra[0], &self.extra[1]],
+            lines: &self.lines,
+            edged: self.lines.each_ref().map(|lines| {
+                lines
+                    .edged
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &edged)| edged.then_some(i))
+                    .collect()
+            }),
+            rows_empty: self.empty,
+        }
+    }
+
     /// Holds `samples` as the samples of `direction`, on frames as wide as these chains.
     #[cfg(test)]
     pub(crate) fn hold(&mut self, direction: Direction, samples: &[ChainSample]) {
         self.empty = false;
         self.direction = direction;
         self.samples.copy_from_slice(samples);
+    }
+}
+
+pub(super) struct Detailed<'a> {
+    rows: &'a [ChainSample],
+    planes: [&'a [ChainSample]; 3],
+    lines: &'a [StagedLines; 3],
+    edged: [Vec<usize>; 3],
+    rows_empty: bool,
+}
+impl Detailed<'_> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows_empty && self.edged.iter().all(Vec::is_empty)
+    }
+    pub(super) fn read<'a>(
+        &'a self,
+        width: usize,
+        first: usize,
+        end: usize,
+        temp: &'a mut [Vec<ChainSample>; 3],
+    ) -> [&'a [ChainSample]; 4] {
+        for (i, of_band) in temp.iter_mut().enumerate() {
+            of_band.resize((end - first) * width, ChainSample::default());
+            self.lines[i].read_band(self.planes[i], &self.edged[i], width, first, of_band);
+        }
+        [
+            &self.rows[first * width..end * width],
+            &temp[0],
+            &temp[1],
+            &temp[2],
+        ]
+    }
+}
+
+/// Recover strong stripes only on lines that had a qualifying chain.
+/// A map with a surviving edge has a coherent neighbour with a fine pixel.
+impl EdgeCache {
+    fn restore(&self, dir: Direction, index: usize, edges: &mut Vec<Edge>) -> Option<()> {
+        let (a, b, rise) = self.spans[dir.index()][index]?;
+        edges.clear();
+        edges.extend(
+            self.positions[a..b]
+                .iter()
+                .enumerate()
+                .map(|(i, &at)| Edge {
+                    at: usize::from(at),
+                    rising: rise ^ (i % 2 != 0),
+                    extreme: 0,
+                }),
+        );
+        Some(())
+    }
+    pub(super) fn sparse_presence(
+        &self,
+        lines: &BoundLines,
+        band: &Band,
+        rule: super::frame_map::MapRule,
+        raster: &mut Vec<[u16; 4]>,
+        touched: &mut Vec<usize>,
+    ) -> Option<bool> {
+        if self.strong.len() > 384
+            || !short_periods(band)
+            || band.tile != 16
+            || lines.width > 1920
+            || lines.height > 1080
+        {
+            return None;
+        }
+        let width = lines.width;
+        let height = lines.height;
+        for p in touched.drain(..) {
+            raster[p] = [0; 4];
+        }
+        raster.resize(width * height, [0; 4]);
+        let mut edges = Vec::new();
+        let mut samples = Vec::new();
+        let mut ranges = Vec::new();
+        for &(dir, i) in &self.strong {
+            self.restore(dir, i, &mut edges)?;
+            let line = lines.all[dir.index()][i];
+            let limits = ChainLimits::new(dir, band);
+            let mut end_before = 0;
+            let mut pairs_before = 0;
+            ranges.clear();
+            regular_runs(&edges, limits, |start, end, cut| {
+                let Some(c) = in_band(&edges, start, end, cut, limits) else {
+                    return;
+                };
+                let start = if pairs_before >= c.pairs {
+                    start.max(end_before)
+                } else {
+                    start
+                };
+                pairs_before = c.pairs;
+                end_before = end;
+                if c.pairs >= rule.strong_pairs {
+                    for i in start..end {
+                        ranges.push((
+                            edges[i].at,
+                            edges[i + 1].at,
+                            c.period | (u16::from(edges[i].rising) << 14) | 32768,
+                        ));
+                    }
+                }
+            });
+            for &(from, to, v) in &ranges {
+                if touched.len() + to - from > 16384 {
+                    return None;
+                }
+                for k in from..to {
+                    let p = line.pixel(dir, width, k);
+                    if raster[p] == [0; 4] {
+                        touched.push(p);
+                    }
+                    raster[p][dir.index()] = v;
+                }
+            }
+        }
+        let mut uncertain = false;
+        let tiles = super::frame_map::Tiles::new(band.tile, width, height);
+        let candidates =
+            super::frame_map::coherent_fine(tiles, width, height, raster, touched, rule);
+        if !rule.checkerboards_exempt {
+            return Some(!candidates.is_empty());
+        }
+        for (tried, index) in candidates.into_iter().enumerate() {
+            if tried >= 3 {
+                return None;
+            }
+            let x = index % tiles.columns * 16;
+            let y = index / tiles.columns * 16;
+            match self.sparse_tile(lines, band, (x, y), rule, &mut edges, &mut samples) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => uncertain = true,
+            }
+        }
+        if uncertain { None } else { Some(false) }
+    }
+
+    fn sparse_tile(
+        &self,
+        lines: &BoundLines,
+        band: &Band,
+        (x, y): (usize, usize),
+        rule: super::frame_map::MapRule,
+        edges: &mut Vec<Edge>,
+        samples: &mut Vec<ChainSample>,
+    ) -> Option<bool> {
+        let width = lines.width;
+        let height = lines.height;
+        let mut planes = std::array::from_fn(|_| vec![ChainSample::default(); 48 * 48]);
+        for dir in DIRECTIONS {
+            let (dx, dy) = dir.along();
+            let x0 = x.saturating_sub(1);
+            let y0 = y.saturating_sub(1);
+            let x1 = (x + 17).min(width);
+            let y1 = (y + 17).min(height);
+            for iy in y0..y1 {
+                for ix in x0..x1 {
+                    if (dy == 0 || iy > y0)
+                        && (dx == 0 || (dx > 0 && ix > x0) || (dx < 0 && ix + 1 < x1))
+                    {
+                        continue;
+                    }
+                    let i = match dir {
+                        Direction::Rows => iy,
+                        Direction::Columns => ix,
+                        Direction::DownRight => {
+                            if ix >= iy {
+                                ix - iy
+                            } else {
+                                width + iy - ix - 1
+                            }
+                        }
+                        Direction::DownLeft => ix + iy,
+                    };
+                    self.restore(dir, i, edges)?;
+                    let line = lines.all[dir.index()][i];
+                    let from = if dir == Direction::Rows {
+                        ix
+                    } else {
+                        iy - line.row
+                    };
+                    let mut cx = ix;
+                    let mut cy = iy;
+                    let mut count = 0;
+                    while cx >= x0 && cx < x1 && cy < y1 {
+                        count += 1;
+                        cx = cx.wrapping_add_signed(dx);
+                        cy += dy.cast_unsigned();
+                    }
+                    samples.clear();
+                    samples.resize(count, ChainSample::default());
+                    let mut prev_pairs = 0;
+                    let mut prev_end = 0;
+                    let limits = ChainLimits::new(dir, band);
+                    regular_runs(edges, limits, |start, end, cut| {
+                        let Some(c) = in_band(edges, start, end, cut, limits) else {
+                            return;
+                        };
+                        let start = if prev_pairs >= c.pairs {
+                            start.max(prev_end)
+                        } else {
+                            start
+                        };
+                        prev_pairs = c.pairs;
+                        prev_end = end;
+                        for at in start..end {
+                            for k in from.max(edges[at].at)..(from + count).min(edges[at + 1].at) {
+                                samples[k - from] = ChainSample {
+                                    pairs: c.pairs,
+                                    period: c.period,
+                                    flags: u8::from(edges[at].rising),
+                                    ..ChainSample::default()
+                                };
+                            }
+                        }
+                    });
+                    let p = (iy + 16 - y) * 48 + ix + 16 - x;
+                    for (k, &sample) in samples.iter().enumerate() {
+                        planes[dir.index()][p + k * dir.stride(48)] = sample;
+                    }
+                }
+            }
+        }
+
+        Some(super::frame_map::keeps_middle_tile(&planes, 16, rule))
     }
 }
 
@@ -2502,6 +3569,157 @@ pub(crate) mod tests {
 
     fn cd(value: u32) -> u32 {
         value * LUMINANCE_UNITS_PER_CD_M2
+    }
+
+    #[test]
+    fn reusing_dark_lines_matches_an_independent_scan() {
+        use super::{Band, Chains};
+        use crate::viewing_condition::ViewingCondition;
+
+        let unbounded = CriticalDifference {
+            darker_state_below_cd_m2: None,
+            ..CRITICAL
+        };
+        let (width, height) = (257, 173);
+        let bands = Bands::new(width);
+        let band = Band::new(ViewingCondition::Default, 257, 173);
+        let mut first = Chains::new(width, height);
+        let mut fresh = Chains::new(width, height);
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        let mut one = Default::default();
+        let mut two = Default::default();
+        for (left, top) in [(0, 0), (10, 45), (127, 110), (208, 118)] {
+            for direction in 0..4 {
+                let plane: Vec<_> = (0..height * width)
+                    .map(|p| {
+                        let (x, y) = (p % width, p / width);
+                        let step = [x, y, x + y, x + height - y][direction];
+                        let high = (step / 3) % 2 != 0;
+                        let patch = (left..left + 57).contains(&x) && (top..top + 59).contains(&y);
+                        let base = if patch { 160 } else { 12 };
+                        cd(base + 20 * u32::from(high))
+                    })
+                    .collect();
+                for (earlier, later) in [(CRITICAL, unbounded), (unbounded, CRITICAL)] {
+                    first.detailed(&plane, earlier, &band, &bands, &mut a, None);
+                    let shared =
+                        first.detailed(&plane, later, &band, &bands, &mut a, Some(cd(180)));
+                    let independent = fresh.detailed(&plane, later, &band, &bands, &mut b, None);
+                    assert_eq!(
+                        shared.read(width, 0, height, &mut one),
+                        independent.read(width, 0, height, &mut two),
+                        "patch at {left},{top} in direction {direction}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_peer_matches_full_maps_when_stripes_change_across_tile_boundaries() {
+        use crate::pattern::Band;
+        use crate::pattern::frame_map::{self, MapPixel, MapRule, Tiles};
+        use crate::viewing_condition::ViewingCondition;
+
+        let broad = CriticalDifference {
+            darker_state_below_cd_m2: None,
+            ..CRITICAL
+        };
+        let (width, height) = (96, 193);
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let tiles = Tiles::new(band.tile, width, height);
+        let bands = Bands::new(width);
+        let rule = MapRule {
+            strong_pairs: 6,
+            finest: band.finest,
+            checkerboards_exempt: true,
+            dot_pitch: None,
+        };
+        for threshold in [[CRITICAL, broad], [broad, CRITICAL]] {
+            // Rows 30 to 33 meet only the uncapped threshold. The rows above
+            // and below them agree under both rules.
+            let plane: Vec<u32> = (0..width * height)
+                .map(|pixel| {
+                    let row = pixel / width;
+                    let col = pixel % width;
+                    let bright = (col / 3).is_multiple_of(2);
+                    cd(if row >= 65 {
+                        0
+                    } else if bright {
+                        200
+                    } else if (30..34).contains(&row) {
+                        170
+                    } else {
+                        40
+                    })
+                })
+                .collect();
+            let mut cache: [super::EdgeCache; 2] = Default::default();
+            let mut lines = None;
+            let blocks = vec![(0, cd(200)); tiles.count()];
+            super::covered_union(
+                &plane,
+                width,
+                threshold,
+                Some(cd(160)),
+                &band,
+                6,
+                Some(&blocks),
+                &mut lines,
+                &mut Default::default(),
+                &mut cache,
+                &|n| n > 0,
+            );
+            let lines = lines.unwrap();
+            let (mut prior, mut compact) = (None, Default::default());
+            // Force a cache miss too. Every missing edge list needs its own scan.
+            cache[1].spans[Direction::Rows.index()][31] = None;
+            let mut dirty = vec![false; tiles.count()];
+            for (i, &critical) in threshold.iter().enumerate() {
+                let reuse = (i == 1).then_some((&cache[0], dirty.as_mut_slice()));
+                super::compact_planes(
+                    &mut compact,
+                    width,
+                    &plane,
+                    critical,
+                    &band,
+                    &cache[i],
+                    &lines,
+                    6,
+                    reuse,
+                );
+                let (dropped, mapped, packed) = frame_map::compact_presence(
+                    &compact,
+                    tiles,
+                    width,
+                    rule,
+                    &mut prior,
+                    if i == 0 { &[] } else { &dirty },
+                    i == 0,
+                );
+                let mut samples = Vec::new();
+                let mut map = vec![MapPixel::default(); plane.len()];
+                let expected = frame_map::build(
+                    &mut super::Chains::new(width, height),
+                    |chains, dir| chains.scan(dir, &plane, critical, &band, &bands, &mut samples),
+                    tiles,
+                    rule,
+                    &bands,
+                    &mut map,
+                    &mut Vec::new(),
+                );
+                assert_eq!(dropped, expected);
+                assert_eq!(mapped, map.iter().filter(|v| v.pairs > 0).count() as u64);
+                for (index, pixel) in map.iter().enumerate() {
+                    assert_eq!(
+                        pixel.pairs > 0,
+                        packed[index / 32] & (1 << (index % 32)) != 0
+                    );
+                }
+            }
+            assert!(dirty.contains(&true));
+            assert!(dirty.contains(&false));
+        }
     }
 
     #[test]

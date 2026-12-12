@@ -121,6 +121,14 @@ const AGREED: usize = 1;
 /// A tile whose stripes pulse is marked as one that turned, and as one that pulses, which a
 /// tile reads whatever the grey code values show of its edges.
 const PULSING: usize = AGREED + 1;
+// A direction always has sign -1, 0 or 1. The spare value stands for an
+// unknown vote from before a bounded pass. Its first successor can be a turn.
+const UNKNOWN_WAY: i8 = 2;
+// A normal track stores at most LAST_FRAME_NUMBER (2^30 - 1).
+const UNKNOWN_STEP: u32 = 1 << 30;
+// stripe_move always resets a pair of nonzero pending steps before returning.
+const UNKNOWN_PENDING: Pending = [i8::MIN; 2];
+
 const MARKS: usize = PULSING + 1;
 const ENDLESS: usize = MARKS;
 const READINGS: usize = ENDLESS + 1;
@@ -588,7 +596,10 @@ fn count_band(
                 levels.skip(column, row);
                 None
             };
-            let pulsed = follow(track, level, critical, number, oldest);
+            // A missing correspondence resets the level. Until then, an
+            // unknown track can pulse on every observation.
+            let pulsed = (source.is_some() && track.step() == UNKNOWN_STEP)
+                || follow(track, level, critical, number, oldest);
             any_unsettled |= track.level == NO_LEVEL;
             let own = row_tile + tile_of.column[column];
             *present.of_tile(own) += 1;
@@ -612,6 +623,19 @@ fn count_band(
             if let Some(before) = kept {
                 let outside = |steps: isize| at(steps).is_none_or(|other| now[other].pairs == 0);
                 let side = |back: bool| direction + if back { MOVED_BACK } else { MOVED_FORWARD };
+                if *pending == UNKNOWN_PENDING {
+                    // With both ends unchanged, only the outside test can
+                    // finish a pending move. Include every possible move.
+
+                    if before.to_start != map.to_start
+                        || before.to_end != map.to_end
+                        || outside(-isize::from(map.to_start) - 1)
+                        || outside(isize::from(map.to_end) + 1)
+                    {
+                        tile[MOVED_FORWARD + direction] += 1;
+                    }
+                    continue;
+                }
                 match stripe_move(before, map, pending, outside) {
                     Some(StripeMove::BothEnds { back }) => {
                         tile[side(back)] += 1;
@@ -988,6 +1012,7 @@ struct WindowWays {
 /// each tile did so far.
 #[derive(Clone, Debug)]
 pub(crate) struct MotionWindow {
+    uncertain_from: Option<u32>,
     tiles: Tiles,
     /// The frames in the window, oldest first.
     frames: VecDeque<WindowFrame>,
@@ -1041,6 +1066,7 @@ impl MotionWindow {
     pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize) -> Self {
         Self {
             tiles,
+            uncertain_from: None,
             frames: VecDeque::new(),
             sums: vec![[0; COUNTERS]; tiles.count()],
             present: vec![0; tiles.count()],
@@ -1067,6 +1093,55 @@ impl MotionWindow {
             tile_of: TileOf::new(tiles, width, pixels / width),
             band_scratch: Vec::new(),
         }
+    }
+
+    pub(crate) fn counts(&self) -> &[u32] {
+        &self.present
+    }
+
+    // Carry the unknown marker through every possible predecessor. A nonempty
+    // level keeps a repeat from settling the track before correspondence ends.
+    pub(crate) fn mark_earlier_tracks(&mut self) {
+        self.tracks.fill(Track::stepped(0, UNKNOWN_STEP, false));
+    }
+
+    pub(crate) fn tracks_replaced(&self) -> bool {
+        self.tracks.iter().all(|t| t.step() != UNKNOWN_STEP)
+    }
+
+    pub(crate) fn uncertain(tiles: Tiles, width: usize, pixels: usize, at: u32) -> Self {
+        let mut w = Self::new(tiles, width, pixels);
+        w.uncertain_from = Some(at);
+        w.pending.fill(UNKNOWN_PENDING);
+        w.tracks.fill(Track::stepped(NO_LEVEL, UNKNOWN_STEP, false));
+        w.way.fill([[UNKNOWN_WAY; KINDS]; DIRECTIONS.len()]);
+        for ways in &mut w.window_ways {
+            ways.way.fill(UNKNOWN_WAY);
+        }
+        w.observations.fill(
+            [[[Observation {
+                at,
+                way: UNKNOWN_WAY,
+            }; KINDS]; SCOPES]; DIRECTIONS.len()],
+        );
+        w
+    }
+
+    // Overcount all uncertain pulses and moves. Ignoring stillness counts
+    // every return. If even the sum of moves and flips is too small for a
+    // turn, their direction and the number of resizes are immaterial.
+    pub(crate) fn stationary_upper(&self, tile: usize) -> bool {
+        let n = self.present[tile];
+        let sums = &self.sums[tile];
+        let moves: u32 = (0..DIRECTIONS.len())
+            .map(|d| sums[MOVED_BACK + d] + sums[MOVED_FORWARD + d])
+            .sum();
+        n > 0
+            && !at_least(sums[FLIP] + moves, MOVED_SHARE, n)
+            && !at_least(sums[RETURNED] + sums[PULSED], RETURNED_SHARE, n)
+            && [ENDLESS, TURNED, PULSING]
+                .iter()
+                .all(|&k| !at_least(self.seen[tile].read[k], READ_SHARE, n))
     }
 
     /// Starts after `empty` frames without a mapped pattern pixel. Every earlier count is
@@ -1120,7 +1195,7 @@ impl MotionWindow {
         spare: &mut SpareTracks,
     ) {
         self.push_sharing_tracks_with_repeat(
-            number, planes, false, oldest, turn_from, bands, spare,
+            number, planes, false, oldest, turn_from, bands, spare, true,
         );
     }
 
@@ -1139,6 +1214,7 @@ impl MotionWindow {
         turn_from: u32,
         bands: &Bands,
         spare: &mut SpareTracks,
+        read_marks: bool,
     ) {
         while let Some(front) = self.frames.pop_front_if(|front| front.number < oldest) {
             for (sum, old) in self.sums.iter_mut().zip(&front.counters) {
@@ -1240,7 +1316,12 @@ impl MotionWindow {
             self.has_pushed = true;
         }
         self.mark_edges(number, oldest);
-        self.read_completed(planes, number, oldest, turn_from, bands, is_repeat);
+        if read_marks {
+            self.read_completed(planes, number, oldest, turn_from, bands, is_repeat);
+        } else {
+            // The next picture must read marks even when it repeats this one.
+            self.readable.clear();
+        }
     }
 
     /// Initializes any `NO_LEVEL` pulse track on a first repeat frame in place.
@@ -1295,7 +1376,7 @@ impl MotionWindow {
         bands: &Bands,
         repeat: bool,
     ) {
-        let mut changed = false;
+        let mut changed = self.readable.is_empty();
         self.readable.resize(self.marked.len(), 0);
         for (bits, &marked) in self.readable.iter_mut().zip(&self.marked) {
             let next = readable(marked, number, oldest);
@@ -1579,7 +1660,8 @@ impl MotionWindow {
         let window = &mut self.window_ways[tile];
         let [around, alone] = &self.moved[tile];
         // Frames from before the tile held no pattern pixel would bring back the way it forgot.
-        if window.forgot >= oldest {
+        // Before a full window of observations, its way remains unknown.
+        if window.forgot >= oldest || self.uncertain_from.is_some_and(|n| oldest <= n) {
             return;
         }
         for direction in 0..DIRECTIONS.len() {
@@ -1588,7 +1670,9 @@ impl MotionWindow {
                 continue;
             };
             let (at, to) = window.frame_turn[direction];
-            if window.way[direction] == -way && !(to == way && read_from(at, oldest)) {
+            if (window.way[direction] == -way || window.way[direction] == UNKNOWN_WAY)
+                && (self.uncertain_from.is_some() || !(to == way && read_from(at, oldest)))
+            {
                 self.marked[tile][TURNED] = number;
             }
             window.way[direction] = way;
@@ -1613,7 +1697,7 @@ impl MotionWindow {
             return;
         };
         let previous = self.observations[tile][direction][scope][sense];
-        if previous.at > 0 && previous.way == -way {
+        if previous.at > 0 && (previous.way == -way || previous.way == UNKNOWN_WAY) {
             self.retained[tile][direction][scope] = RetainedTurn {
                 at: number,
                 earlier: previous.at,
@@ -1622,7 +1706,7 @@ impl MotionWindow {
         }
         self.observations[tile][direction][scope][sense] = Observation { at: number, way };
         let last = &mut self.way[tile][direction][sense];
-        if *last == -way {
+        if *last == -way || *last == UNKNOWN_WAY {
             self.marked[tile][TURNED] = number;
             self.window_ways[tile].frame_turn[direction] = (number, way);
         }
@@ -3395,3 +3479,128 @@ mod tests {
 
 #[cfg(test)]
 mod retention_tests;
+
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    use crate::pattern::scan::tests::CRITICAL;
+    use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "generate matching maps, luminance and return histories for the two windows"
+    )]
+    fn motion_bound_only_credits_tiles_shown_stationary() {
+        let mut seed = 0xc254_b378_71da_4099_u64;
+        let mut rand = || {
+            seed ^= seed << 17;
+            seed ^= seed >> 31;
+            seed ^= seed << 8;
+            seed
+        };
+        let (width, height) = (32, 24);
+        let pixels = width * height;
+        let bands = Bands::new(width);
+        let mut credited = 0;
+        let mut changing = 0;
+        for trial in 0..24 {
+            let tiles = Tiles::new(4 + (trial % 5), width, height);
+            let mut actual = MotionWindow::new(tiles, width, pixels);
+            let mut conservative = MotionWindow::uncertain(tiles, width, pixels, 20);
+            let mut previous = Vec::new();
+            let mut prior = vec![0; pixels];
+            for n in 1..=75_u32 {
+                let oldest = n.saturating_sub(7).max(1);
+                let turn_from = n.saturating_sub(15).max(1);
+                let mut map = Vec::with_capacity(pixels);
+                let mut lum = Vec::with_capacity(pixels);
+                let mut returned = vec![false; pixels];
+                for (i, last) in prior.iter_mut().enumerate() {
+                    let (x, y) = (i % width, i / width);
+                    let band = tiles.of(x, y);
+                    let wave = (band + trial as usize) % 7;
+                    let shift = match wave {
+                        0 => 0,
+                        1 => {
+                            if n < 30 {
+                                0
+                            } else {
+                                4
+                            }
+                        }
+                        2 => n % 15 / 3,
+                        3 => n % 3,
+                        4 => n / 12,
+                        5 => n % 24 / 5,
+                        _ => u32::try_from(rand() % 8).unwrap(),
+                    };
+                    let random = rand();
+                    let coord = if trial % 2 == 0 { x } else { y };
+                    let pos = (coord + shift as usize) % 8;
+                    let bright = pos < 4;
+                    let light = if n % 2 == 0 && wave == 5 { 40 } else { 99 };
+                    let delta = u32::try_from(random % 10).unwrap();
+                    let v = if bright { light } else { 3 };
+                    lum.push((v + delta) * LUMINANCE_UNITS_PER_CD_M2);
+                    let empty = (wave == 0 && n == 30)
+                        || (wave == 3 && n % 9 == 2)
+                        || (wave == 6 && random % 8 < 2);
+                    let p = if empty {
+                        MapPixel::default()
+                    } else {
+                        let edge = u8::try_from(pos % 4).unwrap();
+                        let mut m = MapPixel::on_stripe(bright, edge, 3 - edge)
+                            .along(DIRECTIONS[(trial % 2) as usize]);
+                        m.period = 128;
+                        returned[i] = *last > 0 && *last + 1 < n && *last + 1 >= oldest;
+                        *last = n;
+                        m
+                    };
+                    map.push(p);
+                }
+                let frame = Planes {
+                    before: if n == 1 { None } else { Some(&previous) },
+                    now: &map,
+                    returned: &returned,
+                    luminance: &lum,
+                    width,
+                    critical: CRITICAL,
+                };
+                actual.push_with_turn_memory(n, frame, oldest, turn_from, &bands);
+                if n > 20 {
+                    conservative.push_with_turn_memory(n, frame, oldest, turn_from, &bands);
+                }
+                if n >= 37 {
+                    for tile in 0..tiles.count() {
+                        if conservative.stationary_upper(tile) {
+                            credited += 1;
+                            for still in [
+                                Still::default(),
+                                Still {
+                                    unchanged: true,
+                                    in_place: true,
+                                },
+                                Still {
+                                    unchanged: false,
+                                    in_place: true,
+                                },
+                            ] {
+                                assert_eq!(
+                                    actual.class(tile, still),
+                                    Class::Stationary,
+                                    "trial {trial} frame {n} tile {tile}"
+                                );
+                            }
+                        } else if actual.class(tile, Still::default()) == Class::Changing {
+                            changing += 1;
+                        }
+                    }
+                }
+                previous = map;
+            }
+        }
+        assert!(credited > 100);
+        assert!(changing > 100);
+    }
+}

@@ -603,7 +603,170 @@ fn restore_band_local(
     still_dropped
 }
 
+/// Open squares inside one padded strip of transitions. Every bit
+/// in the returned rows belongs to a complete square of one direction.
+#[inline]
+fn opened<const BLOCK: usize>(mut rows: [u64; 32]) -> [u64; 32] {
+    for row in &mut rows {
+        let raw = *row;
+        for shift in 1..BLOCK {
+            *row &= raw >> shift;
+        }
+    }
+    let mut starts = [0_u64; 32];
+    for i in 0..=32 - BLOCK {
+        let mut solid = rows[i];
+        for step in 1..BLOCK {
+            solid &= rows[i + step];
+        }
+        starts[i] = solid;
+    }
+    let mut opened = [0; 32];
+    for i in 0..29 {
+        let mut word = starts[i];
+        for step in 1..BLOCK {
+            word |= starts[i + step];
+        }
+        let mut out = word;
+        for step in 1..BLOCK {
+            out |= word << step;
+        }
+        opened[i + 3] = out;
+    }
+    opened
+}
+
+fn direction_words(events: &[Option<Direction>], shift: usize) -> (u64, u64) {
+    let mut rise = [0u8; 64];
+    let mut fall = [0u8; 64];
+    for ((a, b), &event) in rise.iter_mut().zip(&mut fall).zip(events) {
+        *a = u8::from(event == Some(Direction::Rising));
+        *b = u8::from(event == Some(Direction::Falling));
+    }
+    let r = super::detection::pack_flags_64(&rise, 64) << shift;
+    let f = super::detection::pack_flags_64(&fall, 64) << shift;
+    (r, f)
+}
+
 impl FinePatternFilter {
+    /// Screen two directions together, retaining only transitions with
+    /// no solid block for the balance test.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the source, admitted plane and pre-split counting rings"
+    )]
+    pub(crate) fn filter_words(
+        self,
+        transitions: &[Option<Direction>],
+        band_any: Option<&[bool]>,
+        frame: FrameSize,
+        admitted: &mut Vec<Option<Direction>>,
+        bands: &Bands,
+        plan: super::counting::BandRecordPlan,
+        rings: Vec<super::counting::BandRing<'_>>,
+    ) -> (bool, Vec<(usize, super::counting::Recorded)>) {
+        const BLOCK: usize = 4;
+        const SIDE: usize = 6;
+        let width = frame.width;
+        let height = frame.height;
+        let pad = (BLOCK - 1).max(SIDE / 2);
+        admitted.resize(transitions.len(), None);
+        let jobs = bands.of_mut(admitted).zip(rings).enumerate().collect();
+        let results = bands.run(jobs, |(band, (out, mut ring))| {
+            let start = band * BAND_ROWS;
+            let rows = out.len() / width;
+            out.copy_from_slice(&transitions[start * width..][..out.len()]);
+            if band_any.is_some_and(|flags| !flags[band]) {
+                return (false, None);
+            }
+            let y0 = start.saturating_sub(pad);
+            let y1 = (start + rows + pad).min(height);
+            let mut dropped = false;
+            for left in (0..width).step_by(56) {
+                let x0 = left.saturating_sub(4);
+                let x1 = (left + 60).min(width);
+                let shift = 4 + x0 - left;
+                let mut up = [0_u64; 32];
+                let mut down = [0_u64; 32];
+                let mut any_up = 0;
+                let mut any_down = 0;
+                for row in y0..y1 {
+                    let part = &transitions[row * width + x0..row * width + x1];
+                    let (r, f) = direction_words(part, shift);
+                    up[row + 8 - start] = r;
+                    down[row + 8 - start] = f;
+                    any_up |= r;
+                    any_down |= f;
+                }
+                if any_up == 0 || any_down == 0 {
+                    continue;
+                }
+                let near = |x: u64| {
+                    let pair = x | (x << 1);
+                    (pair >> 2) | pair | (pair << 2)
+                };
+                if (near(any_up) | (any_up >> 3)) & any_down == 0 {
+                    continue;
+                }
+                let mut possible = [0u64; 32];
+                let mut relevant = 0u64;
+                for row in 8..8 + rows {
+                    let here = up[row] | down[row];
+                    if here == 0 {
+                        continue;
+                    }
+                    let span = |plane: &[u64; 32]| {
+                        near(
+                            plane[row - 3]
+                                | plane[row - 2]
+                                | plane[row - 1]
+                                | plane[row]
+                                | plane[row + 1]
+                                | plane[row + 2],
+                        )
+                    };
+                    let active = (up[row] & span(&down)) | (down[row] & span(&up));
+                    possible[row] = active;
+                    relevant |= active;
+                }
+                if relevant == 0 {
+                    continue;
+                }
+                let strong_up = opened::<BLOCK>(up);
+                let strong_down = opened::<BLOCK>(down);
+                for row in 8..8 + rows {
+                    let active = possible[row] & !(strong_up[row] | strong_down[row]);
+                    let mut todo = (active >> 4) & ((1u64 << 56) - 1);
+                    while todo != 0 {
+                        let bit = todo.trailing_zeros() as usize;
+                        todo &= todo - 1;
+                        let mask = ((1_u64 << SIDE) - 1) << (4 + bit - SIDE / 2);
+                        let mut rising = 0;
+                        let mut falling = 0;
+                        for dy in 0..SIDE {
+                            rising += (up[row - SIDE / 2 + dy] & mask).count_ones();
+                            falling += (down[row - SIDE / 2 + dy] & mask).count_ones();
+                        }
+                        if self.balance.is_balanced(rising, falling) {
+                            dropped = true;
+                            out[(row - 8) * width + left + bit] = None;
+                        }
+                    }
+                }
+            }
+            (dropped, Some((band, ring.record(out, plan))))
+        });
+        let mut any = false;
+        let recorded = results
+            .into_iter()
+            .filter_map(|(dropped, record)| {
+                any |= dropped;
+                record
+            })
+            .collect();
+        (any, recorded)
+    }
+
     /// Marks the events supported by a solid block of their own direction.
     /// These pixels survive the fine-pattern exception even if a different
     /// colour trajectory in the surrounding picture supplied opposite events.
@@ -1363,9 +1526,7 @@ impl<T: Copy> SynchronyGate<T> {
                 plane.resize(transitions.len(), None);
             }
             let counts = if let Some(counts) = dir_counts {
-                bands.map(plane.as_mut_slice(), |first, dst| {
-                    dst.copy_from_slice(&transitions[first..][..dst.len()]);
-                });
+                plane.copy_from_slice(transitions);
                 counts
             } else {
                 let per_band = bands.map(plane.as_mut_slice(), |first, dst| {
@@ -1511,9 +1672,15 @@ impl<T: Copy> SynchronyGate<T> {
                     continue;
                 }
                 let set = &mut scratch.set;
-                set.fill(frame.width, frame.height, bands, |pixel| {
-                    in_step.iter().any(|plane| plane[pixel] == Some(direction))
-                });
+                if let [plane] = in_step.as_slice() {
+                    set.fill(frame.width, frame.height, bands, |pixel| {
+                        plane[pixel] == Some(direction)
+                    });
+                } else {
+                    set.fill(frame.width, frame.height, bands, |pixel| {
+                        in_step.iter().any(|plane| plane[pixel] == Some(direction))
+                    });
+                }
                 let any = scratch.cover.mark(
                     set,
                     self.window.width,

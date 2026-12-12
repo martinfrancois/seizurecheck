@@ -36,7 +36,7 @@ impl<T: Copy + Default> History<T> {
         }
     }
 
-    /// Returns a dropped plane to the reuse pool when this was the last owner.
+    /// Recycles the plane when no other stage holds a reference.
     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
         if self.spares.len() < 4
             && let Ok(buffer) = Arc::try_unwrap(plane)

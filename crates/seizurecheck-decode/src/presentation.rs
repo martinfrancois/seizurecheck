@@ -276,6 +276,17 @@ impl Iterator for PresentedVideo {
 }
 
 impl PresentedVideo {
+    /// Advances past one picture in a file already checked in full.
+    /// Returns false at the end or on decode error. Skipped pictures
+    /// do not contribute pixel statistics to the replay decoder's notes.
+    pub fn skip_replay_picture(&mut self) -> bool {
+        if self.presentation == Presentation::StoredPictures {
+            self.video.skip_for_replay()
+        } else {
+            self.next().is_some_and(|p| p.is_ok())
+        }
+    }
+
     /// The next frame of the selected presentation, before the turn.
     fn next_as_stored(&mut self) -> Option<Result<Frame, PresentationDecodeError>> {
         if self.failed {

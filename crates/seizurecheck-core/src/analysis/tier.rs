@@ -198,7 +198,22 @@ impl TierState {
         let balanced = if over { frame.balanced() } else { None };
         // The counted area holds its pixels under the reading applied only, and the lenient
         // readings of the tier need each count of its own.
-        let area = if over {
+        let together = if over {
+            frame.stage.counter.tier_frame(
+                runs_over(frame.stage.transition_limit) - 1,
+                runs_over(self.tier.transition_limit()) - 1,
+                arrival.window_from,
+                number,
+                &self.strengths.strong,
+                &self.strengths.strong_after_a_pause,
+                frame.bands,
+            )
+        } else {
+            None
+        };
+        let area = if let Some((measured, _, _)) = together {
+            measured
+        } else if over {
             frame.area_under_readings(runs_over(frame.stage.transition_limit))
         } else {
             area
@@ -211,6 +226,7 @@ impl TierState {
             balanced,
         };
         self.track(
+            together,
             rule,
             &frame.stage.counter,
             area,
@@ -233,8 +249,13 @@ impl TierState {
         clippy::too_many_arguments,
         reason = "one step with its inputs; a struct for them would be built for this call alone"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the relaxed readings advance together from the same run rings"
+    )]
     fn track(
         &mut self,
+        together: Option<(FlashArea, FlashArea, crate::flash::tier::Flashing)>,
         rule: &FlashRule,
         counter: &Counter,
         area: FlashArea,
@@ -255,14 +276,24 @@ impl TierState {
         };
         self.decided = true;
         let window_from = newest.window_from;
-        let flashing =
-            self.strengths
-                .measure(counter, entry_runs, window_from, newest.number, bands);
+        let flashing = together.map_or_else(
+            || {
+                self.strengths
+                    .measure(counter, entry_runs, window_from, newest.number, bands)
+            },
+            |v| v.2,
+        );
         let tier_use = match &mut self.open {
             Some(tier_use) => tier_use,
             open @ None => {
                 let since = counter
-                    .flashing_since(entry_runs, window_from, RunReadings::default(), false)
+                    .flashing_since_parallel(
+                        entry_runs,
+                        window_from,
+                        RunReadings::default(),
+                        false,
+                        bands,
+                    )
                     .expect("the flash area has a pixel");
                 self.dated_from_a_full_ring |= since.ring_was_full;
                 open.insert(TierUse {
@@ -290,7 +321,10 @@ impl TierState {
             transitions,
         };
         let entry_transitions = rule.transition_limit() + 1;
-        let fast = counter.flash_area(runs_over(self.tier.transition_limit()), window_from, bands);
+        let fast = together.map_or_else(
+            || counter.flash_area(runs_over(self.tier.transition_limit()), window_from, bands),
+            |v| v.1,
+        );
         let too_fast = newest.over(fast, rule.area).map(|bounds| {
             let found = found(Limit::RelaxedFlashes, self.tier.transition_limit() + 1);
             newest.failure(found, fast.pixels, bounds, LenientOutcome::REMAINS)
@@ -334,6 +368,7 @@ impl TierState {
                 newest,
             },
             entry_runs,
+            bands,
         );
         let too_fast = self.with_lenient(too_fast, &breaks, |breaks| breaks.flashes);
         let too_strong = self.with_lenient(too_strong, &breaks, |breaks| breaks.strength);
@@ -381,6 +416,7 @@ impl TierState {
         &mut self,
         inputs: &LenientInputs<'_>,
         entry_runs: usize,
+        bands: &Bands,
     ) -> [TierBreaks; TierReadings::LENIENT.len()] {
         let &LenientInputs {
             rule,
@@ -408,11 +444,12 @@ impl TierState {
                 Some(tier_use) => tier_use,
                 open @ None => {
                     let since = counter
-                        .flashing_since(
+                        .flashing_since_parallel(
                             entry_runs,
                             newest.window_from,
                             pixels,
                             readings.from_the_oldest_run,
+                            bands,
                         )
                         .expect("the flash area has a pixel");
                     open.insert(LenientTierUse {

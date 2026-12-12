@@ -163,6 +163,258 @@ fn need_mask(extrema: &[Extrema], before: &[u32], now: &[u32], change: u32) -> u
     pack_flags_64(&flags, extrema.len().min(before.len()).min(now.len()))
 }
 
+/// Once a pixel has a direction, only the active end of its excursion
+/// matters. A changed sample at that end qualifies again, but the open
+/// interval between it and the reversal threshold leaves the state alone.
+/// Before the first turn, preserve samples that extend either end.
+#[inline]
+fn turn_mask(extrema: &[Extrema], before: &[u32], now: &[u32]) -> u64 {
+    const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    let mut flags = [0_u8; 64];
+    for (((out, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
+        const MID: u64 = 0x4000_0000_4000_0000;
+        let input = u64::from(v) | ((EXTREMA_MASK - u64::from(v)) << 32);
+        let delta = (ext.0 ^ EXTREMA_MASK).wrapping_add(input);
+        let adjusted = delta.wrapping_sub((u64::from(STEP) - 1) * 0x0001_0000_0001);
+        let kept = (delta ^ adjusted) | (ext.0 >> 1);
+        *out = u8::from(v != b) & u8::from((kept & MID) != MID);
+    }
+    pack_flags_64(&flags, extrema.len())
+}
+
+/// For a shared history, each masked sample after the first turn either
+/// reaches the active end again or reverses by at least the threshold.
+/// The limited rule also ignores reversals above its darker-state cutoff.
+#[inline]
+fn masked_turn<const LIMITED: bool>(
+    state: &mut Extrema,
+    prior: u32,
+    value: u32,
+) -> Option<Direction> {
+    const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    const MAX: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+    if state.dir_code() == DIR_NONE || (LIMITED && value > MAX) {
+        return advance_extrema_absolute(
+            state,
+            prior,
+            value,
+            STEP,
+            if LIMITED { MAX } else { u32::MAX },
+        );
+    }
+    let up = value > prior;
+    let rise = Extrema::pack(state.low(), value, DIR_RISING);
+    let fall = Extrema::pack(value, state.high(), DIR_FALLING);
+    *state = if up { rise } else { fall };
+    Some(if up {
+        Direction::Rising
+    } else {
+        Direction::Falling
+    })
+}
+
+/// Check the short reading only when the longer excursion qualifies.
+/// The most extreme of the last two luminances on the same leg is
+/// bounded by the retained turning point.
+pub(crate) fn detect_short_turns(
+    states: &mut [Extrema],
+    transitions: [&mut [Option<Direction>]; 2],
+    clear: [bool; 2],
+    older: &[u32],
+    before: &[u32],
+    now: &[u32],
+) -> (bool, bool, bool) {
+    const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    const CUTOFF: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+    let [long, short] = transitions;
+    if clear[0] {
+        long.fill(None);
+    }
+    if clear[1] {
+        short.fill(None);
+    }
+    let mut present = false;
+    let mut gradual = false;
+    let mut recent = false;
+    for (block, ((state, prev), cur)) in states
+        .chunks_mut(64)
+        .zip(before.chunks(64))
+        .zip(now.chunks(64))
+        .enumerate()
+    {
+        if same(prev, cur) {
+            continue;
+        }
+        let mut mask = turn_mask(state, prev, cur);
+        while mask != 0 {
+            let offset = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let prior = prev[offset];
+            let value = cur[offset];
+            let event = masked_turn::<true>(&mut state[offset], prior, value);
+            if event.is_none() {
+                continue;
+            }
+            let pixel = 64 * block + offset;
+            long[pixel] = event;
+            present = true;
+            gradual |= state[offset].origin() != prior;
+            let origin = if prior < value {
+                prior.min(older[pixel])
+            } else {
+                prior.max(older[pixel])
+            };
+            if value.abs_diff(origin) >= CHANGE && value.min(origin) < CUTOFF {
+                short[pixel] = event;
+                recent = true;
+            }
+        }
+    }
+    (present, gradual, recent)
+}
+
+pub(crate) struct TurningBand<'a> {
+    pub(crate) extrema: &'a mut [Extrema],
+    pub(crate) transitions: &'a mut [Option<Direction>],
+    pub(crate) origins: &'a mut [u32],
+    pub(crate) clear: bool,
+}
+
+pub(crate) fn restore_turns(dst: &mut [Extrema], src: &[Extrema], split: &[u64]) {
+    for ((out, orig), &mask) in dst.chunks_mut(64).zip(src.chunks(64)).zip(split) {
+        if mask == 0 {
+            out.copy_from_slice(orig);
+        } else {
+            for (i, (d, &s)) in out.iter_mut().zip(orig).enumerate() {
+                if mask >> i & 1 == 0 {
+                    *d = s;
+                }
+            }
+        }
+    }
+}
+
+fn different_extrema(a: &[Extrema], b: &[Extrema]) -> u64 {
+    let mut mask = 0;
+    for (k, (x, y)) in a.iter().zip(b).enumerate() {
+        mask |= u64::from(x.0 != y.0) << k;
+    }
+    mask
+}
+
+pub(crate) fn detect_turns(
+    mut bands: [TurningBand<'_>; 2],
+    split: &mut [u64],
+    first: bool,
+    before: &[u32],
+    now: &[u32],
+    mut visit: impl FnMut(usize, u32, u32, Direction),
+) -> [(bool, bool); 2] {
+    const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    const CUTOFF: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+    for band in &mut bands {
+        if band.clear {
+            band.transitions.fill(None);
+        }
+    }
+    let [lim, all] = &mut bands;
+    let mut found = [(false, false); 2];
+    for (block, ((prev, cur), different)) in
+        before.chunks(64).zip(now.chunks(64)).zip(split).enumerate()
+    {
+        let start = block * 64;
+        let a = &mut lim.extrema[start..start + cur.len()];
+        let b = &mut all.extrema[start..start + cur.len()];
+        if first {
+            *different = different_extrema(a, b);
+        }
+        if same(prev, cur) {
+            continue;
+        }
+        let mask = turn_mask(a, prev, cur);
+        let mut shared = mask & !*different;
+        let mut separate_pixels = *different;
+        while shared != 0 {
+            let k = shared.trailing_zeros() as usize;
+            shared &= shared - 1;
+            let old = prev[k];
+            let v = cur[k];
+            let mut next = a[k];
+            if let Some(dir) = masked_turn::<false>(&mut next, old, v) {
+                let origin = next.origin();
+                if v.min(origin) >= CUTOFF {
+                    separate_pixels |= 1_u64 << k;
+                    continue;
+                }
+                let pix = start + k;
+                lim.transitions[pix] = Some(dir);
+                all.transitions[pix] = Some(dir);
+                lim.origins[pix] = origin;
+                all.origins[pix] = origin;
+                found[0].0 = true;
+                found[1].0 = true;
+                found[0].1 |= origin != old;
+                found[1].1 |= origin != old;
+                visit(pix, old, v, dir);
+            }
+            a[k] = next;
+        }
+        let mut mask = separate_pixels;
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let old = prev[k];
+            let v = cur[k];
+            if old == v {
+                continue;
+            }
+            let pix = start + k;
+            let bit = 1_u64 << k;
+            let separate = (*different & bit) != 0;
+            let mut next = if separate { b[k] } else { a[k] };
+            let event = advance_extrema_absolute(&mut next, old, v, CHANGE, u32::MAX);
+            // Without a transition the unlimited update is also valid
+            // under the cutoff. A bright-to-bright transition is the
+            // first point at which identical histories can diverge.
+            let mut common = !separate;
+            if let Some(direction) = event {
+                let origin = next.origin();
+                all.transitions[pix] = event;
+                all.origins[pix] = origin;
+                found[1].0 = true;
+                found[1].1 |= origin != old;
+                visit(pix, old, v, direction);
+                common &= v.min(origin) < CUTOFF;
+                if common {
+                    lim.transitions[pix] = event;
+                    lim.origins[pix] = origin;
+                    found[0].0 = true;
+                    found[0].1 |= origin != old;
+                }
+            }
+            if common {
+                a[k] = next;
+                continue;
+            }
+            let limited = advance_extrema_absolute(&mut a[k], old, v, CHANGE, CUTOFF - 1);
+            if limited.is_some() {
+                let origin = a[k].origin();
+                lim.transitions[pix] = limited;
+                lim.origins[pix] = origin;
+                found[0].0 = true;
+                found[0].1 |= origin != old;
+            }
+            if next.0 == a[k].0 {
+                *different &= !bit;
+            } else {
+                *different |= bit;
+                b[k] = next;
+            }
+        }
+    }
+    found
+}
+
 /// Packs the first `len` of 64 flags, each 0 or 1, into the low bits of a mask.
 #[inline]
 pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
@@ -1064,9 +1316,8 @@ pub(crate) fn detect_with_sparse_origins(
     any
 }
 
-/// The turning points of one pixel packed into 8 bytes (`u64`):
-/// bits `0..30` = `low`, bits `30..60` = `high`, bits `60..62` = direction
-/// (`0 = None, 1 = Rising, 2 = Falling`).
+/// Bits `0..30` store the low turning point and bits `32..62` the high one.
+/// Bit 31 marks a rise and bit 63 a fall. Both are clear before the first turn.
 ///
 /// Every luminance produced by [`crate::photometry::Photometer`] is at most
 /// `10,000 * 65,536 = 655,360,000 < 2^30`, so both extrema fit in 30 bits.
@@ -1076,7 +1327,7 @@ pub(crate) fn detect_with_sparse_origins(
 pub(crate) struct Extrema(u64);
 
 const EXTREMA_MASK: u64 = (1_u64 << 30) - 1;
-const DIR_SHIFT: u32 = 60;
+const DIR_SHIFT: u32 = 31;
 const DIR_NONE: u32 = 0;
 const DIR_RISING: u32 = 1;
 const DIR_FALLING: u32 = 2;
@@ -1087,7 +1338,12 @@ const _: () = assert!(size_of::<Extrema>() == 8);
 impl Extrema {
     #[inline]
     const fn pack(low: u32, high: u32, dir: u32) -> Self {
-        Self((low as u64) | ((high as u64) << 30) | ((dir as u64) << DIR_SHIFT))
+        Self(
+            (low as u64)
+                | ((high as u64) << 32)
+                | (((dir & 1) as u64) << DIR_SHIFT)
+                | (((dir >> 1) as u64) << 63),
+        )
     }
 
     #[inline]
@@ -1097,12 +1353,12 @@ impl Extrema {
 
     #[inline]
     const fn high(self) -> u32 {
-        ((self.0 >> 30) & EXTREMA_MASK) as u32
+        ((self.0 >> 32) & EXTREMA_MASK) as u32
     }
 
     #[inline]
     const fn dir_code(self) -> u32 {
-        (self.0 >> DIR_SHIFT) as u32
+        ((self.0 >> DIR_SHIFT) & 1) as u32 | ((self.0 >> 62) & 2) as u32
     }
 
     /// Extends the current excursion from `before`, the luminance of the
@@ -1916,6 +2172,162 @@ mod short_lookback_tests {
                 assert_eq!(fast_tr_plain, ref_tr);
                 assert_eq!(fast_org, ref_org);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+fn test_band<'a>(
+    extrema: &'a mut [Extrema],
+    transitions: &'a mut [Option<Direction>],
+    origins: &'a mut [u32],
+    clear: bool,
+) -> TurningBand<'a> {
+    TurningBand {
+        extrema,
+        transitions,
+        origins,
+        clear,
+    }
+}
+
+#[cfg(test)]
+type TestEvents = [Vec<Option<Direction>>; 2];
+
+#[cfg(test)]
+fn reference_turns(
+    reference: &mut [Vec<Extrema>; 2],
+    rules: [CriticalDifference; 2],
+    before: &[u32],
+    now: &[u32],
+) -> ([(bool, bool); 2], TestEvents) {
+    let n = now.len();
+    let mut summary = [(false, false); 2];
+    let mut expected = rules.map(|_| vec![None; n]);
+
+    for (i, v) in now.iter().enumerate() {
+        for id in 0..2 {
+            let tr = reference[id][i].advance(Some(before[i]), *v, rules[id]);
+            expected[id][i] = tr;
+            if tr.is_some() {
+                summary[id].0 = true;
+                summary[id].1 |= reference[id][i].origin() != before[i];
+            }
+        }
+    }
+    (summary, expected)
+}
+
+#[cfg(test)]
+fn fill_turn_frame(seed: &mut u64, frame: usize, before: &[u32], now: &mut [u32]) {
+    let cd = LUMINANCE_UNITS_PER_CD_M2;
+    let palette = [
+        0,
+        1,
+        20 * cd - 1,
+        20 * cd,
+        40 * cd,
+        141 * cd,
+        160 * cd - 1,
+        160 * cd,
+        180 * cd - 1,
+        180 * cd,
+        199 * cd,
+        200 * cd,
+    ];
+    for (i, v) in now.iter_mut().enumerate() {
+        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let next = usize::try_from(*seed >> 39).unwrap();
+        *v = if frame.is_multiple_of(41) || i / 64 == 1 && frame.is_multiple_of(3) {
+            before[i]
+        } else if next.is_multiple_of(4) {
+            u32::try_from(next).unwrap()
+        } else {
+            palette[next % palette.len()]
+        };
+    }
+}
+#[test]
+fn shared_turns_and_short_readings_match_the_scalar_rules() {
+    let cd = LUMINANCE_UNITS_PER_CD_M2;
+    let rules = [Some(160), None].map(|limit| CriticalDifference {
+        least_change_cd_m2: 20,
+        darker_state_below_cd_m2: limit,
+        bright_state_contrast: None,
+    });
+    let mut seed = 0xbfed_0512_9dad_fc36u64;
+    for n in [1usize, 63, 64, 65, 194, 1021] {
+        let [mut older, mut before, mut now] = [(); 3].map(|_| vec![0; n]);
+        let mut split = vec![0; n.div_ceil(64)];
+        let mut reference = rules.map(|_| vec![Extrema::default(); n]);
+        let mut states = reference.clone();
+        let mut origins = rules.map(|_| vec![0; n]);
+        let mut events = rules.map(|_| vec![None; n]);
+        let mut prior = [false; 2];
+        for frame in 0_usize..500 {
+            fill_turn_frame(&mut seed, frame, &before, &mut now);
+            let (summary, expected) = reference_turns(&mut reference, rules, &before, &now);
+            let [left, right] = &mut states;
+            let [first, second] = &mut events;
+            let [a, b] = &mut origins;
+            let buffers = [
+                test_band(left, first, a, prior[0]),
+                test_band(right, second, b, prior[1]),
+            ];
+            let mut wide = vec![None; n];
+            let past = if frame.is_multiple_of(5) {
+                &before
+            } else {
+                &older
+            };
+            let actual = detect_turns(
+                buffers,
+                &mut split,
+                frame.is_multiple_of(37),
+                &before,
+                &now,
+                |pixel, p, v, direction| {
+                    assert_eq!(p, before[pixel]);
+                    assert_eq!(v, now[pixel]);
+                    let origin = if p < v {
+                        p.min(past[pixel])
+                    } else {
+                        p.max(past[pixel])
+                    };
+                    if v.abs_diff(origin) >= 20 * cd {
+                        wide[pixel] = Some(Measured { direction, origin });
+                    }
+                },
+            );
+            let [lim, all] = &mut states;
+            let mut restored = all.clone();
+            restore_turns(&mut restored, lim, &split);
+            if frame % 37 == 36 {
+                all.clone_from(&restored);
+            }
+            assert_eq!(summary, actual);
+            assert_eq!(events, expected);
+            for (id, checked) in [lim.as_slice(), restored.as_slice()]
+                .into_iter()
+                .enumerate()
+            {
+                for (i, state) in checked.iter().enumerate() {
+                    assert_eq!(
+                        state.0, reference[id][i].0,
+                        "frame {frame} id {id} pixel {i}"
+                    );
+                    if expected[id][i].is_some() {
+                        assert_eq!(origins[id][i], reference[id][i].origin());
+                    }
+                    let measured = measured_at(now[i], i, &[&before, past], rules[id]);
+                    if id == 1 {
+                        assert_eq!(measured, wide[i]);
+                    }
+                }
+            }
+            prior = summary.map(|s| s.0);
+            core::mem::swap(&mut older, &mut before);
+            core::mem::swap(&mut now, &mut before);
         }
     }
 }

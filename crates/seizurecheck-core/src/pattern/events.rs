@@ -153,6 +153,13 @@ pub(crate) struct PatternRuleState {
 }
 
 impl PatternRuleState {
+    pub(crate) fn recent_starts(&self) -> impl Iterator<Item = u32> + '_ {
+        [&self.stationary, &self.changing]
+            .into_iter()
+            .flat_map(|spans| spans.open.iter().chain(spans.closed.last()))
+            .filter_map(|span| span.reported.map(|shown| shown.start))
+    }
+
     pub(crate) fn new(rule: PatternRule, detector: usize, evaluated: Vec<LenientReading>) -> Self {
         Self {
             rule,
@@ -387,6 +394,7 @@ impl PatternRuleState {
         number: u32,
         dropped: super::frame_map::Dropped,
         young: u64,
+        mature: u64,
         frame_pixels: u64,
         reported: bool,
     ) {
@@ -399,8 +407,7 @@ impl PatternRuleState {
             spans.track(number, None, reported);
         }
         self.track_dropped(number, dropped, frame_pixels, reported);
-        // A certified frame has too few mature pixels to discard an open short exposure.
-        self.track_short(number, young, 0, frame_pixels, reported);
+        self.track_short(number, young, mature, frame_pixels, reported);
     }
 
     /// Tracks pixels that left before reaching the rule's time on screen.

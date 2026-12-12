@@ -12,7 +12,10 @@ mod view;
 
 pub(crate) use view::repository_url;
 
-use std::num::NonZeroU32;
+use std::collections::BTreeMap;
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::sync::Arc;
+use std::thread;
 
 use askama::Template as _;
 use base64::Engine as _;
@@ -63,7 +66,37 @@ impl Report {
     /// Never in practice: the template writes into a `String`, and every value it prints
     /// formats without error.
     pub fn to_html(&self, stills: &[Still]) -> Result<String, ReportError> {
-        let mut encoded = Vec::with_capacity(stills.len());
+        self.to_html_with_threads(stills, NonZeroUsize::MIN)
+    }
+
+    /// Like [`Self::to_html`], with independent PNG encoders for distinct images.
+    ///
+    /// # Errors
+    ///
+    /// The same invalid still frames as in [`Self::to_html`].
+    ///
+    /// # Panics
+    ///
+    /// The report template fails to render.
+    pub fn to_html_with_threads(
+        &self,
+        stills: impl AsRef<[Still]>,
+        threads: NonZeroUsize,
+    ) -> Result<String, ReportError> {
+        let page = self.page_with_pictures(stills.as_ref(), threads)?;
+        // Owned thumbnails can be released before allocating the HTML.
+        drop(stills);
+        Ok(page.render().expect("the report template renders"))
+    }
+
+    fn page_with_pictures(
+        &self,
+        stills: &[Still],
+        threads: NonZeroUsize,
+    ) -> Result<view::Page, ReportError> {
+        let mut entries = Vec::with_capacity(stills.len());
+        let mut unique = BTreeMap::new();
+        let mut images = Vec::new();
         for still in stills {
             let failures = self
                 .rule_sets
@@ -93,14 +126,25 @@ impl Report {
                     reason: "the HTML still must have its reported presentation time",
                 });
             }
-            encoded.push(view::EncodedStill {
-                still,
-                data_uri: png_data_uri(still)?,
-                source,
+            validate_still(still)?;
+            let image = &still.image;
+            let key = (image.width, image.height, image.rgb.as_slice());
+            let index = *unique.entry(key).or_insert_with(|| {
+                images.push(image);
+                images.len() - 1
             });
+            entries.push((still, source, index));
         }
-        let page = view::Page::new(self, &encoded);
-        Ok(page.render().expect("the report template renders"))
+        let urls = encode_images(&images, threads);
+        let encoded: Vec<_> = entries
+            .into_iter()
+            .map(|(still, source, index)| view::EncodedStill {
+                still,
+                source,
+                data_uri: Arc::clone(&urls[index]),
+            })
+            .collect();
+        Ok(view::Page::new(self, &encoded))
     }
 }
 
@@ -326,8 +370,7 @@ impl FailureKind {
     }
 }
 
-/// The still frame as a `data:` address of a PNG image, so the report needs no other file.
-fn png_data_uri(still: &Still) -> Result<String, ReportError> {
+fn validate_still(still: &Still) -> Result<(), ReportError> {
     let image = &still.image;
     let expected = u64::from(image.width.get()) * u64::from(image.height.get()) * 3;
     if u64::try_from(image.rgb.len()).ok() != Some(expected) {
@@ -342,6 +385,47 @@ fn png_data_uri(still: &Still) -> Result<String, ReportError> {
             failure: still.failure,
         });
     }
+    Ok(())
+}
+
+/// The caller handles one batch, and also picks up any batch whose worker could not start.
+fn encode_images(images: &[&StillImage], threads: NonZeroUsize) -> Vec<Arc<str>> {
+    fn encode(batch: &[&StillImage]) -> Vec<Arc<str>> {
+        batch
+            .iter()
+            .map(|image| Arc::from(png_data_uri(image)))
+            .collect()
+    }
+
+    // Cap temporary PNG buffers as well as the number of workers.
+    let chunk = images.len().div_ceil(threads.get().min(12)).max(1);
+    if images.len() <= chunk {
+        return encode(images);
+    }
+    thread::scope(|scope| {
+        let (first, others) = images.split_at(chunk);
+        let batches: Vec<_> = others
+            .chunks(chunk)
+            .map(|batch| {
+                let worker = thread::Builder::new().spawn_scoped(scope, move || encode(batch));
+                (batch, worker)
+            })
+            .collect();
+        let mut urls = encode(first);
+        for (batch, worker) in batches {
+            urls.extend(match worker {
+                Ok(handle) => handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                Err(_) => encode(batch),
+            });
+        }
+        urls
+    })
+}
+
+/// The still frame as a `data:` address of a PNG image, so the report needs no other file.
+fn png_data_uri(image: &StillImage) -> String {
     let mut png = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut png, image.width.get(), image.height.get());
@@ -356,7 +440,7 @@ fn png_data_uri(still: &Still) -> Result<String, ReportError> {
             .expect("the pixel data was checked against the size");
     }
     let base64 = base64::engine::general_purpose::STANDARD.encode(&png);
-    Ok(format!("data:image/png;base64,{base64}"))
+    format!("data:image/png;base64,{base64}")
 }
 
 fn fits(outline: Window, image: &StillImage) -> bool {

@@ -2,7 +2,7 @@
 
 mod support;
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
@@ -327,6 +327,21 @@ fn draws_a_timeline_and_a_count_chart_per_rule_set() {
     // NHK/JBA has two limits; each line has its own dash pattern, in the chart and the legend.
     assert_eq!(html.matches("class=\"limit limit-second\"").count(), 2);
     assert!(html.contains("Highest count: 8 transitions in one second, from 0:01.23 to 0:03.50."));
+}
+
+#[test]
+fn parallel_still_encoding_preserves_order_and_handles_duplicate_rgb() {
+    let report = example();
+    let mut pictures = stills();
+    pictures[1].image = pictures[0].image.clone();
+    for _ in 0..2 {
+        let expected = report.to_html(&pictures).unwrap();
+        let actual = report
+            .to_html_with_threads(&pictures, NonZeroUsize::MAX)
+            .unwrap();
+        assert_eq!(actual, expected);
+        pictures[1].image.rgb[0] ^= 1;
+    }
 }
 
 #[test]

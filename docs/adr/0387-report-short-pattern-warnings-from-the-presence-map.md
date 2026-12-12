@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Report short-pattern warnings from the presence map
 
+Narrowed by [ADR 0389](0389-replay-patterns-from-an-empty-map.md), which limits detailed replay to stretches with inconclusive results.
+
 ## Context and Problem Statement
 
 [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md) tracks how long

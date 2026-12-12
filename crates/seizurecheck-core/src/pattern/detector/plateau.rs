@@ -399,7 +399,7 @@ pub(super) struct PlateauMotion {
     /// Per-pixel row and column ownership, bounded by observed stripe edges.
     pub(super) claim: Vec<u8>,
     /// Whether any line currently holds at least one tracked run.
-    has_any_runs: bool,
+    pub(super) has_any_runs: bool,
     /// Whether `claim` currently holds any non-zero byte.
     pub(super) has_any_claim: bool,
 }
@@ -726,6 +726,13 @@ pub(super) fn possible_cross_active(
         .any(|x| x)
 }
 
+/// A frame without raw runs breaks every correspondence with earlier stripes.
+pub(crate) fn clears_plateau(plane: &[u32], critical: CriticalDifference, bands: &Bands) -> bool {
+    let mut probe = PlateauMotion::default();
+    probe.observe(plane, critical, 1, 1, bands);
+    !probe.has_any_runs
+}
+
 impl PlateauMotion {
     /// Clears runs and claims for a frame that cannot contain any critical edge.
     pub(super) fn observe_empty(&mut self, pixels: usize) {
@@ -1012,7 +1019,7 @@ mod held_stripes;
 
 #[cfg(test)]
 mod tests {
-    use super::{BOTH_AXES, PlateauMotion};
+    use super::{BOTH_AXES, PlateauMotion, clears_plateau};
     use crate::bands::Bands;
     use crate::rule_set::CriticalDifference;
 
@@ -1196,6 +1203,15 @@ mod tests {
             }
         }
         (plane, width)
+    }
+
+    #[test]
+    fn flat_stripes_on_either_axis_rule_out_a_restart() {
+        for columns in [false, true] {
+            let (plane, width) = stripes(0, columns, 20);
+            let bands = Bands::new(width);
+            assert!(!clears_plateau(&plane, CRITICAL, &bands));
+        }
     }
 
     #[test]

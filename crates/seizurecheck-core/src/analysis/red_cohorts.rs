@@ -98,6 +98,8 @@ pub(super) struct Cohorts {
     // One slice per pixel, most recent event first. Allocated on the first
     // coarse excursion. Zero dates mean the pixel has fewer than cap events.
     history: Vec<Event>,
+    // A later event starts a new history if the preceding dates have all expired.
+    newest: FrameNumber,
     stretches: Vec<Range<usize>>,
     selected: Vec<bool>,
     live: Vec<Certificate>,
@@ -115,6 +117,7 @@ impl Cohorts {
             settings,
             admitted: Vec::new(),
             history: Vec::new(),
+            newest: 0,
             stretches: Vec::new(),
             selected: Vec::new(),
             live: Vec::new(),
@@ -160,7 +163,7 @@ impl Cohorts {
                         }
                     }
                     self.measure_groups(from, frame, bands);
-                } else if !self.history.is_empty() {
+                } else if self.newest >= from {
                     // Even the whole picture has too few events to participate
                     // on this date. Affected pixels begin afresh next time.
                     for (history, event) in self
@@ -173,7 +176,7 @@ impl Cohorts {
                         }
                     }
                 }
-            } else if !self.history.is_empty() {
+            } else if self.newest >= from {
                 // Even the whole picture has too few raw events to participate
                 // on this date. Affected pixels begin afresh next time.
                 for (history, event) in self
@@ -212,6 +215,7 @@ impl Cohorts {
         let from = arrival.window_from;
         self.stretches.clear();
         let cap = self.settings.cap;
+        self.newest = number;
         self.history.resize(cap * legs.len(), Event::default());
         for (i, raw_event) in raw.iter().enumerate() {
             if raw_event.is_none() {

@@ -452,6 +452,410 @@ pub(crate) fn build_with_scratch(
     finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)
 }
 
+pub(super) fn build_detailed(
+    detailed: &super::scan::Detailed<'_>,
+    tiles: Tiles,
+    rule: MapRule,
+    bands: &Bands,
+    out: &mut [MapPixel],
+    roles: &mut Vec<TileRole>,
+    band_tests: &mut Vec<BandTiles<TileTests>>,
+) -> Dropped {
+    let width = bands.width();
+    let height = out.len() / width;
+    if rule.strong_pairs > 0 && detailed.is_empty() {
+        out.fill(MapPixel::default());
+        roles.clear();
+        roles.resize(tiles.count(), TileRole::Dropped);
+        return Dropped::default();
+    }
+    let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+    band_tests.resize_with(num_bands, BandTiles::default);
+    let jobs = bands
+        .of_mut(out)
+        .zip(band_tests.iter_mut())
+        .enumerate()
+        .collect();
+    bands.run_scratch(
+        jobs,
+        <[Vec<ChainSample>; 3]>::default,
+        |temp, (b, (chunk, tests))| {
+            let first_row = crate::bands::Bands::first_row(b);
+            let rows = chunk.len() / width;
+            tests.reset(tiles, first_row, rows);
+            let halo = rule
+                .dot_pitch
+                .map_or(1, |(_, dy)| dy.unsigned_abs().max(1).min(height));
+            let start = first_row.saturating_sub(halo);
+            let end = (first_row + rows + halo).min(height);
+            let planes = detailed.read(width, start, end, temp);
+            read_all(planes, width, (first_row, start), tiles, rule, chunk, tests);
+        },
+    );
+    finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)
+}
+
+fn read_all(
+    planes: [&[ChainSample]; 4],
+    width: usize,
+    (first_row, start): (usize, usize),
+    tiles: Tiles,
+    rule: MapRule,
+    chunk: &mut [MapPixel],
+    tests: &mut BandTiles<TileTests>,
+) {
+    let height = planes[0].len() / width;
+    chunk.fill(MapPixel::default());
+    for (row, of_row) in (first_row..).zip(chunk.chunks_exact_mut(width)) {
+        let local = row - start;
+        let [horizontal, vertical, down_right, down_left] =
+            planes.map(|p| &p[local * width..][..width]);
+        let tile_row = row / tiles.side;
+        let edge = row % tiles.side == 0 || row % tiles.side + 1 == tiles.side;
+        for (tx, pixels) in of_row.chunks_mut(tiles.side).enumerate() {
+            let tile = tests.of_tile(tile_row * tiles.columns + tx);
+            for (offset, map) in pixels.iter_mut().enumerate() {
+                let x = tx * tiles.side + offset;
+                let pairs = horizontal[x]
+                    .pairs
+                    .max(vertical[x].pairs)
+                    .max(down_right[x].pairs)
+                    .max(down_left[x].pairs);
+                if pairs < rule.strong_pairs {
+                    continue;
+                }
+                let mut winner = 0;
+                let mut best = u32::MAX;
+                for (i, &s) in [horizontal[x], vertical[x], down_right[x], down_left[x]]
+                    .iter()
+                    .enumerate()
+                {
+                    if s.pairs >= rule.strong_pairs && u32::from(s.period) < best {
+                        best = u32::from(s.period);
+                        winner = i;
+                    }
+                }
+                let direction = DIRECTIONS[winner];
+                let plane = planes[winner];
+                let mut part = Partial::default();
+                read_pixel(
+                    (width, plane),
+                    (direction, plane[local * width + x]),
+                    (height, start),
+                    (x, local),
+                    (tiles, edge || offset == 0),
+                    rule,
+                    (map, &mut part),
+                );
+                map.pairs = pairs;
+                if crossing(weak_period(horizontal[x]), weak_period(vertical[x])) {
+                    part.bits |= ROWS_AND_COLUMNS;
+                }
+                let nearby =
+                    |p: &[ChainSample]| own_then_beside(x, width).find_map(|k| weak_period(p[k]));
+                if crossing(nearby(down_right), nearby(down_left)) {
+                    part.bits |= DIAGONALS;
+                }
+                count_pixel(map, part, tile, rule);
+            }
+        }
+    }
+}
+
+// A complete interior tile has a one-pixel border in each direction. Read
+// the neighbouring positions as parallel slices so each lane selects its
+// direction. Each bit in a mask corresponds to one pixel on the row.
+#[inline]
+fn interior_row(
+    planes: &[Vec<u16>; 4],
+    first: usize,
+    width: usize,
+    min_period: u16,
+    test: &mut TileTests,
+) -> u32 {
+    #[inline]
+    fn bits(mut test: impl FnMut(usize) -> bool) -> u16 {
+        let raw = core::array::from_fn::<_, 16, _>(|index| u16::from(test(index)));
+        let mut mask = 0_u16;
+        for (index, bit) in raw.into_iter().enumerate() {
+            mask |= bit << index;
+        }
+        mask
+    }
+    let [rows, cols, right, left] = planes;
+    let row = &rows[first..][..16];
+    let col = &cols[first..][..16];
+    let dr = &right[first..][..16];
+    let dl = &left[first..][..16];
+    let mut any = 0u16;
+    for i in 0..16 {
+        any |= row[i] | col[i] | dr[i] | dl[i];
+    }
+    if any < 32768 {
+        return 0;
+    }
+    let row_next = &rows[first + width..][..16];
+    let col_next = &cols[first + 1..][..16];
+    let down_right_next = &right[first + 1 - width..][..16];
+    let down_left_next = &left[first + 1 + width..][..16];
+    let down_right_row = &right[first - width..][..16];
+    let down_left_row = &left[first + width..][..16];
+    let down_right_prev = &right[first - 1..][..16];
+    let down_left_prev = &left[first - 1..][..16];
+    let down_right_col = &right[first + 1..][..16];
+    let down_left_col = &left[first + 1..][..16];
+    let rank = |x: u16| (x & 0x3fff) | ((!x & 0x8000) >> 1);
+    let same = |x: u16, y: u16| (x ^ y) < 16384;
+    let near = |v: u16, a: u16, b: u16| {
+        if v != 0 {
+            v
+        } else if a != 0 {
+            a
+        } else {
+            b
+        }
+    };
+    let cross = |v: u16, w: u16| {
+        let a = v & 0x3fff;
+        let b = w & 0x3fff;
+        #[expect(
+            clippy::needless_bitwise_bool,
+            reason = "evaluate all sixteen lanes without a branch on each period"
+        )]
+        {
+            (v != 0) & (w != 0) & (a.abs_diff(b) <= 16u16.max(a.max(b) >> 2))
+        }
+    };
+    let mut best = [0u16; 16];
+    for i in 0..16 {
+        best[i] = rank(row[i])
+            .min(rank(col[i]))
+            .min(rank(dr[i]).min(rank(dl[i])));
+    }
+    let active = bits(|i| best[i] < 16384);
+    let fine = active & bits(|i| best[i] >= min_period);
+    let use_a = active & bits(|i| rank(row[i]) == best[i]);
+    let use_b = (active ^ use_a) & bits(|i| rank(col[i]) == best[i]);
+    let use_c = (active ^ use_a ^ use_b) & bits(|i| rank(dr[i]) == best[i]);
+    let use_d = active ^ use_a ^ use_b ^ use_c;
+    let ordinary = (use_a & bits(|i| same(row[i], row_next[i])))
+        | (use_b & bits(|i| same(col[i], col_next[i])))
+        | (use_c & bits(|i| same(dr[i], down_right_next[i])))
+        | (use_d & bits(|i| same(dl[i], down_left_next[i])));
+    let alt = (use_c | use_d) & bits(|i| best[i] < 64);
+    let across = (ordinary & !alt)
+        | (alt
+            & ((use_c & bits(|i| same(dr[i], down_right_col[i])))
+                | (use_d & bits(|i| same(dl[i], down_left_col[i])))));
+    let along = (ordinary & !alt)
+        | (alt
+            & ((use_c & bits(|i| same(dr[i], down_right_row[i])))
+                | (use_d & bits(|i| same(dl[i], down_left_row[i])))));
+    let cross_ab = active & bits(|i| cross(row[i], col[i]));
+    let cross_cd = active
+        & bits(|i| {
+            cross(
+                near(dr[i], down_right_prev[i], down_right_col[i]),
+                near(dl[i], down_left_prev[i], down_left_col[i]),
+            )
+        });
+    test.strong += u64::from(active.count_ones());
+    test.rows_and_columns += u64::from(cross_ab.count_ones());
+    test.diagonals += u64::from(cross_cd.count_ones());
+    test.fine += u64::from(fine.count_ones());
+    test.agreeing[0] += u64::from(ordinary.count_ones());
+    test.agreeing[1] += u64::from(across.count_ones());
+    test.agreeing[2] += u64::from(along.count_ones());
+    u32::from(fine)
+}
+
+#[inline]
+fn count_compact_pixel(
+    planes: &[Vec<u16>; 4],
+    (width, height): (usize, usize),
+    (row, col): (usize, usize),
+    rule: MapRule,
+    fine_unit: u64,
+    test: &mut TileTests,
+    presence: &mut [u32],
+) {
+    let pixel = row * width + col;
+    let [horizontal, vertical, down_right, down_left] = planes.each_ref().map(|plane| plane[pixel]);
+    let strong = 1u16 << 15;
+    let mut best = u32::MAX;
+    let mut dir = 0;
+    for (index, sample) in [horizontal, vertical, down_right, down_left]
+        .into_iter()
+        .enumerate()
+    {
+        let period = u32::from(sample & 0x3fff);
+        if sample >= strong && period < best {
+            best = period;
+            dir = index;
+        }
+    }
+    test.strong += 1;
+    if (u64::from(best) + 1) * fine_unit > rule.finest {
+        test.fine += 1;
+        presence[pixel / 32] |= 1 << (pixel % 32);
+    }
+    let selected = &planes[dir];
+    let light = selected[pixel] & (1 << 14);
+    let agrees = |q: usize| {
+        let next = selected[q];
+        next >= strong && next & (1 << 14) == light
+    };
+    let ordinary = match dir {
+        0 => row + 1 < height && agrees(pixel + width),
+        1 => col + 1 < width && agrees(pixel + 1),
+        2 => col + 1 < width && row > 0 && agrees(pixel + 1 - width),
+        _ => col + 1 < width && row + 1 < height && agrees(pixel + 1 + width),
+    };
+    test.agreeing[0] += u64::from(ordinary);
+    if dir >= 2 && best < FINE_DIAGONAL_PERIOD {
+        test.agreeing[1] += u64::from(col + 1 < width && agrees(pixel + 1));
+        test.agreeing[2] += u64::from(if dir == 2 {
+            row > 0 && agrees(pixel - width)
+        } else {
+            row + 1 < height && agrees(pixel + width)
+        });
+    } else {
+        test.agreeing[1] += u64::from(ordinary);
+        test.agreeing[2] += u64::from(ordinary);
+    }
+    if rule.checkerboards_exempt {
+        let cross = |one: u16, two: u16| one != 0 && two != 0 && close(one & 0x3fff, two & 0x3fff);
+        test.rows_and_columns += u64::from(cross(horizontal, vertical));
+        let near = |sample: u16, plane: &[u16]| {
+            if sample != 0 {
+                sample
+            } else if col > 0 && plane[pixel - 1] != 0 {
+                plane[pixel - 1]
+            } else if col + 1 < width {
+                plane[pixel + 1]
+            } else {
+                0
+            }
+        };
+        test.diagonals += u64::from(cross(
+            near(down_right, &planes[2]),
+            near(down_left, &planes[3]),
+        ));
+    }
+}
+
+/// Only presence and the dropped areas enter the bounded history. A tile's link to one
+/// particular neighbour affects detailed motion tracking but never its acceptance.
+pub(super) fn compact_presence(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    rule: MapRule,
+    prior: &mut Option<(Vec<TileTests>, Vec<u32>)>,
+    dirty: &[bool],
+    retain: bool,
+) -> (Dropped, u64, Vec<u32>) {
+    let [rows, cols, right, left] = planes;
+    let n = rows.len();
+    let (mut tests, mut presence) = prior.take().unwrap_or_else(|| {
+        (
+            vec![TileTests::default(); tiles.count()],
+            vec![0_u32; n.div_ceil(32)],
+        )
+    });
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let height = n / width;
+    for row in 0..height {
+        let offset = row * width;
+        for (tile_col, chunk) in rows[offset..offset + width].chunks(tiles.side).enumerate() {
+            let index = row / tiles.side * tiles.columns + tile_col;
+            let first = offset + tile_col * tiles.side;
+            let test = &mut tests[index];
+            if !dirty.is_empty() {
+                if !dirty[index] {
+                    continue;
+                }
+                if row % tiles.side == 0 {
+                    *test = TileTests::default();
+                }
+                for p in first..first + chunk.len() {
+                    presence[p / 32] &= !(1 << (p % 32));
+                }
+            }
+            if tiles.side == 16
+                && width.is_multiple_of(16)
+                && tile_col != 0
+                && tile_col + 1 < tiles.columns
+                && row > 0
+                && row + 1 < height
+                && rule.checkerboards_exempt
+            {
+                let min_period = (rule.finest / fine_unit).min(16384) as u16;
+                let bits = interior_row(planes, first, width, min_period, test);
+                presence[first / 32] |= bits << (first % 32);
+                continue;
+            }
+            let mut bits = 0u32;
+            for i in 0..chunk.len() {
+                let p = first + i;
+                bits |= u32::from((rows[p] | cols[p] | right[p] | left[p]) >> 15) << i;
+            }
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let col = tile_col * tiles.side + i;
+                count_compact_pixel(
+                    planes,
+                    (width, height),
+                    (row, col),
+                    rule,
+                    fine_unit,
+                    test,
+                    &mut presence,
+                );
+            }
+        }
+    }
+    // The final role depends on neighbouring tiles. Preserve every tile before
+    // applying the role so a changed neighbour can restore a dropped tile.
+    if retain {
+        *prior = Some((tests.clone(), presence.clone()));
+    }
+    let kept: Vec<_> = tests
+        .iter()
+        .map(|t| (coherent(t), two_directional(t, rule)))
+        .collect();
+    let mut dropped = Dropped::default();
+    let mut mapped = 0;
+    for (i, (test, &(coherent, two))) in tests.iter().zip(&kept).enumerate() {
+        if test.fine == 0 {
+            continue;
+        }
+        let tile_role = role(i, &tests, &kept, tiles);
+        if tile_role == TileRole::Dropped {
+            dropped.either += test.fine;
+            let row = i / tiles.columns * tiles.side;
+            let col = i % tiles.columns * tiles.side;
+            for y in row..height.min(row + tiles.side) {
+                let first = y * width + col;
+                let last = y * width + width.min(col + tiles.side);
+                for p in first..last {
+                    presence[p / 32] &= !(1 << (p % 32));
+                }
+            }
+        } else {
+            mapped += test.fine;
+        }
+        if !coherent && !matches!(tile_role, TileRole::Edge(_)) {
+            dropped.incoherent += test.fine;
+        }
+        if two {
+            dropped.two_directional += test.fine;
+        }
+    }
+    (dropped, mapped, presence)
+}
+
 /// Combines per-band tile counts into tile roles and clears pixels in dropped tiles.
 fn finish_tile_roles(
     of_bands: &[BandTiles<TileTests>],
@@ -716,9 +1120,9 @@ fn read_direction<const DIRECTION: usize>(
                 }
                 let at = (column, row);
                 read_pixel(
-                    chains,
+                    (width, chains.samples()),
                     (direction, chain),
-                    height,
+                    (height, 0),
                     at,
                     (tiles, crosses_row || (dx != 0 && offset == 0)),
                     rule,
@@ -760,15 +1164,14 @@ fn read_direction<const DIRECTION: usize>(
 )]
 #[inline(always)]
 fn read_pixel(
-    chains: &Chains,
+    (width, samples): (usize, &[ChainSample]),
     (direction, chain): (Direction, ChainSample),
-    height: usize,
+    (height, start): (usize, usize),
     (column, row): (usize, usize),
     (tiles, at_tile_edge): (Tiles, bool),
     rule: MapRule,
     (map, partial): (&mut MapPixel, &mut Partial),
 ) {
-    let width = chains.width();
     map.pairs = map.pairs.max(chain.pairs);
     match direction {
         Direction::Rows => hold(partial, HELD_ROWS, weak_period(chain)),
@@ -802,7 +1205,7 @@ fn read_pixel(
             .filter(|&column| column < width)
             .zip(row.checked_add_signed(dy).filter(|&row| row < height))
             .filter(|&(column, row)| {
-                let neighbour = chains.at(column, row);
+                let neighbour = samples[row * width + column];
                 neighbour.pairs >= rule.strong_pairs && neighbour.light() == chain.light()
             })
     };
@@ -830,7 +1233,7 @@ fn read_pixel(
     partial.continued_from = at_tile_edge
         .then(|| agreeing((-dx, -dy)))
         .flatten()
-        .and_then(|before| tiles.entry((column, row), before))
+        .and_then(|before| tiles.entry((column, row + start), (before.0, before.1 + start)))
         .map_or(0, |entry| {
             u8::try_from(entry + 1).expect("eight neighbours")
         });
@@ -906,6 +1309,94 @@ fn own_then_beside(column: usize, width: usize) -> impl Iterator<Item = usize> {
     ]
     .into_iter()
     .flatten()
+}
+
+pub(super) fn coherent_fine(
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    raster: &[[u16; 4]],
+    touched: &[usize],
+    rule: MapRule,
+) -> Vec<usize> {
+    let mut all = vec![[0u16; 5]; tiles.count()];
+    let mut active = Vec::new();
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    for &p in touched {
+        let row = p / width;
+        let col = p % width;
+        let tile = tiles.of(col, row);
+        let counts = &mut all[tile];
+        if counts[0] == 0 {
+            active.push(tile);
+        }
+        counts[0] += 1;
+        let mut best = u32::MAX;
+        let mut dir = 0;
+        for (j, v) in raster[p].into_iter().enumerate() {
+            let period = u32::from(v & 0x3fff);
+            if v >= 32768 && period < best {
+                best = period;
+                dir = j;
+            }
+        }
+        counts[1] += u16::from((u64::from(best) + 1) * fine_unit > rule.finest);
+        let value = raster[p][dir] & 0xc000;
+        let agrees = |q: usize| raster[q][dir] & 0xc000 == value;
+        let ordinary = match dir {
+            0 => row + 1 < height && agrees(p + width),
+            1 => col + 1 < width && agrees(p + 1),
+            2 => col + 1 < width && row > 0 && agrees(p + 1 - width),
+            _ => col + 1 < width && row + 1 < height && agrees(p + 1 + width),
+        };
+        counts[2] += u16::from(ordinary);
+        if dir >= 2 && best < FINE_DIAGONAL_PERIOD {
+            counts[3] += u16::from(col + 1 < width && agrees(p + 1));
+            counts[4] += u16::from(if dir == 2 {
+                row > 0 && agrees(p - width)
+            } else {
+                row + 1 < height && agrees(p + width)
+            });
+        } else {
+            counts[3] += u16::from(ordinary);
+            counts[4] += u16::from(ordinary);
+        }
+    }
+    active.retain(|&tile| {
+        let c = all[tile];
+        c[1] > 0
+            && coherent(&TileTests {
+                strong: c[0].into(),
+                agreeing: [c[2].into(), c[3].into(), c[4].into()],
+                ..TileTests::default()
+            })
+    });
+    active
+}
+pub(super) fn keeps_middle_tile(
+    planes: &[Vec<ChainSample>; 4],
+    side: usize,
+    rule: MapRule,
+) -> bool {
+    let extent = 3 * side;
+    let tiles = Tiles::new(
+        u32::try_from(side).expect("tile side fits u32"),
+        extent,
+        extent,
+    );
+    let mut tests = BandTiles::<TileTests>::new(tiles, side, side);
+    let mut pixels = vec![MapPixel::default(); extent * side];
+    read_all(
+        planes.each_ref().map(Vec::as_slice),
+        extent,
+        (side, 0),
+        tiles,
+        rule,
+        &mut pixels,
+        &mut tests,
+    );
+    let tile = tests.of_tile(4);
+    tile.fine > 0 && coherent(tile) && !two_directional(tile, rule)
 }
 
 #[cfg(test)]

@@ -129,7 +129,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         &input.name,
         info.frame_count.filter(|_| !info.animated_image),
     );
-    let mut analyzer = analyzer_for(check, *first.format(), &info, parallel)
+    let (mut analyzer, mut pictures) = analyzer_for(check, *first.format(), &info, parallel)
         .map_err(|error| NoVerdict::file(path, error))?;
     let limited = check
         .time_range
@@ -139,9 +139,17 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         })
         .transpose()
         .map_err(NoVerdict::run)?;
-    let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    let read = decode(
+        video,
+        first,
+        &mut analyzer,
+        &mut progress,
+        path,
+        &mut pictures,
+    )?;
     if !analyzer.resolved() {
         drop(analyzer);
+        drop(pictures);
         return check_using(check, input, false);
     }
     if let Some(error) = read.refused {
@@ -157,15 +165,23 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
     {
         return Err(NoVerdict::file(path, beyond));
     }
+    analyzer.replay_recent(file_read.last_frame_ends, |position, frame| {
+        pictures.capture(position, frame);
+    });
+    analyzer.allow_retry();
     let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
     if !stretches.is_empty() {
-        replay(path, &options, &stretches, &mut analyzer);
+        replay(path, &options, &stretches, &mut analyzer, &mut pictures);
+        let retry = analyzer.retry_stretches();
+        if !retry.is_empty() {
+            replay(path, &options, &retry, &mut analyzer, &mut pictures);
+        }
     }
-    let captured = analyzer.take_pictures();
     let Some(analysis) = file_read
         .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?
     else {
+        drop(pictures);
         return check_using(check, input, false);
     };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
@@ -271,7 +287,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
             Presentation::StoredPictures,
             None,
             &wanted,
-            &captured,
+            pictures,
         )?;
         if let (FieldMeasurement::Measured(fields), Some(field_entries)) = (&fields, &field_entries)
         {
@@ -286,7 +302,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
             )?);
         }
         let page = report
-            .to_html(&stills)
+            .to_html_with_threads(stills, check.threads)
             .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
         match check.html.path() {
             Some(html) => outputs.push((html.clone(), page)),
@@ -376,7 +392,7 @@ fn analyzer_for(
     format: seizurecheck_core::frame::FrameFormat,
     info: &VideoInfo,
     parallel: bool,
-) -> Result<ParallelAnalyzer, AnalysisError> {
+) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
     let bytes = check.memory.or_else(memory::available).unwrap_or(0);
     let fps = info
         .frame_rate
@@ -397,7 +413,7 @@ fn analyzer_for(
     let capture = check.html.path().is_some()
         || (check.html == Html::Automatic && check.json != Some(Destination::StandardOutput));
     let image_bytes = if capture && parallel {
-        (bytes - reserve).min(2 * 1024 * 1024 * 1024)
+        (bytes - reserve).min(4 * 1024 * 1024 * 1024)
     } else {
         0
     };
@@ -409,6 +425,18 @@ fn analyzer_for(
         parallel,
         image_bytes,
     )
+    .map(|mut analyzer| {
+        // The shared bounds worker uses just one of the input queues
+        // reserved above. Share the spare space with pattern replay.
+        if parallel
+            && check.rule_sets.len() >= 6
+            && check.threads.get() >= 12
+            && let Ok(budget) = usize::try_from(pixels.saturating_mul(6 * 11 * 48))
+        {
+            analyzer.keep_recent(budget);
+        }
+        (analyzer, stills::Pictures::new(image_bytes))
+    })
 }
 
 /// Recent luminance for two pattern detectors per rule, plus 16 queued pictures and
@@ -554,12 +582,19 @@ fn measure_fields(
             .filter(|_| !info.animated_image)
             .map(|frames| frames.saturating_mul(2)),
     );
-    let mut analyzer = analyzer_for(check, *first.format(), info, false)
+    let (mut analyzer, mut pictures) = analyzer_for(check, *first.format(), info, false)
         .map_err(|error| NoVerdict::file(path, error))?;
     if let Some(range) = check.time_range {
         time_range::limit(&mut analyzer, range, &check.rule_sets).map_err(NoVerdict::run)?;
     }
-    let read = decode(video, first, &mut analyzer, &mut progress, path)?;
+    let read = decode(
+        video,
+        first,
+        &mut analyzer,
+        &mut progress,
+        path,
+        &mut pictures,
+    )?;
     progress.clear();
     let Some(state) = read.presentation else {
         return Err(NoVerdict::run(
@@ -678,6 +713,7 @@ fn replay(
     options: &Options,
     stretches: &[(u64, u64)],
     analyzer: &mut ParallelAnalyzer,
+    pictures: &mut stills::Pictures,
 ) {
     let Some(&(_, last)) = stretches.last() else {
         return;
@@ -691,19 +727,40 @@ fn replay(
         let reading = scope.spawn(move || {
             let mut stretch = 0;
             for position in 0..=last {
-                let Some(Ok(frame)) = video.next() else {
-                    break;
-                };
                 while stretches[stretch].1 < position {
                     stretch += 1;
                 }
-                if position >= stretches[stretch].0 && sender.send((position, frame)).is_err() {
+                if position < stretches[stretch].0 {
+                    if !video.skip_replay_picture() {
+                        break;
+                    }
+                    continue;
+                }
+                let Some(Ok(frame)) = video.next() else {
+                    break;
+                };
+                if sender.send((position, frame)).is_err() {
                     break;
                 }
             }
         });
+        // The next frame settles the preceding one. At end of file the
+        // final call also measures the last picture itself.
+        let mut previous = None;
         for (position, frame) in frames {
             analyzer.replay(position, &frame);
+            if analyzer.replay_needs_retry() {
+                break;
+            }
+            if let Some((index, before)) = previous.take()
+                && analyzer.pattern_started_at(index)
+            {
+                pictures.capture(index, &before);
+            }
+            if position == last && analyzer.pattern_started_at(position) {
+                pictures.capture(position, &frame);
+            }
+            previous = Some((position, frame));
         }
         reading
             .join()
@@ -755,6 +812,7 @@ fn decode(
     analyzer: &mut ParallelAnalyzer,
     progress: &mut Progress,
     path: &Path,
+    pictures: &mut stills::Pictures,
 ) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
@@ -778,7 +836,10 @@ fn decode(
                 frame
             }));
         let offered = analyzer
-            .feed(|worker| offer(frames, worker, progress, path))
+            .feed_with_pictures(
+                |worker| offer(frames, worker, progress, path),
+                |position, frame| pictures.capture(position, frame),
+            )
             .map_err(|error| NoVerdict::file(path, error))
             .and_then(|offered| offered);
         drop(decoded);

@@ -459,6 +459,52 @@ impl CoarseTiles {
         best
     }
 
+    /// Bound all windows that can pass the threshold and tie or beat
+    /// the best aligned tile rectangle that fits inside a window.
+    pub(crate) fn candidate_pixels(
+        &self,
+        win_w: u32,
+        win_h: u32,
+        exceeds: impl Fn(u32) -> bool,
+    ) -> Option<Bounds> {
+        let w = clipped(win_w, self.frame_width);
+        let h = clipped(win_h, self.frame_height);
+        let last_column = (self.frame_width - w) / COARSE_TILE;
+        let last_row = (self.frame_height - h) / COARSE_TILE;
+        let mut best = 0;
+        for ty in 0..=last_row {
+            for tx in 0..=last_column {
+                best = best.max(self.count(tx, ty, tx + w / COARSE_TILE, ty + h / COARSE_TILE));
+            }
+        }
+        let tw = (w + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let th = (h + COARSE_TILE - 2) / COARSE_TILE + 1;
+        let mut left = self.tile_w;
+        let mut top = self.tile_h;
+        let mut right = 0;
+        let mut bottom = 0;
+        for ty in 0..=last_row {
+            let end_y = (ty + th).min(self.tile_h);
+            for tx in 0..=last_column {
+                let end_x = (tx + tw).min(self.tile_w);
+                let upper = self.count(tx, ty, end_x, end_y);
+                if upper >= best && exceeds(upper) {
+                    left = left.min(tx);
+                    top = top.min(ty);
+                    right = right.max(end_x);
+                    bottom = bottom.max(end_y);
+                }
+            }
+        }
+        let edge = |n| u32::try_from(n).expect("frame edges fit in 32 bits");
+        (right != 0).then(|| Bounds {
+            left: edge(left * COARSE_TILE),
+            top: edge(top * COARSE_TILE),
+            right: edge((right * COARSE_TILE).min(self.frame_width)),
+            bottom: edge((bottom * COARSE_TILE).min(self.frame_height)),
+        })
+    }
+
     /// Decides whether any `win_w × win_h` window satisfies the monotone predicate
     /// `exceeds` using coarse tile bounds alone: returns `Some(true)` if an aligned
     /// lower bound already exceeds, `Some(false)` if no tile upper bound can exceed,

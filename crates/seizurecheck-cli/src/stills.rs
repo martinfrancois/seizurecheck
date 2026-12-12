@@ -1,7 +1,7 @@
 //! The still frames of the HTML report: the first frame of each failure, scaled down to at most
 //! [`MAX_WIDTH`] pixels wide, with its window, flash area or pattern outlined.
 //!
-//! The report reads stored pictures captured at flash onsets when available. A second pass
+//! The report uses thumbnails captured at flash and pattern starts. A separate decode
 //! supplies any missing stills. A frame of the second pass must have the timestamp the first
 //! pass gave it, or the stills could show another picture than the one that failed. Why:
 //! `docs/adr/0108-still-frames-come-from-a-second-pass-over-the-file.md`.
@@ -13,7 +13,7 @@ use std::path::Path;
 use seizurecheck_core::analysis::{Bounds, FrameTime};
 use seizurecheck_core::colour::Range;
 use seizurecheck_core::conversion::rgb_row;
-use seizurecheck_core::frame::{BitDepth, Frame};
+use seizurecheck_core::frame::{BitDepth, Frame, Timestamp};
 use seizurecheck_decode::{Options, Presentation, PresentationState, PresentedVideo};
 use seizurecheck_report::{Still, StillImage, Time, Window};
 
@@ -52,8 +52,55 @@ pub fn read(
         presentation,
         expected,
         wanted,
-        &BTreeMap::new(),
+        Pictures::default(),
     )
+}
+
+/// One thumbnail per source position. Keep the source timestamp so the
+/// report can reject a mismatched cache entry and read the frame again.
+#[derive(Default)]
+pub(super) struct Pictures {
+    remaining: u64,
+    images: BTreeMap<u64, (Timestamp, Scaled)>,
+}
+
+impl Pictures {
+    pub(super) fn new(bytes: u64) -> Self {
+        Self {
+            remaining: bytes,
+            images: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn capture(&mut self, position: u64, frame: &Frame) {
+        if self.images.contains_key(&position) {
+            return;
+        }
+        let format = frame.format();
+        let factor = format.width.div_ceil(MAX_WIDTH).max(1);
+        let width = u64::from(format.width.div_ceil(factor));
+        let height = u64::from(format.height.div_ceil(factor));
+        let bytes = width * height * 3;
+        // The fallback decoder stops at the last missing frame. Retaining
+        // the newest positions minimizes that extra prefix even when replay
+        // presents earlier pattern failures after the flash pass.
+        if self.remaining < bytes
+            && self
+                .images
+                .first_key_value()
+                .is_some_and(|(&oldest, (_, image))| {
+                    position > oldest && image.image.rgb.len() as u64 == bytes
+                })
+        {
+            self.images.pop_first();
+            self.remaining += bytes;
+        }
+        if self.remaining >= bytes {
+            self.images
+                .insert(position, (frame.timestamp(), scaled(frame)));
+            self.remaining -= bytes;
+        }
+    }
 }
 
 pub(super) fn read_with_cache(
@@ -62,25 +109,29 @@ pub(super) fn read_with_cache(
     presentation: Presentation,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
-    saved: &BTreeMap<u64, std::sync::Arc<Frame>>,
+    mut saved: Pictures,
 ) -> Result<Vec<Still>, NoVerdict> {
     let mut images = BTreeMap::new();
     for still in wanted {
-        if let Some(frame) = saved
-            .get(&still.frame.frame)
-            .filter(|frame| frame.timestamp() == still.frame.timestamp)
+        if let Some((timestamp, image)) = saved.images.remove(&still.frame.frame)
+            && timestamp == still.frame.timestamp
         {
-            images
-                .entry(still.frame.frame)
-                .or_insert_with(|| scaled(frame));
+            images.insert(still.frame.frame, image);
         }
     }
+    drop(saved);
     let last = wanted
         .iter()
         .filter(|s| !images.contains_key(&s.frame.frame))
         .map(|s| s.frame.frame)
         .max();
     if let Some(last) = last {
+        let mut starts = BTreeMap::new();
+        for still in wanted {
+            starts
+                .entry(still.frame.frame)
+                .or_insert(still.frame.timestamp);
+        }
         let mut video = PresentedVideo::open_with(path, options, presentation)
             .map_err(|error| NoVerdict::file(path, error))?;
         for index in 0..=last {
@@ -88,9 +139,8 @@ pub(super) fn read_with_cache(
                 break;
             };
             let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
-            let mut needed = wanted.iter().filter(|still| still.frame.frame == index);
-            if let Some(first) = needed.next() {
-                if frame.timestamp() != first.frame.timestamp
+            if let Some(&timestamp) = starts.get(&index) {
+                if frame.timestamp() != timestamp
                     || expected.and_then(|state| state.source_at(index))
                         != video.state().and_then(|state| state.source_at(index))
                 {
@@ -100,14 +150,28 @@ pub(super) fn read_with_cache(
                      at a failure than the analysis read",
                     ));
                 }
-                images.insert(index, scaled(&frame));
+                images.entry(index).or_insert_with(|| scaled(&frame));
             }
         }
     }
+    // Transfer the buffer to its last occurrence. Only earlier references
+    // to the same frame need a copy.
+    let last_use: BTreeMap<_, _> = wanted
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (w.frame.frame, i))
+        .collect();
     wanted
         .iter()
-        .map(|still| {
-            let image = images.get(&still.frame.frame).ok_or_else(|| {
+        .enumerate()
+        .map(|(index, still)| {
+            let frame = still.frame.frame;
+            let image = if last_use[&frame] == index {
+                images.remove(&frame)
+            } else {
+                images.get(&frame).cloned()
+            };
+            let image = image.ok_or_else(|| {
                 NoVerdict::file(
                     path,
                     "the second reading of the file, for the still frames, ended before a \
@@ -118,8 +182,8 @@ pub(super) fn read_with_cache(
                 rule_set: still.rule_set.clone(),
                 failure: still.failure,
                 time: still.time,
-                image: image.image.clone(),
-                outline: outline(still.outline, image),
+                outline: outline(still.outline, &image),
+                image: image.image,
             })
         })
         .collect()
@@ -136,6 +200,59 @@ struct Scaled {
 /// the smallest factor that makes it at most [`MAX_WIDTH`] wide. A block at the right or bottom
 /// edge can be smaller and is averaged over the pixels it has.
 fn scaled(frame: &Frame) -> Scaled {
+    let format = frame.format();
+    if format.width.div_ceil(MAX_WIDTH) == 2
+        && format.bit_depth.bits() == 8
+        && format.width.is_multiple_of(2)
+        && format.height.is_multiple_of(2)
+    {
+        return half_size(frame);
+    }
+    scaled_blocks(frame)
+}
+
+/// Convert before averaging, with the same rounding as the general scaler.
+/// Two source rows are enough for whole two-by-two blocks.
+fn half_size(frame: &Frame) -> Scaled {
+    let format = *frame.format();
+    let convert = EightBits::new(format.colour.range, format.bit_depth);
+    let levels: [u16; 256] = std::array::from_fn(|i| {
+        u16::from(convert.convert(u16::try_from(i).expect("an 8-bit value")))
+    });
+    let width = format.width / 2;
+    let height = format.height / 2;
+    let mut above = Vec::new();
+    let mut below = Vec::new();
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for y in 0..height as usize {
+        rgb_row(frame, 2 * y, &mut above);
+        rgb_row(frame, 2 * y + 1, &mut below);
+        for (a, b) in above
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(below.as_chunks::<2>().0)
+        {
+            for c in 0..3 {
+                let sum = levels[usize::from(a[0][c])]
+                    + levels[usize::from(a[1][c])]
+                    + levels[usize::from(b[0][c])]
+                    + levels[usize::from(b[1][c])];
+                rgb.push(u8::try_from((sum + 2) / 4).expect("average of four bytes"));
+            }
+        }
+    }
+    Scaled {
+        image: StillImage {
+            width: NonZeroU32::new(width).expect("a frame has columns"),
+            height: NonZeroU32::new(height).expect("a frame has rows"),
+            rgb,
+        },
+        factor: 2,
+    }
+}
+
+fn scaled_blocks(frame: &Frame) -> Scaled {
     let format = *frame.format();
     let factor = format.width.div_ceil(MAX_WIDTH).max(1);
     let width = format.width.div_ceil(factor);

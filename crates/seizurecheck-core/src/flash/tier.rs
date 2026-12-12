@@ -38,11 +38,11 @@ pub(crate) struct RunStrengths {
     before: Vec<u32>,
     /// Per pixel, the first frame of its newest run that is stronger than
     /// the limit, or 0 when it has had none.
-    strong: Vec<FrameNumber>,
+    pub(crate) strong: Vec<FrameNumber>,
     /// Per pixel, whether that run started after a pause. The ring can drop
     /// the run while it is still inside the counting window, so this is kept
     /// with the frame.
-    strong_after_a_pause: Vec<bool>,
+    pub(crate) strong_after_a_pause: Vec<bool>,
 }
 
 impl RunStrengths {

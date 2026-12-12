@@ -93,6 +93,7 @@ struct SharedState {
     scratches: Mutex<Vec<WorkerScratch>>,
     running: AtomicUsize,
     cancel: AtomicBool,
+    detailed: AtomicBool,
     tx: mpsc::Sender<PreScanOut>,
 }
 
@@ -166,6 +167,7 @@ impl AsyncPatternBounds {
                 scratches: Mutex::new(Vec::with_capacity(max_concurrent)),
                 running: AtomicUsize::new(0),
                 cancel: AtomicBool::new(false),
+                detailed: AtomicBool::new(false),
                 tx: done_tx,
             }),
             rx: done_rx,
@@ -179,6 +181,10 @@ impl AsyncPatternBounds {
     /// Whether the number of in-flight frames has reached the backpressure cap.
     pub(super) fn is_full(&self) -> bool {
         self.in_flight >= self.max_in_flight
+    }
+
+    pub(super) fn detailed(&self, active: bool) {
+        self.shared.detailed.store(active, Ordering::Relaxed);
     }
 
     /// Signals workers to drop remaining queued jobs immediately after a frame becomes unresolved.
@@ -293,6 +299,10 @@ fn drain_worker(shared: &SharedState) {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the single and paired scans share one scratch area and send one result"
+)]
 fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScratch) {
     let width = shared.width;
     let WorkerScratch {
@@ -316,6 +326,15 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
     let limits = &job.limits;
     let pixels = job.pixels;
     let exceeds = |count| limits.iter().any(|area| area.is_exceeded(count, pixels));
+    let shortcut = job.restart.is_some()
+        && shared.detailed.load(Ordering::Relaxed)
+        && job.snapshots.iter().all(|s| !s.repeated);
+    let large = |result: &PreScanned| {
+        matches!(
+            result,
+            PreScanned::OverMapped { .. } | PreScanned::LargePresence { .. }
+        )
+    };
     for plan in job.plans {
         match plan {
             StagePreScanPlan::Single {
@@ -339,6 +358,12 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     scratch,
                     &exceeds,
                 );
+                if shortcut && large(&res) {
+                    for item in &mut prescanned {
+                        *item = Some(PreScanned::Unresolved);
+                    }
+                    break;
+                }
                 let unresolved = matches!(res, PreScanned::Unresolved);
                 prescanned[stage_idx] = Some(res);
                 if unresolved {
@@ -373,6 +398,12 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     scratch,
                     &exceeds,
                 );
+                if shortcut && (large(&res_a) || large(&res_b)) {
+                    for item in &mut prescanned {
+                        *item = Some(PreScanned::Unresolved);
+                    }
+                    break;
+                }
                 let unresolved = matches!(res_a, PreScanned::Unresolved)
                     || matches!(res_b, PreScanned::Unresolved);
                 prescanned[first_idx] = Some(res_a);
