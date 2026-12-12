@@ -985,25 +985,21 @@ impl Analyzer {
     }
 
     /// Whether every held-back result reached the rule sets. Drops what the replay kept.
-    pub(super) fn settle_replay(&mut self, end: Option<Timestamp>) -> bool {
+    pub(super) fn settle_replay(&mut self, end: Option<Timestamp>) -> Result<bool, AnalysisError> {
         self.flush_async_pattern_bounds();
         if let Some(measured) = self.ledger.as_ref().and_then(|ledger| ledger.measured_end) {
-            let effective = self
-                .margin_end
-                .or(end)
-                .and_then(|at| self.clock.end_of_newest(at).ok().flatten())
-                .map(i128::from)
-                .or_else(|| self.timeline.as_ref().map(Timeline::end_of_newest));
-            if effective != Some(measured) {
-                return false;
+            self.end_last_frame(end)?;
+            if self.timeline.as_ref().map(Timeline::end_of_newest) != Some(measured) {
+                return Ok(false);
             }
         }
         if let Some(ledger) = self.ledger.as_mut() {
             ledger.release_previous(false);
         }
         self.drain_ledger();
-        self.ledger
+        Ok(self
+            .ledger
             .take()
-            .is_none_or(|ledger| !ledger.failed && ledger.backlog.is_empty())
+            .is_none_or(|ledger| !ledger.failed && ledger.backlog.is_empty()))
     }
 }

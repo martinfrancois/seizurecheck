@@ -102,6 +102,7 @@ struct ReplayWindow {
     pictures: VecDeque<Arc<Frame>>,
     used: usize,
     budget: usize,
+    handed_off: bool,
 }
 
 impl ReplayWindow {
@@ -131,8 +132,12 @@ impl ReplayWindow {
 
 impl ParallelAnalyzer {
     /// Reuse decoded frames while they fit in the supplied byte budget.
+    /// Once external replay starts, changes to this budget have no effect.
     pub fn keep_recent(&mut self, bytes: usize) {
-        if self.analyzers.len() == 1 && self.analyzers[0].ledger.is_some() {
+        if !self.window.handed_off
+            && self.analyzers.len() == 1
+            && self.analyzers[0].ledger.is_some()
+        {
             self.window.budget = bytes;
             self.window.trim(self.plane_pool.as_ref());
             if bytes == 0 {
@@ -478,7 +483,10 @@ impl ParallelAnalyzer {
     /// the analysis measures again in detail through [`Self::replay`] once every frame was
     /// offered. `end` is the end of the last frame, as for [`Self::finish`].
     pub fn replay_stretches(&mut self, end: Option<Timestamp>) -> Vec<(u64, u64)> {
-        self.window = ReplayWindow::default();
+        self.window = ReplayWindow {
+            handed_off: true,
+            ..ReplayWindow::default()
+        };
         self.analyzers
             .iter_mut()
             .flat_map(|analyzer| analyzer.replay_stretches(end))
@@ -547,8 +555,10 @@ impl ParallelAnalyzer {
     ///
     /// The errors of [`Analyzer::finish`] and [`Analyzer::finish_at`].
     pub fn finish(mut self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
-        if !self.analyzers.iter_mut().all(|a| a.settle_replay(end)) {
-            return Ok(None);
+        for analyzer in &mut self.analyzers {
+            if !analyzer.settle_replay(end)? {
+                return Ok(None);
+            }
         }
         if !self.resolved()
             || self
@@ -731,6 +741,43 @@ mod tests {
             }
             assert_eq!(analysis.finish(Some(end)).unwrap().is_some(), matches);
         }
+    }
+
+    #[test]
+    fn an_invalid_end_time_base_is_an_error_after_replay() {
+        let frames = pictures(true);
+        let mut analysis = grouped(&frames, 4);
+        let mut end = frames.last().unwrap().timestamp();
+        end.pts += 12;
+        let stretches = analysis.replay_stretches(Some(end));
+        assert_ne!(stretches, Vec::new());
+        for (first, last) in stretches {
+            for position in first..=last {
+                analysis.replay(position, &frames[usize::try_from(position).unwrap()]);
+            }
+        }
+        end.time_base = TimeBase::new(1, 60).unwrap();
+        assert!(matches!(
+            analysis.finish(Some(end)),
+            Err(AnalysisError::TimeBaseChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn a_budget_change_preserves_external_replay() {
+        let frames = pictures(true);
+        let mut analysis = grouped(&frames, 4);
+        let stretches = analysis.replay_stretches(None);
+        assert_ne!(stretches, Vec::new());
+        for (first, last) in stretches {
+            for position in first..=last {
+                analysis.replay(position, &frames[usize::try_from(position).unwrap()]);
+                if position == first {
+                    analysis.keep_recent(0);
+                }
+            }
+        }
+        assert!(analysis.finish(None).unwrap().is_some());
     }
 
     #[test]
