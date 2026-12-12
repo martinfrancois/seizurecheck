@@ -29,7 +29,6 @@ enum RecentData {
 
 #[derive(Clone, Debug, Default)]
 struct RecentPlane {
-    mapped: Option<bool>,
     number: u32,
     data: RecentData,
 }
@@ -69,11 +68,7 @@ impl RecentPlanes {
         {
             recycled.push(plane);
         }
-        self.0.push_back(RecentPlane {
-            number,
-            data,
-            mapped: None,
-        });
+        self.0.push_back(RecentPlane { number, data });
     }
 
     fn push_repeat(&mut self, number: u32, recycled: &mut Vec<Arc<Vec<u32>>>) {
@@ -110,6 +105,20 @@ pub(super) enum LastBound {
         mapped: u64,
         cross_checked: bool,
     },
+}
+
+/// Exact map-emptiness knowledge established for a frame during the fast bounds pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BoundMapStatus {
+    /// Proven to have zero mapped pattern pixels and `Dropped::default()`.
+    EmptyZeroDrop,
+    /// Proven to have zero mapped pattern pixels, possibly with non-zero `Dropped`.
+    EmptyWithDrop,
+    /// Proven to have at least one mapped pattern pixel (`mapped > 0`).
+    NonEmpty,
+    /// Not scanned (`UnderCovered` or unresolved before `scan_map`).
+    #[default]
+    Unknown,
 }
 
 /// Active row and column bitsets and mapped pixel count built from exact `map` (`p.pairs > 0`).
@@ -153,8 +162,6 @@ pub(crate) struct PreScanScratch {
     union_marks: [Vec<u64>; 2],
     edge_cache: [scan::EdgeCache; 2],
     compact: [Vec<u16>; 4],
-    raster: Vec<[u16; 4]>,
-    touched: Vec<usize>,
 }
 
 /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
@@ -165,7 +172,7 @@ pub(crate) enum PreScanned {
     /// Certified below every rule's area limit without `scan_map`, by the sum of the covered
     /// pixels over the directions or by the pixels any direction covers, and checked against
     /// cross-active plateaus.
-    UnderCovered(Option<bool>),
+    UnderCovered,
     /// `scan_map` ran and produced `mapped == 0`.
     MappedZero(Dropped),
     /// `scan_map` ran with `0 < mapped <= limit`, checked against cross-active plateaus,
@@ -213,9 +220,7 @@ fn finish_prescan_from_covered(
     prior: &mut Option<(Vec<TileTests>, Vec<u32>)>,
     retain: bool,
     compact: &mut [Vec<u16>; 4],
-    raster: &mut Vec<[u16; 4]>,
-    touched: &mut Vec<usize>,
-    lines: Option<&scan::BoundLines>,
+    lines: &Option<scan::BoundLines>,
     bands: &Bands,
     chains: &mut Option<Chains>,
     samples: &mut Vec<ChainSample>,
@@ -229,33 +234,28 @@ fn finish_prescan_from_covered(
         return PreScanned::Empty;
     }
     let needs_cross_check = projection.is_some() || covered_bounds.any_row_plateau;
-    let blocks = Some(block_ranges);
-    let cross_check = |rows: &[u64], cols: &[u64]| {
-        needs_cross_check
-            && plateau::possible_cross_active(luminance, width, critical, bands, rows, cols, blocks)
-    };
-    let rule = MapRule {
-        strong_pairs: least_pairs,
-        finest: band.finest,
-        checkerboards_exempt,
-        dot_pitch: projection.map(|p| p.pitch),
-    };
     if !exceeds(covered_bounds.covered as u64) {
-        if cross_check(&covered_bounds.active_rows, &covered_bounds.active_cols) {
+        if needs_cross_check
+            && plateau::possible_cross_active(
+                luminance,
+                width,
+                critical,
+                bands,
+                &covered_bounds.active_rows,
+                &covered_bounds.active_cols,
+                Some(block_ranges),
+            )
+        {
             if !sum_exceeded {
                 return PreScanned::Unresolved;
             }
         } else {
-            let present = if least_pairs >= 2 && projection.is_none() && !*sum_exceeded {
-                lines.and_then(|lines| cache.sparse_presence(lines, band, rule, raster, touched))
-            } else {
-                None
-            };
-            return PreScanned::UnderCovered(present);
+            return PreScanned::UnderCovered;
         }
     }
-    let tiles = Tiles::new(band.tile, width, luminance.len() / width);
+
     if least_pairs >= 2 && projection.is_none() && band.tile <= 32 && scan::short_periods(band) {
+        let tiles = Tiles::new(band.tile, width, luminance.len() / width);
         let mut dirty = Vec::new();
         let reuse = peer.filter(|_| prior.is_some()).map(|prev| {
             dirty.resize(tiles.count(), false);
@@ -268,21 +268,70 @@ fn finish_prescan_from_covered(
             critical,
             band,
             cache,
-            lines.unwrap(),
+            lines.as_ref().unwrap(),
             least_pairs,
             reuse,
         );
-        let result =
-            frame_map::compact_presence(compact, tiles, width, rule, prior, &dirty, retain);
-        return finish_compact_presence(
-            result,
+        let (dropped, mapped, packed) = frame_map::compact_presence(
+            compact,
+            tiles,
             width,
-            luminance.len() / width,
-            needs_cross_check.then_some(cross_check),
-            exceeds,
+            MapRule {
+                strong_pairs: least_pairs,
+                finest: band.finest,
+                checkerboards_exempt,
+                dot_pitch: None,
+            },
+            prior,
+            &dirty,
+            retain,
         );
+        if mapped == 0 {
+            return PreScanned::MappedZero(dropped);
+        }
+
+        {
+            if needs_cross_check {
+                let mut active_rows = vec![0u64; (luminance.len() / width).div_ceil(64)];
+                let mut active_cols = vec![0u64; width.div_ceil(64)];
+                for (index, &word) in packed.iter().enumerate() {
+                    let mut remaining = word;
+                    while remaining != 0 {
+                        let pixel = index * 32 + remaining.trailing_zeros() as usize;
+                        let row = pixel / width;
+                        let col = pixel % width;
+                        active_rows[row / 64] |= 1 << (row % 64);
+                        active_cols[col / 64] |= 1 << (col % 64);
+                        remaining &= remaining - 1;
+                    }
+                }
+                if plateau::possible_cross_active(
+                    luminance,
+                    width,
+                    critical,
+                    bands,
+                    &active_rows,
+                    &active_cols,
+                    Some(block_ranges),
+                ) {
+                    return PreScanned::Unresolved;
+                }
+            }
+            if exceeds(mapped) {
+                return PreScanned::LargePresence {
+                    dropped,
+                    mapped,
+                    presence: Arc::new(packed),
+                };
+            }
+            return PreScanned::UnderMapped {
+                dropped,
+                presence: Arc::new(packed),
+            };
+        }
     }
     let chains = chains.get_or_insert_with(|| Chains::new(width, luminance.len() / width));
+    let tiles = Tiles::new(band.tile, width, luminance.len() / width);
     if map.len() != luminance.len() {
         map.resize(luminance.len(), MapPixel::default());
     }
@@ -296,45 +345,40 @@ fn finish_prescan_from_covered(
                     critical,
                     band,
                     cache,
-                    lines.expect("coverage supplied lines"),
+                    lines.as_ref().expect("coverage supplied lines"),
                 );
             } else {
                 chains.scan(direction, pattern_plane, critical, band, bands, samples);
             }
         },
         tiles,
-        rule,
+        MapRule {
+            strong_pairs: least_pairs,
+            finest: band.finest,
+            checkerboards_exempt,
+            dot_pitch: projection.map(|p| p.pitch),
+        },
         bands,
         map,
         roles,
         band_tests,
     );
-    finish_detailed_map(
-        dropped,
-        map,
-        roles,
-        width,
-        needs_cross_check,
-        cross_check,
-        exceeds,
-    )
-}
-
-fn finish_detailed_map(
-    dropped: Dropped,
-    map: &[MapPixel],
-    roles: &[TileRole],
-    width: usize,
-    needs_cross_check: bool,
-    cross_check: impl Fn(&[u64], &[u64]) -> bool,
-    exceeds: &(impl Fn(u64) -> bool + Sync),
-) -> PreScanned {
     let (mapped, active_rows, active_cols) = map_active_masks_and_count(map, width);
     if mapped == 0 {
         return PreScanned::MappedZero(dropped);
     }
     if !exceeds(mapped) {
-        if cross_check(&active_rows, &active_cols) {
+        if needs_cross_check
+            && plateau::possible_cross_active(
+                luminance,
+                width,
+                critical,
+                bands,
+                &active_rows,
+                &active_cols,
+                Some(block_ranges),
+            )
+        {
             return PreScanned::Unresolved;
         }
         let presence = pack_presence(map);
@@ -343,52 +387,11 @@ fn finish_detailed_map(
     PreScanned::OverMapped {
         dropped,
         mapped,
-        map: map.to_vec(),
-        roles: roles.to_vec(),
+        map: map.clone(),
+        roles: roles.clone(),
         active_rows,
         active_cols,
         needs_cross_check,
-    }
-}
-
-fn finish_compact_presence(
-    (dropped, mapped, packed): (Dropped, u64, Vec<u32>),
-    width: usize,
-    height: usize,
-    cross_check: Option<impl Fn(&[u64], &[u64]) -> bool>,
-    exceeds: &(impl Fn(u64) -> bool + Sync),
-) -> PreScanned {
-    if mapped == 0 {
-        return PreScanned::MappedZero(dropped);
-    }
-    if let Some(cross_check) = cross_check {
-        let mut active_rows = vec![0u64; height.div_ceil(64)];
-        let mut active_cols = vec![0u64; width.div_ceil(64)];
-        for (index, &word) in packed.iter().enumerate() {
-            let mut remaining = word;
-            while remaining != 0 {
-                let pixel = index * 32 + remaining.trailing_zeros() as usize;
-                let row = pixel / width;
-                let col = pixel % width;
-                active_rows[row / 64] |= 1 << (row % 64);
-                active_cols[col / 64] |= 1 << (col % 64);
-                remaining &= remaining - 1;
-            }
-        }
-        if cross_check(&active_rows, &active_cols) {
-            return PreScanned::Unresolved;
-        }
-    }
-    if exceeds(mapped) {
-        return PreScanned::LargePresence {
-            dropped,
-            mapped,
-            presence: Arc::new(packed),
-        };
-    }
-    PreScanned::UnderMapped {
-        dropped,
-        presence: Arc::new(packed),
     }
 }
 
@@ -424,8 +427,6 @@ pub(crate) fn pre_scan_bound_single(
         union_marks,
         edge_cache,
         compact,
-        raster,
-        touched,
     } = scratch;
     let projection = Projection::find(luminance, width, band);
     let plane = projection.map_or(luminance, |p| p.apply(luminance, bands, dot_rows));
@@ -476,9 +477,7 @@ pub(crate) fn pre_scan_bound_single(
         &mut None,
         false,
         compact,
-        raster,
-        touched,
-        bound_lines.as_ref(),
+        bound_lines,
         bands,
         chains,
         samples,
@@ -524,8 +523,6 @@ pub(crate) fn pre_scan_bound_pair(
         union_marks,
         edge_cache,
         compact,
-        raster,
-        touched,
     } = scratch;
     let projection = Projection::find(luminance, width, band);
     let plane = projection.map_or(luminance, |p| p.apply(luminance, bands, dot_rows));
@@ -564,46 +561,58 @@ pub(crate) fn pre_scan_bound_pair(
     let mut prior = None;
     let retain =
         checkerboards_exempt_a == checkerboards_exempt_b && exceeds(cov_b.0.covered as u64);
-    let mut finish = |critical, checkerboards_exempt, coverage, index: usize, peer, keep| {
-        finish_prescan_from_covered(
-            luminance,
-            plane,
-            width,
-            critical,
-            band,
-            least_pairs,
-            checkerboards_exempt,
-            projection,
-            block_ranges,
-            coverage,
-            &edge_cache[index],
-            peer,
-            &mut prior,
-            keep,
-            compact,
-            raster,
-            touched,
-            bound_lines.as_ref(),
-            bands,
-            chains,
-            samples,
-            map,
-            roles,
-            band_tests,
-            exceeds,
-        )
-    };
-    let res_a = finish(crit_a, checkerboards_exempt_a, &cov_a, 0, None, retain);
+    let res_a = finish_prescan_from_covered(
+        luminance,
+        plane,
+        width,
+        crit_a,
+        band,
+        least_pairs,
+        checkerboards_exempt_a,
+        projection,
+        block_ranges,
+        &cov_a,
+        &edge_cache[0],
+        None,
+        &mut prior,
+        retain,
+        compact,
+        bound_lines,
+        bands,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+        exceeds,
+    );
     if matches!(res_a, PreScanned::Unresolved) {
         return (PreScanned::Unresolved, PreScanned::Unresolved);
     }
-    let res_b = finish(
+    let res_b = finish_prescan_from_covered(
+        luminance,
+        plane,
+        width,
         crit_b,
+        band,
+        least_pairs,
         checkerboards_exempt_b,
+        projection,
+        block_ranges,
         &cov_b,
-        1,
+        &edge_cache[1],
         Some(&edge_cache[0]),
+        &mut prior,
         false,
+        compact,
+        bound_lines,
+        bands,
+        chains,
+        samples,
+        map,
+        roles,
+        band_tests,
+        exceeds,
     );
     (res_a, res_b)
 }
@@ -669,22 +678,21 @@ impl PatternDetector {
         areas
     }
 
-    /// Whether the first pass already proved the map of this frame empty or nonempty.
-    pub(crate) fn bound_presence(&self, number: u32) -> Option<bool> {
-        let latest = self.recent.0.back().filter(|r| r.number == number)?;
-        match &latest.data {
-            RecentData::Empty => Some(false),
-            RecentData::Presence(bits) => Some(bits.iter().any(|&word| word != 0)),
-            RecentData::Luminance(_) => latest.mapped,
-        }
-    }
-
     /// Whether frame `number`, the newest bounded, is proven to have no pattern pixel.
     pub(crate) fn bound_map_empty(&self, number: u32) -> bool {
         self.recent
             .0
             .back()
             .is_some_and(|entry| entry.number == number && matches!(entry.data, RecentData::Empty))
+    }
+
+    /// Map-emptiness status established for frame `number` during the bounds pass.
+    pub(crate) fn bound_map_status(&self, number: u32) -> BoundMapStatus {
+        if self.last_map_status.0 == number {
+            self.last_map_status.1
+        } else {
+            BoundMapStatus::Unknown
+        }
     }
 
     #[expect(
@@ -708,27 +716,37 @@ impl PatternDetector {
             PreScanned::Empty => {
                 self.recent.push(number, RecentData::Empty, recycled);
                 self.last_bound = LastBound::Empty;
+                self.last_map_status = (number, BoundMapStatus::EmptyZeroDrop);
                 Some((Dropped::default(), 0))
             }
-            PreScanned::UnderCovered(mapped) => {
+            PreScanned::UnderCovered => {
                 self.recent.push(
                     number,
                     RecentData::Luminance(Arc::clone(luminance)),
                     recycled,
                 );
-                self.recent.0.back_mut().unwrap().mapped = mapped;
                 self.last_bound = LastBound::UnderCovered;
+                self.last_map_status = (number, BoundMapStatus::Unknown);
                 Some((Dropped::default(), 0))
             }
             PreScanned::MappedZero(dropped) => {
                 self.recent.push(number, RecentData::Empty, recycled);
                 self.last_bound = LastBound::UnderMapped(dropped);
+                self.last_map_status = (
+                    number,
+                    if dropped == Dropped::default() {
+                        BoundMapStatus::EmptyZeroDrop
+                    } else {
+                        BoundMapStatus::EmptyWithDrop
+                    },
+                );
                 Some((dropped, 0))
             }
             PreScanned::UnderMapped { dropped, presence } => {
                 self.recent
                     .push(number, RecentData::Presence(presence), recycled);
                 self.last_bound = LastBound::UnderMapped(dropped);
+                self.last_map_status = (number, BoundMapStatus::NonEmpty);
                 Some((dropped, 0))
             }
             PreScanned::LargePresence {
@@ -738,6 +756,7 @@ impl PatternDetector {
             } => {
                 self.recent
                     .push(number, RecentData::Presence(presence), recycled);
+                self.last_map_status = (number, BoundMapStatus::NonEmpty);
                 let mature =
                     self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                 if exceeds(mature) && self.probe.certified(number) != mature {
@@ -767,6 +786,7 @@ impl PatternDetector {
                     RecentData::Luminance(Arc::clone(luminance)),
                     recycled,
                 );
+                self.last_map_status = (number, BoundMapStatus::NonEmpty);
                 let mature =
                     self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                 if exceeds(mature) && self.probe.certified(number) != mature {
@@ -798,6 +818,7 @@ impl PatternDetector {
             }
             PreScanned::Unresolved => {
                 self.last_bound = LastBound::None;
+                self.last_map_status = (number, BoundMapStatus::Unknown);
                 None
             }
         }
@@ -865,6 +886,12 @@ impl PatternDetector {
             self.repeat(number, lum);
             if self.hold.at(number).is_some() {
                 self.recent.push_repeat(number, recycled);
+                let prev_status = if self.last_map_status.0 + 1 == number {
+                    self.last_map_status.1
+                } else {
+                    BoundMapStatus::Unknown
+                };
+                self.last_map_status = (number, prev_status);
                 return None;
             }
         }
@@ -887,6 +914,12 @@ impl PatternDetector {
         // O(1) exact repeat-frame certification when hold did not trigger.
         if repeated && !matches!(self.last_bound, LastBound::None) {
             self.recent.push_repeat(number, recycled);
+            let prev_status = if self.last_map_status.0 + 1 == number {
+                self.last_map_status.1
+            } else {
+                BoundMapStatus::Unknown
+            };
+            self.last_map_status = (number, prev_status);
             return match self.last_bound {
                 LastBound::Empty | LastBound::UnderCovered => Some((Dropped::default(), 0)),
                 LastBound::UnderMapped(dropped) => Some((dropped, 0)),
@@ -930,6 +963,7 @@ impl PatternDetector {
         if !critical.has_possible_edge(range.0, range.1) {
             self.recent.push(number, RecentData::Empty, recycled);
             self.last_bound = LastBound::Empty;
+            self.last_map_status = (number, BoundMapStatus::EmptyZeroDrop);
             return Some((Dropped::default(), 0));
         }
         let projection = Projection::find(lum, self.width, &self.band);
@@ -991,8 +1025,10 @@ impl PatternDetector {
         {
             first.recent.push(number, RecentData::Empty, recycled);
             first.last_bound = LastBound::Empty;
+            first.last_map_status = (number, BoundMapStatus::EmptyZeroDrop);
             second.recent.push(number, RecentData::Empty, recycled);
             second.last_bound = LastBound::Empty;
+            second.last_map_status = (number, BoundMapStatus::EmptyZeroDrop);
             return Some(((Dropped::default(), 0), (Dropped::default(), 0)));
         }
         let projection = Projection::find(lum, first.width, &first.band);
@@ -1065,6 +1101,7 @@ impl PatternDetector {
         if covered_bounds.covered == 0 {
             self.recent.push(number, RecentData::Empty, recycled);
             self.last_bound = LastBound::Empty;
+            self.last_map_status = (number, BoundMapStatus::EmptyZeroDrop);
             return Some((Dropped::default(), 0));
         }
         self.recent.push(
@@ -1073,6 +1110,7 @@ impl PatternDetector {
             recycled,
         );
         if !exceeds(covered_bounds.covered as u64) {
+            self.last_map_status = (number, BoundMapStatus::Unknown);
             if (projected || covered_bounds.any_row_plateau)
                 && plateau::possible_cross_active(
                     lum,
@@ -1103,8 +1141,17 @@ impl PatternDetector {
         if mapped == 0 {
             self.recent.set_back(RecentData::Empty, recycled);
             self.last_bound = LastBound::UnderMapped(dropped);
+            self.last_map_status = (
+                number,
+                if dropped == Dropped::default() {
+                    BoundMapStatus::EmptyZeroDrop
+                } else {
+                    BoundMapStatus::EmptyWithDrop
+                },
+            );
             return Some((dropped, 0));
         }
+        self.last_map_status = (number, BoundMapStatus::NonEmpty);
         let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
         if !exceeds(mapped) {
             if (projected || covered_bounds.any_row_plateau)
@@ -1178,6 +1225,7 @@ impl PatternDetector {
         exceeds: &(impl Fn(u64) -> bool + Sync),
     ) -> Option<(Dropped, u64)> {
         self.last_bound = peer.last_bound;
+        self.last_map_status = (number, peer.bound_map_status(number));
         match peer.last_bound {
             LastBound::Empty => {
                 self.recent.push(number, RecentData::Empty, recycled);
@@ -1243,31 +1291,6 @@ impl PatternDetector {
             }
             LastBound::None => None,
         }
-    }
-
-    fn past_presence(
-        &mut self,
-        plane: &[u32],
-        bands: &Bands,
-        staging: &mut Staging,
-        scratch_map: &mut Vec<MapPixel>,
-    ) -> Arc<Vec<u32>> {
-        // Preserve the current map for repeated frames while scanning an older picture.
-        if scratch_map.len() != self.map.len() {
-            scratch_map.resize(self.map.len(), MapPixel::default());
-        }
-        core::mem::swap(&mut self.map, scratch_map);
-        self.scan_map(
-            plane,
-            false,
-            bands,
-            &mut staging.chains,
-            &mut staging.samples,
-            &mut staging.dot_rows,
-        );
-        let packed = pack_presence(&self.map);
-        core::mem::swap(&mut self.map, scratch_map);
-        packed
     }
 
     /// Follow each current pixel backwards over the same gaps as `update_presence`.
@@ -1343,8 +1366,22 @@ impl PatternDetector {
                         {
                             Arc::clone(prev_bits)
                         } else {
-                            let packed =
-                                self.past_presence(plane, bands, staging, &mut scratch_map);
+                            // Preserve `self.map` for repeat-frame `OverMapped` reuse by swapping
+                            // a scratch map in while scanning an earlier retained luminance plane.
+                            if scratch_map.len() != self.map.len() {
+                                scratch_map.resize(self.map.len(), MapPixel::default());
+                            }
+                            core::mem::swap(&mut self.map, &mut scratch_map);
+                            self.scan_map(
+                                plane,
+                                false,
+                                bands,
+                                &mut staging.chains,
+                                &mut staging.samples,
+                                &mut staging.dot_rows,
+                            );
+                            let packed = pack_presence(&self.map);
+                            core::mem::swap(&mut self.map, &mut scratch_map);
                             last_scanned = Some((ptr, Arc::clone(&packed)));
                             packed
                         };

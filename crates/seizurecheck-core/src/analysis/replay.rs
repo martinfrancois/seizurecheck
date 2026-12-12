@@ -18,8 +18,11 @@ use super::rule_state::{RuleState, frame_pixels};
 use super::stages::VideoWide;
 use super::{AnalysisError, Analyzer, measure_patterns, track_bounds};
 use crate::frame::{Frame, Timestamp};
-use crate::pattern::{Dropped, MOTION_WINDOW, OwnedMeasured, Timeline, clears_plateau};
-use crate::rule_set::{CriticalDifference, RuleSet};
+use crate::pattern::{
+    BoundMapStatus, Dropped, MOTION_LOOKBACK, MOTION_WINDOW, OwnedMeasured, Timeline,
+    clears_plateau,
+};
+use crate::rule_set::{CriticalDifference, Interval, RuleSet};
 use crate::viewing_condition::ViewingCondition;
 
 #[derive(Clone, Copy)]
@@ -97,6 +100,15 @@ struct Entry {
     bounds: Option<Vec<(Dropped, u64, u64)>>,
 }
 
+/// How a detector's stillness witness `(reference, latest)` at `trial_from - 1` is obtained.
+#[derive(Clone, Copy, Debug)]
+enum TrialWitness {
+    /// Exact `(reference, latest)` already proven from Pass 1's map-status history.
+    Exact { reference: u32, latest: u32 },
+    /// Must run `advance_reference` starting at this 1-based frame (after the last clean gap reset).
+    ScanFrom(u32),
+}
+
 /// Frames a detailed pattern pass measures again.
 #[derive(Debug)]
 struct Stretch {
@@ -107,9 +119,12 @@ struct Stretch {
     last_inconclusive: u32,
     /// A later starting point to validate before using its first measurement.
     trial: Option<(u32, Arc<Restart>)>,
-    /// The frames read again, from 1 and inclusive: the one before `from` too, for the
-    /// luminance it is compared with.
+    /// Per pattern stage, how to establish the stillness witness before `trial_from`.
+    trial_witness: Vec<TrialWitness>,
+    /// The frames read for the active pass (trial or exact), from 1 and inclusive.
     read: Option<(u32, u32)>,
+    /// The full exact range from `from - 1` through `last_inconclusive + 1`, for retries.
+    exact_read: Option<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -117,6 +132,15 @@ struct Run {
     analyzer: Box<Analyzer>,
     kept: Vec<Replayed>,
     expected: u32,
+    t_adv_ns: u128,
+    t_meas_ns: u128,
+    t_photo_ns: u128,
+    t_check_ns: u128,
+    n_adv: u32,
+    n_meas: u32,
+    n_check: u32,
+    n_known_empty: u32,
+    n_stage_scans: u32,
 }
 
 /// The reference phase at the trailing edge of the source picture window.
@@ -151,11 +175,11 @@ pub(super) struct Ledger {
     /// When the last frame stops being shown, where the file states it.
     stated: Option<Timestamp>,
     failed: bool,
-    /// Two bits per stage and picture record empty maps and known sightings.
-    presence: Vec<u16>,
     retry: bool,
     exact: bool,
     recent: VecDeque<(u32, Arc<Restart>)>,
+    /// Per pattern stage, the Pass-1 map emptiness status of frame `n` at index `n - 1`.
+    stage_status: Vec<Vec<BoundMapStatus>>,
 }
 
 impl Ledger {
@@ -216,7 +240,10 @@ impl Ledger {
         }
     }
 
-    fn note_inconclusive(&mut self, number: u32) {
+    fn note_inconclusive(
+        &mut self,
+        number: u32,
+    ) {
         let (from, restart) = self.restart.as_ref().map_or((1, None), |(from, restart)| {
             (*from, Some(Arc::clone(restart)))
         });
@@ -230,6 +257,7 @@ impl Ledger {
         }
         // Leave room for a gap in every tile and two full turn memories.
         // The check below decides whether the actual history was sufficient.
+
         let trial = if number > from + 400 {
             self.recent
                 .iter()
@@ -241,10 +269,12 @@ impl Ledger {
         };
         self.stretches.push(Stretch {
             trial,
+            trial_witness: Vec::new(),
             from,
             restart,
             last_inconclusive: number,
             read: None,
+            exact_read: None,
         });
     }
 
@@ -287,10 +317,10 @@ impl Analyzer {
             previous: None,
             stated: None,
             failed: false,
-            presence: Vec::new(),
             retry: false,
             exact: true,
             recent: VecDeque::new(),
+            stage_status: vec![Vec::new(); self.patterns.len()],
         }));
     }
 
@@ -353,25 +383,43 @@ impl Analyzer {
         {
             ledger.recent.push_back((number, Arc::clone(before)));
         }
+        if ledger.stage_status.len() < self.patterns.len() {
+            ledger
+                .stage_status
+                .resize_with(self.patterns.len(), Vec::new);
+        }
+        let prev_idx = number.checked_sub(2).and_then(|i| usize::try_from(i).ok());
+        let prev_waits = number > 1 && ledger.waits_for(number - 1);
+        for (idx, (stage, snap)) in self.patterns.iter().zip(snapshots).enumerate() {
+            let det = stage.detector.as_ref().or_else(|| {
+                stage
+                    .stand_in
+                    .and_then(|s| self.patterns[s.index].detector.as_ref())
+            });
+            let status = det.map_or(BoundMapStatus::Unknown, |d| d.bound_map_status(number));
+            let hist = &mut ledger.stage_status[idx];
+            // If this frame is NOT a repeat of frame `number - 1`, frame `number - 1`'s
+            // `last_dropped` can never be reused by `can_reuse_map`, so an `EmptyWithDrop`
+            // frame that Pass 1 already certified (`!waits_for`) is safe to clear directly.
+            if !snap.repeated
+                && let Some(pi) = prev_idx
+                && hist.get(pi) == Some(&BoundMapStatus::EmptyWithDrop)
+                && !prev_waits
+            {
+                hist[pi] = BoundMapStatus::EmptyZeroDrop;
+            }
+            let target_len = usize::try_from(number).expect("frame fits in usize");
+            if hist.len() < target_len {
+                hist.resize(target_len, BoundMapStatus::Unknown);
+            }
+            hist[target_len - 1] = status;
+        }
         while ledger
             .recent
             .front()
-            .is_some_and(|(k, _)| *k + 192 < number)
+            .is_some_and(|(k, _)| *k + 256 < number)
         {
             ledger.recent.pop_front();
-        }
-        let mut presence = 0;
-        for (i, stage) in self.patterns.iter().take(8).enumerate() {
-            if let Some(detector) =
-                &self.patterns[stage.stand_in.map_or(i, |other| other.index)].detector
-                && let Some(mapped) = detector.bound_presence(number)
-            {
-                presence |= (1 + u16::from(mapped)) << (i * 2);
-            }
-        }
-        if presence != 0 {
-            ledger.presence.resize(number as usize + 1, 0);
-            ledger.presence[number as usize] = presence;
         }
         let empty = certified
             && active
@@ -495,16 +543,19 @@ impl Analyzer {
                 ledger.phase = None;
                 return None;
             }
-            let bits = ledger.presence.get(n as usize).copied().unwrap_or(0);
+
             for (i, stage) in work.patterns.iter_mut().enumerate() {
                 let photo = &work.photometries[stage.key.photometry];
                 stage.detector.as_mut()?.advance_reference(
                     n,
-                    match if i < 8 { (bits >> (2 * i)) & 3 } else { 0 } {
-                        1 => Ok(false),
-                        2 => Ok(true),
-                        _ => Err(Arc::clone(frame)),
-                    },
+                    Arc::clone(frame),
+                    None,
+                    ledger
+                        .stage_status
+                        .get(i)
+                        .and_then(|v| v.get(n as usize - 1))
+                        .copied()
+                        .unwrap_or(BoundMapStatus::Unknown),
                     timeline,
                     &work.bands,
                     &mut work.pattern_staging,
@@ -534,6 +585,15 @@ impl Analyzer {
             analyzer,
             expected: phase.next,
             kept: Vec::new(),
+            t_adv_ns: 0,
+            t_meas_ns: 0,
+            t_photo_ns: 0,
+            t_check_ns: 0,
+            n_adv: 0,
+            n_meas: 0,
+            n_check: 0,
+            n_known_empty: 0,
+            n_stage_scans: 0,
         })
     }
 
@@ -644,23 +704,75 @@ impl Analyzer {
     /// last frame stops being shown, where the file states it.
     pub(super) fn replay_stretches(&mut self, stated: Option<Timestamp>) -> Vec<(u32, u32)> {
         self.flush_async_pattern_bounds();
-        let frames = self.timeline.as_ref().map_or(0, Timeline::frames);
+        let Some(timeline) = self.timeline.as_ref() else {
+            return Vec::new();
+        };
+        let frames = timeline.frames();
+        let stage_gaps: Vec<Interval> = self
+            .patterns
+            .iter()
+            .map(|stage| stage.key.time_on_screen)
+            .collect();
         let Some(ledger) = self.ledger.as_deref_mut() else {
             return Vec::new();
         };
         ledger.stated = stated;
-        ledger
+        let use_trial = !ledger.exact;
+        let stage_status = &ledger.stage_status;
+        let res: Vec<_> = ledger
             .stretches
             .iter_mut()
             .map(|stretch| {
-                let read = (
+                let exact_read = (
                     stretch.from.saturating_sub(1).max(1),
                     (stretch.last_inconclusive + 1).min(frames),
                 );
+                stretch.exact_read = Some(exact_read);
+                let mut read = exact_read;
+                stretch.trial_witness.clear();
+                if use_trial && let Some((trial_from, _)) = &stretch.trial {
+                    let trial_from = *trial_from;
+                    let mut earliest_needed = trial_from;
+                    for (s, &gap_span) in stage_gaps.iter().enumerate() {
+                        let witness = compute_trial_witness(
+                            stage_status.get(s).map_or(&[], Vec::as_slice),
+                            stretch.from,
+                            trial_from,
+                            timeline,
+                            gap_span,
+                        );
+                        if let TrialWitness::ScanFrom(start_s) = witness {
+                            earliest_needed = earliest_needed.min(start_s);
+                        }
+                        stretch.trial_witness.push(witness);
+                    }
+                    read = (
+                        earliest_needed.saturating_sub(1).max(1),
+                        (stretch.last_inconclusive + 1).min(frames),
+                    );
+                }
                 stretch.read = Some(read);
+                if std::env::var_os("PSE_DIAG").is_some() { eprintln!(
+                    "[diag] stretch from={} trial={:?} witness={:?} last_inc={} read={:?} exact_read={:?} total_frames={}",
+                    stretch.from,
+                    stretch.trial.as_ref().map(|(k, _)| *k),
+                    stretch.trial_witness,
+                    stretch.last_inconclusive,
+                    read,
+                    exact_read,
+                    frames
+                ); }
                 read
             })
-            .collect()
+            .collect();
+        let inc_count = ledger.backlog.iter().filter(|e| e.bounds.is_none()).count();
+        if std::env::var_os("PSE_DIAG").is_some() {
+            eprintln!(
+                "[diag] inconclusive_frames={inc_count} backlog={}",
+                ledger.backlog.len()
+            );
+        }
+        res
     }
 
     /// Takes frame `number` again, for a stretch of [`Self::replay_stretches`].
@@ -696,21 +808,40 @@ impl Analyzer {
             if number != first {
                 return None;
             }
+            let t_init = std::time::Instant::now();
             let analyzer = self.fresh_pattern_pass(ledger, stretch)?;
+            if std::env::var_os("PSE_DIAG").is_some() {
+                eprintln!(
+                    "[diag] fresh_pattern_pass={}ms",
+                    t_init.elapsed().as_millis()
+                );
+            }
             ledger.run = Some(Run {
                 analyzer: Box::new(analyzer),
                 kept: Vec::new(),
                 expected: first,
+                t_adv_ns: 0,
+                t_meas_ns: 0,
+                t_photo_ns: 0,
+                t_check_ns: 0,
+                n_adv: 0,
+                n_meas: 0,
+                n_check: 0,
+                n_known_empty: 0,
+                n_stage_scans: 0,
             });
         }
         let needs_area = ledger.waits_for(number - 1);
-        let current = ledger.waits_for(number);
+        let stage_status = &ledger.stage_status;
+        let status_at = |s: usize| -> BoundMapStatus {
+            number
+                .checked_sub(1)
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| stage_status.get(s).and_then(|v| v.get(i)))
+                .copied()
+                .unwrap_or(BoundMapStatus::Unknown)
+        };
         let run = ledger.run.as_mut()?;
-        for stage in &mut run.analyzer.patterns {
-            if let Some(detector) = stage.detector.as_mut() {
-                detector.history_only = !current;
-            }
-        }
         if run.expected != number || frame.format() != &self.format {
             return None;
         }
@@ -721,31 +852,103 @@ impl Analyzer {
             && number < *from
         {
             if measures {
-                let mut saved = None;
-                let bits = ledger.presence.get(number as usize).copied().unwrap_or(0);
+                let t0 = std::time::Instant::now();
                 let work = &mut *run.analyzer;
-                for (i, stage) in work.patterns.iter_mut().enumerate() {
-                    if let Some(d) = &mut stage.detector {
-                        let photo = &work.photometries[stage.key.photometry];
+                let any_needs_adv = work.patterns.iter().enumerate().any(|(s, stage)| {
+                    stage.detector.is_some()
+                        && match stretch.trial_witness.get(s) {
+                            Some(&TrialWitness::Exact { .. }) => false,
+                            Some(&TrialWitness::ScanFrom(start_s)) => number >= start_s,
+                            None => true,
+                        }
+                });
+                if any_needs_adv {
+                    let frame_arc = Arc::new(frame.clone());
+                    let stage_count = work.patterns.len();
+                    work.replay_staging
+                        .resize_with(stage_count, crate::pattern::Staging::default);
+                    let needs_adv: Vec<bool> = (0..stage_count)
+                        .map(|s| {
+                            work.patterns[s].detector.is_some()
+                                && match stretch.trial_witness.get(s) {
+                                    Some(&TrialWitness::Exact { .. }) => false,
+                                    Some(&TrialWitness::ScanFrom(start_s)) => number >= start_s,
+                                    None => true,
+                                }
+                        })
+                        .collect();
+                    // Pre-convert the current frame once across every photometry needed by
+                    // stages triggering a witness check on this frame.
+                    let mut photo_slot: Vec<Option<usize>> = vec![None; work.photometries.len()];
+                    let mut needed_photos = Vec::new();
+                    for (s, stage) in work.patterns.iter().enumerate() {
+                        if !needs_adv[s] {
+                            continue;
+                        }
+                        if stage.detector.as_ref().is_some_and(|d| {
+                            d.will_test_current_frame(number, status_at(s), timeline)
+                        }) {
+                            let pi = stage.key.photometry;
+                            if photo_slot[pi].is_none() {
+                                photo_slot[pi] = Some(needed_photos.len());
+                                needed_photos.push(&work.photometries[pi].photometer);
+                            }
+                        }
+                    }
+                    let precomputed =
+                        crate::pattern::witness_multi(frame, &needed_photos, &work.bands);
+                    let photometries = &work.photometries;
+                    let bands = &work.bands;
+                    let jobs: Vec<_> = work
+                        .patterns
+                        .iter_mut()
+                        .zip(work.replay_staging.iter_mut())
+                        .enumerate()
+                        .filter(|(s, _)| needs_adv[*s])
+                        .collect();
+                    bands.run(jobs, |(s, (stage, staging))| {
+                        let d = stage.detector.as_mut().expect("active stage");
+                        let pi = stage.key.photometry;
+                        let photo = &photometries[pi];
+                        let pre = photo_slot[pi].map(|slot| &precomputed[slot]);
                         d.advance_reference(
                             number,
-                            match if i < 8 { (bits >> (2 * i)) & 3 } else { 0 } {
-                                1 => Ok(false),
-                                2 => Ok(true),
-                                _ => Err(Arc::clone(
-                                    saved.get_or_insert_with(|| Arc::new(frame.clone())),
-                                )),
-                            },
+                            Arc::clone(&frame_arc),
+                            pre,
+                            status_at(s),
                             timeline,
-                            &work.bands,
-                            &mut work.pattern_staging,
+                            bands,
+                            staging,
                             &photo.photometer,
                         );
-                    }
+                    });
                 }
+                run.t_adv_ns += t0.elapsed().as_nanos();
+                run.n_adv += 1;
             }
             if number + 1 < *from {
                 return Some(());
+            }
+            // Entering `trial_from` next: re-sync any detached peer stage whose trial
+            // `(reference, latest)` matches its peer, since both start with fresh empty
+            // `stillness` and `plateau`.
+            let work = &mut *run.analyzer;
+            for s in 0..work.patterns.len() {
+                if let Some(peer) = work.patterns[s].peer
+                    && work.patterns[s].detector.is_some()
+                    && let (Some(a), Some(b)) =
+                        (
+                            work.patterns[s].detector.as_ref().and_then(
+                                crate::pattern::PatternDetector::trial_reference_and_latest,
+                            ),
+                            work.patterns[peer.index].detector.as_ref().and_then(
+                                crate::pattern::PatternDetector::trial_reference_and_latest,
+                            ),
+                        )
+                    && a == b
+                {
+                    work.patterns[s].synced_with_peer = true;
+                }
             }
             measures = false;
         }
@@ -756,32 +959,42 @@ impl Analyzer {
                 }
             }
         }
-        run.analyzer
-            .analyse_patterns(frame, measures.then_some(&mut run.kept))
+        let known_empty: Vec<bool> = (0..run.analyzer.patterns.len())
+            .map(|s| status_at(s) == BoundMapStatus::EmptyZeroDrop)
+            .collect();
+        if measures {
+            for &ke in &known_empty {
+                run.n_stage_scans += 1;
+                if ke {
+                    run.n_known_empty += 1;
+                }
+            }
+        }
+        let (dt_photo, dt_check) = run
+            .analyzer
+            .analyse_patterns(frame, measures.then_some(&mut run.kept), Some(&known_empty))
             .ok()?;
-        // A trial must settle strictly before the two turn memories
-        // preceding its first request. Stop as soon as that becomes impossible.
-        if !ledger.exact
-            && stretch.trial.is_some()
-            && let Some((requested, deadline)) = ledger
-                .backlog
-                .front()
-                .filter(|entry| entry.number <= last)
-                .map(|entry| {
-                    (
-                        entry.number,
-                        crate::pattern::PatternDetector::history_due(entry.number, timeline),
-                    )
-                })
-            && (number + 1 == deadline || number == requested)
-        {
+        if measures {
+            run.t_photo_ns += dt_photo;
+            run.t_check_ns += dt_check;
+            run.n_check += 1;
+        } else {
+            run.t_meas_ns += dt_photo;
+            run.n_meas += 1;
+        }
+        // The next frame releases this measurement. Reject an uncertain
+        // history before that happens, leaving all its entries in the ledger.
+        if !ledger.exact && ledger.backlog.front().is_some_and(|e| e.number == number) {
             let valid = run
                 .analyzer
                 .patterns
                 .iter()
                 .filter_map(|s| s.detector.as_ref())
-                .all(|d| d.history_settled_before(deadline));
+                .all(|d| d.validated(number, timeline));
             if !valid {
+                if std::env::var_os("PSE_DIAG").is_some() {
+                    eprintln!("[diag] trial FAILED validation at frame {number}");
+                }
                 ledger.retry = true;
                 ledger.run = None;
                 return Some(());
@@ -800,7 +1013,23 @@ impl Analyzer {
             }
         }
         if number == last {
-            ledger.run = None;
+            if let Some(run) = ledger.run.take() {
+                if std::env::var_os("PSE_DIAG").is_some() {
+                    eprintln!(
+                        "[diag] stretch done: n_adv={} ({}ms) n_meas={} ({}ms) n_check={} (photo={}ms check={}ms) known_empty={}/{}",
+                        run.n_adv,
+                        run.t_adv_ns / 1_000_000,
+                        run.n_meas,
+                        run.t_meas_ns / 1_000_000,
+                        run.n_check,
+                        run.t_photo_ns / 1_000_000,
+                        run.t_check_ns / 1_000_000,
+                        run.n_known_empty,
+                        run.n_stage_scans,
+                    );
+                }
+                crate::pattern::diag_prof::dump_and_reset();
+            }
             ledger.next += 1;
         }
         Some(())
@@ -816,14 +1045,30 @@ impl Analyzer {
         {
             fresh.take_over(restart)?;
             fresh.timeline = Some(timeline.first(*from - 1));
-            for stage in &mut fresh.patterns {
+            for (s, stage) in fresh.patterns.iter_mut().enumerate() {
                 if let Some(d) = &mut stage.detector {
-                    d.trial(*from);
+                    if stage.peer.is_some() {
+                        stage.plateau_synced_with_peer = true;
+                    }
+                    match stretch.trial_witness.get(s) {
+                        Some(&TrialWitness::Exact { reference, latest }) => {
+                            d.trial_with_reference(*from, reference, latest);
+                        }
+                        _ => d.trial(*from),
+                    }
                 }
             }
         } else {
             if let Some(restart) = &stretch.restart {
                 fresh.take_over(restart)?;
+            }
+            // In a fresh exact pass from a clean restart frame, every detached stage
+            // starts with empty `stillness` and `plateau` identical to its peer.
+            for s in 0..fresh.patterns.len() {
+                if fresh.patterns[s].detector.is_some() && fresh.patterns[s].peer.is_some() {
+                    fresh.patterns[s].synced_with_peer = true;
+                    fresh.patterns[s].plateau_synced_with_peer = true;
+                }
             }
             fresh.timeline = Some(timeline.first(stretch.from - 1));
         }
@@ -850,8 +1095,11 @@ impl Analyzer {
         ledger.retry = false;
         ledger.exact = true;
         ledger.stretches[ledger.next..]
-            .iter()
-            .filter_map(|s| s.read)
+            .iter_mut()
+            .filter_map(|s| {
+                s.read = s.exact_read;
+                s.exact_read
+            })
             .collect()
     }
 
@@ -874,6 +1122,7 @@ impl Analyzer {
                 self.patterns[index].stand_in = None;
             }
             self.patterns[index].synced_with_peer = synced;
+            self.patterns[index].plateau_synced_with_peer = synced;
         }
         Some(())
     }
@@ -884,7 +1133,8 @@ impl Analyzer {
         &mut self,
         frame: &Frame,
         kept: Option<&mut Vec<Replayed>>,
-    ) -> Result<(), AnalysisError> {
+        known_empty: Option<&[bool]>,
+    ) -> Result<(u128, u128), AnalysisError> {
         let position = self.frames;
         if *frame.format() != self.format {
             return Err(AnalysisError::FormatChanged { frame: position });
@@ -894,14 +1144,18 @@ impl Analyzer {
             .advance(frame.timestamp())
             .map_err(|_| AnalysisError::TimestampNotIncreasing { frame: position })?;
         let keep_from = self.oldest_frame_reached();
+        let t0 = std::time::Instant::now();
         if !self.measure_pattern_replay(frame, number) {
             self.measure(frame, number, keep_from);
         }
+        let dt_photo = t0.elapsed().as_nanos();
+        let t1 = std::time::Instant::now();
         if let Some(kept) = kept {
-            self.check_patterns_keeping(frame.timestamp(), Some(kept));
+            self.check_patterns_keeping(frame.timestamp(), Some(kept), known_empty);
         }
+        let dt_check = t1.elapsed().as_nanos();
         self.frames += 1;
-        Ok(())
+        Ok((dt_photo, dt_check))
     }
 
     /// Ends the video as [`Self::finish_at`] does and keeps the patterns of the last frame.
@@ -962,5 +1216,68 @@ impl Analyzer {
         self.ledger
             .take()
             .is_none_or(|ledger| !ledger.failed && ledger.backlog.is_empty())
+    }
+}
+
+/// Simulates `jump.rs`'s stillness witness `(reference, latest)` over `from..trial_from` using
+/// the Pass-1 per-frame map status history. Returns `Exact` when every `held(gap)` decision
+/// after the last clean gap reset (and `latest` entering `trial_from`) is uniquely determined;
+/// otherwise returns `ScanFrom(last_clean_reset)` so only the ambiguous suffix needs decoding.
+fn compute_trial_witness(
+    statuses: &[BoundMapStatus],
+    from: u32,
+    trial_from: u32,
+    timeline: &Timeline,
+    gap_span: Interval,
+) -> TrialWitness {
+    let mut definite_latest = 0_u32;
+    let mut possible_latest = 0_u32;
+    let mut reference = 0_u32;
+    let mut exact_known = true;
+    let mut last_clean_reset = from;
+    for k in from..trial_from {
+        let status = k
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| statuses.get(i))
+            .copied()
+            .unwrap_or(BoundMapStatus::Unknown);
+        match status {
+            BoundMapStatus::NonEmpty => {
+                definite_latest = k;
+                possible_latest = k;
+            }
+            BoundMapStatus::Unknown => {
+                possible_latest = k;
+            }
+            BoundMapStatus::EmptyZeroDrop | BoundMapStatus::EmptyWithDrop => {}
+        }
+        let gap = timeline.oldest_within(k, gap_span);
+        let turn = timeline.oldest_within(k, MOTION_LOOKBACK);
+        let def_held = definite_latest != 0 && definite_latest + 1 >= gap;
+        let pos_held = possible_latest != 0 && possible_latest + 1 >= gap;
+        if !pos_held {
+            reference = 0;
+            exact_known = true;
+            last_clean_reset = k + 1;
+        } else if def_held {
+            if exact_known && reference < turn {
+                reference = k;
+            }
+        } else {
+            exact_known = false;
+        }
+    }
+    let next_gap = timeline.oldest_within(trial_from, gap_span);
+    if possible_latest > definite_latest && possible_latest + 1 >= next_gap {
+        exact_known = false;
+    }
+    if exact_known {
+        TrialWitness::Exact {
+            reference,
+            latest: definite_latest,
+        }
+    } else {
+        TrialWitness::ScanFrom(last_clean_reset)
     }
 }

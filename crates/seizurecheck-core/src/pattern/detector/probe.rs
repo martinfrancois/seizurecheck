@@ -228,7 +228,6 @@ impl PatternDetector {
                 timeline.oldest_within(k, TURN_MEMORY),
                 bands,
                 &mut staging.tracks,
-                k == n,
             );
             if k == n {
                 state.previous.copy_from_slice(map);

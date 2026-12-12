@@ -9,9 +9,14 @@
 mod bounds;
 mod jump;
 mod probe;
-pub(crate) use bounds::{PreScanScratch, PreScanned, pre_scan_bound_pair, pre_scan_bound_single};
+pub(crate) use bounds::{
+    BoundMapStatus, PreScanScratch, PreScanned, pre_scan_bound_pair, pre_scan_bound_single,
+};
+pub(crate) use jump::witness_multi;
 mod held;
 pub(super) mod plateau;
+
+use std::sync::Arc;
 
 use super::area::{self, AreaScratch, FramePatterns, PixelStats};
 use super::band::Band;
@@ -25,6 +30,46 @@ use crate::bands::Bands;
 use crate::flash::counting::Bounds;
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{CriticalDifference, Interval};
+
+pub(crate) mod diag_prof {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    pub(crate) static SCAN_MAP_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PROJ_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static DETAILED_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static BUILD_MAP_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PRESENCE_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static MOTION_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static STILL_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static PLATEAU_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static MEASURE_US: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static SCAN_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static REUSE_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static EMPTY_CALLS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn add(c: &AtomicU64, t0: std::time::Instant) {
+        c.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+    pub(crate) fn dump_and_reset() {
+        if std::env::var_os("PSE_DIAG").is_some() {
+            eprintln!(
+                "[diag] prof(ms): scan_map={} (proj={} detailed={} build_map={}) presence={} motion={} still={} plateau={} measure={} | calls: scan={} copy={} reuse={} empty={}",
+                SCAN_MAP_US.swap(0, Ordering::Relaxed) / 1000,
+                PROJ_US.swap(0, Ordering::Relaxed) / 1000,
+                DETAILED_US.swap(0, Ordering::Relaxed) / 1000,
+                BUILD_MAP_US.swap(0, Ordering::Relaxed) / 1000,
+                PRESENCE_US.swap(0, Ordering::Relaxed) / 1000,
+                MOTION_US.swap(0, Ordering::Relaxed) / 1000,
+                STILL_US.swap(0, Ordering::Relaxed) / 1000,
+                PLATEAU_US.swap(0, Ordering::Relaxed) / 1000,
+                MEASURE_US.swap(0, Ordering::Relaxed) / 1000,
+                SCAN_CALLS.swap(0, Ordering::Relaxed),
+                COPY_CALLS.swap(0, Ordering::Relaxed),
+                REUSE_CALLS.swap(0, Ordering::Relaxed),
+                EMPTY_CALLS.swap(0, Ordering::Relaxed),
+            );
+        }
+    }
+}
 
 /// What makes two detectors the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +190,18 @@ pub(crate) struct SharedPeer<'a> {
     pub(crate) synced_state: bool,
 }
 
+/// How a detector handles bounded flat-stripe (`plateau`) observation on a frame.
+#[derive(Clone, Copy)]
+pub(crate) enum PlateauMode {
+    /// Observe this detector's own plateau normally.
+    Own,
+    /// Observe this detector's own plateau while checking whether `peer_critical`
+    /// sees any extra bright-state plateau run (returning `true` if so).
+    OwnCheckingPeer(CriticalDifference),
+    /// Skip plateau observation because a peer is observing it identically in parallel.
+    SkipSynced,
+}
+
 /// One detector and its state.
 #[derive(Clone, Debug)]
 pub(crate) struct PatternDetector {
@@ -158,6 +215,8 @@ pub(crate) struct PatternDetector {
     recent: bounds::RecentPlanes,
     probe: probe::Probe,
     last_bound: bounds::LastBound,
+    /// Map emptiness status of the most recently bounded frame `(frame_number, status)`.
+    last_map_status: (u32, bounds::BoundMapStatus),
     /// What each tile of `map` does in the pattern area.
     roles: Vec<TileRole>,
     /// Reusable per-band tile test counts for [`frame_map::build_with_scratch`].
@@ -168,6 +227,10 @@ pub(crate) struct PatternDetector {
     both_maps_empty: bool,
     /// Whether `map` is currently all empty (`MapPixel::default()`).
     map_is_empty: bool,
+    /// Per band of [`BAND_ROWS`] rows, whether `map` may contain any pattern pixel.
+    map_band_nonempty: Vec<bool>,
+    /// Per band of [`BAND_ROWS`] rows, whether `before` may contain any pattern pixel.
+    before_band_nonempty: Vec<bool>,
     /// The verified dot rows of the most recently scanned frame.
     projection: Option<Projection>,
     before: Vec<MapPixel>,
@@ -177,8 +240,6 @@ pub(crate) struct PatternDetector {
     last: Vec<u32>,
     /// Motion history starts at the first frame with a mapped pattern pixel.
     motion: Option<MotionWindow>,
-    pub(crate) history_only: bool,
-    pub(crate) reuse_min: Option<u32>,
     trial: Option<Box<jump::Trial>>,
     classes: Vec<Class>,
     stillness: Stillness,
@@ -212,18 +273,19 @@ impl PatternDetector {
             recent: bounds::RecentPlanes::default(),
             probe: probe::Probe::default(),
             last_bound: bounds::LastBound::None,
+            last_map_status: (0, bounds::BoundMapStatus::Unknown),
             roles: Vec::new(),
             band_tests: Vec::new(),
             last_dropped: Dropped::default(),
             both_maps_empty: false,
             map_is_empty: true,
+            map_band_nonempty: vec![false; (pixels / width).div_ceil(crate::bands::BAND_ROWS)],
+            before_band_nonempty: vec![false; (pixels / width).div_ceil(crate::bands::BAND_ROWS)],
             projection: None,
             before: Vec::new(),
             first: vec![0; pixels],
             last: vec![0; pixels],
             motion: None,
-            history_only: false,
-            reuse_min: None,
             trial: None,
             classes: vec![Class::Stationary; tiles.count()],
             stillness: Stillness::new(tiles, width, pixels, grey),
@@ -258,9 +320,61 @@ impl PatternDetector {
         self.plateau = peer.plateau.clone();
     }
 
+    /// Copies only `stillness` from `peer`.
+    pub(crate) fn sync_stillness_from(&mut self, peer: &Self) {
+        self.stillness = peer.stillness.clone();
+    }
+
+    /// Copies only `plateau` from `peer`.
+    pub(crate) fn sync_plateau_from(&mut self, peer: &Self) {
+        self.plateau = peer.plateau.clone();
+    }
+
     /// The bounded flat-stripe claim state of this detector.
     pub(crate) fn plateau_claims(&self) -> &[u8] {
         &self.plateau.claim
+    }
+
+    /// Whether this detector currently tracks any active plateau runs or claims.
+    pub(crate) fn has_plateau_runs_or_claims(&self) -> bool {
+        self.plateau.has_any_runs || self.plateau.has_any_claim
+    }
+
+    /// Replaces `plateau` with a fresh empty tracker and observes `luminance` for frame `number`.
+    /// Used only on the rare frame where a stand-in agreed on all chains (`!chains_disagreed`)
+    /// and had no prior plateau runs, but its peer's looser bright-state rule sees a plateau run.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame number, luminance plane, range, repeat flag, block envelopes, timeline and bands"
+    )]
+    pub(crate) fn reset_and_observe_plateau(
+        &mut self,
+        number: u32,
+        luminance: &[u32],
+        same_luminance_as_before: bool,
+        (frame_min, frame_max): (u32, u32),
+        block_ranges: Option<&[(u32, u32)]>,
+        timeline: &Timeline,
+        bands: &Bands,
+    ) {
+        self.plateau = plateau::PlateauMotion::default();
+        let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
+        let has_possible_edge = self
+            .key
+            .critical_difference
+            .has_possible_edge(frame_min, frame_max);
+        let _ = observe_plateau(
+            &mut self.plateau,
+            luminance,
+            self.key.critical_difference,
+            None,
+            number,
+            turn_from,
+            same_luminance_as_before && number > 1,
+            has_possible_edge,
+            block_ranges,
+            bands,
+        );
     }
 
     /// Scans frame `number`, the newest frame of `timeline`, whose luminance is `luminance`.
@@ -279,23 +393,30 @@ impl PatternDetector {
         bands: &Bands,
         staging: &mut Staging,
     ) {
-        self.scan_with_peer(
+        let _ = self.scan_with_peer(
             number,
             luminance,
             same_luminance_as_before,
             range,
+            None,
+            None,
             timeline,
             bands,
             staging,
             None,
+            PlateauMode::Own,
+            false,
         );
     }
 
     /// Scans frame `number`, optionally reusing `shared`'s stateless `scan_map`
     /// output (and, when `synced_state` holds, its `stillness` and `plateau`).
+    ///
+    /// Returns `true` when `plateau_mode` is [`PlateauMode::OwnCheckingPeer`] and the
+    /// peer's looser bright-state rule sees a plateau run that this detector does not.
     #[expect(
         clippy::too_many_arguments,
-        reason = "frame identity, luminance bounds, repeat hint, timeline, threads, shared staging and peer"
+        reason = "frame identity, luminance bounds, hints, repeat hint, timeline, threads, staging, peer and plateau mode"
     )]
     pub(crate) fn scan_with_peer(
         &mut self,
@@ -303,11 +424,15 @@ impl PatternDetector {
         luminance: &[u32],
         same_luminance_as_before: bool,
         (frame_min, frame_max): (u32, u32),
+        block_ranges: Option<&[(u32, u32)]>,
+        grey_codes: Option<&Arc<Vec<u16>>>,
         timeline: &Timeline,
         bands: &Bands,
         staging: &mut Staging,
         shared: Option<SharedPeer<'_>>,
-    ) {
+        plateau_mode: PlateauMode,
+        known_empty: bool,
+    ) -> bool {
         let Staging {
             chains,
             samples,
@@ -322,31 +447,66 @@ impl PatternDetector {
         // docs/adr/0376-reuse-pattern-measurements-on-repeated-pictures.md.
         let can_reuse_map = same_luminance_as_before && has_before;
         let synced_peer = shared.filter(|s| s.synced_state).map(|s| s.detector);
-        // Stripe claims can expire on a repeat. A synced peer has already
-        // advanced its claims, so follow its decision to discard the old sums
-        // even when the last claim just expired.
-        let can_reuse_area = synced_peer.map_or(!self.plateau.has_any_claim, |peer| {
-            peer.pending.is_some() && peer.area_cutoff.is_some()
-        });
-        if !can_reuse_map || !can_reuse_area {
-            self.area_cutoff = None;
-        }
+        let skip_plateau = synced_peer.is_some() || matches!(plateau_mode, PlateauMode::SkipSynced);
+        let has_any_claim = synced_peer.map_or(
+            if skip_plateau {
+                false
+            } else {
+                self.plateau.has_any_claim
+            },
+            |peer| peer.pending.is_none() || peer.area_cutoff.is_none(),
+        );
+        let peer_plateau = match plateau_mode {
+            PlateauMode::OwnCheckingPeer(pc) => Some(pc),
+            PlateauMode::Own | PlateauMode::SkipSynced => None,
+        };
+        // On a repeated map every mapped pixel keeps its first frame. Stripe claims can
+        // expire during a repeat, so only reuse sums from a frame without claims.
+        let reset_area_cutoff = !can_reuse_map || has_any_claim;
         let has_possible_edge = critical.has_possible_edge(frame_min, frame_max);
+        let peer_has_possible_edge =
+            peer_plateau.is_some_and(|pc| pc.has_possible_edge(frame_min, frame_max));
+        let t_map = std::time::Instant::now();
         let (pattern_plane, dropped) = if can_reuse_map {
-            // Motion reads stripe levels from the same projection that produced the map.
-            // Other detectors share the projection buffer and may have overwritten it.
+            diag_prof::REUSE_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if reset_area_cutoff {
+                self.area_cutoff = None;
+            }
             let plane = self.projection.map_or(luminance, |projection| {
                 projection.apply(luminance, bands, dot_rows)
             });
             (plane, self.last_dropped)
-        } else if !has_possible_edge {
+        } else if !has_possible_edge || known_empty {
+            diag_prof::EMPTY_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if reset_area_cutoff {
+                self.area_cutoff = None;
+            }
             self.clear_map(has_before);
             (luminance, Dropped::default())
         } else if let Some(shared) = shared {
+            diag_prof::COPY_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if reset_area_cutoff {
+                self.area_cutoff = None;
+            }
             self.copy_map_from(shared.detector, has_before, luminance, bands, dot_rows)
         } else {
-            self.scan_map(luminance, has_before, bands, chains, samples, dot_rows)
+            diag_prof::SCAN_CALLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            let (plane, dropped) = self.scan_map_with_hints(
+                luminance,
+                Some(frame_max),
+                block_ranges,
+                has_before,
+                bands,
+                chains,
+                samples,
+                dot_rows,
+            );
+            if reset_area_cutoff {
+                self.area_cutoff = None;
+            }
+            (plane, dropped)
         };
+        diag_prof::add(&diag_prof::SCAN_MAP_US, t_map);
         let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
         if self.motion.is_none() && self.map_is_empty {
             self.pending = Some(Pending {
@@ -354,32 +514,43 @@ impl PatternDetector {
                 dropped,
                 classes_changed: false,
             });
-            if synced_peer.is_none() {
+            let mut plateau_disagreed = false;
+            if !skip_plateau {
+                let t_p = std::time::Instant::now();
                 // Flat stripes can acquire ownership before any tile has enough pairs for its map.
-                observe_plateau(
+                plateau_disagreed = observe_plateau(
                     &mut self.plateau,
                     luminance,
                     critical,
+                    peer_plateau,
                     number,
                     turn_from,
                     same_luminance_as_before && has_before,
-                    has_possible_edge,
+                    has_possible_edge || peer_has_possible_edge,
+                    block_ranges,
                     bands,
                 );
+                diag_prof::add(&diag_prof::PLATEAU_US, t_p);
             }
-            return;
+            return plateau_disagreed;
         }
         // An absence counts as a gap while the frame after the last showing started less than
         // the time on screen ago.
         let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
+        let t_pres = std::time::Instant::now();
         self.update_presence(number, gap_from, can_reuse_map, bands, returned);
+        diag_prof::add(&diag_prof::PRESENCE_US, t_pres);
         let window_from = timeline.oldest_within(number, super::motion::WINDOW);
-        let classes_changed = self.update_motion_and_support(
+        let (classes_changed, plateau_disagreed) = self.update_motion_and_support(
             number,
             luminance,
             pattern_plane,
             same_luminance_as_before,
-            has_possible_edge,
+            has_possible_edge || peer_has_possible_edge,
+            skip_plateau,
+            peer_plateau,
+            block_ranges,
+            grey_codes,
             gap_from,
             window_from,
             turn_from,
@@ -393,6 +564,304 @@ impl PatternDetector {
             dropped,
             classes_changed,
         });
+        plateau_disagreed
+    }
+
+    /// Scans frame `number` for two same-photometry, same-band detectors (`first` and `second`)
+    /// whose critical differences agree below `cutoff`, sharing one fused `detailed_pair` +
+    /// `build_detailed_pair` pass and then running their post-map stages concurrently.
+    ///
+    /// Returns `plateau_disagreed` from `first`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "paired detectors, cutoff, frame data, hints, timeline, threads, paired staging, plateau modes and known-empty hints"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "fused map scan for paired same-photometry detectors followed by parallel post-map updates"
+    )]
+    pub(crate) fn scan_pair(
+        first: &mut Self,
+        second: &mut Self,
+        cutoff: u32,
+        number: u32,
+        luminance: &[u32],
+        same_luminance_as_before: bool,
+        (frame_min, frame_max): (u32, u32),
+        block_ranges: Option<&[(u32, u32)]>,
+        grey_codes: Option<&Arc<Vec<u16>>>,
+        timeline: &Timeline,
+        bands: &Bands,
+        staging_a: &mut Staging,
+        staging_b: &mut Staging,
+        plateau_mode_a: PlateauMode,
+        plateau_mode_b: PlateauMode,
+        known_empty_a: bool,
+        known_empty_b: bool,
+    ) -> bool {
+        let has_before = number > 1;
+        let can_reuse_map = same_luminance_as_before && has_before;
+        let crit_a = first.key.critical_difference;
+        let crit_b = second.key.critical_difference;
+        let possible_a = crit_a.has_possible_edge(frame_min, frame_max);
+        let possible_b = crit_b.has_possible_edge(frame_min, frame_max);
+        if can_reuse_map || !possible_a || !possible_b || known_empty_a || known_empty_b {
+            let (pd, _) = bands.join(
+                || {
+                    first.scan_with_peer(
+                        number,
+                        luminance,
+                        same_luminance_as_before,
+                        (frame_min, frame_max),
+                        block_ranges,
+                        grey_codes,
+                        timeline,
+                        bands,
+                        staging_a,
+                        None,
+                        plateau_mode_a,
+                        known_empty_a,
+                    )
+                },
+                || {
+                    second.scan_with_peer(
+                        number,
+                        luminance,
+                        same_luminance_as_before,
+                        (frame_min, frame_max),
+                        block_ranges,
+                        grey_codes,
+                        timeline,
+                        bands,
+                        staging_b,
+                        None,
+                        plateau_mode_b,
+                        known_empty_b,
+                    )
+                },
+            );
+            return pd;
+        }
+        diag_prof::SCAN_CALLS.fetch_add(2, core::sync::atomic::Ordering::Relaxed);
+        let t_map = std::time::Instant::now();
+        let t_pr = std::time::Instant::now();
+        let projection = Projection::find(luminance, first.width, &first.band);
+        let pattern_plane = projection.map_or(luminance, |proj| {
+            proj.apply(luminance, bands, &mut staging_a.dot_rows)
+        });
+        diag_prof::add(&diag_prof::PROJ_US, t_pr);
+        let width = first.width;
+        let height = luminance.len() / width;
+        let chains_a = staging_a
+            .chains
+            .get_or_insert_with(|| Chains::new(width, height));
+        let chains_b = staging_b
+            .chains
+            .get_or_insert_with(|| Chains::new(width, height));
+        let plain_hints = projection.is_none();
+        let t_det = std::time::Instant::now();
+        let (detailed_a, detailed_b, mut band_differs) = Chains::detailed_pair(
+            chains_a,
+            chains_b,
+            pattern_plane,
+            plain_hints.then_some(frame_max),
+            plain_hints.then_some(block_ranges).flatten(),
+            crit_a,
+            crit_b,
+            cutoff,
+            first.key.least_pairs,
+            &first.band,
+            bands,
+            &mut staging_a.samples,
+            &mut staging_b.samples,
+        );
+        diag_prof::add(&diag_prof::DETAILED_US, t_det);
+        if projection.is_some() {
+            band_differs.fill(true);
+        }
+        first.projection = projection;
+        second.projection = projection;
+        if has_before {
+            core::mem::swap(&mut first.map, &mut first.before);
+            first.map.resize(first.before.len(), MapPixel::default());
+            core::mem::swap(
+                &mut first.map_band_nonempty,
+                &mut first.before_band_nonempty,
+            );
+            core::mem::swap(&mut second.map, &mut second.before);
+            second.map.resize(second.before.len(), MapPixel::default());
+            core::mem::swap(
+                &mut second.map_band_nonempty,
+                &mut second.before_band_nonempty,
+            );
+        }
+        let rule = MapRule {
+            strong_pairs: first.key.least_pairs,
+            finest: first.band.finest,
+            checkerboards_exempt: first.key.checkerboards_exempt,
+            dot_pitch: projection.map(|p| p.pitch),
+        };
+        let t_bm = std::time::Instant::now();
+        let (dropped_a, dropped_b) = frame_map::build_detailed_pair(
+            &detailed_a,
+            &detailed_b,
+            &band_differs,
+            first.tiles,
+            rule,
+            bands,
+            &mut first.map,
+            &mut first.roles,
+            &mut first.band_tests,
+            &mut second.map,
+            &mut second.roles,
+            &mut second.band_tests,
+        );
+        diag_prof::add(&diag_prof::BUILD_MAP_US, t_bm);
+        let update_meta = |det: &mut Self, dropped: Dropped| {
+            det.both_maps_empty = false;
+            det.map_is_empty = det.roles.iter().all(|&role| role == TileRole::Dropped);
+            let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+            det.map_band_nonempty.resize(num_bands, false);
+            if det.map_is_empty {
+                det.map_band_nonempty.fill(false);
+            } else {
+                for (b, slot) in det.map_band_nonempty.iter_mut().enumerate() {
+                    let first_row = b * crate::bands::BAND_ROWS;
+                    let rows = (height - first_row).min(crate::bands::BAND_ROWS);
+                    let tile_range = det.tiles.of_rows(first_row, rows);
+                    *slot = det.roles[tile_range]
+                        .iter()
+                        .any(|&role| role != TileRole::Dropped);
+                }
+            }
+            det.last_dropped = dropped;
+            det.area_cutoff = None;
+        };
+        update_meta(first, dropped_a);
+        update_meta(second, dropped_b);
+        diag_prof::add(&diag_prof::SCAN_MAP_US, t_map);
+
+        let (pd, _) = bands.join(
+            || {
+                first.finish_after_map(
+                    number,
+                    luminance,
+                    pattern_plane,
+                    dropped_a,
+                    same_luminance_as_before,
+                    true,
+                    plateau_mode_a,
+                    block_ranges,
+                    grey_codes,
+                    timeline,
+                    &mut staging_a.returned,
+                    &mut staging_a.tracks,
+                    bands,
+                )
+            },
+            || {
+                second.finish_after_map(
+                    number,
+                    luminance,
+                    pattern_plane,
+                    dropped_b,
+                    same_luminance_as_before,
+                    true,
+                    plateau_mode_b,
+                    block_ranges,
+                    grey_codes,
+                    timeline,
+                    &mut staging_b.returned,
+                    &mut staging_b.tracks,
+                    bands,
+                )
+            },
+        );
+        pd
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "post-map presence, motion, stillness and plateau update for one detector"
+    )]
+    fn finish_after_map(
+        &mut self,
+        number: u32,
+        luminance: &[u32],
+        pattern_plane: &[u32],
+        dropped: Dropped,
+        same_luminance_as_before: bool,
+        has_possible_edge: bool,
+        plateau_mode: PlateauMode,
+        block_ranges: Option<&[(u32, u32)]>,
+        grey_codes: Option<&Arc<Vec<u16>>>,
+        timeline: &Timeline,
+        returned: &mut Vec<bool>,
+        tracks: &mut super::motion::SpareTracks,
+        bands: &Bands,
+    ) -> bool {
+        let has_before = number > 1;
+        let can_reuse_map = same_luminance_as_before && has_before;
+        let skip_plateau = matches!(plateau_mode, PlateauMode::SkipSynced);
+        let peer_plateau = match plateau_mode {
+            PlateauMode::OwnCheckingPeer(pc) => Some(pc),
+            PlateauMode::Own | PlateauMode::SkipSynced => None,
+        };
+        let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);
+        if self.motion.is_none() && self.map_is_empty {
+            self.pending = Some(Pending {
+                number,
+                dropped,
+                classes_changed: false,
+            });
+            let mut plateau_disagreed = false;
+            if !skip_plateau {
+                let t_p = std::time::Instant::now();
+                plateau_disagreed = observe_plateau(
+                    &mut self.plateau,
+                    luminance,
+                    self.key.critical_difference,
+                    peer_plateau,
+                    number,
+                    turn_from,
+                    can_reuse_map,
+                    has_possible_edge,
+                    block_ranges,
+                    bands,
+                );
+                diag_prof::add(&diag_prof::PLATEAU_US, t_p);
+            }
+            return plateau_disagreed;
+        }
+        let gap_from = timeline.oldest_within(number, self.key.time_on_screen);
+        let t_pres = std::time::Instant::now();
+        self.update_presence(number, gap_from, can_reuse_map, bands, returned);
+        diag_prof::add(&diag_prof::PRESENCE_US, t_pres);
+        let window_from = timeline.oldest_within(number, super::motion::WINDOW);
+        let (classes_changed, plateau_disagreed) = self.update_motion_and_support(
+            number,
+            luminance,
+            pattern_plane,
+            same_luminance_as_before,
+            has_possible_edge,
+            skip_plateau,
+            peer_plateau,
+            block_ranges,
+            grey_codes,
+            gap_from,
+            window_from,
+            turn_from,
+            None,
+            returned,
+            tracks,
+            bands,
+        );
+        self.pending = Some(Pending {
+            number,
+            dropped,
+            classes_changed,
+        });
+        plateau_disagreed
     }
 
     #[expect(
@@ -406,6 +875,10 @@ impl PatternDetector {
         pattern_plane: &[u32],
         same_luminance_as_before: bool,
         has_possible_edge: bool,
+        skip_plateau: bool,
+        peer_plateau: Option<CriticalDifference>,
+        block_ranges: Option<&[(u32, u32)]>,
+        grey_codes: Option<&Arc<Vec<u16>>>,
         gap_from: u32,
         window_from: u32,
         turn_from: u32,
@@ -413,7 +886,7 @@ impl PatternDetector {
         returned: &[bool],
         tracks: &mut super::motion::SpareTracks,
         bands: &Bands,
-    ) -> bool {
+    ) -> (bool, bool) {
         let has_before = number > 1;
         let can_reuse_map = same_luminance_as_before && has_before;
         let critical = self.key.critical_difference;
@@ -432,8 +905,8 @@ impl PatternDetector {
         let motion = self.motion.get_or_insert_with(|| {
             MotionWindow::after_empty_frames(self.tiles, self.width, luminance.len(), number - 1)
         });
-        self.stillness.history_only = self.history_only;
         if let Some(peer) = synced_peer {
+            let t_mo = std::time::Instant::now();
             motion.push_sharing_tracks_with_repeat(
                 number,
                 planes,
@@ -442,9 +915,12 @@ impl PatternDetector {
                 turn_from,
                 bands,
                 tracks,
-                !self.history_only,
             );
-            return !self.history_only && motion.classes(peer.stillness.still(), &mut self.classes);
+            diag_prof::add(&diag_prof::MOTION_US, t_mo);
+            return (
+                motion.classes(peer.stillness.still(), &mut self.classes),
+                false,
+            );
         }
         let observed = Observed {
             number,
@@ -460,8 +936,9 @@ impl PatternDetector {
         let plateau = &mut self.plateau;
         // Motion, stillness, and plateau mutate disjoint state and read immutable planes,
         // so overlap them on the worker pool while keeping each stage deterministic.
-        bands.join(
+        let ((), ((), plateau_disagreed)) = bands.join(
             || {
+                let t_mo = std::time::Instant::now();
                 motion.push_sharing_tracks_with_repeat(
                     number,
                     planes,
@@ -470,28 +947,57 @@ impl PatternDetector {
                     turn_from,
                     bands,
                     tracks,
-                    !self.history_only,
                 );
+                diag_prof::add(&diag_prof::MOTION_US, t_mo);
             },
             || {
-                bands.join(
-                    || stillness.observe_with_repeat(observed, same_luminance_as_before, bands),
-                    || {
-                        observe_plateau(
-                            plateau,
-                            luminance,
-                            critical,
-                            number,
-                            turn_from,
-                            same_luminance_as_before && has_before,
-                            has_possible_edge,
-                            bands,
-                        );
-                    },
-                );
+                if skip_plateau {
+                    let t_st = std::time::Instant::now();
+                    stillness.observe_with_repeat_and_grey(
+                        observed,
+                        same_luminance_as_before,
+                        grey_codes,
+                        bands,
+                    );
+                    diag_prof::add(&diag_prof::STILL_US, t_st);
+                    ((), false)
+                } else {
+                    bands.join(
+                        || {
+                            let t_st = std::time::Instant::now();
+                            stillness.observe_with_repeat_and_grey(
+                                observed,
+                                same_luminance_as_before,
+                                grey_codes,
+                                bands,
+                            );
+                            diag_prof::add(&diag_prof::STILL_US, t_st);
+                        },
+                        || {
+                            let t_pl = std::time::Instant::now();
+                            let diff = observe_plateau(
+                                plateau,
+                                luminance,
+                                critical,
+                                peer_plateau,
+                                number,
+                                turn_from,
+                                same_luminance_as_before && has_before,
+                                has_possible_edge,
+                                block_ranges,
+                                bands,
+                            );
+                            diag_prof::add(&diag_prof::PLATEAU_US, t_pl);
+                            diff
+                        },
+                    )
+                }
             },
         );
-        !self.history_only && motion.classes(self.stillness.still(), &mut self.classes)
+        (
+            motion.classes(self.stillness.still(), &mut self.classes),
+            plateau_disagreed,
+        )
     }
 
     /// Measures the patterns of the frame scanned last, which ended at `end` in ticks of the
@@ -522,6 +1028,7 @@ impl PatternDetector {
         bands: &Bands,
         shared_claims: Option<&[u8]>,
     ) -> Option<Measured<'_>> {
+        let t_meas = std::time::Instant::now();
         let pending = self.pending.take()?;
         let on_screen_from = timeline.newest_before(end, self.key.time_on_screen);
         let claims = shared_claims.unwrap_or(&self.plateau.claim);
@@ -592,6 +1099,7 @@ impl PatternDetector {
             ),
             _ => (None, Vec::new()),
         };
+        diag_prof::add(&diag_prof::MEASURE_US, t_meas);
         Some(Measured {
             dots,
             held,
@@ -619,10 +1127,14 @@ impl PatternDetector {
         if has_before {
             core::mem::swap(&mut self.map, &mut self.before);
             self.map.resize(peer.map.len(), MapPixel::default());
+            core::mem::swap(&mut self.map_band_nonempty, &mut self.before_band_nonempty);
         }
         self.map.copy_from_slice(&peer.map);
         self.roles.clear();
         self.roles.extend_from_slice(&peer.roles);
+        self.map_band_nonempty.clear();
+        self.map_band_nonempty
+            .extend_from_slice(&peer.map_band_nonempty);
         self.both_maps_empty = false;
         self.map_is_empty = peer.map_is_empty;
         self.last_dropped = peer.last_dropped;
@@ -639,8 +1151,11 @@ impl PatternDetector {
                 self.map.fill(MapPixel::default());
                 self.both_maps_empty = self.map_is_empty;
             }
+            core::mem::swap(&mut self.map_band_nonempty, &mut self.before_band_nonempty);
+            self.map_band_nonempty.fill(false);
         } else if !self.map_is_empty {
             self.map.fill(MapPixel::default());
+            self.map_band_nonempty.fill(false);
         }
         self.roles.resize(self.tiles.count(), TileRole::Dropped);
         self.roles.fill(TileRole::Dropped);
@@ -659,26 +1174,87 @@ impl PatternDetector {
         samples: &mut Vec<ChainSample>,
         dot_rows: &'a mut Vec<u32>,
     ) -> (&'a [u32], Dropped) {
+        self.scan_map_with_hints(
+            luminance, None, None, has_before, bands, chains, samples, dot_rows,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "luminance plane, optional frame max and block ranges, prior flag, bands and scan scratch"
+    )]
+    fn scan_map_with_hints<'a>(
+        &mut self,
+        luminance: &'a [u32],
+        frame_max: Option<u32>,
+        block_ranges: Option<&[(u32, u32)]>,
+        has_before: bool,
+        bands: &Bands,
+        chains: &mut Option<Chains>,
+        samples: &mut Vec<ChainSample>,
+        dot_rows: &'a mut Vec<u32>,
+    ) -> (&'a [u32], Dropped) {
+        let (plane, dropped, _) = self.scan_map_with_hints_and_peer(
+            luminance,
+            frame_max,
+            block_ranges,
+            None,
+            has_before,
+            bands,
+            chains,
+            samples,
+            dot_rows,
+        );
+        (plane, dropped)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "luminance plane, optional frame max/block ranges/peer check, prior flag, bands and scan scratch"
+    )]
+    fn scan_map_with_hints_and_peer<'a>(
+        &mut self,
+        luminance: &'a [u32],
+        frame_max: Option<u32>,
+        block_ranges: Option<&[(u32, u32)]>,
+        peer_check: Option<(CriticalDifference, u32)>,
+        has_before: bool,
+        bands: &Bands,
+        chains: &mut Option<Chains>,
+        samples: &mut Vec<ChainSample>,
+        dot_rows: &'a mut Vec<u32>,
+    ) -> (&'a [u32], Dropped, bool) {
         let critical = self.key.critical_difference;
         let band = &self.band;
-        self.projection = Projection::find(luminance, self.width, band);
-        let pattern_plane = self.projection.map_or(luminance, |projection| {
+        let t_pr = std::time::Instant::now();
+        let projection = Projection::find(luminance, self.width, band);
+        let pattern_plane = projection.map_or(luminance, |projection| {
             projection.apply(luminance, bands, dot_rows)
         });
+        diag_prof::add(&diag_prof::PROJ_US, t_pr);
         let chains =
             chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
-        if has_before {
-            core::mem::swap(&mut self.map, &mut self.before);
-            self.map.resize(self.before.len(), MapPixel::default());
-        }
-        let detailed = chains.detailed(
+        let plain_hints = projection.is_none();
+        let t_det = std::time::Instant::now();
+        let (detailed, disagreed) = chains.detailed_with_peer(
             pattern_plane,
+            plain_hints.then_some(frame_max).flatten(),
+            plain_hints.then_some(block_ranges).flatten(),
             critical,
+            peer_check,
+            self.key.least_pairs,
             band,
             bands,
             samples,
-            self.reuse_min,
         );
+        diag_prof::add(&diag_prof::DETAILED_US, t_det);
+        self.projection = projection;
+        if has_before {
+            core::mem::swap(&mut self.map, &mut self.before);
+            self.map.resize(self.before.len(), MapPixel::default());
+            core::mem::swap(&mut self.map_band_nonempty, &mut self.before_band_nonempty);
+        }
+        let t_bm = std::time::Instant::now();
         let dropped = frame_map::build_detailed(
             &detailed,
             self.tiles,
@@ -693,10 +1269,79 @@ impl PatternDetector {
             &mut self.roles,
             &mut self.band_tests,
         );
+        diag_prof::add(&diag_prof::BUILD_MAP_US, t_bm);
         self.both_maps_empty = false;
         self.map_is_empty = self.roles.iter().all(|&role| role == TileRole::Dropped);
+        let height = self.map.len() / self.width;
+        let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+        self.map_band_nonempty.resize(num_bands, false);
+        if self.map_is_empty {
+            self.map_band_nonempty.fill(false);
+        } else {
+            for (b, slot) in self.map_band_nonempty.iter_mut().enumerate() {
+                let first_row = b * crate::bands::BAND_ROWS;
+                let rows = (height - first_row).min(crate::bands::BAND_ROWS);
+                let tile_range = self.tiles.of_rows(first_row, rows);
+                *slot = self.roles[tile_range]
+                    .iter()
+                    .any(|&role| role != TileRole::Dropped);
+            }
+        }
         self.last_dropped = dropped;
-        (pattern_plane, dropped)
+        (pattern_plane, dropped, disagreed)
+    }
+
+    /// Checks whether a frame has any non-dropped tile role without building or
+    /// mutating `self.map`, optionally also reporting whether `peer_check` disagreed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "luminance plane, optional frame max/block ranges/peer check, bands and scan scratch"
+    )]
+    fn has_non_empty_map_with_peer(
+        &mut self,
+        luminance: &[u32],
+        frame_max: Option<u32>,
+        block_ranges: Option<&[(u32, u32)]>,
+        peer_check: Option<(CriticalDifference, u32)>,
+        bands: &Bands,
+        chains: &mut Option<Chains>,
+        samples: &mut Vec<ChainSample>,
+        dot_rows: &mut Vec<u32>,
+    ) -> (bool, bool) {
+        let critical = self.key.critical_difference;
+        let band = &self.band;
+        let projection = Projection::find(luminance, self.width, band);
+        let pattern_plane = projection.map_or(luminance, |projection| {
+            projection.apply(luminance, bands, dot_rows)
+        });
+        let chains =
+            chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
+        let plain_hints = projection.is_none();
+        let (detailed, disagreed) = chains.detailed_with_peer(
+            pattern_plane,
+            plain_hints.then_some(frame_max).flatten(),
+            plain_hints.then_some(block_ranges).flatten(),
+            critical,
+            peer_check,
+            self.key.least_pairs,
+            band,
+            bands,
+            samples,
+        );
+        let non_empty = frame_map::has_non_empty_detailed(
+            &detailed,
+            self.tiles,
+            MapRule {
+                strong_pairs: self.key.least_pairs,
+                finest: self.band.finest,
+                checkerboards_exempt: self.key.checkerboards_exempt,
+                dot_pitch: projection.map(|projection| projection.pitch),
+            },
+            luminance.len() / self.width,
+            bands,
+            &mut self.band_tests,
+        );
+        (non_empty, disagreed)
     }
 
     /// Updates per-pixel `first`, `last`, and `returned` presence markers for frame `number`.
@@ -722,29 +1367,48 @@ impl PatternDetector {
             returned.fill(false);
             return;
         }
+        let num_bands = (self.map.len() / self.width).div_ceil(crate::bands::BAND_ROWS);
+        self.map_band_nonempty.resize(num_bands, true);
+        self.before_band_nonempty.resize(num_bands, true);
         let jobs = bands
             .of(&self.map)
             .zip(bands.of(&self.before))
             .zip(bands.of_mut(&mut self.first))
             .zip(bands.of_mut(&mut self.last))
             .zip(bands.of_mut(returned.as_mut_slice()))
+            .zip(self.map_band_nonempty.iter().copied())
+            .zip(self.before_band_nonempty.iter().copied())
             .collect();
-        bands.run(jobs, |((((map, before), first), last), returned)| {
-            for i in 0..map.len() {
-                returned[i] = false;
-                if before[i].pairs != 0 {
-                    if map[i].pairs == 0 {
-                        last[i] = number - 1;
+        bands.run(
+            jobs,
+            |((((((map, before), first), last), returned), map_ne), before_ne)| {
+                if !map_ne && !before_ne {
+                    return;
+                }
+                if !map_ne {
+                    for i in 0..before.len() {
+                        if before[i].pairs != 0 {
+                            last[i] = number - 1;
+                        }
                     }
-                } else if map[i].pairs != 0 {
-                    let gap = last[i] != 0 && last[i] + 1 >= gap_from;
-                    returned[i] = gap;
-                    if !gap {
-                        first[i] = number;
+                    return;
+                }
+                for i in 0..map.len() {
+                    returned[i] = false;
+                    if before[i].pairs != 0 {
+                        if map[i].pairs == 0 {
+                            last[i] = number - 1;
+                        }
+                    } else if map[i].pairs != 0 {
+                        let gap = last[i] != 0 && last[i] + 1 >= gap_from;
+                        returned[i] = gap;
+                        if !gap {
+                            first[i] = number;
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     }
 }
 
@@ -758,18 +1422,30 @@ fn observe_plateau(
     plateau: &mut plateau::PlateauMotion,
     luminance: &[u32],
     critical: CriticalDifference,
+    peer_critical: Option<CriticalDifference>,
     number: u32,
     turn_from: u32,
     is_repeat: bool,
     has_possible_edge: bool,
+    block_ranges: Option<&[(u32, u32)]>,
     bands: &Bands,
-) {
+) -> bool {
     if is_repeat {
         plateau.observe_repeat(turn_from, bands);
+        false
     } else if !has_possible_edge {
         plateau.observe_empty(luminance.len());
+        false
     } else {
-        plateau.observe(luminance, critical, number, turn_from, bands);
+        plateau.observe_with_blocks(
+            luminance,
+            critical,
+            peer_critical,
+            number,
+            turn_from,
+            block_ranges,
+            bands,
+        )
     }
 }
 
@@ -925,6 +1601,7 @@ mod tests {
                 &plane,
                 repeated,
                 (0, bright),
+                None, None,
                 &timeline,
                 &bands,
                 &mut staging,
@@ -932,6 +1609,7 @@ mod tests {
                     detector: &peer,
                     synced_state: true,
                 }),
+                super::PlateauMode::Own, false,
             );
             let measured = follower
                 .measure_with_claims(end, &timeline, &bands, Some(peer.plateau_claims()))

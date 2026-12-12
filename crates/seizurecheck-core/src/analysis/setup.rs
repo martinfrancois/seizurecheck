@@ -129,6 +129,7 @@ impl Analyzer {
             limits: None,
             gate: Gate::EVERY_FRAME,
             pattern_staging: Staging::default(),
+            replay_staging: Vec::new(),
             async_pattern: None,
             before_sdr_numbers: None,
             margin_end: None,
@@ -446,6 +447,7 @@ impl Analyzer {
             stand_in: None,
             peer: None,
             synced_with_peer: false,
+            plateau_synced_with_peer: false,
             detector: None,
         });
         self.patterns.len() - 1

@@ -804,13 +804,67 @@ impl Photometer {
 
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "the three luminance weights sum to 65,536, so the rounded mean fits u32"
+        reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
     )]
-    pub(crate) fn replay_row(&self, codes: &[[u8; 3]], out: &mut [u32]) {
+    pub(crate) fn replay_row_with_blocks_and_grey(
+        &self,
+        codes: &[[u8; 3]],
+        out: &mut [u32],
+        block_row: &mut [(u32, u32)],
+        grey_out: &mut [u16],
+        grey_lut: &crate::pattern::GreyCodes,
+    ) {
         let [wr, wg, wb] = self.weighted8.as_deref().expect("8-bit replay");
-        for (&[r, g, b], value) in codes.iter().zip(out) {
-            *value = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
-                >> FRACTION_BITS) as u32;
+        for (((block_slot, code_chunk), lum_chunk), grey_chunk) in block_row
+            .iter_mut()
+            .zip(codes.chunks(crate::bands::BAND_ROWS))
+            .zip(out.chunks_mut(crate::bands::BAND_ROWS))
+            .zip(grey_out.chunks_mut(crate::bands::BAND_ROWS))
+        {
+            let mut blo = block_slot.0;
+            let mut bhi = block_slot.1;
+            for ((&[r, g, b], value), grey_slot) in code_chunk
+                .iter()
+                .zip(lum_chunk.iter_mut())
+                .zip(grey_chunk.iter_mut())
+            {
+                let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                    >> FRACTION_BITS) as u32;
+                *value = l;
+                *grey_slot = grey_lut.code(l);
+                blo = blo.min(l);
+                bhi = bhi.max(l);
+            }
+            *block_slot = (blo, bhi);
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
+    )]
+    pub(crate) fn replay_row_with_blocks(
+        &self,
+        codes: &[[u8; 3]],
+        out: &mut [u32],
+        block_row: &mut [(u32, u32)],
+    ) {
+        let [wr, wg, wb] = self.weighted8.as_deref().expect("8-bit replay");
+        for ((block_slot, code_chunk), lum_chunk) in block_row
+            .iter_mut()
+            .zip(codes.chunks(crate::bands::BAND_ROWS))
+            .zip(out.chunks_mut(crate::bands::BAND_ROWS))
+        {
+            let mut blo = block_slot.0;
+            let mut bhi = block_slot.1;
+            for (&[r, g, b], value) in code_chunk.iter().zip(lum_chunk.iter_mut()) {
+                let l = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                    >> FRACTION_BITS) as u32;
+                *value = l;
+                blo = blo.min(l);
+                bhi = bhi.max(l);
+            }
+            *block_slot = (blo, bhi);
         }
     }
 

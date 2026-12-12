@@ -355,7 +355,10 @@ fn stripe_move(
 /// which then holds the tracks of the frame before. A push writes every track from those of the
 /// frame before, so detectors that push one after the other can share one.
 #[derive(Debug, Default)]
-pub(crate) struct SpareTracks(Vec<Track>);
+pub(crate) struct SpareTracks {
+    tracks: Vec<Track>,
+    dirty_bands: Vec<bool>,
+}
 
 /// What a pixel follows of its stripe's level: the level at the stripe's last step, or when the
 /// pixel began to follow it, and that step's frame and way, frame 0 for none.
@@ -521,6 +524,7 @@ fn count_band(
     planes: Planes<'_>,
     first_row: usize,
     (pending, tracks, carried): (&mut [Pending], &mut [Track], &[Track]),
+    (pending_dirty, track_dirty): (&mut bool, &mut bool),
     tiles: Tiles,
     tile_of: &TileOf,
     (number, oldest): (u32, u32),
@@ -540,10 +544,18 @@ fn count_band(
         .iter()
         .any(|m| m.pairs != 0)
     {
-        pending.fill([0; 2]);
-        tracks.fill(Track::default());
+        if *pending_dirty {
+            pending.fill([0; 2]);
+            *pending_dirty = false;
+        }
+        if *track_dirty {
+            tracks.fill(Track::default());
+            *track_dirty = false;
+        }
         return (false, false);
     }
+    *pending_dirty = true;
+    *track_dirty = true;
     let height = now.len() / width;
     levels.reset(width, height, first_row, critical);
     let rows = pending.len() / width;
@@ -1039,8 +1051,12 @@ pub(crate) struct MotionWindow {
     spare: Vec<WindowFrame>,
     /// Per pixel, how far its stripe's ends moved since its last stripe move.
     pending: Vec<Pending>,
+    /// Per band, whether `pending` may hold any non-zero entry.
+    pending_dirty: Vec<bool>,
     /// Per pixel, what it follows of its stripe's level.
     tracks: Vec<Track>,
+    /// Per band, whether `tracks` may hold any non-default entry.
+    tracks_dirty: Vec<bool>,
     /// Per tile and direction, the way the rising and the falling edges of its neighbourhood
     /// last agreed on along that direction: 1 forward, -1 back, 0 for none since the tile last
     /// held no pattern pixel.
@@ -1064,6 +1080,7 @@ pub(crate) struct MotionWindow {
 impl MotionWindow {
     /// A window for frames of `pixels` pixels in rows of `width`, with the tiles `tiles`.
     pub(crate) fn new(tiles: Tiles, width: usize, pixels: usize) -> Self {
+        let num_bands = (pixels / width).div_ceil(crate::bands::BAND_ROWS);
         Self {
             tiles,
             uncertain_from: None,
@@ -1079,7 +1096,9 @@ impl MotionWindow {
             moved: vec![[[0; FLOW_MOVES]; 2]; tiles.count()],
             spare: Vec::new(),
             pending: vec![[0; 2]; pixels],
+            pending_dirty: vec![false; num_bands],
             tracks: vec![Track::default(); pixels],
+            tracks_dirty: vec![false; num_bands],
             way: vec![[[0; KINDS]; DIRECTIONS.len()]; tiles.count()],
             window_ways: vec![WindowWays::default(); tiles.count()],
             marked: vec![[0; MARKS]; tiles.count()],
@@ -1103,17 +1122,24 @@ impl MotionWindow {
     // level keeps a repeat from settling the track before correspondence ends.
     pub(crate) fn mark_earlier_tracks(&mut self) {
         self.tracks.fill(Track::stepped(0, UNKNOWN_STEP, false));
+        self.tracks_dirty.fill(true);
     }
 
     pub(crate) fn tracks_replaced(&self) -> bool {
-        self.tracks.iter().all(|t| t.step() != UNKNOWN_STEP)
+        let band_pixels = self.tile_of.column.len() * crate::bands::BAND_ROWS;
+        self.tracks
+            .chunks(band_pixels)
+            .zip(&self.tracks_dirty)
+            .all(|(chunk, &dirty)| !dirty || chunk.iter().all(|t| t.step() != UNKNOWN_STEP))
     }
 
     pub(crate) fn uncertain(tiles: Tiles, width: usize, pixels: usize, at: u32) -> Self {
         let mut w = Self::new(tiles, width, pixels);
         w.uncertain_from = Some(at);
         w.pending.fill(UNKNOWN_PENDING);
+        w.pending_dirty.fill(true);
         w.tracks.fill(Track::stepped(NO_LEVEL, UNKNOWN_STEP, false));
+        w.tracks_dirty.fill(true);
         w.way.fill([[UNKNOWN_WAY; KINDS]; DIRECTIONS.len()]);
         for ways in &mut w.window_ways {
             ways.way.fill(UNKNOWN_WAY);
@@ -1195,7 +1221,7 @@ impl MotionWindow {
         spare: &mut SpareTracks,
     ) {
         self.push_sharing_tracks_with_repeat(
-            number, planes, false, oldest, turn_from, bands, spare, true,
+            number, planes, false, oldest, turn_from, bands, spare,
         );
     }
 
@@ -1214,7 +1240,6 @@ impl MotionWindow {
         turn_from: u32,
         bands: &Bands,
         spare: &mut SpareTracks,
-        read_marks: bool,
     ) {
         while let Some(front) = self.frames.pop_front_if(|front| front.number < oldest) {
             for (sum, old) in self.sums.iter_mut().zip(&front.counters) {
@@ -1254,26 +1279,40 @@ impl MotionWindow {
             let tile_of = &self.tile_of;
             // Bands may read a track of the frame before across a band boundary, so the new tracks
             // go to another plane.
-            let tracks = &mut spare.0;
-            tracks.resize(self.tracks.len(), Track::default());
-            let carried = &self.tracks;
             let height = planes.now.len() / planes.width;
             let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
+            let old_spare_len = spare.tracks.len();
+            if old_spare_len != self.tracks.len() {
+                spare.tracks.resize(self.tracks.len(), Track::default());
+                spare.dirty_bands.resize(num_bands, false);
+                if old_spare_len != 0 {
+                    spare.dirty_bands.fill(true);
+                }
+            } else {
+                spare.dirty_bands.resize(num_bands, false);
+            }
+            self.pending_dirty.resize(num_bands, false);
+            self.tracks_dirty.resize(num_bands, false);
+            let tracks = &mut spare.tracks;
+            let carried = &self.tracks;
             self.band_scratch.resize_with(num_bands, OfBand::default);
             let jobs = bands
                 .of_mut(&mut self.pending)
                 .zip(bands.of_mut(tracks.as_mut_slice()))
+                .zip(self.pending_dirty.iter_mut())
+                .zip(spare.dirty_bands.iter_mut())
                 .zip(self.band_scratch.iter_mut())
                 .enumerate()
                 .collect();
             let band_flags = bands.run_scratch(
                 jobs,
                 || Levels::new(planes.width, height, 0, planes.critical),
-                |levels, (band, ((pending, tracks), of_band))| {
+                |levels, (band, ((((pending, tracks), p_dirty), t_dirty), of_band))| {
                     count_band(
                         planes,
                         Bands::first_row(band),
                         (pending, tracks, carried),
+                        (p_dirty, t_dirty),
                         tiles,
                         tile_of,
                         (number, oldest),
@@ -1282,7 +1321,8 @@ impl MotionWindow {
                     )
                 },
             );
-            core::mem::swap(&mut self.tracks, &mut spare.0);
+            core::mem::swap(&mut self.tracks, &mut spare.tracks);
+            core::mem::swap(&mut self.tracks_dirty, &mut spare.dirty_bands);
             let mut any_unsettled = false;
             for ((of_band_counters, of_band_present, of_band_seen), (has_data, band_unsettled)) in
                 self.band_scratch.iter().zip(band_flags)
@@ -1316,12 +1356,7 @@ impl MotionWindow {
             self.has_pushed = true;
         }
         self.mark_edges(number, oldest);
-        if read_marks {
-            self.read_completed(planes, number, oldest, turn_from, bands, is_repeat);
-        } else {
-            // The next picture must read marks even when it repeats this one.
-            self.readable.clear();
-        }
+        self.read_completed(planes, number, oldest, turn_from, bands, is_repeat);
     }
 
     /// Initializes any `NO_LEVEL` pulse track on a first repeat frame in place.
@@ -1376,7 +1411,7 @@ impl MotionWindow {
         bands: &Bands,
         repeat: bool,
     ) {
-        let mut changed = self.readable.is_empty();
+        let mut changed = false;
         self.readable.resize(self.marked.len(), 0);
         for (bits, &marked) in self.readable.iter_mut().zip(&self.marked) {
             let next = readable(marked, number, oldest);

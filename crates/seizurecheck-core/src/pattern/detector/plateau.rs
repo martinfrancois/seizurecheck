@@ -832,9 +832,32 @@ impl PlateauMotion {
         from: u32,
         bands: &Bands,
     ) {
-        self.observe_with_dedup(plane, critical, frame, from, bands, true);
+        let _ = self.observe_with_blocks(plane, critical, None, frame, from, None, bands);
     }
 
+    pub(super) fn observe_with_blocks(
+        &mut self,
+        plane: &[u32],
+        critical: CriticalDifference,
+        peer_critical: Option<CriticalDifference>,
+        frame: u32,
+        from: u32,
+        block_ranges: Option<&[(u32, u32)]>,
+        bands: &Bands,
+    ) -> bool {
+        self.observe_with_dedup_and_blocks(
+            plane,
+            critical,
+            peer_critical,
+            frame,
+            from,
+            block_ranges,
+            bands,
+            true,
+        )
+    }
+
+    #[cfg(test)]
     fn observe_with_dedup(
         &mut self,
         plane: &[u32],
@@ -844,8 +867,34 @@ impl PlateauMotion {
         bands: &Bands,
         dedup: bool,
     ) {
+        self.observe_with_dedup_and_blocks(plane, critical, None, frame, from, None, bands, dedup);
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "luminance plane, critical rule, optional peer critical rule, frame/memory bounds, optional block envelopes, bands and dedup toggle"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "column and row plateau scans with block-envelope pruning and optional peer disagreement check"
+    )]
+    fn observe_with_dedup_and_blocks(
+        &mut self,
+        plane: &[u32],
+        critical: CriticalDifference,
+        peer_critical: Option<CriticalDifference>,
+        frame: u32,
+        from: u32,
+        block_ranges: Option<&[(u32, u32)]>,
+        bands: &Bands,
+        dedup: bool,
+    ) -> bool {
         let width = bands.width();
         let height = plane.len() / width;
+        let block_cols = width.div_ceil(BAND_ROWS);
+        let block_rows = height.div_ceil(BAND_ROWS);
+        const PLATEAU_MIN_INTERIOR: usize = 2 * LEAST_PAIRS + 1;
+        let ub_critical = peer_critical.unwrap_or(critical);
         self.claim.resize(plane.len(), 0);
         let [rows, columns] = &mut self.lines;
         rows.resize_with(height, LineRuns::default);
@@ -856,6 +905,21 @@ impl PlateauMotion {
             groups,
             || (Vec::<u32>::new(), LineScan::default()),
             |(gathered, scan), (group, lines)| {
+                if let Some(ranges) = block_ranges
+                    && super::super::scan::block_col_edge_ub(
+                        ranges,
+                        height,
+                        block_cols,
+                        block_rows,
+                        group,
+                        ub_critical,
+                    ) < PLATEAU_MIN_INTERIOR
+                {
+                    for line in lines.iter_mut() {
+                        line.clear();
+                    }
+                    return (Vec::new(), false, false);
+                }
                 let first_col = group * BAND_ROWS;
                 let count = lines.len();
                 let need = count * height;
@@ -866,11 +930,20 @@ impl PlateauMotion {
                 super::super::scan::gather_columns(plane, width, first_col, gathered);
                 let mut turned = Vec::new();
                 let mut any_runs = false;
+                let mut any_peer_diff = false;
                 for offset in 0..lines.len() {
                     let col_samples = &gathered[offset * height..(offset + 1) * height];
                     let same_samples = dedup
                         && offset > 0
                         && col_samples == &gathered[(offset - 1) * height..offset * height];
+                    if let Some(peer_crit) = peer_critical
+                        && !any_peer_diff
+                        && !same_samples
+                        && has_possible_plateau_run(col_samples, peer_crit)
+                        && !has_possible_plateau_run(col_samples, critical)
+                    {
+                        any_peer_diff = true;
+                    }
                     let (done, rest) = lines.split_at_mut(offset);
                     let previous = &mut rest[0];
                     scan.observe_line(
@@ -887,14 +960,16 @@ impl PlateauMotion {
                         turned.push(first_col + offset);
                     }
                 }
-                (turned, any_runs)
+                (turned, any_runs, any_peer_diff)
             },
         );
         let mut turned = Vec::new();
         let mut any_runs = false;
-        for (group_turned, group_runs) in col_results {
+        let mut any_peer_diff = false;
+        for (group_turned, group_runs, group_peer_diff) in col_results {
             turned.extend(group_turned);
             any_runs |= group_runs;
+            any_peer_diff |= group_peer_diff;
         }
         let columns = &*columns;
         let had_claim = self.has_any_claim;
@@ -909,14 +984,42 @@ impl PlateauMotion {
                 if had_claim {
                     claim.fill(0);
                 }
+                if let Some(ranges) = block_ranges
+                    && super::super::scan::block_row_edge_ub(
+                        ranges,
+                        width,
+                        block_cols,
+                        band,
+                        ub_critical,
+                    ) < PLATEAU_MIN_INTERIOR
+                {
+                    for line in lines.iter_mut() {
+                        line.clear();
+                    }
+                    let mut band_claim = false;
+                    for &column in &turned {
+                        band_claim |=
+                            claim_column(claim, &columns[column], column, width, first_row, from);
+                    }
+                    return (false, band_claim, false);
+                }
                 let mut band_runs = false;
                 let mut band_claim = false;
+                let mut band_peer_diff = false;
                 for offset in 0..lines.len() {
                     let row = first_row + offset;
                     let row_samples = &plane[row * width..(row + 1) * width];
                     let same_samples = dedup
                         && offset > 0
                         && row_samples == &plane[(row - 1) * width..row * width];
+                    if let Some(peer_crit) = peer_critical
+                        && !band_peer_diff
+                        && !same_samples
+                        && has_possible_plateau_run(row_samples, peer_crit)
+                        && !has_possible_plateau_run(row_samples, critical)
+                    {
+                        band_peer_diff = true;
+                    }
                     let (done, rest) = lines.split_at_mut(offset);
                     let previous = &mut rest[0];
                     scan.observe_line(
@@ -936,15 +1039,17 @@ impl PlateauMotion {
                     band_claim |=
                         claim_column(claim, &columns[column], column, width, first_row, from);
                 }
-                (band_runs, band_claim)
+                (band_runs, band_claim, band_peer_diff)
             });
         let mut any_claim = false;
-        for (band_runs, band_claim) in row_results {
+        for (band_runs, band_claim, band_peer_diff) in row_results {
             any_runs |= band_runs;
             any_claim |= band_claim;
+            any_peer_diff |= band_peer_diff;
         }
         self.has_any_runs = any_runs;
         self.has_any_claim = any_claim;
+        any_peer_diff
     }
 }
 

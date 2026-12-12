@@ -282,6 +282,12 @@ pub(super) struct PhotometryStage {
     /// Per 16×16 block `(min, max)` luminance of the newest frame, row-major
     /// over `height.div_ceil(16) × width.div_ceil(16)` blocks.
     pub(super) block_ranges: Arc<Vec<(u32, u32)>>,
+    /// Lazily built grey-code lookup table for detailed pattern replay.
+    grey_lut: Option<crate::pattern::GreyCodes>,
+    /// Precomputed grey codes for the newest replay frame, shared by detectors on this photometry.
+    pub(super) grey_now: Option<Arc<Vec<u16>>>,
+    /// Pool of reusable grey-code buffers (`Arc::strong_count == 1` means free for reuse).
+    grey_pool: Vec<Arc<Vec<u16>>>,
     /// Whether the newest frame has the exact same luminance plane as the frame
     /// immediately before it.
     pub(super) same_luminance_as_before: bool,
@@ -880,6 +886,9 @@ impl Analyzer {
             frame_min_luminance: u32::MAX,
             frame_max_luminance: 0,
             block_ranges: Arc::new(Vec::new()),
+            grey_lut: None,
+            grey_now: None,
+            grey_pool: Vec::new(),
             same_luminance_as_before: false,
             fused_changed_bounds: None,
         });
@@ -1028,56 +1037,163 @@ impl Analyzer {
             return false;
         }
         let width = frame.width();
+        let height = frame.height();
+        let block_cols = width.div_ceil(crate::bands::BAND_ROWS);
+        let block_rows = height.div_ceil(crate::bands::BAND_ROWS);
+        let band_pixels = width * crate::bands::BAND_ROWS;
+        let active_mask: Vec<bool> = (0..self.photometries.len())
+            .map(|pi| self.patterns.iter().any(|k| k.key.photometry == pi))
+            .collect();
+        if !active_mask.iter().any(|&a| a) {
+            return true;
+        }
         for (pi, model) in self.photometries.iter_mut().enumerate() {
-            if !self.patterns.iter().any(|k| k.key.photometry == pi) {
+            if !active_mask[pi] {
                 continue;
             }
             model.luminance.start_frame(number, number - 1);
+            let blocks = Arc::make_mut(&mut model.block_ranges);
+            blocks.resize(block_rows * block_cols, (u32::MAX, 0));
+            if model.grey_lut.is_none() {
+                model.grey_lut = Some(crate::pattern::GreyCodes::new(
+                    model.photometer.grey_levels(),
+                ));
+            }
+            if let Some(old) = model.grey_now.take()
+                && model.grey_pool.len() < 8
+            {
+                model.grey_pool.push(old);
+            }
+            let free = model
+                .grey_pool
+                .iter()
+                .position(|buf| Arc::strong_count(buf) == 1);
+            let mut grey_buf = match free {
+                Some(idx) => model.grey_pool.swap_remove(idx),
+                None => Arc::new(vec![0_u16; width * height]),
+            };
+            let grey_vec = Arc::get_mut(&mut grey_buf).expect("unique grey buffer");
+            if grey_vec.len() != width * height {
+                grey_vec.resize(width * height, 0);
+            }
+            model.grey_now = Some(grey_buf);
+        }
+        let mut active_indices = Vec::new();
+        type ReplayTarget<'a> = (
+            &'a Photometer,
+            &'a crate::pattern::GreyCodes,
+            &'a [CutoffTracker],
+            Option<&'a [u32]>,
+            &'a mut [u32],
+            &'a mut [(u32, u32)],
+            &'a mut [u16],
+        );
+        let mut per_band: Vec<Vec<ReplayTarget<'_>>> =
+            (0..block_rows).map(|_| Vec::new()).collect();
+        for (pi, model) in self.photometries.iter_mut().enumerate() {
+            if !active_mask[pi] {
+                continue;
+            }
+            active_indices.push(pi);
             let (prev, now) = model.luminance.previous_and_now_mut(number - 1);
+            let blocks = Arc::make_mut(&mut model.block_ranges);
+            let grey_buf = Arc::get_mut(model.grey_now.as_mut().expect("grey buffer allocated"))
+                .expect("unique grey buffer");
             let photo = &model.photometer;
-            let cuts = &model.cutoffs;
-            let bands = self.bands.map(now, |first, luma| {
-                let mut codes = vec![[0u8; 3]; width];
-                for (row, dst) in luma.chunks_exact_mut(width).enumerate() {
-                    rgb_row_into(frame, first / width + row, &mut codes);
-                    photo.replay_row(&codes, dst);
+            let grey_lut = model.grey_lut.as_ref().expect("grey lut initialized");
+            let cuts = model.cutoffs.as_slice();
+            for (b, ((luma_band, block_row), grey_band)) in now
+                .chunks_mut(band_pixels)
+                .zip(blocks.chunks_mut(block_cols))
+                .zip(grey_buf.chunks_mut(band_pixels))
+                .enumerate()
+            {
+                let first = b * band_pixels;
+                let prev_band = prev.map(|p| &p[first..][..luma_band.len()]);
+                per_band[b].push((
+                    photo, grey_lut, cuts, prev_band, luma_band, block_row, grey_band,
+                ));
+            }
+        }
+        let jobs: Vec<_> = per_band.into_iter().enumerate().collect();
+        let band_stats = self.bands.run_scratch(
+            jobs,
+            || vec![[0u8; 3]; width],
+            |codes, (band_idx, mut targets)| {
+                let first_row = band_idx * crate::bands::BAND_ROWS;
+                let rows = targets[0].4.len() / width;
+                for target in &mut targets {
+                    target.5.fill((u32::MAX, 0));
                 }
-                let (lo, hi) = luma
-                    .iter()
-                    .fold((u32::MAX, 0), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-                let same_lum = prev.is_some_and(|p| same(&p[first..][..luma.len()], luma));
-                let mins: Vec<_> = cuts
-                    .iter()
-                    .map(|cut| {
-                        if hi < cut.cutoff {
-                            u32::MAX
-                        } else if lo >= cut.cutoff {
-                            lo
-                        } else {
-                            luma.iter()
-                                .map(|&v| if v >= cut.cutoff { v } else { u32::MAX })
-                                .min()
-                                .unwrap_or(u32::MAX)
-                        }
-                    })
-                    .collect();
-                (lo, hi, same_lum, mins)
-            });
+                for r in 0..rows {
+                    rgb_row_into(frame, first_row + r, codes);
+                    let row_start = r * width;
+                    for target in &mut targets {
+                        target.0.replay_row_with_blocks_and_grey(
+                            codes,
+                            &mut target.4[row_start..row_start + width],
+                            target.5,
+                            &mut target.6[row_start..row_start + width],
+                            target.1,
+                        );
+                    }
+                }
+                let mut stats = Vec::with_capacity(targets.len());
+                for (_, _, cuts, prev_band, luma, block_row, _) in targets {
+                    let (mut lo, mut hi) = (u32::MAX, 0_u32);
+                    for &(blo, bhi) in block_row.iter() {
+                        lo = lo.min(blo);
+                        hi = hi.max(bhi);
+                    }
+                    let same_lum = prev_band.is_some_and(|p| same(p, luma));
+                    let mins: Vec<u32> = cuts
+                        .iter()
+                        .map(|cut| {
+                            if hi < cut.cutoff {
+                                u32::MAX
+                            } else if lo >= cut.cutoff {
+                                lo
+                            } else {
+                                luma.iter()
+                                    .map(|&v| if v >= cut.cutoff { v } else { u32::MAX })
+                                    .min()
+                                    .unwrap_or(u32::MAX)
+                            }
+                        })
+                        .collect();
+                    stats.push((lo, hi, same_lum, mins));
+                }
+                stats
+            },
+        );
+        for (slot, &pi) in active_indices.iter().enumerate() {
+            let model = &mut self.photometries[pi];
             for (i, tracker) in model.cutoffs.iter_mut().enumerate() {
-                let m = bands.iter().map(|x| x.3[i]).min().unwrap_or(u32::MAX);
+                let m = band_stats
+                    .iter()
+                    .map(|b| b[slot].3[i])
+                    .min()
+                    .unwrap_or(u32::MAX);
                 tracker.frame_min_at_or_above = (m != u32::MAX).then_some(m);
                 update_cutoff_min(tracker, m);
             }
-            model.frame_min_luminance = bands.iter().map(|x| x.0).min().unwrap_or(u32::MAX);
-            model.frame_max_luminance = bands.iter().map(|x| x.1).max().unwrap_or(0);
+            model.frame_min_luminance = band_stats
+                .iter()
+                .map(|b| b[slot].0)
+                .min()
+                .unwrap_or(u32::MAX);
+            model.frame_max_luminance = band_stats.iter().map(|b| b[slot].1).max().unwrap_or(0);
             model.video_max_luminance = model.video_max_luminance.max(model.frame_max_luminance);
-            model.same_luminance_as_before = bands.iter().all(|x| x.2);
+            model.same_luminance_as_before = band_stats.iter().all(|b| b[slot].2);
             model.note_levels();
         }
         true
     }
 
     pub(super) fn measure(&mut self, frame: &Frame, number: FrameNumber, keep_from: FrameNumber) {
+        for model in &mut self.photometries {
+            model.grey_now = None;
+        }
         let (photometries, bands) = (&mut self.photometries, &self.bands);
         let check_non_grey = !self.ever_non_grey;
         let (same_code_values, any_non_grey) = match &mut self.code_values {

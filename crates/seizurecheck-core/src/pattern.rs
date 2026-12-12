@@ -25,8 +25,8 @@ mod timeline;
 pub(crate) use band::Band;
 pub(crate) use detector::plateau::clears_plateau;
 pub(crate) use detector::{
-    DetectorKey, OwnedMeasured, PatternDetector, PreScanScratch, PreScanned, SharedPeer,
-    pre_scan_bound_pair, pre_scan_bound_single,
+    BoundMapStatus, DetectorKey, OwnedMeasured, PatternDetector, PlateauMode, PreScanScratch,
+    PreScanned, SharedPeer, diag_prof, pre_scan_bound_pair, pre_scan_bound_single, witness_multi,
 };
 pub(crate) use events::PatternRuleState;
 pub(crate) use frame_map::Dropped;

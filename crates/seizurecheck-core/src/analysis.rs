@@ -27,7 +27,7 @@ use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::frame::{Frame, FrameFormat, Timestamp};
 use crate::pattern::{
-    Band, DetectorKey, GreyCodes, PatternDetector, SharedPeer, Staging, Timeline,
+    Band, DetectorKey, GreyCodes, PatternDetector, PlateauMode, SharedPeer, Staging, Timeline,
 };
 use crate::rule_set::Interval;
 use crate::time_range::{Limits, Margins, Place, TimeRange};
@@ -87,9 +87,12 @@ struct PatternStage {
     /// Earlier stage whose critical difference agrees below `cutoff`, retained
     /// after detachment so agreeing frames still share per-frame work.
     peer: Option<CriticalStandIn>,
-    /// Whether this detached stage's `stillness` and `plateau` still match
-    /// `peer`'s (true until some single frame can disagree within-frame).
+    /// Whether this detached stage's `stillness` still matches `peer`'s (true
+    /// until some single frame can disagree within-frame).
     synced_with_peer: bool,
+    /// Whether this detached stage's `plateau` still matches `peer`'s (stays
+    /// true even across bright frames until a bright-state plateau run appears).
+    plateau_synced_with_peer: bool,
     detector: Option<PatternDetector>,
 }
 
@@ -171,6 +174,9 @@ pub struct Analyzer {
     gate: Gate,
     /// The staging plane the pattern detectors share.
     pattern_staging: Staging,
+    /// Per-stage scratch buffers allocated on demand during detailed replay so independent
+    /// pattern stages run concurrently on the shared thread pool.
+    replay_staging: Vec<Staging>,
     /// Optional frame-parallel worker pool for pattern-bound pre-scans.
     async_pattern: Option<AsyncPatternBounds>,
     /// The lengths of the lists of states and stages before the states that
@@ -886,7 +892,7 @@ impl Analyzer {
     /// Measures the patterns of the frame before, which ends where the frame
     /// at `timestamp` starts, then scans the newest frame for patterns.
     fn check_patterns(&mut self, timestamp: Timestamp) {
-        self.check_patterns_keeping(timestamp, None);
+        self.check_patterns_keeping(timestamp, None, None);
     }
 
     /// [`Self::check_patterns`], keeping the patterns measured in `kept` when given.
@@ -898,6 +904,7 @@ impl Analyzer {
         &mut self,
         timestamp: Timestamp,
         kept: Option<&mut Vec<replay::Replayed>>,
+        known_empty: Option<&[bool]>,
     ) {
         if self.patterns.is_empty() {
             return;
@@ -918,7 +925,6 @@ impl Analyzer {
                 detector.repeat(number, photometry.luminance.now());
             }
         }
-        let replaying = kept.is_some();
         let frame_pixels = frame_pixels(self.frame);
         measure_patterns(
             &mut self.patterns,
@@ -930,74 +936,280 @@ impl Analyzer {
             &self.bands,
             kept,
         );
-        self.part_from_pattern_stand_ins();
+        self.part_from_pattern_stand_ins_for_detailed();
         let timeline = self
             .timeline
             .as_ref()
             .expect("the timeline was created above");
-        // Each family reads its own maps and shares one set of scan buffers.
-        // A detector follows its peer immediately so it can reuse the chains.
-        let family = |i: usize, stage: &PatternStage| stage.peer.map_or(i, |p| p.index);
-        let mut order: Vec<_> = self.patterns.iter_mut().enumerate().collect();
-        order.sort_by_key(|(i, stage)| family(*i, stage));
-        let groups = order
-            .chunk_by_mut(|(i, a), (j, b)| family(*i, a) == family(*j, b))
-            .collect::<Vec<_>>();
-        let photometries = &self.photometries;
-        let pool = &self.bands;
-        let scan = |staging: &mut Staging, group: &mut [(usize, &mut PatternStage)]| {
-            let mut previous = None;
-            for position in 0..group.len() {
-                let (before, after) = group.split_at_mut(position);
-                let (index, stage) = &mut after[0];
-                let Some(detector) = stage.detector.as_mut() else {
-                    continue;
-                };
-                let photometry = &photometries[stage.key.photometry];
-                let shared = stage.peer.and_then(|peer| {
-                    let peer_stage = &before[0].1;
-                    let within_frame_disagrees =
-                        peer_stage.key.critical_difference.can_disagree_within(
-                            stage.key.critical_difference,
-                            photometry.frame_min_at_or_above(peer.cutoff),
-                            photometry.frame_max_luminance,
-                        );
-                    (!within_frame_disagrees).then(|| SharedPeer {
-                        detector: peer_stage
+        let stage_count = self.patterns.len();
+        let mut depends_on_peer = vec![false; stage_count];
+        let mut plateau_follower_of: Vec<Option<usize>> = vec![None; stage_count];
+        for index in 0..stage_count {
+            if self.patterns[index].detector.is_none() {
+                continue;
+            }
+            if let Some(peer) = self.patterns[index].peer {
+                let photometry = &self.photometries[self.patterns[index].key.photometry];
+                let peer_stage = &self.patterns[peer.index];
+                let within_frame_disagrees =
+                    peer_stage.key.critical_difference.can_disagree_within(
+                        self.patterns[index].key.critical_difference,
+                        photometry.frame_min_at_or_above(peer.cutoff),
+                        photometry.frame_max_luminance,
+                    );
+                if !within_frame_disagrees {
+                    depends_on_peer[index] = true;
+                } else if self.patterns[index].plateau_synced_with_peer {
+                    if plateau_follower_of[peer.index].is_none() {
+                        plateau_follower_of[peer.index] = Some(index);
+                    } else {
+                        let (before, after) = self.patterns.split_at_mut(index);
+                        let peer_det = before[peer.index]
                             .detector
                             .as_ref()
-                            .expect("a peer pattern detector is active"),
-                        synced_state: stage.synced_with_peer,
-                    })
-                });
-                let critical = stage.key.critical_difference;
-                detector.reuse_min = stage.peer.and_then(|peer| {
-                    if previous != Some(peer.index)
-                        || shared.is_some()
-                        || critical.bright_state_contrast.is_some()
-                        || before[0]
-                            .1
-                            .key
-                            .critical_difference
-                            .bright_state_contrast
-                            .is_some()
-                    {
-                        return None;
+                            .expect("a peer pattern detector is active");
+                        after[0]
+                            .detector
+                            .as_mut()
+                            .expect("a detached pattern detector is active")
+                            .sync_plateau_from(peer_det);
+                        after[0].plateau_synced_with_peer = false;
                     }
-                    peer.cutoff.checked_add(
-                        critical
-                            .least_change_cd_m2
-                            .checked_mul(crate::photometry::LUMINANCE_UNITS_PER_CD_M2)?,
-                    )
-                });
-                previous = (stage.peer.is_none()
-                    && !photometry.same_luminance_as_before
-                    && critical.has_possible_edge(
-                        photometry.frame_min_luminance,
-                        photometry.frame_max_luminance,
-                    ))
-                .then_some(*index);
-                detector.scan_with_peer(
+                }
+            }
+        }
+        let plateau_modes: Vec<PlateauMode> = (0..stage_count)
+            .map(|i| {
+                if let Some(f_idx) = plateau_follower_of[i] {
+                    PlateauMode::OwnCheckingPeer(self.patterns[f_idx].key.critical_difference)
+                } else if !depends_on_peer[i] && self.patterns[i].plateau_synced_with_peer {
+                    PlateauMode::SkipSynced
+                } else {
+                    PlateauMode::Own
+                }
+            })
+            .collect();
+        let mut plateau_disagreed = vec![false; stage_count];
+        let mut fused_follower_of: Vec<Option<(usize, u32)>> = vec![None; stage_count];
+        let mut is_fused_follower = vec![false; stage_count];
+        for index in 0..stage_count {
+            if self.patterns[index].detector.is_none() || depends_on_peer[index] {
+                continue;
+            }
+            if let Some(peer) = self.patterns[index].peer
+                && self.patterns[peer.index].detector.is_some()
+                && !depends_on_peer[peer.index]
+                && fused_follower_of[peer.index].is_none()
+            {
+                fused_follower_of[peer.index] = Some((index, peer.cutoff));
+                is_fused_follower[index] = true;
+            }
+        }
+        let has_fused = is_fused_follower.iter().any(|&f| f);
+        let independent_count = self
+            .patterns
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| s.detector.is_some() && !depends_on_peer[*i])
+            .count();
+        if (independent_count > 1 || has_fused) && !self.bands.is_single_threaded() {
+            self.replay_staging
+                .resize_with(stage_count, Staging::default);
+            let mut stage_slots: Vec<Option<PatternStage>> =
+                self.patterns.drain(..).map(Some).collect();
+            let mut staging_slots: Vec<Option<Staging>> =
+                self.replay_staging.drain(..).map(Some).collect();
+            enum ScanJob {
+                Single(usize, PatternStage, Staging, bool),
+                Paired(
+                    usize,
+                    PatternStage,
+                    Staging,
+                    usize,
+                    PatternStage,
+                    Staging,
+                    u32,
+                    bool,
+                ),
+            }
+            let mut jobs = Vec::new();
+            for index in 0..stage_count {
+                if depends_on_peer[index]
+                    || is_fused_follower[index]
+                    || stage_slots[index]
+                        .as_ref()
+                        .is_none_or(|s| s.detector.is_none())
+                {
+                    continue;
+                }
+                if let Some((f_idx, cutoff)) = fused_follower_of[index] {
+                    jobs.push(ScanJob::Paired(
+                        index,
+                        stage_slots[index].take().expect("primary stage"),
+                        staging_slots[index].take().expect("primary staging"),
+                        f_idx,
+                        stage_slots[f_idx].take().expect("follower stage"),
+                        staging_slots[f_idx].take().expect("follower staging"),
+                        cutoff,
+                        false,
+                    ));
+                } else {
+                    jobs.push(ScanJob::Single(
+                        index,
+                        stage_slots[index].take().expect("single stage"),
+                        staging_slots[index].take().expect("single staging"),
+                        false,
+                    ));
+                }
+            }
+            let photometries = &self.photometries;
+            let bands = &self.bands;
+            let done = bands.run(jobs, |mut job| {
+                match &mut job {
+                    ScanJob::Single(index, stage, staging, pd) => {
+                        let detector = stage
+                            .detector
+                            .as_mut()
+                            .expect("independent stage is active");
+                        let photometry = &photometries[stage.key.photometry];
+                        let block_ranges = (!photometry.block_ranges.is_empty())
+                            .then_some(photometry.block_ranges.as_slice());
+                        *pd = detector.scan_with_peer(
+                            number,
+                            photometry.luminance.now(),
+                            photometry.same_luminance_as_before,
+                            (
+                                photometry.frame_min_luminance,
+                                photometry.frame_max_luminance,
+                            ),
+                            block_ranges,
+                            photometry.grey_now.as_ref(),
+                            timeline,
+                            bands,
+                            staging,
+                            None,
+                            plateau_modes[*index],
+                            known_empty
+                                .and_then(|flags| flags.get(*index))
+                                .copied()
+                                .unwrap_or(false),
+                        );
+                        if !stage.plateau_synced_with_peer {
+                            detector.check_trial(
+                                number,
+                                photometry.same_luminance_as_before,
+                                timeline,
+                                None,
+                            );
+                        }
+                    }
+                    ScanJob::Paired(
+                        p_idx,
+                        primary,
+                        p_staging,
+                        f_idx,
+                        follower,
+                        f_staging,
+                        cutoff,
+                        pd,
+                    ) => {
+                        let det_a = primary.detector.as_mut().expect("primary stage is active");
+                        let det_b = follower
+                            .detector
+                            .as_mut()
+                            .expect("follower stage is active");
+                        let photometry = &photometries[primary.key.photometry];
+                        let block_ranges = (!photometry.block_ranges.is_empty())
+                            .then_some(photometry.block_ranges.as_slice());
+                        *pd = PatternDetector::scan_pair(
+                            det_a,
+                            det_b,
+                            *cutoff,
+                            number,
+                            photometry.luminance.now(),
+                            photometry.same_luminance_as_before,
+                            (
+                                photometry.frame_min_luminance,
+                                photometry.frame_max_luminance,
+                            ),
+                            block_ranges,
+                            photometry.grey_now.as_ref(),
+                            timeline,
+                            bands,
+                            p_staging,
+                            f_staging,
+                            plateau_modes[*p_idx],
+                            plateau_modes[*f_idx],
+                            known_empty
+                                .and_then(|flags| flags.get(*p_idx))
+                                .copied()
+                                .unwrap_or(false),
+                            known_empty
+                                .and_then(|flags| flags.get(*f_idx))
+                                .copied()
+                                .unwrap_or(false),
+                        );
+                        if !primary.plateau_synced_with_peer {
+                            det_a.check_trial(
+                                number,
+                                photometry.same_luminance_as_before,
+                                timeline,
+                                None,
+                            );
+                        }
+                        if !follower.plateau_synced_with_peer {
+                            det_b.check_trial(
+                                number,
+                                photometry.same_luminance_as_before,
+                                timeline,
+                                None,
+                            );
+                        }
+                    }
+                }
+                job
+            });
+            for job in done {
+                match job {
+                    ScanJob::Single(index, stage, staging, pd) => {
+                        plateau_disagreed[index] = pd;
+                        stage_slots[index] = Some(stage);
+                        staging_slots[index] = Some(staging);
+                    }
+                    ScanJob::Paired(
+                        p_idx,
+                        primary,
+                        p_staging,
+                        f_idx,
+                        follower,
+                        f_staging,
+                        _,
+                        pd,
+                    ) => {
+                        plateau_disagreed[p_idx] = pd;
+                        stage_slots[p_idx] = Some(primary);
+                        staging_slots[p_idx] = Some(p_staging);
+                        stage_slots[f_idx] = Some(follower);
+                        staging_slots[f_idx] = Some(f_staging);
+                    }
+                }
+            }
+            self.patterns = stage_slots.into_iter().map(Option::unwrap).collect();
+            self.replay_staging = staging_slots.into_iter().map(Option::unwrap).collect();
+        } else {
+            for index in 0..stage_count {
+                if depends_on_peer[index] {
+                    continue;
+                }
+                let photometry_index = self.patterns[index].key.photometry;
+                let plateau_synced = self.patterns[index].plateau_synced_with_peer;
+                let Some(detector) = self.patterns[index].detector.as_mut() else {
+                    continue;
+                };
+                let photometry = &self.photometries[photometry_index];
+                let block_ranges = (!photometry.block_ranges.is_empty())
+                    .then_some(photometry.block_ranges.as_slice());
+                plateau_disagreed[index] = detector.scan_with_peer(
                     number,
                     photometry.luminance.now(),
                     photometry.same_luminance_as_before,
@@ -1005,26 +1217,179 @@ impl Analyzer {
                         photometry.frame_min_luminance,
                         photometry.frame_max_luminance,
                     ),
+                    block_ranges,
+                    photometry.grey_now.as_ref(),
                     timeline,
-                    pool,
-                    staging,
-                    shared,
+                    &self.bands,
+                    &mut self.pattern_staging,
+                    None,
+                    plateau_modes[index],
+                    known_empty
+                        .and_then(|flags| flags.get(index))
+                        .copied()
+                        .unwrap_or(false),
                 );
-                detector.reuse_min = None;
+                if !plateau_synced {
+                    detector.check_trial(
+                        number,
+                        photometry.same_luminance_as_before,
+                        timeline,
+                        None,
+                    );
+                }
+            }
+        }
+        for index in 0..stage_count {
+            if !depends_on_peer[index] && self.patterns[index].plateau_synced_with_peer {
+                let (before, after) = self.patterns.split_at_mut(index);
+                let stage = &mut after[0];
+                let Some(detector) = stage.detector.as_mut() else {
+                    continue;
+                };
+                let peer = stage.peer.expect("plateau-synced stage has a peer");
+                let peer_det = before[peer.index]
+                    .detector
+                    .as_ref()
+                    .expect("a peer pattern detector is active");
+                let photometry = &self.photometries[stage.key.photometry];
+                if plateau_disagreed[peer.index] {
+                    let block_ranges = (!photometry.block_ranges.is_empty())
+                        .then_some(photometry.block_ranges.as_slice());
+                    detector.reset_and_observe_plateau(
+                        number,
+                        photometry.luminance.now(),
+                        photometry.same_luminance_as_before,
+                        (
+                            photometry.frame_min_luminance,
+                            photometry.frame_max_luminance,
+                        ),
+                        block_ranges,
+                        timeline,
+                        &self.bands,
+                    );
+                    stage.plateau_synced_with_peer = false;
+                }
                 detector.check_trial(
                     number,
                     photometry.same_luminance_as_before,
                     timeline,
-                    shared.filter(|s| s.synced_state).map(|s| s.detector),
+                    stage.plateau_synced_with_peer.then_some(peer_det),
                 );
+                continue;
             }
-        };
-        if replaying && groups.len() > 1 && !pool.is_single_threaded() && frame_pixels <= 2_100_000
-        {
-            pool.run_scratch(groups, Staging::default, scan);
-        } else {
-            for group in groups {
-                scan(&mut self.pattern_staging, group);
+            if !depends_on_peer[index] {
+                continue;
+            }
+            let (before, after) = self.patterns.split_at_mut(index);
+            let stage = &mut after[0];
+            let Some(detector) = stage.detector.as_mut() else {
+                continue;
+            };
+            let photometry = &self.photometries[stage.key.photometry];
+            let peer = stage.peer.expect("dependent stage has a peer");
+            let peer_det = before[peer.index]
+                .detector
+                .as_ref()
+                .expect("a peer pattern detector is active");
+            let block_ranges =
+                (!photometry.block_ranges.is_empty()).then_some(photometry.block_ranges.as_slice());
+            let shared = Some(SharedPeer {
+                detector: peer_det,
+                synced_state: stage.synced_with_peer,
+            });
+            let p_mode = if stage.plateau_synced_with_peer {
+                PlateauMode::SkipSynced
+            } else {
+                PlateauMode::Own
+            };
+            let _ = detector.scan_with_peer(
+                number,
+                photometry.luminance.now(),
+                photometry.same_luminance_as_before,
+                (
+                    photometry.frame_min_luminance,
+                    photometry.frame_max_luminance,
+                ),
+                block_ranges,
+                photometry.grey_now.as_ref(),
+                timeline,
+                &self.bands,
+                &mut self.pattern_staging,
+                shared,
+                p_mode,
+                known_empty
+                    .and_then(|flags| flags.get(index))
+                    .copied()
+                    .unwrap_or(false),
+            );
+            detector.check_trial(
+                number,
+                photometry.same_luminance_as_before,
+                timeline,
+                stage.plateau_synced_with_peer.then_some(peer_det),
+            );
+        }
+    }
+
+    /// Detailed-mode counterpart to [`Self::part_from_pattern_stand_ins`]: detaches
+    /// stand-ins when cross-frame luminances can disagree, breaks `stillness` sharing
+    /// on bright frames, and keeps `plateau_synced_with_peer` intact whenever the peer
+    /// has no active plateau runs or claims so exact per-frame checking decides whether
+    /// `plateau` actually diverges.
+    fn part_from_pattern_stand_ins_for_detailed(&mut self) {
+        for index in 0..self.patterns.len() {
+            if let Some(stand_in) = self.patterns[index].stand_in {
+                let stage_critical = self.patterns[index].key.critical_difference;
+                let stand_in_critical = self.patterns[stand_in.index].key.critical_difference;
+                let photometry = &self.photometries[self.patterns[index].key.photometry];
+                if !stand_in_critical.can_disagree_within(
+                    stage_critical,
+                    photometry.min_at_or_above(stand_in.cutoff),
+                    photometry.video_max_luminance,
+                ) {
+                    continue;
+                }
+                let mut cloned = self.patterns[stand_in.index]
+                    .detector
+                    .as_ref()
+                    .expect("a stand-in pattern detector is active")
+                    .clone();
+                cloned.key = self.patterns[index].key;
+                self.patterns[index].detector = Some(cloned);
+                self.patterns[index].stand_in = None;
+                self.patterns[index].synced_with_peer = true;
+                self.patterns[index].plateau_synced_with_peer = true;
+            }
+            if (self.patterns[index].synced_with_peer
+                || self.patterns[index].plateau_synced_with_peer)
+                && let Some(peer) = self.patterns[index].peer
+            {
+                let stage_critical = self.patterns[index].key.critical_difference;
+                let peer_critical = self.patterns[peer.index].key.critical_difference;
+                let photometry = &self.photometries[self.patterns[index].key.photometry];
+                if peer_critical.can_disagree_within(
+                    stage_critical,
+                    photometry.frame_min_at_or_above(peer.cutoff),
+                    photometry.frame_max_luminance,
+                ) {
+                    let (before, after) = self.patterns.split_at_mut(index);
+                    let peer_det = before[peer.index]
+                        .detector
+                        .as_ref()
+                        .expect("a peer pattern detector is active");
+                    let det = after[0]
+                        .detector
+                        .as_mut()
+                        .expect("a detached pattern detector is active");
+                    if after[0].synced_with_peer {
+                        det.sync_stillness_from(peer_det);
+                        after[0].synced_with_peer = false;
+                    }
+                    if after[0].plateau_synced_with_peer && peer_det.has_plateau_runs_or_claims() {
+                        det.sync_plateau_from(peer_det);
+                        after[0].plateau_synced_with_peer = false;
+                    }
+                }
             }
         }
     }
@@ -1054,6 +1419,7 @@ impl Analyzer {
                 self.patterns[index].detector = Some(cloned);
                 self.patterns[index].stand_in = None;
                 self.patterns[index].synced_with_peer = true;
+                self.patterns[index].plateau_synced_with_peer = true;
             }
             if self.patterns[index].synced_with_peer
                 && let Some(peer) = self.patterns[index].peer
@@ -1077,6 +1443,7 @@ impl Analyzer {
                         .expect("a detached pattern detector is active")
                         .sync_stillness_and_plateau_from(peer_det);
                     after[0].synced_with_peer = false;
+                    after[0].plateau_synced_with_peer = false;
                 }
             }
         }
@@ -1355,7 +1722,7 @@ fn measure_patterns(
         let Some(detector) = stage.detector.as_mut() else {
             continue;
         };
-        let shared_claims = stage.synced_with_peer.then(|| {
+        let shared_claims = (stage.synced_with_peer || stage.plateau_synced_with_peer).then(|| {
             let peer = stage.peer.expect("synced stage has a peer");
             before[peer.index]
                 .detector
