@@ -659,10 +659,6 @@ pub(super) struct DetectionStage {
     pub(super) stand_in: Option<CriticalStandIn>,
     /// Retained stand-in peer so agreeing bands/frames can reuse the peer's results.
     peer: Option<CriticalStandIn>,
-    /// Per-band sync flag for detached [`LuminanceTransition::AdjacentExtrema`] stages:
-    /// while `band_synced[b]` is true, band `b` has identical extrema state to `peer`
-    /// and skips `detect_extrema_band_sparse` until band `b` reaches the disagreement range.
-    band_synced: Vec<bool>,
     /// One bit for each pixel that needs a separate pair of turning points.
     different: Vec<u64>,
     /// Per-frame active peer for stateless [`LuminanceTransition::WithinLookback`] stages.
@@ -923,7 +919,6 @@ impl Analyzer {
             dir_counts: None,
             stand_in: None,
             peer: None,
-            band_synced: Vec::new(),
             different: Vec::new(),
             frame_peer: None,
         });
@@ -1210,7 +1205,6 @@ impl Analyzer {
             det_any: Vec<bool>,
             det_gradual: Vec<bool>,
             det_counts: Vec<[usize; 2]>,
-            det_band_synced: Vec<bool>,
             red_out: Vec<(red::Detected, [usize; 2])>,
             count_recorded: Vec<Option<Recorded>>,
             scene_counts: Vec<(u64, u64)>,
@@ -1231,6 +1225,16 @@ impl Analyzer {
         let CodeValueHistory::Eight(_) = &self.code_values else {
             return false;
         };
+        // The fused pass advances the stand-in before the new luminance bounds
+        // are known. Copy the previous turning points while they still agree.
+        // detect_turns shares only pixels whose actual extrema match.
+        for index in 0..self.detections.len() {
+            if self.detections[index].luminance_transition == LuminanceTransition::AdjacentExtrema
+                && let Some(peer) = self.detections[index].stand_in.take()
+            {
+                self.detections[index].extrema = self.detections[peer.index].extrema.clone();
+            }
+        }
         // Detach any merging counting stages whose merge window opens on this frame
         // before splitting counters into per-band rings.
         self.part_from_stand_ins(number);
@@ -1374,12 +1378,6 @@ impl Analyzer {
             Arc::make_mut(&mut p.block_ranges).resize(block_rows * block_cols, (u32::MAX, 0));
         }
 
-        let det_band_synced_prev: Vec<Vec<bool>> = self
-            .detections
-            .iter()
-            .map(|d| d.band_synced.clone())
-            .collect();
-        let det_band_synced_ref = &det_band_synced_prev;
         let prev_det_band_any: Vec<Vec<bool>> = self
             .detections
             .iter()
@@ -1962,7 +1960,6 @@ impl Analyzer {
             let mut det_any = vec![false; num_dets];
             let mut det_gradual = vec![false; num_dets];
             let mut det_counts = vec![[0_usize; 2]; num_dets];
-            let mut det_band_synced = vec![false; num_dets];
 
             let mut grouped = None;
             if let Some(ids @ [lim, all]) = turns {
@@ -1984,13 +1981,6 @@ impl Analyzer {
                         .dets
                         .get_disjoint_mut([lim, all, trace, cut, wide])
                         .expect("distinct detectors");
-                    if init_turns && det_band_synced_ref[all].get(band).copied() == Some(true) {
-                        right
-                            .0
-                            .as_deref_mut()
-                            .expect("all")
-                            .copy_from_slice(left.0.as_deref().expect("limited"));
-                    }
                     let buffers = [(lim, left), (all, right)].map(|(id, det)| TurningBand {
                         extrema: det.0.as_deref_mut().expect("turning points"),
                         transitions: det.1.as_deref_mut().expect("transitions"),
@@ -2045,13 +2035,6 @@ impl Analyzer {
                     )
                 } else {
                     let [left, right] = job.dets.get_disjoint_mut(ids).expect("two detectors");
-                    if init_turns && det_band_synced_ref[all].get(band).copied() == Some(true) {
-                        right
-                            .0
-                            .as_deref_mut()
-                            .expect("all")
-                            .copy_from_slice(left.0.as_deref().expect("limited"));
-                    }
                     let buffers = [(lim, left), (all, right)].map(|(id, det)| TurningBand {
                         extrema: det.0.as_deref_mut().expect("turning points"),
                         transitions: det.1.as_deref_mut().expect("transitions"),
@@ -2073,32 +2056,6 @@ impl Analyzer {
                     if any && det_metas_ref[id].needs_counts {
                         det_counts[id] =
                             count_directions(job.dets[id].1.as_deref().expect("transitions"));
-                    }
-                }
-            }
-            // Before any peer `AdjacentExtrema` stage advances this band, sync & detach any
-            // follower band whose current-frame luminance now enters the disagreement range.
-            for di in 0..num_dets {
-                let dmeta = &det_metas_ref[di];
-                if !dmeta.active
-                    || dmeta.transition_kind != LuminanceTransition::AdjacentExtrema
-                    || turns.is_some_and(|ids| ids.contains(&di))
-                    || det_band_synced_ref[di].get(band).copied() != Some(true)
-                {
-                    continue;
-                }
-                if let Some((peer_idx, cutoff, peer_crit)) = dmeta.peer
-                    && det_metas_ref[peer_idx].active
-                {
-                    let band_max_now = photo_stats[dmeta.photometry].1;
-                    if peer_crit.can_disagree_within(dmeta.critical, Some(cutoff), band_max_now) {
-                        let (left, right) = job.dets.split_at_mut(di);
-                        let peer_ext = left[peer_idx].0.as_deref().expect("peer extrema");
-                        let dst_ext = right[0].0.as_deref_mut().expect("dst extrema");
-                        dst_ext.copy_from_slice(peer_ext);
-                        det_band_synced[di] = false;
-                    } else {
-                        det_band_synced[di] = true;
                     }
                 }
             }
@@ -2148,34 +2105,6 @@ impl Analyzer {
                 }
                 let now_lum: &[u32] = job.photos[p_idx].0;
                 if dmeta.transition_kind == LuminanceTransition::AdjacentExtrema {
-                    if det_band_synced[di]
-                        && let Some((peer_idx, _, _)) = dmeta.peer
-                    {
-                        let peer_any = det_any[peer_idx];
-                        let (left, right) = job.dets.split_at_mut(di);
-                        let dst_tr = right[0].1.as_deref_mut().expect("dst tr present");
-                        if peer_any {
-                            let peer_tr = left[peer_idx].1.as_deref().expect("peer tr present");
-                            dst_tr.copy_from_slice(peer_tr);
-                            if let Some(dst_org) = right[0].2.as_deref_mut() {
-                                let peer_org =
-                                    left[peer_idx].2.as_deref().expect("peer org present");
-                                for ((tr, dst), &src) in
-                                    peer_tr.iter().zip(dst_org.iter_mut()).zip(peer_org)
-                                {
-                                    if tr.is_some() {
-                                        *dst = src;
-                                    }
-                                }
-                            }
-                        } else if prev_det_band_any_ref[di][band] {
-                            dst_tr.fill(None);
-                        }
-                        det_any[di] = peer_any;
-                        det_gradual[di] = det_gradual[peer_idx];
-                        det_counts[di] = det_counts[peer_idx];
-                        continue;
-                    }
                     let prev_lum_band = photo_metas_ref[p_idx]
                         .prev_lum
                         .map(|pl| &pl[first..][..len]);
@@ -2549,7 +2478,6 @@ impl Analyzer {
                 det_any,
                 det_gradual,
                 det_counts,
-                det_band_synced,
                 red_out,
                 count_recorded,
                 scene_counts,
@@ -2578,9 +2506,6 @@ impl Analyzer {
             .map(|_| Vec::with_capacity(num_bands))
             .collect();
         let mut det_band_gradual: Vec<Vec<bool>> = (0..num_dets)
-            .map(|_| Vec::with_capacity(num_bands))
-            .collect();
-        let mut det_band_synced_next: Vec<Vec<bool>> = (0..num_dets)
             .map(|_| Vec::with_capacity(num_bands))
             .collect();
         let mut det_total_counts: Vec<[usize; 2]> = vec![[0; 2]; num_dets];
@@ -2613,17 +2538,15 @@ impl Analyzer {
                     *acc = (*acc).min(m);
                 }
             }
-            for (di, (((flag, grad), [r, f]), synced)) in out
+            for (di, ((flag, grad), [r, f])) in out
                 .det_any
                 .into_iter()
                 .zip(out.det_gradual)
                 .zip(out.det_counts)
-                .zip(out.det_band_synced)
                 .enumerate()
             {
                 det_band_any[di].push(flag);
                 det_band_gradual[di].push(grad);
-                det_band_synced_next[di].push(synced);
                 det_total_counts[di][0] += r;
                 det_total_counts[di][1] += f;
             }
@@ -2680,9 +2603,6 @@ impl Analyzer {
                     stage.any_gradual = None;
                     stage.band_gradual.clear();
                 }
-                if !stage.band_synced.is_empty() {
-                    stage.band_synced = core::mem::take(&mut det_band_synced_next[di]);
-                }
                 stage.dir_counts = det_needs_counts[di].then_some(det_total_counts[di]);
             }
         }
@@ -2717,25 +2637,6 @@ impl Analyzer {
         for (index, &stood_in) in was_standing_in.iter().enumerate() {
             if stood_in && self.detections[index].stand_in.is_none() {
                 self.detect_single_luminance_stage(index, number);
-                if self.detections[index].luminance_transition
-                    == LuminanceTransition::AdjacentExtrema
-                    && let Some(peer) = self.detections[index].peer
-                {
-                    let peer_crit = self.detections[peer.index].critical_difference;
-                    let stage_crit = self.detections[index].critical_difference;
-                    let p_idx = self.detections[index].photometry;
-                    if let Some(summary) = self.photometries[p_idx].summaries.last()
-                        && summary.band_max.len() == num_bands
-                    {
-                        self.detections[index].band_synced = summary
-                            .band_max
-                            .iter()
-                            .map(|&bmax| {
-                                !peer_crit.can_disagree_within(stage_crit, Some(peer.cutoff), bmax)
-                            })
-                            .collect();
-                    }
-                }
             }
         }
         true
@@ -2817,13 +2718,8 @@ impl Analyzer {
 
     /// Finds the luminance and the red transitions of the newest frame.
     pub(super) fn detect_transitions(&mut self, number: FrameNumber) {
-        let was_standing_in: Vec<bool> = self
-            .detections
-            .iter()
-            .map(|d| d.stand_in.is_some())
-            .collect();
         self.part_from_detection_stand_ins();
-        // Materialize any bands still synced to a peer before running the non-fused path.
+        // The fused pass keeps a single copy of pixels whose turning points still agree.
         for index in 0..self.detections.len() {
             if !self.detections[index].different.is_empty()
                 && let Some(peer) = self.detections[index].peer
@@ -2841,49 +2737,10 @@ impl Analyzer {
                 }
                 dst.different.clear();
             }
-            if self.detections[index].band_synced.contains(&true)
-                && let Some(peer) = self.detections[index].peer
-            {
-                let (left, right) = self.detections.split_at_mut(index);
-                let peer_ext = &left[peer.index].extrema;
-                let dst = &mut right[0];
-                for ((b, dst_band), src_band) in self
-                    .bands
-                    .of_mut(&mut dst.extrema)
-                    .enumerate()
-                    .zip(self.bands.of(peer_ext))
-                {
-                    if dst.band_synced.get(b).copied() == Some(true) {
-                        dst_band.copy_from_slice(src_band);
-                    }
-                }
-                dst.band_synced.clear();
-            }
         }
-        for (index, &stood_in) in was_standing_in.iter().enumerate() {
-            if self.detections[index].stand_in.is_some() {
-                continue;
-            }
-            self.detect_single_luminance_stage(index, number);
-            if stood_in
-                && self.detections[index].luminance_transition
-                    == LuminanceTransition::AdjacentExtrema
-                && let Some(peer) = self.detections[index].peer
-            {
-                let peer_crit = self.detections[peer.index].critical_difference;
-                let stage_crit = self.detections[index].critical_difference;
-                let p_idx = self.detections[index].photometry;
-                if let Some(summary) = self.photometries[p_idx].summaries.last()
-                    && !summary.band_max.is_empty()
-                {
-                    self.detections[index].band_synced = summary
-                        .band_max
-                        .iter()
-                        .map(|&bmax| {
-                            !peer_crit.can_disagree_within(stage_crit, Some(peer.cutoff), bmax)
-                        })
-                        .collect();
-                }
+        for index in 0..self.detections.len() {
+            if self.detections[index].stand_in.is_none() {
+                self.detect_single_luminance_stage(index, number);
             }
         }
         self.detect_red_transitions(number);
@@ -3274,9 +3131,82 @@ mod tests {
     use crate::analysis::Analyzer;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::conversion::CodeValues;
-    use crate::frame::{BitDepth, FieldOrder, FrameFormat};
-    use crate::rule_set::RULE_SETS;
+    use crate::flash::detection::Direction;
+    use crate::frame::{
+        BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+    };
+    use crate::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS};
     use crate::viewing_condition::ViewingCondition;
+
+    #[test]
+    fn detached_detectors_keep_their_turning_points() {
+        for matrix in [Matrix::Identity, Matrix::Bt709] {
+            for nhk in [0, 1] {
+                check_detached_turns(matrix, nhk);
+            }
+        }
+    }
+
+    fn check_detached_turns(matrix: Matrix, nhk: usize) {
+        let format = FrameFormat {
+            width: 8,
+            height: 17,
+            bit_depth: BitDepth::new(8).expect("8 bits"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::Srgb,
+                matrix,
+                range: Range::Full,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let count = 8 * 17;
+        let mut rules = [ITU_R_BT1702_3, NHK_JBA_2020];
+        rules.swap(1, nhk);
+        let mut both = Analyzer::new(&rules, ViewingCondition::Default, format).expect("both");
+        let mut separate = rules.map(|rule| {
+            Analyzer::new(&[rule], ViewingCondition::Default, format).expect("independent")
+        });
+        let time_base = TimeBase::new(1, 10).expect("10 fps");
+        // The fall from white to about 166 cd/m² counts only for NHK/JBA. The
+        // next two steps together exceed 20 cd/m². Each one alone falls short.
+        for (pts, level) in (0..).zip([0, 255, 235, 241, 249, 255]) {
+            let pixels = if matrix == Matrix::Identity {
+                Pixels::PackedRgb(vec![level; count * 3])
+            } else {
+                let mut cb = vec![128; count];
+                // A coloured pixel enables the fused pass on subsequent frames.
+                cb[0] = 132;
+                Pixels::PlanarYCbCr {
+                    subsampling: ChromaSubsampling::Cs444,
+                    y: vec![level; count],
+                    cb,
+                    cr: vec![128; count],
+                }
+            };
+            let frame = Frame::new(format, Timestamp { pts, time_base }, pixels).expect("frame");
+            both.push(&frame).expect("combined");
+            for (index, alone) in separate.iter_mut().enumerate() {
+                alone.push(&frame).expect("independent");
+                let expected = &alone.detections[alone.rules[0].detection];
+                let rule = both
+                    .rules
+                    .iter()
+                    .find(|r| r.selection == index)
+                    .expect("selected rule");
+                let combined = super::detection_for(&both.detections, rule.detection);
+                let got = &both.detections[combined];
+                if pts == 4 && index == nhk {
+                    assert_eq!(expected.transitions[count - 1], Some(Direction::Rising));
+                }
+                assert_eq!(
+                    got.transitions[count - 1],
+                    expected.transitions[count - 1],
+                    "{matrix:?}, {index}, {pts}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn only_an_analysis_of_8_bit_video_keeps_its_code_values_in_a_byte() {
