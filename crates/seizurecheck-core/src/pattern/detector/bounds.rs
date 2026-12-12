@@ -102,17 +102,38 @@ impl PatternDetector {
 
         let (_, dropped) = self.scan_map(
             luminance,
-            false,
+            self.bounds_exact && number > 1,
             bands,
             &mut staging.chains,
             &mut staging.samples,
             &mut staging.dot_rows,
         );
+        // While every picture of the stretch is scanned, the presence markers give the
+        // exact onset of each pixel without replaying the retained planes. A picture the
+        // bound settles before scanning breaks that, and the replay below takes over.
+        let span = self.key.time_on_screen;
+        if self.bounds_exact && number == self.bounds_seen + 1 {
+            let gap_from = timeline.oldest_within(number, span);
+            self.update_presence(number, gap_from, false, bands, &mut staging.returned);
+            self.bounds_seen = number;
+        } else {
+            self.bounds_exact = false;
+        }
         let mapped = self.map.iter().filter(|p| p.pairs > 0).count() as u64;
         if !exceeds(mapped) {
             return Some((dropped, 0));
         }
-        let mature = self.mature_pixels(number, timeline, end?, bands, staging)?;
+        let end = end?;
+        let mature = if self.bounds_exact {
+            let cutoff = timeline.newest_before(end, span);
+            self.map
+                .iter()
+                .zip(&self.first)
+                .filter(|(pixel, first)| pixel.pairs > 0 && **first <= cutoff)
+                .count() as u64
+        } else {
+            self.mature_pixels(number, timeline, end, bands, staging)?
+        };
         // Pixels too young for a pattern are counted across the frame, before motion
         // classes or pair thresholds enter the detailed calculation.
         (!exceeds(mature)).then_some((dropped, mapped - mature))
