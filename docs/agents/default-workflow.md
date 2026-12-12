@@ -78,6 +78,29 @@ and the final commit must pass the complete local `ci/run` before merge.
 - A pull request that finishes its issue says `Closes #<number>`; then run
   `ci/issue.sh review <number>`. One that does a part says `Part of #<number>`.
 
+### Check the body before and after publishing
+
+Start from `.github/pull_request_template.md` even when supplying the body through a CLI or
+API. Replace placeholders with the exact checks and results. Keep the review checklist and
+both AI choices. If AI helped, name the harness and model. For multiple models, include
+what each did, including subagent work and review. Use "unknown" when the harness hides the model. After publishing, read back the body with `gh pr view <number> --json body`
+and correct any lost fields. Never infer a person's review from a passing check.
+
+When an agent files a PR, it fills in two confidence percentages automatically. Replace the
+template comment with a percentage from 0 to 100 for each question and a short reason.
+
+1. Is the change valuable? Weigh the problem it solves against the cost of maintaining it.
+2. Is the PR good enough to merge? Consider correctness, tests, review findings and missing checks.
+
+Update the estimates when new evidence changes them. They do not grant approval or replace
+the merge checks. A person filing a PR owes neither estimate, even if AI helped.
+
+For a speed claim, compare the same input, build settings, rule sets and thread count on the
+base and proposed revisions. Check that the commands reproduce the stated frame and repeat
+counts. Give both timings and say whether JSON, HTML and exit codes matched. Distinguish a
+function timer, a whole command and an estimate for a longer input. If you cannot run the
+comparison, describe the missing evidence and the reason.
+
 ### The AI part of the pull request template
 
 Who ticks the boxes depends on who authored the pull request. These rules hold only in
@@ -185,6 +208,11 @@ evidence; no automation checks them.
 - Every comment on the pull request thanks the contributor and names what their change fixes, for
   example "Thanks for fixing the crash on a file without a video stream." This covers review
   summaries, inline review comments, replies to threads and status comments.
+- Verify the claim against the base and the proposed change. For a performance claim, run the
+  missing comparison and check output as well as timing. Keep useful parts under the original
+  author, including tests that stand on their own. Explain any narrower scope and give credit
+  for the specific work that helped. If a fix preserves the idea, make the fix. Close a proposal
+  without taking any part only after checking the alternatives within its scope.
 - Review it in rounds as [Review, then merge](#8-review-then-merge) says. Fold a review fix into
   the contributor's commit it belongs to, keeping the contributor as its author, unless the fix is
   a cohesive change of its own. Pushing to a fork needs maintainer edits allowed; when they are
@@ -196,6 +224,9 @@ evidence; no automation checks them.
   pull request comment what changed. Ask the author only when the correct text isn't obvious.
   Before posting a review comment, re-read the live description and comments, because the author
   may have changed them since.
+- After merging, check the commits on `main`. In the thank-you comment, link the landed commit
+  immediately after thanking the author. If you already thanked them before merging, update that
+  comment. Identify the author's change separately from a maintainer fix when both landed.
 - When a draft is ready for review, mark it ready with `gh pr ready <n>` without asking the
   contributor first.
 - Once the review fixes are pushed and the checks of [Review, then merge](#8-review-then-merge)

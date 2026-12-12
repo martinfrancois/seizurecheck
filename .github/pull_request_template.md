@@ -6,6 +6,7 @@
 
 ## Linked issue
 
+<!-- For an existing issue, comment /take and wait for assignment. Use "Part of #123" for partial work. For a small fix without an issue, write "None". -->
 - Closes #
 
 ## Behaviour a user can see
@@ -18,7 +19,14 @@ For a bug fix, say why it happened and which test now fails without the fix. Oth
 
 ## Verification
 
-List the commands you ran and their results.
+List the commands you ran and their results. If a check was unavailable, say what stopped it.
+
+<!--
+For a performance change, give the base and proposed revisions, input and frame count,
+build settings, rule sets, threads and repeat count. Include the commands for both runs,
+their elapsed times and the comparison of JSON, HTML and exit codes. Say which work a
+timer covers. If you measured one function, label it as such. Estimates need the sample size.
+-->
 
 - [ ] `ci/run` passed on the final commit
 - [ ] Narrow checks while developing (name them):
@@ -51,6 +59,26 @@ Tick the first box only if you've read every change in this pull request and und
 
 - [ ] No AI assistance beyond short completion, search, formatting, or typo fixes
 - [ ] AI-assisted pull request
+
+<!--
+One model? Give just the harness and model. Leave the last column empty.
+For multiple models, add a row for each and say what it did, including subagent work
+and review. Write "unknown" if the tool hides the model. Remove the table if no AI helped.
+-->
+
+| Harness (app, CLI or extension) | Model and version if shown | What it did (multiple models only) |
+| --- | --- | --- |
+| | | |
+
+<!--
+Fill this in only if an AI agent files the PR. Human submitters can ignore this comment,
+even if AI helped. Filing agent: replace this comment without asking the author. Give your
+own two estimates from 0 to 100 and one short reason for each. Mention any missing checks.
+Do not count an estimate as a review or approval.
+
+- Change is valuable: NN%. Explain which problem it solves and the evidence.
+- PR quality is sufficient to merge: NN%. Explain the checks, open risks and remaining work.
+-->
 
 <details>
 <summary>AI prompts / session logs (optional, but super helpful)</summary>

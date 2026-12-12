@@ -82,6 +82,18 @@ body:
         - label: I understand and reviewed this report
           required: false
   - type: textarea
+    id: ai-tools
+    attributes:
+      label: AI harness and model
+      description: |
+        For one model, give just the harness (app, CLI or extension) and model.
+        For multiple models, give one line per model and say what each did, including
+        subagent work and review. Include the version if shown. Write "unknown" if the
+        tool hides the model. Leave this blank if no AI helped.
+      placeholder: |
+        Tool A | Model 1 | Reproduced the bug and drafted the report
+        Tool A | Model 2 | Reviewed the reproduction steps
+  - type: textarea
     id: ai-context
     attributes:
       label: AI prompts / session logs (optional)
