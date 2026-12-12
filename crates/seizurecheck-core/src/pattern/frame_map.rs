@@ -270,7 +270,7 @@ fn close(a: u16, b: u16) -> bool {
     let (a, b) = (u32::from(a), u32::from(b));
     let difference = a.abs_diff(b);
     let (numerator, denominator) = CHECKERBOARD_PERIOD_TOLERANCE;
-    difference <= CHAIN_PERIOD_UNITS || denominator * difference <= numerator * a.max(b)
+    difference <= CHAIN_PERIOD_UNITS.max(numerator * a.max(b) / denominator)
 }
 
 /// The neighbour across the stripes of a direction, as `(columns, rows)`: the next row for rows,
@@ -623,7 +623,7 @@ fn interior_row(
             reason = "evaluate all sixteen lanes without a branch on each period"
         )]
         {
-            (v != 0) & (w != 0) & (a.abs_diff(b) <= 16u16.max(a.max(b) >> 2))
+            (v != 0) & (w != 0) & close(a, b)
         }
     };
     let mut best = [0u16; 16];
@@ -642,7 +642,7 @@ fn interior_row(
         | (use_b & bits(|i| same(col[i], col_next[i])))
         | (use_c & bits(|i| same(dr[i], down_right_next[i])))
         | (use_d & bits(|i| same(dl[i], down_left_next[i])));
-    let alt = (use_c | use_d) & bits(|i| best[i] < 64);
+    let alt = (use_c | use_d) & bits(|i| u32::from(best[i]) < FINE_DIAGONAL_PERIOD);
     let across = (ordinary & !alt)
         | (alt
             & ((use_c & bits(|i| same(dr[i], down_right_col[i])))
@@ -1437,6 +1437,33 @@ mod tests {
         // 426 - 320 = 106, and 4 x 106 = 424 is not above 426; 4 x 107 = 428 is above 427.
         assert!(close(320, 426), "a quarter of the longer apart");
         assert!(!close(320, 427));
+    }
+
+    #[test]
+    fn compact_rows_respect_crossing_and_diagonal_period_limits() {
+        // The middle row has a one-pixel border around its sixteen samples.
+        let width = 18;
+        let first = width + 1;
+        let mut planes = core::array::from_fn(|_| vec![0; width * 3]);
+        let strong = 1 << 15;
+        // One crossing at each limit and one just beyond it.
+        for (i, (a, b)) in [(20, 36), (20, 37), (320, 426), (320, 427)]
+            .into_iter()
+            .enumerate()
+        {
+            planes[0][first + i] = strong | a;
+            planes[1][first + i] = strong | b;
+        }
+        // Only the ordinary diagonal neighbour agrees. At four pixels the
+        // other two counts use that neighbour too.
+        for (i, period) in [(8, 63), (12, 64)] {
+            planes[2][first + i] = strong | period;
+            planes[2][first + i + 1 - width] = strong | period;
+        }
+        let mut counts = super::TileTests::default();
+        super::interior_row(&planes, first, width, 0, &mut counts);
+        assert_eq!(counts.rows_and_columns, 2);
+        assert_eq!(counts.agreeing, [2, 1, 1]);
     }
 
     /// A map of 16 x 16 pixels in one tile whose rows hold chains of `pairs` pairs and a period

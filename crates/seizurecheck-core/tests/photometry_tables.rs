@@ -676,11 +676,62 @@ fn digest(table: &[u32]) -> String {
     for entry in table {
         hasher.update(entry.to_le_bytes());
     }
+    hex_digest(hasher)
+}
+
+fn hex_digest(hasher: Sha3_256) -> String {
     let mut hex = String::new();
     for byte in hasher.finalize() {
         write!(hex, "{byte:02x}").expect("a string takes any text");
     }
     hex
+}
+
+#[test]
+fn eight_bit_chromaticity_tables_match_independent_channel_contributions() {
+    // For each set of primaries, hash the eight-bit entries in TABLE_DIGESTS order.
+    // Each channel contributes 4X, 9Y and X + 15Y + 3Z as little-endian u64 values.
+    // Independent decimal calculations at 60 and 90 digits gave the same digests.
+    for (primaries, expected) in [
+        (
+            Primaries::Bt709,
+            "55ac6ee8c963ce02f895318f3fb66f334069850c59d03bd3b3dd4cd0bb7ac093",
+        ),
+        (
+            Primaries::Bt601Line525,
+            "32b74567617577dd338e4584bcb8f3345f44d0c781add5272963ec3484bc40aa",
+        ),
+        (
+            Primaries::Bt601Line625,
+            "d8d1d1ffd010c22e95e99247bcc92072fbd34dbc3c464db3b625a633b601ded8",
+        ),
+        (
+            Primaries::Bt2020,
+            "d3fb0b8b40b88ea918d6f9b3b6fbbe9d79bf9b4cad4c02cecf2b3902c6fec22e",
+        ),
+        (
+            Primaries::P3D65,
+            "1c0acc9c95939e5411e3b6fb5ad9648701b5c87b4fae0755fb2054b40b55c7ba",
+        ),
+        (
+            Primaries::P3Cinema,
+            "90dc3bb646d20d27be2108a29d54e59ada9957dd66eea605e9b4cc4243a5c6a7",
+        ),
+    ] {
+        let mut hasher = Sha3_256::new();
+        for (model, range, bits, _) in TABLE_DIGESTS {
+            if bits != 8 {
+                continue;
+            }
+            let depth = BitDepth::new(bits).expect("eight bits");
+            let meter = Photometer::new(model, depth, range, primaries);
+            let table = meter.chromaticity_table().expect("eight-bit table");
+            for entry in table.iter().flatten() {
+                hasher.update(entry.to_le_bytes());
+            }
+        }
+        assert_eq!(hex_digest(hasher), expected, "{primaries:?}");
+    }
 }
 
 #[test]

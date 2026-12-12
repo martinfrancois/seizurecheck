@@ -673,6 +673,14 @@ impl Photometer {
         &self.table
     }
 
+    /// Each channel's contribution to the exact u' numerator, v' numerator
+    /// and common denominator. The table holds 256 entries each for red,
+    /// green and blue in ascending code order. Only eight-bit input uses it.
+    #[must_use]
+    pub fn chromaticity_table(&self) -> Option<&[[u64; 3]]> {
+        self.chroma8.as_deref().map(|table| table.as_flattened())
+    }
+
     /// Under HLG, the second lookup table: the display luminance in units of
     /// 1/65,536 cd/m2 of a grey whose scene luminance is `i / 65,536` of
     /// nominal peak, for `i` from 0 to 65,536. It applies the system gamma,
