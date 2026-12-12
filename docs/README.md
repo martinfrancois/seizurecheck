@@ -236,6 +236,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps.
+- [ADR 0389](adr/0389-band-jobs-stay-in-frame-order.md) records why band jobs stay in frame order after the screening of cost-first schedules.
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
