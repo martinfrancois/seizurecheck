@@ -3616,6 +3616,109 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cached_pattern_presence_agrees_with_complete_maps() {
+        use super::{Band, Chains, covered_union};
+        use crate::pattern::frame_map::{self, MapPixel, MapRule, Tiles};
+        use crate::viewing_condition::ViewingCondition;
+
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        assert_eq!(band.tile, 16);
+        let mut cache: [super::EdgeCache; 2] = Default::default();
+        let mut marks: [Vec<u64>; 2] = Default::default();
+        let mut outcomes = [[false; 2]; 2];
+        let mut raster = Vec::new();
+        let mut touched = Vec::new();
+        for (w, h) in [(80usize, 64usize), (95, 71), (113, 86)] {
+            let bands = Bands::new(w);
+            let mut chains = Chains::new(w, h);
+            let mut out = vec![MapPixel::default(); w * h];
+            let mut staged = Vec::new();
+            let mut lines = None;
+            let tiles = Tiles::new(band.tile, w, h);
+            let bounds = vec![(0, cd(200)); tiles.count()];
+            let mut seed = 1_111u32;
+            for least in [2, 4, 6] {
+                for iteration in 0..48 {
+                    let step = 1 + (iteration % 6);
+                    let pixels: Vec<_> = (0..w * h)
+                        .map(|p| {
+                            let x = p % w;
+                            let y = p / w;
+                            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                            let rank = match iteration / 6 {
+                                0 => x / step,
+                                1 => y / step,
+                                2 => (x + y) / step,
+                                3 => (w + y - x) / step,
+                                4 => x / step + y / step,
+                                5 => {
+                                    usize::from(x < w / 2) * (x / step)
+                                        + usize::from(y < h / 2) * (y / step)
+                                }
+                                6 => x / step + usize::from(seed.is_multiple_of(11)),
+                                _ => (seed >> 24) as usize,
+                            };
+                            if rank.is_multiple_of(2) { 0 } else { cd(200) }
+                        })
+                        .collect();
+
+                    let [result] = covered_union(
+                        &pixels,
+                        w,
+                        [CRITICAL],
+                        None,
+                        &band,
+                        least,
+                        Some(&bounds),
+                        &mut lines,
+                        &mut marks,
+                        &mut cache,
+                        &|_| false,
+                    );
+                    // Empty coverage bypasses the cache. An inconclusive result falls back
+                    // to the full scan, so compare only explicit presence decisions.
+                    if result.0.covered == 0 {
+                        continue;
+                    }
+                    for checkerboards_exempt in [true, false] {
+                        let rule = MapRule {
+                            strong_pairs: least,
+                            finest: band.finest,
+                            checkerboards_exempt,
+                            dot_pitch: None,
+                        };
+                        let Some(measured) = cache[0].sparse_presence(
+                            lines.as_ref().unwrap(),
+                            &band,
+                            rule,
+                            &mut raster,
+                            &mut touched,
+                        ) else {
+                            continue;
+                        };
+                        frame_map::build(
+                            &mut chains,
+                            |c, dir| c.scan(dir, &pixels, CRITICAL, &band, &bands, &mut staged),
+                            tiles,
+                            rule,
+                            &bands,
+                            &mut out,
+                            &mut Vec::new(),
+                        );
+                        let expected = out.iter().any(|p| p.pairs != 0);
+                        assert_eq!(
+                            measured, expected,
+                            "{w} by {h}, {least} pairs, case {iteration}, checkerboard exemption {checkerboards_exempt}"
+                        );
+                        outcomes[usize::from(checkerboards_exempt)][usize::from(measured)] = true;
+                    }
+                }
+            }
+        }
+        assert_eq!(outcomes, [[true; 2]; 2]);
+    }
+
+    #[test]
     fn compact_peer_matches_full_maps_when_stripes_change_across_tile_boundaries() {
         use crate::pattern::Band;
         use crate::pattern::frame_map::{self, MapPixel, MapRule, Tiles};

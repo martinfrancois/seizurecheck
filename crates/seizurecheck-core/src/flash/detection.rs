@@ -2264,6 +2264,9 @@ fn shared_turns_and_short_readings_match_the_scalar_rules() {
         let mut origins = rules.map(|_| vec![0; n]);
         let mut events = rules.map(|_| vec![None; n]);
         let mut prior = [false; 2];
+        let mut limited = reference[0].clone();
+        let [mut long, mut short] = events.clone();
+        let mut clear_short = false;
         for frame in 0_usize..500 {
             fill_turn_frame(&mut seed, frame, &before, &mut now);
             let (summary, expected) = reference_turns(&mut reference, rules, &before, &now);
@@ -2299,6 +2302,18 @@ fn shared_turns_and_short_readings_match_the_scalar_rules() {
                     }
                 },
             );
+            let (present, gradual, recent) = detect_short_turns(
+                &mut limited,
+                [&mut long, &mut short],
+                [prior[0], clear_short],
+                past,
+                &before,
+                &now,
+            );
+            assert_eq!((present, gradual), summary[0]);
+            assert_eq!(long, expected[0]);
+            assert_eq!(recent, short.iter().any(Option::is_some));
+            clear_short = recent;
             let [lim, all] = &mut states;
             let mut restored = all.clone();
             restore_turns(&mut restored, lim, &split);
@@ -2320,7 +2335,10 @@ fn shared_turns_and_short_readings_match_the_scalar_rules() {
                         assert_eq!(origins[id][i], reference[id][i].origin());
                     }
                     let measured = measured_at(now[i], i, &[&before, past], rules[id]);
-                    if id == 1 {
+                    if id == 0 {
+                        assert_eq!(limited[i].0, reference[0][i].0);
+                        assert_eq!(measured.map(|event| event.direction), short[i]);
+                    } else {
                         assert_eq!(measured, wide[i]);
                     }
                 }
@@ -2434,6 +2452,72 @@ mod mask_tests {
                 println!("changed {changed}, candidates {candidates}, updates {updates}");
                 assert!(candidates < changed);
             }
+        }
+    }
+
+    #[test]
+    fn packed_turns_match_both_endpoints_at_every_block_length() {
+        use super::{DIR_FALLING, DIR_RISING, pack_flags_64};
+
+        const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+        let mut value = 0x6812_9b7d_u32;
+        let mut next = || {
+            value ^= value << 13;
+            value ^= value >> 17;
+            value ^= value << 5;
+            value
+        };
+        let mut states = [Extrema::default(); 64];
+        let mut prev = [0_u32; 64];
+        let mut now = [0_u32; 64];
+        let mut flags = [0_u8; 64];
+        // Vary the valid prefix while keeping the unused flags populated.
+        for width in (0..=64).cycle().take(25_000) {
+            let mut expected = 0_u64;
+            for i in 0..64 {
+                let low = next() % 640_000_000;
+                let high = low + (next() % 10_000_000);
+                let dir = next() % 3;
+                states[i] = Extrema::pack(low, high, dir);
+                assert_eq!(
+                    (states[i].low(), states[i].high(), states[i].dir_code()),
+                    (low, high, dir)
+                );
+                let v = match next() % 12 {
+                    0 => low,
+                    1 => high,
+                    2 => low + 1,
+                    3 => high + 1,
+                    4 => low.saturating_sub(1),
+                    5 => high.saturating_sub(1),
+                    6 => low + STEP,
+                    7 => high.saturating_sub(STEP),
+                    8 => low + STEP - 1,
+                    9 => high.saturating_sub(STEP - 1),
+                    _ => next() % 655_360_001,
+                };
+                now[i] = v;
+                prev[i] = if next().is_multiple_of(5) {
+                    v
+                } else {
+                    next() % 655_360_001
+                };
+                let from_low = dir != DIR_RISING && (v <= low || v - low >= STEP);
+                let from_high = dir != DIR_FALLING && (v >= high || high - v >= STEP);
+                flags[i] = u8::from(prev[i] != v && (from_low || from_high));
+                expected |= u64::from(flags[i]) << i;
+            }
+            assert_eq!(turn_mask(&states, &prev, &now), expected);
+            let mask = if width == 64 {
+                u64::MAX
+            } else {
+                (1_u64 << width) - 1
+            };
+            assert_eq!(
+                turn_mask(&states[..width], &prev[..width], &now[..width]),
+                expected & mask
+            );
+            assert_eq!(pack_flags_64(&flags, width), expected & mask);
         }
     }
 
