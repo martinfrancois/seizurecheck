@@ -236,6 +236,49 @@ Each excerpt produced the same exit code and byte-identical reports as the
 detailed check. The 30-minute target requires 100 frames/s averaged over the
 whole film. [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md).
 
+### A reference rate for HD
+
+[Itochu's HD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/03/6972/)
+measured about 15 minutes for HardingFPA Desktop 6.2.1 to check one hour of HD ProRes 422
+under Ofcom on a Xeon E5-1620 v3. That rate would give 30 minutes for two hours. The test
+doesn't give an exact frame rate or raster. *Dominion* uses H.264 and the machine here is
+different. [Issue 694](https://github.com/martinfrancois/seizurecheck/issues/694) tracks
+a comparable ProRes test.
+
+In [Itochu's separate UHD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/01/6946/),
+one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon W-2133.
+The HD rate gives little guidance for those inputs.
+
+To measure the cost of selecting all six rule sets, run the CLI twice on the same file
+with both reports enabled. Add `--standard ofcom-annex-1` only to the second command.
+On 6,512 frames from *Dominion*, one experimental build took 74.430 s for all six and
+42.094 s for Ofcom alone. The extra rules added 77% on these excerpts. The sample covers
+the first 100 seconds, 100 seconds starting at second 1,000 and 60 seconds starting at
+second 700. Scene mix and the amount of detailed pattern analysis affect the ratio.
+
+### Checks on the packed implementation
+
+Three trials used 24 threads on a Core Ultra 9 285 with all six rule sets, JSON and HTML.
+Each trial matched the corresponding reports byte for byte and gave the same exit codes.
+The timings below compare variants within each trial.
+
+- [Forward pattern onset tracking](https://github.com/martinfrancois/seizurecheck/pull/683)
+  counted mature pixels directly on four detector calls in the 384-frame excerpt from
+  [issue 681](https://github.com/martinfrancois/seizurecheck/issues/681). With tracing,
+  the two runs took 8.176 and 8.107 s. The packed check took 8.031 and 8.126 s.
+  The test suite uses forward tracking to cross-check the packed history.
+- [Direction masks](https://github.com/martinfrancois/seizurecheck/pull/684) kept
+  228,436,631 of 629,305,903 changed pixels on the short lookback path and
+  147,954,333 of 448,801,301 on the shared path. These counts sum three 140-frame
+  excerpts across detector calls. In separate runs without counters, the scalar
+  direction test took 5.609 and 5.634 s for the three clips together. The packed
+  check took 5.487 and 5.525 s.
+- [WCAG strip width](https://github.com/martinfrancois/seizurecheck/pull/689)
+  made little difference on those three clips. Over four runs per width the median
+  total was 5.3246 s for 32 output columns and 5.3319 s for 56. The test suite
+  checks the packed result against individual neighbourhood counts at strip and
+  band boundaries.
+
 ### Before the performance work
 
 These figures are for the analysis of commit `56331e0` of `main`. The example and the pictures of
@@ -1110,7 +1153,7 @@ on the frame, less any overlap with its pattern checks. It includes scheduling d
 last band had eight rows.
 
 The trial used a temporary release build of the
-[full-film work](https://github.com/martinfrancois/seizurecheck/issues/584) at `0de3dc90`,
+[full-film work](https://github.com/martinfrancois/seizurecheck/issues/584) based on `9c2b7f61`,
 Linux x86-64-v3 on a Core Ultra 9 285, all six rule sets and 24 threads. For each of the
 three *Dominion* clips, use the stream-copy commands in issue 685. All inputs had 140 frames
 at 1920 by 1080 and 25 fps. The two stills held navy for 70 frames and teal for 70. The strip
