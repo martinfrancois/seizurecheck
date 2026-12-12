@@ -116,6 +116,10 @@ impl ReplayWindow {
     fn save(&mut self, frame: &Arc<Frame>, pool: Option<&PlanePool>) {
         self.used += Self::size(frame);
         self.pictures.push_back(Arc::clone(frame));
+        self.trim(pool);
+    }
+
+    fn trim(&mut self, pool: Option<&PlanePool>) {
         while self.used > self.budget || self.pictures.len() > 512 {
             if let Some(old) = self.pictures.pop_front() {
                 self.used -= Self::size(&old);
@@ -130,6 +134,10 @@ impl ParallelAnalyzer {
     pub fn keep_recent(&mut self, bytes: usize) {
         if self.analyzers.len() == 1 && self.analyzers[0].ledger.is_some() {
             self.window.budget = bytes;
+            self.window.trim(self.plane_pool.as_ref());
+            if bytes == 0 {
+                self.analyzers[0].release_window();
+            }
         }
     }
 
@@ -143,6 +151,7 @@ impl ParallelAnalyzer {
                 WindowEnd::Finished(end),
                 &mut picture,
             );
+            analysis.release_window();
             self.window = ReplayWindow::default();
         }
     }
@@ -469,6 +478,7 @@ impl ParallelAnalyzer {
     /// the analysis measures again in detail through [`Self::replay`] once every frame was
     /// offered. `end` is the end of the last frame, as for [`Self::finish`].
     pub fn replay_stretches(&mut self, end: Option<Timestamp>) -> Vec<(u64, u64)> {
+        self.window = ReplayWindow::default();
         self.analyzers
             .iter_mut()
             .flat_map(|analyzer| analyzer.replay_stretches(end))
@@ -537,7 +547,7 @@ impl ParallelAnalyzer {
     ///
     /// The errors of [`Analyzer::finish`] and [`Analyzer::finish_at`].
     pub fn finish(mut self, end: Option<Timestamp>) -> Result<Option<Analysis>, AnalysisError> {
-        if !self.analyzers.iter_mut().all(Analyzer::settle_replay) {
+        if !self.analyzers.iter_mut().all(|a| a.settle_replay(end)) {
             return Ok(None);
         }
         if !self.resolved()
@@ -706,6 +716,38 @@ mod tests {
     }
 
     #[test]
+    fn finishing_checks_the_effective_end_used_by_a_replay() {
+        let frames = pictures(true);
+        let mut end = frames.last().unwrap().timestamp();
+        for (extra, matches) in [(1, true), (12, false)] {
+            end.pts = frames.last().unwrap().timestamp().pts + extra;
+            let mut analysis = grouped(&frames, 4);
+            let stretches = analysis.replay_stretches(None);
+            assert_ne!(stretches, Vec::new());
+            for (first, last) in stretches {
+                for position in first..=last {
+                    analysis.replay(position, &frames[usize::try_from(position).unwrap()]);
+                }
+            }
+            assert_eq!(analysis.finish(Some(end)).unwrap().is_some(), matches);
+        }
+    }
+
+    #[test]
+    fn shrinking_the_window_immediately_releases_pictures() {
+        let frames = pictures(true);
+        let mut parallel = with_window(&frames);
+        source(&mut parallel, &frames);
+        let bytes = ReplayWindow::size(&frames[0].clone());
+        parallel.keep_recent(2 * bytes);
+        assert_eq!(parallel.window.pictures.len(), 2);
+        assert_eq!(parallel.window.used, 2 * bytes);
+        parallel.keep_recent(0);
+        assert_eq!(parallel.window.pictures.len(), 0);
+        assert_eq!(parallel.window.used, 0);
+    }
+
+    #[test]
     fn ordinary_feed_honours_the_replay_budget() {
         let frames = pictures(true);
         let mut parallel = with_window(&frames);
@@ -753,6 +795,7 @@ mod tests {
             .unwrap();
         let ranges = parallel.replay_stretches(None);
         assert_ne!(ranges, Vec::new());
+        assert_eq!(parallel.window.used, 0);
         for (first, last) in ranges {
             for position in first..=last {
                 parallel.replay(position, &frames[usize::try_from(position).unwrap()]);
@@ -882,6 +925,21 @@ mod tests {
                     .unwrap()
                 })
                 .collect();
+            if surviving {
+                let mut exact = with_window(&frames);
+                exact.keep_recent(4 * ReplayWindow::size(&frames[0].clone()));
+                source(&mut exact, &frames);
+                exact.replay_recent(None, |_, _| {});
+                let stretches = exact.replay_stretches(None);
+                assert_ne!(stretches, Vec::new());
+                for (first, last) in stretches {
+                    for position in first..=last {
+                        exact.replay(position, &frames[usize::try_from(position).unwrap()]);
+                    }
+                }
+                assert!(!exact.replay_needs_retry());
+                assert!(exact.finish(None).unwrap().is_some());
+            }
             let mut parallel = grouped(&frames, 4);
             parallel.allow_retry();
             let stretches = parallel.replay_stretches(None);

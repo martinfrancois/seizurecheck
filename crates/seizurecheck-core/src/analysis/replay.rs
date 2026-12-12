@@ -150,6 +150,8 @@ pub(super) struct Ledger {
     previous: Option<Arc<Restart>>,
     /// When the last frame stops being shown, where the file states it.
     stated: Option<Timestamp>,
+    /// Effective final timestamp used by a completed detailed measurement.
+    measured_end: Option<i128>,
     failed: bool,
     /// Two bits per stage and picture record empty maps and known sightings.
     presence: Vec<u16>,
@@ -286,6 +288,7 @@ impl Analyzer {
             empty_from: None,
             previous: None,
             stated: None,
+            measured_end: None,
             failed: false,
             presence: Vec::new(),
             retry: false,
@@ -545,6 +548,32 @@ impl Analyzer {
         end: WindowEnd,
         capture: &mut dyn FnMut(u64, &Frame),
     ) {
+        let Some(ledger) = &mut self.ledger else {
+            return;
+        };
+        // A window can retry from retained pictures without a second read.
+        // A caller supplying pictures must opt into retries separately.
+        let exact = ledger.exact;
+        ledger.exact = false;
+        self.read_window(pictures, end, capture);
+        if let Some(ledger) = &mut self.ledger {
+            ledger.exact = exact;
+        }
+    }
+
+    pub(super) fn release_window(&mut self) {
+        if let Some(ledger) = &mut self.ledger {
+            ledger.phase = None;
+            ledger.run = None;
+        }
+    }
+
+    fn read_window(
+        &mut self,
+        pictures: &VecDeque<Arc<Frame>>,
+        end: WindowEnd,
+        capture: &mut dyn FnMut(u64, &Frame),
+    ) {
         let Some(timeline) = &self.timeline else {
             return;
         };
@@ -583,7 +612,6 @@ impl Analyzer {
                     ledger.run = None;
                     return;
                 }
-                ledger.exact = false;
                 let Some(resumed) = self.resume_phase(oldest) else {
                     return;
                 };
@@ -602,7 +630,6 @@ impl Analyzer {
                 ledger.stated = stated;
             }
             ledger.stretches[0].read = Some((first, if closed { last } else { u32::MAX }));
-            ledger.exact = false;
             for n in start..=last {
                 let offset = (n - oldest) as usize;
                 self.replay(n, &pictures[offset]);
@@ -644,6 +671,7 @@ impl Analyzer {
     /// last frame stops being shown, where the file states it.
     pub(super) fn replay_stretches(&mut self, stated: Option<Timestamp>) -> Vec<(u32, u32)> {
         self.flush_async_pattern_bounds();
+        self.release_window();
         let frames = self.timeline.as_ref().map_or(0, Timeline::frames);
         let Some(ledger) = self.ledger.as_deref_mut() else {
             return Vec::new();
@@ -651,7 +679,6 @@ impl Analyzer {
         ledger.stated = stated;
         // An open window can have processed only the start of a stretch.
         // The caller gets the whole range, including the preceding picture.
-        ledger.run = None;
         ledger.next = 0;
         ledger
             .stretches
@@ -795,6 +822,7 @@ impl Analyzer {
             run.analyzer
                 .end_patterns(ledger.stated, &mut run.kept)
                 .ok()?;
+            ledger.measured_end = Some(run.analyzer.timeline.as_ref()?.end_of_newest());
         }
         for replayed in std::mem::take(&mut run.kept) {
             if let Some(measured) = replayed.number()
@@ -957,8 +985,19 @@ impl Analyzer {
     }
 
     /// Whether every held-back result reached the rule sets. Drops what the replay kept.
-    pub(super) fn settle_replay(&mut self) -> bool {
+    pub(super) fn settle_replay(&mut self, end: Option<Timestamp>) -> bool {
         self.flush_async_pattern_bounds();
+        if let Some(measured) = self.ledger.as_ref().and_then(|ledger| ledger.measured_end) {
+            let effective = self
+                .margin_end
+                .or(end)
+                .and_then(|at| self.clock.end_of_newest(at).ok().flatten())
+                .map(i128::from)
+                .or_else(|| self.timeline.as_ref().map(Timeline::end_of_newest));
+            if effective != Some(measured) {
+                return false;
+            }
+        }
         if let Some(ledger) = self.ledger.as_mut() {
             ledger.release_previous(false);
         }
