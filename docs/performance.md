@@ -1079,6 +1079,50 @@ this one.
 The pattern check of the noise frame on 4 threads takes 37% less time. The reading itself still
 takes 9.4% of all cycles on the fast cuts, now spread over the threads.
 
+### Starting expensive bands first
+
+[Issue 685](https://github.com/martinfrancois/seizurecheck/issues/685) asks if starting the costly
+16-row bands first saves time. The last two columns give three figures each, in this order.
+Rayon gets the bands in picture order, Rayon gets them sorted by descending cost, or workers
+take the next band from a locked queue in that sorted order. Each band starts with a score of
+zero. After each frame, average its old score with its elapsed time capped at 12 ms. Both
+schedules that rank bands restore picture order before combining the results, as
+[ADR 0124](adr/0124-work-on-a-frame-runs-in-bands-of-16-rows.md) requires.
+
+| Clip | Mean rank correlation | Worker wait, ms | Whole command, s |
+| --- | ---: | ---: | ---: |
+| Two stills | 0.33 | 0.10 / 0.10 / 0.09 | 0.522 / 0.516 / 0.527 |
+| Fixed strip | 0.38 | 1.32 / 0.92 / 0.92 | 0.926 / 0.963 / 0.921 |
+| Moving strip | 0.40 | 2.11 / 2.20 / 2.21 | 1.483 / 1.488 / 1.506 |
+| Talk | 0.73 | 0.72 / 0.71 / 0.58 | 1.490 / 1.490 / 1.480 |
+| Flash | 0.46 | 0.72 / 0.70 / 0.53 | 1.468 / 1.465 / 1.461 |
+| Busy | 0.64 | 1.40 / 1.18 / 0.91 | 5.365 / 5.321 / 5.364 |
+
+A shorter wait did little for the whole command. Across the three *Dominion* clips, the median
+round took 8.306 s in picture order, 8.283 s sorted and 8.302 s queued. Both alternatives lost
+to picture order in round two. The 23 ms and 4 ms differences between medians fall within the
+70 ms spread of the picture-order rounds. Keep the existing schedule.
+
+The trace covered 139 dispatches per clip in the fused flash stage. The correlation is the mean
+Spearman correlation of band times across 138 consecutive frame pairs in picture order.
+Wait is the median interval between each participating worker's last band and the last band
+on the frame, less any overlap with its pattern checks. It includes scheduling delays. The
+last band had eight rows.
+
+The trial used a temporary release build of the
+[full-film work](https://github.com/martinfrancois/seizurecheck/issues/584) at `0de3dc90`,
+Linux x86-64-v3 on a Core Ultra 9 285, all six rule sets and 24 threads. For each of the
+three *Dominion* clips, use the stream-copy commands in issue 685. All inputs had 140 frames
+at 1920 by 1080 and 25 fps. The two stills held navy for 70 frames and teal for 70. The strip
+clips overlaid FFmpeg's `testsrc2` at 1920 by 96 on that background, at row 944 or at row
+`16*mod(4*n,62)` for frame `n` starting at zero.
+
+Each trial ran `seizurecheck --threads 24 --json out.json --html out.html "$input"` in a
+fresh directory. Wall times are medians of three runs without tracing, rotating
+the starting schedule each round. All 72 runs including traces matched the corresponding
+picture-order JSON, HTML and exit code. The trace also checked band order before combining
+the results.
+
 ### Memory per pixel
 
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) measured up to 2.5 GB for an
