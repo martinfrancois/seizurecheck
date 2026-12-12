@@ -100,6 +100,23 @@ impl Integral {
         bands: &Bands,
         is_member: impl Fn(usize, usize) -> bool + Sync,
     ) {
+        self.fill_rows(width, height, bands, |row, sums, above| {
+            let mut prefix = 0_u32;
+            for (column, sum) in sums.iter_mut().enumerate() {
+                prefix += u32::from(is_member(column, row));
+                *sum = prefix + if above.is_empty() { 0 } else { above[column] };
+            }
+        });
+    }
+
+    /// The first row of a band has no row above it until the prefixes are carried down.
+    fn fill_rows(
+        &mut self,
+        width: usize,
+        height: usize,
+        bands: &Bands,
+        fill: impl Fn(usize, &mut [u32], &[u32]) + Sync,
+    ) {
         let stride = width + 1;
         self.width = width;
         self.height = height;
@@ -114,11 +131,7 @@ impl Integral {
                 let above = &above_part[row * stride + 1..][..width];
                 let sums = &mut cur_part[..stride];
                 sums[0] = 0;
-                let mut in_this_row = 0_u32;
-                for (column, (sum, &above_sum)) in sums[1..].iter_mut().zip(above).enumerate() {
-                    in_this_row += u32::from(is_member(column, row));
-                    *sum = above_sum + in_this_row;
-                }
+                fill(row, &mut sums[1..], above);
             }
             return;
         }
@@ -132,21 +145,12 @@ impl Integral {
             };
             let first_row = Bands::first_row(band);
             first_sums[0] = 0;
-            let mut in_this_row = 0_u32;
-            for (column, sum) in first_sums[1..].iter_mut().enumerate() {
-                in_this_row += u32::from(is_member(column, first_row));
-                *sum = in_this_row;
-            }
+            fill(first_row, &mut first_sums[1..], &[]);
             let mut above: &[u32] = first_sums;
             for (offset, sums) in rows.enumerate() {
                 let row = first_row + offset + 1;
                 sums[0] = 0;
-                let mut in_this_row = 0_u32;
-                for (column, (sum, &above_sum)) in sums[1..].iter_mut().zip(&above[1..]).enumerate()
-                {
-                    in_this_row += u32::from(is_member(column, row));
-                    *sum = above_sum + in_this_row;
-                }
+                fill(row, &mut sums[1..], &above[1..]);
                 above = sums;
             }
         });
@@ -583,7 +587,7 @@ pub(crate) struct Cover {
 impl Cover {
     /// Tests the count of every position of a window of `width` by `height`
     /// pixels on `set` with `passes`, on the threads of `bands`, and returns
-    /// whether any position passed.
+    /// whether any position passed. Once a count passes, every larger count must pass.
     pub(crate) fn mark(
         &mut self,
         set: &Integral,
@@ -592,20 +596,43 @@ impl Cover {
         bands: &Bands,
         passes: impl Fn(u32) -> bool + Sync,
     ) -> bool {
+        const GROUP: usize = 32;
         let positions = set.positions(width, height);
         self.positions = positions;
         let set_stride = set.width + 1;
         let set_sums = &set.sums;
         let w = positions.width;
         let h = positions.height;
-        self.passed
-            .fill_coords(positions.columns, positions.rows, bands, |left, top| {
+        self.passed.fill_rows(
+            positions.columns,
+            positions.rows,
+            bands,
+            |top, sums, above| {
                 let top_row = &set_sums[top * set_stride..];
-                let bot_row = &set_sums[(top + h) * set_stride..];
-                let right = left + w;
-                let count = (bot_row[right] - top_row[right]) - (bot_row[left] - top_row[left]);
-                passes(count)
-            });
+                let bottom_row = &set_sums[(top + h) * set_stride..];
+                let up_to = |column: usize| bottom_row[column] - top_row[column];
+                let mut prefix = 0_u32;
+                for (group, chunk) in sums.chunks_mut(GROUP).enumerate() {
+                    let first = GROUP * group;
+                    let last = first + chunk.len() - 1;
+                    // Each window lies inside the union and contains the intersection.
+                    // Only test individual positions when those bounds disagree.
+                    let shared = if !passes(up_to(last + w) - up_to(first)) {
+                        Some(false)
+                    } else if last <= first + w && passes(up_to(first + w) - up_to(last)) {
+                        Some(true)
+                    } else {
+                        None
+                    };
+                    for (offset, sum) in chunk.iter_mut().enumerate() {
+                        let left = first + offset;
+                        let pass = shared.unwrap_or_else(|| passes(up_to(left + w) - up_to(left)));
+                        prefix += u32::from(pass);
+                        *sum = prefix + if above.is_empty() { 0 } else { above[left] };
+                    }
+                }
+            },
+        );
         self.passed.total() > 0
     }
 
@@ -637,6 +664,51 @@ mod tests {
     /// lines up with.
     fn member(index: usize) -> bool {
         index.is_multiple_of(3) || index % 7 == 1
+    }
+
+    #[test]
+    fn marked_windows_match_every_position_including_ties_and_partial_groups() {
+        const WIDTH: usize = 130;
+        const HEIGHT: usize = 33;
+        let mut set = Integral::default();
+        let mut cover = Cover::default();
+        for threads in [1, 2, 3, 16] {
+            let threads = NonZeroUsize::new(threads).expect("at least one thread");
+            let bands = Bands::with_threads(WIDTH, threads).expect("threads");
+            // The solid rectangle exercises both bounds. Stripes put exactly a quarter of a
+            // window in the set when its width is a multiple of four.
+            for stripes in [false, true] {
+                set.fill(WIDTH, HEIGHT, &bands, |i| {
+                    let x = i % WIDTH;
+                    if stripes { x.is_multiple_of(4) } else { x < 72 }
+                });
+                for (width, height) in [(4, 4), (36, 4), (66, 5), (132, 3), (64, 36)] {
+                    let positions = set.positions(width, height);
+                    for inclusive in [false, true] {
+                        let passes = |count: u32| {
+                            let area = width * height;
+                            4 * count > area || (inclusive && 4 * count == area)
+                        };
+                        let any = cover.mark(&set, width, height, &bands, passes);
+                        let mut expected = false;
+                        for top in 0..positions.rows {
+                            for left in 0..positions.columns {
+                                let right = left + positions.width;
+                                let bottom = top + positions.height;
+                                let pass = passes(set.count(left, top, right, bottom));
+                                expected |= pass;
+                                assert_eq!(
+                                    cover.passed.count(left, top, left + 1, top + 1),
+                                    u32::from(pass),
+                                    "{width} by {height} at ({left}, {top})"
+                                );
+                            }
+                        }
+                        assert_eq!(any, expected);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
