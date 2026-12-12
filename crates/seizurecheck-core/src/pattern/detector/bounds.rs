@@ -1545,4 +1545,76 @@ mod tests {
             assert_eq!(mature, u64::from(onset <= cutoff), "presence {mask:b}");
         }
     }
+
+    #[test]
+    fn packed_maturity_matches_the_detector_on_each_contiguous_map() {
+        use super::super::{Band, DetectorKey, GreyCodes, LUMINANCE_UNITS_PER_CD_M2};
+        use crate::pattern::scan::tests::CRITICAL;
+        use crate::viewing_condition::ViewingCondition;
+
+        let (width, height) = (131, 63);
+        let span = Interval::fraction(1, 2);
+        let key = DetectorKey {
+            photometry: 0,
+            critical_difference: CRITICAL,
+            least_pairs: 6,
+            checkerboards_exempt: true,
+            time_on_screen: span,
+        };
+        let levels = (0..=255)
+            .map(|code| code * LUMINANCE_UNITS_PER_CD_M2)
+            .collect();
+        let band = Band::new(ViewingCondition::Default, 131, 63);
+        let bands = Bands::new(width);
+        let mut detector =
+            PatternDetector::new(key, band, width, width * height, GreyCodes::new(levels));
+        let mut timeline = Timeline::new(TimeBase::new(1, 30).unwrap());
+        let mut returned = Vec::new();
+        let mut history = Vec::new();
+
+        // Use each pixel index as its history across the first 13 maps.
+        // A partial last word checks padding. Equal counts alone would
+        // miss an onset assigned to the wrong pixel.
+        for pair in [0, 1, 4, 10, 16, 17, 28, 31, 37, 49, 50, 53, 64, 66, 68].windows(2) {
+            timeline.push(pair[0]);
+            let number = timeline.frames();
+            detector.before.clone_from(&detector.map);
+            for (i, pixel) in detector.map.iter_mut().enumerate() {
+                let present = number == 14 || i & (1 << (number - 1)) != 0;
+                *pixel = if present {
+                    super::super::MapPixel::with_pairs(6)
+                } else {
+                    MapPixel::default()
+                };
+            }
+            let gap_from = timeline.oldest_within(number, span);
+            detector.update_presence(number, gap_from, false, &bands, &mut returned);
+            let now = pack_presence(&detector.map);
+            let cutoff = timeline.newest_before(i128::from(pair[1]), span);
+            if cutoff > 0 && cutoff < number {
+                let mut mask = Vec::new();
+                let count = linked_bits(
+                    &now,
+                    number,
+                    cutoff,
+                    |n| timeline.oldest_within(n, span).saturating_sub(1),
+                    |n| Some(Arc::clone(&history[(n - 1) as usize])),
+                    &|_| false,
+                    &mut mask,
+                );
+                let mut expected = 0;
+                for (i, (pixel, &first)) in detector.map.iter().zip(&detector.first).enumerate() {
+                    let mature = pixel.pairs > 0 && first <= cutoff;
+                    expected += u64::from(mature);
+                    assert_eq!(
+                        mask[i / 32] & (1 << (i % 32)) != 0,
+                        mature,
+                        "frame {number}, pixel {i}"
+                    );
+                }
+                assert_eq!(count, Some(expected));
+            }
+            history.push(now);
+        }
+    }
 }
