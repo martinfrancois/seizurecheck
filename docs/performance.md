@@ -1377,3 +1377,50 @@ c /b/pattern_speed --threads 4 --picture "binary noise per pixel" --frames 30
 c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --frames 30
 c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```
+
+### Packed strips in the WCAG fine-pattern balance test
+
+[Issue 686](https://github.com/martinfrancois/seizurecheck/issues/686) asked whether the balance
+test of ADR 0055 reads its neighbourhoods more cheaply from packed strips than from the integral
+images. The candidate that was measured packed both directions in one pass over a row segment,
+one 64-bit word per row, strip and direction. At the box of 6 pixels of a 1920 by 1080 frame a
+strip output 56 columns from a word that starts 4 columns before the strip. It kept the integral
+images, because the block test reads them. The candidate is dropped; no code changed.
+
+Correctness was checked before timing. New unit tests in `crates/seizurecheck-core/src/flash/admission.rs`
+compare the balance test with counting its box one pixel at a time, on generated planes with
+transitions at strip boundaries, widths below and above a strip, partial last strips, last bands
+of fewer rows, 1, 2, 3 and 16 threads, and tiled patterns at the balance ties (18 rising and 18
+falling, 22 and 14, 23 and 13, and 20 and 12 of 32 transitions). The tests pass on the code that
+stays, as they did on the candidate. The timed plane kept the same 21,088,240 transitions over
+20 rounds on both builds, and `analysis_speed` counted 0 failed rule sets on both.
+
+The balance test alone, on one thread, 20 rounds of a seeded 1920 by 1080 plane with a transition
+at about three quarters of its pixels, the builds in turn per round. Figures of 2026-12-12, release
+builds on a machine with 2 processors, load average about 1:
+
+| Round | Integral images, ms per round | Packed strips, ms per round |
+| --- | ---: | ---: |
+| 1 | 19.75 | 45.61 |
+| 2 | 19.73 | 45.63 |
+| 3 | 19.80 | 45.63 |
+
+The whole analysis under WCAG alone, `analysis_speed WCAG --content sRGB --picture noise
+--frames 60` on one thread, two rounds of each build in turn:
+
+| Integral images, ms per frame | Packed strips, ms per frame |
+| ---: | ---: |
+| 250.0 and 250.6 | 290.5 and 290.7 |
+
+The peak memory was 341,408 to 341,564 kB on both builds. Packing reads each row segment again
+for its strip and counts 12 masked popcounts per transition, where the integral images answer
+with four sums per direction. The balance test took about 20 ms of the 250 ms frame, so even a
+faster balance test could save only a small share of a frame. The measurements on the
+*Dominion* excerpts in issue 686, on a prototype built on other code, showed the same CPU totals
+for the strip widths. Revisit this if a profile shows the fine-pattern filter dominating on
+material with frequent changes in both directions. The ignored test
+`timing_the_balance_test_on_a_full_frame` in `admission.rs` reruns the first table:
+
+```sh
+cargo test --release -p seizurecheck-core --lib timing_the_balance_test_on_a_full_frame -- --ignored --nocapture
+```
