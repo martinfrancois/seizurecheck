@@ -647,6 +647,50 @@ Peak memory stays within 1%: 1,258 to 1,260 MiB on the meadow clip, and 4,851 Mi
 4,861 MiB with both changes on the forest clip. `cargo xtask benchmark` on 1 and 4 threads, at a
 load of 31 before and 16 after, gave 90 to 103% of `main`. Every report is the same as on `main`.
 
+### Grouping the synchrony gate's windows
+
+The synchrony gate of the Trace Center 2024 proposal marks windows that reach the area
+limit ([ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md)).
+For up to 32 consecutive positions in one row, the union bounds the count from above and
+the intersection bounds it from below. If the union falls short, the gate marks none.
+If the intersection reaches the limit, it marks all. Otherwise it tests each position.
+
+A trial on `9c2b7f61` timed both paths in one release build on 2026-12-12 with Rust 1.99.1
+on a Core Ultra 9 285 running Linux. The `analysis_speed` example ran the proposal alone on
+alternating black and white frames at 1920 by 1080 and 30 frames per second. Each path ran
+three times per thread count. The first frame has no transition, so 180 frames gave 177
+calls to `Cover::mark`. The first three times in each row sum the work over all three runs.
+The last column gives the fastest run, excluding the time to draw the frames.
+
+| Threads | Positions | First integral image | Marking | Copying | Analysis per frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | every position | 0.206 s | 0.385 s | 0.600 s | 18.4 ms |
+| 1 | groups of 32 | 0.210 s | 0.114 s | 0.608 s | 17.3 ms |
+| 8 | every position | 0.118 s | 0.143 s | 0.152 s | 7.1 ms |
+| 8 | groups of 32 | 0.125 s | 0.074 s | 0.166 s | 7.1 ms |
+
+To repeat the whole analysis on a build, use the example from [How to measure](#how-to-measure).
+
+```sh
+for threads in 1 8; do
+  target/release/examples/analysis_speed "Trace 2024" --content sRGB --picture flashing \
+    --frames 60 --repeat 3 --threads "$threads"
+done
+```
+
+Separate release builds with the changes from
+[issue #584](https://github.com/martinfrancois/seizurecheck/issues/584) and the core and
+command built for `x86-64-v3` confirmed the saving on one thread. The fastest run fell
+from 15.3 to 14.0 ms per frame. With all six rule sets and 24 threads, the three 140-frame
+*Dominion* excerpts from [issue #682](https://github.com/martinfrancois/seizurecheck/issues/682)
+showed no clear saving. Over six paired runs the median elapsed time for all three was 5.177 s
+without grouping and 5.190 s with it. Peak memory was 2,892 and 2,877 MiB respectively.
+
+Both versions admitted the same pixels and directions as a direct count of each window on
+384 generated frames at each of 1, 2, 3 and 16 threads. These included exact ties, clipped
+windows, partial bands and several frames in step. The JSON and HTML reports matched byte
+for byte and the exit codes agreed on all three excerpts.
+
 ### The pattern scan reads its lines in order
 
 The pattern scan writes the chains of the columns and both diagonals line by line into a staging
