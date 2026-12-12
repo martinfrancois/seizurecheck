@@ -7,6 +7,18 @@ holds the specifications.
 
 Before any task, read [Default workflow](docs/agents/default-workflow.md) and follow it.
 
+## Before opening a pull request
+
+- For an existing issue, check the assignees and open pull requests first. Contributors use
+  `/take` and wait for assignment. See [Solve an issue](CONTRIBUTING.md#solve-an-issue).
+- Start with [.github/pull_request_template.md](.github/pull_request_template.md), including
+  when a CLI or API supplies the body. Fill in the actual commands and results. For a speed
+  claim, compare the same workload on both revisions and check both reports and exit codes.
+- Follow the [review and AI disclosure rules](docs/agents/default-workflow.md#the-ai-part-of-the-pull-request-template).
+  Name each AI harness and model used. Leave an outside author's personal confirmation to them
+  unless they explicitly confirm their review and ask you to tick it.
+- Read the published body back. Check the issue link, evidence and declarations survived.
+
 ## Rules for every change
 
 - Use the terms in `CONTEXT.md` exactly, in code, docs, specs and messages. A verdict is a pass or

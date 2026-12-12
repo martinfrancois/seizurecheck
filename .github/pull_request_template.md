@@ -6,6 +6,7 @@
 
 ## Linked issue
 
+<!-- For an existing issue, comment /take and wait for assignment. Use "Part of #123" for partial work. For a small fix without an issue, write "None". -->
 - Closes #
 
 ## Behaviour a user can see
@@ -18,7 +19,14 @@ For a bug fix, say why it happened and which test now fails without the fix. Oth
 
 ## Verification
 
-List the commands you ran and their results.
+List the commands you ran and their results. If a check was unavailable, say what stopped it.
+
+<!--
+For a performance change, give the base and proposed revisions, input and frame count,
+build settings, rule sets, threads and repeat count. Include the commands for both runs,
+their elapsed times and the comparison of JSON, HTML and exit codes. Say which work a
+timer covers. If you measured one function, label it as such. Estimates need the sample size.
+-->
 
 - [ ] `ci/run` passed on the final commit
 - [ ] Narrow checks while developing (name them):
@@ -51,6 +59,10 @@ Tick the first box only if you've read every change in this pull request and und
 
 - [ ] No AI assistance beyond short completion, search, formatting, or typo fixes
 - [ ] AI-assisted pull request
+
+<!-- If AI helped, list each tool and its model below. Write "unknown" for a model the tool hides. Otherwise remove these two lines. -->
+- Harness (app, CLI or extension):
+- Model (include the version if shown):
 
 <details>
 <summary>AI prompts / session logs (optional, but super helpful)</summary>

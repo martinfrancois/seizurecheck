@@ -46,6 +46,16 @@ body:
           required: false
         - label: I understand and reviewed this request
           required: false
+  - type: input
+    id: ai-harness
+    attributes:
+      label: Harness (app, CLI or extension)
+      description: If AI helped, which tool did you use? List each one.
+  - type: input
+    id: ai-model
+    attributes:
+      label: Model
+      description: If AI helped, give the model for each tool and its version if shown. Write "unknown" if the tool hides the model.
   - type: textarea
     id: ai-context
     attributes:

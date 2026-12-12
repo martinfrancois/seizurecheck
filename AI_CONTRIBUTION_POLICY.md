@@ -9,7 +9,8 @@ person. Most of seizurecheck was written by coding agents, so the rules they fol
 - A person is responsible for the design, code, tests, docs, licensing and security of every
   submitted change.
 - Disclose material AI help in the pull request. Completion, search, formatting or typo fixes
-  need no detailed disclosure.
+  need no detailed disclosure. When AI helped, name the harness (app, CLI or extension)
+  and the model it used. Write "unknown" if the tool does not show the model.
 - Review generated changes before you commit them. Don't submit a change you can't explain or
   maintain.
 - Run the checks yourself and give the commands and their results in the pull request.
