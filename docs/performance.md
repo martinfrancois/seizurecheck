@@ -1035,6 +1035,31 @@ this one.
 The pattern check of the noise frame on 4 threads takes 37% less time. The reading itself still
 takes 9.4% of all cycles on the fast cuts, now spread over the threads.
 
+### Band order
+
+[Issue 685](https://github.com/martinfrancois/seizurecheck/issues/685) asked whether handing the
+16-row bands to the workers in order of their expected cost shortens the wait for the last band.
+A screening on a local build with other changes of
+[issue 584](https://github.com/martinfrancois/seizurecheck/issues/584) applied gave these wall
+seconds for two 140-frame clips, with startup and both reports included:
+
+| Schedule | Talk | Busy |
+|---|---:|---:|
+| Original order | 1.375 | 3.230 |
+| Sort by prior cost | 1.381 | 3.236 |
+| Take next band from queue | 1.430 | 3.182 |
+| Queue and earlier fine-pattern jobs | 1.380 | 3.184 |
+| Earlier fine-pattern jobs alone | 1.381 | 3.235 |
+
+The reports and exit codes matched, and the largest difference on either input is about one 50 ms
+polling interval. On the public revision at `9c2b7f61`, a temporary trace of the band durations of
+the pan picture of SDR video under all six rule sets on 24 threads for 8 frames gave a mean rank
+correlation of 0.04 between a band's time in one frame and the same band's time in the next. The
+bands stay in frame order. [ADR 0389](adr/0389-band-jobs-stay-in-frame-order.md) records the
+decision and when to measure again: a profile that shows the last few bands delaying the next
+stage, on an input where motion stays in one part of the frame and on one where it moves across
+bands, with partial final bands, repeated frames and changes of scene checked.
+
 ### Memory per pixel
 
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) measured up to 2.5 GB for an
