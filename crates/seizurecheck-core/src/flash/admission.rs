@@ -1742,3 +1742,174 @@ impl<T: Copy> SynchronyGate<T> {
         Some((number, payload, any_admitted))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use super::*;
+    use crate::flash::counting::Counter;
+
+    // Count each clipped 6 by 6 box directly. A solid 4 by 4 block protects
+    // every transition it covers, even when the surrounding box balances.
+    fn expected_admissions(
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+    ) -> Vec<Option<Direction>> {
+        let FrameSize { width, height } = frame;
+        let mut expected = transitions.to_vec();
+        for row in 0..height {
+            let top = row.saturating_sub(3);
+            let bottom = (row + 3).min(height);
+            for column in 0..width {
+                let index = row * width + column;
+                let Some(direction) = transitions[index] else {
+                    continue;
+                };
+                let left = column.saturating_sub(3);
+                let right = (column + 3).min(width);
+                let (mut rising, mut falling) = (0_u32, 0_u32);
+                for box_row in top..bottom {
+                    for box_column in left..right {
+                        match transitions[box_row * width + box_column] {
+                            Some(Direction::Rising) => rising += 1,
+                            Some(Direction::Falling) => falling += 1,
+                            None => {}
+                        }
+                    }
+                }
+                if rising.abs_diff(falling) * 4 <= rising + falling {
+                    let protected = (top..=row).any(|y| {
+                        (left..=column).any(|x| {
+                            y + 4 <= height
+                                && x + 4 <= width
+                                && (y..y + 4).all(|r| {
+                                    (x..x + 4)
+                                        .all(|c| transitions[r * width + c] == Some(direction))
+                                })
+                        })
+                    });
+                    if !protected {
+                        expected[index] = None;
+                    }
+                }
+            }
+        }
+        expected
+    }
+
+    fn check_filter(transitions: &[Option<Direction>], frame: FrameSize, bands: &Bands) {
+        let filter = FinePatternFilter {
+            block: 4,
+            balance_box: 6,
+            balance: BalanceLimit::share(1, 4),
+        };
+        let expected = expected_admissions(transitions, frame);
+        let width = u32::try_from(frame.width).unwrap();
+        let mut counter = Counter::new(width, transitions.len(), &[1], None);
+        // The fused path starts once the first frame has allocated the rings.
+        let initial = vec![Some(Direction::Rising); transitions.len()];
+        counter.record(&initial, None, 1, 1, None, bands);
+        let mut separate = counter.clone();
+        separate.record(&expected, None, 2, 1, None, bands);
+        let (plan, rings) = counter.prepare_fused_record(2, 1, None, bands).unwrap();
+        let mut admitted = Vec::new();
+        let flags: Vec<_> = bands
+            .of(transitions)
+            .map(|band| band.iter().any(Option::is_some))
+            .collect();
+        let (dropped, recorded) = filter.filter_words(
+            transitions,
+            Some(&flags),
+            frame,
+            &mut admitted,
+            bands,
+            plan,
+            rings,
+        );
+        counter.finish_fused_record(plan, recorded);
+        assert_eq!(admitted, expected, "admissions for {frame:?}");
+        assert_eq!(dropped, transitions != expected, "warning for {frame:?}");
+        assert_eq!(
+            counter.flash_area(2, 1, bands),
+            separate.flash_area(2, 1, bands)
+        );
+    }
+
+    fn mixed(seed: u64, index: u64) -> u64 {
+        let mut mixed = seed.wrapping_add(index).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed ^= mixed >> 27;
+        mixed = mixed.wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^= mixed >> 31;
+        mixed
+    }
+
+    #[test]
+    fn packed_admission_matches_counting_at_strip_and_band_boundaries() {
+        for width in [
+            1_usize, 3, 6, 31, 32, 33, 55, 56, 57, 64, 111, 112, 113, 193,
+        ] {
+            for threads in [1, 3] {
+                let bands =
+                    Bands::with_threads(width, NonZeroUsize::new(threads).unwrap()).unwrap();
+                for height in [1, 6, 16, 17, 33] {
+                    let frame = FrameSize { width, height };
+                    let mut transitions = vec![None; width * height];
+                    for (i, event) in transitions.iter_mut().enumerate() {
+                        *event = match mixed(686, i as u64) % 4 {
+                            0 => None,
+                            1 | 2 => Some(Direction::Rising),
+                            _ => Some(Direction::Falling),
+                        };
+                    }
+                    check_filter(&transitions, frame, &bands);
+
+                    // Solid blocks cross the strip edges and the boundary at row 16.
+                    // The last band is empty when the frame has 33 rows.
+                    for (i, event) in transitions.iter_mut().enumerate() {
+                        let (x, y) = (i % width, i / width);
+                        *event = if y >= 32 {
+                            None
+                        } else if (14..18).contains(&y)
+                            && [32, 56, 112]
+                                .iter()
+                                .any(|&edge| x + 2 >= edge && x < edge + 2)
+                        {
+                            Some(Direction::Rising)
+                        } else {
+                            Some(Direction::Falling)
+                        };
+                    }
+                    check_filter(&transitions, frame, &bands);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packed_admission_includes_exact_balance_ties() {
+        let frame = FrameSize {
+            width: 113,
+            height: 17,
+        };
+        let bands = Bands::new(frame.width);
+        // Each complete box sees one tile. A 20 to 12 split differs by
+        // exactly a quarter of 32 transitions. A 21 to 12 split exceeds it.
+        for (rising, falling) in [(18, 18), (22, 14), (23, 13), (20, 12), (21, 12)] {
+            let mut transitions = vec![None; frame.width * frame.height];
+            for (i, event) in transitions.iter_mut().enumerate() {
+                let in_tile = (i / frame.width % 6) * 6 + (i % frame.width % 6);
+                *event = if in_tile < rising {
+                    Some(Direction::Rising)
+                } else if in_tile < rising + falling {
+                    Some(Direction::Falling)
+                } else {
+                    None
+                };
+            }
+            check_filter(&transitions, frame, &bands);
+        }
+    }
+}
