@@ -2331,3 +2331,122 @@ fn shared_turns_and_short_readings_match_the_scalar_rules() {
         }
     }
 }
+
+#[cfg(test)]
+mod mask_tests {
+    use super::{CriticalDifference, Extrema, LUMINANCE_UNITS_PER_CD_M2, masked_turn, turn_mask};
+
+    fn dense_frames(pixels: usize, count: usize) -> Vec<Vec<u32>> {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let script = [
+            180 * cd,
+            200 * cd,
+            195 * cd,
+            160 * cd,
+            170 * cd,
+            200 * cd,
+            190 * cd,
+            150 * cd,
+            180 * cd,
+            205 * cd,
+            198 * cd,
+            160 * cd,
+            140 * cd,
+            180 * cd,
+            175 * cd,
+            200 * cd,
+        ];
+        (0..count)
+            .map(|frame| {
+                (0..pixels)
+                    .map(|pixel| script[(frame + pixel) % script.len()])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// A sparse sequence: after every pixel rises in the second frame, only a few pixels change,
+    /// mostly by less than the critical difference.
+    fn sparse_frames(pixels: usize, count: usize) -> Vec<Vec<u32>> {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let mut frames = vec![vec![150 * cd; pixels], vec![200 * cd; pixels]];
+        for frame in 2..count {
+            let mut next = frames[frame - 1].clone();
+            for (pixel, value) in next.iter_mut().enumerate() {
+                if (pixel + 3 * frame) % 31 == 0 {
+                    *value = 140 * cd;
+                } else if (pixel * 5 + frame) % 37 == 0 {
+                    *value = 200 * cd;
+                } else if (pixel * 3 + frame) % 7 == 0 {
+                    *value = value.saturating_sub(5 * cd);
+                }
+            }
+            frames.push(next);
+        }
+        frames
+    }
+
+    fn compare<const LIMITED: bool>(frames: &[Vec<u32>]) -> (usize, usize, usize) {
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: LIMITED.then_some(160),
+            bright_state_contrast: None,
+        };
+        let mut expected = vec![Extrema::default(); frames[0].len()];
+        for (state, &initial) in expected.iter_mut().zip(&frames[0]) {
+            state.advance(None, initial, critical);
+        }
+        let mut actual = expected.clone();
+        let mut changed = 0;
+        let mut candidates = 0;
+        let mut updates = 0;
+        for pair in frames.windows(2) {
+            for (block, (before, now)) in pair[0].chunks(64).zip(pair[1].chunks(64)).enumerate() {
+                let start = block * 64;
+                let mask = turn_mask(&actual[start..start + now.len()], before, now);
+                for (offset, (&prior, &next)) in before.iter().zip(now).enumerate() {
+                    let index = start + offset;
+                    let want = expected[index].advance(Some(prior), next, critical);
+                    let old = actual[index].0;
+                    changed += usize::from(prior != next);
+                    let got = if mask & (1 << offset) != 0 {
+                        candidates += 1;
+                        masked_turn::<LIMITED>(&mut actual[index], prior, next)
+                    } else {
+                        None
+                    };
+                    updates += usize::from(actual[index].0 != old);
+                    assert_eq!(got, want);
+                    assert_eq!(actual[index].0, expected[index].0);
+                    assert_eq!(actual[index].origin(), expected[index].origin());
+                }
+            }
+        }
+        (changed, candidates, updates)
+    }
+
+    #[test]
+    fn the_mask_preserves_turns_in_dense_and_sparse_changes() {
+        for frames in [dense_frames(131, 24), sparse_frames(131, 24)] {
+            for (changed, candidates, updates) in
+                [compare::<true>(&frames), compare::<false>(&frames)]
+            {
+                println!("changed {changed}, candidates {candidates}, updates {updates}");
+                assert!(candidates < changed);
+            }
+        }
+    }
+
+    #[test]
+    fn the_mask_keeps_a_return_to_the_extreme_and_an_exact_reversal() {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let rising = Extrema::pack(100 * cd, 140 * cd, super::DIR_RISING);
+        let before = [130 * cd; 3];
+        let now = [140 * cd, 120 * cd, 120 * cd + 1];
+        assert_eq!(turn_mask(&[rising; 3], &before, &now), 0b011);
+        let falling = Extrema::pack(100 * cd, 140 * cd, super::DIR_FALLING);
+        let before = [110 * cd; 3];
+        let now = [100 * cd, 120 * cd, 120 * cd - 1];
+        assert_eq!(turn_mask(&[falling; 3], &before, &now), 0b011);
+    }
+}
