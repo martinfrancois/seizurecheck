@@ -109,7 +109,7 @@ pub enum FieldOrder {
 /// How many pixels share one chroma sample of a Y'CbCr frame.
 /// The block sizes also determine partial edge planes and sample repetition; see
 /// `docs/adr/0246-read-additional-chroma-layouts-with-sample-repetition.md`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChromaSubsampling {
     /// 4:4:4, one chroma sample per pixel.
     Cs444,
@@ -157,7 +157,7 @@ impl ChromaSubsampling {
 }
 
 /// The samples of a frame, row by row from the top left, without padding.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pixels {
     /// Three samples per pixel in the order R', G', B'.
     PackedRgb(Vec<u16>),

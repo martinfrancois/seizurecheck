@@ -649,6 +649,10 @@ impl Analyzer {
             return Vec::new();
         };
         ledger.stated = stated;
+        // An open window can have processed only the start of a stretch.
+        // The caller gets the whole range, including the preceding picture.
+        ledger.run = None;
+        ledger.next = 0;
         ledger
             .stretches
             .iter_mut()

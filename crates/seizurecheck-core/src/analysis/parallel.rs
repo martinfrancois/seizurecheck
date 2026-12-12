@@ -2,6 +2,7 @@
 //! every measured frame or asks the caller for a full replay using the detailed detector.
 use core::num::NonZeroUsize;
 use std::collections::{BTreeMap, VecDeque};
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -28,6 +29,10 @@ pub struct ParallelAnalyzer {
     captures_per_worker: usize,
     plane_pool: Option<PlanePool>,
     window: ReplayWindow,
+    /// Only the caller supplies frames from outside the retained window.
+    /// A per-analysis key lets us check every sample without storing another copy.
+    replay_key: RandomState,
+    fingerprints: Vec<u64>,
 }
 
 type PictureSink<'a> = dyn FnMut(u64, &Frame) + Send + 'a;
@@ -214,6 +219,8 @@ impl ParallelAnalyzer {
                 captures_per_worker,
                 plane_pool: None,
                 window: ReplayWindow::default(),
+                replay_key: RandomState::new(),
+                fingerprints: Vec::new(),
             });
         }
         let mut analyzer = Analyzer::new(rules, viewing, format)?.with_threads(threads)?;
@@ -225,6 +232,8 @@ impl ParallelAnalyzer {
             captures_per_worker: 0,
             plane_pool: None,
             window: ReplayWindow::default(),
+            replay_key: RandomState::new(),
+            fingerprints: Vec::new(),
         })
     }
 
@@ -350,15 +359,13 @@ impl ParallelAnalyzer {
                                     incomplete.store(true, Ordering::Relaxed);
                                     break;
                                 }
-                                if window.budget > 0
-                                    && let Some(callback) = sink.as_mut()
-                                {
+                                if window.budget > 0 {
                                     window.save(&frame, worker_pool.as_ref());
                                     if first.frames % 32 == 0 {
                                         first.use_window(
                                             &window.pictures,
                                             WindowEnd::Reading,
-                                            callback,
+                                            sink.as_deref_mut().unwrap_or(&mut |_, _| {}),
                                         );
                                     }
                                 }
@@ -386,6 +393,8 @@ impl ParallelAnalyzer {
                         }
                         return Ok(Offered::Ended);
                     }
+                    self.fingerprints
+                        .push(self.replay_key.hash_one(frame.pixels()));
                     if sender.send((Arc::new(frame), next)).is_err() {
                         return Ok(Offered::Ended);
                     }
@@ -489,10 +498,19 @@ impl ParallelAnalyzer {
     }
 
     /// Takes the frame at `position` again. Every frame of [`Self::replay_stretches`] comes
-    /// once, in order; a frame missing or not the one offered before leaves the bounds
-    /// inconclusive.
+    /// once, in order. A missing frame or a mismatch in position, timestamp,
+    /// format or the 64-bit fingerprint of the samples leaves the bounds inconclusive.
     pub fn replay(&mut self, position: u64, frame: &Frame) {
-        let Some(number) = position.checked_add(1).and_then(|n| u32::try_from(n).ok()) else {
+        let number = position.checked_add(1).and_then(|n| u32::try_from(n).ok());
+        let expected = usize::try_from(position)
+            .ok()
+            .and_then(|i| self.fingerprints.get(i));
+        let Some(number) =
+            number.filter(|_| expected == Some(&self.replay_key.hash_one(frame.pixels())))
+        else {
+            for analyzer in &mut self.analyzers {
+                analyzer.unresolved = true;
+            }
             return;
         };
         for analyzer in &mut self.analyzers {
@@ -670,6 +688,85 @@ mod tests {
             }
             assert_eq!(analysis.finish(None).unwrap().unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn replay_rejects_replaced_pixels_even_with_matching_times() {
+        let stripes = pictures(true);
+        let plain = pictures(false);
+        let mut parallel = grouped(&stripes, 4);
+        let ranges = parallel.replay_stretches(None);
+        assert_ne!(ranges, Vec::new());
+        for (first, last) in ranges {
+            for position in first..=last {
+                parallel.replay(position, &plain[usize::try_from(position).unwrap()]);
+            }
+        }
+        assert!(parallel.finish(None).unwrap().is_none());
+    }
+
+    #[test]
+    fn ordinary_feed_honours_the_replay_budget() {
+        let frames = pictures(true);
+        let mut parallel = with_window(&frames);
+        source(&mut parallel, &frames);
+        assert_eq!(parallel.window.pictures.len(), frames.len());
+        parallel.replay_recent(None, |_, _| {});
+        assert_eq!(parallel.replay_stretches(None), Vec::new());
+        assert!(parallel.finish(None).unwrap().is_some());
+    }
+
+    fn with_window(frames: &[Frame]) -> ParallelAnalyzer {
+        let mut parallel = ParallelAnalyzer::new(
+            &RULES,
+            ViewingCondition::Default,
+            *frames[0].format(),
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            1 << 24,
+        )
+        .unwrap();
+        parallel.keep_recent(1 << 24);
+        parallel
+    }
+
+    #[test]
+    fn replay_stretches_work_after_a_partial_window_pass() {
+        let mut frames = pictures(true);
+        for pts in 30..96 {
+            let first = &frames[0];
+            let mut at = first.timestamp();
+            at.pts = pts;
+            frames.push(Frame::new(*first.format(), at, first.pixels().clone()).unwrap());
+        }
+        let mut parallel = with_window(&frames);
+        parallel
+            .feed_with_pictures(
+                |offer| {
+                    for (i, frame) in frames.iter().enumerate() {
+                        let next = frames.get(i + 1).map(Frame::timestamp);
+                        assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                },
+                |_, _| {},
+            )
+            .unwrap();
+        let ranges = parallel.replay_stretches(None);
+        assert_ne!(ranges, Vec::new());
+        for (first, last) in ranges {
+            for position in first..=last {
+                parallel.replay(position, &frames[usize::try_from(position).unwrap()]);
+            }
+        }
+        let mut direct =
+            Analyzer::new(&RULES, ViewingCondition::Default, *frames[0].format()).unwrap();
+        for frame in &frames {
+            direct.push(frame).unwrap();
+        }
+        assert_eq!(
+            parallel.finish(None).unwrap().unwrap(),
+            direct.finish().unwrap()
+        );
     }
 
     #[test]

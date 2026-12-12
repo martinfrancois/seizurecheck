@@ -4,6 +4,8 @@
 //! keeps every timestamp because a failure reports the frame at which its pattern first showed,
 //! however long ago: eight bytes a frame.
 
+use std::sync::{Arc, RwLock, RwLockReadGuard};
+
 use crate::frame::{TimeBase, Timestamp};
 use crate::rule_set::Interval;
 
@@ -12,7 +14,9 @@ use crate::rule_set::Interval;
 pub(crate) struct Timeline {
     time_base: TimeBase,
     /// The timestamp of frame `n` at index `n - 1`.
-    pts: Vec<i64>,
+    pts: Arc<RwLock<Vec<i64>>>,
+    /// Each replay sees only its own prefix while the first pass keeps appending.
+    visible: usize,
     /// When the newest frame stops being shown, where the analysis gives an end.
     end: Option<i64>,
 }
@@ -21,42 +25,56 @@ impl Timeline {
     pub(crate) fn new(time_base: TimeBase) -> Self {
         Self {
             time_base,
-            pts: Vec::new(),
+            pts: Arc::default(),
+            visible: 0,
             end: None,
         }
     }
 
     /// Takes the timestamp of the next frame, which the flash check's clock has accepted.
     pub(crate) fn push(&mut self, pts: i64) {
-        self.pts.push(pts);
+        let mut times = self.pts.write().expect("timestamp writer panicked");
+        if self.visible == times.len() {
+            times.push(pts);
+        } else {
+            // Replay already checked this timestamp against the first pass.
+            debug_assert_eq!(times[self.visible], pts);
+        }
+        self.visible += 1;
+    }
+
+    fn times(&self) -> RwLockReadGuard<'_, Vec<i64>> {
+        self.pts.read().expect("timestamp writer panicked")
     }
 
     /// The timeline as it was once its first `frames` frames had arrived.
     pub(crate) fn first(&self, frames: u32) -> Self {
         let frames = usize::try_from(frames).expect("a frame count fits in usize");
+        assert!(frames <= self.visible);
         Self {
             time_base: self.time_base,
-            pts: self.pts[..frames].to_vec(),
+            pts: Arc::clone(&self.pts),
+            visible: frames,
             end: None,
         }
     }
 
     /// How many frames have arrived.
     pub(crate) fn frames(&self) -> u32 {
-        u32::try_from(self.pts.len()).expect("the clock numbers frames in 32 bits")
+        u32::try_from(self.visible).expect("the clock numbers frames in 32 bits")
     }
 
     /// The timestamp of frame `number`, from 1.
     pub(crate) fn timestamp(&self, number: u32) -> Timestamp {
         Timestamp {
-            pts: self.pts[index(number)],
+            pts: self.times()[index(number)],
             time_base: self.time_base,
         }
     }
 
     /// The timestamp of frame `number` in ticks.
     pub(crate) fn ticks(&self, number: u32) -> i128 {
-        i128::from(self.pts[index(number)])
+        i128::from(self.times()[index(number)])
     }
 
     /// Ends the video: the newest frame stops being shown at `end`, a timestamp after its
@@ -72,7 +90,7 @@ impl Timeline {
         if let Some(end) = self.end {
             return i128::from(end);
         }
-        match self.pts.as_slice() {
+        match &self.times()[..self.visible] {
             [.., before, newest] => 2 * i128::from(*newest) - i128::from(*before),
             [newest] => i128::from(*newest),
             [] => 0,
@@ -90,14 +108,14 @@ impl Timeline {
     /// The oldest frame up to frame `number` that started less than `span` before it.
     pub(crate) fn oldest_within(&self, number: u32, span: Interval) -> u32 {
         let now = self.ticks(number);
-        let before = &self.pts[..index(number)];
+        let before = &self.times()[..index(number)];
         let older = before.partition_point(|&pts| !self.is_shorter(now - i128::from(pts), span));
         u32::try_from(older).expect("frames fit 32 bits") + 1
     }
 
     /// The newest frame that started `span` or longer before `ticks`, or 0 when none did.
     pub(crate) fn newest_before(&self, ticks: i128, span: Interval) -> u32 {
-        let count = self.pts.partition_point(|&pts| {
+        let count = self.times()[..self.visible].partition_point(|&pts| {
             ticks >= i128::from(pts) && !self.is_shorter(ticks - i128::from(pts), span)
         });
         u32::try_from(count).expect("frames fit 32 bits")
@@ -122,6 +140,20 @@ mod tests {
             timeline.push(pts);
         }
         timeline
+    }
+
+    #[test]
+    fn a_replay_shares_timestamps_but_exposes_only_its_own_prefix() {
+        let mut full = at_30_frames_per_second(40);
+        let mut replay = full.first(2);
+        full.push(45);
+        assert!(std::sync::Arc::ptr_eq(&full.pts, &replay.pts));
+        assert_eq!(replay.newest_before(90, HALF), 2);
+        assert_eq!(replay.end_of_newest(), 2);
+        replay.push(2);
+        assert_eq!(replay.newest_before(90, HALF), 3);
+        assert_eq!(full.frames(), 41);
+        assert_eq!(full.end_of_newest(), 51);
     }
 
     #[test]

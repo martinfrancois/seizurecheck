@@ -45,12 +45,24 @@ rebuilds motion and hold history and supplies the missing measurements.
 An ordered queue delivers these measurements and the first pass's results to
 the rules. Overlapping stretches share one replay.
 
+A replay shares the original timestamps and advances its own visible prefix.
+Copying all earlier timestamps for each new stretch would make repeated short
+stretches cost quadratic time. The picture window uses the same decoded frames
+even when the caller does not ask for thumbnails. An external replay starts
+at the first requested position, discarding any partial pass in memory.
+
 ### Consequences
 
 The first pass retains timing and queued results from the first open frame
 onward. It keeps one candidate picture per active luminance plane for the
 flat-stripe check. Without a verified break, pattern replay starts at the
 beginning. If replay leaves a result open, the CLI repeats the full check.
+
+For a frame supplied again by a caller, the analysis checks the position,
+timestamp, format and a 64-bit keyed fingerprint of the sample planes. This
+costs eight bytes per frame plus vector capacity. A mismatch leaves the bounds
+inconclusive. The fingerprint detects accidental substitutions subject to
+hash collisions. Callers remain responsible for using the same source.
 
 ### Confirmation
 
