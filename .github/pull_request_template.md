@@ -60,9 +60,15 @@ Tick the first box only if you've read every change in this pull request and und
 - [ ] No AI assistance beyond short completion, search, formatting, or typo fixes
 - [ ] AI-assisted pull request
 
-<!-- If AI helped, list each tool and its model below. Write "unknown" for a model the tool hides. Otherwise remove these two lines. -->
-- Harness (app, CLI or extension):
-- Model (include the version if shown):
+<!--
+One model? Give just the harness and model. Leave the last column empty.
+For multiple models, add a row for each and say what it did, including subagent work
+and review. Write "unknown" if the tool hides the model. Remove the table if no AI helped.
+-->
+
+| Harness (app, CLI or extension) | Model and version if shown | What it did (multiple models only) |
+| --- | --- | --- |
+| | | |
 
 <details>
 <summary>AI prompts / session logs (optional, but super helpful)</summary>

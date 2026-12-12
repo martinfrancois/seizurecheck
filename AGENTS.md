@@ -15,7 +15,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   when a CLI or API supplies the body. Fill in the actual commands and results. For a speed
   claim, compare the same workload on both revisions and check both reports and exit codes.
 - Follow the [review and AI disclosure rules](docs/agents/default-workflow.md#the-ai-part-of-the-pull-request-template).
-  Name each AI harness and model used. Leave an outside author's personal confirmation to them
+  Give the harness and model. For multiple models, say what each did, including subagent work and review.
+  Leave an outside author's personal confirmation to them
   unless they explicitly confirm their review and ask you to tick it.
 - Read the published body back. Check the issue link, evidence and declarations survived.
 

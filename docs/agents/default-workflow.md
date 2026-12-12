@@ -82,8 +82,8 @@ and the final commit must pass the complete local `ci/run` before merge.
 
 Start from `.github/pull_request_template.md` even when supplying the body through a CLI or
 API. Replace placeholders with the exact checks and results. Keep the review checklist and
-both AI choices. If AI helped, list each harness and model. Use "unknown" when the harness
-hides the model. After publishing, read back the body with `gh pr view <number> --json body`
+both AI choices. If AI helped, name the harness and model. For multiple models, include
+what each did, including subagent work and review. Use "unknown" when the harness hides the model. After publishing, read back the body with `gh pr view <number> --json body`
 and correct any lost fields. Never infer a person's review from a passing check.
 
 For a speed claim, compare the same input, build settings, rule sets and thread count on the

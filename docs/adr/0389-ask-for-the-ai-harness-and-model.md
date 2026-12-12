@@ -30,8 +30,9 @@ find out which combination helped prepare a contribution?
 
 Chosen option: "Ask for the harness and model in separate fields".
 The pull request template and both issue forms ask which app, CLI or
-extension the contributor used and which model it ran. For several tools,
-pair each with its model. Use "unknown" when the tool hides the model.
+extension the contributor used and which model it ran. One model needs only the
+two names. For multiple models, describe what each did, including work
+by subagents or reviewers. Use "unknown" when the tool hides the model.
 
 ### Consequences
 
@@ -44,15 +45,16 @@ tracks automatic reminders separately.
 ### Confirmation
 
 Check the pull request template and both issue forms under `.github/`.
-Verify that the two fields appear outside the optional prompts section
+Verify that the fields appear outside the optional prompts section
 and that someone who used no AI can still submit either issue form.
 
 ## Pros and Cons of the Options
 
 ### Ask for the harness and model in separate fields
 
-A reviewer can find both names in the same place on each submission.
-A contributor who used several tools needs to identify each pairing.
+A reviewer can see who did each task even when a single tool used
+different models to write and review a change. The PR template uses
+a table and each issue form uses one line per pair.
 
 ### Rely on the optional prompts section
 

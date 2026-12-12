@@ -112,8 +112,8 @@ section of the pull request template. Tick exactly one of these two:
 `AI-assisted pull request`.
 
 If AI helped, name the harness (the app, CLI or extension) and the model it used in the
-pull request or issue form. Include the version when shown. For multiple tools, pair each
-one with its model. Write "unknown" if the tool does not show the model.
+pull request or issue form. Include the version when shown. For one model, that is enough. For multiple
+models, list each on its own line with its task, including subagent work and review. Write "unknown" if the tool does not show the model.
 
 If AI helped, the collapsed block `AI prompts / session logs` below those two choices is optional,
 but it helps the review a lot. Paste into its text block a short trace of the agent session: the
