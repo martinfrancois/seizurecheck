@@ -16,8 +16,9 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   claim, compare the same workload on both revisions and check both reports and exit codes.
 - Follow the [review and AI disclosure rules](docs/agents/default-workflow.md#the-ai-part-of-the-pull-request-template).
   Give the harness and model. For multiple models, say what each did, including subagent work and review.
-  Leave an outside author's personal confirmation to them
-  unless they explicitly confirm their review and ask you to tick it.
+  Maintainers and their agents never tick an outside author's personal confirmation. Only the
+  author's own agent may do so, after the author explicitly confirms reading and understanding
+  every change and gives permission to tick the box.
 - Read the published body back. Check the issue link, evidence and declarations survived.
 
 ## Rules for every change
