@@ -655,15 +655,14 @@ impl Analyzer {
             frame: self.gate.position(number),
             timestamp,
         });
-        let bounds = match self.ledger.as_deref_mut() {
-            Some(ledger) => ledger.hold(number, reported, result),
-            None => result,
-        };
-        let Some(bounds) = bounds else {
-            self.unresolved |= self.ledger.is_none();
-            return;
-        };
-        track_bounds(&mut self.rules, number, reported, pixels, &bounds);
+        if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.hold(number, reported, result);
+            self.drain_ledger();
+        } else if let Some(bounds) = result {
+            track_bounds(&mut self.rules, number, reported, pixels, &bounds);
+        } else {
+            self.unresolved = true;
+        }
     }
 
     /// Chooses which stages this worker measures.

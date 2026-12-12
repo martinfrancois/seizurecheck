@@ -88,7 +88,7 @@ struct Candidate {
     planes: Vec<(Arc<Vec<u32>>, CriticalDifference)>,
 }
 
-/// One frame from the first inconclusive one on.
+/// A frame waiting for the following picture or for its detailed measurement.
 #[derive(Debug)]
 struct Entry {
     number: u32,
@@ -132,6 +132,8 @@ struct Checkpoint {
 pub(super) struct Ledger {
     rule_sets: Vec<RuleSet>,
     viewing_condition: ViewingCondition,
+    /// A repeat can establish a held pattern on the preceding picture.
+    pending: Option<Entry>,
     backlog: VecDeque<Entry>,
     replayed: BTreeMap<u32, Replayed>,
     stretches: Vec<Stretch>,
@@ -158,7 +160,8 @@ pub(super) struct Ledger {
 
 impl Ledger {
     pub(super) fn detailed_run(&self) -> bool {
-        self.backlog.len() >= 3
+        self.pending.is_none()
+            && self.backlog.len() >= 3
             && self
                 .backlog
                 .iter()
@@ -183,25 +186,34 @@ impl Ledger {
                 .is_none_or(|s| s.last_inconclusive < from)
     }
 
-    /// Gives back `bounds` to apply now, or holds them back behind an earlier frame that waits.
+    /// Wait one picture before accepting a bound, even for an empty map.
     pub(super) fn hold(
         &mut self,
         number: u32,
         reported: bool,
         bounds: Option<Vec<(Dropped, u64, u64)>>,
-    ) -> Option<Vec<(Dropped, u64, u64)>> {
-        if bounds.is_some() && self.backlog.is_empty() {
-            return bounds;
-        }
-        if bounds.is_none() {
-            self.note_inconclusive(number);
-        }
-        self.backlog.push_back(Entry {
+    ) {
+        let entry = Entry {
             number,
             reported,
             bounds,
-        });
-        None
+        };
+        if entry.bounds.is_some() {
+            self.pending = Some(entry);
+        } else {
+            self.note_inconclusive(number);
+            self.backlog.push_back(entry);
+        }
+    }
+
+    fn release_previous(&mut self, may_be_held: bool) {
+        if let Some(mut entry) = self.pending.take() {
+            if may_be_held {
+                entry.bounds = None;
+                self.note_inconclusive(entry.number);
+            }
+            self.backlog.push_back(entry);
+        }
     }
 
     fn note_inconclusive(&mut self, number: u32) {
@@ -262,6 +274,7 @@ impl Analyzer {
         self.ledger = Some(Box::new(Ledger {
             rule_sets: rule_sets.to_vec(),
             viewing_condition,
+            pending: None,
             backlog: VecDeque::new(),
             replayed: BTreeMap::new(),
             stretches: Vec::new(),
@@ -404,6 +417,9 @@ impl Analyzer {
                 ledger.restart = Some((candidate.number, candidate.before));
             }
         }
+        // An inconclusive repeat can establish a hold on the preceding picture.
+        // Include that picture in replay from the same restart as the repeat.
+        ledger.release_previous(!certified && snapshots.iter().any(|snap| snap.repeated));
         ledger.previous = after;
     }
 
@@ -912,7 +928,7 @@ impl Analyzer {
 
     /// Hands the held-back results to the rule sets in frame order, up to the first frame
     /// that still waits for its detailed patterns.
-    fn drain_ledger(&mut self) {
+    pub(super) fn drain_ledger(&mut self) {
         let Some(ledger) = self.ledger.as_deref_mut() else {
             return;
         };
@@ -939,6 +955,9 @@ impl Analyzer {
     /// Whether every held-back result reached the rule sets. Drops what the replay kept.
     pub(super) fn settle_replay(&mut self) -> bool {
         self.flush_async_pattern_bounds();
+        if let Some(ledger) = self.ledger.as_mut() {
+            ledger.release_previous(false);
+        }
         self.drain_ledger();
         self.ledger
             .take()

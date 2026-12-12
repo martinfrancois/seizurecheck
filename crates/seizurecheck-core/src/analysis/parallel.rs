@@ -645,15 +645,22 @@ mod tests {
         let expected = direct.finish().unwrap();
         for threads in [1, 4, 8, 24] {
             let mut analysis = ParallelAnalyzer::new(
-                &rules, ViewingCondition::Default, format,
-                NonZeroUsize::new(threads).unwrap(), true, 1 << 24,
-            ).unwrap();
-            analysis.feed(|offer| {
-                for (index, frame) in frames.iter().enumerate() {
-                    let next = frames.get(index + 1).map(Frame::timestamp);
-                    assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
-                }
-            }).unwrap();
+                &rules,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(threads).unwrap(),
+                true,
+                1 << 24,
+            )
+            .unwrap();
+            analysis
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                })
+                .unwrap();
             let stretches = analysis.replay_stretches(None);
             assert_eq!(!stretches.is_empty(), threads >= 4);
             for (first, last) in stretches {
@@ -904,6 +911,97 @@ mod tests {
                 }
             })
             .unwrap();
+    }
+
+    #[test]
+    fn replay_includes_the_first_picture_of_a_textured_hold() {
+        let format = FrameFormat {
+            width: 120,
+            height: 360,
+            ..*pictures(false)[0].format()
+        };
+        let time_base = TimeBase::new(1, 2).unwrap();
+        // The grain from tests/pattern/textured.rs breaks the ordinary scan chains.
+        // A repeat reveals a stationary pattern starting in the preceding picture.
+        let stripes: Vec<_> = (0..120 * 360_u32)
+            .flat_map(|i| {
+                let (x, y) = (i % 120, i / 120);
+                let mut bits = (x + y * 640 + 37).wrapping_mul(0x7feb_352d);
+                bits = (bits ^ (bits >> 15)).wrapping_mul(0x846c_a68b);
+                let level = match ((x / 10).is_multiple_of(2), bits >> 31 != 0) {
+                    (true, true) => 255,
+                    (true, false) => 190,
+                    (false, true) => 100,
+                    (false, false) => 0,
+                };
+                [level; 3]
+            })
+            .collect();
+        let frames: Vec<_> = (0..5)
+            .map(|pts| {
+                let rgb = if pts == 2 {
+                    vec![0; stripes.len()]
+                } else {
+                    stripes.clone()
+                };
+                Frame::new(format, Timestamp { pts, time_base }, Pixels::PackedRgb(rgb)).unwrap()
+            })
+            .collect();
+        let rules = [OFCOM_ANNEX_1];
+        let mut direct = Analyzer::new(&rules, ViewingCondition::Default, format).unwrap();
+        for frame in &frames {
+            direct.push(frame).unwrap();
+        }
+        let expected = direct.finish().unwrap();
+        let spans = |analysis: &Analysis| {
+            analysis.results[0]
+                .pattern
+                .as_ref()
+                .unwrap()
+                .failures
+                .iter()
+                .map(|f| (f.onset.frame, f.start.frame, f.end.frame))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(spans(&expected), [(0, 0, 1), (3, 3, 4)]);
+        for threads in [4, 16] {
+            let mut parallel = ParallelAnalyzer::new(
+                &rules,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(threads).unwrap(),
+                true,
+                1 << 24,
+            )
+            .unwrap();
+            if threads == 4 {
+                source(&mut parallel, &frames);
+                for (first, last) in parallel.replay_stretches(None) {
+                    for position in first..=last {
+                        parallel.replay(position, &frames[usize::try_from(position).unwrap()]);
+                    }
+                }
+            } else {
+                parallel.keep_recent(1 << 24);
+                parallel
+                    .feed_with_pictures(
+                        |offer| {
+                            for (i, frame) in frames.iter().enumerate() {
+                                let next = frames.get(i + 1).map(Frame::timestamp);
+                                assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                            }
+                        },
+                        |_, _| {},
+                    )
+                    .unwrap();
+                let mut starts = Vec::new();
+                parallel.replay_recent(None, |position, _| starts.push(position));
+                assert_eq!(starts, [0, 3]);
+            }
+            let actual = parallel.finish(None).unwrap().unwrap();
+            assert_eq!(spans(&actual), spans(&expected));
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]
