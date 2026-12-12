@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, Ordering},
     mpsc,
 };
 
@@ -86,48 +86,31 @@ struct WorkerScratch {
     prescan: PreScanScratch,
 }
 
+// A worker owns one scratch set from submission until it returns that set.
+// The same lock protects the last pop and the return, so a new job either
+// starts a worker or finds one that will still check the queue.
+struct Work {
+    jobs: VecDeque<PreScanJob>,
+    idle: Vec<WorkerScratch>,
+}
+
 struct SharedState {
     width: usize,
     max_concurrent: usize,
-    queue: Mutex<VecDeque<PreScanJob>>,
-    scratches: Mutex<Vec<WorkerScratch>>,
-    running: AtomicUsize,
+    work: Mutex<Work>,
     cancel: AtomicBool,
     detailed: AtomicBool,
     tx: mpsc::Sender<PreScanOut>,
 }
 
 impl SharedState {
-    /// Counts one more running worker unless `max_concurrent` already run.
-    fn claim_worker(&self) -> bool {
-        let mut current = self.running.load(Ordering::Acquire);
-        while current < self.max_concurrent {
-            match self.running.compare_exchange_weak(
-                current,
-                current + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return true,
-                Err(actual) => current = actual,
-            }
-        }
-        false
-    }
-
-    fn pop_job(&self) -> Option<PreScanJob> {
-        self.queue
+    fn enqueue(&self, job: PreScanJob) -> Option<WorkerScratch> {
+        let mut work = self
+            .work
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .pop_front()
-    }
-
-    fn has_jobs(&self) -> bool {
-        !self
-            .queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        work.jobs.push_back(job);
+        work.idle.pop()
     }
 }
 
@@ -163,9 +146,15 @@ impl AsyncPatternBounds {
             shared: Arc::new(SharedState {
                 width,
                 max_concurrent,
-                queue: Mutex::new(VecDeque::with_capacity(max_in_flight)),
-                scratches: Mutex::new(Vec::with_capacity(max_concurrent)),
-                running: AtomicUsize::new(0),
+                work: Mutex::new(Work {
+                    jobs: VecDeque::with_capacity(max_in_flight),
+                    idle: (0..max_concurrent)
+                        .map(|_| WorkerScratch {
+                            bands: Bands::new(width),
+                            prescan: PreScanScratch::default(),
+                        })
+                        .collect(),
+                }),
                 cancel: AtomicBool::new(false),
                 detailed: AtomicBool::new(false),
                 tx: done_tx,
@@ -212,21 +201,9 @@ impl AsyncPatternBounds {
             );
             return;
         }
-        {
-            let mut guard = self
-                .shared
-                .queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.push_back(job);
-        }
-        self.maybe_spawn_worker();
-    }
-
-    fn maybe_spawn_worker(&self) {
-        if self.shared.claim_worker() {
+        if let Some(scratch) = self.shared.enqueue(job) {
             let shared = Arc::clone(&self.shared);
-            self.bands.spawn(move || drain_worker(&shared));
+            self.bands.spawn(move || drain_worker(&shared, scratch));
         }
     }
 
@@ -269,33 +246,18 @@ impl Drop for AsyncPatternBounds {
     }
 }
 
-fn drain_worker(shared: &SharedState) {
-    let taken = shared
-        .scratches
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .pop();
-    let mut scratch = taken.unwrap_or_else(|| WorkerScratch {
-        bands: Bands::new(shared.width),
-        prescan: PreScanScratch::default(),
-    });
+fn drain_worker(shared: &SharedState, mut scratch: WorkerScratch) {
     loop {
-        while let Some(job) = shared.pop_job() {
-            pre_scan_job(shared, job, &mut scratch);
-        }
-        shared.running.fetch_sub(1, Ordering::AcqRel);
-        // A job queued after the last pop may have seen this worker as running and
-        // started no other, so the worker takes it unless another one already runs.
-        if !shared.has_jobs() || !shared.claim_worker() {
-            break;
-        }
-    }
-    let mut pool = shared
-        .scratches
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if pool.len() < shared.max_concurrent {
-        pool.push(scratch);
+        let mut work = shared
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(job) = work.jobs.pop_front() else {
+            work.idle.push(scratch);
+            return;
+        };
+        drop(work);
+        pre_scan_job(shared, job, &mut scratch);
     }
 }
 
@@ -423,4 +385,43 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         cancelled: false,
         restart: job.restart,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AsyncPatternBounds, Bands, PreScanJob, Timestamp, drain_worker};
+    use crate::frame::TimeBase;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_replacement_worker_reuses_the_returned_scratch() {
+        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)));
+        let shared = &pool.shared;
+        let job = |number| PreScanJob {
+            number,
+            timestamp: Timestamp {
+                pts: i64::from(number),
+                time_base: TimeBase::new(1, 25).unwrap(),
+            },
+            offered_end: None,
+            snapshots: Vec::new(),
+            plans: Vec::new(),
+            limits: Arc::from([]),
+            pixels: 256,
+            restart: None,
+        };
+        // Hold both workers before either runs. The third job must wait.
+        let mut first = shared.enqueue(job(1)).unwrap();
+        let second = shared.enqueue(job(2)).unwrap();
+        assert!(shared.enqueue(job(3)).is_none());
+        first.prescan.dot_rows.push(42);
+        drain_worker(shared, first);
+        let replacement = shared.enqueue(job(4)).unwrap();
+        assert_eq!(replacement.prescan.dot_rows, [42]);
+        assert!(shared.enqueue(job(5)).is_none());
+        drain_worker(shared, second);
+        drain_worker(shared, replacement);
+        let completed: Vec<_> = pool.rx.try_iter().map(|out| out.number).collect();
+        assert_eq!(completed, [1, 2, 3, 4, 5]);
+    }
 }
