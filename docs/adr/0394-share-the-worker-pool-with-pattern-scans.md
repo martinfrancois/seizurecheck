@@ -34,6 +34,16 @@ results tagged by frame. The analyzer applies the results in frame order
 before advancing the pattern history. The same separation works for Ofcom
 alone because its flash and spatial checks use different state.
 
+The flash pass separates eligibility, selection of histories and counters,
+and reduction of the results into frame totals. The band loop in
+`measure_and_detect_fused` stays together under the exception in
+[ADR 0310](0310-long-functions-are-split-where-each-part-can-be-checked-alone.md).
+The jobs borrow disjoint slices of the same frame planes. Each worker
+converts one band, measures it and uses those measurements for detection
+and counting before returning the slices. Splitting these steps into
+separate dispatches would require a barrier and another read of every
+band at each step. Only the ordered reduction updates the frame summaries.
+
 ### Consequences
 
 The parallel path needs at least four threads, distinct rules and progressive

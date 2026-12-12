@@ -852,6 +852,182 @@ impl RedDetectionStage {
     }
 }
 
+struct PhotoMeta<'a> {
+    photometer: &'a Photometer,
+    table_256: &'a [u32; 256],
+    classes_8: [u8; 256],
+    cutoffs: Vec<u32>,
+    earlier_lum: &'a [(FrameNumber, Arc<Vec<u32>>)],
+    earlier_red: &'a [(FrameNumber, Arc<Vec<bool>>)],
+    prev_lum: Option<&'a [u32]>,
+    prev_red: Option<&'a [bool]>,
+}
+
+struct FusedBandOut {
+    band: usize,
+    same_code: bool,
+    photo_stats: Vec<PhotometryBandStats>,
+    det_any: Vec<bool>,
+    det_gradual: Vec<bool>,
+    det_counts: Vec<[usize; 2]>,
+    red_out: Vec<(red::Detected, [usize; 2])>,
+    count_recorded: Vec<Option<Recorded>>,
+    scene_counts: Vec<(u64, u64)>,
+}
+
+struct FusedPlan {
+    window_from: FrameNumber,
+    counting_for: Vec<usize>,
+    count_merge_froms: Vec<Option<FrameNumber>>,
+    photo_burst_limit: Vec<Option<(AreaLimit, u64)>>,
+    was_standing_in: Vec<bool>,
+    det_froms: Vec<FrameNumber>,
+    red_froms: Vec<FrameNumber>,
+    det_needs_counts: Vec<bool>,
+    red_needs_count: Vec<bool>,
+}
+
+struct FrameTotals {
+    all_same_code: bool,
+    photo_min: Vec<u32>,
+    photo_max: Vec<u32>,
+    photo_any_red: Vec<bool>,
+    photo_same_lum: Vec<bool>,
+    photo_min_ge: Vec<Vec<u32>>,
+    photo_band_max: Vec<Vec<u32>>,
+    photo_band_red: Vec<Vec<bool>>,
+    photo_changed_bounds: Vec<Option<Bounds>>,
+    det_band_any: Vec<Vec<bool>>,
+    det_band_gradual: Vec<Vec<bool>>,
+    det_total_counts: Vec<[usize; 2]>,
+    red_band_any: Vec<Vec<bool>>,
+    red_total_counts: Vec<[usize; 2]>,
+    red_against_black: Vec<bool>,
+    fused_count_records: Vec<Vec<(usize, Recorded)>>,
+    fused_scene_totals: Vec<(u64, u64)>,
+}
+
+impl FrameTotals {
+    /// Reduce in picture order so each stage sees its bands in the same order
+    /// regardless of which worker completed first.
+    fn collect(
+        results: Vec<FusedBandOut>,
+        photo_metas: &[PhotoMeta<'_>],
+        has_previous: bool,
+        num_dets: usize,
+        num_reds: usize,
+        num_fused_counts: usize,
+        scenes: usize,
+    ) -> Self {
+        let num_bands = results.len();
+        let num_photos = photo_metas.len();
+        let all_same_code = has_previous;
+        let photo_min = vec![u32::MAX; num_photos];
+        let photo_max = vec![0_u32; num_photos];
+        let photo_any_red = vec![false; num_photos];
+        let photo_same_lum: Vec<bool> = photo_metas.iter().map(|m| m.prev_lum.is_some()).collect();
+        let photo_min_ge: Vec<Vec<u32>> = photo_metas
+            .iter()
+            .map(|m| vec![u32::MAX; m.cutoffs.len()])
+            .collect();
+        let photo_band_max: Vec<Vec<u32>> = (0..num_photos)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let photo_band_red: Vec<Vec<bool>> = (0..num_photos)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let photo_changed_bounds: Vec<Option<Bounds>> = vec![None; num_photos];
+        let det_band_any: Vec<Vec<bool>> = (0..num_dets)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let det_band_gradual: Vec<Vec<bool>> = (0..num_dets)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let det_total_counts: Vec<[usize; 2]> = vec![[0; 2]; num_dets];
+        let red_band_any: Vec<Vec<bool>> = (0..num_reds)
+            .map(|_| Vec::with_capacity(num_bands))
+            .collect();
+        let red_total_counts = vec![[0_usize; 2]; num_reds];
+        let red_against_black = vec![false; num_reds];
+        let fused_count_records: Vec<Vec<(usize, Recorded)>> =
+            (0..num_fused_counts).map(|_| Vec::new()).collect();
+        let fused_scene_totals: Vec<(u64, u64)> = vec![(0, 0); scenes];
+
+        let mut totals = Self {
+            all_same_code,
+            photo_min,
+            photo_max,
+            photo_any_red,
+            photo_same_lum,
+            photo_min_ge,
+            photo_band_max,
+            photo_band_red,
+            photo_changed_bounds,
+            det_band_any,
+            det_band_gradual,
+            det_total_counts,
+            red_band_any,
+            red_total_counts,
+            red_against_black,
+            fused_count_records,
+            fused_scene_totals,
+        };
+        for out in results {
+            totals.include(out);
+        }
+        totals
+    }
+
+    fn include(&mut self, out: FusedBandOut) {
+        let band_idx = out.band;
+        self.all_same_code &= out.same_code;
+        for (pi, (mn, mx, band_red, band_same, minima, band_changed)) in
+            out.photo_stats.into_iter().enumerate()
+        {
+            self.photo_min[pi] = self.photo_min[pi].min(mn);
+            self.photo_max[pi] = self.photo_max[pi].max(mx);
+            self.photo_any_red[pi] |= band_red;
+            self.photo_same_lum[pi] &= band_same;
+            self.photo_band_max[pi].push(mx);
+            self.photo_band_red[pi].push(band_red);
+            if let Some(b) = band_changed {
+                self.photo_changed_bounds[pi] =
+                    Some(self.photo_changed_bounds[pi].map_or(b, |prev| prev.union(b)));
+            }
+            for (acc, m) in self.photo_min_ge[pi].iter_mut().zip(minima) {
+                *acc = (*acc).min(m);
+            }
+        }
+        for (di, ((flag, grad), [r, f])) in out
+            .det_any
+            .into_iter()
+            .zip(out.det_gradual)
+            .zip(out.det_counts)
+            .enumerate()
+        {
+            self.det_band_any[di].push(flag);
+            self.det_band_gradual[di].push(grad);
+            self.det_total_counts[di][0] += r;
+            self.det_total_counts[di][1] += f;
+        }
+        for (ri, (found, count)) in out.red_out.into_iter().enumerate() {
+            self.red_band_any[ri].push(found.any);
+            self.red_total_counts[ri][0] += count[0];
+            self.red_total_counts[ri][1] += count[1];
+            self.red_against_black[ri] |= found.against_black;
+        }
+        for (fc_idx, rec) in out.count_recorded.into_iter().enumerate() {
+            if let Some(rec) = rec {
+                self.fused_count_records[fc_idx].push((band_idx, rec));
+            }
+        }
+        for (fs_idx, (br, bf)) in out.scene_counts.into_iter().enumerate() {
+            self.fused_scene_totals[fs_idx].0 += br;
+            self.fused_scene_totals[fs_idx].1 += bf;
+        }
+    }
+}
+
 impl Analyzer {
     /// The index of the photometry stage for `model`, added when no rule set
     /// before asked for it.
@@ -1104,6 +1280,113 @@ impl Analyzer {
         self.ever_non_grey |= any_non_grey;
     }
 
+    fn supports_fused_pass(&self, frame: &Frame) -> bool {
+        self.ever_non_grey
+            && self.before_sdr_numbers.is_none()
+            && matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
+            && !self.photometries.is_empty()
+            && frame.height() > 0
+            && self
+                .photometries
+                .iter()
+                .all(|p| p.saturated_red_in_bt709.is_none() && p.photometer.has_fast_own_8())
+            && self.red_detections.iter().all(|r| r.test == RedTest::Own)
+            && matches!(self.code_values, CodeValueHistory::Eight(_))
+    }
+
+    fn plan_fused_pass(&mut self, number: FrameNumber) -> FusedPlan {
+        let num_photos = self.photometries.len();
+        let num_dets = self.detections.len();
+        let num_reds = self.red_detections.len();
+        // The fused pass advances the stand-in before the new luminance bounds
+        // are known. Copy the previous turning points while they still agree.
+        // detect_turns shares only pixels whose actual extrema match.
+        for index in 0..self.detections.len() {
+            if self.detections[index].luminance_transition == LuminanceTransition::AdjacentExtrema
+                && let Some(peer) = self.detections[index].stand_in.take()
+            {
+                self.detections[index].extrema = self.detections[peer.index].extrema.clone();
+            }
+        }
+        // Detach any merging counting stages whose merge window opens on this frame
+        // before splitting counters into per-band rings.
+        self.part_from_stand_ins(number);
+        let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
+        let counting_for = self.countings_for();
+        let count_merge_froms: Vec<Option<FrameNumber>> = self
+            .countings
+            .iter()
+            .map(|c| {
+                c.merge_interval()
+                    .map(|iv| self.clock.oldest_within(iv, Edge::Inside))
+            })
+            .collect();
+        let mut photo_burst_limit: Vec<Option<(AreaLimit, u64)>> = vec![None; num_photos];
+        for rule in &self.rules {
+            if rule.small_bursts.is_some() {
+                let det = &self.detections[detection_for(&self.detections, rule.detection)];
+                let region_pixels = rule
+                    .window
+                    .map_or_else(|| frame_pixels(self.frame), Window::pixels);
+                photo_burst_limit[det.photometry]
+                    .get_or_insert((rule.rule_set.luminance_flash.area, region_pixels));
+            }
+        }
+
+        let was_standing_in: Vec<bool> = self
+            .detections
+            .iter()
+            .map(|d| d.stand_in.is_some())
+            .collect();
+        let det_froms: Vec<FrameNumber> = self
+            .detections
+            .iter()
+            .map(|d| oldest_frame_compared(&self.clock, d.lookback))
+            .collect();
+        let red_froms: Vec<FrameNumber> = self
+            .red_detections
+            .iter()
+            .map(|r| oldest_frame_compared(&self.clock, r.lookback))
+            .collect();
+
+        // Determine which detection/red stages actually have consumers needing exact
+        // direction/transition counts (FinePattern, SynchronyGate, RedCohorts).
+        let mut det_needs_counts = vec![false; num_dets];
+        for stage in &self.countings {
+            if !stage.is_admit_all()
+                && let Detection::Luminance(di) = stage.detection
+            {
+                det_needs_counts[di] = true;
+                if let Some(peer) = self.detections[di].peer {
+                    det_needs_counts[peer.index] = true;
+                }
+            }
+        }
+        let mut red_needs_count = vec![false; num_reds];
+        for stage in &self.countings {
+            if !stage.is_admit_all()
+                && let Detection::Red(ri) = stage.detection
+            {
+                red_needs_count[ri] = true;
+            }
+        }
+        for cohort in &self.red_cohorts {
+            red_needs_count[cohort.settings.detection] = true;
+        }
+
+        FusedPlan {
+            window_from,
+            counting_for,
+            count_merge_froms,
+            photo_burst_limit,
+            was_standing_in,
+            det_froms,
+            red_froms,
+            det_needs_counts,
+            red_needs_count,
+        }
+    }
+
     /// Fuses Y'CbCr-to-R'G'B' conversion, all 8-bit own-primaries photometry
     /// stages (including 16×16 block envelopes), all active luminance detections
     /// (with per-band peer reuse), and all red detections into a single 68-band
@@ -1112,7 +1395,7 @@ impl Analyzer {
     /// content, BT.709 secondary red test, or packed RGB).
     #[expect(
         clippy::too_many_lines,
-        reason = "single fused per-band pipeline uniting conversion, photometry, luminance and red detection"
+        reason = "the band jobs borrow the same frame planes for conversion, photometry and detection until the dispatch joins, as described in ADR 0394"
     )]
     pub(super) fn measure_and_detect_fused(
         &mut self,
@@ -1120,16 +1403,6 @@ impl Analyzer {
         number: FrameNumber,
         keep_from: FrameNumber,
     ) -> bool {
-        struct PhotoMeta<'a> {
-            photometer: &'a Photometer,
-            table_256: &'a [u32; 256],
-            classes_8: [u8; 256],
-            cutoffs: Vec<u32>,
-            earlier_lum: &'a [(FrameNumber, Arc<Vec<u32>>)],
-            earlier_red: &'a [(FrameNumber, Arc<Vec<bool>>)],
-            prev_lum: Option<&'a [u32]>,
-            prev_red: Option<&'a [bool]>,
-        }
         struct DetMeta {
             photometry: usize,
             critical: CriticalDifference,
@@ -1198,56 +1471,20 @@ impl Analyzer {
             counts: Vec<BandRing<'a>>,
             tiers: Vec<StrengthBand<'a>>,
         }
-        struct FusedBandOut {
-            band: usize,
-            same_code: bool,
-            photo_stats: Vec<PhotometryBandStats>,
-            det_any: Vec<bool>,
-            det_gradual: Vec<bool>,
-            det_counts: Vec<[usize; 2]>,
-            red_out: Vec<(red::Detected, [usize; 2])>,
-            count_recorded: Vec<Option<Recorded>>,
-            scene_counts: Vec<(u64, u64)>,
-        }
-        if !self.ever_non_grey
-            || self.before_sdr_numbers.is_some()
-            || !matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
-            || self.photometries.is_empty()
-            || frame.height() == 0
-            || !self
-                .photometries
-                .iter()
-                .all(|p| p.saturated_red_in_bt709.is_none() && p.photometer.has_fast_own_8())
-            || !self.red_detections.iter().all(|r| r.test == RedTest::Own)
-        {
+        if !self.supports_fused_pass(frame) {
             return false;
         }
-        let CodeValueHistory::Eight(_) = &self.code_values else {
-            return false;
-        };
-        // The fused pass advances the stand-in before the new luminance bounds
-        // are known. Copy the previous turning points while they still agree.
-        // detect_turns shares only pixels whose actual extrema match.
-        for index in 0..self.detections.len() {
-            if self.detections[index].luminance_transition == LuminanceTransition::AdjacentExtrema
-                && let Some(peer) = self.detections[index].stand_in.take()
-            {
-                self.detections[index].extrema = self.detections[peer.index].extrema.clone();
-            }
-        }
-        // Detach any merging counting stages whose merge window opens on this frame
-        // before splitting counters into per-band rings.
-        self.part_from_stand_ins(number);
-        let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
-        let counting_for = self.countings_for();
-        let count_merge_froms: Vec<Option<FrameNumber>> = self
-            .countings
-            .iter()
-            .map(|c| {
-                c.merge_interval()
-                    .map(|iv| self.clock.oldest_within(iv, Edge::Inside))
-            })
-            .collect();
+        let FusedPlan {
+            window_from,
+            counting_for,
+            count_merge_froms,
+            photo_burst_limit,
+            was_standing_in,
+            det_froms,
+            red_froms,
+            det_needs_counts,
+            red_needs_count,
+        } = self.plan_fused_pass(number);
         let width = frame.width();
         let height = frame.height();
         let pixels = width * height;
@@ -1258,34 +1495,6 @@ impl Analyzer {
         let num_photos = self.photometries.len();
         let num_dets = self.detections.len();
         let num_reds = self.red_detections.len();
-
-        let mut photo_burst_limit: Vec<Option<(AreaLimit, u64)>> = vec![None; num_photos];
-        for rule in &self.rules {
-            if rule.small_bursts.is_some() {
-                let det = &self.detections[detection_for(&self.detections, rule.detection)];
-                let region_pixels = rule
-                    .window
-                    .map_or_else(|| frame_pixels(self.frame), Window::pixels);
-                photo_burst_limit[det.photometry]
-                    .get_or_insert((rule.rule_set.luminance_flash.area, region_pixels));
-            }
-        }
-
-        let was_standing_in: Vec<bool> = self
-            .detections
-            .iter()
-            .map(|d| d.stand_in.is_some())
-            .collect();
-        let det_froms: Vec<FrameNumber> = self
-            .detections
-            .iter()
-            .map(|d| oldest_frame_compared(&self.clock, d.lookback))
-            .collect();
-        let red_froms: Vec<FrameNumber> = self
-            .red_detections
-            .iter()
-            .map(|r| oldest_frame_compared(&self.clock, r.lookback))
-            .collect();
 
         let CodeValueHistory::Eight(code_history) = &mut self.code_values else {
             unreachable!("checked Eight above");
@@ -1475,31 +1684,6 @@ impl Analyzer {
             photo_lum_iters.push(self.bands.of_mut(now_lum));
             photo_red_iters.push(self.bands.of_mut(now_red));
             photo_blk_iters.push(Arc::make_mut(&mut p.block_ranges).chunks_mut(block_cols));
-        }
-
-        // Determine which detection/red stages actually have consumers needing exact
-        // direction/transition counts (FinePattern, SynchronyGate, RedCohorts).
-        let mut det_needs_counts = vec![false; num_dets];
-        for stage in &self.countings {
-            if !stage.is_admit_all()
-                && let Detection::Luminance(di) = stage.detection
-            {
-                det_needs_counts[di] = true;
-                if let Some(peer) = self.detections[di].peer {
-                    det_needs_counts[peer.index] = true;
-                }
-            }
-        }
-        let mut red_needs_count = vec![false; num_reds];
-        for stage in &self.countings {
-            if !stage.is_admit_all()
-                && let Detection::Red(ri) = stage.detection
-            {
-                red_needs_count[ri] = true;
-            }
-        }
-        for cohort in &self.red_cohorts {
-            red_needs_count[cohort.settings.detection] = true;
         }
 
         // Split detection stages into per-band mutable slice iterators.
@@ -2484,88 +2668,33 @@ impl Analyzer {
             }
         });
 
-        // Fold per-band results into stage summaries.
-        let mut all_same_code = prev_code_all.is_some();
-        let mut photo_min = vec![u32::MAX; num_photos];
-        let mut photo_max = vec![0_u32; num_photos];
-        let mut photo_any_red = vec![false; num_photos];
-        let mut photo_same_lum: Vec<bool> =
-            photo_metas.iter().map(|m| m.prev_lum.is_some()).collect();
-        let mut photo_min_ge: Vec<Vec<u32>> = photo_metas
-            .iter()
-            .map(|m| vec![u32::MAX; m.cutoffs.len()])
-            .collect();
-        let mut photo_band_max: Vec<Vec<u32>> = (0..num_photos)
-            .map(|_| Vec::with_capacity(num_bands))
-            .collect();
-        let mut photo_band_red: Vec<Vec<bool>> = (0..num_photos)
-            .map(|_| Vec::with_capacity(num_bands))
-            .collect();
-        let mut photo_changed_bounds: Vec<Option<Bounds>> = vec![None; num_photos];
-        let mut det_band_any: Vec<Vec<bool>> = (0..num_dets)
-            .map(|_| Vec::with_capacity(num_bands))
-            .collect();
-        let mut det_band_gradual: Vec<Vec<bool>> = (0..num_dets)
-            .map(|_| Vec::with_capacity(num_bands))
-            .collect();
-        let mut det_total_counts: Vec<[usize; 2]> = vec![[0; 2]; num_dets];
-        let mut red_band_any: Vec<Vec<bool>> = (0..num_reds)
-            .map(|_| Vec::with_capacity(num_bands))
-            .collect();
-        let mut red_total_counts = vec![[0_usize; 2]; num_reds];
-        let mut red_against_black = vec![false; num_reds];
-        let mut fused_count_records: Vec<Vec<(usize, Recorded)>> =
-            (0..num_fused_counts).map(|_| Vec::new()).collect();
-        let mut fused_scene_totals: Vec<(u64, u64)> = vec![(0, 0); fused_scene_metas.len()];
-
-        for out in results {
-            let band_idx = out.band;
-            all_same_code &= out.same_code;
-            for (pi, (mn, mx, band_red, band_same, minima, band_changed)) in
-                out.photo_stats.into_iter().enumerate()
-            {
-                photo_min[pi] = photo_min[pi].min(mn);
-                photo_max[pi] = photo_max[pi].max(mx);
-                photo_any_red[pi] |= band_red;
-                photo_same_lum[pi] &= band_same;
-                photo_band_max[pi].push(mx);
-                photo_band_red[pi].push(band_red);
-                if let Some(b) = band_changed {
-                    photo_changed_bounds[pi] =
-                        Some(photo_changed_bounds[pi].map_or(b, |prev| prev.union(b)));
-                }
-                for (acc, m) in photo_min_ge[pi].iter_mut().zip(minima) {
-                    *acc = (*acc).min(m);
-                }
-            }
-            for (di, ((flag, grad), [r, f])) in out
-                .det_any
-                .into_iter()
-                .zip(out.det_gradual)
-                .zip(out.det_counts)
-                .enumerate()
-            {
-                det_band_any[di].push(flag);
-                det_band_gradual[di].push(grad);
-                det_total_counts[di][0] += r;
-                det_total_counts[di][1] += f;
-            }
-            for (ri, (found, count)) in out.red_out.into_iter().enumerate() {
-                red_band_any[ri].push(found.any);
-                red_total_counts[ri][0] += count[0];
-                red_total_counts[ri][1] += count[1];
-                red_against_black[ri] |= found.against_black;
-            }
-            for (fc_idx, rec) in out.count_recorded.into_iter().enumerate() {
-                if let Some(rec) = rec {
-                    fused_count_records[fc_idx].push((band_idx, rec));
-                }
-            }
-            for (fs_idx, (br, bf)) in out.scene_counts.into_iter().enumerate() {
-                fused_scene_totals[fs_idx].0 += br;
-                fused_scene_totals[fs_idx].1 += bf;
-            }
-        }
+        let FrameTotals {
+            all_same_code,
+            photo_min,
+            photo_max,
+            photo_any_red,
+            photo_same_lum,
+            mut photo_min_ge,
+            mut photo_band_max,
+            mut photo_band_red,
+            photo_changed_bounds,
+            mut det_band_any,
+            mut det_band_gradual,
+            det_total_counts,
+            mut red_band_any,
+            red_total_counts,
+            red_against_black,
+            fused_count_records,
+            fused_scene_totals,
+        } = FrameTotals::collect(
+            results,
+            &photo_metas,
+            prev_code_all.is_some(),
+            num_dets,
+            num_reds,
+            num_fused_counts,
+            fused_scene_metas.len(),
+        );
         drop(photo_metas);
 
         self.same_code_values_as_before = all_same_code;
