@@ -70,6 +70,16 @@ and review. Write "unknown" if the tool hides the model. Remove the table if no 
 | --- | --- | --- |
 | | | |
 
+<!--
+Fill this in only if an AI agent files the PR. Human submitters can ignore this comment,
+even if AI helped. Filing agent: replace this comment without asking the author. Give your
+own two estimates from 0 to 100 and one short reason for each. Mention any missing checks.
+Do not count an estimate as a review or approval.
+
+- Change is valuable: NN%. Explain which problem it solves and the evidence.
+- PR quality is sufficient to merge: NN%. Explain the checks, open risks and remaining work.
+-->
+
 <details>
 <summary>AI prompts / session logs (optional, but super helpful)</summary>
 

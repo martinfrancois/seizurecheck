@@ -19,6 +19,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   Maintainers and their agents never tick an outside author's personal confirmation. Only the
   author's own agent may do so, after the author explicitly confirms reading and understanding
   every change and gives permission to tick the box.
+- When you file the PR as an agent, supply the two confidence percentages in the template
+  yourself. Explain each briefly. Never ask a human to supply these estimates.
 - Read the published body back. Check the issue link, evidence and declarations survived.
 
 ## Rules for every change

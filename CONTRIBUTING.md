@@ -115,6 +115,9 @@ If AI helped, name the harness (the app, CLI or extension) and the model it used
 pull request or issue form. Include the version when shown. For one model, that is enough. For multiple
 models, list each on its own line with its task, including subagent work and review. Write "unknown" if the tool does not show the model.
 
+Only an agent filing a pull request supplies confidence percentages for the value of the
+change and its readiness to merge. If you submit the PR yourself, skip both, even if AI helped.
+
 If AI helped, the collapsed block `AI prompts / session logs` below those two choices is optional,
 but it helps the review a lot. Paste into its text block a short trace of the agent session: the
 prompts that caused the change, with typos fixed and the meaning kept, the follow-up prompts that

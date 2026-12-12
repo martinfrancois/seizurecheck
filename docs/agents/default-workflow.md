@@ -86,6 +86,15 @@ both AI choices. If AI helped, name the harness and model. For multiple models, 
 what each did, including subagent work and review. Use "unknown" when the harness hides the model. After publishing, read back the body with `gh pr view <number> --json body`
 and correct any lost fields. Never infer a person's review from a passing check.
 
+When an agent files a PR, it fills in two confidence percentages automatically. Replace the
+template comment with a percentage from 0 to 100 for each question and a short reason.
+
+1. Is the change valuable? Weigh the problem it solves against the cost of maintaining it.
+2. Is the PR good enough to merge? Consider correctness, tests, review findings and missing checks.
+
+Update the estimates when new evidence changes them. They do not grant approval or replace
+the merge checks. A person filing a PR owes neither estimate, even if AI helped.
+
 For a speed claim, compare the same input, build settings, rule sets and thread count on the
 base and proposed revisions. Check that the commands reproduce the stated frame and repeat
 counts. Give both timings and say whether JSON, HTML and exit codes matched. Distinguish a

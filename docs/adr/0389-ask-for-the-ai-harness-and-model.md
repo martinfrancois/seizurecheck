@@ -42,6 +42,11 @@ Agents that submit a body directly need to read the template first.
 [Issue 535](https://github.com/martinfrancois/seizurecheck/issues/535)
 tracks automatic reminders separately.
 
+An agent filing a pull request also estimates the value of the change
+and its readiness to merge separately. A useful change can still lack
+tests. The template keeps these prompts in a comment so a human filing
+a PR has no extra fields to complete. Neither estimate grants approval.
+
 ### Confirmation
 
 Check the pull request template and both issue forms under `.github/`.
