@@ -2257,7 +2257,7 @@ fn shared_turns_and_short_readings_match_the_scalar_rules() {
     });
     let mut seed = 0xbfed_0512_9dad_fc36u64;
     for n in [1usize, 63, 64, 65, 194, 1021] {
-        let [mut older, mut before, mut now] = [(); 3].map(|_| vec![0; n]);
+        let [mut older, mut before, mut now] = [(); 3].map(|()| vec![0; n]);
         let mut split = vec![0; n.div_ceil(64)];
         let mut reference = rules.map(|_| vec![Extrema::default(); n]);
         let mut states = reference.clone();
