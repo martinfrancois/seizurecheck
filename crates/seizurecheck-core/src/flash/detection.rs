@@ -492,7 +492,7 @@ pub(crate) fn detect_with_origins(
 ///
 /// The preceding sample is the pixel's luminance in the frame before, which
 /// the photometry history keeps, so the state does not hold it again.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Extrema {
     low: u32,
     high: u32,
@@ -568,6 +568,21 @@ impl Extrema {
                 self.direction = direction;
                 direction
             }
+        }
+    }
+
+    /// Whether the direction and critical-difference mask keeps a changed sample as a candidate
+    /// for [`Extrema::advance`]. A rejected sample would leave the turning point as it is and
+    /// emit no transition, so measuring a mask means counting the samples this returns `true`
+    /// for. A tie at the current extreme stays a candidate, as does a reversal that reaches the
+    /// critical difference.
+    #[cfg(test)]
+    #[inline]
+    fn masked_candidate(self, now: u32, fast: FastCritical) -> bool {
+        match self.direction {
+            Some(Direction::Rising) => now >= self.high || fast.is_reached(now, self.high),
+            Some(Direction::Falling) => now <= self.low || fast.is_reached(self.low, now),
+            None => true,
         }
     }
 
@@ -827,7 +842,10 @@ fn detect_extrema_band_inner(
 
 #[cfg(test)]
 mod short_lookback_tests {
-    use super::{Extrema, detect, detect_extrema_band, detect_with_origins, measured_at};
+    use super::{
+        Direction, Extrema, FastCritical, detect, detect_extrema_band, detect_with_origins,
+        measured_at,
+    };
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
     use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
@@ -1000,6 +1018,219 @@ mod short_lookback_tests {
                 assert_eq!(fast_tr_org, ref_tr);
                 assert_eq!(fast_tr_plain, ref_tr);
                 assert_eq!(fast_org, ref_org);
+            }
+        }
+    }
+
+    /// The counts a masked detector leaves for the scalar advance on one sequence.
+    #[derive(Default)]
+    struct MaskCounts {
+        changed: u64,
+        candidates: u64,
+        state_updates: u64,
+    }
+
+    /// A dense sequence: most pixels change every frame, and many moves reverse by less than
+    /// the critical difference.
+    fn dense_frames(pixels: usize, count: usize) -> Vec<Vec<u32>> {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let script = [
+            180 * cd,
+            200 * cd,
+            195 * cd,
+            160 * cd,
+            170 * cd,
+            200 * cd,
+            190 * cd,
+            150 * cd,
+            180 * cd,
+            205 * cd,
+            198 * cd,
+            160 * cd,
+            140 * cd,
+            180 * cd,
+            175 * cd,
+            200 * cd,
+        ];
+        (0..count)
+            .map(|frame| {
+                (0..pixels)
+                    .map(|pixel| script[(frame + pixel) % script.len()])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// A sparse sequence: after every pixel rises in the second frame, only a few pixels change,
+    /// mostly by less than the critical difference.
+    fn sparse_frames(pixels: usize, count: usize) -> Vec<Vec<u32>> {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let mut frames = vec![vec![150 * cd; pixels], vec![200 * cd; pixels]];
+        for frame in 2..count {
+            let mut next = frames[frame - 1].clone();
+            for (pixel, value) in next.iter_mut().enumerate() {
+                if (pixel + 3 * frame) % 31 == 0 {
+                    *value = 140 * cd;
+                } else if (pixel * 5 + frame) % 37 == 0 {
+                    *value = 200 * cd;
+                } else if (pixel * 3 + frame) % 7 == 0 {
+                    *value = value.saturating_sub(5 * cd);
+                }
+            }
+            frames.push(next);
+        }
+        frames
+    }
+
+    /// Advances the scalar oracle and a direction-and-critical-difference masked copy of it,
+    /// checks that they stay equal, and counts the changed samples, the candidates the mask
+    /// keeps and the turning points the advance changes.
+    fn measure_masked_updates(
+        name: &str,
+        frames: &[Vec<u32>],
+        critical: CriticalDifference,
+    ) -> MaskCounts {
+        let pixels = frames[0].len();
+        let fast = FastCritical::new(critical);
+        let mut scalar = vec![Extrema::default(); pixels];
+        let mut masked = vec![Extrema::default(); pixels];
+        let mut scalar_transitions = vec![None; pixels];
+        let mut masked_transitions = vec![None; pixels];
+        let mut scalar_origins = vec![0_u32; pixels];
+        let mut masked_origins = vec![0_u32; pixels];
+        let mut counts = MaskCounts::default();
+        for (number, now) in frames.iter().enumerate() {
+            let before = number.checked_sub(1).map(|index| frames[index].as_slice());
+            for pixel in 0..pixels {
+                let older = before.map(|frame| frame[pixel]);
+                let found = scalar[pixel].advance(older, now[pixel], critical);
+                scalar_transitions[pixel] = found;
+                scalar_origins[pixel] = if found.is_some() {
+                    scalar[pixel].origin()
+                } else {
+                    now[pixel]
+                };
+                let Some(older) = older else {
+                    masked[pixel].advance(None, now[pixel], critical);
+                    masked_transitions[pixel] = None;
+                    masked_origins[pixel] = now[pixel];
+                    continue;
+                };
+                if older == now[pixel] {
+                    masked_transitions[pixel] = None;
+                    masked_origins[pixel] = now[pixel];
+                    continue;
+                }
+                counts.changed += 1;
+                let was = masked[pixel];
+                if masked[pixel].masked_candidate(now[pixel], fast) {
+                    counts.candidates += 1;
+                    masked_transitions[pixel] =
+                        masked[pixel].advance(Some(older), now[pixel], critical);
+                    if masked[pixel] != was {
+                        counts.state_updates += 1;
+                    }
+                } else {
+                    let mut probe = masked[pixel];
+                    assert_eq!(probe.advance(Some(older), now[pixel], critical), None);
+                    assert_eq!(probe, was);
+                    masked_transitions[pixel] = None;
+                }
+                masked_origins[pixel] = if masked_transitions[pixel].is_some() {
+                    masked[pixel].origin()
+                } else {
+                    now[pixel]
+                };
+            }
+            assert_eq!(masked, scalar, "state after frame {number} of {name}");
+            assert_eq!(
+                masked_transitions, scalar_transitions,
+                "transitions after frame {number} of {name}"
+            );
+            assert_eq!(
+                masked_origins, scalar_origins,
+                "origins after frame {number} of {name}"
+            );
+        }
+        counts
+    }
+
+    #[test]
+    fn the_mask_keeps_ties_and_the_threshold_reversal() {
+        let cd = LUMINANCE_UNITS_PER_CD_M2;
+        let critical = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let fast = FastCritical::new(critical);
+        let mut state = Extrema::default();
+        assert_eq!(state.advance(None, 100 * cd, critical), None);
+        assert_eq!(state.advance(Some(100 * cd), 110 * cd, critical), None);
+        assert_eq!(
+            state.advance(Some(110 * cd), 120 * cd, critical),
+            Some(Direction::Rising)
+        );
+        assert_eq!(
+            state.advance(Some(120 * cd), 130 * cd, critical),
+            Some(Direction::Rising)
+        );
+        assert_eq!(
+            state.advance(Some(130 * cd), 140 * cd, critical),
+            Some(Direction::Rising)
+        );
+        assert!(state.masked_candidate(140 * cd, fast));
+        assert_eq!(state.advance(Some(140 * cd), 140 * cd, critical), None);
+        assert!(state.masked_candidate(120 * cd, fast));
+        assert!(!state.masked_candidate(120 * cd + 1, fast));
+        let mut skipped = state;
+        assert_eq!(
+            skipped.advance(Some(140 * cd), 120 * cd + 1, critical),
+            None
+        );
+        assert_eq!(skipped, state);
+    }
+
+    #[test]
+    fn direction_and_critical_difference_mask_measures_remaining_scalar_updates() {
+        let pixels = 131;
+        let frame_count = 24;
+        let dense = dense_frames(pixels, frame_count);
+        let sparse = sparse_frames(pixels, frame_count);
+        let criticals = [
+            (
+                "absolute",
+                CriticalDifference {
+                    least_change_cd_m2: 20,
+                    darker_state_below_cd_m2: Some(160),
+                    bright_state_contrast: None,
+                },
+            ),
+            (
+                "contrast",
+                CriticalDifference {
+                    least_change_cd_m2: 20,
+                    darker_state_below_cd_m2: Some(160),
+                    bright_state_contrast: Some(MichelsonContrast {
+                        numerator: 1,
+                        denominator: 17,
+                        comparison: Comparison::OrMore,
+                    }),
+                },
+            ),
+        ];
+        for (critical_name, critical) in criticals {
+            for (sequence_name, frames) in [("dense", &dense), ("sparse", &sparse)] {
+                let name = format!("{critical_name} {sequence_name}");
+                let counts = measure_masked_updates(&name, frames, critical);
+                println!(
+                    "{name}: changed {}, masked candidates {}, state updates {}",
+                    counts.changed, counts.candidates, counts.state_updates
+                );
+                assert!(
+                    counts.candidates < counts.changed,
+                    "{name}: the mask should skip a subcritical reversal"
+                );
             }
         }
     }
