@@ -10,6 +10,7 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0388](0388-todo-and-contributor-eligibility.md), which separates readiness to start from eligibility for outside contributions.
 Narrowed by [ADR 0399](0399-volunteering-during-triage.md), which allows assignment during triage when someone has already volunteered.
+Narrowed by [ADR 0400](0400-count-only-issues-without-an-open-pr.md), which excludes issues with a matching open pull request from the limit.
 
 ## Context and Problem Statement
 
