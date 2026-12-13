@@ -15,6 +15,8 @@ Narrowed by [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md). Th
 
 Narrowed by [ADR 0393](0393-keep-thumbnails-for-the-html-report.md). The parallel check retains thumbnails for flash and pattern starts.
 
+Narrowed by [ADR 0397](0397-keyframe-seeking-replay-and-still-capture.md). Missing stills seek backward to keyframes with verification and sequential fallback when gaps exceed 250 frames.
+
 ## Context and Problem Statement
 
 The HTML report shows a still frame for each failure, which the caller decodes

@@ -10,7 +10,9 @@ use crate::{fixture, frames, once, open};
 fn rgb(frame: &Frame) -> &[u16] {
     match frame.pixels() {
         Pixels::PackedRgb(samples) => samples,
-        Pixels::PlanarYCbCr { .. } => panic!("expected an R'G'B' frame"),
+        Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. } => {
+            panic!("expected an R'G'B' frame")
+        }
     }
 }
 
@@ -208,6 +210,9 @@ fn a_narrow_range_backdrop_is_video_white_or_video_black_without_colour() {
         let frames = frames("raw-yuva420p.nut", &with_backdrop(backdrop));
         match frames[0].pixels() {
             Pixels::PlanarYCbCr { y, cb, cr, .. } => (y[0], cb[0], cr[0]),
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                (u16::from(y[0]), u16::from(cb[0]), u16::from(cr[0]))
+            }
             Pixels::PackedRgb(_) => panic!("expected a Y'CbCr frame"),
         }
     };

@@ -168,7 +168,7 @@ pub(super) struct CountingStage {
     /// The fewest frames between leading edges that a rule set counting
     /// here reads leniently, when one does.
     leading_edges: Option<u32>,
-    merge_interval: Option<Interval>,
+    pub(super) merge_interval: Option<Interval>,
     admission: AdmissionRule,
     admitter: Admitter,
     /// The admitted transitions of the frame that is counted next.
@@ -190,10 +190,10 @@ pub(super) struct CountingStage {
     /// `(area_limit, region_pixels)` for every `AreaTest::FlashArea` rule reading
     /// this stage; used to skip computing `FlashArea::bounds` when the exact O(1)
     /// active pixel count cannot exceed any rule's area threshold.
-    area_checks: Vec<(AreaLimit, u64)>,
+    pub(super) area_checks: Vec<(AreaLimit, u64)>,
     /// True when any rule reading this stage uses `AreaTest::EachTransition` and
     /// therefore needs `bounds` whenever at least one pixel exceeds the limit.
-    needs_any_nonzero_bounds: bool,
+    pub(super) needs_any_nonzero_bounds: bool,
     /// The stage that counts in place of this one, which merges fast
     /// flashes, while no two frames have come within its merge interval:
     /// until then no run can merge, and the stage named here, the same but
@@ -210,6 +210,12 @@ impl CountingStage {
     /// Whether this stage admits every transition directly without spatial filtering or gating.
     pub(super) fn is_admit_all(&self) -> bool {
         matches!(self.admitter, Admitter::All)
+    }
+
+    /// Invalidates cached per-frame measurements when a batch advances the counter
+    /// without running `finish_counting`.
+    pub(super) fn invalidate_measurements(&mut self) {
+        self.measurements.window_from = None;
     }
 
     /// Optional fast-flash merge interval of this counting stage.
@@ -1175,7 +1181,19 @@ impl Analyzer {
                     .map(|(i, (stage, targets))| Admitting::Stage(i, stage, targets)),
             )
             .collect();
-        let mut first = bands.run_scratch(jobs, Scratch::default, |scratch, job| match job {
+        let all_trivial = jobs.len() <= 6
+            && jobs.iter().all(|job| match job {
+                Admitting::Cohort(cohort) => {
+                    !red_detections[cohort.settings.detection]
+                        .frame_transitions()
+                        .any
+                }
+                Admitting::Stage(_, stage, _) => {
+                    stage.stand_in.is_some()
+                        || (stage.is_admit_all() && stage.fused_recorded_frame == Some(number))
+                }
+            });
+        let run_job = |scratch: &mut Scratch, job: Admitting<'_>| match job {
             Admitting::Cohort(cohort) => {
                 let arrival = Arrival {
                     at,
@@ -1274,7 +1292,15 @@ impl Analyzer {
                 }
                 None
             }
-        });
+        };
+        let mut first = if all_trivial {
+            let mut scratch = Scratch::default();
+            jobs.into_iter()
+                .map(|job| run_job(&mut scratch, job))
+                .collect()
+        } else {
+            bands.run_scratch(jobs, Scratch::default, run_job)
+        };
         let first = first.split_off(cohorts);
         // Counting a frame changes nothing the bound reads, and the rule sets
         // read the bound.

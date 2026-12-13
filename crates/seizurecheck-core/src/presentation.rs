@@ -334,13 +334,53 @@ fn bob(
                 cr: repeat_field_chroma(cr, frame.width(), frame.height(), parity),
             }
         }
-        Pixels::PlanarYCbCr { .. } => return Err(PresentationError::UnsupportedPixels),
+        Pixels::PlanarYCbCr8 {
+            subsampling: ChromaSubsampling::Cs444,
+            y,
+            cb,
+            cr,
+        } => Pixels::PlanarYCbCr8 {
+            subsampling: ChromaSubsampling::Cs444,
+            y: repeat_rows(y, frame.width(), frame.height(), parity),
+            cb: repeat_rows(cb, frame.width(), frame.height(), parity),
+            cr: repeat_rows(cr, frame.width(), frame.height(), parity),
+        },
+        Pixels::PlanarYCbCr8 {
+            subsampling: ChromaSubsampling::Cs422,
+            y,
+            cb,
+            cr,
+        } => Pixels::PlanarYCbCr8 {
+            subsampling: ChromaSubsampling::Cs422,
+            y: repeat_rows(y, frame.width(), frame.height(), parity),
+            cb: repeat_rows(cb, frame.width().div_ceil(2), frame.height(), parity),
+            cr: repeat_rows(cr, frame.width().div_ceil(2), frame.height(), parity),
+        },
+        Pixels::PlanarYCbCr8 {
+            subsampling: ChromaSubsampling::Cs420,
+            y,
+            cb,
+            cr,
+        } if chroma_layout == ChromaFieldLayout::AlternateFieldRows420
+            && frame.width().is_multiple_of(2)
+            && frame.height().is_multiple_of(4) =>
+        {
+            Pixels::PlanarYCbCr8 {
+                subsampling: ChromaSubsampling::Cs444,
+                y: repeat_rows(y, frame.width(), frame.height(), parity),
+                cb: repeat_field_chroma(cb, frame.width(), frame.height(), parity),
+                cr: repeat_field_chroma(cr, frame.width(), frame.height(), parity),
+            }
+        }
+        Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. } => {
+            return Err(PresentationError::UnsupportedPixels);
+        }
     };
     format.field_order = FieldOrder::Progressive;
     Frame::new(format, timestamp, pixels).map_err(PresentationError::Frame)
 }
 
-fn repeat_rows(source: &[u16], row_length: usize, height: usize, parity: usize) -> Vec<u16> {
+fn repeat_rows<T: Copy>(source: &[T], row_length: usize, height: usize, parity: usize) -> Vec<T> {
     let mut samples = Vec::with_capacity(source.len());
     for row in 0..height {
         let selected = field_row(row, parity);
@@ -357,7 +397,12 @@ fn field_row(row: usize, parity: usize) -> usize {
     }
 }
 
-fn repeat_field_chroma(source: &[u16], width: usize, height: usize, parity: usize) -> Vec<u16> {
+fn repeat_field_chroma<T: Copy>(
+    source: &[T],
+    width: usize,
+    height: usize,
+    parity: usize,
+) -> Vec<T> {
     let mut samples = Vec::with_capacity(width * height);
     let chroma_width = width / 2;
     for row in 0..height {

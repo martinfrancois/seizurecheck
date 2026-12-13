@@ -215,8 +215,10 @@ fn convert<C: CodeValues>(
         }
         // Packed input already compared unequal before conversion. Two different
         // chroma inputs can still convert to the same code values.
-        let same = matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
-            && previous.is_some_and(|prev| &prev[first..][..band.len()] == band);
+        let same = matches!(
+            frame.pixels(),
+            Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. }
+        ) && previous.is_some_and(|prev| &prev[first..][..band.len()] == band);
         let non_grey = check_non_grey
             && band.chunks(64).any(|pixels| {
                 pixels.iter().fold(0, |differences, &pixel| {
@@ -233,7 +235,7 @@ fn convert<C: CodeValues>(
 
 /// The minimum luminance at or above a darker-state cutoff seen so far.
 #[derive(Clone, Copy, Debug)]
-struct CutoffTracker {
+pub(super) struct CutoffTracker {
     /// The cutoff in units of 1/65,536 cd/m2.
     cutoff: u32,
     /// Minimum pixel luminance `>= cutoff` seen across all frames so far.
@@ -244,17 +246,17 @@ struct CutoffTracker {
 
 /// Per-frame summary retained alongside `History` for O(1) lookback shortcuts.
 #[derive(Clone, Debug)]
-struct FrameSummary {
-    number: FrameNumber,
-    max_luminance: u32,
-    any_red_own: bool,
-    any_red_bt709: bool,
+pub(super) struct FrameSummary {
+    pub(super) number: FrameNumber,
+    pub(super) max_luminance: u32,
+    pub(super) any_red_own: bool,
+    pub(super) any_red_bt709: bool,
     /// Per watched cutoff, the frame's minimum luminance `>= cutoff` (`u32::MAX` if none).
-    cutoff_min: Vec<u32>,
+    pub(super) cutoff_min: Vec<u32>,
     /// Per-band maximum luminance for band-level peer agreement.
-    band_max: Vec<u32>,
+    pub(super) band_max: Vec<u32>,
     /// Per-band own-primaries saturated-red flag for band-level red skips.
-    band_any_red_own: Vec<bool>,
+    pub(super) band_any_red_own: Vec<bool>,
 }
 
 /// The luminance and the saturated-red flag of the newest frames under one
@@ -264,16 +266,16 @@ pub(super) struct PhotometryStage {
     model: PhotometricModel,
     pub(super) photometer: Photometer,
     pub(super) luminance: History<u32>,
-    saturated_red: History<bool>,
+    pub(super) saturated_red: History<bool>,
     /// The same flag in BT.709 primaries, for content with that red test.
-    saturated_red_in_bt709: Option<History<bool>>,
+    pub(super) saturated_red_in_bt709: Option<History<bool>>,
     /// The levels of light a rule set asks about: whether some pixel went
     /// above them.
     levels: Vec<Level>,
     /// Darker-state cutoffs watched for stand-in detection and pattern stages.
-    cutoffs: Vec<CutoffTracker>,
+    pub(super) cutoffs: Vec<CutoffTracker>,
     /// Per-frame summaries for frames currently kept in `luminance` / `saturated_red`.
-    summaries: Vec<FrameSummary>,
+    pub(super) summaries: Vec<FrameSummary>,
     /// Maximum pixel luminance seen across all frames so far.
     pub(super) video_max_luminance: u32,
     /// Minimum and maximum pixel luminance of the newest frame.
@@ -567,7 +569,7 @@ impl PhotometryStage {
 
     /// Notes the levels that a pixel of the newest frame goes above. A level
     /// once exceeded needs no more looking at.
-    fn note_levels(&mut self) {
+    pub(super) fn note_levels(&mut self) {
         for level in self.levels.iter_mut().filter(|level| !level.exceeded) {
             level.exceeded = self.frame_max_luminance > level.luminance;
         }
@@ -647,7 +649,7 @@ pub(super) struct DetectionStage {
     /// Whether any pixel has a transition at the newest frame.
     pub(super) any_transition: bool,
     /// Per-band flag indicating whether any pixel in that band has a transition.
-    band_any: Vec<bool>,
+    pub(super) band_any: Vec<bool>,
     /// Whether any emitted `AdjacentExtrema` transition on this frame had `origin != prev_lum`.
     pub(super) any_gradual: Option<bool>,
     /// Per-band flag indicating whether any emitted `AdjacentExtrema` transition was gradual.
@@ -682,24 +684,24 @@ pub(super) enum GradualRed {
 #[derive(Debug)]
 pub(super) struct RedDetectionStage {
     /// The red test the stage goes by.
-    test: RedTest,
+    pub(super) test: RedTest,
     /// The reading the stage applies in place of the sampled comparison.
     pub(super) gradual: Option<GradualRed>,
     /// Per-band active-leg bitset for [`GradualRed::SingleChannel`].
-    single_channel_active: Vec<Vec<u64>>,
+    pub(super) single_channel_active: Vec<Vec<u64>>,
     /// The index of the photometry stage it reads.
-    photometry: usize,
-    distance: ChromaticityDistance,
+    pub(super) photometry: usize,
+    pub(super) distance: ChromaticityDistance,
     pub(super) lookback: Interval,
     pub(super) transitions: Vec<Option<Direction>>,
     /// Whether any pixel has a transition at the newest frame.
     pub(super) any_transition: bool,
     /// Per-band flag indicating whether any pixel in that band has a transition.
-    band_any: Vec<bool>,
+    pub(super) band_any: Vec<bool>,
     /// Exact total number of pixels with a red transition in the newest frame.
     pub(super) transition_count: usize,
     /// Red transitions by direction for the fine-pattern and synchrony tests.
-    dir_counts: Option<[usize; 2]>,
+    pub(super) dir_counts: Option<[usize; 2]>,
     /// Whether any pixel changed between a saturated red and black.
     pub(super) against_black: bool,
 }
@@ -1194,7 +1196,10 @@ impl Analyzer {
     /// photometric model.
     pub(super) fn measure_pattern_replay(&mut self, frame: &Frame, number: FrameNumber) -> bool {
         if frame.format().bit_depth.bits() != 8
-            || !matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
+            || !matches!(
+                frame.pixels(),
+                Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. }
+            )
             || self.patterns.iter().any(|k| {
                 !self.photometries[k.key.photometry]
                     .photometer
@@ -1212,33 +1217,36 @@ impl Analyzer {
             let (prev, now) = model.luminance.previous_and_now_mut(number - 1);
             let photo = &model.photometer;
             let cuts = &model.cutoffs;
-            let bands = self.bands.map(now, |first, luma| {
-                let mut codes = vec![[0u8; 3]; width];
-                for (row, dst) in luma.chunks_exact_mut(width).enumerate() {
-                    rgb_row_into(frame, first / width + row, &mut codes);
-                    photo.replay_row(&codes, dst);
-                }
-                let (lo, hi) = luma
-                    .iter()
-                    .fold((u32::MAX, 0), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-                let same_lum = prev.is_some_and(|p| same(&p[first..][..luma.len()], luma));
-                let mins: Vec<_> = cuts
-                    .iter()
-                    .map(|cut| {
-                        if hi < cut.cutoff {
-                            u32::MAX
-                        } else if lo >= cut.cutoff {
-                            lo
-                        } else {
-                            luma.iter()
-                                .map(|&v| if v >= cut.cutoff { v } else { u32::MAX })
-                                .min()
-                                .unwrap_or(u32::MAX)
-                        }
-                    })
-                    .collect();
-                (lo, hi, same_lum, mins)
-            });
+            let jobs: Vec<_> = self.bands.of_mut(now).enumerate().collect();
+            let bands =
+                self.bands
+                    .run_scratch(jobs, Vec::<[u8; 3]>::new, |codes, (band_idx, luma)| {
+                        let first_row = crate::bands::Bands::first_row(band_idx);
+                        let first = first_row * width;
+                        codes.resize(luma.len(), [0_u8; 3]);
+                        crate::conversion::rgb_band_into_8(frame, first_row, codes);
+                        photo.replay_row(codes, luma);
+                        let (lo, hi) = luma
+                            .iter()
+                            .fold((u32::MAX, 0), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+                        let same_lum = prev.is_some_and(|p| same(&p[first..][..luma.len()], luma));
+                        let mins: Vec<_> = cuts
+                            .iter()
+                            .map(|cut| {
+                                if hi < cut.cutoff {
+                                    u32::MAX
+                                } else if lo >= cut.cutoff {
+                                    lo
+                                } else {
+                                    luma.iter()
+                                        .map(|&v| if v >= cut.cutoff { v } else { u32::MAX })
+                                        .min()
+                                        .unwrap_or(u32::MAX)
+                                }
+                            })
+                            .collect();
+                        (lo, hi, same_lum, mins)
+                    });
             for (i, tracker) in model.cutoffs.iter_mut().enumerate() {
                 let m = bands.iter().map(|x| x.3[i]).min().unwrap_or(u32::MAX);
                 tracker.frame_min_at_or_above = (m != u32::MAX).then_some(m);
@@ -1280,10 +1288,13 @@ impl Analyzer {
         self.ever_non_grey |= any_non_grey;
     }
 
-    fn supports_fused_pass(&self, frame: &Frame) -> bool {
+    pub(super) fn supports_fused_pass(&self, frame: &Frame) -> bool {
         self.ever_non_grey
             && self.before_sdr_numbers.is_none()
-            && matches!(frame.pixels(), Pixels::PlanarYCbCr { .. })
+            && matches!(
+                frame.pixels(),
+                Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. }
+            )
             && !self.photometries.is_empty()
             && frame.height() > 0
             && self
@@ -1429,6 +1440,7 @@ impl Analyzer {
                 hot: core::slice::ChunksMut<'a, red::HotShare8>,
                 origins: core::slice::ChunksMut<'a, FrameNumber>,
                 cold: core::slice::ChunksMut<'a, red::ColdShare8>,
+                min_ratio: core::slice::ChunksMut<'a, u16>,
             },
         }
         enum RedBandSlice<'a> {
@@ -1441,6 +1453,7 @@ impl Analyzer {
                 hot: &'a mut [red::HotShare8],
                 origins: &'a mut [FrameNumber],
                 cold: &'a mut [red::ColdShare8],
+                min_ratio: &'a mut [u16],
             },
         }
         struct FusedCountMeta {
@@ -1879,10 +1892,16 @@ impl Analyzer {
                     active: r.single_channel_active.iter_mut(),
                 },
                 Some(GradualRed::RedShare { states, .. }) => match states {
-                    red::ShareStates::EightOwn { hot, origins, cold } => RedBandIter::RedShare8 {
+                    red::ShareStates::EightOwn {
+                        hot,
+                        origins,
+                        cold,
+                        min_ratio,
+                    } => RedBandIter::RedShare8 {
                         hot: self.bands.of_mut(hot),
                         origins: self.bands.of_mut(origins),
                         cold: self.bands.of_mut(cold),
+                        min_ratio: self.bands.of_mut(min_ratio),
                     },
                     _ => unreachable!("8-bit own-primaries red share uses EightOwn"),
                 },
@@ -1995,10 +2014,16 @@ impl Analyzer {
                         legs: legs.next().expect("band exists"),
                         active: active.next().expect("band exists"),
                     },
-                    RedBandIter::RedShare8 { hot, origins, cold } => RedBandSlice::RedShare8 {
+                    RedBandIter::RedShare8 {
+                        hot,
+                        origins,
+                        cold,
+                        min_ratio,
+                    } => RedBandSlice::RedShare8 {
                         hot: hot.next().expect("band exists"),
                         origins: origins.next().expect("band exists"),
                         cold: cold.next().expect("band exists"),
+                        min_ratio: min_ratio.next().expect("band exists"),
                     },
                 };
                 reds.push((tr, state));
@@ -2042,45 +2067,790 @@ impl Analyzer {
             let first = band * band_pixels;
             let len = job.now_code.len();
             let first_row = band * crate::bands::BAND_ROWS;
-            for (row, out_row) in (first_row..).zip(job.now_code.chunks_exact_mut(width)) {
-                rgb_row_into(frame, row, out_row);
-            }
+            let rows = len / width;
+            let sub_rows = if width.is_multiple_of(64) && crate::bands::BAND_ROWS == 16 {
+                4
+            } else {
+                rows
+            };
             let prev_code_band = prev_code_all.map(|prev| &prev[first..][..len]);
-            let same_code = prev_code_band
-                .is_some_and(|prev| same(prev.as_flattened(), job.now_code.as_flattened()));
+            let mut band_same_code = prev_code_band.is_some();
+            let mut photo_any_red = [false; 8];
+            let mut photo_same_lum = [false; 8];
+            for (pi, m) in photo_metas_ref.iter().enumerate() {
+                photo_same_lum[pi] = m.prev_lum.is_some();
+            }
+            let mut photo_changed: [Option<Bounds>; 8] = [None; 8];
+            let mut photo_changed_exceeded = [false; 8];
+            for (_, _, block_row) in &mut job.photos {
+                block_row.fill((u32::MAX, 0));
+            }
+            let mut det_any = vec![false; num_dets];
+            let mut det_gradual = vec![false; num_dets];
+            let mut det_counts = vec![[0_usize; 2]; num_dets];
+            let mut det_counted_inline = [false; 32];
+            let mut red_detected = [red::Detected::default(); 16];
+            let mut earlier_scratch: Vec<&[u32]> = Vec::new();
+            let mut red_earlier_scratch: Vec<RedPlanes<'_, [u8; 3]>> = Vec::new();
+            let mut changed_mask_inline = [0_u64; 512];
+            let mut changed_mask_heap = Vec::new();
+            let band_blocks = len.div_ceil(64);
+            let can_inline_tr_masks = plain.is_some() && band_blocks <= 512;
+            let mut plain_tr_masks = [[0_u64; 512]; 2];
+            let mut plain_tr_mask_ids: Option<[usize; 2]> = None;
+            let _ = have_prior_blocks_ref;
 
-            let mut photo_stats = Vec::with_capacity(num_photos);
-            for (pi, (now_lum, now_red, block_row)) in job.photos.iter_mut().enumerate() {
-                let meta = &photo_metas_ref[pi];
-                let prev_lum_band = meta.prev_lum.map(|pl| &pl[first..][..len]);
-                let prev_red_band = meta.prev_red.map(|pr| &pr[first..][..len]);
-                let (minimum, maximum, any_red_own, same_lum) = if same_code
-                    && have_prior_blocks_ref[pi]
-                    && let (Some(pl), Some(pr)) = (prev_lum_band, prev_red_band)
-                {
-                    now_lum.copy_from_slice(pl);
-                    now_red.copy_from_slice(pr);
-                    let mut mn = u32::MAX;
-                    let mut mx = 0_u32;
-                    for &(blo, bhi) in block_row.iter() {
-                        mn = mn.min(blo);
-                        mx = mx.max(bhi);
+            let mut row_off = 0_usize;
+            while row_off < rows {
+                let strip_rows = sub_rows.min(rows - row_off);
+                let off = row_off * width;
+                let slen = strip_rows * width;
+                let sfirst = first + off;
+                let blk_off = off / 64;
+                let sblocks = slen.div_ceil(64);
+                let s_now_code = &mut job.now_code[off..off + slen];
+                let s_prev_code = prev_code_band.map(|prev| &prev[off..off + slen]);
+
+                crate::conversion::rgb_band_into_8(frame, first_row + row_off, s_now_code);
+
+                let mut has_changed_mask = false;
+                let s_same_code = if let Some(prev_c) = s_prev_code {
+                    if !job.reds.is_empty() || width.is_multiple_of(64) {
+                        let masks: &mut [u64] = if sblocks <= changed_mask_inline.len() {
+                            &mut changed_mask_inline[..sblocks]
+                        } else {
+                            changed_mask_heap.resize(sblocks, 0);
+                            &mut changed_mask_heap
+                        };
+                        let mut any_diff = 0_u64;
+                        for ((dst, shown), seen) in masks
+                            .iter_mut()
+                            .zip(prev_c.chunks(64))
+                            .zip(s_now_code.chunks(64))
+                        {
+                            let mut flags = [0_u8; 64];
+                            for ((flag, x), y) in flags.iter_mut().zip(shown).zip(seen) {
+                                #[expect(
+                                    clippy::needless_bitwise_bool,
+                                    reason = "branch-free channel comparison enables auto-vectorization"
+                                )]
+                                let diff = (x[0] != y[0]) | (x[1] != y[1]) | (x[2] != y[2]);
+                                *flag = u8::from(diff);
+                            }
+                            let mask = crate::flash::detection::pack_flags_64(&flags, seen.len());
+                            any_diff |= mask;
+                            *dst = mask;
+                        }
+                        has_changed_mask = true;
+                        any_diff == 0
+                    } else {
+                        same(prev_c.as_flattened(), s_now_code.as_flattened())
                     }
-                    (mn, mx, prev_band_any_red_ref[pi][band], true)
                 } else {
-                    let (mn, mx, any_red) = meta
-                        .photometer
-                        .measure_band_own_8_with_blocks(
-                            job.now_code,
-                            now_lum,
-                            now_red,
-                            width,
-                            block_row,
-                        )
-                        .expect("has_fast_own_8 guarantees fast path");
-                    let same = prev_lum_band.is_some_and(|pl| same(pl, now_lum));
-                    (mn, mx, any_red, same)
+                    false
                 };
+                band_same_code &= s_same_code;
+                let changed_mask_opt: Option<&[u64]> = if has_changed_mask {
+                    Some(if sblocks <= changed_mask_inline.len() {
+                        &changed_mask_inline[..sblocks]
+                    } else {
+                        changed_mask_heap.as_slice()
+                    })
+                } else {
+                    None
+                };
+
+                let mut strip_photo_max = [0_u32; 4];
+                let mut strip_photo_red = [false; 4];
+                let mut strip_photo_same_lum = [false; 4];
+                for (pi, (now_lum_full, now_red_full, block_row)) in
+                    job.photos.iter_mut().enumerate()
+                {
+                    let meta = &photo_metas_ref[pi];
+                    let now_lum = &mut now_lum_full[off..off + slen];
+                    let now_red = &mut now_red_full[off..off + slen];
+                    let prev_lum_strip = meta.prev_lum.map(|pl| &pl[sfirst..][..slen]);
+                    let prev_red_strip = meta.prev_red.map(|pr| &pr[sfirst..][..slen]);
+                    let (s_max, s_any_red, s_same_lum) = if s_same_code
+                        && let (Some(pl), Some(pr)) = (prev_lum_strip, prev_red_strip)
+                    {
+                        now_red.copy_from_slice(pr);
+                        let mut smax = 0_u32;
+                        for (lum_row, pl_row) in
+                            now_lum.chunks_exact_mut(width).zip(pl.chunks_exact(width))
+                        {
+                            for ((slot, lum_chunk), pl_chunk) in block_row
+                                .iter_mut()
+                                .zip(lum_row.chunks_mut(crate::bands::BAND_ROWS))
+                                .zip(pl_row.chunks(crate::bands::BAND_ROWS))
+                            {
+                                let mut blo = slot.0;
+                                let mut bhi = slot.1;
+                                for (dst, &l) in lum_chunk.iter_mut().zip(pl_chunk) {
+                                    *dst = l;
+                                    blo = blo.min(l);
+                                    bhi = bhi.max(l);
+                                }
+                                smax = smax.max(bhi);
+                                *slot = (blo, bhi);
+                            }
+                        }
+                        let sred =
+                            prev_band_any_red_ref[pi][band] && now_red.iter().any(|&flag| flag);
+                        (smax, sred, true)
+                    } else {
+                        meta.photometer
+                            .measure_strip_own_8_with_blocks(
+                                s_now_code,
+                                now_lum,
+                                now_red,
+                                width,
+                                block_row,
+                                prev_lum_strip,
+                                prev_red_strip,
+                                changed_mask_opt,
+                            )
+                            .expect("has_fast_own_8 guarantees fast path")
+                    };
+                    if pi < 4 {
+                        strip_photo_max[pi] = s_max;
+                        strip_photo_red[pi] = s_any_red;
+                        strip_photo_same_lum[pi] = s_same_lum;
+                    }
+                    photo_any_red[pi] |= s_any_red;
+                    photo_same_lum[pi] &= s_same_lum;
+                    if !s_same_code
+                        && !photo_changed_exceeded[pi]
+                        && let Some((limit, region_pixels)) = photo_burst_limit_ref[pi]
+                        && let Some(prev_c) = s_prev_code
+                        && let Some(b) = changed_bounds(
+                            width,
+                            first_row + row_off,
+                            prev_c,
+                            s_now_code,
+                            meta.table_256,
+                            |cand| {
+                                let merged = photo_changed[pi].map_or(cand, |p| p.union(cand));
+                                let area = u64::from(merged.right - merged.left)
+                                    * u64::from(merged.bottom - merged.top);
+                                limit.is_exceeded(area, region_pixels)
+                            },
+                        )
+                    {
+                        let merged = photo_changed[pi].map_or(b, |p| p.union(b));
+                        let area = u64::from(merged.right - merged.left)
+                            * u64::from(merged.bottom - merged.top);
+                        photo_changed[pi] = Some(merged);
+                        if limit.is_exceeded(area, region_pixels) {
+                            photo_changed_exceeded[pi] = true;
+                        }
+                    }
+                }
+
+                // Run red detectors immediately while `s_prev_code`, `s_now_code` and `s_now_red`
+                // are still hot in L1/L2 cache (before luminance detectors evict them).
+                let paired = if !s_same_code && let Some(prev_c) = s_prev_code {
+                    let mut candidates =
+                        job.reds
+                            .iter_mut()
+                            .enumerate()
+                            .filter_map(|(ri, (tr_full, stage))| {
+                                let RedBandSlice::RedShare8 {
+                                    hot,
+                                    origins,
+                                    cold,
+                                    min_ratio,
+                                } = stage
+                                else {
+                                    return None;
+                                };
+                                let meta = &red_metas_ref[ri];
+                                let p_idx = meta.photometry;
+                                let photo = &photo_metas_ref[p_idx];
+                                photo.prev_red?;
+                                let tr = &mut tr_full[off..off + slen];
+                                if prev_red_band_any_ref[ri][band] {
+                                    tr.fill(None);
+                                }
+                                let s_any_red = if p_idx < 4 {
+                                    strip_photo_red[p_idx]
+                                } else {
+                                    photo_any_red[p_idx]
+                                };
+                                Some((
+                                    ri,
+                                    red::ShareBand {
+                                        hot: &mut hot[off..off + slen],
+                                        origins: &mut origins[off..off + slen],
+                                        cold: &mut cold[off..off + slen],
+                                        min_ratio: &mut min_ratio[off..off + slen],
+                                        table: photo.table_256,
+                                        flags: &job.photos[p_idx].1[off..off + slen],
+                                        no_red_now: !s_any_red,
+                                        photometer: photo.photometer,
+                                        distance: meta.distance,
+                                        transitions: tr,
+                                    },
+                                ))
+                            });
+                    if let (Some((a, mut first_band)), Some((b, mut second_band))) =
+                        (candidates.next(), candidates.next())
+                    {
+                        let (any_a, any_b) = red::share_pair(
+                            number,
+                            prev_c,
+                            s_now_code,
+                            changed_mask_opt,
+                            &mut first_band,
+                            &mut second_band,
+                        );
+                        Some([(a, any_a), (b, any_b)])
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                for (ri, (tr_full, state)) in job.reds.iter_mut().enumerate() {
+                    let tr = &mut tr_full[off..off + slen];
+                    if s_same_code {
+                        if prev_red_band_any_ref[ri][band] {
+                            tr.fill(None);
+                        }
+                        continue;
+                    }
+                    let rmeta = &red_metas_ref[ri];
+                    let p_idx = rmeta.photometry;
+                    let pmeta = &photo_metas_ref[p_idx];
+                    let now_red_strip: &[bool] = &job.photos[p_idx].1[off..off + slen];
+                    let strip_any_red_now = if p_idx < 4 {
+                        strip_photo_red[p_idx]
+                    } else {
+                        photo_any_red[p_idx]
+                    };
+                    let now_planes = RedPlanes {
+                        saturated_red: now_red_strip,
+                        code_values: &*s_now_code,
+                    };
+                    let found = match state {
+                        RedBandSlice::SingleChannel { legs, active } => {
+                            if prev_red_band_any_ref[ri][band] {
+                                tr.fill(None);
+                            }
+                            let any = if let (Some(prev_c), Some(prev_r)) = (
+                                s_prev_code,
+                                pmeta.prev_red.map(|pr| &pr[sfirst..][..slen]),
+                            ) {
+                                let no_red_either =
+                                    !strip_any_red_now && !prev_band_any_red_ref[p_idx][band];
+                                red::detect_single_channel(
+                                    number,
+                                    &mut legs[off..off + slen],
+                                    &mut active[blk_off..blk_off + sblocks],
+                                    RedPlanes {
+                                        saturated_red: prev_r,
+                                        code_values: prev_c,
+                                    },
+                                    now_planes,
+                                    RedShares {
+                                        photometer: pmeta.photometer,
+                                        test: RedTest::Own,
+                                    },
+                                    Some(&pmeta.classes_8),
+                                    no_red_either,
+                                    rmeta.distance,
+                                    changed_mask_opt,
+                                    tr,
+                                )
+                            } else {
+                                false
+                            };
+                            red::Detected {
+                                any,
+                                against_black: false,
+                            }
+                        }
+                        RedBandSlice::RedShare8 {
+                            hot,
+                            origins,
+                            cold,
+                            min_ratio,
+                        } => {
+                            let already =
+                                paired.and_then(|pair| pair.into_iter().find(|(id, _)| *id == ri));
+                            if already.is_none() && prev_red_band_any_ref[ri][band] {
+                                tr.fill(None);
+                            }
+                            let any = if let Some((_, any)) = already {
+                                any
+                            } else if let (Some(prev_c), Some(prev_r)) = (
+                                s_prev_code,
+                                pmeta.prev_red.map(|pr| &pr[sfirst..][..slen]),
+                            ) {
+                                red::detect_share_extrema_8_own(
+                                    number,
+                                    &mut hot[off..off + slen],
+                                    &mut origins[off..off + slen],
+                                    &mut cold[off..off + slen],
+                                    &mut min_ratio[off..off + slen],
+                                    RedPlanes {
+                                        saturated_red: prev_r,
+                                        code_values: prev_c,
+                                    },
+                                    now_planes,
+                                    pmeta.table_256,
+                                    !strip_any_red_now,
+                                    pmeta.photometer,
+                                    rmeta.distance,
+                                    changed_mask_opt,
+                                    tr,
+                                )
+                            } else {
+                                false
+                            };
+                            red::Detected {
+                                any,
+                                against_black: false,
+                            }
+                        }
+                        RedBandSlice::Sampled => {
+                            if !strip_any_red_now && !red_earlier_band_any_red_ref[ri][band] {
+                                if prev_red_band_any_ref[ri][band] {
+                                    tr.fill(None);
+                                }
+                                red::Detected::default()
+                            } else {
+                                red_earlier_scratch.clear();
+                                for ((f, red_plane), (_, code_plane)) in pmeta
+                                    .earlier_red
+                                    .iter()
+                                    .rev()
+                                    .zip(code_earlier_frames.iter().rev())
+                                {
+                                    if *f < rmeta.from {
+                                        break;
+                                    }
+                                    red_earlier_scratch.push(RedPlanes {
+                                        saturated_red: &red_plane[sfirst..][..slen],
+                                        code_values: &code_plane[sfirst..][..slen],
+                                    });
+                                }
+                                red::detect(
+                                    now_planes,
+                                    &red_earlier_scratch,
+                                    pmeta.photometer,
+                                    rmeta.distance,
+                                    tr,
+                                )
+                            }
+                        }
+                    };
+                    red_detected[ri].any |= found.any;
+                    red_detected[ri].against_black |= found.against_black;
+                }
+
+                // Luminance detectors on this sub-strip while `now_lum` is still hot in L1/L2.
+                let mut grouped = None;
+                let mut strip_det_any = [false; 16];
+                if let Some(ids @ [lim, all]) = turns {
+                    let pi = det_metas_ref[lim].photometry;
+                    let before =
+                        &photo_metas_ref[pi].prev_lum.expect("paired history")[sfirst..][..slen];
+                    let s_now_lum = &job.photos[pi].0[off..off + slen];
+                    let older = joint.and_then(|(look, source)| {
+                        let history = &photo_metas_ref[pi].earlier_lum;
+                        let from = det_metas_ref[look[0]].from;
+                        let start = history.partition_point(|(frame, _)| *frame < from);
+                        let prior = &history[start..];
+                        (source == all
+                            && (1..=2).contains(&prior.len())
+                            && prior.last().is_some_and(|(f, _)| *f == number - 1))
+                        .then(|| (look, &prior[0].1[sfirst..][..slen]))
+                    });
+                    let s_split = &mut job.split.as_deref_mut().expect("split flags")
+                        [blk_off..blk_off + sblocks];
+                    let res = if let Some((look @ [trace, cut, wide], older)) = older {
+                        grouped = Some(look);
+                        det_counted_inline[trace] = true;
+                        let [left, right, traced, limited, unlimited] = job
+                            .dets
+                            .get_disjoint_mut([lim, all, trace, cut, wide])
+                            .expect("distinct detectors");
+                        let buffers = [(lim, left), (all, right)].map(|(id, det)| TurningBand {
+                            extrema: &mut det.0.as_deref_mut().expect("turning points")
+                                [off..off + slen],
+                            transitions: &mut det.1.as_deref_mut().expect("transitions")
+                                [off..off + slen],
+                            origins: &mut det.2.as_deref_mut().expect("origins")[off..off + slen],
+                            clear: prev_det_band_any_ref[id][band],
+                        });
+
+                        let tr = &mut traced.1.as_deref_mut().expect("trace")[off..off + slen];
+                        let ct = &mut limited.1.as_deref_mut().expect("cut")[off..off + slen];
+                        let wt = &mut unlimited.1.as_deref_mut().expect("wide")[off..off + slen];
+                        let to =
+                            &mut traced.2.as_deref_mut().expect("trace origins")[off..off + slen];
+                        let wo = &mut unlimited.2.as_deref_mut().expect("wide origins")
+                            [off..off + slen];
+                        if prev_det_band_any_ref[trace][band] {
+                            tr.fill(None);
+                        }
+                        if prev_det_band_any_ref[cut][band] {
+                            ct.fill(None);
+                        }
+                        if prev_det_band_any_ref[wide][band] {
+                            wt.fill(None);
+                        }
+                        detect_turns(
+                            buffers,
+                            s_split,
+                            init_turns,
+                            before,
+                            s_now_lum,
+                            |pixel, prev, v, dir| {
+                                const CHANGE: u32 =
+                                    20 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+                                const CUTOFF: u32 =
+                                    160 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+                                let q = older[pixel];
+                                let origin = if prev < v { prev.min(q) } else { prev.max(q) };
+                                let delta = v.abs_diff(origin);
+                                if delta < CHANGE {
+                                    return;
+                                }
+                                wt[pixel] = Some(dir);
+                                wo[pixel] = origin;
+                                det_any[wide] = true;
+                                if wide < 16 {
+                                    strip_det_any[wide] = true;
+                                }
+                                let dark = v.min(origin);
+                                if dark < CUTOFF {
+                                    ct[pixel] = Some(dir);
+                                    det_any[cut] = true;
+                                    if cut < 16 {
+                                        strip_det_any[cut] = true;
+                                    }
+                                } else if delta < dark.div_ceil(8) {
+                                    return;
+                                }
+                                tr[pixel] = Some(dir);
+                                to[pixel] = origin;
+                                det_any[trace] = true;
+                                if trace < 16 {
+                                    strip_det_any[trace] = true;
+                                }
+                                det_counts[trace][dir.index()] += 1;
+                            },
+                        )
+                    } else {
+                        let [left, right] =
+                            job.dets.get_disjoint_mut(ids).expect("two detectors");
+                        let buffers = [(lim, left), (all, right)].map(|(id, det)| TurningBand {
+                            extrema: &mut det.0.as_deref_mut().expect("turning points")
+                                [off..off + slen],
+                            transitions: &mut det.1.as_deref_mut().expect("transitions")
+                                [off..off + slen],
+                            origins: &mut det.2.as_deref_mut().expect("origins")[off..off + slen],
+                            clear: prev_det_band_any_ref[id][band],
+                        });
+                        detect_turns(
+                            buffers,
+                            s_split,
+                            init_turns,
+                            before,
+                            s_now_lum,
+                            |_, _, _, _| {},
+                        )
+                    };
+                    for (id, (any, gradual)) in ids.into_iter().zip(res) {
+                        det_any[id] |= any;
+                        det_gradual[id] |= gradual;
+                        if id < 16 {
+                            strip_det_any[id] = any;
+                        }
+                    }
+                }
+                for &di in &detection_order {
+                    let dmeta = &det_metas_ref[di];
+                    if let Some((ids @ [long, short], older)) = plain
+                        && ids.contains(&di)
+                    {
+                        if di == long {
+                            let pi = dmeta.photometry;
+                            let before = &photo_metas_ref[pi].prev_lum.expect("prior luminance")
+                                [sfirst..][..slen];
+                            let [a, b] = job.dets.get_disjoint_mut(ids).expect("two detectors");
+                            let tr_masks_opt = if can_inline_tr_masks {
+                                plain_tr_mask_ids = Some(ids);
+                                let [lm, sm] = &mut plain_tr_masks;
+                                Some([
+                                    &mut lm[blk_off..blk_off + sblocks],
+                                    &mut sm[blk_off..blk_off + sblocks],
+                                ])
+                            } else {
+                                None
+                            };
+                            let (event, gradual, recent) =
+                                crate::flash::detection::detect_short_turns(
+                                    &mut a.0.as_deref_mut().expect("extrema")[off..off + slen],
+                                    [
+                                        &mut a.1.as_deref_mut().expect("long")[off..off + slen],
+                                        &mut b.1.as_deref_mut().expect("short")[off..off + slen],
+                                    ],
+                                    ids.map(|id| prev_det_band_any_ref[id][band]),
+                                    &older[sfirst..][..slen],
+                                    before,
+                                    &job.photos[pi].0[off..off + slen],
+                                    changed_mask_opt,
+                                    tr_masks_opt,
+                                );
+                            det_any[long] |= event;
+                            det_gradual[long] |= gradual;
+                            det_any[short] |= recent;
+                            if long < 16 {
+                                strip_det_any[long] = event;
+                            }
+                            if short < 16 {
+                                strip_det_any[short] = recent;
+                            }
+                        }
+                        continue;
+                    }
+                    if turns.is_some_and(|ids| ids.contains(&di))
+                        || grouped.is_some_and(|ids: [usize; 3]| ids.contains(&di))
+                    {
+                        continue;
+                    }
+                    let p_idx = dmeta.photometry;
+                    let s_same_lum = if p_idx < 4 {
+                        strip_photo_same_lum[p_idx]
+                    } else {
+                        photo_same_lum[p_idx]
+                    };
+                    let s_max_now = if p_idx < 4 {
+                        strip_photo_max[p_idx]
+                    } else {
+                        u32::MAX
+                    };
+                    if s_same_lum {
+                        if prev_det_band_any_ref[di][band]
+                            && let Some(tr) = job.dets[di].1.as_deref_mut()
+                        {
+                            tr[off..off + slen].fill(None);
+                        }
+                        continue;
+                    }
+                    let now_lum: &[u32] = &job.photos[p_idx].0[off..off + slen];
+                    if dmeta.transition_kind == LuminanceTransition::AdjacentExtrema {
+                        let prev_lum_strip = photo_metas_ref[p_idx]
+                            .prev_lum
+                            .map(|pl| &pl[sfirst..][..slen]);
+                        let (ext, tr, org) = &mut job.dets[di];
+                        let tr_slice = &mut tr.as_deref_mut().expect("transitions present")
+                            [off..off + slen];
+                        let (any, any_gradual) = detect_extrema_band_sparse(
+                            &mut ext.as_deref_mut().expect("extrema present")[off..off + slen],
+                            tr_slice,
+                            org.as_deref_mut().map(|o| &mut o[off..off + slen]),
+                            prev_lum_strip,
+                            now_lum,
+                            dmeta.critical,
+                            prev_det_band_any_ref[di][band],
+                        );
+                        det_any[di] |= any;
+                        det_gradual[di] |= any_gradual;
+                        if di < 16 {
+                            strip_det_any[di] = any;
+                        }
+                        continue;
+                    }
+                    let earlier = &photo_metas_ref[p_idx].earlier_lum;
+                    let start = earlier.partition_point(|(frame, _)| *frame < dmeta.from);
+                    let history = &earlier[start..];
+                    if (1..=2).contains(&history.len())
+                        && history.last().is_some_and(|(f, _)| *f == number - 1)
+                    {
+                        let before = &history[history.len() - 1].1[sfirst..][..slen];
+                        let older = &history[0].1[sfirst..][..slen];
+                        if let Some((ids @ [trace, cut, all], source)) = joint
+                            && ids.contains(&di)
+                        {
+                            fn sub_slice<'b>(
+                                d: &'b mut DetectionBand<'_>,
+                                off: usize,
+                                slen: usize,
+                            ) -> DetectionBand<'b> {
+                                (
+                                    d.0.as_deref_mut().map(|s| &mut s[off..off + slen]),
+                                    d.1.as_deref_mut().map(|s| &mut s[off..off + slen]),
+                                    d.2.as_deref_mut().map(|s| &mut s[off..off + slen]),
+                                )
+                            }
+                            grouped = Some(ids);
+                            det_counted_inline[trace] = true;
+                            let [tr_d, cut_d, all_d, src_d] = job
+                                .dets
+                                .get_disjoint_mut([trace, cut, all, source])
+                                .expect("distinct detectors");
+                            let mut s0 = sub_slice(tr_d, off, slen);
+                            let mut s1 = sub_slice(cut_d, off, slen);
+                            let mut s2 = sub_slice(all_d, off, slen);
+                            let mut s3 = sub_slice(src_d, off, slen);
+                            let prev = ids.map(|id| prev_det_band_any_ref[id][band]);
+                            let (counts, any_cut, any_all) = shared_lookback(
+                                now_lum,
+                                before,
+                                older,
+                                [&mut s0, &mut s1, &mut s2, &mut s3],
+                                prev,
+                            );
+                            let any_trace = counts != [0, 0];
+                            det_any[trace] |= any_trace;
+                            det_counts[trace][0] += counts[0];
+                            det_counts[trace][1] += counts[1];
+                            det_any[cut] |= any_cut;
+                            det_any[all] |= any_all;
+                            if trace < 16 {
+                                strip_det_any[trace] = any_trace;
+                            }
+                            if cut < 16 {
+                                strip_det_any[cut] = any_cut;
+                            }
+                            if all < 16 {
+                                strip_det_any[all] = any_all;
+                            }
+                            continue;
+                        }
+                        if let Some(source) = absolute_sources[di]
+                            && let Some((change, max_dark)) =
+                                crate::flash::detection::FastCritical::new(dmeta.critical)
+                                    .absolute_only()
+                        {
+                            let [ext, dest] = job
+                                .dets
+                                .get_disjoint_mut([source, di])
+                                .expect("distinct detectors");
+                            let tr =
+                                &mut dest.1.as_deref_mut().expect("transitions")[off..off + slen];
+                            if prev_det_band_any_ref[di][band] {
+                                tr.fill(None);
+                            }
+                            let events = &ext.1.as_deref().expect("source")[off..off + slen];
+                            let mut any = false;
+                            for (block, chunk) in events.chunks(64).enumerate() {
+                                let mut mask = crate::flash::detection::transitions_mask(chunk);
+                                while mask != 0 {
+                                    let k = mask.trailing_zeros() as usize;
+                                    mask &= mask - 1;
+                                    let pixel = block * 64 + k;
+                                    let v = now_lum[pixel];
+                                    let p = before[pixel];
+                                    let q = older[pixel];
+                                    let origin = if p < v { p.min(q) } else { p.max(q) };
+                                    if v.abs_diff(origin) >= change && v.min(origin) <= max_dark {
+                                        any = true;
+                                        tr[pixel] = chunk[k];
+                                    }
+                                }
+                            }
+                            det_any[di] |= any;
+                            if di < 16 {
+                                strip_det_any[di] = any;
+                            }
+                            continue;
+                        }
+                    }
+                    // WithinLookback: reuse peer band in L1 if strip max stays in agreement range.
+                    if let Some((peer_idx, cutoff, peer_crit)) = dmeta.peer
+                        && det_metas_ref[peer_idx].active
+                    {
+                        let lookback_band_max = s_max_now.max(det_earlier_band_max_ref[di][band]);
+                        if !peer_crit.can_disagree_within(
+                            dmeta.critical,
+                            Some(cutoff),
+                            lookback_band_max,
+                        ) {
+                            let peer_any = if peer_idx < 16 {
+                                strip_det_any[peer_idx]
+                            } else {
+                                det_any[peer_idx]
+                            };
+                            let (left, right) = job.dets.split_at_mut(di);
+                            let dst_tr = &mut right[0]
+                                .1
+                                .as_deref_mut()
+                                .expect("dst tr present")[off..off + slen];
+                            if peer_any {
+                                let peer_tr = &left[peer_idx]
+                                    .1
+                                    .as_deref()
+                                    .expect("peer tr present")[off..off + slen];
+                                dst_tr.copy_from_slice(peer_tr);
+                                if let Some(dst_org_full) = right[0].2.as_deref_mut() {
+                                    let dst_org = &mut dst_org_full[off..off + slen];
+                                    let peer_org = &left[peer_idx]
+                                        .2
+                                        .as_deref()
+                                        .expect("peer org present")[off..off + slen];
+                                    for ((tr, dst), &src) in
+                                        peer_tr.iter().zip(dst_org.iter_mut()).zip(peer_org)
+                                    {
+                                        if tr.is_some() {
+                                            *dst = src;
+                                        }
+                                    }
+                                }
+                            } else if prev_det_band_any_ref[di][band] {
+                                dst_tr.fill(None);
+                            }
+                            det_any[di] |= peer_any;
+                            if di < 16 {
+                                strip_det_any[di] = peer_any;
+                            }
+                            continue;
+                        }
+                    }
+                    earlier_scratch.clear();
+                    for (f, plane) in photo_metas_ref[p_idx].earlier_lum.iter().rev() {
+                        if *f < dmeta.from {
+                            break;
+                        }
+                        earlier_scratch.push(&plane[sfirst..][..slen]);
+                    }
+                    let (_, tr, org) = &mut job.dets[di];
+                    let tr_slice =
+                        &mut tr.as_deref_mut().expect("transitions present")[off..off + slen];
+                    let any = if let Some(org_full) = org.as_deref_mut() {
+                        detect_with_sparse_origins(
+                            now_lum,
+                            &earlier_scratch,
+                            dmeta.critical,
+                            tr_slice,
+                            &mut org_full[off..off + slen],
+                        )
+                    } else {
+                        detect(now_lum, &earlier_scratch, dmeta.critical, tr_slice)
+                    };
+                    det_any[di] |= any;
+                    if di < 16 {
+                        strip_det_any[di] = any;
+                    }
+                }
+
+                row_off += strip_rows;
+            }
+
+            let same_code = band_same_code;
+            let mut photo_stats = Vec::with_capacity(num_photos);
+            for (pi, (now_lum, _, block_row)) in job.photos.iter().enumerate() {
+                let meta = &photo_metas_ref[pi];
+                let mut minimum = u32::MAX;
+                let mut maximum = 0_u32;
+                for &(blo, bhi) in block_row.iter() {
+                    minimum = minimum.min(blo);
+                    maximum = maximum.max(bhi);
+                }
                 let minima: Vec<u32> = meta
                     .cutoffs
                     .iter()
@@ -2113,484 +2883,25 @@ impl Analyzer {
                         }
                     })
                     .collect();
-                let band_changed = if !same_code
-                    && let Some((limit, region_pixels)) = photo_burst_limit_ref[pi]
-                    && let Some(prev_c) = prev_code_band
-                {
-                    changed_bounds(
-                        width,
-                        first_row,
-                        prev_c,
-                        job.now_code,
-                        meta.table_256,
-                        |b| {
-                            let area = u64::from(b.right - b.left) * u64::from(b.bottom - b.top);
-                            limit.is_exceeded(area, region_pixels)
-                        },
-                    )
-                } else {
-                    None
-                };
                 photo_stats.push((
                     minimum,
                     maximum,
-                    any_red_own,
-                    same_lum,
+                    photo_any_red[pi],
+                    photo_same_lum[pi],
                     minima,
-                    band_changed,
+                    photo_changed[pi],
                 ));
             }
-
-            let mut det_any = vec![false; num_dets];
-            let mut det_gradual = vec![false; num_dets];
-            let mut det_counts = vec![[0_usize; 2]; num_dets];
-
-            let mut grouped = None;
-            if let Some(ids @ [lim, all]) = turns {
-                let pi = det_metas_ref[lim].photometry;
-                let before = &photo_metas_ref[pi].prev_lum.expect("paired history")[first..][..len];
-                let older = joint.and_then(|(look, source)| {
-                    let history = &photo_metas_ref[pi].earlier_lum;
-                    let from = det_metas_ref[look[0]].from;
-                    let start = history.partition_point(|(frame, _)| *frame < from);
-                    let prior = &history[start..];
-                    (source == all
-                        && (1..=2).contains(&prior.len())
-                        && prior.last().is_some_and(|(f, _)| *f == number - 1))
-                    .then(|| (look, &prior[0].1[first..][..len]))
-                });
-                let res = if let Some((look @ [trace, cut, wide], older)) = older {
-                    grouped = Some(look);
-                    let [left, right, traced, limited, unlimited] = job
-                        .dets
-                        .get_disjoint_mut([lim, all, trace, cut, wide])
-                        .expect("distinct detectors");
-                    let buffers = [(lim, left), (all, right)].map(|(id, det)| TurningBand {
-                        extrema: det.0.as_deref_mut().expect("turning points"),
-                        transitions: det.1.as_deref_mut().expect("transitions"),
-                        origins: det.2.as_deref_mut().expect("origins"),
-                        clear: prev_det_band_any_ref[id][band],
-                    });
-
-                    let tr = traced.1.as_deref_mut().expect("trace");
-                    let ct = limited.1.as_deref_mut().expect("cut");
-                    let wt = unlimited.1.as_deref_mut().expect("wide");
-                    let to = traced.2.as_deref_mut().expect("trace origins");
-                    let wo = unlimited.2.as_deref_mut().expect("wide origins");
-                    if prev_det_band_any_ref[trace][band] {
-                        tr.fill(None);
-                    }
-                    if prev_det_band_any_ref[cut][band] {
-                        ct.fill(None);
-                    }
-                    if prev_det_band_any_ref[wide][band] {
-                        wt.fill(None);
-                    }
-                    detect_turns(
-                        buffers,
-                        job.split.as_deref_mut().expect("split flags"),
-                        init_turns,
-                        before,
-                        job.photos[pi].0,
-                        |pixel, prev, v, dir| {
-                            const CHANGE: u32 = 20 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
-                            const CUTOFF: u32 = 160 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
-                            let q = older[pixel];
-                            let origin = if prev < v { prev.min(q) } else { prev.max(q) };
-                            let delta = v.abs_diff(origin);
-                            if delta < CHANGE {
-                                return;
-                            }
-                            wt[pixel] = Some(dir);
-                            wo[pixel] = origin;
-                            det_any[wide] = true;
-                            let dark = v.min(origin);
-                            if dark < CUTOFF {
-                                ct[pixel] = Some(dir);
-                                det_any[cut] = true;
-                            } else if delta < dark.div_ceil(8) {
-                                return;
-                            }
-                            tr[pixel] = Some(dir);
-                            to[pixel] = origin;
-                            det_any[trace] = true;
-                            det_counts[trace][dir.index()] += 1;
-                        },
-                    )
-                } else {
-                    let [left, right] = job.dets.get_disjoint_mut(ids).expect("two detectors");
-                    let buffers = [(lim, left), (all, right)].map(|(id, det)| TurningBand {
-                        extrema: det.0.as_deref_mut().expect("turning points"),
-                        transitions: det.1.as_deref_mut().expect("transitions"),
-                        origins: det.2.as_deref_mut().expect("origins"),
-                        clear: prev_det_band_any_ref[id][band],
-                    });
-                    detect_turns(
-                        buffers,
-                        job.split.as_deref_mut().expect("split flags"),
-                        init_turns,
-                        before,
-                        job.photos[pi].0,
-                        |_, _, _, _| {},
-                    )
-                };
-                for (id, (any, gradual)) in ids.into_iter().zip(res) {
-                    det_any[id] = any;
-                    det_gradual[id] = gradual;
-                    if any && det_metas_ref[id].needs_counts {
-                        det_counts[id] =
-                            count_directions(job.dets[id].1.as_deref().expect("transitions"));
-                    }
+            for (di, dmeta) in det_metas_ref.iter().enumerate() {
+                if det_any[di] && dmeta.needs_counts && !det_counted_inline[di] {
+                    det_counts[di] =
+                        count_directions(job.dets[di].1.as_deref().expect("transitions"));
                 }
             }
-            let mut earlier_scratch: Vec<&[u32]> = Vec::new();
-            for &di in &detection_order {
-                let dmeta = &det_metas_ref[di];
-                if let Some((ids @ [long, short], older)) = plain
-                    && ids.contains(&di)
-                {
-                    if di == long {
-                        let pi = dmeta.photometry;
-                        let before =
-                            &photo_metas_ref[pi].prev_lum.expect("prior luminance")[first..][..len];
-                        let [a, b] = job.dets.get_disjoint_mut(ids).expect("two detectors");
-                        let (event, gradual, recent) = crate::flash::detection::detect_short_turns(
-                            a.0.as_deref_mut().expect("extrema"),
-                            [
-                                a.1.as_deref_mut().expect("long"),
-                                b.1.as_deref_mut().expect("short"),
-                            ],
-                            ids.map(|id| prev_det_band_any_ref[id][band]),
-                            &older[first..][..len],
-                            before,
-                            job.photos[pi].0,
-                        );
-                        det_any[long] = event;
-                        det_gradual[long] = gradual;
-                        det_any[short] = recent;
-                    }
-                    continue;
-                }
-                if turns.is_some_and(|ids| ids.contains(&di))
-                    || grouped.is_some_and(|ids: [usize; 3]| ids.contains(&di))
-                {
-                    continue;
-                }
-                let p_idx = dmeta.photometry;
-                let (_, band_max_now, _, same_lum, _, _) = photo_stats[p_idx];
-                if same_lum {
-                    if prev_det_band_any_ref[di][band]
-                        && let Some(tr) = job.dets[di].1.as_deref_mut()
-                    {
-                        tr.fill(None);
-                    }
-                    det_any[di] = false;
-                    continue;
-                }
-                let now_lum: &[u32] = job.photos[p_idx].0;
-                if dmeta.transition_kind == LuminanceTransition::AdjacentExtrema {
-                    let prev_lum_band = photo_metas_ref[p_idx]
-                        .prev_lum
-                        .map(|pl| &pl[first..][..len]);
-                    let (ext, tr, org) = &mut job.dets[di];
-                    let tr_slice = tr.as_deref_mut().expect("transitions present");
-                    let (any, any_gradual) = detect_extrema_band_sparse(
-                        ext.as_deref_mut().expect("extrema present"),
-                        tr_slice,
-                        org.as_deref_mut(),
-                        prev_lum_band,
-                        now_lum,
-                        dmeta.critical,
-                        prev_det_band_any_ref[di][band],
-                    );
-                    det_any[di] = any;
-                    det_gradual[di] = any_gradual;
-                    if any && dmeta.needs_counts {
-                        det_counts[di] = count_directions(tr_slice);
-                    }
-                    continue;
-                }
-                let earlier = &photo_metas_ref[p_idx].earlier_lum;
-                let start = earlier.partition_point(|(frame, _)| *frame < dmeta.from);
-                let history = &earlier[start..];
-                if (1..=2).contains(&history.len())
-                    && history.last().is_some_and(|(f, _)| *f == number - 1)
-                {
-                    let before = &history[history.len() - 1].1[first..][..len];
-                    let older = &history[0].1[first..][..len];
-                    if let Some((ids @ [trace, cut, all], source)) = joint
-                        && ids.contains(&di)
-                    {
-                        grouped = Some(ids);
-                        let stages = job
-                            .dets
-                            .get_disjoint_mut([trace, cut, all, source])
-                            .expect("distinct detectors");
-                        let prev = ids.map(|id| prev_det_band_any_ref[id][band]);
-                        let (counts, any_cut, any_all) =
-                            shared_lookback(now_lum, before, older, stages, prev);
-                        det_any[trace] = counts != [0, 0];
-                        det_counts[trace] = counts;
-                        det_any[cut] = any_cut;
-                        det_any[all] = any_all;
-                        continue;
-                    }
-                    if let Some(source) = absolute_sources[di]
-                        && let Some((change, max_dark)) =
-                            crate::flash::detection::FastCritical::new(dmeta.critical)
-                                .absolute_only()
-                    {
-                        let [ext, dest] = job
-                            .dets
-                            .get_disjoint_mut([source, di])
-                            .expect("distinct detectors");
-                        let tr = dest.1.as_deref_mut().expect("transitions");
-                        if prev_det_band_any_ref[di][band] {
-                            tr.fill(None);
-                        }
-                        let events = ext.1.as_deref().expect("source");
-                        let mut any = false;
-                        for (block, chunk) in events.chunks(64).enumerate() {
-                            let mut mask = crate::flash::detection::transitions_mask(chunk);
-                            while mask != 0 {
-                                let k = mask.trailing_zeros() as usize;
-                                mask &= mask - 1;
-                                let pixel = block * 64 + k;
-                                let v = now_lum[pixel];
-                                let p = before[pixel];
-                                let q = older[pixel];
-                                let origin = if p < v { p.min(q) } else { p.max(q) };
-                                if v.abs_diff(origin) >= change && v.min(origin) <= max_dark {
-                                    any = true;
-                                    tr[pixel] = chunk[k];
-                                }
-                            }
-                        }
-                        det_any[di] = any;
-                        continue;
-                    }
-                }
-                // WithinLookback: reuse peer band in L1 if band max stays in agreement range.
-                if let Some((peer_idx, cutoff, peer_crit)) = dmeta.peer
-                    && det_metas_ref[peer_idx].active
-                {
-                    let lookback_band_max = band_max_now.max(det_earlier_band_max_ref[di][band]);
-                    if !peer_crit.can_disagree_within(
-                        dmeta.critical,
-                        Some(cutoff),
-                        lookback_band_max,
-                    ) {
-                        let peer_any = det_any[peer_idx];
-                        let (left, right) = job.dets.split_at_mut(di);
-                        let dst_tr = right[0].1.as_deref_mut().expect("dst tr present");
-                        if peer_any {
-                            let peer_tr = left[peer_idx].1.as_deref().expect("peer tr present");
-                            dst_tr.copy_from_slice(peer_tr);
-                            if let Some(dst_org) = right[0].2.as_deref_mut() {
-                                let peer_org =
-                                    left[peer_idx].2.as_deref().expect("peer org present");
-                                for ((tr, dst), &src) in
-                                    peer_tr.iter().zip(dst_org.iter_mut()).zip(peer_org)
-                                {
-                                    if tr.is_some() {
-                                        *dst = src;
-                                    }
-                                }
-                            }
-                        } else if prev_det_band_any_ref[di][band] {
-                            dst_tr.fill(None);
-                        }
-                        det_any[di] = peer_any;
-                        det_counts[di] = det_counts[peer_idx];
-                        continue;
-                    }
-                }
-                earlier_scratch.clear();
-                for (f, plane) in photo_metas_ref[p_idx].earlier_lum.iter().rev() {
-                    if *f < dmeta.from {
-                        break;
-                    }
-                    earlier_scratch.push(&plane[first..][..len]);
-                }
-                let (_, tr, org) = &mut job.dets[di];
-                let tr = tr.as_deref_mut().expect("transitions present");
-                let any = if let Some(org) = org.as_deref_mut() {
-                    detect_with_sparse_origins(now_lum, &earlier_scratch, dmeta.critical, tr, org)
-                } else {
-                    detect(now_lum, &earlier_scratch, dmeta.critical, tr)
-                };
-                det_any[di] = any;
-                if any && dmeta.needs_counts {
-                    det_counts[di] = count_directions(tr);
-                }
-            }
-
-            let paired = if !same_code && let Some(prev_c) = prev_code_band {
-                let mut candidates =
-                    job.reds
-                        .iter_mut()
-                        .enumerate()
-                        .filter_map(|(ri, (tr, stage))| {
-                            let RedBandSlice::RedShare8 { hot, origins, cold } = stage else {
-                                return None;
-                            };
-                            let meta = &red_metas_ref[ri];
-                            let p_idx = meta.photometry;
-                            let photo = &photo_metas_ref[p_idx];
-                            photo.prev_red?;
-                            if prev_red_band_any_ref[ri][band] {
-                                tr.fill(None);
-                            }
-                            Some((
-                                ri,
-                                red::ShareBand {
-                                    hot,
-                                    origins,
-                                    cold,
-                                    table: photo.table_256,
-                                    flags: &*job.photos[p_idx].1,
-                                    no_red_now: !photo_stats[p_idx].2,
-                                    photometer: photo.photometer,
-                                    distance: meta.distance,
-                                    transitions: tr,
-                                },
-                            ))
-                        });
-                if let (Some((a, mut first)), Some((b, mut second))) =
-                    (candidates.next(), candidates.next())
-                {
-                    let (any_a, any_b) =
-                        red::share_pair(number, prev_c, job.now_code, &mut first, &mut second);
-                    Some([(a, any_a), (b, any_b)])
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
             let mut red_out = Vec::with_capacity(num_reds);
-            let mut red_earlier_scratch: Vec<RedPlanes<'_, [u8; 3]>> = Vec::new();
-            for (ri, (tr, state)) in job.reds.iter_mut().enumerate() {
-                if same_code {
-                    if prev_red_band_any_ref[ri][band] {
-                        tr.fill(None);
-                    }
-                    red_out.push((red::Detected::default(), [0; 2]));
-                    continue;
-                }
-                let rmeta = &red_metas_ref[ri];
-                let p_idx = rmeta.photometry;
-                let pmeta = &photo_metas_ref[p_idx];
-                let now_red_band: &[bool] = job.photos[p_idx].1;
-                let band_any_red_now = photo_stats[p_idx].2;
-                let now_planes = RedPlanes {
-                    saturated_red: now_red_band,
-                    code_values: &*job.now_code,
-                };
-                let found = match state {
-                    RedBandSlice::SingleChannel { legs, active } => {
-                        if prev_red_band_any_ref[ri][band] {
-                            tr.fill(None);
-                        }
-                        let any = if let (Some(prev_c), Some(prev_r)) =
-                            (prev_code_band, pmeta.prev_red.map(|pr| &pr[first..][..len]))
-                        {
-                            let no_red_either =
-                                !band_any_red_now && !prev_band_any_red_ref[p_idx][band];
-                            red::detect_single_channel(
-                                number,
-                                legs,
-                                active,
-                                RedPlanes {
-                                    saturated_red: prev_r,
-                                    code_values: prev_c,
-                                },
-                                now_planes,
-                                RedShares {
-                                    photometer: pmeta.photometer,
-                                    test: RedTest::Own,
-                                },
-                                Some(&pmeta.classes_8),
-                                no_red_either,
-                                rmeta.distance,
-                                tr,
-                            )
-                        } else {
-                            false
-                        };
-                        red::Detected {
-                            any,
-                            against_black: false,
-                        }
-                    }
-                    RedBandSlice::RedShare8 { hot, origins, cold } => {
-                        let already =
-                            paired.and_then(|pair| pair.into_iter().find(|(id, _)| *id == ri));
-                        if already.is_none() && prev_red_band_any_ref[ri][band] {
-                            tr.fill(None);
-                        }
-                        let any = if let Some((_, any)) = already {
-                            any
-                        } else if let (Some(prev_c), Some(prev_r)) =
-                            (prev_code_band, pmeta.prev_red.map(|pr| &pr[first..][..len]))
-                        {
-                            red::detect_share_extrema_8_own(
-                                number,
-                                hot,
-                                origins,
-                                cold,
-                                RedPlanes {
-                                    saturated_red: prev_r,
-                                    code_values: prev_c,
-                                },
-                                now_planes,
-                                pmeta.table_256,
-                                !band_any_red_now,
-                                pmeta.photometer,
-                                rmeta.distance,
-                                tr,
-                            )
-                        } else {
-                            false
-                        };
-                        red::Detected {
-                            any,
-                            against_black: false,
-                        }
-                    }
-                    RedBandSlice::Sampled => {
-                        if !band_any_red_now && !red_earlier_band_any_red_ref[ri][band] {
-                            if prev_red_band_any_ref[ri][band] {
-                                tr.fill(None);
-                            }
-                            red::Detected::default()
-                        } else {
-                            red_earlier_scratch.clear();
-                            for ((f, red_plane), (_, code_plane)) in pmeta
-                                .earlier_red
-                                .iter()
-                                .rev()
-                                .zip(code_earlier_frames.iter().rev())
-                            {
-                                if *f < rmeta.from {
-                                    break;
-                                }
-                                red_earlier_scratch.push(RedPlanes {
-                                    saturated_red: &red_plane[first..][..len],
-                                    code_values: &code_plane[first..][..len],
-                                });
-                            }
-                            red::detect(
-                                now_planes,
-                                &red_earlier_scratch,
-                                pmeta.photometer,
-                                rmeta.distance,
-                                tr,
-                            )
-                        }
-                    }
-                };
-                let red_count = if found.any && rmeta.needs_count {
+            for (ri, (tr, _)) in job.reds.iter().enumerate() {
+                let found = red_detected[ri];
+                let red_count = if found.any && red_metas_ref[ri].needs_count {
                     count_directions(tr)
                 } else {
                     [0; 2]
@@ -2601,15 +2912,28 @@ impl Analyzer {
             let mut count_recorded = Vec::with_capacity(fused_count_metas_ref.len());
             for (fc_idx, ring) in job.counts.iter_mut().enumerate() {
                 let cmeta = &fused_count_metas_ref[fc_idx];
-                let (has_tr, tr_slice): (bool, &[Option<Direction>]) = match cmeta.detection {
-                    Detection::Luminance(di) => (
-                        det_any[di],
-                        job.dets[di].1.as_deref().expect("active det transitions"),
-                    ),
-                    Detection::Red(ri) => (red_out[ri].0.any, job.reds[ri].0),
-                };
+                let (has_tr, tr_slice, tr_masks): (bool, &[Option<Direction>], Option<&[u64]>) =
+                    match cmeta.detection {
+                        Detection::Luminance(di) => {
+                            let masks = plain_tr_mask_ids.and_then(|[long_id, short_id]| {
+                                if di == long_id {
+                                    Some(&plain_tr_masks[0][..band_blocks])
+                                } else if di == short_id {
+                                    Some(&plain_tr_masks[1][..band_blocks])
+                                } else {
+                                    None
+                                }
+                            });
+                            (
+                                det_any[di],
+                                job.dets[di].1.as_deref().expect("active det transitions"),
+                                masks,
+                            )
+                        }
+                        Detection::Red(ri) => (red_out[ri].0.any, job.reds[ri].0, None),
+                    };
                 if has_tr {
-                    count_recorded.push(Some(ring.record(tr_slice, cmeta.plan)));
+                    count_recorded.push(Some(ring.record(tr_slice, tr_masks, cmeta.plan)));
                 } else {
                     count_recorded.push(None);
                 }
@@ -3144,6 +3468,7 @@ fn detect_gradual_red<C: CodeValues>(
                     classes_8.as_ref(),
                     no_red_either,
                     distance,
+                    None,
                     transitions,
                 )
             })
@@ -3193,7 +3518,12 @@ fn detect_red_share<C: CodeValues>(
     }
     match states {
         red::ShareStates::Empty => Vec::new(),
-        red::ShareStates::EightOwn { hot, origins, cold } => {
+        red::ShareStates::EightOwn {
+            hot,
+            origins,
+            cold,
+            min_ratio,
+        } => {
             let before_8 =
                 C::as_bytes(before.code_values).expect("8-bit state matches 8-bit code values");
             let now_8 =
@@ -3216,26 +3546,32 @@ fn detect_red_share<C: CodeValues>(
                 .of_mut(hot)
                 .zip(bands.of_mut(origins))
                 .zip(bands.of_mut(cold))
+                .zip(bands.of_mut(min_ratio))
                 .zip(bands.of_mut(transitions))
                 .enumerate()
                 .collect();
-            bands.run(jobs, |(band, (((hot, origins), cold), transitions))| {
-                let first = band * band_pixels;
-                let pixels = hot.len();
-                red::detect_share_extrema_8_own(
-                    number,
-                    hot,
-                    origins,
-                    cold,
-                    before_planes.band(first, pixels),
-                    now_planes.band(first, pixels),
-                    table,
-                    no_red_now,
-                    shares.photometer,
-                    distance,
-                    transitions,
-                )
-            })
+            bands.run(
+                jobs,
+                |(band, ((((hot, origins), cold), min_ratio), transitions))| {
+                    let first = band * band_pixels;
+                    let pixels = hot.len();
+                    red::detect_share_extrema_8_own(
+                        number,
+                        hot,
+                        origins,
+                        cold,
+                        min_ratio,
+                        before_planes.band(first, pixels),
+                        now_planes.band(first, pixels),
+                        table,
+                        no_red_now,
+                        shares.photometer,
+                        distance,
+                        None,
+                        transitions,
+                    )
+                },
+            )
         }
         red::ShareStates::General(states) => {
             bands.map_two(states, transitions, |first, states, transitions| {

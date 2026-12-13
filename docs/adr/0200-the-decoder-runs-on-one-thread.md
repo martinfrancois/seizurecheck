@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The decoder runs on one thread
 
+Narrowed by [ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md): callers may opt into frame threads for H.264, HEVC, VP9 and AV1 and fall back to one thread on any error.
+
 ## Context and Problem Statement
 
 [ADR 0083](0083-decoders-run-bit-exact-with-frame-threads.md) let FFmpeg decode with frame

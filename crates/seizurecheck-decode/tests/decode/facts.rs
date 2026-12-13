@@ -419,11 +419,19 @@ fn the_crop_a_stream_states_is_applied_exactly_also_at_the_left_edge() {
     let expected_row: Vec<u16> = (2..60).map(|column| 16 + 3 * column).collect();
     for frame in &frames {
         assert_eq!((frame.format().width, frame.format().height), (58, 26));
-        let Pixels::PlanarYCbCr { y, .. } = frame.pixels() else {
-            panic!("expected a Y'CbCr frame");
-        };
-        for row in y.chunks(58) {
-            assert_eq!(row, expected_row);
+        match frame.pixels() {
+            Pixels::PlanarYCbCr { y, .. } => {
+                for row in y.chunks(58) {
+                    assert_eq!(row, expected_row);
+                }
+            }
+            Pixels::PlanarYCbCr8 { y, .. } => {
+                for row in y.chunks(58) {
+                    let widened: Vec<u16> = row.iter().copied().map(u16::from).collect();
+                    assert_eq!(widened, expected_row);
+                }
+            }
+            Pixels::PackedRgb(_) => panic!("expected a Y'CbCr frame"),
         }
     }
 }
@@ -747,6 +755,49 @@ fn ycgco_keeps_its_stated_colour_and_photometry() {
     }
 }
 
+fn same_pixels(actual: &Pixels, expected: &Pixels) -> bool {
+    match (actual, expected) {
+        (Pixels::PackedRgb(a), Pixels::PackedRgb(b)) => a == b,
+        (
+            Pixels::PlanarYCbCr {
+                subsampling: sa,
+                y: ya,
+                cb: cba,
+                cr: cra,
+            },
+            Pixels::PlanarYCbCr {
+                subsampling: sb,
+                y: yb,
+                cb: cbb,
+                cr: crb,
+            },
+        ) => sa == sb && ya == yb && cba == cbb && cra == crb,
+        (
+            Pixels::PlanarYCbCr8 {
+                subsampling: sa,
+                y: ya,
+                cb: cba,
+                cr: cra,
+            },
+            Pixels::PlanarYCbCr {
+                subsampling: sb,
+                y: yb,
+                cb: cbb,
+                cr: crb,
+            },
+        ) => {
+            sa == sb
+                && ya.len() == yb.len()
+                && cba.len() == cbb.len()
+                && cra.len() == crb.len()
+                && ya.iter().zip(yb).all(|(&a, &b)| u16::from(a) == b)
+                && cba.iter().zip(cbb).all(|(&a, &b)| u16::from(a) == b)
+                && cra.iter().zip(crb).all(|(&a, &b)| u16::from(a) == b)
+        }
+        _ => false,
+    }
+}
+
 #[test]
 fn ycgco_preserves_every_source_sample() {
     use crate::support::pattern;
@@ -779,7 +830,10 @@ fn ycgco_preserves_every_source_sample() {
                     neutral: 128,
                 },
             );
-            assert_eq!(decoded[index].pixels(), &expected, "{name} frame {index}");
+            assert!(
+                same_pixels(decoded[index].pixels(), &expected),
+                "{name} frame {index}"
+            );
             assert_eq!(decoded[index].timestamp().pts, [0, 40, 80][index], "{name}");
             assert_eq!(
                 decoded[index].timestamp().time_base,
@@ -874,7 +928,10 @@ fn cinema_white_p3_preserves_every_source_sample() {
                     neutral: 128,
                 },
             );
-            assert_eq!(decoded[index].pixels(), &expected, "{name} frame {index}");
+            assert!(
+                same_pixels(decoded[index].pixels(), &expected),
+                "{name} frame {index}"
+            );
         }
     }
 }

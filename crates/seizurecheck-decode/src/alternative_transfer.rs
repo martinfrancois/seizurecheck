@@ -95,6 +95,11 @@ impl Transfers {
         }
     }
 
+    /// Whether any alternative transfer characteristics message has been seen so far.
+    pub(crate) fn saw_message(&self) -> bool {
+        self.first.is_some()
+    }
+
     /// Starts a decoder configuration. FFmpeg keeps the message of an earlier one in force, so a
     /// sequence after a configuration without the message needs a message of its own.
     pub(crate) fn configuration(&mut self) {

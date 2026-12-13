@@ -41,18 +41,35 @@ fn digest(name: &str) -> String {
         hasher.update(frame.timestamp().pts.to_le_bytes());
         hasher.update(frame.timestamp().time_base.numerator().to_le_bytes());
         hasher.update(frame.timestamp().time_base.denominator().to_le_bytes());
-        let planes: Vec<&[u16]> = match frame.pixels() {
-            Pixels::PackedRgb(samples) => vec![samples],
-            Pixels::PlanarYCbCr { y, cb, cr, .. } => vec![y, cb, cr],
-        };
         let mut buf = Vec::new();
-        for plane in planes {
-            buf.clear();
-            buf.reserve(plane.len() * 2);
-            for sample in plane {
-                buf.extend_from_slice(&sample.to_le_bytes());
+        match frame.pixels() {
+            Pixels::PackedRgb(samples) => {
+                buf.reserve(samples.len() * 2);
+                for sample in samples {
+                    buf.extend_from_slice(&sample.to_le_bytes());
+                }
+                hasher.update(&buf);
             }
-            hasher.update(&buf);
+            Pixels::PlanarYCbCr { y, cb, cr, .. } => {
+                for plane in [y, cb, cr] {
+                    buf.clear();
+                    buf.reserve(plane.len() * 2);
+                    for sample in plane {
+                        buf.extend_from_slice(&sample.to_le_bytes());
+                    }
+                    hasher.update(&buf);
+                }
+            }
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                for plane in [y, cb, cr] {
+                    buf.clear();
+                    buf.reserve(plane.len() * 2);
+                    for &sample in plane {
+                        buf.extend_from_slice(&u16::from(sample).to_le_bytes());
+                    }
+                    hasher.update(&buf);
+                }
+            }
         }
     }
     hasher

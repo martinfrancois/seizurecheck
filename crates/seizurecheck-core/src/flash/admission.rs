@@ -754,7 +754,7 @@ impl FinePatternFilter {
                     }
                 }
             }
-            (dropped, Some((band, ring.record(out, plan))))
+            (dropped, Some((band, ring.record(out, None, plan))))
         });
         let mut any = false;
         let recorded = results

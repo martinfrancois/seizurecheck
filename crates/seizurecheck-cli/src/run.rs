@@ -78,7 +78,7 @@ fn print(text: &str) -> u8 {
 /// most five frames, 125 MB at 3840 by 2160 in 4:2:0, at 16 bits per sample.
 /// `docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md` records
 /// the decoding thread.
-const FRAMES_AHEAD: usize = 2;
+const FRAMES_AHEAD: usize = 8;
 
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
@@ -89,18 +89,36 @@ fn decoder_options() -> Options {
 fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
     let input = input_file(&check.file)?;
-    check_using(check, input, true)
+    let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
+        (check.threads.get() / 4).clamp(2, 4)
+    } else {
+        1
+    };
+    let mut warned_memory = false;
+    check_using(check, &input, true, decode_threads, &mut warned_memory)
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "keeps decoding, range validation, analysis and report writing in execution order"
 )]
-fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, NoVerdict> {
+fn check_using(
+    check: &Check,
+    input: &InputFile,
+    parallel: bool,
+    decode_threads: usize,
+    warned_memory: &mut bool,
+) -> Result<u8, NoVerdict> {
     let path = &check.file;
-    let options = decoder_options();
-    let mut video = PresentedVideo::open_with(path, &options, Presentation::StoredPictures)
-        .map_err(|error| NoVerdict::file(path, error))?;
+    let mut options = decoder_options();
+    options.decode_threads = decode_threads;
+    let mut video = match PresentedVideo::open_with(path, &options, Presentation::StoredPictures) {
+        Ok(video) => video,
+        Err(_) if decode_threads > 1 => {
+            return check_using(check, input, parallel, 1, warned_memory);
+        }
+        Err(error) => return Err(NoVerdict::file(path, error)),
+    };
     let info = video.info().clone();
     // Without this, a verdict could rest on a picture that a player crops before showing it.
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
@@ -117,13 +135,23 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
     let frames_fit = memory_fit(check, &info, 1);
     match &frames_fit {
         memory::Fit::Enough => {}
-        memory::Fit::Perhaps(warning) => warn_of_memory(path, warning),
+        memory::Fit::Perhaps(warning) => {
+            if !*warned_memory {
+                warn_of_memory(path, warning);
+                *warned_memory = true;
+            }
+        }
         memory::Fit::Short(refusal) => return Err(NoVerdict::file(path, refusal)),
     }
-    let first = video
-        .next()
-        .ok_or_else(|| NoVerdict::file(path, "the file has no frames"))?
-        .map_err(|error| NoVerdict::file(path, error))?;
+    let first = match video.next() {
+        Some(Ok(frame)) => frame,
+        Some(Err(_)) | None if decode_threads > 1 => {
+            drop(video);
+            return check_using(check, input, parallel, 1, warned_memory);
+        }
+        None => return Err(NoVerdict::file(path, "the file has no frames")),
+        Some(Err(error)) => return Err(NoVerdict::file(path, error)),
+    };
     // An animated image is read as a loop, so its frame count is not the count analysed.
     let mut progress = Progress::new(
         &input.name,
@@ -139,20 +167,33 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         })
         .transpose()
         .map_err(NoVerdict::run)?;
-    let read = decode(
+    let read = match decode(
         video,
         first,
         &mut analyzer,
         &mut progress,
         path,
         &mut pictures,
-    )?;
+    ) {
+        Ok(read) => read,
+        Err(_) if decode_threads > 1 => {
+            drop(analyzer);
+            drop(pictures);
+            return check_using(check, input, parallel, 1, warned_memory);
+        }
+        Err(error) => return Err(error),
+    };
     if !analyzer.resolved() {
         drop(analyzer);
         drop(pictures);
-        return check_using(check, input, false);
+        return check_using(check, input, false, decode_threads, warned_memory);
     }
     if let Some(error) = read.refused {
+        if decode_threads > 1 {
+            drop(analyzer);
+            drop(pictures);
+            return check_using(check, input, parallel, 1, warned_memory);
+        }
         return Err(NoVerdict::file(path, error));
     }
     if read.offers_one_frame {
@@ -169,12 +210,174 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         pictures.capture(position, frame);
     });
     analyzer.allow_retry();
-    let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
-    if !stretches.is_empty() {
-        replay(path, &options, &stretches, &mut analyzer, &mut pictures);
-        let retry = analyzer.retry_stretches();
-        if !retry.is_empty() {
-            replay(path, &options, &retry, &mut analyzer, &mut pictures);
+    let replay_handled_parallel = if check.threads.get() >= 8 {
+        type StretchReq = (
+            u64,
+            u64,
+            Option<seizurecheck_core::frame::Timestamp>,
+            Vec<bool>,
+            mpsc::SyncSender<(u64, Option<seizurecheck_core::frame::Frame>)>,
+        );
+        struct AsyncStretchReader {
+            req_tx: Option<mpsc::Sender<StretchReq>>,
+            handle: Option<thread::JoinHandle<()>>,
+        }
+        impl Drop for AsyncStretchReader {
+            fn drop(&mut self) {
+                self.req_tx = None;
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+        let workers = (check.threads.get() / 6).clamp(2, 4);
+        let mut worker_options = options.clone();
+        worker_options.decode_threads = 2.min(options.decode_threads.max(1));
+        analyzer.replay_parallel(
+            file_read.last_frame_ends,
+            workers,
+            || {
+                let (req_tx, req_rx) = mpsc::channel::<StretchReq>();
+                let r_path = path.clone();
+                let r_opts = worker_options.clone();
+                let handle = thread::spawn(move || {
+                    const SEEK_THRESHOLD: u64 = 250;
+                    let mut video =
+                        PresentedVideo::open_with(&r_path, &r_opts, Presentation::StoredPictures)
+                            .ok();
+                    let mut position = 0_u64;
+                    let mut can_seek = true;
+                    for (first, last, first_ts, needed, frame_tx) in req_rx {
+                        if video.is_none() {
+                            video = PresentedVideo::open_with(
+                                &r_path,
+                                &r_opts,
+                                Presentation::StoredPictures,
+                            )
+                            .ok();
+                            position = 0;
+                        }
+                        let Some(vid) = video.as_mut() else {
+                            continue;
+                        };
+                        let mut sought_frame = None;
+                        let needs_seek =
+                            first < position || first.saturating_sub(position) >= SEEK_THRESHOLD;
+                        if can_seek
+                            && needs_seek
+                            && let Some(target) = first_ts
+                        {
+                            if let Some(frame) = vid.seek_replay_to(target) {
+                                position = first;
+                                sought_frame = Some(frame);
+                            } else {
+                                can_seek = false;
+                                video = PresentedVideo::open_with(
+                                    &r_path,
+                                    &r_opts,
+                                    Presentation::StoredPictures,
+                                )
+                                .ok();
+                                position = 0;
+                            }
+                        } else if first < position {
+                            video = PresentedVideo::open_with(
+                                &r_path,
+                                &r_opts,
+                                Presentation::StoredPictures,
+                            )
+                            .ok();
+                            position = 0;
+                        }
+                        let mut broken = false;
+                        if let Some(vid) = video.as_mut() {
+                            while position < first {
+                                if !vid.skip_replay_picture() {
+                                    broken = true;
+                                    break;
+                                }
+                                position += 1;
+                            }
+                            if !broken {
+                                let mut sent_ok = true;
+                                if let Some(frame) = sought_frame {
+                                    let pos = position;
+                                    position += 1;
+                                    let keep = needed.first().copied().unwrap_or(true);
+                                    if frame_tx.send((pos, keep.then_some(frame))).is_err() {
+                                        sent_ok = false;
+                                    }
+                                }
+                                if sent_ok {
+                                    while position <= last {
+                                        let idx =
+                                            usize::try_from(position - first).unwrap_or(usize::MAX);
+                                        let keep = needed.get(idx).copied().unwrap_or(true);
+                                        let item = if keep {
+                                            let Some(Ok(frame)) = vid.next() else {
+                                                broken = true;
+                                                break;
+                                            };
+                                            Some(frame)
+                                        } else {
+                                            if !vid.skip_replay_picture() {
+                                                broken = true;
+                                                break;
+                                            }
+                                            None
+                                        };
+                                        let pos = position;
+                                        position += 1;
+                                        if frame_tx.send((pos, item)).is_err() {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if broken {
+                            video = None;
+                        }
+                    }
+                });
+                AsyncStretchReader {
+                    req_tx: Some(req_tx),
+                    handle: Some(handle),
+                }
+            },
+            |reader, first, last, first_ts, need_frame, emit| {
+                let Some(req_tx) = reader.req_tx.as_ref() else {
+                    return;
+                };
+                let needed: Vec<bool> = (first..=last).map(need_frame).collect();
+                let (frame_tx, frame_rx) = mpsc::sync_channel(FRAMES_AHEAD);
+                if req_tx
+                    .send((first, last, first_ts, needed, frame_tx))
+                    .is_err()
+                {
+                    return;
+                }
+                for (pos, frame) in frame_rx {
+                    if !emit(pos, frame) {
+                        break;
+                    }
+                }
+            },
+        )
+    } else {
+        false
+    };
+    if !replay_handled_parallel {
+        let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
+        if !stretches.is_empty() {
+            replay(path, &options, &stretches, &mut analyzer, &mut pictures);
+            loop {
+                let retry = analyzer.retry_stretches();
+                if retry.is_empty() {
+                    break;
+                }
+                replay(path, &options, &retry, &mut analyzer, &mut pictures);
+            }
         }
     }
     let Some(analysis) = file_read
@@ -182,7 +385,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
         .map_err(|error| NoVerdict::file(path, error))?
     else {
         drop(pictures);
-        return check_using(check, input, false);
+        return check_using(check, input, false, decode_threads, warned_memory);
     };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
@@ -277,6 +480,7 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
     // standard output is the JSON report writes no file it was not asked for.
     let automatic = check.html == Html::Automatic && json_to_standard_output.is_none();
     let mut automatic_page = None;
+    let mut verified_unchanged = false;
     if check.html.path().is_some() || automatic {
         progress.step("reading the still frames");
         let wanted =
@@ -301,15 +505,28 @@ fn check_using(check: &Check, input: InputFile, parallel: bool) -> Result<u8, No
                 &wanted,
             )?);
         }
-        let page = report
-            .to_html_with_threads(stills, check.threads)
+        // All reads of the input file are complete; verify unchanged bytes concurrently
+        // with HTML PNG encoding and rendering.
+        let (page, unchanged_result) = thread::scope(|scope| {
+            let verify = scope.spawn(|| unchanged(path, input));
+            let page = report.to_html_with_threads(stills, check.threads);
+            let unchanged_result = verify
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (page, unchanged_result)
+        });
+        unchanged_result?;
+        verified_unchanged = true;
+        let page = page
             .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
         match check.html.path() {
             Some(html) => outputs.push((html.clone(), page)),
             None => automatic_page = Some(page),
         }
     }
-    unchanged(path, &input)?;
+    if !verified_unchanged {
+        unchanged(path, input)?;
+    }
     progress.clear();
     let exit_code = if entries
         .iter()
@@ -412,8 +629,44 @@ fn analyzer_for(
         );
     let capture = check.html.path().is_some()
         || (check.html == Html::Automatic && check.json != Some(Destination::StandardOutput));
+    let has_patterns = check.rule_sets.iter().any(|rule| rule.pattern.is_some());
+    let mut spare = if parallel {
+        bytes.saturating_sub(reserve)
+    } else {
+        0
+    };
+    let target_pattern_workers = if check.threads.get() >= 16 {
+        (check.threads.get() / 2).min(12)
+    } else if check.threads.get() >= 8 {
+        (check.threads.get() / 2).min(6)
+    } else {
+        1
+    };
+    let default_pattern_workers =
+        target_pattern_workers.min(check.rule_sets.len().saturating_mul(2));
+    let mut granted_pattern_workers = default_pattern_workers;
+    if parallel && has_patterns && target_pattern_workers > default_pattern_workers {
+        let per_worker = pixels.saturating_mul(48);
+        if let Some(affordable_u64) = spare.checked_div(per_worker) {
+            let wanted = target_pattern_workers - default_pattern_workers;
+            let affordable = usize::try_from(affordable_u64).unwrap_or(usize::MAX);
+            let extra = wanted.min(affordable);
+            granted_pattern_workers += extra;
+            spare = spare.saturating_sub(per_worker.saturating_mul(extra as u64));
+        }
+    }
+    let recent_budget =
+        if parallel && has_patterns && check.rule_sets.len() >= 6 && check.threads.get() >= 12 {
+            usize::try_from(pixels.saturating_mul(6 * 11 * 48)).ok()
+        } else if parallel && has_patterns && check.threads.get() >= 8 && spare > 0 {
+            let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 512));
+            spare = spare.saturating_sub(half_spare);
+            usize::try_from(half_spare).ok()
+        } else {
+            None
+        };
     let image_bytes = if capture && parallel {
-        (bytes - reserve).min(4 * 1024 * 1024 * 1024)
+        spare.min(4 * 1024 * 1024 * 1024)
     } else {
         0
     };
@@ -426,12 +679,11 @@ fn analyzer_for(
         image_bytes,
     )
     .map(|mut analyzer| {
-        // The shared bounds worker uses just one of the input queues
-        // reserved above. Share the spare space with pattern replay.
-        if parallel
-            && check.rule_sets.len() >= 6
-            && check.threads.get() >= 12
-            && let Ok(budget) = usize::try_from(pixels.saturating_mul(6 * 11 * 48))
+        if parallel && has_patterns && granted_pattern_workers > default_pattern_workers {
+            analyzer.set_pattern_workers(granted_pattern_workers);
+        }
+        if let Some(budget) = recent_budget
+            && budget > 0
         {
             analyzer.keep_recent(budget);
         }
@@ -718,29 +970,61 @@ fn replay(
     let Some(&(_, last)) = stretches.last() else {
         return;
     };
+    let timestamps = analyzer.replay_stretch_timestamps(stretches);
     let Ok(mut video) = PresentedVideo::open_with(path, options, Presentation::StoredPictures)
     else {
         return;
     };
+    let replay_path = path.to_path_buf();
+    let replay_options = options.clone();
     thread::scope(|scope| {
         let (sender, frames) = mpsc::sync_channel(FRAMES_AHEAD);
         let reading = scope.spawn(move || {
-            let mut stretch = 0;
-            for position in 0..=last {
-                while stretches[stretch].1 < position {
-                    stretch += 1;
-                }
-                if position < stretches[stretch].0 {
-                    if !video.skip_replay_picture() {
-                        break;
+            const SEEK_THRESHOLD: u64 = 250;
+            let mut can_seek = true;
+            let mut position = 0_u64;
+            for (stretch_idx, &(first, end)) in stretches.iter().enumerate() {
+                let mut sought_frame = None;
+                if can_seek
+                    && first.saturating_sub(position) >= SEEK_THRESHOLD
+                    && let Some(target) = timestamps.get(stretch_idx).copied().flatten()
+                {
+                    if let Some(frame) = video.seek_replay_to(target) {
+                        position = first;
+                        sought_frame = Some(frame);
+                    } else {
+                        can_seek = false;
+                        let Ok(fresh) = PresentedVideo::open_with(
+                            &replay_path,
+                            &replay_options,
+                            Presentation::StoredPictures,
+                        ) else {
+                            return;
+                        };
+                        video = fresh;
+                        position = 0;
                     }
-                    continue;
                 }
-                let Some(Ok(frame)) = video.next() else {
-                    break;
-                };
-                if sender.send((position, frame)).is_err() {
-                    break;
+                while position < first {
+                    if !video.skip_replay_picture() {
+                        return;
+                    }
+                    position += 1;
+                }
+                if let Some(frame) = sought_frame {
+                    if sender.send((position, frame)).is_err() {
+                        return;
+                    }
+                    position += 1;
+                }
+                while position <= end {
+                    let Some(Ok(frame)) = video.next() else {
+                        return;
+                    };
+                    if sender.send((position, frame)).is_err() {
+                        return;
+                    }
+                    position += 1;
                 }
             }
         });
@@ -1050,14 +1334,17 @@ fn unchanged(path: &Path, input: &InputFile) -> Result<(), NoVerdict> {
     }
 }
 
-/// The input file by its name, size and SHA3-256 fingerprint.
-fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
+fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
     let name = path
         .file_name()
         .ok_or_else(|| NoVerdict::file(path, "the path names no file"))?
         .to_string_lossy()
         .into_owned();
-    let mut file = File::open(path).map_err(|error| NoVerdict::file(path, error))?;
+    let file = File::open(path).map_err(|error| NoVerdict::file(path, error))?;
+    Ok((name, file))
+}
+
+fn hash_open_file(path: &Path, name: String, mut file: File) -> Result<InputFile, NoVerdict> {
     let mut hasher = Sha3_256::new();
     let mut buffer = vec![0; 1 << 20];
     let mut size: u64 = 0;
@@ -1076,6 +1363,12 @@ fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
         size_bytes: size,
         sha3_256: Sha3Digest(hasher.finalize().into()),
     })
+}
+
+/// The input file by its name, size and SHA3-256 fingerprint.
+fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
+    let (name, file) = open_input_file(path)?;
+    hash_open_file(path, name, file)
 }
 
 /// The first frame of every failure of the report, outlined where its window, its flash area or

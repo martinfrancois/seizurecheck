@@ -51,18 +51,30 @@ fn the_three_previously_refused_chroma_fixtures_decode() {
             (frames[0].format().width, frames[0].format().height),
             (16, 8)
         );
-        let Pixels::PlanarYCbCr {
-            subsampling,
-            y,
-            cb: blue_chroma,
-            cr: red_chroma,
-        } = frames[0].pixels()
-        else {
-            panic!("{name} must remain planar Y'CbCr");
-        };
-        assert_eq!(*subsampling, expected);
-        assert_eq!(blue_chroma, cb);
-        assert_eq!(red_chroma, cr);
+        let (subsampling, y, blue_chroma, red_chroma): (_, Vec<u16>, Vec<u16>, Vec<u16>) =
+            match frames[0].pixels() {
+                Pixels::PlanarYCbCr {
+                    subsampling,
+                    y,
+                    cb,
+                    cr,
+                } => (*subsampling, y.clone(), cb.clone(), cr.clone()),
+                Pixels::PlanarYCbCr8 {
+                    subsampling,
+                    y,
+                    cb,
+                    cr,
+                } => (
+                    *subsampling,
+                    y.iter().copied().map(u16::from).collect(),
+                    cb.iter().copied().map(u16::from).collect(),
+                    cr.iter().copied().map(u16::from).collect(),
+                ),
+                Pixels::PackedRgb(_) => panic!("{name} must remain planar Y'CbCr"),
+            };
+        assert_eq!(subsampling, expected);
+        assert_eq!(blue_chroma.as_slice(), cb);
+        assert_eq!(red_chroma.as_slice(), cr);
         assert_eq!(
             &y[..16],
             &[
@@ -128,11 +140,11 @@ fn odd_dimensions_keep_partial_chroma_blocks_and_their_sample_positions() {
         assert_eq!((frame.format().width, frame.format().height), (5, 5));
         assert_eq!(
             frame.pixels(),
-            &Pixels::PlanarYCbCr {
+            &Pixels::PlanarYCbCr8 {
                 subsampling,
-                y: vec![63; 25],
-                cb: cb.to_vec(),
-                cr: cr.to_vec(),
+                y: vec![63_u8; 25],
+                cb: cb.iter().map(|&v| u8::try_from(v).unwrap()).collect(),
+                cr: cr.iter().map(|&v| u8::try_from(v).unwrap()).collect(),
             }
         );
         // Raw NUT leaves the matrix unstated. The small-picture fallback is BT.601.

@@ -96,6 +96,49 @@ fn expected(fixture: &Fixture) -> Vec<Pixels> {
         .collect()
 }
 
+fn same_pixels(actual: &Pixels, expected: &Pixels) -> bool {
+    match (actual, expected) {
+        (Pixels::PackedRgb(a), Pixels::PackedRgb(b)) => a == b,
+        (
+            Pixels::PlanarYCbCr {
+                subsampling: sa,
+                y: ya,
+                cb: cba,
+                cr: cra,
+            },
+            Pixels::PlanarYCbCr {
+                subsampling: sb,
+                y: yb,
+                cb: cbb,
+                cr: crb,
+            },
+        ) => sa == sb && ya == yb && cba == cbb && cra == crb,
+        (
+            Pixels::PlanarYCbCr8 {
+                subsampling: sa,
+                y: ya,
+                cb: cba,
+                cr: cra,
+            },
+            Pixels::PlanarYCbCr {
+                subsampling: sb,
+                y: yb,
+                cb: cbb,
+                cr: crb,
+            },
+        ) => {
+            sa == sb
+                && ya.len() == yb.len()
+                && cba.len() == cbb.len()
+                && cra.len() == crb.len()
+                && ya.iter().zip(yb).all(|(&a, &b)| u16::from(a) == b)
+                && cba.iter().zip(cbb).all(|(&a, &b)| u16::from(a) == b)
+                && cra.iter().zip(crb).all(|(&a, &b)| u16::from(a) == b)
+        }
+        _ => false,
+    }
+}
+
 fn check(fixture: &Fixture) {
     let decoded = frames(&fixture.file, &once());
     let expected = expected(fixture);
@@ -107,7 +150,7 @@ fn check(fixture: &Fixture) {
     );
     for (index, (frame, expected)) in decoded.iter().zip(&expected).enumerate() {
         assert!(
-            frame.pixels() == expected,
+            same_pixels(frame.pixels(), expected),
             "frame {index} of {} differs:\n  decoded  {:?}\n  expected {expected:?}",
             fixture.file,
             frame.pixels()
@@ -246,7 +289,7 @@ fn both_halves_of_a_stream_whose_parameter_sets_change_decode_to_the_source() {
     assert_eq!(decoded.len(), 10);
     for (index, frame) in decoded.iter().enumerate() {
         assert!(
-            frame.pixels() == &half[index % half.len()],
+            same_pixels(frame.pixels(), &half[index % half.len()]),
             "frame {index} differs"
         );
     }
@@ -325,10 +368,13 @@ fn fcc_preserves_every_source_sample() {
 fn grey_outputs_reuse_returned_rgb_and_chroma_planes() {
     use seizurecheck_core::frame::PlanePool;
 
-    fn outputs(pixels: &Pixels) -> Vec<*const u16> {
+    fn outputs(pixels: &Pixels) -> Vec<usize> {
         match pixels {
-            Pixels::PackedRgb(samples) => vec![samples.as_ptr()],
-            Pixels::PlanarYCbCr { cb, cr, .. } => vec![cb.as_ptr(), cr.as_ptr()],
+            Pixels::PackedRgb(samples) => vec![samples.as_ptr() as usize],
+            Pixels::PlanarYCbCr { cb, cr, .. } => vec![cb.as_ptr() as usize, cr.as_ptr() as usize],
+            Pixels::PlanarYCbCr8 { cb, cr, .. } => {
+                vec![cb.as_ptr() as usize, cr.as_ptr() as usize]
+            }
         }
     }
 

@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Share the worker pool with pattern scans
 
+Narrowed by [ADR 0398](0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes process up to 7 consecutive frames per band before committing summaries and submitting pattern pre-scans in order.
+
 ## Context and Problem Statement
 
 A frame's spatial scan needs its luminance and detector settings. It can

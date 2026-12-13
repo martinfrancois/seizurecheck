@@ -296,6 +296,31 @@ impl<T> EditedFrames<T> {
         }
     }
 
+    /// Maps a presentation timestamp back to media time when the edit list is a single
+    /// contiguous segment covering `presentation_pts`, for verified replay seeking.
+    pub(crate) fn media_time_for_presentation(&self, presentation_pts: i64) -> Option<i64> {
+        let [edit] = self.edits.edits.as_slice() else {
+            return None;
+        };
+        let offset = presentation_pts.checked_sub(edit.at)?;
+        if offset < 0 {
+            return None;
+        }
+        let media = edit.from.checked_add(offset)?;
+        edit.to.is_none_or(|to| media < to).then_some(media)
+    }
+
+    /// Clears buffered per-frame edit state after a replay seek.
+    pub(crate) fn reset_after_seek(&mut self) {
+        self.waiting = None;
+        self.held = None;
+        self.latest = None;
+        self.furthest_end = None;
+        self.part_ended_at = None;
+        self.current = None;
+        self.after_a_part = false;
+    }
+
     /// The frames to show when FFmpeg returns `frame` with `time` in media time: none, the
     /// frame shown before, the frame before this one in part, or both. An error is the reason
     /// seizurecheck does not read the file.

@@ -33,6 +33,7 @@ use crate::rule_set::Interval;
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
+mod batch;
 mod counting;
 mod finish;
 mod join;

@@ -812,6 +812,8 @@ pub(crate) struct Source {
     decoder: decoder::Video,
     input: format::context::Input,
     sink: Box<Sink>,
+    /// Whether FFmpeg was opened with frame threading enabled.
+    multi_threaded: bool,
     stream: usize,
     facts: StreamFacts,
     /// The pixel format of the last picture with its description.
@@ -981,16 +983,36 @@ enum PacketFault {
 
 impl Source {
     /// Opens with source timestamp provenance required for explicit MPEG-TS presentation.
+    #[cfg(test)]
     pub(crate) fn open_for_presentation(
         path: &Path,
         wanted: Option<usize>,
     ) -> Result<Self, OpenFault> {
-        Self::open_mode(path, wanted, true)
+        Self::open_mode(path, wanted, true, 1)
+    }
+
+    /// Opens with source timestamp provenance and an optional frame-thread count.
+    pub(crate) fn open_for_presentation_with_threads(
+        path: &Path,
+        wanted: Option<usize>,
+        decode_threads: usize,
+    ) -> Result<Self, OpenFault> {
+        Self::open_mode(path, wanted, true, decode_threads)
     }
 
     /// Opens `path` and a decoder for the video stream `wanted`, or for the one FFmpeg picks.
+    #[cfg(test)]
     pub(crate) fn open(path: &Path, wanted: Option<usize>) -> Result<Self, OpenFault> {
-        Self::open_mode(path, wanted, false)
+        Self::open_mode(path, wanted, false, 1)
+    }
+
+    /// Opens `path` and a decoder with an optional frame-thread count.
+    pub(crate) fn open_with_threads(
+        path: &Path,
+        wanted: Option<usize>,
+        decode_threads: usize,
+    ) -> Result<Self, OpenFault> {
+        Self::open_mode(path, wanted, false, decode_threads)
     }
 
     #[expect(
@@ -1001,6 +1023,7 @@ impl Source {
         path: &Path,
         wanted: Option<usize>,
         presentation: bool,
+        decode_threads: usize,
     ) -> Result<Self, OpenFault> {
         initialise();
         let metadata =
@@ -1014,6 +1037,7 @@ impl Source {
         let (
             mut input,
             decoder,
+            multi_threaded,
             facts,
             configured_by_the_container,
             indexed,
@@ -1053,10 +1077,19 @@ impl Source {
             let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
-            let decoder = unsafe { open_decoder(&stream, &sink) }?;
+            let (decoder, multi_threaded) =
+                unsafe { open_decoder(&stream, &sink, decode_threads) }?;
             let configured = header.configured.contains(&stream.index());
             (
-                input, decoder, facts, configured, indexed, stated, edits, durations,
+                input,
+                decoder,
+                multi_threaded,
+                facts,
+                configured,
+                indexed,
+                stated,
+                edits,
+                durations,
             )
         };
         // Why: `docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
@@ -1114,6 +1147,7 @@ impl Source {
             decoder,
             input,
             sink,
+            multi_threaded,
             stream: facts.stream,
             facts,
             layout: None,
@@ -1588,6 +1622,72 @@ impl Source {
         }
     }
 
+    /// Seeks the stream to a keyframe at or before `target_pts - backoff_ticks` (in media time)
+    /// for verified replay or still capture. Returns `false` if this source uses stateful stream
+    /// parsers or FFmpeg rejects the seek.
+    pub(crate) fn seek_for_replay(&mut self, target_pts: i64, backoff_ticks: i64) -> bool {
+        if self.index.is_some()
+            || self.start_codes.borrow().is_some()
+            || self.mpeg_timestamps.is_some()
+            || self.avi_presentation.is_some()
+            || self.container_mpeg.is_some()
+            || self.asf_frames.is_some()
+        {
+            return false;
+        }
+        let media_pts = match &self.edited {
+            Some(edited) => {
+                let Some(media_pts) = edited.media_time_for_presentation(target_pts) else {
+                    return false;
+                };
+                media_pts
+            }
+            None => target_pts,
+        };
+        let seek_pts = media_pts.saturating_sub(backoff_ticks);
+        let Ok(stream) = c_int::try_from(self.stream) else {
+            return false;
+        };
+        let ret = {
+            let _entered = self.sink.enter();
+            // SAFETY: `self.input` is a valid open `AVFormatContext` with stream index `stream`.
+            unsafe {
+                sys::av_seek_frame(
+                    self.input.as_mut_ptr(),
+                    stream,
+                    seek_pts,
+                    sys::AVSEEK_FLAG_BACKWARD as c_int,
+                )
+            }
+        };
+        if ret < 0 || self.sink.take().is_some() {
+            return false;
+        }
+        {
+            let _entered = self.sink.enter();
+            // SAFETY: `self.decoder` is a valid open `AVCodecContext`.
+            unsafe {
+                sys::avcodec_flush_buffers(self.decoder.as_mut_ptr());
+            }
+        }
+        if self.sink.take().is_some() {
+            return false;
+        }
+        if let Some(edited) = self.edited.as_mut() {
+            edited.reset_after_seek();
+        }
+        self.shown.clear();
+        self.fault = None;
+        self.end_sent = false;
+        self.packet_rule = PacketRule::Plain;
+        self.decoding_times = DecodingTimes::default();
+        self.held = HeldPackets::passing();
+        self.awaited_grey_b = None;
+        self.stated = Statement::Unchecked;
+        self.tail = Tail::Unchecked;
+        true
+    }
+
     /// Decodes the next picture in presentation order. `None` is the end of the file.
     pub(crate) fn next_picture(&mut self) -> Result<Option<Picture>, Fault> {
         loop {
@@ -1795,7 +1895,11 @@ impl Source {
         }
     }
 
-    fn check_packet_rule(packet_rule: &mut PacketRule, packet: &Packet) -> Result<(), PacketFault> {
+    fn check_packet_rule(
+        packet_rule: &mut PacketRule,
+        packet: &Packet,
+        multi_threaded: bool,
+    ) -> Result<(), PacketFault> {
         let data = packet.data().unwrap_or_default();
         let colours = match packet_rule {
             PacketRule::H264(numbers) => {
@@ -1804,6 +1908,12 @@ impl Source {
                 }
                 // FFmpeg would decode on with a copy of an earlier frame.
                 numbers.packet(data).map_err(PacketFault::MissingFrame)?;
+                if multi_threaded && numbers.saw_alternative_transfer() {
+                    return Err(PacketFault::NotRead(
+                        "H.264 alternative transfer characteristics messages require single-threaded decoding"
+                            .to_owned(),
+                    ));
+                }
                 numbers
                     .colours()
                     .map_err(|mixed| mixed.to_string())
@@ -1883,12 +1993,11 @@ impl Source {
                     if carries_a_coded_alpha_picture(self.decoder.id(), &packet) {
                         return Err(self.not_read(CODED_ALPHA_PICTURE.to_owned()));
                     }
-                    Self::check_packet_rule(&mut self.packet_rule, &packet).map_err(|fault| {
-                        match fault {
+                    Self::check_packet_rule(&mut self.packet_rule, &packet, self.multi_threaded)
+                        .map_err(|fault| match fault {
                             PacketFault::MissingFrame(gap) => self.fault(gap.to_string()),
                             PacketFault::NotRead(message) => self.not_read(message),
-                        }
-                    })?;
+                        })?;
                     if let Err(unstated) = self.stated_rates() {
                         return Err(self.not_read(unstated.to_string()));
                     }
@@ -2528,7 +2637,8 @@ fn stated(
 unsafe fn open_decoder(
     stream: &format::stream::Stream,
     sink: &Sink,
-) -> Result<decoder::Video, OpenFault> {
+    decode_threads: usize,
+) -> Result<(decoder::Video, bool), OpenFault> {
     let parameters = stream.parameters();
     let codec_id = parameters.id();
     let codec =
@@ -2538,14 +2648,24 @@ unsafe fn open_decoder(
         .map_err(unreadable)?
         .decoder();
     context.set_packet_time_base(stream.time_base());
-    // One thread, so that FFmpeg logs damage while it decodes the packet the damage is in, never
-    // on a thread of its own at a time of its own, and so that H.264 frames get the alternative
-    // transfer message of their own coded video sequence. Why:
-    // `docs/adr/0200-the-decoder-runs-on-one-thread.md`,
-    // `docs/adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md`.
-    context.set_threading(codec::threading::Config {
-        kind: codec::threading::Type::None,
-        count: 1,
+    let multi_threaded = decode_threads > 1
+        && matches!(
+            codec_id,
+            codec::Id::H264 | codec::Id::HEVC | codec::Id::VP9 | codec::Id::AV1
+        );
+    // Default to one thread for deterministic error reporting and H.264 alternative transfer
+    // handling (ADR 0200, ADR 0201). Callers checking a full undamaged file may opt into frame
+    // threading for H.264/HEVC/VP9/AV1 and fall back to one thread on any error.
+    context.set_threading(if multi_threaded {
+        codec::threading::Config {
+            kind: codec::threading::Type::Frame,
+            count: decode_threads,
+        }
+    } else {
+        codec::threading::Config {
+            kind: codec::threading::Type::None,
+            count: 1,
+        }
     });
     // FFmpeg applies the crop a stream states after it decodes each frame. Without this flag it
     // moves the left edge of the crop left until every plane starts on 32 bytes, and keeps up to
@@ -2585,6 +2705,7 @@ unsafe fn open_decoder(
     context
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
+        .map(|opened| (opened, multi_threaded))
         .map_err(unreadable)
 }
 

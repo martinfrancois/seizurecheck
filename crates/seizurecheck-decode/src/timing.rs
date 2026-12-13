@@ -162,6 +162,17 @@ impl Clock {
         self.ticks_per_stored_tick
     }
 
+    /// Approximate duration of one frame in stream ticks, used for replay seek backoff.
+    pub(crate) fn frame_stored_ticks(&self) -> i64 {
+        if let Some(duration) = self.stated_duration {
+            return duration.max(1);
+        }
+        if let Some(exact) = self.exact_frame {
+            return (exact / self.ticks_per_stored_tick.max(1)).max(1);
+        }
+        1
+    }
+
     /// A duration in ticks of [`Self::time_base`], rounded up.
     pub(crate) fn ticks(&self, duration: Duration) -> Option<i64> {
         const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
@@ -204,6 +215,15 @@ impl Clock {
         // The next pass starts where the loop says, not one frame after a placed frame.
         self.placed_last = None;
         Ok(())
+    }
+
+    /// Clears per-frame predecessor state after a replay seek while keeping the stream's
+    /// grid origin (`first`) and time base intact.
+    pub(crate) fn reset_after_seek(&mut self) {
+        self.previous = None;
+        self.previous_pts = None;
+        self.last = None;
+        self.placed_last = None;
     }
 
     /// The stored time of a frame: its own timestamp, else the one the decoder library works

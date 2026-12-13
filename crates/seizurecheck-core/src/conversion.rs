@@ -138,6 +138,21 @@ impl Table8 {
         clippy::cast_possible_truncation,
         reason = "8-bit chroma offsets stay within -256..=256 and fit i16"
     )]
+    fn chroma_offsets_u8(&self, cb: u8, cr: u8) -> [i16; 3] {
+        let cb = usize::from(cb);
+        let cr = usize::from(cr);
+        [
+            self.cr_to_red[cr],
+            ((self.blue_to_green[cb] + self.red_to_green[cr]) >> COEFFICIENT_BITS) as i16,
+            self.cb_to_blue[cb],
+        ]
+    }
+
+    #[inline]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "8-bit chroma offsets stay within -256..=256 and fit i16"
+    )]
     fn chroma_offsets(&self, cb: u16, cr: u16) -> [i16; 3] {
         debug_assert!(cb <= 255 && cr <= 255);
         let cb = usize::from(cb) & 0xFF;
@@ -173,19 +188,52 @@ fn table8(matrix: Matrix, range: Range) -> Option<&'static Table8> {
     }
 }
 
+const CLAMP_U8_BIAS: i16 = 256;
+
+const CLAMP_U8: [u8; 1024] = {
+    let mut table = [0_u8; 1024];
+    let mut i = 0_usize;
+    while i < 1024 {
+        let clamped = i.saturating_sub(CLAMP_U8_BIAS.cast_unsigned() as usize);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "clamped is checked to be strictly less than 255 before casting to u8"
+        )]
+        {
+            table[i] = if clamped >= 255 { 255 } else { clamped as u8 };
+        }
+        i += 1;
+    }
+    table
+};
+
+#[inline]
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "8-bit luma is in 0..=255 and chroma offsets stay within -240..=240, so y + offset + 256 fits 0..1024"
+)]
+fn add_luma8_u8(luma: u8, [dr, dg, db]: [i16; 3]) -> [u8; 3] {
+    let y = i16::from(luma) + CLAMP_U8_BIAS;
+    [
+        CLAMP_U8[(y + dr) as usize & 1023],
+        CLAMP_U8[(y + dg) as usize & 1023],
+        CLAMP_U8[(y + db) as usize & 1023],
+    ]
+}
+
 #[inline]
 #[expect(
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,
-    reason = "8-bit luma is in 0..=255 and components are clamped to 0..=255 before casting to u8"
+    reason = "8-bit luma is in 0..=255 and chroma offsets stay within -240..=240, so y + offset + 256 fits 0..1024"
 )]
 fn add_luma8(luma: u16, [dr, dg, db]: [i16; 3]) -> [u8; 3] {
     debug_assert!(luma <= 255);
-    let y = luma as i16;
+    let y = luma as i16 + CLAMP_U8_BIAS;
     [
-        (y + dr).clamp(0, 255) as u8,
-        (y + dg).clamp(0, 255) as u8,
-        (y + db).clamp(0, 255) as u8,
+        CLAMP_U8[(y + dr) as usize & 1023],
+        CLAMP_U8[(y + dg) as usize & 1023],
+        CLAMP_U8[(y + db) as usize & 1023],
     ]
 }
 
@@ -414,6 +462,10 @@ fn narrow(code: u16) -> u8 {
 ///
 /// When `row` is not below the frame's height, or `out` does not hold one
 /// pixel per column.
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles PackedRgb, PlanarYCbCr, and PlanarYCbCr8 row conversions with specialized 8-bit fast paths"
+)]
 pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [C]) {
     let width = frame.width();
     assert!(row < frame.height(), "row {row} is outside the frame");
@@ -503,6 +555,223 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
                 }
             }
         }
+        Pixels::PlanarYCbCr8 {
+            subsampling,
+            y,
+            cb,
+            cr,
+        } => {
+            let format = frame.format();
+            let shift = subsampling.horizontal_shift();
+            let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+            let chroma_start = (row >> subsampling.vertical_shift()) * chroma_width;
+            let luma = &y[row * width..][..width];
+            let cb = &cb[chroma_start..][..chroma_width];
+            let cr = &cr[chroma_start..][..chroma_width];
+            if format.bit_depth.bits() == 8
+                && let Some(table) = table8(format.colour.matrix, format.colour.range)
+            {
+                if shift == 1 {
+                    let pairs = width / 2;
+                    for ((&cb, &cr), (luma_pair, out_pair)) in
+                        cb[..pairs].iter().zip(&cr[..pairs]).zip(
+                            luma.as_chunks::<2>()
+                                .0
+                                .iter()
+                                .zip(out.as_chunks_mut::<2>().0.iter_mut()),
+                        )
+                    {
+                        let offsets = table.chroma_offsets_u8(cb, cr);
+                        out_pair[0] = C::of_bytes(add_luma8_u8(luma_pair[0], offsets));
+                        out_pair[1] = C::of_bytes(add_luma8_u8(luma_pair[1], offsets));
+                    }
+                    if width % 2 == 1 {
+                        let last = width - 1;
+                        let offsets = table.chroma_offsets_u8(cb[last >> 1], cr[last >> 1]);
+                        out[last] = C::of_bytes(add_luma8_u8(luma[last], offsets));
+                    }
+                } else {
+                    for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
+                        let chroma = column >> shift;
+                        let offsets = table.chroma_offsets_u8(cb[chroma], cr[chroma]);
+                        *out = C::of_bytes(add_luma8_u8(luma, offsets));
+                    }
+                }
+                return;
+            }
+            let converter =
+                Converter::new(format.colour.matrix, format.colour.range, format.bit_depth);
+            for (column, (&luma, out)) in luma.iter().zip(out).enumerate() {
+                *out = C::of(converter.convert([
+                    u16::from(luma),
+                    u16::from(cb[column >> shift]),
+                    u16::from(cr[column >> shift]),
+                ]));
+            }
+        }
+    }
+}
+
+/// Sets `out`, which holds `rows * width` pixels in row-major order starting at
+/// `first_row`, to the 8-bit R'G'B' code values of that band of `frame`.
+///
+/// For 8-bit 4:2:0 frames with a weighted matrix, vertically paired rows share
+/// each chroma sample so the chroma offset lookup runs once per 2x2 pixel block.
+///
+/// # Panics
+///
+/// When `out.len()` is not a multiple of the frame's width or the band extends
+/// past the frame's height.
+#[inline(never)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "specialized 2x2 4:2:0 band converters for PlanarYCbCr8 and PlanarYCbCr share the same band entry point"
+)]
+pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
+    let width = frame.width();
+    assert!(
+        out.len().is_multiple_of(width),
+        "band length must be a multiple of frame width"
+    );
+    let rows = out.len() / width;
+    assert!(
+        first_row + rows <= frame.height(),
+        "band {first_row}..{} is outside the frame",
+        first_row + rows
+    );
+    let format = frame.format();
+    if let Pixels::PlanarYCbCr8 {
+        subsampling,
+        y,
+        cb,
+        cr,
+    } = frame.pixels()
+        && format.bit_depth.bits() == 8
+        && subsampling.horizontal_shift() == 1
+        && subsampling.vertical_shift() == 1
+        && let Some(table) = table8(format.colour.matrix, format.colour.range)
+    {
+        let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+        let pairs = width / 2;
+        let has_odd_col = width % 2 == 1;
+        let mut row = first_row;
+        let mut out_offset = 0;
+        let end_row = first_row + rows;
+        if row < end_row && row % 2 == 1 {
+            rgb_row_into(frame, row, &mut out[out_offset..out_offset + width]);
+            row += 1;
+            out_offset += width;
+        }
+        while row + 1 < end_row {
+            let chroma_start = (row >> 1) * chroma_width;
+            let blue_row = &cb[chroma_start..][..chroma_width];
+            let red_row = &cr[chroma_start..][..chroma_width];
+            let luma0 = &y[row * width..][..width];
+            let luma1 = &y[(row + 1) * width..][..width];
+            let (out0, out1) = out[out_offset..out_offset + 2 * width].split_at_mut(width);
+            for ((&cb_s, &cr_s), ((l0, o0), (l1, o1))) in
+                blue_row[..pairs].iter().zip(&red_row[..pairs]).zip(
+                    luma0
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(out0.as_chunks_mut::<2>().0.iter_mut())
+                        .zip(
+                            luma1
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .zip(out1.as_chunks_mut::<2>().0.iter_mut()),
+                        ),
+                )
+            {
+                let offsets = table.chroma_offsets_u8(cb_s, cr_s);
+                o0[0] = add_luma8_u8(l0[0], offsets);
+                o0[1] = add_luma8_u8(l0[1], offsets);
+                o1[0] = add_luma8_u8(l1[0], offsets);
+                o1[1] = add_luma8_u8(l1[1], offsets);
+            }
+            if has_odd_col {
+                let last = width - 1;
+                let offsets = table.chroma_offsets_u8(blue_row[last >> 1], red_row[last >> 1]);
+                out0[last] = add_luma8_u8(luma0[last], offsets);
+                out1[last] = add_luma8_u8(luma1[last], offsets);
+            }
+            row += 2;
+            out_offset += 2 * width;
+        }
+        if row < end_row {
+            rgb_row_into(frame, row, &mut out[out_offset..out_offset + width]);
+        }
+        return;
+    }
+    if let Pixels::PlanarYCbCr {
+        subsampling,
+        y,
+        cb,
+        cr,
+    } = frame.pixels()
+        && format.bit_depth.bits() == 8
+        && subsampling.horizontal_shift() == 1
+        && subsampling.vertical_shift() == 1
+        && let Some(table) = table8(format.colour.matrix, format.colour.range)
+    {
+        let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+        let pairs = width / 2;
+        let has_odd_col = width % 2 == 1;
+        let mut row = first_row;
+        let mut out_offset = 0;
+        let end_row = first_row + rows;
+        if row < end_row && row % 2 == 1 {
+            rgb_row_into(frame, row, &mut out[out_offset..out_offset + width]);
+            row += 1;
+            out_offset += width;
+        }
+        while row + 1 < end_row {
+            let chroma_start = (row >> 1) * chroma_width;
+            let blue_row = &cb[chroma_start..][..chroma_width];
+            let red_row = &cr[chroma_start..][..chroma_width];
+            let luma0 = &y[row * width..][..width];
+            let luma1 = &y[(row + 1) * width..][..width];
+            let (out0, out1) = out[out_offset..out_offset + 2 * width].split_at_mut(width);
+            for ((&cb_s, &cr_s), ((l0, o0), (l1, o1))) in
+                blue_row[..pairs].iter().zip(&red_row[..pairs]).zip(
+                    luma0
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(out0.as_chunks_mut::<2>().0.iter_mut())
+                        .zip(
+                            luma1
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .zip(out1.as_chunks_mut::<2>().0.iter_mut()),
+                        ),
+                )
+            {
+                let offsets = table.chroma_offsets(cb_s, cr_s);
+                o0[0] = add_luma8(l0[0], offsets);
+                o0[1] = add_luma8(l0[1], offsets);
+                o1[0] = add_luma8(l1[0], offsets);
+                o1[1] = add_luma8(l1[1], offsets);
+            }
+            if has_odd_col {
+                let last = width - 1;
+                let offsets = table.chroma_offsets(blue_row[last >> 1], red_row[last >> 1]);
+                out0[last] = add_luma8(luma0[last], offsets);
+                out1[last] = add_luma8(luma1[last], offsets);
+            }
+            row += 2;
+            out_offset += 2 * width;
+        }
+        if row < end_row {
+            rgb_row_into(frame, row, &mut out[out_offset..out_offset + width]);
+        }
+        return;
+    }
+    for (offset, row_out) in out.chunks_exact_mut(width).enumerate() {
+        rgb_row_into(frame, first_row + offset, row_out);
     }
 }
 
@@ -539,6 +808,99 @@ mod tests {
                             let got = add_luma8(y, offsets).map(u16::from);
                             assert_eq!(got, expected, "{matrix:?} {range:?} ({y},{cb},{cr})");
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn planar_ycbcr8_matches_u16_across_subsampling_and_odd_dimensions() {
+        use crate::colour::{ColourDescription, Primaries, Transfer};
+        use crate::frame::{
+            ChromaSubsampling, FieldOrder, FrameFormat, PlanePool, TimeBase, Timestamp,
+        };
+
+        let depth = BitDepth::new(8).expect("8-bit");
+        let pool = PlanePool::new();
+        for subsampling in [
+            ChromaSubsampling::Cs420,
+            ChromaSubsampling::Cs422,
+            ChromaSubsampling::Cs444,
+        ] {
+            for (width, height) in [(19_u32, 13_u32), (32, 16)] {
+                let w = width as usize;
+                let h = height as usize;
+                let (cw, ch) = match subsampling {
+                    ChromaSubsampling::Cs420 => (w.div_ceil(2), h.div_ceil(2)),
+                    ChromaSubsampling::Cs422 => (w.div_ceil(2), h),
+                    ChromaSubsampling::Cs444 => (w, h),
+                    _ => unreachable!(),
+                };
+                for range in [Range::Narrow, Range::Full] {
+                    let y8: Vec<u8> = (0..w * h)
+                        .map(|i| u8::try_from((i * 19 + 16) % 240).unwrap())
+                        .collect();
+                    let cb8: Vec<u8> = (0..cw * ch)
+                        .map(|i| u8::try_from((i * 31 + 24) % 240).unwrap())
+                        .collect();
+                    let cr8: Vec<u8> = (0..cw * ch)
+                        .map(|i| u8::try_from((i * 47 + 40) % 240).unwrap())
+                        .collect();
+                    let y16: Vec<u16> = y8.iter().copied().map(u16::from).collect();
+                    let blue_16: Vec<u16> = cb8.iter().copied().map(u16::from).collect();
+                    let red_16: Vec<u16> = cr8.iter().copied().map(u16::from).collect();
+                    let format = FrameFormat {
+                        width,
+                        height,
+                        bit_depth: depth,
+                        colour: ColourDescription {
+                            primaries: Primaries::Bt709,
+                            transfer: Transfer::SdrVideo,
+                            matrix: Matrix::Bt709,
+                            range,
+                        },
+                        field_order: FieldOrder::Progressive,
+                    };
+                    let ts = Timestamp {
+                        pts: 0,
+                        time_base: TimeBase::new(1, 25).expect("fps"),
+                    };
+                    let f16 = Frame::new(
+                        format,
+                        ts,
+                        Pixels::PlanarYCbCr {
+                            y: y16,
+                            cb: blue_16,
+                            cr: red_16,
+                            subsampling,
+                        },
+                    )
+                    .expect("u16 frame");
+                    let f8 = Frame::new(
+                        format,
+                        ts,
+                        Pixels::PlanarYCbCr8 {
+                            y: y8,
+                            cb: cb8,
+                            cr: cr8,
+                            subsampling,
+                        },
+                    )
+                    .expect("u8 frame");
+
+                    let mut out16 = vec![[0_u8; 3]; w * h];
+                    let mut out8 = vec![[0_u8; 3]; w * h];
+                    rgb_band_into_8(&f16, 0, &mut out16);
+                    rgb_band_into_8(&f8, 0, &mut out8);
+                    assert_eq!(out8, out16, "{subsampling:?} {width}x{height} {range:?}");
+
+                    // Recycle into the pool and verify reuse returns equal-capacity planes.
+                    if let Pixels::PlanarYCbCr8 { y, .. } = f8.into_pixels() {
+                        let y_cap = y.capacity();
+                        pool.put_u8(y);
+                        let ry = pool.take_u8(w * h);
+                        assert!(ry.capacity() >= y_cap);
                     }
                 }
             }

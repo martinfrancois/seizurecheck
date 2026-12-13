@@ -12,12 +12,12 @@ use std::thread;
 
 use super::replay::WindowEnd;
 use super::{Analysis, AnalysisError, Analyzer, MeasurementPass, Offered};
-use crate::frame::{Frame, FrameFormat, PlanePool, Timestamp};
+use crate::frame::{Frame, FrameFormat, Pixels, PlanePool, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
 use crate::time_range::{Margins, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
-const QUEUE: usize = 16;
+const QUEUE: usize = 32;
 const RECENT: usize = 32;
 type FrameJob = (Arc<Frame>, Option<Timestamp>);
 
@@ -107,11 +107,15 @@ struct ReplayWindow {
 
 impl ReplayWindow {
     fn size(frame: &Frame) -> usize {
-        use crate::frame::Pixels;
-        2 * match frame.pixels() {
-            Pixels::PackedRgb(rgb) => rgb.capacity(),
-            Pixels::PlanarYCbCr { y, cb, cr, .. } => y.capacity() + cb.capacity() + cr.capacity(),
-        } + 128
+        match frame.pixels() {
+            Pixels::PackedRgb(rgb) => 2 * rgb.capacity() + 128,
+            Pixels::PlanarYCbCr { y, cb, cr, .. } => {
+                2 * (y.capacity() + cb.capacity() + cr.capacity()) + 128
+            }
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                y.capacity() + cb.capacity() + cr.capacity() + 128
+            }
+        }
     }
 
     fn save(&mut self, frame: &Arc<Frame>, pool: Option<&PlanePool>) {
@@ -131,6 +135,11 @@ impl ReplayWindow {
 }
 
 impl ParallelAnalyzer {
+    #[cfg(test)]
+    pub(super) fn primary_mut(&mut self) -> &mut Analyzer {
+        &mut self.analyzers[0]
+    }
+
     /// Reuse decoded frames while they fit in the supplied byte budget.
     /// Once external replay starts, changes to this budget have no effect.
     pub fn keep_recent(&mut self, bytes: usize) {
@@ -251,6 +260,18 @@ impl ParallelAnalyzer {
         })
     }
 
+    /// Raises or adjusts the asynchronous pattern pre-scan concurrency limit when the
+    /// caller has verified memory headroom for additional worker scratch buffers.
+    /// Must be called before feeding any frames; calls after the first frame are ignored.
+    pub fn set_pattern_workers(&mut self, workers: usize) {
+        if self.analyzers.len() == 1
+            && self.analyzers[0].frames == 0
+            && self.analyzers[0].pass.uses_bounds()
+        {
+            self.analyzers[0].enable_async_pattern_bounds(workers);
+        }
+    }
+
     /// Attaches a plane pool so decoded sample buffers are returned to the decoder once consumed.
     pub fn set_plane_pool(&mut self, pool: PlanePool) {
         self.plane_pool = Some(pool);
@@ -366,30 +387,56 @@ impl ParallelAnalyzer {
                         let bands = Arc::clone(&first.bands);
                         bands.install(move || {
                             let mut captures = Captures::default();
-                            for (frame, next) in frames {
-                                first.offer(&frame, next)?;
-                                if !first.pattern_bounds_resolved() {
-                                    recycle_frame(frame, worker_pool.as_ref());
-                                    incomplete.store(true, Ordering::Relaxed);
+                            let mut batch: Vec<FrameJob> =
+                                Vec::with_capacity(super::batch::MAX_BATCH_FRAMES);
+                            loop {
+                                batch.clear();
+                                let Ok(first_job) = frames.recv() else {
                                     break;
-                                }
-                                if window.budget > 0 {
-                                    window.save(&frame, worker_pool.as_ref());
-                                    if first.frames % 32 == 0 {
-                                        first.use_window(
-                                            &window.pictures,
-                                            WindowEnd::Reading,
-                                            sink.as_deref_mut().unwrap_or(&mut |_, _| {}),
-                                        );
+                                };
+                                batch.push(first_job);
+                                if first.frames >= 3 {
+                                    while batch.len() < super::batch::MAX_BATCH_FRAMES {
+                                        match frames.recv() {
+                                            Ok(job) => batch.push(job),
+                                            Err(_) => break,
+                                        }
                                     }
                                 }
-                                captures.observe(
-                                    frame,
-                                    first,
-                                    limit,
-                                    worker_pool.as_ref(),
-                                    &mut sink,
-                                );
+                                let mut stop = false;
+                                first.offer_batch(&batch, &mut |idx, analyzer| {
+                                    let frame = Arc::clone(&batch[idx].0);
+                                    if !analyzer.pattern_bounds_resolved() {
+                                        recycle_frame(frame, worker_pool.as_ref());
+                                        incomplete.store(true, Ordering::Relaxed);
+                                        stop = true;
+                                        return;
+                                    }
+                                    if window.budget > 0 {
+                                        window.save(&frame, worker_pool.as_ref());
+                                        if analyzer.frames % 32 == 0 {
+                                            analyzer.use_window(
+                                                &window.pictures,
+                                                WindowEnd::Reading,
+                                                sink.as_deref_mut().unwrap_or(&mut |_, _| {}),
+                                            );
+                                        }
+                                    }
+                                    captures.observe(
+                                        frame,
+                                        analyzer,
+                                        limit,
+                                        worker_pool.as_ref(),
+                                        &mut sink,
+                                    );
+                                })?;
+                                // Release the batch's own Arc references once all frames were observed.
+                                for (frame, _) in batch.drain(..) {
+                                    recycle_frame(frame, worker_pool.as_ref());
+                                }
+                                if stop {
+                                    break;
+                                }
                             }
                             first.flush_async_pattern_bounds();
                             captures.drain_recent(worker_pool.as_ref());
@@ -400,6 +447,19 @@ impl ParallelAnalyzer {
                         })
                     })
                     .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+                let (fp_tx, fp_rx) = mpsc::sync_channel::<Arc<Frame>>(QUEUE);
+                let fp_key = &self.replay_key;
+                let fp_pool = plane_pool.cloned();
+                let fp_worker = thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let mut fps = Vec::new();
+                        for frame in fp_rx {
+                            fps.push(fp_key.hash_one(frame.pixels()));
+                            recycle_frame(frame, fp_pool.as_ref());
+                        }
+                        fps
+                    })
+                    .map_err(|_| AnalysisError::ThreadsNotStarted)?;
                 let result = source(&mut |frame, next| {
                     if incomplete.load(Ordering::Relaxed) {
                         if let Some(pool) = plane_pool {
@@ -407,18 +467,28 @@ impl ParallelAnalyzer {
                         }
                         return Ok(Offered::Ended);
                     }
-                    self.fingerprints
-                        .push(self.replay_key.hash_one(frame.pixels()));
-                    if sender.send((Arc::new(frame), next)).is_err() {
+                    let frame = Arc::new(frame);
+                    let fp_frame = Arc::clone(&frame);
+                    if sender.send((frame, next)).is_err() {
+                        recycle_frame(fp_frame, plane_pool);
+                        return Ok(Offered::Ended);
+                    }
+                    if fp_tx.send(fp_frame).is_err() {
                         return Ok(Offered::Ended);
                     }
                     Ok(Offered::Analysed)
                 });
                 drop(sender);
+                drop(fp_tx);
                 self.captures.extend(
                     worker
                         .join()
                         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+                );
+                self.fingerprints.extend(
+                    fp_worker
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
                 );
                 return Ok(result);
             }
@@ -491,6 +561,69 @@ impl ParallelAnalyzer {
             .iter_mut()
             .flat_map(|analyzer| analyzer.replay_stretches(end))
             .map(|(first, last)| (u64::from(first - 1), u64::from(last - 1)))
+            .collect()
+    }
+
+    /// Replays all independent pattern stretches concurrently across `workers` threads when
+    /// multiple stretches remain after Pass 1. Returns `true` if parallel replay handled all
+    /// stretches (including per-stretch trial retries), or `false` if the caller should run
+    /// the sequential [`Self::replay_stretches`] / [`Self::replay`] path instead.
+    pub fn replay_parallel<R, MakeReader, ReadStretch>(
+        &mut self,
+        end: Option<Timestamp>,
+        workers: usize,
+        make_reader: MakeReader,
+        read_stretch: ReadStretch,
+    ) -> bool
+    where
+        MakeReader: Fn() -> R + Sync,
+        ReadStretch: Fn(
+                &mut R,
+                u64,
+                u64,
+                Option<Timestamp>,
+                &dyn Fn(u64) -> bool,
+                &mut dyn FnMut(u64, Option<Frame>) -> bool,
+            ) + Sync,
+    {
+        if self.analyzers.len() != 1 || workers <= 1 {
+            return false;
+        }
+        if self.analyzers[0].pending_replay_stretch_count() <= 1 {
+            return false;
+        }
+        self.window = ReplayWindow {
+            handed_off: true,
+            ..ReplayWindow::default()
+        };
+        let fingerprints = &self.fingerprints;
+        let replay_key = &self.replay_key;
+        let verify = |position: u64, frame: &Frame| {
+            let expected = usize::try_from(position)
+                .ok()
+                .and_then(|i| fingerprints.get(i));
+            expected == Some(&replay_key.hash_one(frame.pixels()))
+        };
+        self.analyzers[0].replay_stretches_parallel(
+            end,
+            workers,
+            &make_reader,
+            &read_stretch,
+            &verify,
+        )
+    }
+
+    /// Timestamps recorded during Pass 1 for the first frame of each replay stretch.
+    #[must_use]
+    pub fn replay_stretch_timestamps(&self, stretches: &[(u64, u64)]) -> Vec<Option<Timestamp>> {
+        let timeline = self.analyzers.first().and_then(|a| a.timeline.as_ref());
+        stretches
+            .iter()
+            .map(|&(first, _)| {
+                let timeline = timeline?;
+                let number = u32::try_from(first.checked_add(1)?).ok()?;
+                (number >= 1 && number <= timeline.frames()).then(|| timeline.timestamp(number))
+            })
             .collect()
     }
 
@@ -723,6 +856,66 @@ mod tests {
             }
         }
         assert!(parallel.finish(None).unwrap().is_none());
+
+        // Also reject two-byte MSB flips at offsets 7 and 39 of an 8-bit planar luma plane
+        // (accumulator bit 63, which collided under linear multiply-XOR).
+        let format_yuv = FrameFormat {
+            width: 64,
+            height: 2,
+            bit_depth: BitDepth::new(8).unwrap(),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let ts_yuv = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).unwrap(),
+        };
+        let y_base = vec![16_u8; 64 * 2];
+        let mut y_flipped = y_base.clone();
+        y_flipped[7] ^= 0x80;
+        y_flipped[39] ^= 0x80;
+        let f_base = Frame::new(
+            format_yuv,
+            ts_yuv,
+            Pixels::PlanarYCbCr8 {
+                y: y_base,
+                cb: vec![128_u8; 32],
+                cr: vec![128_u8; 32],
+                subsampling: crate::frame::ChromaSubsampling::Cs420,
+            },
+        )
+        .unwrap();
+        let f_flipped = Frame::new(
+            format_yuv,
+            ts_yuv,
+            Pixels::PlanarYCbCr8 {
+                y: y_flipped,
+                cb: vec![128_u8; 32],
+                cr: vec![128_u8; 32],
+                subsampling: crate::frame::ChromaSubsampling::Cs420,
+            },
+        )
+        .unwrap();
+        let mut pa = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format_yuv,
+            NonZeroUsize::new(4).unwrap(),
+            true,
+            1 << 20,
+        )
+        .unwrap();
+        pa.feed(|offer| {
+            assert_eq!(offer(f_base.clone(), None).unwrap(), Offered::Analysed);
+        })
+        .unwrap();
+        pa.replay(0, &f_flipped);
+        assert!(!pa.resolved());
     }
 
     #[test]

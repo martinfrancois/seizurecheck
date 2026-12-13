@@ -10,6 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0246](0246-read-additional-chroma-layouts-with-sample-repetition.md), which adds the three chroma layouts to the frame contract.
 
+Narrowed by [ADR 0396](0396-native-8-bit-planar-ycbcr-frame-storage.md), which stores 8-bit planar Y'CbCr frames natively in 8-bit vectors alongside the 16-bit layout.
+
 
 ## Context and Problem Statement
 

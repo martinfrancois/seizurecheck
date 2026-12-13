@@ -161,7 +161,7 @@ impl ChromaSubsampling {
 pub enum Pixels {
     /// Three samples per pixel in the order R', G', B'.
     PackedRgb(Vec<u16>),
-    /// One plane per component.
+    /// One plane per component, 16-bit samples.
     PlanarYCbCr {
         /// How the chroma planes are subsampled.
         subsampling: ChromaSubsampling,
@@ -171,6 +171,17 @@ pub enum Pixels {
         cb: Vec<u16>,
         /// Red-difference chroma.
         cr: Vec<u16>,
+    },
+    /// One plane per component, native 8-bit samples.
+    PlanarYCbCr8 {
+        /// How the chroma planes are subsampled.
+        subsampling: ChromaSubsampling,
+        /// Luma, one byte per pixel.
+        y: Vec<u8>,
+        /// Blue-difference chroma.
+        cb: Vec<u8>,
+        /// Red-difference chroma.
+        cr: Vec<u8>,
     },
 }
 
@@ -277,6 +288,23 @@ impl Frame {
                 check_plane(Plane::Cb, cb, chroma, max)?;
                 check_plane(Plane::Cr, cr, chroma, max)?;
             }
+            Pixels::PlanarYCbCr8 {
+                subsampling,
+                y,
+                cb,
+                cr,
+            } => {
+                if matrix == Matrix::Identity {
+                    return Err(FrameError::MatrixMismatch { matrix });
+                }
+                let (chroma_width, chroma_height) = subsampling.chroma_size(width, height);
+                let chroma = sample_count(chroma_width, chroma_height)?;
+                // Every `u8` sample is <= 255 <= `BitDepth::max_code()`, so only plane lengths
+                // need checking.
+                check_plane_len(Plane::Luma, y.len(), sample_count(width, height)?)?;
+                check_plane_len(Plane::Cb, cb.len(), chroma)?;
+                check_plane_len(Plane::Cr, cr.len(), chroma)?;
+            }
         }
         Ok(Self {
             format,
@@ -322,11 +350,12 @@ impl Frame {
     }
 }
 
-/// Bounded pool of reusable `Vec<u16>` sample planes shared between a decoder and analyzer
+/// Bounded pool of reusable sample planes shared between a decoder and analyzer
 /// so decoded frames recycle warm virtual memory instead of triggering per-frame `mmap`/`munmap`.
 #[derive(Clone, Debug, Default)]
 pub struct PlanePool {
     buffers: Arc<Mutex<Vec<Vec<u16>>>>,
+    buffers_u8: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 impl PlanePool {
@@ -357,6 +386,25 @@ impl PlanePool {
         Vec::with_capacity(len)
     }
 
+    /// Returns a cleared byte buffer with capacity at least `len`, reusing a pooled one when available.
+    #[must_use]
+    pub fn take_u8(&self, len: usize) -> Vec<u8> {
+        let mut guard = self
+            .buffers_u8
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pos) = guard
+            .iter()
+            .position(|buf| buf.capacity() >= len && buf.capacity() <= len.saturating_mul(2))
+        {
+            let mut buf = guard.swap_remove(pos);
+            buf.clear();
+            return buf;
+        }
+        drop(guard);
+        Vec::with_capacity(len)
+    }
+
     /// Returns a sample plane buffer to the pool if capacity remains.
     pub fn put(&self, mut buf: Vec<u16>) {
         if buf.capacity() == 0 {
@@ -364,6 +412,21 @@ impl PlanePool {
         }
         let mut guard = self
             .buffers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() < Self::MAX_CACHED {
+            buf.clear();
+            guard.push(buf);
+        }
+    }
+
+    /// Returns a byte sample plane buffer to the pool if capacity remains.
+    pub fn put_u8(&self, mut buf: Vec<u8>) {
+        if buf.capacity() == 0 {
+            return;
+        }
+        let mut guard = self
+            .buffers_u8
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if guard.len() < Self::MAX_CACHED {
@@ -381,6 +444,11 @@ impl PlanePool {
                 self.put(cb);
                 self.put(cr);
             }
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                self.put_u8(y);
+                self.put_u8(cb);
+                self.put_u8(cr);
+            }
         }
     }
 }
@@ -392,14 +460,19 @@ fn sample_count(width: usize, height: usize) -> Result<usize, FrameError> {
     width.checked_mul(height).ok_or(FrameError::TooLarge)
 }
 
-fn check_plane(plane: Plane, samples: &[u16], expected: usize, max: u16) -> Result<(), FrameError> {
-    if samples.len() != expected {
+fn check_plane_len(plane: Plane, found: usize, expected: usize) -> Result<(), FrameError> {
+    if found != expected {
         return Err(FrameError::PlaneSize {
             plane,
             expected,
-            found: samples.len(),
+            found,
         });
     }
+    Ok(())
+}
+
+fn check_plane(plane: Plane, samples: &[u16], expected: usize, max: u16) -> Result<(), FrameError> {
+    check_plane_len(plane, samples.len(), expected)?;
     // A maximum reduces in parallel across samples. Only an invalid plane needs
     // a second pass to identify the first out-of-range value for its diagnostic.
     if max == u16::MAX

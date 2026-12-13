@@ -1862,9 +1862,12 @@ other video with such a message. Why, after ADR 0197:
 
 ### Requirement: The same outcome in every run
 
-The decoder SHALL decode on one thread, and SHALL give the same file the same frames, and a
-refused file the same error naming the same frame and byte, in every run and on any number of
-processors. Why: `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
+The decoder SHALL decode on one thread by default, and MAY use opt-in frame threads for H.264,
+HEVC, VP9 and AV1 when the caller falls back to one thread on any error. In either case it SHALL
+give the same file the same frames, and a refused file the same error naming the same frame and
+byte, in every run and on any number of processors. Why:
+`docs/adr/0200-the-decoder-runs-on-one-thread.md`, narrowed by
+`docs/adr/0395-frame-threaded-decoding-with-single-thread-fallback.md`.
 
 #### Scenario: Every fixture
 

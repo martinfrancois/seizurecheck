@@ -84,16 +84,25 @@ fn the_stored_frames_keep_their_size_and_samples() {
 
 /// The three planes of a 4:4:4 frame.
 fn planes(frame: &Frame) -> [Vec<u16>; 3] {
-    let Pixels::PlanarYCbCr {
-        subsampling: ChromaSubsampling::Cs444,
-        y,
-        cb,
-        cr,
-    } = frame.pixels()
-    else {
-        panic!("a 4:4:4 frame");
-    };
-    [y.clone(), cb.clone(), cr.clone()]
+    match frame.pixels() {
+        Pixels::PlanarYCbCr {
+            subsampling: ChromaSubsampling::Cs444,
+            y,
+            cb,
+            cr,
+        } => [y.clone(), cb.clone(), cr.clone()],
+        Pixels::PlanarYCbCr8 {
+            subsampling: ChromaSubsampling::Cs444,
+            y,
+            cb,
+            cr,
+        } => [
+            y.iter().copied().map(u16::from).collect(),
+            cb.iter().copied().map(u16::from).collect(),
+            cr.iter().copied().map(u16::from).collect(),
+        ],
+        _ => panic!("a 4:4:4 frame"),
+    }
 }
 
 /// The three planes of a 4:4:4 frame with every row back to front.

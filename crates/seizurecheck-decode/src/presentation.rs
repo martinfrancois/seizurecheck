@@ -287,6 +287,22 @@ impl PresentedVideo {
         }
     }
 
+    /// Seeks to `target` for verified pattern replay of stored pictures, returning the frame
+    /// at `target` (oriented if the stream carries a display matrix), or `None` when seeking
+    /// is unavailable, overshoots, or fails to decode `target` (in which case the caller
+    /// reopens the file sequentially from frame 0).
+    pub fn seek_replay_to(&mut self, target: Timestamp) -> Option<Frame> {
+        if self.presentation != Presentation::StoredPictures {
+            return None;
+        }
+        self.video
+            .seek_replay_to(target)
+            .map(|frame| match self.orientation {
+                Some(orientation) => orientation.show(&frame),
+                None => frame,
+            })
+    }
+
     /// The next frame of the selected presentation, before the turn.
     fn next_as_stored(&mut self) -> Option<Result<Frame, PresentationDecodeError>> {
         if self.failed {

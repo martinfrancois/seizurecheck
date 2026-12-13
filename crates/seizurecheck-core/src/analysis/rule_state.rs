@@ -324,6 +324,129 @@ impl RuleState {
         self.red_test == RedTest::Own || kind == FlashKind::Red
     }
 
+    /// Exact equivalent of [`Self::take_counted`] for an intermediate frame of a
+    /// band-persistent batch where `window.is_none()`, `tier.is_none()`, `small_bursts.is_none()`,
+    /// and every stage's fail-place active count is proven `<= area limit`.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "batch frame metadata, counting stage, precomputed near area, cohorts and gate"
+    )]
+    pub(super) fn take_counted_batch_intermediate(
+        &mut self,
+        counting_idx: usize,
+        stage: &super::counting::CountingStage,
+        at: FrameTime,
+        frame_pixels: u64,
+        near_area: Option<FlashArea>,
+        red_cohorts: &[super::red_cohorts::Cohorts],
+        gate: super::Gate,
+    ) {
+        let reported = gate.reports(at);
+        let judges_luminance = self.judges(FlashKind::Luminance);
+        let reads = |state: &KindState| {
+            state.counting == counting_idx
+                && (judges_luminance || state.kind != FlashKind::Luminance)
+        };
+        let counts_luminance = self
+            .kinds
+            .iter()
+            .any(|state| state.kind == FlashKind::Luminance && reads(state));
+        if counts_luminance && let Some(extended) = &mut self.extended {
+            let runs = runs_over(extended.near_limit());
+            let flash = &self.rule_set.luminance_flash;
+            let active = stage
+                .counter
+                .hist_total_at(runs - 1)
+                .expect("batch requires valid histogram");
+            let near = if flash.area.is_exceeded(active, frame_pixels) {
+                let area =
+                    near_area.expect("batch precomputed near area when active exceeds limit");
+                area.bounds.map(|bounds| Near {
+                    area_pixels: area.pixels,
+                    bounds,
+                })
+            } else {
+                None
+            };
+            extended.track(at, near, reported);
+        }
+        let flash = &self.rule_set.luminance_flash;
+        let region_pixels = self.region_pixels(frame_pixels);
+        for kind_index in 0..self.kinds.len() {
+            if !reads(&self.kinds[kind_index]) {
+                continue;
+            }
+            let kind_state = &self.kinds[kind_index];
+            let (count_kind, cap) = match kind_state.kind {
+                FlashKind::Luminance => (
+                    CountKind::Luminance,
+                    luminance_limits_asked(&self.rule_set)[0] + 1,
+                ),
+                FlashKind::Red => (
+                    CountKind::Red,
+                    self.rule_set.luminance_flash.transition_limit() + 1,
+                ),
+            };
+            let count = if reported {
+                let mut low = 0_u32;
+                let mut high = if cap == stage.transition_limit + 1 {
+                    cap - 1
+                } else {
+                    cap
+                };
+                while low < high {
+                    let middle = low + (high - low).div_ceil(2);
+                    let runs = usize::try_from(middle).expect("a count fits in usize");
+                    let pixels = stage
+                        .counter
+                        .hist_total_at(runs - 1)
+                        .expect("batch requires valid histogram");
+                    if flash.area.is_exceeded(pixels, frame_pixels) {
+                        low = middle;
+                    } else {
+                        high = middle - 1;
+                    }
+                }
+                kind_state
+                    .cohorts
+                    .iter()
+                    .map(|&index| red_cohorts[index].count)
+                    .fold(low, u32::max)
+            } else {
+                0
+            };
+            self.kinds[kind_index]
+                .counts
+                .track(count_kind, at.timestamp, count, cap);
+
+            let kind_state = &self.kinds[kind_index];
+            let synchronized = kind_state
+                .cohorts
+                .iter()
+                .find_map(|&index| red_cohorts[index].area);
+            let failure = synchronized.and_then(|area| {
+                let found = Found {
+                    kind: kind_state.kind,
+                    clause: kind_state.clause,
+                    limit: Limit::Flashes,
+                    transitions: self.rule_set.luminance_flash.transition_limit() + 1,
+                };
+                let simultaneous = found.failure(
+                    at,
+                    area,
+                    region_pixels,
+                    None,
+                    LenientOutcome::of_frame(&self.evaluated, |readings| {
+                        self.reads_red_under(readings)
+                    }),
+                );
+                gate.pass(Some(simultaneous))
+            });
+            self.kinds[kind_index].spans.track(failure);
+        }
+    }
+
     /// Holds `frame` against the limits of every kind of flash whose
     /// counting stage counted it, and takes it into the rule set's failures,
     /// warnings and counts. `reads` says whether a kind reads that stage.

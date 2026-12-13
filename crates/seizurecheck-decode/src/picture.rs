@@ -112,6 +112,15 @@ impl Reader {
         })
     }
 
+    /// Whether this component is stored as contiguous unshifted 8-bit bytes starting at byte 0.
+    fn is_contiguous_u8(&self) -> bool {
+        self.word == Word::Byte
+            && self.step == 1
+            && self.offset == 0
+            && self.shift == 0
+            && self.mask == u16::from(u8::MAX)
+    }
+
     /// Appends the first `count` samples of a row.
     fn append(&self, row: &[u8], count: usize, samples: &mut Vec<u16>) {
         let row = &row[self.offset..];
@@ -331,6 +340,24 @@ impl Plan {
         Ok(())
     }
 
+    /// One contiguous 8-bit plane of `width` by `height` byte samples.
+    fn plane_u8(
+        &self,
+        picture: &Picture,
+        reader: &Reader,
+        width: usize,
+        height: usize,
+        pool: Option<&PlanePool>,
+    ) -> Result<Vec<u8>, DecodeError> {
+        self.fits(picture, reader, width)?;
+        let len = width * height;
+        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take_u8(len));
+        for y in 0..height {
+            samples.extend_from_slice(&picture.row(reader.plane, y)[..width]);
+        }
+        Ok(samples)
+    }
+
     /// One plane of `width` by `height` samples.
     fn plane(
         &self,
@@ -533,6 +560,22 @@ impl Plan {
         let (shift_x, shift_y) = (subsampling.horizontal_shift(), subsampling.vertical_shift());
         let chroma_width = width.div_ceil(1 << shift_x);
         let chroma_height = height.div_ceil(1 << shift_y);
+        if alpha.is_none()
+            && self.bit_depth.bits() == 8
+            && luma.is_contiguous_u8()
+            && blue.is_contiguous_u8()
+            && red.is_contiguous_u8()
+        {
+            let y = self.plane_u8(picture, luma, width, height, pool)?;
+            let cb = self.plane_u8(picture, blue, chroma_width, chroma_height, pool)?;
+            let cr = self.plane_u8(picture, red, chroma_width, chroma_height, pool)?;
+            return Ok(Pixels::PlanarYCbCr8 {
+                subsampling,
+                y,
+                cb,
+                cr,
+            });
+        }
         let mut y = self.plane(picture, luma, width, height, pool)?;
         let mut cb = self.plane(picture, blue, chroma_width, chroma_height, pool)?;
         let mut cr = self.plane(picture, red, chroma_width, chroma_height, pool)?;

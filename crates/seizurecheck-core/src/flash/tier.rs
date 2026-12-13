@@ -6,7 +6,7 @@
 //! `docs/adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md`.
 
 use super::clock::FrameNumber;
-use super::counting::{Counter, FlashArea, Run, RunReadings};
+use super::counting::{Counter, FlashArea, HeadSlot, RunReadings};
 use super::detection::Direction;
 use crate::bands::Bands;
 use crate::rule_set::StrengthLimit;
@@ -84,7 +84,7 @@ impl RunStrengths {
         transitions: &[Option<Direction>],
         origins: &[u32],
         luminance: &[u32],
-        place0: &[Run],
+        place0: &[HeadSlot],
         uniform: &[bool],
         now: FrameNumber,
     ) {
@@ -94,13 +94,17 @@ impl RunStrengths {
             }
             let start = block * 64;
             let is_uniform = uniform[block];
-            let rep_run = place0[start];
+            let rep_run = place0[start].head;
             for (offset, direction) in directions.iter().enumerate() {
                 if direction.is_none() {
                     continue;
                 }
                 let local = start + offset;
-                let run_val = if is_uniform { rep_run } else { place0[local] };
+                let run_val = if is_uniform {
+                    rep_run
+                } else {
+                    place0[local].head
+                };
                 let run = run_val.frame();
                 if run == now {
                     before[local] = origins[local];

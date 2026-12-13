@@ -304,6 +304,11 @@ impl FrameNumbers {
         self.transfers.check()
     }
 
+    /// Whether the stream has carried any H.264 alternative transfer characteristics message.
+    pub(crate) fn saw_alternative_transfer(&self) -> bool {
+        self.transfers.saw_message()
+    }
+
     /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Gap> {
         if self.lengths && is_configuration_record(data) {
@@ -381,7 +386,12 @@ impl FrameNumbers {
         let Some((&header, payload)) = unit.split_first() else {
             return;
         };
-        if header & FORBIDDEN_BIT != 0 || split_at_start_codes(unit).is_some() {
+        if self
+            .held_back
+            .as_ref()
+            .is_some_and(|held| !held.is_empty() || origin == Origin::FirstConfiguration)
+            && (header & FORBIDDEN_BIT != 0 || split_at_start_codes(unit).is_some())
+        {
             // FFmpeg reads this unit otherwise than this reader, which takes it whole and by
             // its type. FFmpeg skips a unit with the forbidden bit, and behind a length it ends
             // a unit at the bytes 0, 0, 1 and reads what follows as a unit of its own. Either
@@ -455,9 +465,10 @@ impl FrameNumbers {
             return Ok(());
         }
         let head = &payload[..payload.len().min(SLICE_HEADER_BYTES)];
-        let head = without_emulation_prevention(head);
+        let mut head_buf = [0_u8; SLICE_HEADER_BYTES];
+        let head = without_emulation_prevention_into(head, &mut head_buf);
         let reference = is_idr || header & REFERENCE_BITS != 0;
-        let read = self.frame_number(&head);
+        let read = self.frame_number(head);
         #[cfg(test)]
         if kind != unit_type::SLICE_DATA_PARTITION_A {
             self.read.push(read.map(|(number, _)| number));
@@ -465,7 +476,7 @@ impl FrameNumbers {
         let Some((number, sequence)) = read else {
             // The count starts again at the next picture others depend on.
             self.previous = None;
-            if starts_picture(&head) {
+            if starts_picture(head) {
                 self.display_order.take_unknown();
             }
             return Ok(());
@@ -474,8 +485,8 @@ impl FrameNumbers {
             // FFmpeg decodes this slice with a set it made up, whose colours the frame gets.
             self.colours.take(colours);
         }
-        if starts_picture(&head) {
-            self.take_place(&head, sequence, is_idr, reference);
+        if starts_picture(head) {
+            self.take_place(head, sequence, is_idr, reference);
         }
         if self.previous.is_some_and(|(_, previous)| {
             previous.frame_number_bits != sequence.frame_number_bits
@@ -655,6 +666,21 @@ pub(crate) fn without_emulation_prevention(payload: &[u8]) -> Vec<u8> {
         plain.push(byte);
     }
     plain
+}
+
+fn without_emulation_prevention_into<'a>(payload: &[u8], out: &'a mut [u8]) -> &'a [u8] {
+    let mut zeros = 0;
+    let mut len = 0;
+    for &byte in payload {
+        if zeros >= 2 && byte == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if byte == 0 { zeros + 1 } else { 0 };
+        out[len] = byte;
+        len += 1;
+    }
+    &out[..len]
 }
 
 /// The profiles for which FFmpeg reads the chroma format, the bit depths and the scaling

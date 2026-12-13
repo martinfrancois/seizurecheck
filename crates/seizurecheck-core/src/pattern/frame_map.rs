@@ -488,8 +488,12 @@ pub(super) fn build_detailed(
                 .map_or(1, |(_, dy)| dy.unsigned_abs().max(1).min(height));
             let start = first_row.saturating_sub(halo);
             let end = (first_row + rows + halo).min(height);
-            let planes = detailed.read(width, start, end, temp);
-            read_all(planes, width, (first_row, start), tiles, rule, chunk, tests);
+            let (planes, any) = detailed.read(width, b, halo, start, end, temp);
+            if any {
+                read_all(planes, width, (first_row, start), tiles, rule, chunk, tests);
+            } else {
+                chunk.fill(MapPixel::default());
+            }
         },
     );
     finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)

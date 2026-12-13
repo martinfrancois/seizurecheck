@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Replay patterns from an empty map
 
+Narrowed by [ADR 0397](0397-keyframe-seeking-replay-and-still-capture.md): pattern replay seeks backward to nearby keyframes and runs independent stretches concurrently, falling back to sequential decoding when needed.
+
 ## Context and Problem Statement
 
 [ADR 0387](0387-report-short-pattern-warnings-from-the-presence-map.md) restarts

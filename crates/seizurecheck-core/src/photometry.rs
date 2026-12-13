@@ -604,6 +604,10 @@ pub struct Photometer {
     /// Pre-weighted `[R, G, B]` luminance tables for 8-bit non-HLG content, with `HALF` folded
     /// into the red channel so luminance is two additions and a shift.
     weighted8: Option<Box<[[u64; 256]; 3]>>,
+    /// For each 8-bit red code `r`, the smallest code `c` with `4 * table[c] > table[r]`
+    /// (or `0` when `table[r] == 0`), so any pixel with `g >= limit || b >= limit` is guaranteed
+    /// not to be saturated red under native primaries without reading `table`.
+    max_gb_excl_red8: Option<Box<[u8; 256]>>,
     /// Contributions of each channel to the exact u'v' numerators and denominator.
     chroma8: Option<Box<[[[u64; 3]; 256]; 3]>>,
 }
@@ -630,6 +634,22 @@ impl Photometer {
         let system_gamma = (model == PhotometricModel::Hlg).then(table::build_system_gamma);
         let weighted8 = (system_gamma.is_none() && table.len() == 256 && table.is_sorted())
             .then(|| build_weighted8(&table, &constants(primaries).luminance_weights));
+        let max_gb_excl_red8 = (table.len() == 256 && table.is_sorted()).then(|| {
+            Box::new(core::array::from_fn(|r| {
+                let rl = u64::from(table[r]);
+                if rl == 0 {
+                    return 0_u8;
+                }
+                let idx = table
+                    .iter()
+                    .position(|&v| u64::from(v) * 4 > rl)
+                    .unwrap_or(255);
+                #[expect(clippy::cast_possible_truncation, reason = "index is in 0..=255")]
+                {
+                    idx as u8
+                }
+            }))
+        });
         let chroma8 = (table.len() == 256).then(|| {
             let xyz = constants(primaries).xyz;
             Box::new(core::array::from_fn(|axis| {
@@ -648,6 +668,7 @@ impl Photometer {
             table,
             system_gamma,
             weighted8,
+            max_gb_excl_red8,
             chroma8,
         }
     }
@@ -660,6 +681,16 @@ impl Photometer {
         let green = table[1][usize::from(g)];
         let blue = table[2][usize::from(b)];
         core::array::from_fn(|i| red[i] + green[i] + blue[i])
+    }
+
+    #[inline]
+    pub(crate) fn chroma8_exact(&self, rgb: [u8; 3]) -> Option<ExactChromaticity> {
+        let [u_numerator, v_numerator, denominator] = self.chroma8(rgb);
+        (denominator > 0).then_some(ExactChromaticity {
+            u_numerator,
+            v_numerator,
+            denominator,
+        })
     }
 
     /// The lookup table: for each code value from 0 to the highest of the bit
@@ -725,9 +756,16 @@ impl Photometer {
         )
     }
 
+    /// The primaries of the photometer.
+    #[inline]
+    pub(crate) fn primaries(&self) -> Primaries {
+        self.primaries
+    }
+
     /// Where the colour of one pixel lies on the CIE 1976 u'v' diagram, or
     /// `None` for a pixel without any light: the `chromaticity` of
     /// [`Self::measure`] before its rounding, without the rest.
+    #[inline]
     #[must_use]
     pub fn chromaticity(&self, rgb: [u16; 3]) -> Option<ExactChromaticity> {
         if self.chroma8.is_some() {
@@ -827,26 +865,119 @@ impl Photometer {
         self.weighted8.is_some() && self.table.len() == 256
     }
 
-    /// Measures luminance, own-primaries saturated-red, and per-16×16-block luminance
-    /// `(min, max)` envelopes for an 8-bit non-HLG band in a single pass.
+    /// Accumulates luminance, own-primaries saturated-red, and `16×16` block extrema for a
+    /// sub-strip of rows inside a 16-row band. `block_row` must be pre-initialized by the caller.
+    /// When `changed_mask`, `prev_lum`, and `prev_red` are provided on a 64-pixel-aligned width,
+    /// unchanged 64-pixel blocks copy their prior luminance and red flags without table gathers.
+    /// Returns `(strip_max_luminance, strip_any_saturated_red)`.
+    #[inline(never)]
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a weighted mean of three u32 values with weights summing to 65,536 fits u32"
     )]
-    pub(crate) fn measure_band_own_8_with_blocks(
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "sub-strip inputs, outputs, block accumulator and optional prior-frame reuse"
+    )]
+    pub(crate) fn measure_strip_own_8_with_blocks(
         &self,
         codes: &[[u8; 3]],
         luminance: &mut [u32],
         saturated_red: &mut [bool],
         width: usize,
         block_row: &mut [(u32, u32)],
-    ) -> Option<(u32, u32, bool)> {
+        prev_lum: Option<&[u32]>,
+        prev_red: Option<&[bool]>,
+        changed_mask: Option<&[u64]>,
+    ) -> Option<(u32, bool, bool)> {
         let [wr, wg, wb] = self.weighted8.as_deref()?;
+        let max_gb_excl = self.max_gb_excl_red8.as_deref()?;
         let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
-        block_row.fill((u32::MAX, 0));
-        let mut minimum = u32::MAX;
-        let mut maximum = 0_u32;
+        let mut strip_max = 0_u32;
         let mut any_red = false;
+        let mut same_lum = prev_lum.is_some();
+        if let (Some(pl), Some(pr), Some(masks)) = (prev_lum, prev_red, changed_mask)
+            && width.is_multiple_of(64)
+            && crate::bands::BAND_ROWS == 16
+        {
+            let mut blk_idx = 0_usize;
+            for ((((code_row, lum_row), red_row), pl_row), pr_row) in codes
+                .chunks_exact(width)
+                .zip(luminance.chunks_exact_mut(width))
+                .zip(saturated_red.chunks_exact_mut(width))
+                .zip(pl.chunks_exact(width))
+                .zip(pr.chunks_exact(width))
+            {
+                for (((((b4, code64), lum64), red64), pl64), pr64) in block_row
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(code_row.as_chunks::<64>().0)
+                    .zip(lum_row.as_chunks_mut::<64>().0)
+                    .zip(red_row.as_chunks_mut::<64>().0)
+                    .zip(pl_row.as_chunks::<64>().0)
+                    .zip(pr_row.as_chunks::<64>().0)
+                {
+                    if masks[blk_idx] == 0 {
+                        lum64.copy_from_slice(pl64);
+                        red64.copy_from_slice(pr64);
+                        for (slot, lum16) in b4.iter_mut().zip(lum64.as_chunks::<16>().0) {
+                            let mut blo = slot.0;
+                            let mut bhi = slot.1;
+                            for &l in lum16 {
+                                blo = blo.min(l);
+                                bhi = bhi.max(l);
+                            }
+                            strip_max = strip_max.max(bhi);
+                            *slot = (blo, bhi);
+                        }
+                        any_red |= red64.iter().any(|&r| r);
+                    } else {
+                        for ((slot, code16), (lum16, red16)) in
+                            b4.iter_mut().zip(code64.as_chunks::<16>().0).zip(
+                                lum64
+                                    .as_chunks_mut::<16>()
+                                    .0
+                                    .iter_mut()
+                                    .zip(red64.as_chunks_mut::<16>().0),
+                            )
+                        {
+                            let mut blo = slot.0;
+                            let mut bhi = slot.1;
+                            for ((&[r, g, b], lum), red) in
+                                code16.iter().zip(lum16.iter_mut()).zip(red16.iter_mut())
+                            {
+                                let l =
+                                    ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                                        >> FRACTION_BITS)
+                                        as u32;
+                                *lum = l;
+                                blo = blo.min(l);
+                                bhi = bhi.max(l);
+                                let is_red = if g.max(b) < max_gb_excl[usize::from(r)] {
+                                    let rl = u64::from(table[usize::from(r)]);
+                                    let gl = u64::from(table[usize::from(g)]);
+                                    let bl = u64::from(table[usize::from(b)]);
+                                    rl > 0 && rl >= ((gl + bl) << 2)
+                                } else {
+                                    false
+                                };
+                                *red = is_red;
+                                any_red |= is_red;
+                            }
+                            strip_max = strip_max.max(bhi);
+                            *slot = (blo, bhi);
+                        }
+                        if same_lum && lum64 != pl64 {
+                            same_lum = false;
+                        }
+                    }
+                    blk_idx += 1;
+                }
+            }
+            return Some((strip_max, any_red, same_lum));
+        }
         for ((code_row, lum_row), red_row) in codes
             .chunks_exact(width)
             .zip(luminance.chunks_exact_mut(width))
@@ -873,7 +1004,7 @@ impl Photometer {
                     *lum = l;
                     blo = blo.min(l);
                     bhi = bhi.max(l);
-                    let is_red = if r > g && r > b {
+                    let is_red = if g.max(b) < max_gb_excl[usize::from(r)] {
                         let rl = u64::from(table[usize::from(r)]);
                         let gl = u64::from(table[usize::from(g)]);
                         let bl = u64::from(table[usize::from(b)]);
@@ -884,14 +1015,14 @@ impl Photometer {
                     *red = is_red;
                     any_red |= is_red;
                 }
+                strip_max = strip_max.max(bhi);
                 *block_slot = (blo, bhi);
             }
         }
-        for &(blo, bhi) in block_row.iter() {
-            minimum = minimum.min(blo);
-            maximum = maximum.max(bhi);
+        if same_lum && let Some(pl) = prev_lum {
+            same_lum = luminance == pl;
         }
-        Some((minimum, maximum, any_red))
+        Some((strip_max, any_red, same_lum))
     }
 
     /// Measures luminance and own-primaries saturated-red for an 8-bit non-HLG band in a single

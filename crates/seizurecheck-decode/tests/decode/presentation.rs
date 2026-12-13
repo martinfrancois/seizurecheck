@@ -141,13 +141,20 @@ fn mpeg_ts_field_presentation_preserves_source_times_through_b_picture_reorderin
                 .collect();
         assert_eq!(unchanged, raw, "{name}");
         for frame in &raw {
-            let Pixels::PlanarYCbCr { y, cb, cr, .. } = frame.pixels() else {
-                panic!("expected planar source");
-            };
-            // Interior constant blocks avoid the lossy encoder's patch-boundary ringing.
-            assert_eq!(y[32 * 100 + 48], 235);
-            assert_eq!(y[33 * 100 + 48], 16);
-            assert!(cb.iter().chain(cr).all(|&sample| sample == 128));
+            match frame.pixels() {
+                Pixels::PlanarYCbCr { y, cb, cr, .. } => {
+                    // Interior constant blocks avoid the lossy encoder's patch-boundary ringing.
+                    assert_eq!(y[32 * 100 + 48], 235);
+                    assert_eq!(y[33 * 100 + 48], 16);
+                    assert!(cb.iter().chain(cr).all(|&sample| sample == 128));
+                }
+                Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                    assert_eq!(y[32 * 100 + 48], 235);
+                    assert_eq!(y[33 * 100 + 48], 16);
+                    assert!(cb.iter().chain(cr).all(|&sample| sample == 128));
+                }
+                Pixels::PackedRgb(_) => panic!("expected planar source"),
+            }
         }
         let mut shown =
             PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
@@ -164,20 +171,32 @@ fn mpeg_ts_field_presentation_preserves_source_times_through_b_picture_reorderin
                 TimeBase::new(1, 90_000).unwrap()
             );
             assert_eq!(frame.format().field_order, FieldOrder::Progressive);
-            let Pixels::PlanarYCbCr {
-                subsampling,
-                y,
-                cb,
-                cr,
-            } = frame.pixels()
-            else {
-                panic!("expected planar presentation");
-            };
-            assert_eq!(*subsampling, ChromaSubsampling::Cs444);
             let bright = index % 2 == usize::from(bottom_first);
-            assert_eq!(y[32 * 100 + 48], if bright { 235 } else { 16 });
-            assert_eq!(y[33 * 100 + 48], if bright { 235 } else { 16 });
-            assert!(cb.iter().chain(cr).all(|&sample| sample == 128));
+            match frame.pixels() {
+                Pixels::PlanarYCbCr {
+                    subsampling,
+                    y,
+                    cb,
+                    cr,
+                } => {
+                    assert_eq!(*subsampling, ChromaSubsampling::Cs444);
+                    assert_eq!(y[32 * 100 + 48], if bright { 235 } else { 16 });
+                    assert_eq!(y[33 * 100 + 48], if bright { 235 } else { 16 });
+                    assert!(cb.iter().chain(cr).all(|&sample| sample == 128));
+                }
+                Pixels::PlanarYCbCr8 {
+                    subsampling,
+                    y,
+                    cb,
+                    cr,
+                } => {
+                    assert_eq!(*subsampling, ChromaSubsampling::Cs444);
+                    assert_eq!(y[32 * 100 + 48], if bright { 235 } else { 16 });
+                    assert_eq!(y[33 * 100 + 48], if bright { 235 } else { 16 });
+                    assert!(cb.iter().chain(cr).all(|&sample| sample == 128));
+                }
+                Pixels::PackedRgb(_) => panic!("expected planar presentation"),
+            }
         }
         assert!(shown.next().is_none());
         let state = shown.state().unwrap();
@@ -264,15 +283,17 @@ fn mxf_mov_and_mp4_field_presentation_takes_each_pictures_time_from_the_containe
             assert_eq!(frame.timestamp().pts, index * step, "{name} sample {index}");
             assert_eq!(frame.timestamp().time_base, TimeBase::new(1, base).unwrap());
             assert_eq!(frame.format().field_order, FieldOrder::Progressive);
-            let Pixels::PlanarYCbCr { y, .. } = frame.pixels() else {
-                panic!("expected planar presentation");
+            let sample_at = |offset: usize| match frame.pixels() {
+                Pixels::PlanarYCbCr { y, .. } => y[offset],
+                Pixels::PlanarYCbCr8 { y, .. } => u16::from(y[offset]),
+                Pixels::PackedRgb(_) => panic!("expected planar presentation"),
             };
             // Column 5 is black in both fields; column 48 is white in every row of the field
             // whose stored rows are white, and black in the other.
             let bright = usize::try_from(index).unwrap() % 2 == usize::from(bottom_first);
             for row in [32, 33] {
-                let outside = y[row * 100 + 5];
-                let patch = y[row * 100 + 48];
+                let outside = sample_at(row * 100 + 5);
+                let patch = sample_at(row * 100 + 48);
                 assert!(
                     outside <= dark,
                     "{name} sample {index} row {row}: {outside}"
@@ -313,15 +334,25 @@ fn the_chroma_rows_of_interlaced_h264_belong_to_the_fields_in_turn() {
     .collect();
     assert_eq!(shown.len(), 4);
     for (index, frame) in shown.iter().enumerate() {
-        let Pixels::PlanarYCbCr { y, cb, cr, .. } = frame.pixels() else {
-            panic!("expected planar presentation");
-        };
         let expected = if index % 2 == 0 { red } else { blue };
-        for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {
-            assert!(
-                samples.iter().all(|&sample| sample == value),
-                "sample {index} plane {plane}"
-            );
+        match frame.pixels() {
+            Pixels::PlanarYCbCr { y, cb, cr, .. } => {
+                for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {
+                    assert!(
+                        samples.iter().all(|&sample| sample == value),
+                        "sample {index} plane {plane}"
+                    );
+                }
+            }
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {
+                    assert!(
+                        samples.iter().all(|&sample| u16::from(sample) == value),
+                        "sample {index} plane {plane}"
+                    );
+                }
+            }
+            Pixels::PackedRgb(_) => panic!("expected planar presentation"),
         }
     }
 }

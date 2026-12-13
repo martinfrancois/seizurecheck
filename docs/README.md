@@ -209,7 +209,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   report links one page of what a pass does not cover, and a test ties the page to the code
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
-- [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built; narrowed by ADR 0246
+- [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built; narrowed by ADR 0246 and ADR 0396
+- [ADR 0396](adr/0396-native-8-bit-planar-ycbcr-frame-storage.md): 8-bit planar Y'CbCr frames stay in native 8-bit planes with pooled buffer reuse
 - [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range; narrowed by ADR 0279
 - [ADR 0279](adr/0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): BT.2020 constant luminance keeps its reconstruction curve,
   negative-input floor and positive headroom with bounded integer arithmetic
@@ -236,9 +237,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
-- [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file.
+- [ADR 0391](adr/0391-replay-patterns-from-an-empty-map.md) records when detailed pattern checks can start later in the file, narrowed by ADR 0397.
 - [ADR 0392](adr/0392-check-motion-history-before-shortening-pattern-replay.md) records what proves that older motion history no longer affects a result.
-- [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis.
+- [ADR 0394](adr/0394-share-the-worker-pool-with-pattern-scans.md) records how independent spatial checks use the same threads as flash analysis, narrowed by ADR 0398.
+- [ADR 0397](adr/0397-keyframe-seeking-replay-and-still-capture.md): pattern replay and missing still capture seek backward to nearby keyframes with verification and sequential fallback.
+- [ADR 0398](adr/0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes batch up to 7 consecutive frames per band to keep per-pixel state in L2 cache.
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
@@ -354,7 +357,7 @@ The program:
   HTML report without being asked, in the working directory or else the temporary directory, and
   `--no-html` turns it off, narrowed by ADR 0362
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
-  from a second pass over the file, narrowed by ADR 0356, ADR 0385 and ADR 0393
+  from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393 and ADR 0397
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI retains for the HTML report.
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
   printed to a terminal replace control characters with their escapes, narrowed by ADR 0356 and
@@ -542,7 +545,9 @@ Platform, language and decoding:
   an MPEG-1 or MPEG-2 recording cut out of a longer stream is analysed from its first sequence
   header to its last whole picture, and the report names the packets and pictures left out
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
-  file gets the same outcome in every run and on any number of processors
+  file gets the same outcome in every run and on any number of processors, narrowed by ADR 0395
+- [ADR 0395](adr/0395-frame-threaded-decoding-with-single-thread-fallback.md): opt-in frame threads
+  for H.264, HEVC, VP9 and AV1 with automatic single-thread fallback on any error
 - [ADR 0201](adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function where every coded video sequence carries the same message, and a message of

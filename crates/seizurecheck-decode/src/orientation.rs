@@ -141,6 +141,33 @@ impl Orientation {
                     cr: chroma(cr),
                 }
             }
+            Pixels::PlanarYCbCr8 {
+                subsampling,
+                y: luma,
+                cb,
+                cr,
+            } => {
+                let (horizontal, vertical) =
+                    (subsampling.horizontal_shift(), subsampling.vertical_shift());
+                let chroma_width = width.div_ceil(1 << horizontal);
+                let chroma = |plane: &[u8]| {
+                    shown_plane(shown, 1, |x, y| {
+                        let (column, row) = stored(x, y);
+                        let at = (row >> vertical) * chroma_width + (column >> horizontal);
+                        &plane[at..=at]
+                    })
+                };
+                Pixels::PlanarYCbCr8 {
+                    subsampling: ChromaSubsampling::Cs444,
+                    y: shown_plane(shown, 1, |x, y| {
+                        let (column, row) = stored(x, y);
+                        let at = row * width + column;
+                        &luma[at..=at]
+                    }),
+                    cb: chroma(cb),
+                    cr: chroma(cr),
+                }
+            }
         };
         Frame::new(shown_format, frame.timestamp(), pixels)
             .expect("the samples of a valid frame, moved, make a valid frame")
@@ -175,11 +202,11 @@ fn moves_whole_pixels(matrix: &[i32; 9]) -> bool {
 
 /// The samples of a plane of `(width, height)` pixels, `components` samples each, where
 /// `sample` gives the samples of the pixel in a column and a row.
-fn shown_plane<'a>(
+fn shown_plane<'a, T: Copy + 'a>(
     (width, height): (usize, usize),
     components: usize,
-    sample: impl Fn(usize, usize) -> &'a [u16],
-) -> Vec<u16> {
+    sample: impl Fn(usize, usize) -> &'a [T],
+) -> Vec<T> {
     let mut plane = Vec::with_capacity(width * height * components);
     for y in 0..height {
         for x in 0..width {
@@ -365,7 +392,7 @@ mod tests {
     fn frame(pixels: Pixels) -> Frame {
         let colour = match pixels {
             Pixels::PackedRgb(_) => Matrix::Identity,
-            Pixels::PlanarYCbCr { .. } => Matrix::Bt709,
+            Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. } => Matrix::Bt709,
         };
         Frame::new(
             FrameFormat {

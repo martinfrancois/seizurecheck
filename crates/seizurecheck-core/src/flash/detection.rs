@@ -149,37 +149,30 @@ impl Direction {
     }
 }
 
-/// A mask of the pixels among up to 64 whose luminance changed to outside `[low, high]` by at
-/// least `change`, in wrapping arithmetic.
-#[inline]
-fn need_mask(extrema: &[Extrema], before: &[u32], now: &[u32], change: u32) -> u64 {
-    let mut flags = [0_u8; 64];
-    for (((flag, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
-        let l = ext.low();
-        let h = ext.high();
-        *flag =
-            u8::from((b != v) & ((v.wrapping_sub(l) >= change) | (h.wrapping_sub(v) >= change)));
-    }
-    pack_flags_64(&flags, extrema.len().min(before.len()).min(now.len()))
-}
-
 /// Once a pixel has a direction, only the active end of its excursion
 /// matters. A changed sample at that end qualifies again, but the open
-/// interval between it and the reversal threshold leaves the state alone.
+/// interval between it and the reversal threshold `step` leaves the state alone.
 /// Before the first turn, preserve samples that extend either end.
+/// Caller must ensure `1 <= step <= 2^28` and all luminances are photometric (`<= 655_360_000`).
 #[inline]
-fn turn_mask(extrema: &[Extrema], before: &[u32], now: &[u32]) -> u64 {
-    const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+fn turn_mask_step(extrema: &[Extrema], before: &[u32], now: &[u32], step: u32) -> u64 {
     let mut flags = [0_u8; 64];
+    let step_pair = (u64::from(step) - 1) * 0x0001_0000_0001;
     for (((out, ext), &b), &v) in flags.iter_mut().zip(extrema).zip(before).zip(now) {
         const MID: u64 = 0x4000_0000_4000_0000;
         let input = u64::from(v) | ((EXTREMA_MASK - u64::from(v)) << 32);
         let delta = (ext.0 ^ EXTREMA_MASK).wrapping_add(input);
-        let adjusted = delta.wrapping_sub((u64::from(STEP) - 1) * 0x0001_0000_0001);
+        let adjusted = delta.wrapping_sub(step_pair);
         let kept = (delta ^ adjusted) | (ext.0 >> 1);
         *out = u8::from(v != b) & u8::from((kept & MID) != MID);
     }
-    pack_flags_64(&flags, extrema.len())
+    pack_flags_64(&flags, extrema.len().min(before.len()).min(now.len()))
+}
+
+#[inline]
+fn turn_mask(extrema: &[Extrema], before: &[u32], now: &[u32]) -> u64 {
+    const STEP: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
+    turn_mask_step(extrema, before, now, STEP)
 }
 
 /// For a shared history, each masked sample after the first turn either
@@ -216,6 +209,10 @@ fn masked_turn<const LIMITED: bool>(
 /// Check the short reading only when the longer excursion qualifies.
 /// The most extreme of the last two luminances on the same leg is
 /// bounded by the retained turning point.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "extrema state, long/short transition planes, prior luminance slices and optional masks"
+)]
 pub(crate) fn detect_short_turns(
     states: &mut [Extrema],
     transitions: [&mut [Option<Direction>]; 2],
@@ -223,6 +220,8 @@ pub(crate) fn detect_short_turns(
     older: &[u32],
     before: &[u32],
     now: &[u32],
+    changed_mask: Option<&[u64]>,
+    mut tr_masks: Option<[&mut [u64]; 2]>,
 ) -> (bool, bool, bool) {
     const CHANGE: u32 = 20 * LUMINANCE_UNITS_PER_CD_M2;
     const CUTOFF: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
@@ -236,16 +235,39 @@ pub(crate) fn detect_short_turns(
     let mut present = false;
     let mut gradual = false;
     let mut recent = false;
-    for (block, ((state, prev), cur)) in states
+    let len = states
+        .len()
+        .min(before.len())
+        .min(now.len())
+        .min(older.len())
+        .min(long.len())
+        .min(short.len());
+    for (block_idx, ((((state, prev), cur), old_blk), (long_blk, short_blk))) in states[..len]
         .chunks_mut(64)
-        .zip(before.chunks(64))
-        .zip(now.chunks(64))
+        .zip(before[..len].chunks(64))
+        .zip(now[..len].chunks(64))
+        .zip(older[..len].chunks(64))
+        .zip(long[..len].chunks_mut(64).zip(short[..len].chunks_mut(64)))
         .enumerate()
     {
-        if same(prev, cur) {
+        if let Some(masks) = changed_mask {
+            if masks[block_idx] == 0 {
+                if let Some([lm, sm]) = tr_masks.as_mut() {
+                    lm[block_idx] = 0;
+                    sm[block_idx] = 0;
+                }
+                continue;
+            }
+        } else if same(prev, cur) {
+            if let Some([lm, sm]) = tr_masks.as_mut() {
+                lm[block_idx] = 0;
+                sm[block_idx] = 0;
+            }
             continue;
         }
         let mut mask = turn_mask(state, prev, cur);
+        let mut l_mask = 0_u64;
+        let mut s_mask = 0_u64;
         while mask != 0 {
             let offset = mask.trailing_zeros() as usize;
             mask &= mask - 1;
@@ -255,19 +277,26 @@ pub(crate) fn detect_short_turns(
             if event.is_none() {
                 continue;
             }
-            let pixel = 64 * block + offset;
-            long[pixel] = event;
+            let bit = 1_u64 << offset;
+            long_blk[offset] = event;
+            l_mask |= bit;
             present = true;
             gradual |= state[offset].origin() != prior;
+            let old = old_blk[offset];
             let origin = if prior < value {
-                prior.min(older[pixel])
+                prior.min(old)
             } else {
-                prior.max(older[pixel])
+                prior.max(old)
             };
             if value.abs_diff(origin) >= CHANGE && value.min(origin) < CUTOFF {
-                short[pixel] = event;
+                short_blk[offset] = event;
+                s_mask |= bit;
                 recent = true;
             }
+        }
+        if let Some([lm, sm]) = tr_masks.as_mut() {
+            lm[block_idx] = l_mask;
+            sm[block_idx] = s_mask;
         }
     }
     (present, gradual, recent)
@@ -1678,10 +1707,9 @@ fn detect_extrema_band_absolute(
     const BLOCK: usize = 64;
     let mut any = false;
     let mut any_gradual = false;
-    // Every photometric luminance is < 2^30; when `change < 2^30`, `(v - l) < change && (h - v) < change`
-    // in wrapping u32 arithmetic holds iff `l <= v <= h` and `v` cannot trigger any rise, fall, or
-    // extrema update in any state (`DIR_NONE`, `DIR_RISING`, `DIR_FALLING`).
-    let can_wrap_skip = change < (1_u32 << 30);
+    // Every photometric luminance is <= 655_360_000 < 2^30 - 2^28, so `turn_mask_step`
+    // cannot borrow between lanes when `1 <= change <= 2^28`.
+    let can_turn_mask = (1..=(1_u32 << 28)).contains(&change);
     match origins {
         Some(origins) if sparse_origins => {
             for ((((ext_blk, tr_blk), org_blk), bef_blk), now_blk) in extrema
@@ -1697,8 +1725,8 @@ fn detect_extrema_band_absolute(
                 if same(bef_blk, now_blk) {
                     continue;
                 }
-                if can_wrap_skip {
-                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                if can_turn_mask {
+                    let mut mask = turn_mask_step(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -1767,7 +1795,7 @@ fn detect_extrema_band_absolute(
                     }
                     let l = state.low();
                     let h = state.high();
-                    if can_wrap_skip && v.wrapping_sub(l) < change && h.wrapping_sub(v) < change {
+                    if can_turn_mask && v.wrapping_sub(l) < change && h.wrapping_sub(v) < change {
                         *tr = None;
                         *org = v;
                         continue;
@@ -1798,8 +1826,8 @@ fn detect_extrema_band_absolute(
                 if same(bef_blk, now_blk) {
                     continue;
                 }
-                if can_wrap_skip {
-                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                if can_turn_mask {
+                    let mut mask = turn_mask_step(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -1859,7 +1887,7 @@ fn detect_extrema_band_inner(
     const BLOCK: usize = 64;
     let mut any = false;
     let mut any_gradual = false;
-    let wrap_change = min_change.filter(|&c| c < (1_u32 << 30));
+    let wrap_change = min_change.filter(|&c| (1..=(1_u32 << 28)).contains(&c));
     match origins {
         Some(origins) if sparse_origins => {
             for ((((ext_blk, tr_blk), org_blk), bef_blk), now_blk) in extrema
@@ -1876,7 +1904,7 @@ fn detect_extrema_band_inner(
                     continue;
                 }
                 if let Some(change) = wrap_change {
-                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                    let mut mask = turn_mask_step(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -1964,7 +1992,7 @@ fn detect_extrema_band_inner(
                     continue;
                 }
                 if let Some(change) = wrap_change {
-                    let mut mask = need_mask(ext_blk, bef_blk, now_blk, change);
+                    let mut mask = turn_mask_step(ext_blk, bef_blk, now_blk, change);
                     while mask != 0 {
                         let k = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
@@ -2248,6 +2276,10 @@ fn fill_turn_frame(seed: &mut u64, frame: usize, before: &[u32], now: &mut [u32]
     }
 }
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies paired turning-point and short-lookback detectors against scalar rules"
+)]
 fn shared_turns_and_short_readings_match_the_scalar_rules() {
     let cd = LUMINANCE_UNITS_PER_CD_M2;
     let rules = [Some(160), None].map(|limit| CriticalDifference {
@@ -2309,6 +2341,8 @@ fn shared_turns_and_short_readings_match_the_scalar_rules() {
                 past,
                 &before,
                 &now,
+                None,
+                None,
             );
             assert_eq!((present, gradual), summary[0]);
             assert_eq!(long, expected[0]);

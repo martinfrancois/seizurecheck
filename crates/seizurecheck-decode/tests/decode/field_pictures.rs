@@ -30,6 +30,9 @@ fn planes(file: &str) -> Vec<Vec<u8>> {
                 .flatten()
                 .map(|&sample| u8::try_from(sample).expect("8 bits a sample"))
                 .collect(),
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
+                [y, cb, cr].into_iter().flatten().copied().collect()
+            }
             Pixels::PackedRgb(_) => panic!("{file} decodes to R'G'B'"),
         })
         .collect()

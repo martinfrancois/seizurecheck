@@ -1,0 +1,1 @@
+[ADR 0395](../../../../docs/adr/0395-frame-threaded-decoding-with-single-thread-fallback.md) records opt-in frame threading for H.264, HEVC, VP9 and AV1 with single-thread fallback on any error. It narrows ADR 0200.

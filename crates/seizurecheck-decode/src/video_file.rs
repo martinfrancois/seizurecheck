@@ -54,6 +54,10 @@ pub struct Options {
     /// How long the frames of a looping animated image are repeated after its first pass.
     /// Zero reads the frames once.
     pub loop_tail: Duration,
+    /// Decoder thread count. `1` (the default) disables frame threading for deterministic error
+    /// reporting; callers that retry with `1` on any error may pass a larger count for faster
+    /// decoding of undamaged H.264, HEVC, VP9 and AV1 files.
+    pub decode_threads: usize,
 }
 
 impl Default for Options {
@@ -62,6 +66,7 @@ impl Default for Options {
             stream: None,
             backdrop: Backdrop::default(),
             loop_tail: DEFAULT_LOOP_TAIL,
+            decode_threads: 1,
         }
     }
 }
@@ -149,11 +154,16 @@ fn stopped(frame: u64, fault: Fault) -> DecodeError {
     }
 }
 
-fn open_source(path: &Path, stream: Option<usize>, exact: bool) -> Result<Source, DecodeError> {
+fn open_source(
+    path: &Path,
+    stream: Option<usize>,
+    exact: bool,
+    decode_threads: usize,
+) -> Result<Source, DecodeError> {
     let opened = if exact {
-        Source::open_for_presentation(path, stream)
+        Source::open_for_presentation_with_threads(path, stream, decode_threads)
     } else {
-        Source::open(path, stream)
+        Source::open_with_threads(path, stream, decode_threads)
     };
     opened.map_err(|fault| match fault {
         OpenFault::Unreadable(message) => DecodeError::Open {
@@ -279,7 +289,12 @@ impl VideoFile {
         exact_source_timestamps: bool,
     ) -> Result<Self, DecodeError> {
         let path = path.as_ref().to_path_buf();
-        let mut source = open_source(&path, options.stream, exact_source_timestamps)?;
+        let mut source = open_source(
+            &path,
+            options.stream,
+            exact_source_timestamps,
+            options.decode_threads,
+        )?;
         let facts = source.facts().clone();
         let start = Position {
             frame: 0,
@@ -663,6 +678,7 @@ impl VideoFile {
             &self.path,
             Some(self.info.stream),
             self.exact_source_timestamps,
+            self.options.decode_threads,
         )?);
         self.pass_frames = 0;
         self.notes.repeated_passes += 1;
@@ -714,6 +730,76 @@ impl VideoFile {
         }
         self.source = None;
         false
+    }
+
+    /// Seeks to a keyframe at or before `target` and decodes forward until the picture whose
+    /// stamped timestamp equals `target`, returning it. Retries with progressively earlier seek
+    /// margins when DTS-indexed demuxers overshoot `target` due to B-frame composition offsets.
+    /// Returns `None` if seeking is not supported for this stream, if every attempt overshoots
+    /// `target`, or if decoding fails.
+    pub(crate) fn seek_replay_to(&mut self, target: Timestamp) -> Option<Frame> {
+        // MP4/MOV indexes store DTS rather than PTS, so seeking to a presentation timestamp
+        // near a keyframe with B-frame composition offset (`ctts > 0`) can land on that
+        // keyframe whose first decoded presentation timestamp is past `target`. Backing off
+        // by a few frames lands on the preceding keyframe.
+        const BACKOFF_FRAMES: [i64; 5] = [0, 8, 64, 512, 4_096];
+        const MAX_SKIP_AFTER_SEEK: usize = 4_096;
+
+        if self.info.animated_image
+            || self.shown.is_some()
+            || self.delays.is_some()
+            || self.clock.time_base() != target.time_base
+        {
+            return None;
+        }
+        let stored_tick = self.clock.stored_tick();
+        if stored_tick <= 0 {
+            return None;
+        }
+        let stream_pts = target.pts.div_euclid(stored_tick);
+        let frame_ticks = self.clock.frame_stored_ticks();
+        for backoff_frames in BACKOFF_FRAMES {
+            let backoff_ticks = backoff_frames.saturating_mul(frame_ticks);
+            let source = self.source.as_mut()?;
+            if !source.seek_for_replay(stream_pts, backoff_ticks) {
+                return None;
+            }
+            self.first = None;
+            self.clock.reset_after_seek();
+            // Decode forward from a keyframe strictly before `target`, discarding pre-target pixels.
+            // Requiring at least one earlier frame preserves `self.clock`'s repeat-timestamp state
+            // so a seek landing on a keyframe that shares a timestamp with the preceding frame
+            // backs off instead of returning the wrong picture.
+            let mut overshot = false;
+            let mut landed_before = false;
+            for _ in 0..=MAX_SKIP_AFTER_SEEK {
+                let source = self.source.as_mut()?;
+                let picture = source.next_picture().ok()??;
+                self.check_unchanged(&picture).ok()?;
+                let facts = picture.facts();
+                let stored = self.stored_time(facts).ok()?;
+                let mut clock = self.clock.clone();
+                let pts = clock.stamp(stored).ok()?;
+                if pts > target.pts || (!landed_before && pts == target.pts) {
+                    overshot = true;
+                    break;
+                }
+                if pts == target.pts {
+                    return match self.frame(&picture, false) {
+                        Ok(Some(decoded)) => Some(decoded.frame),
+                        _ => None,
+                    };
+                }
+                landed_before = true;
+                self.clock = clock;
+                self.pass_frames += 1;
+                self.decoded_pictures += 1;
+            }
+            if !overshot {
+                return None;
+            }
+        }
+        None
     }
 
     /// Reads the next raw picture together with its individual decoder facts.

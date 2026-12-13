@@ -2,9 +2,9 @@
 //! file the same error at the same place. Why:
 //! `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
 
-use seizurecheck_decode::DecodeError;
+use seizurecheck_decode::{DecodeError, Presentation, PresentedVideo};
 
-use crate::{ending, fixture_names, once};
+use crate::{decoded, ending, fixture, fixture_names, once};
 
 /// How many times each fixture is decoded.
 const RUNS: usize = 5;
@@ -47,5 +47,55 @@ fn damage_is_found_at_the_frame_it_is_in() {
                 )
             )
         );
+    }
+}
+
+#[test]
+fn frame_threaded_decoding_and_replay_seeking_match_single_threaded_decoding() {
+    for name in [
+        "av1-420-8.mp4",
+        "edit-list-starting-and-ending-inside-a-frame.mp4",
+        "times-flash-before-a-repeat.mp4",
+    ] {
+        let (expected_frames, expected_notes) = decoded(name);
+        let mut threaded_options = once();
+        threaded_options.decode_threads = 4;
+        let mut video = seizurecheck_decode::VideoFile::open_with(fixture(name), &threaded_options)
+            .unwrap_or_else(|error| panic!("{name} did not open with 4 threads: {error}"));
+        let actual_frames: Vec<_> = video
+            .by_ref()
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|error| panic!("{name} did not decode with 4 threads: {error}"));
+        assert_eq!(actual_frames, expected_frames, "{name} frames differed");
+        assert_eq!(video.notes(), expected_notes, "{name} notes differed");
+
+        // Verify seek_replay_to matches sequential PresentedVideo decoding at every non-initial
+        // frame (including frame 8 & 9 of times-flash-before-a-repeat.mp4 where two frames share
+        // the same media PTS).
+        let mut seq =
+            PresentedVideo::open_with(fixture(name), &once(), Presentation::StoredPictures)
+                .unwrap_or_else(|error| panic!("{name} sequential presented open failed: {error}"));
+        let presented_expected: Vec<_> = seq
+            .by_ref()
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|error| panic!("{name} sequential presented decode failed: {error}"));
+        let mut seeker = PresentedVideo::open_with(
+            fixture(name),
+            &threaded_options,
+            Presentation::StoredPictures,
+        )
+        .unwrap_or_else(|error| panic!("{name} seeker open failed: {error}"));
+        let first_pts = presented_expected[0].timestamp().pts;
+        for target_frame in presented_expected.iter().skip(1).rev() {
+            if target_frame.timestamp().pts > first_pts {
+                let got = seeker.seek_replay_to(target_frame.timestamp());
+                assert_eq!(
+                    got.as_ref(),
+                    Some(target_frame),
+                    "{name} seek_replay_to mismatch at {:?}",
+                    target_frame.timestamp()
+                );
+            }
+        }
     }
 }

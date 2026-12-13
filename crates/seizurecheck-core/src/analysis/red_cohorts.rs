@@ -23,6 +23,14 @@ use crate::viewing_condition::Window;
 use std::collections::HashMap;
 use std::ops::Range;
 
+/// One gradual red transition captured sparsely during multi-frame batched execution.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SparseRedEvent {
+    pub(super) pixel: usize,
+    pub(super) origin_frame: FrameNumber,
+    pub(super) continuous_from: FrameNumber,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 struct Event {
     date: FrameNumber,
@@ -125,6 +133,91 @@ impl Cohorts {
             merged: false,
             count: 0,
             area: None,
+        }
+    }
+
+    /// Whether no pixel cohort history is live at `window_from`.
+    pub(super) fn is_inactive_at(&self, window_from: FrameNumber) -> bool {
+        self.newest == 0 || self.newest < window_from
+    }
+
+    /// Exact equivalent of [`Self::advance`] for [`CohortAdmission::EveryPixel`] using
+    /// a sparse list of transitioning pixels sorted by pixel index.
+    pub(super) fn advance_sparse(
+        &mut self,
+        events: &[SparseRedEvent],
+        pixels: usize,
+        number: FrameNumber,
+        arrival: Arrival,
+        frame: FrameSize,
+        bands: &Bands,
+    ) {
+        debug_assert_eq!(self.settings.admission, CohortAdmission::EveryPixel);
+        let from = arrival.window_from;
+        self.live.retain(|record| record.origin >= from);
+        if !events.is_empty() {
+            let cap = self.settings.cap;
+            if self.settings.exceeds(events.len()) {
+                self.stretches.clear();
+                self.newest = number;
+                self.history.resize(cap * pixels, Event::default());
+                for ev in events {
+                    let i = ev.pixel;
+                    let history = &mut self.history[i * cap..][..cap];
+                    if ev.origin_frame < from {
+                        history.fill(Event::default());
+                        continue;
+                    }
+                    if history[0].date < ev.continuous_from.max(from) {
+                        history.fill(Event::default());
+                    } else if history.len() >= 2
+                        && arrival
+                            .merge_from
+                            .is_some_and(|mfrom| history[1].date >= mfrom)
+                    {
+                        self.merged = true;
+                        history[1] = history[0];
+                        history[2..].fill(Event::default());
+                    } else {
+                        history.copy_within(..cap - 1, 1);
+                    }
+                    history[0] = Event {
+                        date: number,
+                        origin: ev.origin_frame,
+                    };
+                    if let Some(stretch) = self.stretches.last_mut()
+                        && stretch.end == i
+                        && self.history[(i - 1) * cap..i * cap]
+                            == self.history[i * cap..(i + 1) * cap]
+                    {
+                        stretch.end += 1;
+                    } else {
+                        self.stretches.push(i..i + 1);
+                    }
+                }
+                self.stretches.sort_unstable_by(|a, b| {
+                    self.history[a.start * cap..][..cap].cmp(&self.history[b.start * cap..][..cap])
+                });
+                self.measure_groups(from, frame, bands);
+            } else if self.newest >= from {
+                for ev in events {
+                    let i = ev.pixel;
+                    self.history[i * cap..][..cap].fill(Event::default());
+                }
+            }
+        }
+        self.count = 0;
+        self.area = None;
+        for record in &self.live {
+            self.count = self
+                .count
+                .max(u32::try_from(record.count).expect("a rule count fits in u32"));
+            if record.count == self.settings.cap {
+                self.area = Some(
+                    self.area
+                        .map_or(record.area, |old| old.combine(record.area)),
+                );
+            }
         }
     }
 

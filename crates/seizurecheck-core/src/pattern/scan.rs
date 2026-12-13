@@ -280,6 +280,7 @@ fn find_edges_absolute(
     change: u32,
     max_dark: u32,
     min_edges: usize,
+    row_blocks: Option<&[(u32, u32)]>,
     edges: &mut Vec<Edge>,
 ) -> (u32, bool) {
     edges.clear();
@@ -323,6 +324,19 @@ fn find_edges_absolute(
     // envelope cannot cross either threshold.
     'state0: {
         while at + 16 <= len {
+            if at.is_multiple_of(BAND_ROWS)
+                && let Some(blocks) = row_blocks
+            {
+                let (bmin, bmax) = blocks[at / BAND_ROWS];
+                if bmin >= lowest
+                    && bmax <= highest
+                    && bmax < rise_from_low
+                    && bmin >= fall_from_high
+                {
+                    at += 16;
+                    continue;
+                }
+            }
             let (cmin, cmax) = chunk_min_max(&samples[at..at + 16]);
             let nlow = lowest.min(cmin);
             let nhigh = highest.max(cmax);
@@ -431,6 +445,15 @@ fn find_edges_absolute(
         if state == 1 {
             'state1: {
                 while at + 16 <= len {
+                    if at.is_multiple_of(BAND_ROWS)
+                        && let Some(blocks) = row_blocks
+                    {
+                        let (bmin, bmax) = blocks[at / BAND_ROWS];
+                        if bmin >= bound && bmax <= extreme {
+                            at += 16;
+                            continue;
+                        }
+                    }
                     let (cmin, cmax) = chunk_min_max(&samples[at..at + 16]);
                     let new_ext = extreme.max(cmax);
                     let new_bound = fall_excl(new_ext);
@@ -492,6 +515,16 @@ fn find_edges_absolute(
         } else {
             'state2: {
                 while at + 16 <= len {
+                    if at.is_multiple_of(BAND_ROWS)
+                        && let Some(blocks) = row_blocks
+                    {
+                        let (bmin, bmax) = blocks[at / BAND_ROWS];
+                        if bmax < bound && bmin >= extreme {
+                            line_max = line_max.max(bmax);
+                            at += 16;
+                            continue;
+                        }
+                    }
                     let (cmin, cmax) = chunk_min_max(&samples[at..at + 16]);
                     let new_ext = extreme.min(cmin);
                     let new_bound = rise_incl(new_ext);
@@ -589,8 +622,18 @@ fn find_edges_with_min(
     min_edges: usize,
     edges: &mut Vec<Edge>,
 ) -> (u32, bool) {
+    find_edges_with_min_blocks(samples, critical, min_edges, None, edges)
+}
+
+fn find_edges_with_min_blocks(
+    samples: &[u32],
+    critical: CriticalDifference,
+    min_edges: usize,
+    row_blocks: Option<&[(u32, u32)]>,
+    edges: &mut Vec<Edge>,
+) -> (u32, bool) {
     if let Some((change, max_dark)) = absolute_only(critical) {
-        return find_edges_absolute(samples, change, max_dark, min_edges, edges);
+        return find_edges_absolute(samples, change, max_dark, min_edges, row_blocks, edges);
     }
     find_edges_general(samples, critical, min_edges, edges)
 }
@@ -734,15 +777,23 @@ fn period(edges: &[Edge], index: usize) -> usize {
 }
 
 /// Visits regular runs of edges in their order along the line.
-fn regular_runs(
+fn regular_runs(edges: &[Edge], limits: ChainLimits, visit: impl FnMut(usize, usize, [bool; 2])) {
+    regular_runs_slice(edges, limits, (true, true), visit);
+}
+
+/// Visits regular runs within a contiguous slice of refined edges. `frame_edges`
+/// indicates whether the first and last edges of `edges` are the frame's own edges.
+fn regular_runs_slice(
     edges: &[Edge],
     limits: ChainLimits,
+    frame_edges: (bool, bool),
     mut visit: impl FnMut(usize, usize, [bool; 2]),
 ) {
     let count = edges.len();
     if count == 0 {
         return;
     }
+    let (starts_at_frame, ends_at_frame) = frame_edges;
     // A stripe that the frame's edge cuts shows at most its whole width, so the period that
     // holds it may be the shorter of two neighbours and not the longer.
     let joins = |next: usize| {
@@ -750,14 +801,19 @@ fn regular_runs(
             period(edges, next),
             period(edges, next - 1),
             REGULARITY_TOLERANCE,
-        ) && !(next == 3 && period(edges, 2) > period(edges, 3))
-            && !(next == count - 1 && period(edges, count - 1) > period(edges, count - 2))
+        ) && !(starts_at_frame && next == 3 && period(edges, 2) > period(edges, 3))
+            && !(ends_at_frame
+                && next == count - 1
+                && period(edges, count - 1) > period(edges, count - 2))
     };
     // Without these a pattern's area shrinks when its side cuts a stripe narrow, see
     // docs/adr/0219-a-stripe-that-the-side-of-a-pattern-cuts-joins-its-chain-at-any-width.md.
-    let cut_first =
-        |start: usize| start > 0 && period(edges, start + 2) <= period(edges, start + 3);
-    let cut_last = |next: usize| next + 1 < count && period(edges, next) <= period(edges, next - 1);
+    let cut_first = |start: usize| {
+        (!starts_at_frame || start > 0) && period(edges, start + 2) <= period(edges, start + 3)
+    };
+    let cut_last = |next: usize| {
+        (!ends_at_frame || next + 1 < count) && period(edges, next) <= period(edges, next - 1)
+    };
     let (mut start, mut end, mut first_cut) = (0, 0, false);
     while end + 1 < count {
         let next = end + 1;
@@ -828,6 +884,88 @@ fn in_band(
 
 fn write_chains(edges: &[Edge], limits: ChainLimits, out: &mut [ChainSample]) -> bool {
     write_strided(edges, limits, out, 0, 1)
+}
+
+/// Writes kept chains into `out` without clearing samples outside the returned `[lo, hi)` span,
+/// and returns the 128-bit mask of 16-row bands touched by the written stripes.
+/// Returns `((0, 0), [0; 2])` when no chain qualifies.
+fn write_chains_span(
+    edges: &[Edge],
+    limits: ChainLimits,
+    line_row: usize,
+    out: &mut [ChainSample],
+) -> ((u32, u32), [u64; 2]) {
+    let mut span_lo = usize::MAX;
+    let mut span_hi = 0_usize;
+    let mut band_mask = [0_u64; 2];
+    let mut previous_end = 0;
+    let mut previous_pairs = 0;
+    regular_runs(edges, limits, |start, end, cut| {
+        let Some(Chain {
+            first,
+            last,
+            pairs,
+            period,
+        }) = in_band(edges, start, end, cut, limits)
+        else {
+            return;
+        };
+        let start = if previous_pairs >= pairs {
+            previous_end.max(start)
+        } else {
+            start
+        };
+        previous_end = end;
+        previous_pairs = pairs;
+        let even = (first + 3..=last).all(|index| {
+            within(
+                self::period(edges, index),
+                self::period(edges, index - 1),
+                EVEN_TOLERANCE,
+            )
+        });
+        let run_lo = edges[start].at;
+        let run_hi = edges[end].at;
+        if span_lo == usize::MAX {
+            span_lo = run_lo;
+            span_hi = run_lo;
+        } else if run_lo > span_hi {
+            out[span_hi..run_lo].fill(ChainSample::default());
+        } else if run_lo < span_lo {
+            out[run_lo..span_lo].fill(ChainSample::default());
+            span_lo = run_lo;
+        }
+        let b0 = (line_row + run_lo) / BAND_ROWS;
+        let b1 = (line_row + run_hi.saturating_sub(1)) / BAND_ROWS;
+        for b in b0..=b1.min(127) {
+            band_mask[b >> 6] |= 1_u64 << (b & 63);
+        }
+        for stripe in start..end {
+            let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+            let flags = if edges[stripe].rising { LIGHT } else { 0 } | if even { EVEN } else { 0 };
+            for offset in 0..to - from {
+                out[from + offset] = ChainSample {
+                    pairs,
+                    flags,
+                    to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
+                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
+                    period,
+                };
+            }
+        }
+        span_hi = span_hi.max(run_hi);
+    });
+    if span_lo == usize::MAX {
+        ((0, 0), [0; 2])
+    } else {
+        (
+            (
+                u32::try_from(span_lo).expect("span fits u32"),
+                u32::try_from(span_hi).expect("span fits u32"),
+            ),
+            band_mask,
+        )
+    }
 }
 #[inline]
 fn write_strided(
@@ -1113,6 +1251,13 @@ pub(crate) struct BoundLines {
     /// Per group of [`BAND_ROWS`] lines of each direction, the block rows its diagonals cross;
     /// empty for rows and columns.
     spans: [Vec<Vec<DiagonalSpan>>; 4],
+    /// Reusable row-major scan buffers for sequential column and diagonal edge detection.
+    rm_lo: Vec<i32>,
+    rm_hi: Vec<i32>,
+    rm_lo2: Vec<i32>,
+    rm_hi2: Vec<i32>,
+    rm_lanes: Vec<Lane>,
+    rm_lanes2: Vec<Lane>,
 }
 
 impl BoundLines {
@@ -1131,6 +1276,12 @@ impl BoundLines {
             height,
             all,
             spans,
+            rm_lo: Vec::new(),
+            rm_hi: Vec::new(),
+            rm_lo2: Vec::new(),
+            rm_hi2: Vec::new(),
+            rm_lanes: Vec::new(),
+            rm_lanes2: Vec::new(),
         }
     }
 }
@@ -1905,6 +2056,8 @@ pub(super) fn compact_planes(
                         dir,
                         group,
                         LaneLimits::new(change, dark, u32::MAX),
+                        2 * LEAST_PAIRS,
+                        None,
                         &mut scanners,
                     )
                 });
@@ -2040,10 +2193,11 @@ impl Chains {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Lane {
     edges: Vec<Edge>,
     agrees: bool,
+    below_weak: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -2065,6 +2219,33 @@ impl LaneLimits {
 
 impl Lane {
     #[inline]
+    fn reset(&mut self) {
+        self.edges.clear();
+        self.agrees = true;
+        self.below_weak = false;
+        self.edges.push(Edge {
+            at: 0,
+            rising: false,
+            extreme: 0,
+        });
+    }
+
+    #[inline]
+    fn record_crossing(&mut self, at: usize, value: i32, lo: i32, hi: i32, limits: LaneLimits) {
+        let rising = value == hi;
+        if self.edges.len() == 1 || self.edges.last().expect("stripe").rising != rising {
+            self.agrees &= lo <= limits.peer;
+            self.edges.last_mut().expect("stripe").extreme =
+                if rising { lo } else { hi }.cast_unsigned();
+            self.edges.push(Edge {
+                at,
+                rising,
+                extreme: 0,
+            });
+        }
+    }
+
+    #[inline]
     fn take(&mut self, at: usize, value: i32, lo: &mut i32, hi: &mut i32, limits: LaneLimits) {
         *lo = (*lo).min(value);
         *hi = (*hi).max(value);
@@ -2084,18 +2265,19 @@ impl Lane {
             *hi = value;
         }
     }
-    fn finish(&mut self, plane: &[u32], base: usize, stride: usize, len: usize, lo: i32, hi: i32) {
-        let edges = &mut self.edges;
-        if edges.len() + 1 < 2 * LEAST_PAIRS {
-            edges.clear();
+    fn refine_edges_range(
+        edges: &mut [Edge],
+        plane: &[u32],
+        base: usize,
+        stride: usize,
+        from: usize,
+        to_excl: usize,
+    ) {
+        if from >= to_excl {
             return;
         }
-        edges[0].rising = !edges[1].rising;
-        let end = edges.last_mut().expect("stripe");
-        let rising = !end.rising;
-        end.extreme = if rising { lo } else { hi }.cast_unsigned();
-        let mut before = edges[0].extreme;
-        for edge in &mut edges[1..] {
+        let mut before = edges[from - 1].extreme;
+        for edge in &mut edges[from..to_excl] {
             let flip = u32::from(edge.rising).wrapping_sub(1);
             let high = edge.extreme ^ flip;
             let low = before ^ flip;
@@ -2114,23 +2296,834 @@ impl Lane {
             edge.at = at;
             before = edge.extreme;
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "refines all lane edges using plane, line geometry, final extremes and threshold"
+    )]
+    fn finish(
+        &mut self,
+        plane: &[u32],
+        base: usize,
+        stride: usize,
+        len: usize,
+        lo: i32,
+        hi: i32,
+        min_edges: usize,
+    ) {
+        let edges = &mut self.edges;
+        if edges.len() + 1 < 2 * LEAST_PAIRS {
+            edges.clear();
+            self.below_weak = true;
+            return;
+        }
+        self.below_weak = false;
+        if edges.len() + 1 < min_edges {
+            edges.clear();
+            return;
+        }
+        edges[0].rising = !edges[1].rising;
+        let end = edges.last_mut().expect("stripe");
+        let rising = !end.rising;
+        end.extreme = if rising { lo } else { hi }.cast_unsigned();
+        let m = edges.len();
+        Self::refine_edges_range(edges, plane, base, stride, 1, m);
         edges.push(Edge {
             at: len,
             rising,
             extreme: 0,
         });
     }
+
+    /// Prepares `self.edges` and refines only the interior edges within the sorted disjoint
+    /// `segments` (inclusive index pairs clamped to `1..m`). Returns `(m, is_partial)` where
+    /// `is_partial` is `true` when some interior edge outside `segments` was left unrefined.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "refines lane edges only inside candidate chain segments"
+    )]
+    fn finish_segments(
+        &mut self,
+        plane: &[u32],
+        base: usize,
+        stride: usize,
+        len: usize,
+        lo: i32,
+        hi: i32,
+        min_edges: usize,
+        segments: &[(usize, usize)],
+    ) -> Option<(usize, bool)> {
+        let edges = &mut self.edges;
+        if edges.len() + 1 < 2 * LEAST_PAIRS {
+            edges.clear();
+            self.below_weak = true;
+            return None;
+        }
+        self.below_weak = false;
+        if edges.len() + 1 < min_edges {
+            edges.clear();
+            return None;
+        }
+        edges[0].rising = !edges[1].rising;
+        let end = edges.last_mut().expect("stripe");
+        let rising = !end.rising;
+        end.extreme = if rising { lo } else { hi }.cast_unsigned();
+        let m = edges.len();
+        let mut refined_count = 0_usize;
+        let mut prev_hi_excl = 1_usize;
+        for &(seg_lo, seg_hi) in segments {
+            let r_lo = seg_lo.clamp(prev_hi_excl, m);
+            let r_hi_excl = seg_hi.saturating_add(1).clamp(r_lo, m);
+            Self::refine_edges_range(edges, plane, base, stride, r_lo, r_hi_excl);
+            refined_count += r_hi_excl - r_lo;
+            prev_hi_excl = r_hi_excl;
+        }
+        edges.push(Edge {
+            at: len,
+            rising,
+            extreme: 0,
+        });
+        let is_partial = refined_count < m.saturating_sub(1);
+        Some((m, is_partial))
+    }
 }
 
 // Each partition spans less than the threshold. A partition starts on a new extreme.
 // When the direction repeats, the new extreme extends the stripe already in progress.
 // Opposite directions are exactly the transitions of the alternating scan.
+#[inline]
+#[expect(
+    clippy::needless_bitwise_bool,
+    reason = "branch-free crossing test enables 8-lane auto-vectorization"
+)]
+fn scan_row_slice(
+    src: &[u32],
+    lo: &mut [i32],
+    hi: &mut [i32],
+    lanes: &mut [Lane],
+    limits: LaneLimits,
+    mut at_for: impl FnMut(usize) -> usize,
+) {
+    let chunks = src.len() / 8;
+    for chunk in 0..chunks {
+        let off = chunk * 8;
+        let samples: &[u32; 8] = src[off..off + 8].try_into().unwrap();
+        let lows: &mut [i32; 8] = (&mut lo[off..off + 8]).try_into().unwrap();
+        let highs: &mut [i32; 8] = (&mut hi[off..off + 8]).try_into().unwrap();
+        let mut mask = 0_u32;
+        for k in 0..8 {
+            let val = samples[k].cast_signed();
+            let nl = lows[k].min(val);
+            let nh = highs[k].max(val);
+            lows[k] = nl;
+            highs[k] = nh;
+            let crossing = (nh - nl >= limits.change) & (nl <= limits.dark);
+            mask |= u32::from(crossing) << k;
+        }
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let idx = off + k;
+            let val = samples[k].cast_signed();
+            lanes[idx].record_crossing(at_for(idx), val, lows[k], highs[k], limits);
+            lows[k] = val;
+            highs[k] = val;
+        }
+    }
+    for idx in chunks * 8..src.len() {
+        let v = src[idx].cast_signed();
+        let nl = lo[idx].min(v);
+        let nh = hi[idx].max(v);
+        if nh - nl >= limits.change && nl <= limits.dark {
+            lanes[idx].record_crossing(at_for(idx), v, nl, nh, limits);
+            lo[idx] = v;
+            hi[idx] = v;
+        } else {
+            lo[idx] = nl;
+            hi[idx] = nh;
+        }
+    }
+}
+
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::needless_bitwise_bool,
+    reason = "4-row batched strided lane scan with branch-free crossing mask"
+)]
+fn scan_row_slice_step4(
+    plane: &[u32],
+    base: usize,
+    stride: usize,
+    len: usize,
+    lo: &mut [i32],
+    hi: &mut [i32],
+    lanes: &mut [Lane],
+    limits: LaneLimits,
+    mut at_for: impl FnMut(usize, usize) -> usize,
+) {
+    let chunks = len / 8;
+    for chunk in 0..chunks {
+        let off = chunk * 8;
+        let l0: [i32; 8] = lo[off..off + 8].try_into().unwrap();
+        let h0: [i32; 8] = hi[off..off + 8].try_into().unwrap();
+        let mut lows = l0;
+        let mut highs = h0;
+        for t in 0..4 {
+            let s: &[u32; 8] = plane[base + t * stride + off..][..8].try_into().unwrap();
+            for k in 0..8 {
+                let v = s[k].cast_signed();
+                lows[k] = lows[k].min(v);
+                highs[k] = highs[k].max(v);
+            }
+        }
+        let mut mask = 0_u32;
+        for k in 0..8 {
+            let crossing = (highs[k] - lows[k] >= limits.change) & (lows[k] <= limits.dark);
+            mask |= u32::from(crossing) << k;
+        }
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let idx = off + k;
+            let lane = &mut lanes[idx];
+            let (mut lower, mut upper) = (l0[k], h0[k]);
+            for t in 0..4 {
+                lane.take(
+                    at_for(idx, t),
+                    plane[base + t * stride + idx].cast_signed(),
+                    &mut lower,
+                    &mut upper,
+                    limits,
+                );
+            }
+            lows[k] = lower;
+            highs[k] = upper;
+        }
+        lo[off..off + 8].copy_from_slice(&lows);
+        hi[off..off + 8].copy_from_slice(&highs);
+    }
+    for idx in chunks * 8..len {
+        let lane = &mut lanes[idx];
+        for t in 0..4 {
+            lane.take(
+                at_for(idx, t),
+                plane[base + t * stride + idx].cast_signed(),
+                &mut lo[idx],
+                &mut hi[idx],
+                limits,
+            );
+        }
+    }
+}
+
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::needless_bitwise_bool,
+    reason = "8-row batched strided lane scan with branch-free crossing mask"
+)]
+fn scan_row_slice_step8(
+    plane: &[u32],
+    base: usize,
+    stride: usize,
+    len: usize,
+    lo: &mut [i32],
+    hi: &mut [i32],
+    lanes: &mut [Lane],
+    limits: LaneLimits,
+    mut at_for: impl FnMut(usize, usize) -> usize,
+) {
+    let chunks = len / 8;
+    for chunk in 0..chunks {
+        let off = chunk * 8;
+        let l0: [i32; 8] = lo[off..off + 8].try_into().unwrap();
+        let h0: [i32; 8] = hi[off..off + 8].try_into().unwrap();
+        let mut lows = l0;
+        let mut highs = h0;
+        for t in 0..8 {
+            let s: &[u32; 8] = plane[base + t * stride + off..][..8].try_into().unwrap();
+            for k in 0..8 {
+                let v = s[k].cast_signed();
+                lows[k] = lows[k].min(v);
+                highs[k] = highs[k].max(v);
+            }
+        }
+        let mut mask = 0_u32;
+        for k in 0..8 {
+            let crossing = (highs[k] - lows[k] >= limits.change) & (lows[k] <= limits.dark);
+            mask |= u32::from(crossing) << k;
+        }
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let idx = off + k;
+            let lane = &mut lanes[idx];
+            let (mut lower, mut upper) = (l0[k], h0[k]);
+            for t in 0..8 {
+                lane.take(
+                    at_for(idx, t),
+                    plane[base + t * stride + idx].cast_signed(),
+                    &mut lower,
+                    &mut upper,
+                    limits,
+                );
+            }
+            lows[k] = lower;
+            highs[k] = upper;
+        }
+        lo[off..off + 8].copy_from_slice(&lows);
+        hi[off..off + 8].copy_from_slice(&highs);
+    }
+    for idx in chunks * 8..len {
+        let lane = &mut lanes[idx];
+        for t in 0..8 {
+            lane.take(
+                at_for(idx, t),
+                plane[base + t * stride + idx].cast_signed(),
+                &mut lo[idx],
+                &mut hi[idx],
+                limits,
+            );
+        }
+    }
+}
+
+/// Sound necessary check on unrefined crossing positions `edges` (before `Lane::finish`) for a
+/// line to contain any regular chain of at least `least` pairs within `limits.longest`.
+/// Populates `out` with sorted disjoint inclusive index segments `(seg_lo, seg_hi)` in the
+/// post-`finish` edge array `0..=edges.len()` containing every edge (and frame/side cut neighbor)
+/// of every possible qualifying chain. Returns `false` when no qualifying chain can exist.
+fn rough_chain_segments(
+    edges: &[Edge],
+    len: usize,
+    limits: ChainLimits,
+    least: u8,
+    out: &mut Vec<(usize, usize)>,
+) -> bool {
+    out.clear();
+    let m = edges.len();
+    let min_edges = 2 * usize::from(least);
+    if m + 1 < min_edges {
+        return false;
+    }
+    if least < 3 {
+        out.push((0, m));
+        return true;
+    }
+    let longest = limits.longest;
+    let pair_cap = longest.saturating_mul(2);
+    let inner_pairs = usize::from(least).saturating_sub(1);
+    let chain_cap = longest.saturating_mul(inner_pairs);
+    let at_of = |idx: usize| if idx < m { edges[idx].at } else { len };
+    let need_ok = 2 * usize::from(least) - 4;
+    let max_j = m.saturating_sub(3);
+
+    // Track maximal contiguous runs of `j` where `hi_at - lo_at < pair_cap`. Any `j` where
+    // `hi_at - lo_at >= pair_cap` cannot be spanned by any regular run, so edges outside
+    // qualifying segments can never belong to a qualifying chain or its side-cut edges.
+    let mut push_seg = |lo: usize, hi: usize| {
+        if let Some(prev) = out.last_mut()
+            && lo <= prev.1 + 1
+        {
+            prev.1 = prev.1.max(hi);
+        } else {
+            out.push((lo, hi));
+        }
+    };
+    let mut seg_start = 0_usize;
+    let mut seg_has_chain = false;
+    let mut run_ok = 0_usize;
+
+    for j in 0..=max_j {
+        let lo_at = if j == 0 { 0 } else { at_of(j + 1) };
+        let hi_at = at_of(j + 3);
+        if hi_at.saturating_sub(lo_at) < pair_cap {
+            if run_ok == 0 {
+                seg_start = j;
+                seg_has_chain = false;
+            }
+            run_ok += 1;
+            if !seg_has_chain && run_ok >= need_ok {
+                let s = j + 1 - need_ok;
+                let s_lo = if s == 0 { 0 } else { at_of(s + 1) };
+                let s_hi = at_of(s + 2 * usize::from(least) - 3);
+                if s_hi.saturating_sub(s_lo) < chain_cap {
+                    seg_has_chain = true;
+                }
+            }
+        } else {
+            if seg_has_chain {
+                // Pad by 2 edges before `seg_start` and up to `j + 3` after to preserve any
+                // `cut_first` / `cut_last` stripe attached to the segment.
+                push_seg(seg_start.saturating_sub(2), (j + 3).min(m));
+            }
+            run_ok = 0;
+            seg_has_chain = false;
+        }
+    }
+    if seg_has_chain {
+        push_seg(seg_start.saturating_sub(2), m);
+    }
+    !out.is_empty()
+}
+
+/// Scans all active columns of `plane` in 16-row horizontal bands (sequential memory access,
+/// L2-resident bands) while skipping inactive column groups and uniform/dominated 16×16 blocks.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sequential row-major column scanner sharing reusable scratch slices"
+)]
+fn scan_columns_row_major(
+    plane: &[u32],
+    width: usize,
+    height: usize,
+    limits: LaneLimits,
+    block_ranges: Option<&[(u32, u32)]>,
+    block_cols: usize,
+    block_rows: usize,
+    active_groups: &[bool],
+    rm_lo: &mut Vec<i32>,
+    rm_hi: &mut Vec<i32>,
+    rm_lanes: &mut Vec<Lane>,
+) {
+    rm_lo.resize(width, 0);
+    rm_hi.resize(width, 0);
+    if rm_lanes.len() < width {
+        rm_lanes.resize_with(width, Lane::default);
+    }
+    for (bx, &active) in active_groups.iter().enumerate() {
+        if !active {
+            continue;
+        }
+        let x0 = bx * BAND_ROWS;
+        let x1 = (x0 + BAND_ROWS).min(width);
+        for x in x0..x1 {
+            let v = plane[x].cast_signed();
+            rm_lo[x] = v;
+            rm_hi[x] = v;
+            rm_lanes[x].reset();
+        }
+    }
+    for by in 0..block_rows {
+        let y0 = by * BAND_ROWS;
+        let y1 = (y0 + BAND_ROWS).min(height);
+        for (bx, &active) in active_groups.iter().enumerate() {
+            if !active {
+                continue;
+            }
+            let x0 = bx * BAND_ROWS;
+            let x1 = (x0 + BAND_ROWS).min(width);
+            if by > 0
+                && let Some(ranges) = block_ranges
+            {
+                let (b_min, b_max) = ranges[by * block_cols + bx];
+                let b_min_i = b_min.cast_signed();
+                let b_max_i = b_max.cast_signed();
+                if b_min_i == b_max_i {
+                    for x in x0..x1 {
+                        let nl = rm_lo[x].min(b_min_i);
+                        let nh = rm_hi[x].max(b_min_i);
+                        if nh - nl >= limits.change && nl <= limits.dark {
+                            rm_lanes[x].record_crossing(y0, b_min_i, nl, nh, limits);
+                            rm_lo[x] = b_min_i;
+                            rm_hi[x] = b_min_i;
+                        } else {
+                            rm_lo[x] = nl;
+                            rm_hi[x] = nh;
+                        }
+                    }
+                    continue;
+                }
+                let lo_max = rm_lo[x0..x1].iter().copied().max().unwrap_or(i32::MIN);
+                let hi_min = rm_hi[x0..x1].iter().copied().min().unwrap_or(i32::MAX);
+                if b_min_i >= lo_max && b_max_i <= hi_min {
+                    continue;
+                }
+            }
+            let mut y = y0.max(1);
+            while y + 8 <= y1 {
+                scan_row_slice_step8(
+                    plane,
+                    y * width + x0,
+                    width,
+                    x1 - x0,
+                    &mut rm_lo[x0..x1],
+                    &mut rm_hi[x0..x1],
+                    &mut rm_lanes[x0..x1],
+                    limits,
+                    |_, t| y + t,
+                );
+                y += 8;
+            }
+            while y + 4 <= y1 {
+                scan_row_slice_step4(
+                    plane,
+                    y * width + x0,
+                    width,
+                    x1 - x0,
+                    &mut rm_lo[x0..x1],
+                    &mut rm_hi[x0..x1],
+                    &mut rm_lanes[x0..x1],
+                    limits,
+                    |_, t| y + t,
+                );
+                y += 4;
+            }
+            while y < y1 {
+                let row_off = y * width;
+                scan_row_slice(
+                    &plane[row_off + x0..row_off + x1],
+                    &mut rm_lo[x0..x1],
+                    &mut rm_hi[x0..x1],
+                    &mut rm_lanes[x0..x1],
+                    limits,
+                    |_| y,
+                );
+                y += 1;
+            }
+        }
+    }
+}
+
+/// Scans `DownRight` and/or `DownLeft` diagonals in one L1-tiled 8-row-batched pass over `plane`,
+/// skipping 128-pixel tiles whose diagonals are all inactive.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "single-pass row-major diagonal scanner for both diagonal directions"
+)]
+fn scan_diagonals_row_major(
+    plane: &[u32],
+    width: usize,
+    height: usize,
+    limits: LaneLimits,
+    do_dr: bool,
+    do_dl: bool,
+    dr_groups: &[bool],
+    dl_groups: &[bool],
+    dr_lo: &mut Vec<i32>,
+    dr_hi: &mut Vec<i32>,
+    dr_lanes: &mut Vec<Lane>,
+    dl_lo: &mut Vec<i32>,
+    dl_hi: &mut Vec<i32>,
+    dl_lanes: &mut Vec<Lane>,
+) {
+    const TILE: usize = 128;
+    let n_diag = width + height - 1;
+    let mut dr_prefix = Vec::new();
+    let mut dl_prefix = Vec::new();
+    if do_dr {
+        dr_lo.resize(n_diag, 0);
+        dr_hi.resize(n_diag, 0);
+        if dr_lanes.len() < n_diag {
+            dr_lanes.resize_with(n_diag, Lane::default);
+        }
+        dr_prefix.resize(n_diag + 1, 0_u32);
+        for lane in &mut dr_lanes[..n_diag] {
+            lane.reset();
+        }
+        for line_index in 0..n_diag {
+            if dr_groups[line_index / BAND_ROWS] {
+                let d = if line_index < width {
+                    height - 1 + line_index
+                } else {
+                    height - 2 - (line_index - width)
+                };
+                dr_prefix[d + 1] = 1;
+            }
+        }
+        for d in 0..n_diag {
+            dr_prefix[d + 1] += dr_prefix[d];
+        }
+        let d0 = height - 1;
+        for (x, &sample) in plane[..width].iter().enumerate() {
+            let v = sample.cast_signed();
+            dr_lo[d0 + x] = v;
+            dr_hi[d0 + x] = v;
+        }
+    }
+    if do_dl {
+        dl_lo.resize(n_diag, 0);
+        dl_hi.resize(n_diag, 0);
+        if dl_lanes.len() < n_diag {
+            dl_lanes.resize_with(n_diag, Lane::default);
+        }
+        dl_prefix.resize(n_diag + 1, 0_u32);
+        for lane in &mut dl_lanes[..n_diag] {
+            lane.reset();
+        }
+        for line_index in 0..n_diag {
+            if dl_groups[line_index / BAND_ROWS] {
+                dl_prefix[line_index + 1] = 1;
+            }
+        }
+        for d in 0..n_diag {
+            dl_prefix[d + 1] += dl_prefix[d];
+        }
+        for (x, &sample) in plane[..width].iter().enumerate() {
+            let v = sample.cast_signed();
+            dl_lo[x] = v;
+            dl_hi[x] = v;
+        }
+    }
+    let mut y = 1;
+    while y + 8 <= height && width >= 16 {
+        let mid_len = width - 8;
+        let d_dr_base = height - 1 - y + 1;
+        let d_dl_base = y + 7;
+        let mut tile_off = 0_usize;
+        while tile_off < mid_len {
+            let tlen = TILE.min(mid_len - tile_off);
+            if do_dr {
+                let d0 = d_dr_base + tile_off;
+                if dr_prefix[d0 + tlen] != dr_prefix[d0] {
+                    scan_row_slice_step8(
+                        plane,
+                        y * width + 1 + tile_off,
+                        width + 1,
+                        tlen,
+                        &mut dr_lo[d0..d0 + tlen],
+                        &mut dr_hi[d0..d0 + tlen],
+                        &mut dr_lanes[d0..d0 + tlen],
+                        limits,
+                        |idx, t| (tile_off + idx + 1).min(y) + t,
+                    );
+                }
+            }
+            if do_dl {
+                let d0 = d_dl_base + tile_off;
+                if dl_prefix[d0 + tlen] != dl_prefix[d0] {
+                    scan_row_slice_step8(
+                        plane,
+                        y * width + 7 + tile_off,
+                        width - 1,
+                        tlen,
+                        &mut dl_lo[d0..d0 + tlen],
+                        &mut dl_hi[d0..d0 + tlen],
+                        &mut dl_lanes[d0..d0 + tlen],
+                        limits,
+                        |idx, t| y.min(width - 1 - (tile_off + idx + 7)) + t,
+                    );
+                }
+            }
+            tile_off += TILE;
+        }
+        if do_dr {
+            for t in 0..8 {
+                let row = y + t;
+                let row_slice = &plane[row * width..(row + 1) * width];
+                let d0 = height - 1 - row;
+                let v0 = row_slice[0].cast_signed();
+                dr_lo[d0] = v0;
+                dr_hi[d0] = v0;
+                for (x, &sample) in row_slice.iter().enumerate().take(t + 1).skip(1) {
+                    let d = d0 + x;
+                    dr_lanes[d].take(
+                        x.min(row),
+                        sample.cast_signed(),
+                        &mut dr_lo[d],
+                        &mut dr_hi[d],
+                        limits,
+                    );
+                }
+                for (x, &sample) in row_slice.iter().enumerate().skip(width - 7 + t) {
+                    let d = d0 + x;
+                    dr_lanes[d].take(
+                        x.min(row),
+                        sample.cast_signed(),
+                        &mut dr_lo[d],
+                        &mut dr_hi[d],
+                        limits,
+                    );
+                }
+            }
+        }
+        if do_dl {
+            for t in 0..8 {
+                let row = y + t;
+                let row_slice = &plane[row * width..(row + 1) * width];
+                let d0 = row;
+                let vlast = row_slice[width - 1].cast_signed();
+                dl_lo[d0 + width - 1] = vlast;
+                dl_hi[d0 + width - 1] = vlast;
+                for (x, &sample) in row_slice.iter().enumerate().take(7 - t) {
+                    let d = d0 + x;
+                    dl_lanes[d].take(
+                        row.min(width - 1 - x),
+                        sample.cast_signed(),
+                        &mut dl_lo[d],
+                        &mut dl_hi[d],
+                        limits,
+                    );
+                }
+                for (x, &sample) in row_slice
+                    .iter()
+                    .enumerate()
+                    .take(width - 1)
+                    .skip(width - 1 - t)
+                {
+                    let d = d0 + x;
+                    dl_lanes[d].take(
+                        row.min(width - 1 - x),
+                        sample.cast_signed(),
+                        &mut dl_lo[d],
+                        &mut dl_hi[d],
+                        limits,
+                    );
+                }
+            }
+        }
+        y += 8;
+    }
+    while y + 4 <= height {
+        if do_dr {
+            // Middle strip: x in 1..width-3 advances 4 diagonal steps along stride `width + 1`
+            // without leaving `0..width`.
+            let d_mid = height - 1 - y + 1;
+            let mid_len = width - 4;
+            scan_row_slice_step4(
+                plane,
+                y * width + 1,
+                width + 1,
+                mid_len,
+                &mut dr_lo[d_mid..d_mid + mid_len],
+                &mut dr_hi[d_mid..d_mid + mid_len],
+                &mut dr_lanes[d_mid..d_mid + mid_len],
+                limits,
+                |idx, t| (idx + 1).min(y) + t,
+            );
+            // Left and right triangular margins (at most 3 pixels per row on each side).
+            for t in 0..4 {
+                let row = y + t;
+                let row_slice = &plane[row * width..(row + 1) * width];
+                let d0 = height - 1 - row;
+                let v0 = row_slice[0].cast_signed();
+                dr_lo[d0] = v0;
+                dr_hi[d0] = v0;
+                for (x, &sample) in row_slice.iter().enumerate().take(t + 1).skip(1) {
+                    let d = d0 + x;
+                    dr_lanes[d].take(
+                        x.min(row),
+                        sample.cast_signed(),
+                        &mut dr_lo[d],
+                        &mut dr_hi[d],
+                        limits,
+                    );
+                }
+                for (x, &sample) in row_slice.iter().enumerate().skip(width - 3 + t) {
+                    let d = d0 + x;
+                    dr_lanes[d].take(
+                        x.min(row),
+                        sample.cast_signed(),
+                        &mut dr_lo[d],
+                        &mut dr_hi[d],
+                        limits,
+                    );
+                }
+            }
+        }
+        if do_dl {
+            // Middle strip: x in 3..width-1 advances 4 diagonal steps along stride `width - 1`
+            // without leaving `0..width`.
+            let d_mid = y + 3;
+            let mid_len = width - 4;
+            scan_row_slice_step4(
+                plane,
+                y * width + 3,
+                width - 1,
+                mid_len,
+                &mut dl_lo[d_mid..d_mid + mid_len],
+                &mut dl_hi[d_mid..d_mid + mid_len],
+                &mut dl_lanes[d_mid..d_mid + mid_len],
+                limits,
+                |idx, t| y.min(width - 1 - (idx + 3)) + t,
+            );
+            for t in 0..4 {
+                let row = y + t;
+                let row_slice = &plane[row * width..(row + 1) * width];
+                let d0 = row;
+                let vlast = row_slice[width - 1].cast_signed();
+                dl_lo[d0 + width - 1] = vlast;
+                dl_hi[d0 + width - 1] = vlast;
+                for (x, &sample) in row_slice.iter().enumerate().take(3 - t) {
+                    let d = d0 + x;
+                    dl_lanes[d].take(
+                        row.min(width - 1 - x),
+                        sample.cast_signed(),
+                        &mut dl_lo[d],
+                        &mut dl_hi[d],
+                        limits,
+                    );
+                }
+                for (x, &sample) in row_slice
+                    .iter()
+                    .enumerate()
+                    .take(width - 1)
+                    .skip(width - 1 - t)
+                {
+                    let d = d0 + x;
+                    dl_lanes[d].take(
+                        row.min(width - 1 - x),
+                        sample.cast_signed(),
+                        &mut dl_lo[d],
+                        &mut dl_hi[d],
+                        limits,
+                    );
+                }
+            }
+        }
+        y += 4;
+    }
+    while y < height {
+        let row_slice = &plane[y * width..(y + 1) * width];
+        if do_dr {
+            let d0 = height - 1 - y;
+            let v0 = row_slice[0].cast_signed();
+            dr_lo[d0] = v0;
+            dr_hi[d0] = v0;
+            scan_row_slice(
+                &row_slice[1..width],
+                &mut dr_lo[d0 + 1..d0 + width],
+                &mut dr_hi[d0 + 1..d0 + width],
+                &mut dr_lanes[d0 + 1..d0 + width],
+                limits,
+                |idx| (idx + 1).min(y),
+            );
+        }
+        if do_dl {
+            let d0 = y;
+            let vlast = row_slice[width - 1].cast_signed();
+            dl_lo[d0 + width - 1] = vlast;
+            dl_hi[d0 + width - 1] = vlast;
+            scan_row_slice(
+                &row_slice[..width - 1],
+                &mut dl_lo[d0..d0 + width - 1],
+                &mut dl_hi[d0..d0 + width - 1],
+                &mut dl_lanes[d0..d0 + width - 1],
+                limits,
+                |x| y.min(width - 1 - x),
+            );
+        }
+        y += 1;
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "vectorized 16-lane scan across plane, group geometry, limits, optional column block envelopes and lane state"
+)]
 fn lane_group(
     plane: &[u32],
     width: usize,
     dir: Direction,
     group: &[Line],
     limits: LaneLimits,
+    min_edges: usize,
+    col_blocks: Option<(&[(u32, u32)], usize)>,
     lanes: &mut [Lane; BAND_ROWS],
 ) -> bool {
     const STEP: usize = 4;
@@ -2216,6 +3209,7 @@ fn lane_group(
         lo = lows;
         hi = highs;
     }
+    let _ = col_blocks;
     for (k, &line) in group.iter().enumerate() {
         let col = lookup[k];
         let lane = &mut lanes[col];
@@ -2229,7 +3223,15 @@ fn lane_group(
                 limits,
             );
         }
-        lane.finish(plane, first, stride, line.length, lo[col], hi[col]);
+        lane.finish(
+            plane,
+            first,
+            stride,
+            line.length,
+            lo[col],
+            hi[col],
+            min_edges,
+        );
     }
     restore_lane_order(&lookup, lanes)
 }
@@ -2274,16 +3276,15 @@ pub(super) fn covered_union<const N: usize>(
 ) -> [(CoveredBounds, bool); N] {
     let height = plane.len() / width;
 
-    let mut results: [CoveredBounds; N] = std::array::from_fn(|i| {
-        bitmaps[i].clear();
-        bitmaps[i].resize(plane.len().div_ceil(64), 0);
-        CoveredBounds {
-            covered: 0,
-            active_rows: vec![0; height.div_ceil(64)],
-            active_cols: vec![0; width.div_ceil(64)],
-            any_row_plateau: false,
-        }
+    let mut results: [CoveredBounds; N] = std::array::from_fn(|_| CoveredBounds {
+        covered: 0,
+        active_rows: vec![0; height.div_ceil(64)],
+        active_cols: vec![0; width.div_ceil(64)],
+        any_row_plateau: false,
     });
+    let mut bitmap_active = [false; N];
+    let mut deferred_runs: [Vec<(Direction, usize, usize, usize)>; N] =
+        std::array::from_fn(|_| Vec::new());
     // A pair that exceeds the bound needs both exact maps. Finish recording the
     // shared edges so the second map only replaces lines that differ.
     let pair =
@@ -2299,6 +3300,7 @@ pub(super) fn covered_union<const N: usize>(
         bucket.reset(cached);
     }
     let min_edges = 2 * usize::from(least);
+    let finish_min_edges = if pair { 2 * LEAST_PAIRS } else { min_edges };
     let min_interior = min_edges.saturating_sub(2);
     let block_cols = width.div_ceil(BAND_ROWS);
     let block_rows = height.div_ceil(BAND_ROWS);
@@ -2315,12 +3317,27 @@ pub(super) fn covered_union<const N: usize>(
         } else {
             None
         };
+    let use_row_major = width >= BAND_ROWS && height >= BAND_ROWS && lane_params.is_some();
+    let BoundLines {
+        all: cached_all,
+        spans: cached_spans,
+        rm_lo,
+        rm_hi,
+        rm_lo2,
+        rm_hi2,
+        rm_lanes,
+        rm_lanes2,
+        ..
+    } = cached;
+    let mut diags_scanned = false;
+    let mut dl_active_groups: Vec<bool> = Vec::new();
     let mut lanes: [Lane; BAND_ROWS] = std::array::from_fn(|_| Lane::default());
     let mut fallback = Vec::new();
     let mut possible_overlap = [block_ranges.is_none(); N];
     let mut spans: [Vec<(usize, usize)>; N] = std::array::from_fn(|_| Vec::new());
     let mut extent = [(usize::MAX, 0usize); N];
-    'scans: for (dir_lines, dir) in cached.all.iter().zip(DIRECTIONS) {
+    let mut rough_segs: Vec<(usize, usize)> = Vec::new();
+    'scans: for (dir_lines, dir) in cached_all.iter().zip(DIRECTIONS) {
         let limits = ChainLimits::new(dir, band);
         for j in 0..N {
             if !possible_overlap[j] {
@@ -2329,8 +3346,99 @@ pub(super) fn covered_union<const N: usize>(
             }
         }
         let stride = dir.stride(width);
+        let active_dir_groups: Option<Vec<bool>> = if use_row_major && dir != Direction::Rows {
+            let active = if dir == Direction::DownLeft && diags_scanned {
+                core::mem::take(&mut dl_active_groups)
+            } else {
+                let compute_active = |d: Direction| -> Vec<bool> {
+                    cached_all[d.index()]
+                        .chunks(BAND_ROWS)
+                        .enumerate()
+                        .map(|(gi, _)| {
+                            let Some(ranges) = block_ranges else {
+                                return true;
+                            };
+                            let ub = rules
+                                .iter()
+                                .map(|&critical| match d {
+                                    Direction::Columns => block_col_edge_ub(
+                                        ranges, height, block_cols, block_rows, gi, critical,
+                                    ),
+                                    Direction::DownRight | Direction::DownLeft => {
+                                        diag_group_edge_ub(
+                                            &cached_spans[d.index()][gi],
+                                            ranges,
+                                            block_cols,
+                                            critical,
+                                        )
+                                    }
+                                    Direction::Rows => unreachable!(),
+                                })
+                                .max()
+                                .unwrap();
+                            ub >= min_interior
+                        })
+                        .collect()
+                };
+                let (a, b) = lane_params.unwrap();
+                let lane_limits = LaneLimits::new(a.0, a.1.max(b.1), a.1.min(b.1));
+                if dir == Direction::Columns {
+                    let cols = compute_active(Direction::Columns);
+                    if cols.iter().any(|&v| v) {
+                        scan_columns_row_major(
+                            plane,
+                            width,
+                            height,
+                            lane_limits,
+                            block_ranges,
+                            block_cols,
+                            block_rows,
+                            &cols,
+                            rm_lo,
+                            rm_hi,
+                            rm_lanes,
+                        );
+                    }
+                    cols
+                } else {
+                    let dr = compute_active(Direction::DownRight);
+                    let dl = compute_active(Direction::DownLeft);
+                    let scan_right = dr.iter().any(|&v| v);
+                    let scan_left = dl.iter().any(|&v| v);
+                    if scan_right || scan_left {
+                        scan_diagonals_row_major(
+                            plane,
+                            width,
+                            height,
+                            lane_limits,
+                            scan_right,
+                            scan_left,
+                            &dr,
+                            &dl,
+                            rm_lo,
+                            rm_hi,
+                            rm_lanes,
+                            rm_lo2,
+                            rm_hi2,
+                            rm_lanes2,
+                        );
+                    }
+                    diags_scanned = true;
+                    dl_active_groups = dl;
+                    dr
+                }
+            };
+            Some(active)
+        } else {
+            None
+        };
+
         for (group_index, group) in dir_lines.chunks(BAND_ROWS).enumerate() {
-            if let Some(block_ranges) = block_ranges {
+            if let Some(active) = active_dir_groups.as_deref() {
+                if !active[group_index] {
+                    continue;
+                }
+            } else if let Some(block_ranges) = block_ranges {
                 let ub = rules
                     .iter()
                     .map(|&critical| match dir {
@@ -2350,7 +3458,7 @@ pub(super) fn covered_union<const N: usize>(
                             critical,
                         ),
                         Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                            &cached.spans[dir.index()][group_index],
+                            &cached_spans[dir.index()][group_index],
                             block_ranges,
                             block_cols,
                             critical,
@@ -2374,14 +3482,17 @@ pub(super) fn covered_union<const N: usize>(
                     continue;
                 }
             }
+            let row_major_group = active_dir_groups.is_some();
             let mut offsets = [0; BAND_ROWS];
             let mut total = 0;
-            for (i, line) in group.iter().enumerate() {
-                offsets[i] = total;
-                total += line.length;
+            if !row_major_group {
+                for (i, line) in group.iter().enumerate() {
+                    offsets[i] = total;
+                    total += line.length;
+                }
             }
-
-            let vector = dir != Direction::Rows
+            let vector = !row_major_group
+                && dir != Direction::Rows
                 && group.len() == BAND_ROWS
                 && lane_params.is_some_and(|(a, b)| {
                     lane_group(
@@ -2390,16 +3501,81 @@ pub(super) fn covered_union<const N: usize>(
                         dir,
                         group,
                         LaneLimits::new(a.0, a.1.max(b.1), a.1.min(b.1)),
+                        finish_min_edges,
+                        None,
                         &mut lanes,
                     )
                 });
-            if dir != Direction::Rows && !vector {
+            if !row_major_group && dir != Direction::Rows && !vector {
                 gathered.resize(total, 0);
                 gather_group(dir, plane, width, group, &offsets, &mut gathered);
             }
             let mut previous: Option<&[u32]> = None;
             for (i, &line) in group.iter().enumerate() {
-                if vector {
+                if row_major_group {
+                    let line_index = group_index * BAND_ROWS + i;
+                    let (lane, lane_lo, lane_hi) = match dir {
+                        Direction::Columns => (
+                            &mut rm_lanes[line_index],
+                            rm_lo[line_index],
+                            rm_hi[line_index],
+                        ),
+                        Direction::DownRight => {
+                            let d = if line_index < width {
+                                height - 1 + line_index
+                            } else {
+                                height - 2 - (line_index - width)
+                            };
+                            (&mut rm_lanes[d], rm_lo[d], rm_hi[d])
+                        }
+                        Direction::DownLeft => (
+                            &mut rm_lanes2[line_index],
+                            rm_lo2[line_index],
+                            rm_hi2[line_index],
+                        ),
+                        Direction::Rows => unreachable!(),
+                    };
+                    let use_segments = !pair;
+                    if use_segments
+                        && !rough_chain_segments(
+                            &lane.edges,
+                            line.length,
+                            limits,
+                            least,
+                            &mut rough_segs,
+                        )
+                    {
+                        if lane.edges.len() + 1 < 2 * LEAST_PAIRS {
+                            for bucket in &mut edge_cache[..N] {
+                                bucket.store(dir, line_index, &[]);
+                            }
+                        }
+                        continue;
+                    }
+                    let base = line.pixel(dir, width, 0);
+                    let partial = if use_segments {
+                        lane.finish_segments(
+                            plane,
+                            base,
+                            stride,
+                            line.length,
+                            lane_lo,
+                            lane_hi,
+                            finish_min_edges,
+                            &rough_segs,
+                        )
+                    } else {
+                        lane.finish(
+                            plane,
+                            base,
+                            stride,
+                            line.length,
+                            lane_lo,
+                            lane_hi,
+                            finish_min_edges,
+                        );
+                        None
+                    };
                     let (a, b) = lane_params.unwrap();
                     let wide = usize::from(b.1 > a.1);
                     for j in 0..N {
@@ -2408,18 +3584,91 @@ pub(super) fn covered_union<const N: usize>(
                         }
                         runs[j].clear();
                         extent[j] = (usize::MAX, 0);
-                        let exact = if j == wide || lanes[i].agrees {
-                            &lanes[i].edges
+                        let (exact, store_in_cache, seg_m) = if j == wide || lane.agrees {
+                            let is_partial = partial.is_some_and(|(_, p)| p);
+                            (
+                                &lane.edges,
+                                !is_partial && (pair || !lane.edges.is_empty() || lane.below_weak),
+                                partial.map(|(m, _)| m),
+                            )
+                        } else {
+                            fallback.resize(line.length, 0);
+                            for (at, v) in fallback.iter_mut().enumerate() {
+                                *v = plane[base + at * stride];
+                            }
+                            find_edges_with_min(&fallback, rules[j], finish_min_edges, &mut edges);
+                            (&edges, pair || !edges.is_empty(), None)
+                        };
+                        if store_in_cache {
+                            edge_cache[j].store(dir, line_index, exact);
+                        }
+                        if !finished[j] && exact.len() >= min_edges {
+                            if let Some(m) = seg_m {
+                                for &(sub_lo, sub_hi) in &rough_segs {
+                                    let sub = &exact[sub_lo..=sub_hi];
+                                    regular_runs_slice(
+                                        sub,
+                                        limits,
+                                        (sub_lo == 0, sub_hi == m),
+                                        |start, end, cut| {
+                                            if let Some(chain) =
+                                                in_band(sub, start, end, cut, limits)
+                                                && chain.pairs >= least
+                                            {
+                                                let range = (sub[start].at, sub[end].at);
+                                                extent[j].0 = extent[j].0.min(range.0);
+                                                extent[j].1 = extent[j].1.max(range.1);
+                                                if fine_unit * (u64::from(chain.period) + 1)
+                                                    > band.finest
+                                                {
+                                                    runs[j].push(range);
+                                                }
+                                            }
+                                        },
+                                    );
+                                }
+                            } else {
+                                regular_runs(exact, limits, |start, end, cut| {
+                                    if let Some(chain) = in_band(exact, start, end, cut, limits)
+                                        && chain.pairs >= least
+                                    {
+                                        let range = (exact[start].at, exact[end].at);
+                                        extent[j].0 = extent[j].0.min(range.0);
+                                        extent[j].1 = extent[j].1.max(range.1);
+                                        if fine_unit * (u64::from(chain.period) + 1) > band.finest {
+                                            runs[j].push(range);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                } else if vector {
+                    let (a, b) = lane_params.unwrap();
+                    let wide = usize::from(b.1 > a.1);
+                    for j in 0..N {
+                        if finished[j] && !pair {
+                            continue;
+                        }
+                        runs[j].clear();
+                        extent[j] = (usize::MAX, 0);
+                        let (exact, store_in_cache) = if j == wide || lanes[i].agrees {
+                            (
+                                &lanes[i].edges,
+                                pair || !lanes[i].edges.is_empty() || lanes[i].below_weak,
+                            )
                         } else {
                             fallback.resize(line.length, 0);
                             let start = line.pixel(dir, width, 0);
                             for (at, v) in fallback.iter_mut().enumerate() {
                                 *v = plane[start + at * stride];
                             }
-                            find_edges_with_min(&fallback, rules[j], 2 * LEAST_PAIRS, &mut edges);
-                            &edges
+                            find_edges_with_min(&fallback, rules[j], finish_min_edges, &mut edges);
+                            (&edges, pair || !edges.is_empty())
                         };
-                        edge_cache[j].store(dir, group_index * BAND_ROWS + i, exact);
+                        if store_in_cache {
+                            edge_cache[j].store(dir, group_index * BAND_ROWS + i, exact);
+                        }
                         if !finished[j] && exact.len() >= min_edges {
                             regular_runs(exact, limits, |start, end, cut| {
                                 if let Some(chain) = in_band(exact, start, end, cut, limits)
@@ -2459,10 +3708,19 @@ pub(super) fn covered_union<const N: usize>(
                             let five = if let Some(five) = shared {
                                 five
                             } else {
-                                let (line_max, five) = find_edges_with_min(
+                                let row_blocks = (dir == Direction::Rows)
+                                    .then(|| {
+                                        block_ranges.map(|r| {
+                                            let by = line.row / BAND_ROWS;
+                                            &r[by * block_cols..(by + 1) * block_cols]
+                                        })
+                                    })
+                                    .flatten();
+                                let (line_max, five) = find_edges_with_min_blocks(
                                     input,
                                     critical,
-                                    2 * LEAST_PAIRS,
+                                    finish_min_edges,
+                                    row_blocks,
                                     &mut edges,
                                 );
                                 if j + 1 < N
@@ -2479,7 +3737,9 @@ pub(super) fn covered_union<const N: usize>(
                                     );
                             }
 
-                            edge_cache[j].store(dir, group_index * BAND_ROWS + i, &edges);
+                            if pair || !edges.is_empty() {
+                                edge_cache[j].store(dir, group_index * BAND_ROWS + i, &edges);
+                            }
                             if !finished[j] && edges.len() >= min_edges {
                                 regular_runs(&edges, limits, |start, end, cut| {
                                     if let Some(chain) = in_band(&edges, start, end, cut, limits)
@@ -2523,7 +3783,7 @@ pub(super) fn covered_union<const N: usize>(
                             .any(|&(a, b)| a <= end && start <= b);
                         spans[j][key] = (start, end);
                     }
-                    let marks = &mut bitmaps[j];
+                    let line_index = group_index * BAND_ROWS + i;
                     let CoveredBounds {
                         covered: union,
                         active_rows,
@@ -2537,12 +3797,10 @@ pub(super) fn covered_union<const N: usize>(
                         if from >= to {
                             continue;
                         }
-                        let first = line.pixel(dir, width, from);
                         match dir {
                             Direction::Rows => {
                                 active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
                                 mark_bit_range(active_cols, from, to);
-                                *union += mark_new_bit_range(marks, first, first + (to - from));
                             }
                             Direction::Columns => {
                                 active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
@@ -2561,18 +3819,53 @@ pub(super) fn covered_union<const N: usize>(
                                 );
                             }
                         }
-                        if dir != Direction::Rows {
-                            for pixel in (first..).step_by(stride).take(to - from) {
-                                let (word, bit) = (pixel / 64, 1_u64 << (pixel % 64));
-                                *union += usize::from(marks[word] & bit == 0);
-                                marks[word] |= bit;
+                        if bitmap_active[j] {
+                            let marks = &mut bitmaps[j];
+                            let first = line.pixel(dir, width, from);
+                            if dir == Direction::Rows {
+                                *union += mark_new_bit_range(marks, first, first + (to - from));
+                            } else {
+                                for pixel in (first..).step_by(stride).take(to - from) {
+                                    let (word, bit) = (pixel / 64, 1_u64 << (pixel % 64));
+                                    *union += usize::from(marks[word] & bit == 0);
+                                    marks[word] |= bit;
+                                }
+                            }
+                        } else {
+                            deferred_runs[j].push((dir, line_index, from, to));
+                            if exceeds(sum[j] as u64) {
+                                bitmap_active[j] = true;
+                                let marks = &mut bitmaps[j];
+                                marks.clear();
+                                marks.resize(plane.len().div_ceil(64), 0);
+                                for (r_dir, r_line_idx, r_from, r_to) in deferred_runs[j].drain(..)
+                                {
+                                    let r_line = cached_all[r_dir.index()][r_line_idx];
+                                    let r_first = r_line.pixel(r_dir, width, r_from);
+                                    if r_dir == Direction::Rows {
+                                        *union += mark_new_bit_range(
+                                            marks,
+                                            r_first,
+                                            r_first + (r_to - r_from),
+                                        );
+                                    } else {
+                                        let r_stride = r_dir.stride(width);
+                                        for pixel in
+                                            (r_first..).step_by(r_stride).take(r_to - r_from)
+                                        {
+                                            let (word, bit) = (pixel / 64, 1_u64 << (pixel % 64));
+                                            *union += usize::from(marks[word] & bit == 0);
+                                            marks[word] |= bit;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
             for j in 0..N {
-                if !finished[j] && exceeds(results[j].covered as u64) {
+                if !finished[j] && bitmap_active[j] && exceeds(results[j].covered as u64) {
                     finished[j] = true;
                     if dir == Direction::Rows {
                         results[j].any_row_plateau = true;
@@ -2584,10 +3877,12 @@ pub(super) fn covered_union<const N: usize>(
             }
         }
     }
-    // With no overlapping parallel strong lines, no strong pixel has an agreeing
-    // neighbour. Every occupied tile fails coherence, and no tile can join an edge.
-    // The area cap also bounds every drop tally, so the empty history is exact.
+    // When the sum never exceeded the area cap, the bitmap was never needed; report `sum`
+    // (0 iff exact union is 0, and <= limit so `!exceeds(covered)` matches exact union).
     for j in 0..N {
+        if !bitmap_active[j] {
+            results[j].covered = sum[j];
+        }
         if !finished[j] && !possible_overlap[j] {
             results[j].covered = 0;
         }
@@ -2737,10 +4032,12 @@ struct StagedLines {
     lines: Vec<Line>,
     /// The position of each line's first sample.
     starts: Vec<usize>,
-    /// Whether each line had an edge in the frame scanned last. A line without one wrote no
-    /// samples, so its staged samples are left over from an earlier scan, of this direction or
-    /// of another one or another detector that shares the staging plane.
-    edged: Vec<bool>,
+    /// `[lo, hi)` range of valid samples written on each line in the frame scanned last,
+    /// or `(0, 0)` when no chain qualified. Samples outside `[lo, hi)` are left over from
+    /// an earlier scan and are never read.
+    spans: Vec<(u32, u32)>,
+    /// 128-bit mask of 16-row bands (`0..128`) written on each line.
+    band_masks: Vec<[u64; 2]>,
 }
 
 impl StagedLines {
@@ -2756,10 +4053,52 @@ impl StagedLines {
             .collect();
         Self {
             direction,
-            edged: vec![false; lines.len()],
+            spans: vec![(0, 0); lines.len()],
+            band_masks: vec![[0; 2]; lines.len()],
             lines,
             starts,
         }
+    }
+
+    /// Writes samples from `indices` (pre-filtered to lines touching this band) into `of_band`.
+    fn read_band_direct(
+        &self,
+        staged: &[ChainSample],
+        indices: &[usize],
+        width: usize,
+        first_row: usize,
+        of_band: &mut [ChainSample],
+    ) -> bool {
+        if indices.is_empty() {
+            return false;
+        }
+        let end_row = first_row + of_band.len() / width;
+        let stride = self.direction.stride(width);
+        let band_base = first_row * width;
+        let mut cleared = false;
+        for &index in indices {
+            let (span_lo, span_hi) = self.spans[index];
+            let line = self.lines[index];
+            let from = first_row.saturating_sub(line.row).max(span_lo as usize);
+            let to = end_row
+                .saturating_sub(line.row)
+                .min(line.length)
+                .min(span_hi as usize);
+            if from >= to {
+                continue;
+            }
+            if !cleared {
+                of_band.fill(ChainSample::default());
+                cleared = true;
+            }
+            let start = self.starts[index];
+            let mut pixel = line.pixel(self.direction, width, from) - band_base;
+            for &sample in &staged[start + from..start + to] {
+                of_band[pixel] = sample;
+                pixel += stride;
+            }
+        }
+        cleared
     }
 
     /// Writes to `of_band`, the pixels of the rows `first_row..` of a frame `width` pixels wide,
@@ -2772,18 +4111,26 @@ impl StagedLines {
         width: usize,
         first_row: usize,
         of_band: &mut [ChainSample],
-    ) {
-        of_band.fill(ChainSample::default());
+    ) -> bool {
         let end_row = first_row + of_band.len() / width;
         let stride = self.direction.stride(width);
         let band_base = first_row * width;
-        let write_slice = |indices: &[usize], of_band: &mut [ChainSample]| {
+        let mut cleared = false;
+        let mut write_slice = |indices: &[usize], of_band: &mut [ChainSample]| {
             for &index in indices {
+                let (span_lo, span_hi) = self.spans[index];
                 let line = self.lines[index];
-                let from = first_row.saturating_sub(line.row);
-                let to = end_row.saturating_sub(line.row).min(line.length);
+                let from = first_row.saturating_sub(line.row).max(span_lo as usize);
+                let to = end_row
+                    .saturating_sub(line.row)
+                    .min(line.length)
+                    .min(span_hi as usize);
                 if from >= to {
                     continue;
+                }
+                if !cleared {
+                    of_band.fill(ChainSample::default());
+                    cleared = true;
                 }
                 let start = self.starts[index];
                 let mut pixel = line.pixel(self.direction, width, from) - band_base;
@@ -2818,6 +4165,7 @@ impl StagedLines {
             }
             Direction::Rows => unreachable!("rows are scanned directly into samples"),
         }
+        cleared
     }
 
     /// Scans every line into its stretch of `staged`, in groups of [`BAND_ROWS`] lines on the
@@ -2843,12 +4191,13 @@ impl StagedLines {
         let groups = self
             .lines
             .chunks(BAND_ROWS)
-            .zip(self.edged.chunks_mut(BAND_ROWS));
-        for (index, (group, edged)) in groups.enumerate() {
+            .zip(self.spans.chunks_mut(BAND_ROWS))
+            .zip(self.band_masks.chunks_mut(BAND_ROWS));
+        for (index, ((group, spans), masks)) in groups.enumerate() {
             let length = group.iter().map(|line| line.length).sum();
             let (of_group, after) = rest.split_at_mut(length);
             if changed.is_none_or(|marks| marks[index]) {
-                jobs.push((group, edged, of_group));
+                jobs.push((group, spans, masks, of_group));
             }
             rest = after;
         }
@@ -2869,7 +4218,7 @@ impl StagedLines {
                     std::array::from_fn::<Lane, BAND_ROWS, _>(|_| Lane::default()),
                 )
             },
-            |(gathered, edges, lanes), (group, edged, of_group)| {
+            |(gathered, edges, lanes), (group, spans, masks, of_group)| {
                 if group.len() == BAND_ROWS
                     && let Some((change, dark)) = fast
                     && lane_group(
@@ -2878,19 +4227,24 @@ impl StagedLines {
                         direction,
                         group,
                         LaneLimits::new(change, dark, u32::MAX),
+                        2 * LEAST_PAIRS,
+                        None,
                         lanes,
                     )
                 {
                     let mut rest = of_group;
-                    for (i, (line, edged)) in group.iter().zip(edged).enumerate() {
+                    for (i, ((line, span), bmask)) in group.iter().zip(spans).zip(masks).enumerate()
+                    {
                         let (of_line, after) = rest.split_at_mut(line.length);
                         let transitions = &lanes[i].edges;
-                        *edged = if transitions.len() < 2 * LEAST_PAIRS {
-                            false
+                        if transitions.len() < 2 * LEAST_PAIRS {
+                            *span = (0, 0);
+                            *bmask = [0; 2];
                         } else {
-                            of_line.fill(ChainSample::default());
-                            write_chains(transitions, limits, of_line)
-                        };
+                            let (s, m) = write_chains_span(transitions, limits, line.row, of_line);
+                            *span = s;
+                            *bmask = m;
+                        }
                         rest = after;
                     }
                     return;
@@ -2908,12 +4262,25 @@ impl StagedLines {
                 gather_group(direction, luminance, width, group, &offsets, gathered);
                 let mut rest = of_group;
                 let mut previous = None;
-                for (k, (line, edged)) in group.iter().zip(edged).enumerate() {
+                for (k, ((line, span), bmask)) in group.iter().zip(spans).zip(masks).enumerate() {
                     let (of_line, after) = rest.split_at_mut(line.length);
                     let line_samples = &gathered[offsets[k]..offsets[k] + line.length];
-                    *edged =
+                    let wrote =
                         scan_next_line(previous, line_samples, critical, limits, edges, of_line);
-                    previous = Some((line_samples, of_line, *edged));
+                    if wrote {
+                        *span = (0, u32::try_from(line.length).expect("line length fits u32"));
+                        let mut m = [0_u64; 2];
+                        let b0 = line.row / BAND_ROWS;
+                        let b1 = (line.row + line.length.saturating_sub(1)) / BAND_ROWS;
+                        for b in b0..=b1.min(127) {
+                            m[b >> 6] |= 1_u64 << (b & 63);
+                        }
+                        *bmask = m;
+                    } else {
+                        *span = (0, 0);
+                        *bmask = [0; 2];
+                    }
+                    previous = Some((line_samples, of_line, wrote));
                     rest = after;
                 }
             },
@@ -3197,10 +4564,10 @@ impl Chains {
         );
         let (lines, staged) = (&*lines, staged.as_slice());
         let edged_lines: Vec<usize> = lines
-            .edged
+            .spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &edged)| edged.then_some(i))
+            .filter_map(|(i, &(lo, hi))| (lo < hi).then_some(i))
             .collect();
         if edged_lines.is_empty() {
             self.empty = true;
@@ -3208,10 +4575,16 @@ impl Chains {
         }
         self.empty = false;
         bands.map(&mut self.samples, |first, of_band| {
-            lines.read_band(staged, &edged_lines, width, first / width, of_band);
+            if !lines.read_band(staged, &edged_lines, width, first / width, of_band) {
+                of_band.fill(ChainSample::default());
+            }
         });
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "scans rows and three staged directions in parallel and builds band halo buckets"
+    )]
     pub(super) fn detailed<'a>(
         &'a mut self,
         luminance: &[u32],
@@ -3278,6 +4651,17 @@ impl Chains {
             jobs.push((lines, target));
         }
         let width = self.width;
+        let small = small.or_else(|| {
+            Some(
+                bands
+                    .run(bands.of(luminance).collect(), |band| {
+                        i32::try_from(band.iter().fold(0_u32, |mask, &sample| mask | sample))
+                            .is_ok()
+                    })
+                    .into_iter()
+                    .all(|ok| ok),
+            )
+        });
         bands.run(jobs, |(lines, target)| {
             let limits = ChainLimits::new(lines.direction, band);
             let mask = self
@@ -3289,18 +4673,50 @@ impl Chains {
             );
         });
         self.changed = None;
+        let num_bands = height.div_ceil(BAND_ROWS);
+        let edged: [Vec<usize>; 3] = self.lines.each_ref().map(|lines| {
+            lines
+                .spans
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &(lo, hi))| (lo < hi).then_some(i))
+                .collect()
+        });
+        let halo1_bands = (num_bands <= 128).then(|| {
+            core::array::from_fn::<_, 3, _>(|d| {
+                let mut buckets = vec![Vec::new(); num_bands];
+                let masks = &self.lines[d].band_masks;
+                for &idx in &edged[d] {
+                    let [m0, m1] = masks[idx];
+                    // Expand each set band bit `b` to `{b-1, b, b+1}` to cover halo <= 1.
+                    let e0 = m0 | (m0 << 1) | (m0 >> 1) | (m1 << 63);
+                    let e1 = m1 | (m1 << 1) | (m1 >> 1) | (m0 >> 63);
+                    let mut w0 = e0;
+                    while w0 != 0 {
+                        let b = w0.trailing_zeros() as usize;
+                        w0 &= w0 - 1;
+                        if b < num_bands {
+                            buckets[b].push(idx);
+                        }
+                    }
+                    let mut w1 = e1;
+                    while w1 != 0 {
+                        let b = 64 + w1.trailing_zeros() as usize;
+                        w1 &= w1 - 1;
+                        if b < num_bands {
+                            buckets[b].push(idx);
+                        }
+                    }
+                }
+                buckets
+            })
+        });
         Detailed {
             rows: &self.samples,
             planes: [staged, &self.extra[0], &self.extra[1]],
             lines: &self.lines,
-            edged: self.lines.each_ref().map(|lines| {
-                lines
-                    .edged
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, &edged)| edged.then_some(i))
-                    .collect()
-            }),
+            edged,
+            halo1_bands,
             rows_empty: self.empty,
         }
     }
@@ -3319,6 +4735,9 @@ pub(super) struct Detailed<'a> {
     planes: [&'a [ChainSample]; 3],
     lines: &'a [StagedLines; 3],
     edged: [Vec<usize>; 3],
+    /// Pre-bucketed lines touching band `b` or its immediate neighbors (`b-1..=b+1`),
+    /// for frames with at most 128 bands (up to 2048 rows).
+    halo1_bands: Option<[Vec<Vec<usize>>; 3]>,
     rows_empty: bool,
 }
 impl Detailed<'_> {
@@ -3328,20 +4747,45 @@ impl Detailed<'_> {
     pub(super) fn read<'a>(
         &'a self,
         width: usize,
+        band: usize,
+        halo: usize,
         first: usize,
         end: usize,
         temp: &'a mut [Vec<ChainSample>; 3],
-    ) -> [&'a [ChainSample]; 4] {
-        for (i, of_band) in temp.iter_mut().enumerate() {
-            of_band.resize((end - first) * width, ChainSample::default());
-            self.lines[i].read_band(self.planes[i], &self.edged[i], width, first, of_band);
+    ) -> ([&'a [ChainSample]; 4], bool) {
+        let len = (end - first) * width;
+        let mut wrote = [false; 3];
+        if halo <= BAND_ROWS
+            && let Some(buckets) = self.halo1_bands.as_ref()
+        {
+            for (i, of_band) in temp.iter_mut().enumerate() {
+                of_band.resize(len, ChainSample::default());
+                wrote[i] = self.lines[i].read_band_direct(
+                    self.planes[i],
+                    &buckets[i][band],
+                    width,
+                    first,
+                    of_band,
+                );
+            }
+        } else {
+            for (i, of_band) in temp.iter_mut().enumerate() {
+                of_band.resize(len, ChainSample::default());
+                wrote[i] =
+                    self.lines[i].read_band(self.planes[i], &self.edged[i], width, first, of_band);
+            }
         }
-        [
-            &self.rows[first * width..end * width],
-            &temp[0],
-            &temp[1],
-            &temp[2],
-        ]
+        let rows = &self.rows[first * width..end * width];
+        let any_other = wrote[0] || wrote[1] || wrote[2];
+        let any = any_other || (!self.rows_empty && rows.iter().any(|s| s.pairs != 0));
+        if any {
+            for (i, of_band) in temp.iter_mut().enumerate() {
+                if !wrote[i] {
+                    of_band.fill(ChainSample::default());
+                }
+            }
+        }
+        ([rows, &temp[0], &temp[1], &temp[2]], any)
     }
 }
 
@@ -3606,8 +5050,8 @@ pub(crate) mod tests {
                         first.detailed(&plane, later, &band, &bands, &mut a, Some(cd(180)));
                     let independent = fresh.detailed(&plane, later, &band, &bands, &mut b, None);
                     assert_eq!(
-                        shared.read(width, 0, height, &mut one),
-                        independent.read(width, 0, height, &mut two),
+                        shared.read(width, 0, height, 0, height, &mut one),
+                        independent.read(width, 0, height, 0, height, &mut two),
                         "patch at {left},{top} in direction {direction}"
                     );
                 }
@@ -3854,7 +5298,7 @@ pub(crate) mod tests {
                 for min_edges in [0, 13] {
                     let (mut fast, mut general) = (Vec::new(), Vec::new());
                     let fast_result =
-                        find_edges_absolute(&line, change, max_dark, min_edges, &mut fast);
+                        find_edges_absolute(&line, change, max_dark, min_edges, None, &mut fast);
                     let general_result =
                         find_edges_general(&line, critical, min_edges, &mut general);
                     assert_eq!(fast_result.0, general_result.0);
@@ -4204,13 +5648,15 @@ pub(crate) mod tests {
     fn read_back(lines: &StagedLines, staged: &[ChainSample], width: usize) -> Vec<ChainSample> {
         let mut frame = vec![ChainSample::striped(u8::MAX, 1, false); staged.len()];
         let edged_lines: Vec<usize> = lines
-            .edged
+            .spans
             .iter()
             .enumerate()
-            .filter_map(|(i, &edged)| edged.then_some(i))
+            .filter_map(|(i, &(lo, hi))| (lo < hi).then_some(i))
             .collect();
         Bands::new(width).map(&mut frame, |first, of_band| {
-            lines.read_band(staged, &edged_lines, width, first / width, of_band);
+            if !lines.read_band(staged, &edged_lines, width, first / width, of_band) {
+                of_band.fill(ChainSample::default());
+            }
         });
         frame
     }
@@ -4225,7 +5671,9 @@ pub(crate) mod tests {
                 Direction::DownLeft,
             ] {
                 let mut lines = StagedLines::new(direction, width, height);
-                lines.edged.fill(true);
+                for (span, &line) in lines.spans.iter_mut().zip(&lines.lines) {
+                    *span = (0, u32::try_from(line.length).expect("a small frame"));
+                }
                 // The pixels of each line, walked a step at a time from its first pixel, apart
                 // from the code that reads them back.
                 let (across, down) = direction.along();
@@ -4255,7 +5703,8 @@ pub(crate) mod tests {
                     "{direction:?} on {width} x {height}"
                 );
                 for cleared in 0..lines.lines.len() {
-                    lines.edged[cleared] = false;
+                    let saved = lines.spans[cleared];
+                    lines.spans[cleared] = (0, 0);
                     let mut expected = expected.clone();
                     for pixel in pixels_of(lines.lines[cleared]) {
                         expected[pixel.expect("the line stays in the frame")] =
@@ -4266,9 +5715,78 @@ pub(crate) mod tests {
                         expected,
                         "line {cleared} without an edge, {direction:?} on {width} x {height}"
                     );
-                    lines.edged[cleared] = true;
+                    lines.spans[cleared] = saved;
                 }
             }
+        }
+    }
+
+    #[test]
+    fn rough_chain_segments_match_full_lane_finish() {
+        use super::{Lane, LaneLimits, rough_chain_segments, write_chains, write_chains_span};
+        use crate::pattern::Band;
+        use crate::viewing_condition::ViewingCondition;
+
+        let band = Band::new(ViewingCondition::Default, 1920, 1080);
+        let limits = ChainLimits::new(Direction::Rows, &band);
+        let lane_limits = LaneLimits::new(cd(20), cd(160), cd(160));
+
+        // Build diverse lines: sparse stripes, multi-segment separated by flat gaps,
+        // borderline 5-pair chains, and wide out-of-band bars mixed with valid stripes.
+        let mut mixed = vec![0_u32; 40];
+        for _ in 0..6 {
+            mixed.extend(std::iter::repeat_n(cd(200), 6));
+            mixed.extend(std::iter::repeat_n(0, 6));
+        }
+        mixed.extend(std::iter::repeat_n(cd(200), 220));
+        mixed.extend(std::iter::repeat_n(0, 220));
+        for _ in 0..5 {
+            mixed.extend(std::iter::repeat_n(cd(180), 8));
+            mixed.extend(std::iter::repeat_n(cd(10), 8));
+        }
+        mixed.extend(std::iter::repeat_n(0, 30));
+
+        let cases = [
+            stripes(10, 10, 10, 5),
+            stripes(4, 5, 5, 8),
+            stripes(80, 80, 80, 7),
+            mixed,
+        ];
+
+        for line in &cases {
+            let mut full_lane = Lane::default();
+            let mut seg_lane = Lane::default();
+            full_lane.reset();
+            seg_lane.reset();
+            let first = line[0].cast_signed();
+            let (mut f_lo, mut f_hi) = (first, first);
+            let (mut s_lo, mut s_hi) = (first, first);
+            for (i, &v) in line.iter().enumerate().skip(1) {
+                let s = v.cast_signed();
+                full_lane.take(i, s, &mut f_lo, &mut f_hi, lane_limits);
+                seg_lane.take(i, s, &mut s_lo, &mut s_hi, lane_limits);
+            }
+            let min_edges = 2 * usize::from(5_u8);
+            let mut segments = Vec::new();
+            let has_seg =
+                rough_chain_segments(&seg_lane.edges, line.len(), limits, 5, &mut segments);
+
+            full_lane.finish(line, 0, 1, line.len(), f_lo, f_hi, min_edges);
+            let seg_res = if has_seg {
+                seg_lane.finish_segments(line, 0, 1, line.len(), s_lo, s_hi, min_edges, &segments)
+            } else {
+                None
+            };
+
+            let mut full_out = vec![ChainSample::default(); line.len()];
+            let mut seg_out = vec![ChainSample::default(); line.len()];
+            if full_lane.edges.len() + 1 >= min_edges {
+                write_chains(&full_lane.edges, limits, &mut full_out);
+            }
+            if seg_res.is_some() {
+                write_chains_span(&seg_lane.edges, limits, 0, &mut seg_out);
+            }
+            assert_eq!(seg_out, full_out);
         }
     }
 }

@@ -3,7 +3,7 @@
 //! explicitly because it survives every gap shorter than the exposure time.
 
 use super::{Bands, MotionWindow, PatternDetector, Staging, Timeline};
-use crate::conversion::rgb_row_into;
+use crate::conversion::{rgb_band_into_8, rgb_row_into};
 use crate::frame::Frame;
 use crate::pattern::MOTION_LOOKBACK;
 use crate::photometry::Photometer;
@@ -13,6 +13,16 @@ use std::sync::Arc;
 fn witness(frame: &Frame, photometer: &Photometer, bands: &Bands) -> Vec<u32> {
     let width = frame.width();
     let mut lum = vec![0; width * frame.height()];
+    if frame.format().bit_depth.bits() == 8 && photometer.has_fast_own_8() {
+        let jobs: Vec<_> = bands.of_mut(&mut lum).enumerate().collect();
+        bands.run_scratch(jobs, Vec::<[u8; 3]>::new, |codes, (band_idx, dst)| {
+            let first_row = crate::bands::Bands::first_row(band_idx);
+            codes.resize(dst.len(), [0_u8; 3]);
+            rgb_band_into_8(frame, first_row, codes);
+            photometer.replay_row(codes, dst);
+        });
+        return lum;
+    }
     bands.map(&mut lum, |start, dst| {
         let mut row = vec![[0u8; 3]; width];
         let mut red = vec![false; width];
@@ -98,6 +108,31 @@ impl PatternDetector {
         staging: &mut Staging,
         photometer: &Photometer,
     ) {
+        self.advance_reference_noting(
+            number,
+            presence,
+            timeline,
+            bands,
+            staging,
+            photometer,
+            &mut |_, _| {},
+        );
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame number, presence witness, timeline, worker pool, staging, photometer and observer"
+    )]
+    pub(crate) fn advance_reference_noting(
+        &mut self,
+        number: u32,
+        presence: Result<bool, Arc<Frame>>,
+        timeline: &Timeline,
+        bands: &Bands,
+        staging: &mut Staging,
+        photometer: &Photometer,
+        on_witness: &mut dyn FnMut(u32, bool),
+    ) {
         let mut trial = self.trial.take().unwrap();
         let gap = timeline.oldest_within(number, self.key.time_on_screen);
         let turn = timeline.oldest_within(number, MOTION_LOOKBACK);
@@ -132,7 +167,9 @@ impl PatternDetector {
                     &mut staging.samples,
                     &mut staging.dot_rows,
                 );
-                if self.map.iter().any(|p| p.pairs != 0) {
+                let found = self.map.iter().any(|p| p.pairs != 0);
+                on_witness(k, found);
+                if found {
                     trial.latest = k;
                     break;
                 }

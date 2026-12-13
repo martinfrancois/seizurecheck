@@ -77,11 +77,13 @@ impl RecentPlanes {
     }
 
     fn push_repeat(&mut self, number: u32, recycled: &mut Vec<Arc<Vec<u32>>>) {
-        let data = self
-            .0
-            .back()
-            .map_or(RecentData::Empty, |prev| prev.data.clone());
+        let (data, mapped) = self.0.back().map_or((RecentData::Empty, None), |prev| {
+            (prev.data.clone(), prev.mapped)
+        });
         self.push(number, data, recycled);
+        if let Some(back) = self.0.back_mut() {
+            back.mapped = mapped;
+        }
     }
 
     fn set_back(&mut self, data: RecentData, recycled: &mut Vec<Arc<Vec<u32>>>) {
@@ -190,7 +192,22 @@ pub(crate) enum PreScanned {
         needs_cross_check: bool,
     },
     /// Spatial bound + plateau cross-check was inconclusive; detailed history is required.
-    Unresolved,
+    /// Carries `Some(mapped > 0)` when `scan_map` already ran before the plateau cross-check.
+    Unresolved(Option<bool>),
+}
+
+impl PreScanned {
+    /// Whether the spatial pre-scan already proved the frame's pattern map empty or nonempty.
+    pub(crate) fn known_mapped(&self) -> Option<bool> {
+        match self {
+            Self::Empty | Self::MappedZero(_) => Some(false),
+            Self::UnderCovered(mapped) | Self::Unresolved(mapped) => *mapped,
+            Self::UnderMapped { presence, .. } | Self::LargePresence { presence, .. } => {
+                Some(presence.iter().any(|&word| word != 0))
+            }
+            Self::OverMapped { mapped, .. } => Some(*mapped > 0),
+        }
+    }
 }
 
 #[expect(
@@ -243,7 +260,7 @@ fn finish_prescan_from_covered(
     if !exceeds(covered_bounds.covered as u64) {
         if cross_check(&covered_bounds.active_rows, &covered_bounds.active_cols) {
             if !sum_exceeded {
-                return PreScanned::Unresolved;
+                return PreScanned::Unresolved(None);
             }
         } else {
             let present = if least_pairs >= 2 && projection.is_none() && !*sum_exceeded {
@@ -335,7 +352,7 @@ fn finish_detailed_map(
     }
     if !exceeds(mapped) {
         if cross_check(&active_rows, &active_cols) {
-            return PreScanned::Unresolved;
+            return PreScanned::Unresolved(Some(true));
         }
         let presence = pack_presence(map);
         return PreScanned::UnderMapped { dropped, presence };
@@ -376,7 +393,7 @@ fn finish_compact_presence(
             }
         }
         if cross_check(&active_rows, &active_cols) {
-            return PreScanned::Unresolved;
+            return PreScanned::Unresolved(Some(true));
         }
     }
     if exceeds(mapped) {
@@ -594,8 +611,8 @@ pub(crate) fn pre_scan_bound_pair(
         )
     };
     let res_a = finish(crit_a, checkerboards_exempt_a, &cov_a, 0, None, retain);
-    if matches!(res_a, PreScanned::Unresolved) {
-        return (PreScanned::Unresolved, PreScanned::Unresolved);
+    if matches!(res_a, PreScanned::Unresolved(_)) {
+        return (res_a, PreScanned::Unresolved(None));
     }
     let res_b = finish(
         crit_b,
@@ -689,6 +706,7 @@ impl PatternDetector {
 
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "frame metadata, pre-scanned result, staging, recycled planes and limit predicate"
     )]
     fn apply_prescanned_bound_inner(
@@ -767,6 +785,7 @@ impl PatternDetector {
                     RecentData::Luminance(Arc::clone(luminance)),
                     recycled,
                 );
+                self.recent.0.back_mut().unwrap().mapped = Some(mapped > 0);
                 let mature =
                     self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                 if exceeds(mature) && self.probe.certified(number) != mature {
@@ -796,7 +815,15 @@ impl PatternDetector {
                 };
                 Some((dropped, mapped - mature))
             }
-            PreScanned::Unresolved => {
+            PreScanned::Unresolved(mapped) => {
+                if mapped.is_some() {
+                    self.recent.push(
+                        number,
+                        RecentData::Luminance(Arc::clone(luminance)),
+                        recycled,
+                    );
+                    self.recent.0.back_mut().unwrap().mapped = mapped;
+                }
                 self.last_bound = LastBound::None;
                 None
             }
@@ -1105,6 +1132,9 @@ impl PatternDetector {
             self.last_bound = LastBound::UnderMapped(dropped);
             return Some((dropped, 0));
         }
+        if let Some(back) = self.recent.0.back_mut() {
+            back.mapped = Some(true);
+        }
         let (active_rows, active_cols) = map_active_masks(&self.map, self.width);
         if !exceeds(mapped) {
             if (projected || covered_bounds.any_row_plateau)
@@ -1189,6 +1219,8 @@ impl PatternDetector {
                     RecentData::Luminance(Arc::clone(luminance)),
                     recycled,
                 );
+                self.recent.0.back_mut().unwrap().mapped =
+                    peer.recent.0.back().and_then(|r| r.mapped);
                 Some((Dropped::default(), 0))
             }
             LastBound::UnderMapped(dropped) => {
@@ -1213,6 +1245,7 @@ impl PatternDetector {
                     _ => RecentData::Luminance(Arc::clone(luminance)),
                 };
                 self.recent.push(number, data, recycled);
+                self.recent.0.back_mut().unwrap().mapped = Some(mapped > 0);
                 let mature =
                     self.mature_pixels(number, timeline, end?, bands, staging, recycled, exceeds)?;
                 if exceeds(mature) && self.probe.certified(number) != mature {

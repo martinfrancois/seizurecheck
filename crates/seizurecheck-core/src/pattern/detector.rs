@@ -147,6 +147,10 @@ pub(crate) struct SharedPeer<'a> {
 
 /// One detector and its state.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "detector caches independent fast-path empty/elided/history-only state flags"
+)]
 pub(crate) struct PatternDetector {
     pub(crate) key: DetectorKey,
     /// The pair counts its rule sets ask for, fewest first. The first is `key.least_pairs`.
@@ -178,6 +182,11 @@ pub(crate) struct PatternDetector {
     /// Motion history starts at the first frame with a mapped pattern pixel.
     motion: Option<MotionWindow>,
     pub(crate) history_only: bool,
+    /// When set alongside `history_only`, Pass 1 already proved this frame's pattern map is empty.
+    pub(crate) known_empty_map: bool,
+    /// True when the previous frame skipped `scan_map` via `known_empty_map`, so `last_dropped`
+    /// was not measured and must not be reused on a repeated frame that needs reporting.
+    last_map_elided: bool,
     pub(crate) reuse_min: Option<u32>,
     trial: Option<Box<jump::Trial>>,
     classes: Vec<Class>,
@@ -223,6 +232,8 @@ impl PatternDetector {
             last: vec![0; pixels],
             motion: None,
             history_only: false,
+            known_empty_map: false,
+            last_map_elided: false,
             reuse_min: None,
             trial: None,
             classes: vec![Class::Stationary; tiles.count()],
@@ -320,7 +331,8 @@ impl PatternDetector {
         let critical = self.key.critical_difference;
         // Reusing a verdict here would miss the start of a mature pattern. See
         // docs/adr/0376-reuse-pattern-measurements-on-repeated-pictures.md.
-        let can_reuse_map = same_luminance_as_before && has_before;
+        let can_reuse_map =
+            same_luminance_as_before && has_before && (!self.last_map_elided || self.history_only);
         let synced_peer = shared.filter(|s| s.synced_state).map(|s| s.detector);
         // Stripe claims can expire on a repeat. A synced peer has already
         // advanced its claims, so follow its decision to discard the old sums
@@ -339,12 +351,15 @@ impl PatternDetector {
                 projection.apply(luminance, bands, dot_rows)
             });
             (plane, self.last_dropped)
-        } else if !has_possible_edge {
+        } else if !has_possible_edge || (self.known_empty_map && self.history_only) {
             self.clear_map(has_before);
+            self.last_map_elided = self.known_empty_map && has_possible_edge;
             (luminance, Dropped::default())
         } else if let Some(shared) = shared {
+            self.last_map_elided = false;
             self.copy_map_from(shared.detector, has_before, luminance, bands, dot_rows)
         } else {
+            self.last_map_elided = false;
             self.scan_map(luminance, has_before, bands, chains, samples, dot_rows)
         };
         let turn_from = timeline.oldest_within(number, super::motion::TURN_MEMORY);

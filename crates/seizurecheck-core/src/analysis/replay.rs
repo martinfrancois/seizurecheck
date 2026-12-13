@@ -11,16 +11,131 @@
 //! the whole video in full detail.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use super::pattern_async::BoundStageSnapshot;
 use super::rule_state::{RuleState, frame_pixels};
 use super::stages::VideoWide;
 use super::{AnalysisError, Analyzer, measure_patterns, track_bounds};
-use crate::frame::{Frame, Timestamp};
+use crate::bands::Bands;
+use crate::frame::{Frame, FrameFormat, Timestamp};
 use crate::pattern::{Dropped, MOTION_WINDOW, OwnedMeasured, Timeline, clears_plateau};
 use crate::rule_set::{CriticalDifference, RuleSet};
 use crate::viewing_condition::ViewingCondition;
+
+/// Builds a fresh detailed pattern analyzer for one replay stretch using the caller-supplied
+/// thread pool `bands`. When `trial` is `Some((from, restart))`, starts a validated trial pass
+/// from `from` instead of `stretch.from`.
+fn fresh_pattern_pass_for(
+    rule_sets: &[RuleSet],
+    viewing_condition: ViewingCondition,
+    format: FrameFormat,
+    timeline: &Timeline,
+    stretch: &Stretch,
+    trial: Option<&(u32, Arc<Restart>)>,
+    bands: Arc<Bands>,
+) -> Option<Analyzer> {
+    let mut fresh = Analyzer::new(rule_sets, viewing_condition, format).ok()?;
+    fresh.bands = bands;
+    if let Some((from, restart)) = trial {
+        fresh.take_over(restart)?;
+        fresh.timeline = Some(timeline.first(*from - 1));
+        for stage in &mut fresh.patterns {
+            if let Some(d) = &mut stage.detector {
+                d.trial(*from);
+            }
+        }
+    } else {
+        if let Some(restart) = &stretch.restart {
+            fresh.take_over(restart)?;
+        }
+        fresh.timeline = Some(timeline.first(stretch.from - 1));
+    }
+    Some(fresh)
+}
+
+/// Computes per-stage safe starting frames and the latest safe decode start (`<= trial_from - 1`)
+/// for a trial pass starting at `trial_from`. Simulates `advance_reference`'s `latest`/`recent`
+/// window using Pass 1's `presence` bits (plus any stretch-local witnessed entries), resetting
+/// whenever a full `time_on_screen` gap of empty frames erases all earlier stillness state.
+/// Returns `None` if an un-erased unknown-presence frame requires `witness(&frame)`.
+fn trial_prefix_start(
+    timeline: &Timeline,
+    patterns: &[super::PatternStage],
+    presence: &[u16],
+    local_presence: Option<&BTreeMap<u32, u16>>,
+    stretch_from: u32,
+    trial_from: u32,
+) -> Option<(Vec<u32>, u32)> {
+    if patterns.len() > 8 {
+        return None;
+    }
+    let default_start = trial_from.checked_sub(1)?;
+    if default_start <= stretch_from {
+        return None;
+    }
+    let mut safe_froms = vec![stretch_from; patterns.len()];
+    let mut start = default_start;
+    for (i, stage) in patterns.iter().enumerate() {
+        if stage.detector.is_none() && stage.stand_in.is_none() {
+            continue;
+        }
+        let span = stage.key.time_on_screen;
+        let mut latest = 0_u32;
+        let mut last_non_empty = 0_u32;
+        let mut unresolved = false;
+        let mut safe_from = stretch_from;
+        let mut recent: VecDeque<u32> = VecDeque::new();
+        for n in stretch_from..trial_from {
+            let gap = timeline.oldest_within(n, span);
+            let bits = local_presence
+                .and_then(|m| m.get(&n).copied())
+                .unwrap_or_else(|| presence.get(n as usize).copied().unwrap_or(0));
+            let code = (bits >> (2 * i)) & 3;
+            match code {
+                2 => {
+                    recent.clear();
+                    latest = n;
+                    last_non_empty = n;
+                }
+                1 => {}
+                _ => {
+                    recent.push_back(n);
+                    last_non_empty = n;
+                }
+            }
+            while recent.front().is_some_and(|&k| k + 1 < gap) {
+                recent.pop_front();
+            }
+            if recent.len() > 32 {
+                return None;
+            }
+            let held = latest != 0 && latest + 1 >= gap;
+            if !held && !recent.is_empty() {
+                unresolved = true;
+                recent.clear();
+            }
+            // A full `time_on_screen` gap of proven-empty frames guarantees `!held` and
+            // resets `trial.reference = 0`, erasing all earlier witness dependence.
+            if last_non_empty + 1 < gap {
+                unresolved = false;
+                latest = 0;
+                safe_from = n + 1;
+            }
+            if n + 1 == trial_from
+                && let Some(&oldest_recent) = recent.front()
+            {
+                start = start.min(oldest_recent);
+            }
+        }
+        if unresolved {
+            return None;
+        }
+        safe_froms[i] = safe_from;
+    }
+    (start > stretch_from).then_some((safe_froms, start))
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum WindowEnd {
@@ -105,8 +220,9 @@ struct Stretch {
     /// What the pass takes over, when it starts after frame 1.
     restart: Option<Arc<Restart>>,
     last_inconclusive: u32,
-    /// A later starting point to validate before using its first measurement.
-    trial: Option<(u32, Arc<Restart>)>,
+    /// Progressively earlier trial starting points (shortest first) to validate before falling
+    /// back to `from`.
+    trials: Vec<(u32, Arc<Restart>)>,
     /// The frames read again, from 1 and inclusive: the one before `from` too, for the
     /// luminance it is compared with.
     read: Option<(u32, u32)>,
@@ -230,19 +346,23 @@ impl Ledger {
             last.last_inconclusive = number;
             return;
         }
-        // Leave room for a gap in every tile and two full turn memories.
-        // The check below decides whether the actual history was sufficient.
-        let trial = if number > from + 400 {
-            self.recent
-                .iter()
-                .rev()
-                .find(|(k, _)| *k + 132 <= number)
-                .cloned()
-        } else {
-            None
-        };
+        // Leave room for a gap in every tile and two full turn memories, with progressively
+        // wider fallback trials before replaying from `from`.
+        let mut trials = Vec::new();
+        for &(min_span, dist) in &[(400_u32, 132_u32), (700, 400), (1_300, 900)] {
+            if number > from + min_span
+                && let Some(found) = self
+                    .recent
+                    .iter()
+                    .rev()
+                    .find(|(k, _)| *k + dist <= number && *k > from)
+                && trials.last().is_none_or(|(prev_k, _)| *prev_k != found.0)
+            {
+                trials.push(found.clone());
+            }
+        }
         self.stretches.push(Stretch {
-            trial,
+            trials,
             from,
             restart,
             last_inconclusive: number,
@@ -359,7 +479,7 @@ impl Analyzer {
         while ledger
             .recent
             .front()
-            .is_some_and(|(k, _)| *k + 192 < number)
+            .is_some_and(|(k, _)| *k + 1_100 < number)
         {
             ledger.recent.pop_front();
         }
@@ -523,7 +643,7 @@ impl Analyzer {
         let ledger = self.ledger.as_ref()?;
         let stretch = ledger.stretches.first()?;
         let phase = ledger.phase.as_ref()?;
-        let (trial, _) = stretch.trial.as_ref()?;
+        let (trial, _) = stretch.trials.first()?;
         if phase.from != stretch.from || phase.next < oldest || phase.next >= *trial {
             return None;
         }
@@ -652,7 +772,9 @@ impl Analyzer {
             let ledger = self.ledger.as_mut().unwrap();
             if ledger.retry {
                 ledger.retry = false;
-                ledger.stretches[0].trial = None;
+                if !ledger.stretches[0].trials.is_empty() {
+                    ledger.stretches[0].trials.remove(0);
+                }
                 continue;
             }
             if ledger.failed {
@@ -667,31 +789,51 @@ impl Analyzer {
         }
     }
 
+    /// Returns the latest safe start frame when `stretch` has a trial start whose earlier
+    /// `stretch.from .. start` prefix can advance reference state in memory from Pass 1's
+    /// recorded presence bits without decoding those earlier frames.
+    fn trial_prefix_end(&self, ledger: &Ledger, stretch: &Stretch) -> Option<u32> {
+        if ledger.exact {
+            return None;
+        }
+        let timeline = self.timeline.as_ref()?;
+        let (trial_from, _) = stretch.trials.first()?;
+        trial_prefix_start(
+            timeline,
+            &self.patterns,
+            &ledger.presence,
+            None,
+            stretch.from,
+            *trial_from,
+        )
+        .map(|(_, start)| start)
+    }
+
     /// The stretches of frames to read again, from 1 and inclusive. `stated` is when the
     /// last frame stops being shown, where the file states it.
     pub(super) fn replay_stretches(&mut self, stated: Option<Timestamp>) -> Vec<(u32, u32)> {
         self.flush_async_pattern_bounds();
         self.release_window();
         let frames = self.timeline.as_ref().map_or(0, Timeline::frames);
-        let Some(ledger) = self.ledger.as_deref_mut() else {
+        let Some(mut ledger) = self.ledger.take() else {
             return Vec::new();
         };
         ledger.stated = stated;
         // An open window can have processed only the start of a stretch.
         // The caller gets the whole range, including the preceding picture.
         ledger.next = 0;
-        ledger
-            .stretches
-            .iter_mut()
-            .map(|stretch| {
-                let read = (
-                    stretch.from.saturating_sub(1).max(1),
-                    (stretch.last_inconclusive + 1).min(frames),
-                );
-                stretch.read = Some(read);
-                read
-            })
-            .collect()
+        let mut out = Vec::with_capacity(ledger.stretches.len());
+        for i in 0..ledger.stretches.len() {
+            let first = self
+                .trial_prefix_end(&ledger, &ledger.stretches[i])
+                .unwrap_or_else(|| ledger.stretches[i].from.saturating_sub(1).max(1));
+            let last = (ledger.stretches[i].last_inconclusive + 1).min(frames);
+            let read = (first, last);
+            ledger.stretches[i].read = Some(read);
+            out.push(read);
+        }
+        self.ledger = Some(ledger);
+        out
     }
 
     /// Takes frame `number` again, for a stretch of [`Self::replay_stretches`].
@@ -727,7 +869,39 @@ impl Analyzer {
             if number != first {
                 return None;
             }
-            let analyzer = self.fresh_pattern_pass(ledger, stretch)?;
+            let mut analyzer = self.fresh_pattern_pass(ledger, stretch)?;
+            if !ledger.exact
+                && let Some((trial_from, _)) = stretch.trials.first()
+                && first > stretch.from
+                && let Some((safe_froms, _)) = trial_prefix_start(
+                    timeline,
+                    &self.patterns,
+                    &ledger.presence,
+                    None,
+                    stretch.from,
+                    *trial_from,
+                )
+            {
+                for (i, stage) in analyzer.patterns.iter_mut().enumerate() {
+                    if let Some(d) = &mut stage.detector {
+                        let sfrom = safe_froms.get(i).copied().unwrap_or(stretch.from);
+                        let photo = &analyzer.photometries[stage.key.photometry];
+                        for n in sfrom..first {
+                            let bits = ledger.presence.get(n as usize).copied().unwrap_or(0);
+                            let code = if i < 8 { (bits >> (2 * i)) & 3 } else { 0 };
+                            let mapped = code == 2;
+                            d.advance_reference(
+                                n,
+                                Ok(mapped),
+                                timeline,
+                                &analyzer.bands,
+                                &mut analyzer.pattern_staging,
+                                &photo.photometer,
+                            );
+                        }
+                    }
+                }
+            }
             ledger.run = Some(Run {
                 analyzer: Box::new(analyzer),
                 kept: Vec::new(),
@@ -736,10 +910,12 @@ impl Analyzer {
         }
         let needs_area = ledger.waits_for(number - 1);
         let current = ledger.waits_for(number);
+        let bits = ledger.presence.get(number as usize).copied().unwrap_or(0);
         let run = ledger.run.as_mut()?;
-        for stage in &mut run.analyzer.patterns {
+        for (i, stage) in run.analyzer.patterns.iter_mut().enumerate() {
             if let Some(detector) = stage.detector.as_mut() {
                 detector.history_only = !current;
+                detector.known_empty_map = !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
             }
         }
         if run.expected != number || frame.format() != &self.format {
@@ -748,7 +924,7 @@ impl Analyzer {
         run.expected += 1;
         let mut measures = number >= stretch.from;
         if !ledger.exact
-            && let Some((from, _)) = &stretch.trial
+            && let Some((from, _)) = stretch.trials.first()
             && number < *from
         {
             if measures {
@@ -793,7 +969,7 @@ impl Analyzer {
         // A trial must settle strictly before the two turn memories
         // preceding its first request. Stop as soon as that becomes impossible.
         if !ledger.exact
-            && stretch.trial.is_some()
+            && !stretch.trials.is_empty()
             && let Some((requested, deadline)) = ledger
                 .backlog
                 .front()
@@ -840,26 +1016,17 @@ impl Analyzer {
 
     /// Prepare the detailed pass at the chosen start with its original photometry.
     fn fresh_pattern_pass(&self, ledger: &Ledger, stretch: &Stretch) -> Option<Self> {
-        let mut fresh = Self::new(&ledger.rule_sets, ledger.viewing_condition, self.format).ok()?;
-        fresh.bands = Arc::clone(&self.bands);
         let timeline = self.timeline.as_ref()?;
-        if !ledger.exact
-            && let Some((from, restart)) = &stretch.trial
-        {
-            fresh.take_over(restart)?;
-            fresh.timeline = Some(timeline.first(*from - 1));
-            for stage in &mut fresh.patterns {
-                if let Some(d) = &mut stage.detector {
-                    d.trial(*from);
-                }
-            }
-        } else {
-            if let Some(restart) = &stretch.restart {
-                fresh.take_over(restart)?;
-            }
-            fresh.timeline = Some(timeline.first(stretch.from - 1));
-        }
-        Some(fresh)
+        let trial = (!ledger.exact).then(|| stretch.trials.first()).flatten();
+        fresh_pattern_pass_for(
+            &ledger.rule_sets,
+            ledger.viewing_condition,
+            self.format,
+            timeline,
+            stretch,
+            trial,
+            Arc::clone(&self.bands),
+        )
     }
 
     pub(super) fn allow_retry(&mut self) {
@@ -873,18 +1040,34 @@ impl Analyzer {
     }
 
     pub(super) fn retry_stretches(&mut self) -> Vec<(u32, u32)> {
-        let Some(ledger) = self.ledger.as_mut() else {
+        let frames = self.timeline.as_ref().map_or(0, Timeline::frames);
+        let Some(mut ledger) = self.ledger.take() else {
             return vec![];
         };
         if !ledger.retry {
+            self.ledger = Some(ledger);
             return vec![];
         }
         ledger.retry = false;
-        ledger.exact = true;
-        ledger.stretches[ledger.next..]
+        let next = ledger.next;
+        if next < ledger.stretches.len() {
+            if !ledger.stretches[next].trials.is_empty() {
+                ledger.stretches[next].trials.remove(0);
+            }
+            let first = self
+                .trial_prefix_end(&ledger, &ledger.stretches[next])
+                .unwrap_or_else(|| ledger.stretches[next].from.saturating_sub(1).max(1));
+            let last = (ledger.stretches[next].last_inconclusive + 1).min(frames);
+            ledger.stretches[next].read = Some((first, last));
+        } else {
+            ledger.exact = true;
+        }
+        let out = ledger.stretches[next..]
             .iter()
             .filter_map(|s| s.read)
-            .collect()
+            .collect();
+        self.ledger = Some(ledger);
+        out
     }
 
     fn take_over(&mut self, restart: &Restart) -> Option<()> {
@@ -982,6 +1165,506 @@ impl Analyzer {
             }
             ledger.backlog.pop_front();
         }
+    }
+
+    /// Number of replay stretches currently pending after Pass 1.
+    pub(super) fn pending_replay_stretch_count(&mut self) -> usize {
+        self.flush_async_pattern_bounds();
+        self.release_window();
+        self.ledger.as_ref().map_or(0, |l| l.stretches.len())
+    }
+
+    /// Replays all independent pattern stretches concurrently across `workers` threads,
+    /// sharing `self.bands` so Rayon automatically load-balances across all P- and E-cores
+    /// and expands remaining long stretches to the full thread pool. Returns `true` when
+    /// parallel replay ran here.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parallel stretch scheduler owns the shared ledger, work queue, and worker merge"
+    )]
+    pub(super) fn replay_stretches_parallel<R, MakeReader, ReadStretch, Verify>(
+        &mut self,
+        stated: Option<Timestamp>,
+        workers: usize,
+        make_reader: &MakeReader,
+        read_stretch: &ReadStretch,
+        verify: &Verify,
+    ) -> bool
+    where
+        MakeReader: Fn() -> R + Sync,
+        ReadStretch: Fn(
+                &mut R,
+                u64,
+                u64,
+                Option<Timestamp>,
+                &dyn Fn(u64) -> bool,
+                &mut dyn FnMut(u64, Option<Frame>) -> bool,
+            ) + Sync,
+        Verify: Fn(u64, &Frame) -> bool + Sync,
+    {
+        struct StretchOutcome {
+            replayed: Vec<(u32, Replayed)>,
+            measured_end: Option<i128>,
+            failed: bool,
+        }
+
+        enum Attempt {
+            Done(StretchOutcome),
+            Retry,
+        }
+
+        self.flush_async_pattern_bounds();
+        self.release_window();
+        let Some(timeline) = self.timeline.as_ref() else {
+            return false;
+        };
+        let Some(mut ledger) = self.ledger.take() else {
+            return false;
+        };
+        if ledger.stretches.len() <= 1 || workers <= 1 {
+            self.ledger = Some(ledger);
+            return false;
+        }
+        ledger.stated = stated;
+        ledger.next = 0;
+        let frames = timeline.frames();
+        let format = self.format;
+        let shared_bands = Arc::clone(&self.bands);
+        let worker_count = workers.min(ledger.stretches.len());
+
+        // Order stretches longest-first (LPT) across the shared worker pool.
+        let stretch_plans: Vec<(usize, u32, u32)> = ledger
+            .stretches
+            .iter()
+            .enumerate()
+            .map(|(idx, stretch)| {
+                let full_first = stretch.from.saturating_sub(1).max(1);
+                let last = (stretch.last_inconclusive + 1).min(frames);
+                (idx, full_first, last)
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..stretch_plans.len()).collect();
+        order.sort_by_key(|&i| {
+            let (_, full_first, last) = stretch_plans[i];
+            std::cmp::Reverse(last.saturating_sub(full_first))
+        });
+
+        let rule_sets = ledger.rule_sets.as_slice();
+        let viewing_condition = ledger.viewing_condition;
+        let ledger_stated = ledger.stated;
+        let ledger_exact = ledger.exact;
+        let stretches = ledger.stretches.as_slice();
+        let backlog = &ledger.backlog;
+        let presence = ledger.presence.as_slice();
+        let patterns_ref = self.patterns.as_slice();
+        let active_stage_mask: u16 =
+            patterns_ref
+                .iter()
+                .take(8)
+                .enumerate()
+                .fold(0_u16, |acc, (i, stage)| {
+                    if stage.detector.is_some() || stage.stand_in.is_some() {
+                        acc | (3 << (2 * i))
+                    } else {
+                        acc
+                    }
+                });
+        let waits_for = |number: u32| -> bool {
+            let Some(front) = backlog.front() else {
+                return false;
+            };
+            number
+                .checked_sub(front.number)
+                .and_then(|offset| backlog.get(usize::try_from(offset).ok()?))
+                .is_some_and(|entry| entry.number == number && entry.bounds.is_none())
+        };
+
+        let run_attempt = |reader: &mut R,
+                           worker_bands: &Arc<Bands>,
+                           stretch: &Stretch,
+                           trial: Option<&(u32, Arc<Restart>)>,
+                           safe_froms: Option<&[u32]>,
+                           first: u32,
+                           last: u32,
+                           local_presence: &mut BTreeMap<u32, u16>|
+         -> Attempt {
+            let Some(mut fresh) = fresh_pattern_pass_for(
+                rule_sets,
+                viewing_condition,
+                format,
+                timeline,
+                stretch,
+                trial,
+                Arc::clone(worker_bands),
+            ) else {
+                return Attempt::Done(StretchOutcome {
+                    replayed: Vec::new(),
+                    measured_end: None,
+                    failed: true,
+                });
+            };
+            if trial.is_some()
+                && first > stretch.from
+                && let Some(sfroms) = safe_froms
+            {
+                for (i, stage) in fresh.patterns.iter_mut().enumerate() {
+                    if let Some(d) = &mut stage.detector {
+                        let sfrom = sfroms.get(i).copied().unwrap_or(stretch.from);
+                        let photo = &fresh.photometries[stage.key.photometry];
+                        for n in sfrom..first {
+                            let bits = local_presence
+                                .get(&n)
+                                .copied()
+                                .unwrap_or_else(|| presence.get(n as usize).copied().unwrap_or(0));
+                            let code = if i < 8 { (bits >> (2 * i)) & 3 } else { 0 };
+                            let mapped = code == 2;
+                            d.advance_reference(
+                                n,
+                                Ok(mapped),
+                                timeline,
+                                &fresh.bands,
+                                &mut fresh.pattern_staging,
+                                &photo.photometer,
+                            );
+                        }
+                    }
+                }
+            }
+            let first_entry_due = if trial.is_some() {
+                backlog
+                    .iter()
+                    .find(|entry| {
+                        entry.number >= stretch.from
+                            && entry.number <= last
+                            && entry.bounds.is_none()
+                    })
+                    .map(|entry| {
+                        (
+                            entry.number,
+                            crate::pattern::PatternDetector::history_due(entry.number, timeline),
+                        )
+                    })
+            } else {
+                None
+            };
+            let trial_from = trial.map(|(f, _)| *f);
+            let local_snapshot = local_presence.clone();
+            let need_frame = |pos: u64| -> bool {
+                let Some(tfrom) = trial_from else {
+                    return true;
+                };
+                let Ok(num) = u32::try_from(pos + 1) else {
+                    return true;
+                };
+                if num + 1 >= tfrom || num < stretch.from || patterns_ref.len() > 8 {
+                    return true;
+                }
+                let bits = local_snapshot
+                    .get(&num)
+                    .copied()
+                    .unwrap_or_else(|| presence.get(num as usize).copied().unwrap_or(0));
+                for i in 0..patterns_ref.len() {
+                    if active_stage_mask & (3 << (2 * i)) != 0 {
+                        let code = (bits >> (2 * i)) & 3;
+                        if code != 1 && code != 2 {
+                            return true;
+                        }
+                    }
+                }
+                false
+            };
+            let mut expected = first;
+            let mut kept = Vec::new();
+            let mut replayed = Vec::new();
+            let mut measured_end = None;
+            let mut needs_retry = false;
+            let mut failed = false;
+            let first_ts = (first >= 1 && first <= frames).then(|| timeline.timestamp(first));
+            read_stretch(
+                reader,
+                u64::from(first - 1),
+                u64::from(last - 1),
+                first_ts,
+                &need_frame,
+                &mut |position, maybe_frame| {
+                    let Some(number) = position.checked_add(1).and_then(|n| u32::try_from(n).ok())
+                    else {
+                        failed = true;
+                        return false;
+                    };
+                    if number != expected || number == 0 || number > frames {
+                        failed = true;
+                        return false;
+                    }
+                    let bits = local_presence
+                        .get(&number)
+                        .copied()
+                        .unwrap_or_else(|| presence.get(number as usize).copied().unwrap_or(0));
+                    if maybe_frame.is_none() {
+                        // Pre-trial frame skipped by reader because every active stage had known presence.
+                        let Some(tfrom) = trial_from else {
+                            failed = true;
+                            return false;
+                        };
+                        if number + 1 >= tfrom {
+                            failed = true;
+                            return false;
+                        }
+                        expected += 1;
+                        if number >= stretch.from {
+                            for (i, stage) in fresh.patterns.iter_mut().enumerate() {
+                                if let Some(d) = &mut stage.detector {
+                                    let code = if i < 8 { (bits >> (2 * i)) & 3 } else { 0 };
+                                    if code != 1 && code != 2 {
+                                        failed = true;
+                                        return false;
+                                    }
+                                    let photo = &fresh.photometries[stage.key.photometry];
+                                    d.advance_reference(
+                                        number,
+                                        Ok(code == 2),
+                                        timeline,
+                                        &fresh.bands,
+                                        &mut fresh.pattern_staging,
+                                        &photo.photometer,
+                                    );
+                                }
+                            }
+                        }
+                        return true;
+                    }
+                    let frame = maybe_frame.expect("checked Some above");
+                    if frame.timestamp() != timeline.timestamp(number)
+                        || frame.format() != &format
+                        || !verify(position, &frame)
+                    {
+                        failed = true;
+                        return false;
+                    }
+                    let needs_area = waits_for(number - 1);
+                    let current = waits_for(number);
+                    for (i, stage) in fresh.patterns.iter_mut().enumerate() {
+                        if let Some(detector) = stage.detector.as_mut() {
+                            detector.history_only = !current;
+                            detector.known_empty_map =
+                                !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
+                        }
+                    }
+                    expected += 1;
+                    let mut measures = number >= stretch.from;
+                    if let Some(tfrom) = trial_from
+                        && number < tfrom
+                    {
+                        if measures {
+                            let mut saved = None;
+                            for (i, stage) in fresh.patterns.iter_mut().enumerate() {
+                                if let Some(d) = &mut stage.detector {
+                                    let photo = &fresh.photometries[stage.key.photometry];
+                                    let code = if i < 8 { (bits >> (2 * i)) & 3 } else { 0 };
+                                    let mut noted: Vec<(u32, bool)> = Vec::new();
+                                    d.advance_reference_noting(
+                                        number,
+                                        match code {
+                                            1 => Ok(false),
+                                            2 => Ok(true),
+                                            _ => {
+                                                Err(Arc::clone(saved.get_or_insert_with(|| {
+                                                    Arc::new(frame.clone())
+                                                })))
+                                            }
+                                        },
+                                        timeline,
+                                        &fresh.bands,
+                                        &mut fresh.pattern_staging,
+                                        &photo.photometer,
+                                        &mut |k, found| noted.push((k, found)),
+                                    );
+                                    if i < 8 {
+                                        for (k, found) in noted {
+                                            let base = local_presence
+                                                .get(&k)
+                                                .copied()
+                                                .unwrap_or_else(|| {
+                                                    presence.get(k as usize).copied().unwrap_or(0)
+                                                });
+                                            let updated = (base & !(3 << (2 * i)))
+                                                | ((1 + u16::from(found)) << (2 * i));
+                                            local_presence.insert(k, updated);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if number + 1 < tfrom {
+                            return true;
+                        }
+                        measures = false;
+                    }
+                    if measures && !needs_area {
+                        for stage in &mut fresh.patterns {
+                            if let Some(detector) = stage.detector.as_mut() {
+                                detector.skip_area();
+                            }
+                        }
+                    }
+                    if fresh
+                        .analyse_patterns(&frame, measures.then_some(&mut kept))
+                        .is_err()
+                    {
+                        failed = true;
+                        return false;
+                    }
+                    if let Some((requested, deadline)) = first_entry_due
+                        && (number + 1 == deadline || number == requested)
+                    {
+                        let valid = fresh
+                            .patterns
+                            .iter()
+                            .filter_map(|s| s.detector.as_ref())
+                            .all(|d| d.history_settled_before(deadline));
+                        if !valid {
+                            needs_retry = true;
+                            return false;
+                        }
+                    }
+                    if number == last && number == frames {
+                        if fresh.end_patterns(ledger_stated, &mut kept).is_err() {
+                            failed = true;
+                            return false;
+                        }
+                        measured_end = fresh.timeline.as_ref().map(Timeline::end_of_newest);
+                    }
+                    for item in std::mem::take(&mut kept) {
+                        if let Some(measured) = item.number()
+                            && waits_for(measured)
+                        {
+                            replayed.push((measured, item));
+                        }
+                    }
+                    true
+                },
+            );
+            if needs_retry {
+                return Attempt::Retry;
+            }
+            if expected != last + 1 {
+                failed = true;
+            }
+            Attempt::Done(StretchOutcome {
+                replayed,
+                measured_end,
+                failed,
+            })
+        };
+
+        let queue = Mutex::new(VecDeque::from(order));
+        let outcomes = Mutex::new(Vec::with_capacity(stretch_plans.len()));
+        thread::scope(|scope| {
+            for _ in 0..worker_count {
+                let queue = &queue;
+                let outcomes = &outcomes;
+                let stretch_plans = &stretch_plans;
+                let run_attempt = &run_attempt;
+                let worker_bands = Arc::clone(&shared_bands);
+                scope.spawn(move || {
+                    let mut reader = make_reader();
+                    loop {
+                        let next_idx = queue
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .pop_front();
+                        let Some(plan_idx) = next_idx else {
+                            break;
+                        };
+                        let (stretch_idx, full_first, last) = stretch_plans[plan_idx];
+                        let stretch = &stretches[stretch_idx];
+                        let mut local_presence = BTreeMap::new();
+                        let mut settled_outcome = None;
+                        let full_len = last - full_first + 1;
+                        if !ledger_exact {
+                            for (ti, trial) in stretch.trials.iter().enumerate() {
+                                let prefix = trial_prefix_start(
+                                    timeline,
+                                    patterns_ref,
+                                    presence,
+                                    Some(&local_presence),
+                                    stretch.from,
+                                    trial.0,
+                                );
+                                // On long stretches whose short trial cannot skip its prefix,
+                                // jump directly to the wider trial to avoid decoding twice.
+                                if ti == 0
+                                    && prefix.is_none()
+                                    && full_len >= 900
+                                    && stretch.trials.len() > 1
+                                {
+                                    continue;
+                                }
+                                let (safe_froms, tf) = match prefix {
+                                    Some((sf, start)) => (Some(sf), start),
+                                    None => (None, full_first),
+                                };
+                                if let Attempt::Done(done) = run_attempt(
+                                    &mut reader,
+                                    &worker_bands,
+                                    stretch,
+                                    Some(trial),
+                                    safe_froms.as_deref(),
+                                    tf,
+                                    last,
+                                    &mut local_presence,
+                                ) {
+                                    settled_outcome = Some(done);
+                                    break;
+                                }
+                            }
+                        }
+                        let outcome = settled_outcome.unwrap_or_else(|| {
+                            match run_attempt(
+                                &mut reader,
+                                &worker_bands,
+                                stretch,
+                                None,
+                                None,
+                                full_first,
+                                last,
+                                &mut local_presence,
+                            ) {
+                                Attempt::Done(done) => done,
+                                Attempt::Retry => StretchOutcome {
+                                    replayed: Vec::new(),
+                                    measured_end: None,
+                                    failed: true,
+                                },
+                            }
+                        });
+                        outcomes
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(outcome);
+                    }
+                });
+            }
+        });
+
+        let outcomes = outcomes
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for outcome in outcomes {
+            if outcome.failed {
+                ledger.failed = true;
+            }
+            if let Some(end) = outcome.measured_end {
+                ledger.measured_end = Some(end);
+            }
+            for (measured, item) in outcome.replayed {
+                ledger.replayed.insert(measured, item);
+            }
+        }
+        ledger.next = ledger.stretches.len();
+        self.ledger = Some(ledger);
+        self.drain_ledger();
+        true
     }
 
     /// Whether every held-back result reached the rule sets. Drops what the replay kept.

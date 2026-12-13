@@ -322,11 +322,13 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                 );
                 if shortcut && large(&res) {
                     for item in &mut prescanned {
-                        *item = Some(PreScanned::Unresolved);
+                        let known = item.as_ref().and_then(PreScanned::known_mapped);
+                        *item = Some(PreScanned::Unresolved(known));
                     }
+                    prescanned[stage_idx] = Some(PreScanned::Unresolved(res.known_mapped()));
                     break;
                 }
-                let unresolved = matches!(res, PreScanned::Unresolved);
+                let unresolved = matches!(res, PreScanned::Unresolved(_));
                 prescanned[stage_idx] = Some(res);
                 if unresolved {
                     break;
@@ -362,12 +364,15 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                 );
                 if shortcut && (large(&res_a) || large(&res_b)) {
                     for item in &mut prescanned {
-                        *item = Some(PreScanned::Unresolved);
+                        let known = item.as_ref().and_then(PreScanned::known_mapped);
+                        *item = Some(PreScanned::Unresolved(known));
                     }
+                    prescanned[first_idx] = Some(PreScanned::Unresolved(res_a.known_mapped()));
+                    prescanned[second_idx] = Some(PreScanned::Unresolved(res_b.known_mapped()));
                     break;
                 }
-                let unresolved = matches!(res_a, PreScanned::Unresolved)
-                    || matches!(res_b, PreScanned::Unresolved);
+                let unresolved = matches!(res_a, PreScanned::Unresolved(_))
+                    || matches!(res_b, PreScanned::Unresolved(_));
                 prescanned[first_idx] = Some(res_a);
                 prescanned[second_idx] = Some(res_b);
                 if unresolved {

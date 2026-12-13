@@ -129,17 +129,30 @@ fn supported_curves_open_and_preserve_constant_luminance_planes() {
             assert_eq!(format.colour.transfer, Transfer::SdrVideo, "{name}");
             assert_eq!(format.colour.range, range, "{name}");
             assert_eq!(format.colour.matrix, Matrix::Bt2020Constant, "{name}");
-            let Pixels::PlanarYCbCr {
-                y,
-                cb,
-                cr,
-                subsampling,
-            } = frame.pixels()
-            else {
-                panic!("{name}: expected planar YCbCr");
+            let (subsampling, planes): (_, [Vec<u16>; 3]) = match frame.pixels() {
+                Pixels::PlanarYCbCr {
+                    y,
+                    cb,
+                    cr,
+                    subsampling,
+                } => (*subsampling, [y.clone(), cb.clone(), cr.clone()]),
+                Pixels::PlanarYCbCr8 {
+                    y,
+                    cb,
+                    cr,
+                    subsampling,
+                } => (
+                    *subsampling,
+                    [
+                        y.iter().copied().map(u16::from).collect(),
+                        cb.iter().copied().map(u16::from).collect(),
+                        cr.iter().copied().map(u16::from).collect(),
+                    ],
+                ),
+                Pixels::PackedRgb(_) => panic!("{name}: expected planar YCbCr"),
             };
-            assert_eq!(*subsampling, ChromaSubsampling::Cs444, "{name}");
-            for (plane, component) in [y, cb, cr].into_iter().zip(0..3) {
+            assert_eq!(subsampling, ChromaSubsampling::Cs444, "{name}");
+            for (plane, component) in planes.iter().zip(0..3) {
                 assert_eq!(plane.len(), 128, "{name}");
                 for row in plane.as_chunks::<16>().0 {
                     for (actual, expected) in row.iter().zip(samples) {

@@ -689,6 +689,7 @@ impl ChromaticityDistance {
     ///
     /// The distance is compared exactly, on the fractions u' and v' are,
     /// see `docs/adr/0210-red-distances-are-compared-on-the-exact-fractions.md`.
+    #[inline]
     #[must_use]
     pub fn separates(
         self,
@@ -704,6 +705,12 @@ impl ChromaticityDistance {
         {
             return far;
         }
+        self.separates_wide(one, other)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn separates_wide(self, one: ExactChromaticity, other: ExactChromaticity) -> bool {
         // `distance^2 = n / d^2` against `(numerator / denominator)^2`,
         // cross-multiplied: `n * denominator^2` against
         // `(numerator * d)^2`. With `n` below 2^205 and `d` below 2^102 both

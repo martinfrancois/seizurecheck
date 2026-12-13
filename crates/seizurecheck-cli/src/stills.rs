@@ -103,6 +103,10 @@ impl Pictures {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "reads uncached stills via keyframe seeking with verified sequential fallback"
+)]
 pub(super) fn read_with_cache(
     path: &Path,
     options: &Options,
@@ -111,6 +115,7 @@ pub(super) fn read_with_cache(
     wanted: &[Wanted],
     mut saved: Pictures,
 ) -> Result<Vec<Still>, NoVerdict> {
+    const SEEK_THRESHOLD: u64 = 250;
     let mut images = BTreeMap::new();
     for still in wanted {
         if let Some((timestamp, image)) = saved.images.remove(&still.frame.frame)
@@ -120,37 +125,101 @@ pub(super) fn read_with_cache(
         }
     }
     drop(saved);
-    let last = wanted
-        .iter()
-        .filter(|s| !images.contains_key(&s.frame.frame))
-        .map(|s| s.frame.frame)
-        .max();
-    if let Some(last) = last {
-        let mut starts = BTreeMap::new();
-        for still in wanted {
-            starts
+    let mut missing = BTreeMap::new();
+    for still in wanted {
+        if !images.contains_key(&still.frame.frame) {
+            missing
                 .entry(still.frame.frame)
                 .or_insert(still.frame.timestamp);
         }
+    }
+    if let Some((&last, _)) = missing.last_key_value() {
         let mut video = PresentedVideo::open_with(path, options, presentation)
             .map_err(|error| NoVerdict::file(path, error))?;
-        for index in 0..=last {
-            let Some(frame) = video.next() else {
-                break;
-            };
-            let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
-            if let Some(&timestamp) = starts.get(&index) {
-                if frame.timestamp() != timestamp
-                    || expected.and_then(|state| state.source_at(index))
-                        != video.state().and_then(|state| state.source_at(index))
-                {
+        let can_seek = presentation == Presentation::StoredPictures && expected.is_none();
+        let mut position = 0_u64;
+        if can_seek {
+            let mut fell_back = false;
+            for (&target_index, &timestamp) in &missing {
+                if target_index.saturating_sub(position) >= SEEK_THRESHOLD {
+                    if let Some(frame) = video.seek_replay_to(timestamp) {
+                        if frame.timestamp() != timestamp {
+                            return Err(NoVerdict::file(
+                                path,
+                                "the second reading of the file, for the still frames, gave \
+                                 another frame at a failure than the analysis read",
+                            ));
+                        }
+                        images.entry(target_index).or_insert_with(|| scaled(&frame));
+                        position = target_index + 1;
+                        continue;
+                    }
+                    fell_back = true;
+                    break;
+                }
+                while position < target_index {
+                    let Some(frame) = video.next() else {
+                        break;
+                    };
+                    frame.map_err(|error| NoVerdict::file(path, error))?;
+                    position += 1;
+                }
+                if position != target_index {
+                    break;
+                }
+                let Some(frame) = video.next() else {
+                    break;
+                };
+                let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                if frame.timestamp() != timestamp {
                     return Err(NoVerdict::file(
                         path,
                         "the second reading of the file, for the still frames, gave another frame \
-                     at a failure than the analysis read",
+                         at a failure than the analysis read",
                     ));
                 }
-                images.entry(index).or_insert_with(|| scaled(&frame));
+                images.entry(target_index).or_insert_with(|| scaled(&frame));
+                position += 1;
+            }
+            if fell_back {
+                video = PresentedVideo::open_with(path, options, presentation)
+                    .map_err(|error| NoVerdict::file(path, error))?;
+                for index in 0..=last {
+                    let Some(frame) = video.next() else {
+                        break;
+                    };
+                    let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                    if let Some(&timestamp) = missing.get(&index) {
+                        if frame.timestamp() != timestamp {
+                            return Err(NoVerdict::file(
+                                path,
+                                "the second reading of the file, for the still frames, gave \
+                                 another frame at a failure than the analysis read",
+                            ));
+                        }
+                        images.entry(index).or_insert_with(|| scaled(&frame));
+                    }
+                }
+            }
+        } else {
+            for index in 0..=last {
+                let Some(frame) = video.next() else {
+                    break;
+                };
+                let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                if let Some(&timestamp) = missing.get(&index) {
+                    if frame.timestamp() != timestamp
+                        || expected.and_then(|state| state.source_at(index))
+                            != video.state().and_then(|state| state.source_at(index))
+                    {
+                        return Err(NoVerdict::file(
+                            path,
+                            "the second reading of the file, for the still frames, gave another \
+                             frame at a failure than the analysis read",
+                        ));
+                    }
+                    images.entry(index).or_insert_with(|| scaled(&frame));
+                }
             }
         }
     }

@@ -21,11 +21,17 @@ fn microseconds(timestamp: Timestamp) -> i64 {
 /// Whether a frame is white: the mean of its luma samples, which the encoder keeps near 235 or
 /// 16, is above the middle.
 fn white(pixels: &Pixels) -> bool {
-    let Pixels::PlanarYCbCr { y, .. } = pixels else {
-        panic!("a Y'CbCr frame");
-    };
-    let sum: u64 = y.iter().map(|&sample| u64::from(sample)).sum();
-    sum / y.len() as u64 > 125
+    match pixels {
+        Pixels::PlanarYCbCr { y, .. } => {
+            let sum: u64 = y.iter().map(|&sample| u64::from(sample)).sum();
+            sum / y.len() as u64 > 125
+        }
+        Pixels::PlanarYCbCr8 { y, .. } => {
+            let sum: u64 = y.iter().map(|&sample| u64::from(sample)).sum();
+            sum / y.len() as u64 > 125
+        }
+        Pixels::PackedRgb(_) => panic!("a Y'CbCr frame"),
+    }
 }
 
 /// The start of every frame in microseconds, whether it is white, and the end of the last
@@ -127,4 +133,38 @@ fn a_fragmented_file_with_negative_composition_offsets_gets_no_verdict() {
          moves the times of the frames by an amount seizurecheck does not know and seizurecheck cannot \
          apply the track's edit list"
     );
+}
+
+#[test]
+fn seek_replay_matches_sequential_frames_for_plain_and_edit_list_mp4() {
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    for name in [
+        "h264-420-8-bt709.mp4",
+        "edit-list-starting-and-ending-inside-a-frame.mp4",
+    ] {
+        let all: Vec<_> =
+            PresentedVideo::open_with(fixture(name), &once(), Presentation::StoredPictures)
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+        assert!(all.len() >= 6, "{name}");
+        for &target_idx in &[3, all.len() - 2, all.len() - 1] {
+            let mut video =
+                PresentedVideo::open_with(fixture(name), &once(), Presentation::StoredPictures)
+                    .unwrap();
+            let got = video
+                .seek_replay_to(all[target_idx].timestamp())
+                .unwrap_or_else(|| panic!("{name}: seek to index {target_idx} failed"));
+            assert_eq!(got, all[target_idx], "{name}: mismatch at {target_idx}");
+            if target_idx + 1 < all.len() {
+                let next = video.next().expect("following frame").unwrap();
+                assert_eq!(
+                    next,
+                    all[target_idx + 1],
+                    "{name}: mismatch after {target_idx}"
+                );
+            }
+        }
+    }
 }
