@@ -54,8 +54,10 @@ Close by hand with `gh issue close <number> --reason "not planned" --comment "..
 The status is only worth reading when everyone who works on an issue moves it. Do each step at
 the moment it happens, not at the end.
 
-1. Before the first change, take the issue: `ci/issue.sh start <number>`. It assigns the account
-   you act as and sets In progress. A coding agent
+1. Before the first change, check that the issue is ready. If you already hold it, skip
+   `ci/issue.sh start <number>` to avoid a second claim. Otherwise run that command and wait
+   for assignment. With maintainer access it assigns the account you act as and sets
+   In progress. A coding agent
    assigns the account it acts as, so an agent that works for the maintainer assigns the maintainer.
    The command refuses an issue that somebody else holds, that has `blocked`, or that waits for an
    open issue.
@@ -75,7 +77,7 @@ the moment it happens, not at the end.
    reports nothing.
 
 An account that may not assign people or set a status cannot do these steps itself. Such an
-account claims the issue with `/take`, as
+account claims an available issue with `/take`, as
 [CONTRIBUTING.md](../../CONTRIBUTING.md#solve-an-issue) says: the claim bot assigns it when the
 issue has `help wanted` and nobody holds it, and otherwise replies with the
 reason. `ci/issue.sh start <number> "<note>"` writes that `/take` comment for such an account,
@@ -188,13 +190,22 @@ Decide whether the proposed change serves the project's users and fits its scope
    overlap before closing as Duplicate. For an unwanted change, explain the project decision
    and close as Not planned. When the evidence is insufficient, ask the specific questions that
    would settle the decision. Keep the issue in Backlog with `needs triage` and revisit it after
-   the reporter replies. Remove the intake label when closing or accepting a report.
+   the reporter replies. Remove the intake label when closing a report.
 2. Otherwise set one priority, one size, the labels that fit, and `blocked` with its reason or a
    "blocked by" link where it waits, as for any other issue. Make the title or the body clearer
    where a reader would have to guess.
-3. Remove `needs triage` last. In the same edit, add `help wanted` only when the issue
-   is ready and an outside contributor can complete it. Add `good first issue` if appropriate.
-4. Run `ci/issue.sh status <number>` and `ci/issue.sh audit`. The issue workflow also
+3. Check the bug report's **Implementation** box and comments for offers to work on the issue.
+   For an approved feature, check the linked Ideas discussion too. A clear offer counts
+   without `/take`. Check assignees, closing pull requests and the three-open-issue limit.
+   Preserve active claims.
+4. Remove `needs triage` last. In the same edit, add `help wanted` only when the issue
+   is ready and an outside contributor can complete it. Only for that work, assign the
+   first eligible volunteer before or in that edit so a later `/take` cannot claim it first.
+   Add `good first issue` if appropriate.
+5. Verify the assignment, then tag the volunteer, thank them and confirm what was accepted
+   and assigned. Skip a confirmation the claim bot already sent. If someone cannot take it,
+   tell them why and point them to available work. See [ADR 0399](../adr/0399-volunteering-during-triage.md).
+6. Run `ci/issue.sh status <number>` and `ci/issue.sh audit`. The issue workflow also
    sets the status when the labels change.
 
 ## Creating an issue

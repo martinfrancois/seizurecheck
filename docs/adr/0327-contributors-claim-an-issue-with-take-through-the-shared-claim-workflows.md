@@ -9,6 +9,7 @@ informed: [Future maintainers and coding agents working on this repository]
 # Contributors claim an issue with /take through the shared claim workflows
 
 Narrowed by [ADR 0388](0388-todo-and-contributor-eligibility.md), which separates readiness to start from eligibility for outside contributions.
+Narrowed by [ADR 0399](0399-volunteering-during-triage.md), which allows assignment during triage when someone has already volunteered.
 
 ## Context and Problem Statement
 

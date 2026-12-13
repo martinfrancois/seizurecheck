@@ -749,7 +749,8 @@ How the work is run:
 - [ADR 0357](adr/0357-breaking-changes-stay-allowed-until-1-0-0.md): breaking changes stay allowed
   until the maintainer declares 1.0.0, and each one is marked in the version and the changelog
 - [ADR 0327](adr/0327-contributors-claim-an-issue-with-take-through-the-shared-claim-workflows.md):
-  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388
+  contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388 and ADR 0399
+- [ADR 0399](adr/0399-volunteering-during-triage.md) records when a maintainer assigns a volunteer during triage.
 - [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
   the pull request template and the issue forms ask for the AI prompts, and an outside
   contributor's pull request waits until its author ticks the understanding box

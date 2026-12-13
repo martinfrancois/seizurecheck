@@ -6,7 +6,7 @@
 
 ## Linked issue
 
-<!-- For an existing issue, comment /take and wait for assignment. Use "Part of #123" for partial work. For a small fix without an issue, write "None". -->
+<!-- For an existing issue, wait for assignment. Use /take if it is still available. Use "Part of #123" for partial work. For a small fix without an issue, write "None". -->
 - Closes #
 
 ## Behaviour a user can see

@@ -10,7 +10,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 ## Before opening a pull request
 
 - For an existing issue, check the assignees and open pull requests first. Contributors use
-  `/take` and wait for assignment. See [Solve an issue](CONTRIBUTING.md#solve-an-issue).
+  `/take` for available work. A maintainer can also assign a volunteer during triage.
+  See [Solve an issue](CONTRIBUTING.md#solve-an-issue).
 - Start with [.github/pull_request_template.md](.github/pull_request_template.md), including
   when a CLI or API supplies the body. Fill in the actual commands and results. For a speed
   claim, compare the same workload on both revisions and check both reports and exit codes.
@@ -34,8 +35,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - A choice that the code alone can't explain gets a decision record in `docs/adr/` in the same
   pull request, before anyone asks for it.
 - Run `ci/run` before you call work done. It runs what CI runs.
-- Take the issue you work on before the first change, with `ci/issue.sh start <number>`, and
-  move its status at each step of the work. An issue you create gets its labels and its status
+- Before the first change, check that the issue is ready. Run `ci/issue.sh start <number>`
+  unless you already hold it. Move its status at each step. Give a new issue its labels and status
   when you create it. [Issues](docs/agents/issue-triage.md) has the steps.
 - Nothing that may not be shared goes into the repository, in any form. No standards document or
   extract of one goes in either, whatever its licence. Restate a standard's rule in your own words
@@ -46,9 +47,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   paragraph instead. [Default workflow](docs/agents/default-workflow.md#before-version-100) has
   the rule.
 - A contributor's pull request for an existing issue waits until the contributor holds that
-  issue: they claim it by commenting `/take`, and the claim bot assigns it. A new feature starts in
-  the Ideas discussions, and only an issue opened after its approval leads to a pull request. A
-  small fix needs no issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
+  issue. A new feature starts in the Ideas discussions, and only an issue opened after its approval
+  leads to a pull request. A small fix needs no issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - Nobody reviews, changes or merges an outside contributor's pull request until its author has
   ticked `I understand and reviewed the change`. On martinfrancois's pull requests the agent ticks
   `AI-assisted pull request` and that box itself and fills in the prompts block. Commits and pull

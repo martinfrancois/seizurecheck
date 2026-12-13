@@ -66,6 +66,15 @@ body:
         - seizurecheck version or commit:
         - Operating system and architecture:
         - Release archive or built from source:
+  # Assigning before triage risks duplicate work. See docs/adr/0399-volunteering-during-triage.md
+  - type: checkboxes
+    id: implementation-interest
+    attributes:
+      label: Implementation
+      description: We accept offers only when the issue is available and you meet the claim rules. Wait for assignment before starting. Assignment does not guarantee a merge.
+      options:
+        - label: I'd like to work on this. If it's accepted, a maintainer will assign it to me.
+          required: false
   - type: checkboxes
     id: ai-assistance
     attributes:
