@@ -143,6 +143,33 @@ pub(super) enum WindowEnd {
     Finished(Option<Timestamp>),
 }
 
+/// What the bound pass asked the detailed pass to do again, for the tests that compare a
+/// replay with an uninterrupted pass. The figures are the evidence issue 702 asks for:
+/// how many frames had an inconclusive bound, how many restart points the pass accepted
+/// and how many frames it read again.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ReplayCounts {
+    /// Frames whose bound was inconclusive.
+    pub(super) inconclusive: u64,
+    /// Restart points a fresh detailed pass started from.
+    pub(super) restarts: u64,
+    /// Stretches a detailed pass read again.
+    pub(super) stretches: u64,
+    /// Frames a detailed pass measured again, including the picture before each stretch.
+    pub(super) replayed: u64,
+}
+
+#[cfg(test)]
+impl ReplayCounts {
+    pub(super) fn merge(&mut self, other: Self) {
+        self.inconclusive += other.inconclusive;
+        self.restarts += other.restarts;
+        self.stretches += other.stretches;
+        self.replayed += other.replayed;
+    }
+}
+
 /// The patterns one detailed measurement gave, per pattern stage measured, with the stage
 /// each stage's rule sets read then.
 #[derive(Debug)]
@@ -274,6 +301,9 @@ pub(super) struct Ledger {
     retry: bool,
     exact: bool,
     recent: VecDeque<(u32, Arc<Restart>)>,
+    /// What the bounds asked the detailed pass to measure again, for the tests.
+    #[cfg(test)]
+    counts: ReplayCounts,
 }
 
 impl Ledger {
@@ -335,6 +365,10 @@ impl Ledger {
     }
 
     fn note_inconclusive(&mut self, number: u32) {
+        #[cfg(test)]
+        {
+            self.counts.inconclusive += 1;
+        }
         let (from, restart) = self.restart.as_ref().map_or((1, None), |(from, restart)| {
             (*from, Some(Arc::clone(restart)))
         });
@@ -368,6 +402,10 @@ impl Ledger {
             last_inconclusive: number,
             read: None,
         });
+        #[cfg(test)]
+        {
+            self.counts.stretches += 1;
+        }
     }
 
     /// Whether frame `number` waits for its detailed patterns.
@@ -414,6 +452,8 @@ impl Analyzer {
             retry: false,
             exact: true,
             recent: VecDeque::new(),
+            #[cfg(test)]
+            counts: ReplayCounts::default(),
         }));
     }
 
@@ -520,6 +560,10 @@ impl Analyzer {
                 if planes.is_empty() {
                     ledger.restart = Some((number, before));
                     ledger.candidate = None;
+                    #[cfg(test)]
+                    {
+                        ledger.counts.restarts += 1;
+                    }
                 } else {
                     ledger.candidate = Some(Candidate {
                         number,
@@ -538,6 +582,10 @@ impl Analyzer {
                     .all(|(plane, critical)| clears_plateau(plane, *critical, &self.bands))
             {
                 ledger.restart = Some((candidate.number, candidate.before));
+                #[cfg(test)]
+                {
+                    ledger.counts.restarts += 1;
+                }
             }
         }
         // An inconclusive repeat can establish a hold on the preceding picture.
@@ -574,6 +622,10 @@ impl Analyzer {
                 .all(|(plane, critical)| clears_plateau(plane, *critical, &self.bands))
         {
             ledger.restart = Some((c.number, c.before));
+            #[cfg(test)]
+            {
+                ledger.counts.restarts += 1;
+            }
         }
         let from = ledger.stretches.first().map_or_else(
             || ledger.restart.as_ref().map_or(1, |(n, _)| *n),
@@ -922,6 +974,10 @@ impl Analyzer {
             return None;
         }
         run.expected += 1;
+        #[cfg(test)]
+        {
+            ledger.counts.replayed += 1;
+        }
         let mut measures = number >= stretch.from;
         if !ledger.exact
             && let Some((from, _)) = stretch.trials.first()
@@ -1037,6 +1093,14 @@ impl Analyzer {
 
     pub(super) fn replay_needs_retry(&self) -> bool {
         self.ledger.as_ref().is_some_and(|ledger| ledger.retry)
+    }
+
+    /// What the bound pass asked the detailed pass to measure again, for the tests.
+    #[cfg(test)]
+    pub(super) fn replay_counts(&self) -> ReplayCounts {
+        self.ledger
+            .as_ref()
+            .map_or(ReplayCounts::default(), |ledger| ledger.counts)
     }
 
     pub(super) fn retry_stretches(&mut self) -> Vec<(u32, u32)> {
