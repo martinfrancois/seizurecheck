@@ -2,7 +2,7 @@
 
 On Windows a report path longer than about 260 characters can no longer be written. The report's
 side file is moved into place with `tempfile`'s `persist`, which passes the destination to
-`MoveFileExW` without the `\?\` verbatim prefix that `std::fs::rename` added before, so a long
+`MoveFileExW` without the `\\?\` verbatim prefix that `std::fs::rename` added before, so a long
 destination ends the run with exit code 2 instead of writing the report.
 
 ## What Changes

@@ -7,7 +7,7 @@ moved onto the destination with `NamedTempFile::persist` once every report is co
 ([ADR 0336](../../../../docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md)).
 In tempfile 3.27.0 on Windows, `persist` clears the side file's temporary attribute with
 `SetFileAttributesW` and then calls `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`, encoding the
-source and destination paths as given. It adds no `\?\` verbatim prefix and makes no path
+source and destination paths as given. It adds no `\\?\` verbatim prefix and makes no path
 absolute. `std::fs::rename`, which moved the side file before, gives each path the verbatim form
 before the same call. A destination over 260 UTF-16 code units, the Windows `MAX_PATH` limit
 including the terminating null, therefore fails in `persist` where the rename worked. The source
@@ -27,7 +27,7 @@ failure leaves behind.
 
 - On Windows, give `persist` verbatim absolute paths. The side file is created in the verbatim
   form of the destination's directory, and the destination is its verbatim form, made with
-  `std::path::absolute` and the prefix `std` uses: `\?\` for a drive path, `\?\UNC\` for a UNC
+  `std::path::absolute` and the prefix `std` uses: `\\?\` for a drive path, `\\?\UNC\` for a UNC
   path, and a path that already has a verbatim prefix unchanged. `persist` then clears the
   temporary attribute and moves the file with both names already past the limit. This keeps the
   move, the attribute clearing and the returned file handle tempfile's, at both call sites
