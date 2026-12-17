@@ -5,7 +5,7 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
 
 - **Reads** a video you exported, such as an MP4 or MOV, or an animated GIF.
 - **Gives** a pass or a fail under each of [six published rule sets](#rule-sets), and says where and why it fails.
-- **Checks** fast: a two-hour 1080p film across all rule sets in under 15 minutes (over 8× real time, over 200 fps; [how long a film takes](#how-long-a-film-takes)).
+- **Fast:** checks a two-hour 1080p film across all rule sets in under 15 minutes (over 8× real time, over 200 fps; [how long a film takes](#how-long-a-film-takes)).
 - **Runs** on your own machine, uploads nothing and sends no telemetry.
 - **Costs** nothing: [free and open source](#licence).
 
@@ -320,10 +320,11 @@ seizurecheck finds hazards. It does not write a corrected copy of a video
 
 ¹ Measured with default settings (plus JSON output) on a 24-core Intel Core Ultra 9 285 desktop
 checking the two-hour 1080p H.264 copy of [*Dominion*](https://dominionmovement.com/download)
-(1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4). Times vary with frame count, resolution (4K has
-four times as many pixels as 1080p), processor core count, selected rule sets and pattern density;
-see [native 1080p feature film measurements](docs/performance.md#native-1080p-feature-film) for
-full hardware details, methodology and reproduction steps.
+(1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4); see
+[native 1080p feature film measurements](docs/performance.md#native-1080p-feature-film) for full
+hardware details, methodology and reproduction steps. Times vary with frame count, resolution (4K
+has four times as many pixels as 1080p), processor core count, selected rule sets and pattern
+density.
 
 ### When a failure may come from motion
 
