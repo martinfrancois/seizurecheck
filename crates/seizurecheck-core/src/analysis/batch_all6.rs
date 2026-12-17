@@ -10925,6 +10925,11 @@ impl Analyzer {
         batch_offset: usize,
         on_frame: &mut dyn FnMut(usize, &mut Self),
     ) {
+        #[cfg(test)]
+        {
+            self.max_committed_all6_batch =
+                self.max_committed_all6_batch.max(prep.plan.frames.len());
+        }
         let All6PreparedP1b {
             plan,
             tier_metas,
@@ -13868,5 +13873,85 @@ mod tests {
         );
         let (p1b_2, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep2, None, None);
         analyzer.commit_all6_p2(prep2, p1b_2, 7, &mut |_, _| {});
+    }
+
+    /// Guards ADR 0401, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 all-six fast path:
+    /// production `ParallelAnalyzer::feed` must commit full 20-frame batches, keep `BitSlicedBand`
+    /// counters active, keep deferred `LazyRedShare` whole-frame certification unallocated, and
+    /// avoid spurious pattern replay on clean motion.
+    #[test]
+    fn all6_25fps_yuv8_fast_path_plans_full_batch_keeps_bitsliced_and_avoids_replay() {
+        let width = 128_usize;
+        let height = 64_usize;
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        // Fixed literal length: 3 opening frames + two full 20-frame batches + 1 trailing frame.
+        let frames: Vec<Frame> = (0..44_usize)
+            .map(|idx| {
+                let shift = idx * 2;
+                make_ycbcr_frame(
+                    format,
+                    i64::try_from(idx).expect("pts fits"),
+                    time_base,
+                    |row, col| {
+                        let y = u8::try_from(52 + ((row + (col + shift) / 4) % 96)).expect("luma");
+                        (y, 120, 136)
+                    },
+                )
+            })
+            .collect();
+
+        let mut parallel = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            0,
+        )
+        .expect("parallel analyzer");
+        parallel.set_queue_capacity(64);
+        parallel
+            .feed(|offer| {
+                for (i, frame) in frames.iter().enumerate() {
+                    let next = frames.get(i + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        let primary = parallel.primary_mut();
+        assert_eq!(
+            primary.max_committed_all6_batch, 20,
+            "production ParallelAnalyzer::feed must commit full 20-frame all-six batches (ADR 0401)"
+        );
+        assert!(
+            primary
+                .countings
+                .iter()
+                .any(|stage| stage.counter.is_bitsliced()),
+            "all-six batch counters must keep BitSlicedBand active (ADR 0401)"
+        );
+        let lazy = primary
+            .lazy_red_share
+            .as_ref()
+            .expect("all-six fast path must keep LazyRedShare active (ADR 0403)");
+        assert!(
+            matches!(
+                &primary.red_detections[lazy.red_detection].gradual,
+                Some(super::GradualRed::RedShare {
+                    states: crate::flash::red::ShareStates::Empty,
+                    ..
+                })
+            ),
+            "non-red stream must keep deferred OfcomTable RedShare unallocated in Pass 1"
+        );
+        assert!(
+            parallel.replay_stretches(None).is_empty(),
+            "clean 25 fps panning stream must certify without spurious pattern replay (ADR 0402)"
+        );
+        let _ = parallel
+            .finish(None)
+            .expect("finish")
+            .expect("resolved without replay");
     }
 }

@@ -29,6 +29,7 @@
 //! - `--threads <n>`: the analysis on `n` threads instead of the calling
 //!   thread alone.
 
+use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,7 @@ use seizurecheck_core::rule_set::{
 };
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::workload::{Encoding, Palette, Picture, Workload, planes_420};
+use sha3::{Digest as _, Sha3_256};
 
 const FRAMES_PER_SECOND: u32 = 30;
 
@@ -117,10 +119,33 @@ fn frame(format: FrameFormat, timestamp: Timestamp, colours: &[[u16; 3]]) -> Fra
     Frame::new(format, timestamp, pixels).expect("a valid frame")
 }
 
+fn hex_digest(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn update_colours_digest(hasher: &mut Sha3_256, colours: &[[u16; 3]]) {
+    let mut buf = [0_u8; 6 * 1024];
+    for chunk in colours.chunks(1024) {
+        let mut cursor = 0;
+        for &[r, g, b] in chunk {
+            buf[cursor..cursor + 2].copy_from_slice(&r.to_le_bytes());
+            buf[cursor + 2..cursor + 4].copy_from_slice(&g.to_le_bytes());
+            buf[cursor + 4..cursor + 6].copy_from_slice(&b.to_le_bytes());
+            cursor += 6;
+        }
+        hasher.update(&buf[..cursor]);
+    }
+}
+
 /// What one run measured.
 struct Measured {
     spent: Duration,
     failed: usize,
+    input_digest: String,
 }
 
 /// Analyses one generated video and returns the time spent in `push` and
@@ -144,8 +169,11 @@ fn run(
         .and_then(|analyzer| analyzer.with_threads(threads))
         .expect("a supported format and the threads");
     let mut spent = Duration::ZERO;
+    let mut hasher = Sha3_256::new();
     for pts in 0..i64::try_from(frames).expect("a frame count fits in i64") {
-        let frame = frame(format, Timestamp { pts, time_base }, &workload.next_frame());
+        let colours = workload.next_frame();
+        update_colours_digest(&mut hasher, &colours);
+        let frame = frame(format, Timestamp { pts, time_base }, &colours);
         let start = Instant::now();
         analyzer.push(&frame).expect("frames in order");
         spent += start.elapsed();
@@ -158,7 +186,11 @@ fn run(
         .iter()
         .filter(|result| result.verdict == Verdict::Fail)
         .count();
-    Measured { spent, failed }
+    Measured {
+        spent,
+        failed,
+        input_digest: hex_digest(&hasher.finalize()),
+    }
 }
 
 /// Starts the count of the most memory the process holds anew, on systems
@@ -348,13 +380,14 @@ fn main() {
             let frames = u32::try_from(options.frames).expect("a frame count fits in u32");
             let per_frame = (fastest.spent / frames).as_secs_f64() * 1_000.0;
             println!(
-                "{}, {}, {names}: {per_frame:.1} ms per frame, {:.1} frames per second, \
-                 {} failed, peak memory {}",
+                "{}, {}, {names}: {per_frame:.2} ms per frame, {:.1} frames per second, \
+                 {} failed, peak memory {}, input {}",
                 content.name,
                 picture.name(),
                 1_000.0 / per_frame,
                 fastest.failed,
-                peak_memory()
+                peak_memory(),
+                fastest.input_digest
             );
         }
     }

@@ -8,6 +8,15 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The benchmark fails when the head takes a quarter longer than the base
 
+Narrowed by [ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md): the
+benchmark also guards 1080p25 feature-film `ParallelAnalyzer` core-analysis throughput
+(`film_speed`, `<= 105%` for all six rule sets and `<= 115%` for Ofcom Annex 1) against a pinned
+baseline commit, switches both `film_speed` and the ten existing microbenchmarks from
+fastest-of-three to balanced ABBA blocks with adaptive confirmation, compares total time with the
+pattern check for `uniform grey` (whose isolated pattern delta dropped below 0.1 ms/frame and into
+flash-pass noise), and runs automatically on matching pull requests, pushes to `main` and a nightly
+schedule.
+
 ## Context and Problem Statement
 
 [ADR 0018](0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md) puts a benchmark in CI in

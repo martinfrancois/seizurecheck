@@ -1,26 +1,69 @@
 name: Benchmark
 
-# Started by hand on the branch to measure, `gh workflow run benchmark.yml --ref <branch>`, it
-# builds the speed examples of seizurecheck-core on that branch and on the base, `main` unless the
-# input names another ref, and fails when the branch takes more than a quarter longer on any
-# measurement. docs/performance.md says what it measures, and
-# docs/adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md why.
+# Guards feature-film throughput (all six rule sets and Ofcom alone) plus the core microbenchmarks
+# against the pinned reference commit in docs/performance-baseline.toml.
+# Runs automatically on code PRs, pushes to main (cancelling superseded main runs so rapid merges
+# never congest the pipeline), nightly, and on demand via `gh workflow run benchmark.yml --ref <branch>`.
+# See docs/adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md.
 on:
+  pull_request:
+    paths:
+      - 'crates/seizurecheck-core/**'
+      - 'crates/seizurecheck-testgen/**'
+      - 'xtask/src/benchmark.rs'
+      - 'xtask/src/main.rs'
+      - 'docs/performance-baseline.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/benchmark.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/seizurecheck-core/**'
+      - 'crates/seizurecheck-testgen/**'
+      - 'xtask/src/benchmark.rs'
+      - 'xtask/src/main.rs'
+      - 'docs/performance-baseline.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/benchmark.yml'
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       base:
-        description: The branch, tag or commit to compare against
-        default: main
+        description: Baseline branch, tag or commit (defaults to docs/performance-baseline.toml)
+        default: ''
         type: string
+      suite:
+        description: Benchmark suite to run (all or film)
+        type: choice
+        options:
+          - all
+          - film
+        default: all
 
 permissions:
   contents: read
 
+# Cancel superseded runs for the same PR or for rapid back-to-back pushes to main so merges never
+# queue behind an older benchmark run. Scheduled and manual runs keep their own run group.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)
+      || github.event_name == 'push' && format('push-{0}', github.ref_name)
+      || github.run_id
+    }}
+  cancel-in-progress: true
+
 jobs:
   benchmark:
-    name: Compare with ${{ inputs.base }}
+    name: Compare against ${{ inputs.base || 'pinned baseline' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - name: Check out the branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,26 +71,79 @@ jobs:
           path: head
           persist-credentials: false
 
+      - name: Resolve baseline ref
+        id: baseline
+        shell: bash
+        env:
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          if [ -n "$INPUT_BASE" ]; then
+            if [[ "$INPUT_BASE" == *$'\n'* || "$INPUT_BASE" == *$'\r'* ]]; then
+              echo "baseline ref must be a single line" >&2
+              exit 1
+            fi
+            ref="$INPUT_BASE"
+          else
+            ref="$(awk -F '"' '/^commit[[:space:]]*=/ { print $2; exit }' head/docs/performance-baseline.toml)"
+            if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "invalid baseline commit in docs/performance-baseline.toml: $ref" >&2
+              exit 1
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Comparing against baseline ref: $ref"
+
       - name: Check out the base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: base
-          ref: ${{ inputs.base }}
+          ref: ${{ steps.baseline.outputs.ref }}
           persist-credentials: false
 
-      # The runner's rustup installs the version rust-toolchain.toml names, in each checkout.
-      # Neither example links FFmpeg.
+      - name: Stage identical benchmark workload and generator sources into base
+        shell: bash
+        run: |
+          for example in film_speed.rs analysis_speed.rs pattern_speed.rs; do
+            cp "head/crates/seizurecheck-core/examples/$example" \
+               "base/crates/seizurecheck-core/examples/$example"
+          done
+          rm -rf base/crates/seizurecheck-testgen/src
+          cp -R head/crates/seizurecheck-testgen/src base/crates/seizurecheck-testgen/src
+
+      - name: Install the pinned Rust toolchain
+        run: (cd head && rustup toolchain install)
+
+      - name: Restore compiled dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            head
+            base
+          shared-key: benchmark-release
+
+      # None of the speed examples links FFmpeg. Unset RUSTUP_TOOLCHAIN so each checkout builds with
+      # its own rust-toolchain.toml, matching local `cargo xtask benchmark --against-baseline`.
       - name: Build the speed examples of both
+        shell: bash
         run: |
           for checkout in base head; do
-            (cd "$checkout" && rustup toolchain install && cargo build --release --locked \
-              -p seizurecheck-core --example analysis_speed --example pattern_speed)
+            (cd "$checkout" && env -u RUSTUP_TOOLCHAIN rustup toolchain install && \
+              env -u RUSTUP_TOOLCHAIN cargo build --release --locked \
+                -p seizurecheck-core \
+                --example film_speed --example analysis_speed --example pattern_speed)
           done
 
       # bash with pipefail, so that the benchmark's failure and not tee's success is the step's.
       - name: Compare the speed
         working-directory: head
         shell: bash
+        env:
+          BASELINE_REF: ${{ steps.baseline.outputs.ref }}
+          SUITE: ${{ inputs.suite || 'all' }}
         run: |
+          set -o pipefail
+          printf '### Performance regression check (baseline %s, suite %s)\n\n' "$BASELINE_REF" "$SUITE" \
+            >> "$GITHUB_STEP_SUMMARY"
           cargo xtask benchmark ../base/target/release/examples target/release/examples \
+            --suite "$SUITE" \
             | tee -a "$GITHUB_STEP_SUMMARY"

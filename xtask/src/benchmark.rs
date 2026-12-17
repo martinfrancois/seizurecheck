@@ -1,31 +1,120 @@
 //! Compares the speed of the analysis between two builds of the speed examples of
-//! `seizurecheck-core`, `analysis_speed` and `pattern_speed`, and fails on a clear slowdown.
+//! `seizurecheck-core` (`film_speed`, `analysis_speed` and `pattern_speed`) and fails on a
+//! slowdown beyond each measurement's budget.
 //!
-//! Each round runs every measurement of the list with the base build and then with the head
-//! build, so that both see the same load on the machine. Other work on the machine slows a run
-//! down and never speeds it up, so the fastest time of each build over the rounds is the one
-//! compared. The reasons for the limit are in
-//! `docs/adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md`.
+//! Each block executes one complete balanced ABBA quartet on the same machine (`base`, `head`,
+//! `head`, `base`) and aggregates its paired ratio `(head₁ + head₂) / (base₁ + base₂)` so
+//! systematic first-slot or second-slot execution-order bias cancels cleanly. A measurement is
+//! judged by the median block ratio across `INITIAL_BLOCKS` complete ABBA blocks; any measurement
+//! that exceeds its budget after those blocks automatically runs `CONFIRM_BLOCKS` additional
+//! complete ABBA blocks before failing.
+//!
+//! See `docs/adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md`
+//! and `docs/adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md`.
 
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::env;
 use std::fmt::Write as _;
-use std::path::Path;
-use std::process::Command;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::thread;
 
-/// How many times each build runs each measurement.
-const ROUNDS: usize = 3;
+use serde::Deserialize;
+use tempfile::TempDir;
 
-/// The frames of one run of an example.
-const FRAMES: u32 = 30;
+/// The single source of truth for the pinned baseline commit whose full 1080p *Dominion* timings
+/// anchor the regression gate.
+pub const BASELINE_FILE: &str = "docs/performance-baseline.toml";
 
-/// A head build is too slow when it takes more than 5/4 of the base build's time on any
-/// measurement, for the reasons in ADR 0127.
-const SLOWDOWN_LIMIT: (u64, u64) = (5, 4);
+/// Initial complete ABBA blocks run for every selected measurement (each block runs `base`,
+/// `head`, `head`, `base`, i.e., 6 balanced executions of each build).
+const INITIAL_BLOCKS: usize = 3;
+
+/// Additional complete ABBA blocks run only when a measurement's initial median block ratio
+/// exceeds its budget (bringing confirmed runs to 5 complete ABBA blocks, 10 balanced executions
+/// of each build).
+const CONFIRM_BLOCKS: usize = 2;
+
+/// Frames per run of `analysis_speed` and `pattern_speed`.
+const MICRO_FRAMES: u32 = 30;
+
+/// Frames per run of `film_speed` (9.6 s of 1080p25 across panning micro-texture, active
+/// flash/red bursts and two separated periodic stripe stretches).
+const FILM_FRAMES: u32 = 240;
+
+/// Minimum thread count for `film_speed` so `ParallelAnalyzer` always enables its bounded pass
+/// and parallel replay fast path (`count >= 4`).
+const FILM_MIN_THREADS: usize = 4;
+
+/// All-six core feature-film slowdown limit: `105/100` (+5%, ADR 0405).
+const FILM_ALL6_LIMIT: (u64, u64) = (105, 100);
+
+/// Ofcom-only core feature-film slowdown limit: `115/100` (+15%, inside the 24.0% margin from
+/// 12m05.83s to 15m00s, ADR 0405).
+const FILM_OFCOM_LIMIT: (u64, u64) = (115, 100);
+
+/// Microbenchmark slowdown limit: `5/4` (+25%, ADR 0127).
+const MICRO_LIMIT: (u64, u64) = (5, 4);
+
+/// All benchmark example source files staged identically from `head` into `base` during ref
+/// comparisons so both revisions always run the exact same synthetic workload.
+const WORKLOAD_SOURCES: [&str; 3] = [
+    "crates/seizurecheck-core/examples/film_speed.rs",
+    "crates/seizurecheck-core/examples/analysis_speed.rs",
+    "crates/seizurecheck-core/examples/pattern_speed.rs",
+];
+
+/// Frame generator source tree staged identically from `head` into `base` so `analysis_speed` and
+/// `pattern_speed` render identical synthetic pictures on both revisions.
+const GENERATOR_SOURCE_DIR: &str = "crates/seizurecheck-testgen/src";
+
+/// Which subset of measurements to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suite {
+    /// Both `film_speed` feature-film gates and all 10 `analysis_speed`/`pattern_speed` cases.
+    All,
+    /// Only the two `film_speed` 1080p25 `ParallelAnalyzer` gates (`all six` and `Ofcom`).
+    Film,
+}
+
+#[derive(Deserialize)]
+struct BaselineFile {
+    commit: String,
+}
+
+/// Reads and validates the 40-character lowercase hex baseline commit from [`BASELINE_FILE`].
+pub fn pinned_baseline_commit(repository: &Path) -> Result<String, String> {
+    let path = repository.join(BASELINE_FILE);
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    parse_baseline_commit(&text).map_err(|problem| format!("{BASELINE_FILE}: {problem}"))
+}
+
+fn parse_baseline_commit(text: &str) -> Result<String, String> {
+    let parsed: BaselineFile =
+        toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    let commit = parsed.commit.trim();
+    let valid_sha = commit.len() == 40
+        && commit
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    if !valid_sha {
+        return Err(format!(
+            "commit must be a 40-character lowercase hex SHA, got {commit:?}"
+        ));
+    }
+    Ok(commit.to_owned())
+}
 
 /// A speed example of `seizurecheck-core`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Example {
-    /// `analysis_speed`, whose time per frame is that of the whole analysis.
+    /// `film_speed`, exercising `ParallelAnalyzer` + `PlanarYCbCr8` batching, bit-sliced counters,
+    /// lazy red-share, quantized pattern bounding and multi-stretch parallel pattern replay.
+    Film,
+    /// `analysis_speed`, whose time per frame is that of the whole single-frame analysis.
     Analysis,
     /// `pattern_speed`, whose time compared is the pattern check's own part of the time per frame,
     /// so that a slowdown of the pattern check is not hidden by the stages before it.
@@ -33,58 +122,106 @@ enum Example {
 }
 
 impl Example {
-    /// The name of the example's program.
+    /// The name of the example's Cargo target.
     fn program(self) -> &'static str {
         match self {
+            Self::Film => "film_speed",
             Self::Analysis => "analysis_speed",
             Self::Pattern => "pattern_speed",
         }
     }
 
-    /// The text in the example's line just before the time in milliseconds that is compared.
-    fn time_after(self) -> &'static str {
+    /// Executable filename on the current host platform.
+    fn executable(self) -> String {
+        format!("{}{}", self.program(), env::consts::EXE_SUFFIX)
+    }
+
+    /// Frames passed via `--frames` for each run of this example.
+    fn frames(self) -> u32 {
         match self {
-            Self::Analysis => ": ",
-            Self::Pattern => ", the pattern check ",
+            Self::Film => FILM_FRAMES,
+            Self::Analysis | Self::Pattern => MICRO_FRAMES,
         }
     }
 }
 
-/// One measurement: an example, the arguments that choose what it analyses at 1920 by 1080, and
-/// the most analysis threads, fewer on a machine with fewer processors, as ADR 0128 asks.
+/// Which printed timing value on a benchmark line is compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Metric {
+    /// Whole per-frame time printed immediately after `": "`.
+    Total,
+    /// Isolated pattern-check delta printed after `", the pattern check "` in `pattern_speed`.
+    PatternDelta,
+}
+
+impl Metric {
+    fn time_after(self) -> &'static str {
+        match self {
+            Self::Total => ": ",
+            Self::PatternDelta => ", the pattern check ",
+        }
+    }
+}
+
+/// One measurement: an example, the arguments that choose what it analyses at 1920 by 1080,
+/// metric selector, thread count and slowdown budget `(numerator, denominator)`.
 struct Measurement {
     example: Example,
     arguments: &'static [&'static str],
+    metric: Metric,
     threads: usize,
+    limit: (u64, u64),
 }
 
 impl Measurement {
     /// The analysis threads on a machine with `processors` processors.
     fn threads(&self, processors: usize) -> usize {
-        self.threads.min(processors)
+        match self.example {
+            // `ParallelAnalyzer` enables its bounded + replay fast path only at `threads >= 4`.
+            Example::Film => self.threads.max(FILM_MIN_THREADS),
+            Example::Analysis | Example::Pattern => self.threads.min(processors.max(1)),
+        }
     }
 }
 
-/// What is measured. `analysis_speed` runs all six rule sets: the stages before counting on a
-/// still picture, counting on flashes, the conversion of Y'CbCr on the pan, red transitions on
-/// HDR content, and the bands on four threads. `pattern_speed` times the pattern check of ITU-R
-/// BT.1702-3 on three frames of the cost table in `docs/architecture/pattern-model.md`: the flat
-/// frame, the stripes and the noise frame.
-const MEASUREMENTS: [Measurement; 10] = [
+/// What is measured. The first two entries guard the 1080p25 feature-film `ParallelAnalyzer` fast
+/// paths for all six rule sets and Ofcom alone (ADR 0405). The remaining ten entries are the
+/// microbenchmarks of ADR 0127.
+const MEASUREMENTS: [Measurement; 12] = [
+    Measurement {
+        example: Example::Film,
+        arguments: &["all six"],
+        metric: Metric::Total,
+        threads: 4,
+        limit: FILM_ALL6_LIMIT,
+    },
+    Measurement {
+        example: Example::Film,
+        arguments: &["Ofcom"],
+        metric: Metric::Total,
+        threads: 4,
+        limit: FILM_OFCOM_LIMIT,
+    },
     Measurement {
         example: Example::Analysis,
         arguments: &["all six", "--content", "sRGB", "--picture", "still"],
+        metric: Metric::Total,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Analysis,
         arguments: &["all six", "--content", "sRGB", "--picture", "flashing"],
+        metric: Metric::Total,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Analysis,
         arguments: &["all six", "--content", "SDR video", "--picture", "pan"],
+        metric: Metric::Total,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Analysis,
@@ -95,37 +232,53 @@ const MEASUREMENTS: [Measurement; 10] = [
             "--picture",
             "flashing red",
         ],
+        metric: Metric::Total,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Analysis,
         arguments: &["all six", "--content", "sRGB", "--picture", "still"],
+        metric: Metric::Total,
         threads: 4,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Analysis,
         arguments: &["all six", "--content", "SDR video", "--picture", "pan"],
+        metric: Metric::Total,
         threads: 4,
+        limit: MICRO_LIMIT,
     },
+    // Uniform grey's pattern check is now < 0.1 ms/frame (below flash-pass noise), so compare
+    // total time with the pattern check rather than subtracting two separate runs.
     Measurement {
         example: Example::Pattern,
         arguments: &["--picture", "uniform grey"],
+        metric: Metric::Total,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Pattern,
         arguments: &["--picture", "stripes, period 20 pixels"],
+        metric: Metric::PatternDelta,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Pattern,
         arguments: &["--picture", "binary noise per pixel"],
+        metric: Metric::PatternDelta,
         threads: 1,
+        limit: MICRO_LIMIT,
     },
     Measurement {
         example: Example::Pattern,
         arguments: &["--picture", "binary noise per pixel"],
+        metric: Metric::PatternDelta,
         threads: 4,
+        limit: MICRO_LIMIT,
     },
 ];
 
@@ -137,74 +290,398 @@ pub struct Comparison {
     pub too_slow: Option<String>,
 }
 
-/// Runs the measurements with the examples built in the directories `base` and `head`, or says
-/// why a run failed.
-pub fn compare(base: &Path, head: &Path) -> Result<Comparison, String> {
+/// Runs the selected benchmark suite against two pre-built example directories.
+pub fn compare_suite(base: &Path, head: &Path, suite: Suite) -> Result<Comparison, String> {
+    let base_bins = directory_executables(base, suite);
+    let head_bins = directory_executables(head, suite);
+    compare_executables(&base_bins, &head_bins, suite)
+}
+
+fn directory_executables(directory: &Path, suite: Suite) -> BTreeMap<String, PathBuf> {
+    let examples: &[Example] = match suite {
+        Suite::Film => &[Example::Film],
+        Suite::All => &[Example::Film, Example::Analysis, Example::Pattern],
+    };
+    examples
+        .iter()
+        .map(|example| {
+            (
+                example.program().to_owned(),
+                directory.join(example.executable()),
+            )
+        })
+        .collect()
+}
+
+fn compare_executables(
+    base_bins: &BTreeMap<String, PathBuf>,
+    head_bins: &BTreeMap<String, PathBuf>,
+    suite: Suite,
+) -> Result<Comparison, String> {
     let processors = thread::available_parallelism().map_or(1, usize::from);
-    let mut fastest = vec![(u64::MAX, u64::MAX); MEASUREMENTS.len()];
-    for round in 1..=ROUNDS {
-        eprintln!("round {round} of {ROUNDS}");
-        for (measurement, (base_time, head_time)) in MEASUREMENTS.iter().zip(&mut fastest) {
+    let selected: Vec<&Measurement> = MEASUREMENTS
+        .iter()
+        .filter(|measurement| match suite {
+            Suite::All => true,
+            Suite::Film => measurement.example == Example::Film,
+        })
+        .collect();
+
+    // One untimed warmup on `film_speed` stabilizes CPU clocks and allocator caches before
+    // paired ABBA timing starts.
+    for measurement in &selected {
+        if measurement.example == Example::Film {
             let threads = measurement.threads(processors);
-            *base_time = (*base_time).min(microseconds_per_frame(base, measurement, threads)?);
-            *head_time = (*head_time).min(microseconds_per_frame(head, measurement, threads)?);
+            let base_bin = lookup_executable(base_bins, measurement.example)?;
+            let head_bin = lookup_executable(head_bins, measurement.example)?;
+            let base_warm = run_example(base_bin, measurement, threads)?;
+            let head_warm = run_example(head_bin, measurement, threads)?;
+            verify_matching_digest(measurement, &base_warm, &head_warm)?;
         }
     }
+
+    let mut blocks: Vec<Vec<(u64, u64)>> = vec![Vec::with_capacity(INITIAL_BLOCKS); selected.len()];
+    for block in 0..INITIAL_BLOCKS {
+        eprintln!("ABBA block {} of {INITIAL_BLOCKS}", block + 1);
+        for (measurement, history) in selected.iter().zip(&mut blocks) {
+            let threads = measurement.threads(processors);
+            let base_bin = lookup_executable(base_bins, measurement.example)?;
+            let head_bin = lookup_executable(head_bins, measurement.example)?;
+            history.push(run_abba_block(base_bin, head_bin, measurement, threads)?);
+        }
+    }
+
+    // Any measurement that exceeds its budget after the initial blocks gets extra complete ABBA
+    // confirmation blocks before failing.
+    for (measurement, history) in selected.iter().zip(&mut blocks) {
+        let (base_sum, head_sum) = median_block(history);
+        if is_too_slow(base_sum, head_sum, measurement.limit) {
+            let threads = measurement.threads(processors);
+            let base_bin = lookup_executable(base_bins, measurement.example)?;
+            let head_bin = lookup_executable(head_bins, measurement.example)?;
+            eprintln!(
+                "confirming {} {} ({} threads) with {CONFIRM_BLOCKS} extra ABBA blocks",
+                measurement.example.program(),
+                measurement.arguments.join(" "),
+                threads
+            );
+            for _ in 0..CONFIRM_BLOCKS {
+                history.push(run_abba_block(base_bin, head_bin, measurement, threads)?);
+            }
+        }
+    }
+
     let mut table = String::from(
-        "| Example | Arguments | Threads | Base, ms per frame | Head, ms per frame \
-         | Head / base |\n| --- | --- | --- | --- | --- | --- |\n",
+        "| Example | Arguments | Threads | ABBA blocks | Base, ms per frame | Head, ms per frame \
+         | Head / base | Limit |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
     let mut too_slow = Vec::new();
-    for (measurement, &(base_time, head_time)) in MEASUREMENTS.iter().zip(&fastest) {
-        let slower = is_too_slow(base_time, head_time);
+    for (measurement, history) in selected.iter().zip(&blocks) {
+        let (base_sum, head_sum) = median_block(history);
+        let slower = is_too_slow(base_sum, head_sum, measurement.limit);
         let example = measurement.example.program();
         let arguments = measurement.arguments.join(" ");
         let threads = measurement.threads(processors);
+        let ratio_text = format_percent(head_sum, base_sum, measurement.limit, slower);
         writeln!(
             table,
-            "| {example} | {arguments} | {threads} | {} | {} | {}{} |",
-            milliseconds(base_time),
-            milliseconds(head_time),
-            percent(head_time, base_time),
-            if slower { ", too slow" } else { "" }
+            "| {example} | {arguments} | {threads} | {} | {} | {} | {ratio_text}{} | <= {} |",
+            history.len(),
+            milliseconds(base_sum.div_ceil(2)),
+            milliseconds(head_sum.div_ceil(2)),
+            if slower { ", too slow" } else { "" },
+            limit_percent(measurement.limit),
         )
         .expect("writing to a String cannot fail");
         if slower {
-            too_slow.push(format!("{example} {arguments} on {threads} threads"));
+            too_slow.push(format!(
+                "{example} {arguments} on {threads} threads ({ratio_text}, limit {})",
+                limit_percent(measurement.limit),
+            ));
         }
     }
     let too_slow = (!too_slow.is_empty()).then(|| {
         format!(
-            "the head build takes more than {}/{} of the base build's time on: {}",
-            SLOWDOWN_LIMIT.0,
-            SLOWDOWN_LIMIT.1,
+            "the head build exceeded its slowdown limit on: {}",
             too_slow.join("; ")
         )
     });
     Ok(Comparison { table, too_slow })
 }
 
-/// Whether `head` microseconds per frame is more than the limit allows against `base`.
-fn is_too_slow(base: u64, head: u64) -> bool {
-    let (numerator, denominator) = SLOWDOWN_LIMIT;
-    head * denominator > base * numerator
+fn lookup_executable(
+    executables: &BTreeMap<String, PathBuf>,
+    example: Example,
+) -> Result<&Path, String> {
+    executables
+        .get(example.program())
+        .map(PathBuf::as_path)
+        .ok_or_else(|| format!("missing built executable for example {}", example.program()))
 }
 
-/// The time per frame one run of `measurement`'s example in `directory` reports on `threads`
-/// threads, in microseconds.
-fn microseconds_per_frame(
-    directory: &Path,
+struct WorktreeCleanup<'a> {
+    repository: &'a Path,
+    worktree: PathBuf,
+}
+
+impl Drop for WorktreeCleanup<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new("git")
+            .current_dir(self.repository)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.worktree)
+            .status();
+    }
+}
+
+/// Checks out `base_ref` in a temporary detached worktree, stages identical benchmark workload
+/// sources from the current checkout, builds the release examples for both revisions, and
+/// compares them.
+pub fn compare_against_ref(
+    repository: &Path,
+    base_ref: &str,
+    suite: Suite,
+) -> Result<Comparison, String> {
+    let temp =
+        TempDir::new().map_err(|error| format!("cannot create temporary directory: {error}"))?;
+    let base_worktree = temp.path().join("base");
+    let base_target = temp.path().join("base-target");
+
+    let status = Command::new("git")
+        .current_dir(repository)
+        .args(["worktree", "add", "--detach"])
+        .arg(&base_worktree)
+        .arg(base_ref)
+        .status()
+        .map_err(|error| format!("cannot run git worktree add: {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "git worktree add --detach for {base_ref:?} failed with {status}; \
+             if this is a shallow clone, fetch the baseline commit first: \
+             git fetch origin {base_ref}"
+        ));
+    }
+
+    let _cleanup = WorktreeCleanup {
+        repository,
+        worktree: base_worktree.clone(),
+    };
+
+    // Always stage the benchmark example and frame-generator sources from `head` into the
+    // temporary `base` checkout so both revisions render and analyse identical synthetic frames.
+    stage_workload_sources(repository, &base_worktree)?;
+
+    let examples: &[&str] = match suite {
+        Suite::Film => &["film_speed"],
+        Suite::All => &["film_speed", "analysis_speed", "pattern_speed"],
+    };
+    let base_bins = build_release_examples(&base_worktree, Some(&base_target), examples)?;
+    let head_bins = build_release_examples(repository, None, examples)?;
+
+    compare_executables(&base_bins, &head_bins, suite)
+}
+
+fn build_release_examples(
+    checkout: &Path,
+    target_dir: Option<&Path>,
+    examples: &[&str],
+) -> Result<BTreeMap<String, PathBuf>, String> {
+    let mut command = Command::new("cargo");
+    // Let rustup resolve each checkout's own `rust-toolchain.toml`, matching `.github/workflows/benchmark.yml`.
+    command
+        .current_dir(checkout)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "--message-format=json-render-diagnostics",
+            "-p",
+            "seizurecheck-core",
+        ])
+        .stderr(Stdio::inherit());
+    for example in examples {
+        command.args(["--example", example]);
+    }
+    if let Some(dir) = target_dir {
+        command.env("CARGO_TARGET_DIR", dir);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("cannot run cargo build in {}: {error}", checkout.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo build --release failed in {} with {}",
+            checkout.display(),
+            output.status
+        ));
+    }
+    let parsed = parse_example_executables(&String::from_utf8_lossy(&output.stdout));
+    for example in examples {
+        if !parsed.contains_key(*example) {
+            return Err(format!(
+                "cargo build in {} produced no executable for example {example}",
+                checkout.display()
+            ));
+        }
+    }
+    Ok(parsed)
+}
+
+/// Extracts `example_name -> executable_path` from Cargo's `--message-format=json` output.
+fn parse_example_executables(messages: &str) -> BTreeMap<String, PathBuf> {
+    let mut executables = BTreeMap::new();
+    for line in messages.lines() {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if message["reason"] != "compiler-artifact" {
+            continue;
+        }
+        let is_example = message["target"]["kind"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "example"));
+        if !is_example {
+            continue;
+        }
+        if let (Some(name), Some(path)) = (
+            message["target"]["name"].as_str(),
+            message["executable"].as_str(),
+        ) {
+            executables.insert(name.to_owned(), PathBuf::from(path));
+        }
+    }
+    executables
+}
+
+fn stage_workload_sources(head_repo: &Path, base_worktree: &Path) -> Result<(), String> {
+    for relative in WORKLOAD_SOURCES {
+        let src = head_repo.join(relative);
+        let dst = base_worktree.join(relative);
+        if src.exists() {
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            }
+            fs::copy(&src, &dst)
+                .map_err(|error| format!("cannot stage {relative} into base checkout: {error}"))?;
+        }
+    }
+    let gen_src = head_repo.join(GENERATOR_SOURCE_DIR);
+    let gen_dst = base_worktree.join(GENERATOR_SOURCE_DIR);
+    if gen_src.is_dir() {
+        if gen_dst.exists() {
+            fs::remove_dir_all(&gen_dst)
+                .map_err(|error| format!("cannot clear {GENERATOR_SOURCE_DIR} in base: {error}"))?;
+        }
+        copy_dir_recursive(&gen_src, &gen_dst)?;
+    }
+    Ok(())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|error| format!("cannot create {}: {error}", dst.display()))?;
+    for entry in
+        fs::read_dir(src).map_err(|error| format!("cannot read {}: {error}", src.display()))?
+    {
+        let entry = entry.map_err(|error| format!("cannot inspect {}: {error}", src.display()))?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).map_err(|error| {
+                format!(
+                    "cannot copy {} to {}: {error}",
+                    from.display(),
+                    to.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs one complete balanced ABBA block (`base`, `head`, `head`, `base`) and returns
+/// `(base₁ + base₂, head₁ + head₂)` in microseconds after checking matching input digests.
+fn run_abba_block(
+    base: &Path,
+    head: &Path,
     measurement: &Measurement,
     threads: usize,
-) -> Result<u64, String> {
-    let program = directory.join(measurement.example.program());
-    let output = Command::new(&program)
+) -> Result<(u64, u64), String> {
+    let base_first = run_example(base, measurement, threads)?;
+    let head_first = run_example(head, measurement, threads)?;
+    let head_second = run_example(head, measurement, threads)?;
+    let base_second = run_example(base, measurement, threads)?;
+    verify_matching_digest(measurement, &base_first, &head_first)?;
+    verify_matching_digest(measurement, &base_second, &head_second)?;
+    Ok((
+        base_first
+            .microseconds
+            .saturating_add(base_second.microseconds),
+        head_first
+            .microseconds
+            .saturating_add(head_second.microseconds),
+    ))
+}
+
+struct ExampleRun {
+    microseconds: u64,
+    input_digest: String,
+}
+
+fn verify_matching_digest(
+    measurement: &Measurement,
+    base: &ExampleRun,
+    head: &ExampleRun,
+) -> Result<(), String> {
+    if base.input_digest != head.input_digest {
+        return Err(format!(
+            "workload input digest mismatch for {} {}: base {} != head {}",
+            measurement.example.program(),
+            measurement.arguments.join(" "),
+            base.input_digest,
+            head.input_digest
+        ));
+    }
+    Ok(())
+}
+
+/// Returns the block `(base_sum, head_sum)` at the median `head_sum / base_sum` ratio.
+fn median_block(blocks: &[(u64, u64)]) -> (u64, u64) {
+    assert!(!blocks.is_empty(), "at least one ABBA block");
+    let mut ordered = blocks.to_vec();
+    ordered.sort_by(|&(b1, h1), &(b2, h2)| compare_ratios((h1, b1), (h2, b2)));
+    ordered[ordered.len() / 2]
+}
+
+/// Exact rational comparison of `num1 / den1` against `num2 / den2`.
+fn compare_ratios((num1, den1): (u64, u64), (num2, den2): (u64, u64)) -> Ordering {
+    let lhs = u128::from(num1) * u128::from(den2.max(1));
+    let rhs = u128::from(num2) * u128::from(den1.max(1));
+    lhs.cmp(&rhs)
+}
+
+/// Whether `head` exceeds `limit` (`numerator / denominator`) of `base`.
+fn is_too_slow(base: u64, head: u64, (numerator, denominator): (u64, u64)) -> bool {
+    u128::from(head) * u128::from(denominator) > u128::from(base) * u128::from(numerator)
+}
+
+/// Runs `program` on `threads` threads and parses its time per frame and required SHA3-256 input
+/// digest.
+fn run_example(
+    program: &Path,
+    measurement: &Measurement,
+    threads: usize,
+) -> Result<ExampleRun, String> {
+    let output = Command::new(program)
         .args(measurement.arguments)
         .args([
             "--threads",
             &threads.to_string(),
             "--frames",
-            &FRAMES.to_string(),
+            &measurement.example.frames().to_string(),
         ])
         .output()
         .map_err(|error| format!("cannot run {}: {error}", program.display()))?;
@@ -218,30 +695,85 @@ fn microseconds_per_frame(
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    parse_microseconds(&text, measurement.example)
-        .ok_or_else(|| format!("{} printed no time per frame: {text}", program.display()))
+    let microseconds = parse_microseconds(&text, measurement.metric)
+        .ok_or_else(|| format!("{} printed no time per frame: {text}", program.display()))?;
+    let input_digest = parse_input_digest(&text).ok_or_else(|| {
+        format!(
+            "{} printed no valid SHA3-256 input digest: {text}",
+            program.display()
+        )
+    })?;
+    Ok(ExampleRun {
+        microseconds,
+        input_digest,
+    })
 }
 
-/// The time `example` prints in `text` that is compared, in microseconds: the first number of
-/// milliseconds after the example's [`Example::time_after`]. Both examples print one decimal.
-fn parse_microseconds(text: &str, example: Example) -> Option<u64> {
-    let (_, after) = text.split_once(example.time_after())?;
+/// Parses the required trailing `, input <64-hex>` SHA3-256 workload digest printed by a speed
+/// example.
+fn parse_input_digest(text: &str) -> Option<String> {
+    let (_, after) = text.rsplit_once(", input ")?;
+    let token = after.split_whitespace().next()?;
+    let valid_hex = token.len() == 64
+        && token
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    valid_hex.then(|| token.to_owned())
+}
+
+/// The time an example prints in `text` that is compared, in microseconds: the first number of
+/// milliseconds after [`Metric::time_after`], supporting one or two decimal digits.
+fn parse_microseconds(text: &str, metric: Metric) -> Option<u64> {
+    let (_, after) = text.split_once(metric.time_after())?;
     let (milliseconds, _) = after.split_once(" ms")?;
-    let (whole, tenths) = milliseconds.split_once('.')?;
-    let one_digit = tenths.len() == 1;
+    let (whole, frac) = milliseconds.split_once('.')?;
     let whole: u64 = whole.parse().ok()?;
-    let tenths: u64 = tenths.parse().ok()?;
-    one_digit.then_some(whole * 1_000 + tenths * 100)
+    let scale = match frac.len() {
+        1 => 100,
+        2 => 10,
+        _ => return None,
+    };
+    let frac: u64 = frac.parse().ok()?;
+    whole.checked_mul(1_000)?.checked_add(frac * scale)
 }
 
-/// Microseconds as milliseconds with one decimal.
+/// Microseconds formatted as milliseconds with two decimals.
 fn milliseconds(microseconds: u64) -> String {
-    format!("{}.{}", microseconds / 1_000, microseconds % 1_000 / 100)
+    format!(
+        "{}.{:02}",
+        microseconds / 1_000,
+        (microseconds % 1_000) / 10
+    )
 }
 
-/// `part` as a whole percentage of `whole`.
-fn percent(part: u64, whole: u64) -> String {
-    format!("{}%", (part * 100 + whole / 2) / whole.max(1))
+/// `part / whole` formatted as a percentage, using 1 decimal place normally, increasing precision
+/// up to 3 decimals when rounding a threshold breach would display a value equal to the limit,
+/// and falling back to `>{limit}%` if even 3 decimals still round down to the limit.
+fn format_percent(part: u64, whole: u64, limit: (u64, u64), slower: bool) -> String {
+    let whole = u128::from(whole.max(1));
+    let part = u128::from(part);
+    let limit_whole = (u128::from(limit.0) * 100) / u128::from(limit.1.max(1));
+    for (decimals, scale) in [(1_u32, 10_u128), (2, 100), (3, 1_000)] {
+        let scaled = (part * 100 * scale + whole / 2) / whole;
+        let would_obscure_breach = slower && scaled <= limit_whole * scale;
+        if !would_obscure_breach {
+            let integer = scaled / scale;
+            let frac = scaled % scale;
+            return match decimals {
+                1 => format!("{integer}.{frac}%"),
+                2 => format!("{integer}.{frac:02}%"),
+                _ => format!("{integer}.{frac:03}%"),
+            };
+        }
+    }
+    format!(">{limit_whole}%")
+}
+
+/// Limit ratio formatted as a whole percentage (for example `(105, 100)` -> `"105%"`).
+fn limit_percent((numerator, denominator): (u64, u64)) -> String {
+    let denominator = u128::from(denominator.max(1));
+    let whole = (u128::from(numerator) * 100 + denominator / 2) / denominator;
+    format!("{whole}%")
 }
 
 #[cfg(test)]
@@ -249,49 +781,204 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_time_compared_is_read_from_either_examples_line() {
-        let analysis = "sRGB, still, all six: 25.4 ms per frame, 39.4 frames per second, 0 failed, \
+    fn the_time_compared_is_read_from_every_examples_line() {
+        let film = "1080p25 film, all six: 14.37 ms per frame, 69.6 frames per second, \
+                    6 failed, 2 replay stretches\n";
+        let analysis = "sRGB, still, all six: 25.42 ms per frame, 39.4 frames per second, 0 failed, \
                         peak memory 684788 kB\n";
-        let pattern = "binary noise per pixel: 149.5 ms per frame with the pattern check, the \
-                       pattern check 120.1 ms of it, memory 72 MB\n";
+        let pattern = "binary noise per pixel: 149.55 ms per frame with the pattern check, the \
+                       pattern check 120.12 ms of it, memory 72 MB\n";
+        let uniform = "uniform grey: 1.24 ms per frame with the pattern check, the pattern check \
+                       0.04 ms of it, memory 30 MiB\n";
+        assert_eq!(parse_microseconds(film, Metric::Total), Some(14_370));
+        assert_eq!(parse_microseconds(analysis, Metric::Total), Some(25_420));
         assert_eq!(
-            parse_microseconds(analysis, Example::Analysis),
-            Some(25_400)
+            parse_microseconds(pattern, Metric::PatternDelta),
+            Some(120_120)
         );
-        assert_eq!(parse_microseconds(pattern, Example::Pattern), Some(120_100));
+        assert_eq!(parse_microseconds(uniform, Metric::Total), Some(1_240));
+        assert_eq!(parse_microseconds("nothing measured", Metric::Total), None);
         assert_eq!(
-            parse_microseconds("nothing measured", Example::Analysis),
-            None
-        );
-        assert_eq!(
-            parse_microseconds("a: 1.25 ms per frame", Example::Analysis),
-            None
-        );
-        assert_eq!(
-            parse_microseconds("a: 1.05 ms per frame", Example::Analysis),
+            parse_microseconds("a: 1.250 ms per frame", Metric::Total),
             None
         );
     }
 
     #[test]
-    fn a_quarter_slower_is_the_most_a_head_build_may_be() {
-        assert!(!is_too_slow(100_000, 125_000));
-        assert!(is_too_slow(100_000, 125_001));
+    fn slowdown_limits_enforce_exact_boundaries() {
+        assert!(!is_too_slow(200_000, 210_000, FILM_ALL6_LIMIT));
+        assert!(is_too_slow(200_000, 210_001, FILM_ALL6_LIMIT));
+        assert!(!is_too_slow(200_000, 230_000, FILM_OFCOM_LIMIT));
+        assert!(is_too_slow(200_000, 230_001, FILM_OFCOM_LIMIT));
+        assert!(!is_too_slow(200_000, 250_000, MICRO_LIMIT));
+        assert!(is_too_slow(200_000, 250_001, MICRO_LIMIT));
     }
 
-    /// The task run on two directories of stand-in examples that print `base` and `head`
-    /// milliseconds for every measurement.
+    #[test]
+    fn abba_block_median_ignores_two_noisy_outlier_blocks() {
+        let blocks = [
+            (20_000, 28_000),
+            (20_000, 20_000),
+            (20_000, 30_000),
+            (20_000, 20_100),
+            (20_000, 19_900),
+        ];
+        let (base_med, head_med) = median_block(&blocks);
+        assert_eq!((base_med, head_med), (20_000, 20_100));
+        assert!(!is_too_slow(base_med, head_med, FILM_ALL6_LIMIT));
+    }
+
+    #[test]
+    fn median_orders_blocks_by_ratio() {
+        let blocks = [
+            (10_000, 12_000), // 120%
+            (20_000, 20_000), // 100%
+            (30_000, 33_000), // 110%
+        ];
+        assert_eq!(median_block(&blocks), (30_000, 33_000));
+    }
+
+    #[test]
+    fn format_percent_increases_precision_near_threshold_breach() {
+        // 21020 / 20010 = 105.0475%: breaches 105%, must not print misleading "105.0%".
+        assert!(is_too_slow(20_010, 21_020, FILM_ALL6_LIMIT));
+        assert_eq!(
+            format_percent(21_020, 20_010, FILM_ALL6_LIMIT, true),
+            "105.05%"
+        );
+        // 105200 / 100190 = 105.000499%: breaches 105% even though 3 decimals round to 105.000%.
+        assert!(is_too_slow(100_190, 105_200, FILM_ALL6_LIMIT));
+        assert_eq!(
+            format_percent(105_200, 100_190, FILM_ALL6_LIMIT, true),
+            ">105%"
+        );
+        // Normal ratios stay at one decimal place.
+        assert_eq!(
+            format_percent(20_000, 20_000, FILM_ALL6_LIMIT, false),
+            "100.0%"
+        );
+        assert_eq!(
+            format_percent(21_200, 20_000, FILM_ALL6_LIMIT, true),
+            "106.0%"
+        );
+    }
+
+    #[test]
+    fn staging_copies_examples_and_testgen_generator_into_base() {
+        let temp = TempDir::new().expect("temp dir");
+        let head = temp.path().join("head");
+        let base = temp.path().join("base");
+        let head_ex = head.join("crates/seizurecheck-core/examples");
+        let base_ex = base.join("crates/seizurecheck-core/examples");
+        let head_gen = head.join(GENERATOR_SOURCE_DIR);
+        let base_gen = base.join(GENERATOR_SOURCE_DIR);
+        fs::create_dir_all(&head_ex).expect("head examples");
+        fs::create_dir_all(&base_ex).expect("base examples");
+        fs::create_dir_all(&head_gen).expect("head testgen");
+        fs::create_dir_all(&base_gen).expect("base testgen");
+
+        // Changed examples, missing film_speed in base, changed generator + stale file in base.
+        fs::write(head_ex.join("film_speed.rs"), "// head film_speed\n").expect("write head film");
+        fs::write(head_ex.join("analysis_speed.rs"), "// head analysis\n")
+            .expect("write head analysis");
+        fs::write(head_ex.join("pattern_speed.rs"), "// head pattern\n")
+            .expect("write head pattern");
+        fs::write(base_ex.join("analysis_speed.rs"), "// old base analysis\n")
+            .expect("write base analysis");
+        fs::write(base_ex.join("pattern_speed.rs"), "// old base pattern\n")
+            .expect("write base pattern");
+        fs::write(head_gen.join("workload.rs"), "const PAN_STEP: usize = 8;\n")
+            .expect("write head workload");
+        fs::write(base_gen.join("workload.rs"), "const PAN_STEP: usize = 4;\n")
+            .expect("write base workload");
+        fs::write(base_gen.join("stale.rs"), "// removed in head\n").expect("write stale file");
+
+        stage_workload_sources(&head, &base).expect("staging succeeds");
+        assert_eq!(
+            fs::read_to_string(base_ex.join("film_speed.rs")).expect("read staged film"),
+            "// head film_speed\n"
+        );
+        assert_eq!(
+            fs::read_to_string(base_ex.join("analysis_speed.rs")).expect("read staged analysis"),
+            "// head analysis\n"
+        );
+        assert_eq!(
+            fs::read_to_string(base_ex.join("pattern_speed.rs")).expect("read staged pattern"),
+            "// head pattern\n"
+        );
+        assert_eq!(
+            fs::read_to_string(base_gen.join("workload.rs")).expect("read staged workload"),
+            "const PAN_STEP: usize = 8;\n"
+        );
+        assert!(!base_gen.join("stale.rs").exists());
+    }
+
+    #[test]
+    fn baseline_commit_parser_accepts_full_hex_sha_and_rejects_short_refs() {
+        let sha = "6643b6bfccc817b0e73c6d04fe9c36ad2356a53b";
+        assert_eq!(
+            parse_baseline_commit(&format!("commit = \"{sha}\"\n")),
+            Ok(sha.to_owned())
+        );
+        assert!(parse_baseline_commit("commit = \"main\"\n").is_err());
+        assert!(parse_baseline_commit("commit = \"6643b6bf\"\n").is_err());
+        assert!(
+            pinned_baseline_commit(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()
+                    .expect("root")
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn cargo_json_parser_reads_custom_target_dir_and_target_triple_examples() {
+        let json = concat!(
+            "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"lib\"],\"name\":\"seizurecheck-core\"},\"executable\":null}\n",
+            "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"example\"],\"name\":\"film_speed\"},\"executable\":\"/custom-target/x86_64-unknown-linux-gnu/release/examples/film_speed\"}\n",
+            "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"example\"],\"name\":\"analysis_speed\"},\"executable\":\"/custom-target/x86_64-unknown-linux-gnu/release/examples/analysis_speed\"}\n",
+            "{\"reason\":\"compiler-artifact\",\"target\":{\"kind\":[\"example\"],\"name\":\"pattern_speed\"},\"executable\":\"/custom-target/x86_64-unknown-linux-gnu/release/examples/pattern_speed\"}\n",
+            "{\"reason\":\"build-finished\",\"success\":true}\n"
+        );
+        let parsed = parse_example_executables(json);
+        assert_eq!(
+            parsed.get("film_speed"),
+            Some(&PathBuf::from(
+                "/custom-target/x86_64-unknown-linux-gnu/release/examples/film_speed"
+            ))
+        );
+        assert_eq!(
+            parsed.get("analysis_speed"),
+            Some(&PathBuf::from(
+                "/custom-target/x86_64-unknown-linux-gnu/release/examples/analysis_speed"
+            ))
+        );
+        assert_eq!(
+            parsed.get("pattern_speed"),
+            Some(&PathBuf::from(
+                "/custom-target/x86_64-unknown-linux-gnu/release/examples/pattern_speed"
+            ))
+        );
+    }
+
+    /// The task run on two directories of stand-in examples that print controlled `base` and
+    /// `head` timings.
     #[cfg(unix)]
     mod the_task {
         use std::env;
         use std::fs;
         use std::os::unix::fs::PermissionsExt as _;
-        use std::path::PathBuf;
+        use std::path::{Path, PathBuf};
         use std::process::Command;
 
-        use super::super::compare;
+        use super::super::{Suite, compare_suite};
 
-        /// A directory of its own for one test, removed when the value is dropped.
+        const MOCK_DIGEST: &str =
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const OTHER_DIGEST: &str =
+            "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
         struct Scratch(PathBuf);
 
         impl Scratch {
@@ -300,93 +987,313 @@ mod tests {
                     "seizurecheck-benchmark-{}-{test}",
                     std::process::id()
                 ));
+                let _ = fs::remove_dir_all(&path);
                 fs::create_dir_all(&path).expect("the temporary directory can be written");
                 Self(path)
             }
 
-            /// A directory with both examples as scripts that print `milliseconds` the way the
-            /// real ones do.
-            fn build(&self, name: &str, milliseconds: &str) -> PathBuf {
+            fn write_script(path: &Path, body: &str) {
+                // A shell writes the script so this process never holds it open (avoids ETXTBSY).
+                let written = Command::new("/bin/sh")
+                    .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh"])
+                    .arg(body)
+                    .arg(path)
+                    .status()
+                    .expect("a shell starts");
+                assert!(
+                    written.success(),
+                    "the shell did not write {}: {written}",
+                    path.display()
+                );
+                fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                    .expect("the stand-in can be made runnable");
+            }
+
+            fn build(&self, name: &str, film_ms: &str, micro_ms: &str) -> PathBuf {
                 let directory = self.0.join(name);
                 fs::create_dir_all(&directory).expect("the build directory can be written");
-                let lines = [
+                let scripts = [
+                    (
+                        "film_speed",
+                        format!(
+                            "#!/bin/sh\necho '1080p25 film, mock: {film_ms} ms per frame, \
+                             10.0 frames per second, 1 failed, 2 replay stretches, \
+                             input {MOCK_DIGEST}'\n"
+                        ),
+                    ),
                     (
                         "analysis_speed",
-                        format!("a: {milliseconds} ms per frame, 1.0 frames"),
+                        format!(
+                            "#!/bin/sh\necho 'a: {micro_ms} ms per frame, 1.0 frames, \
+                             input {MOCK_DIGEST}'\n"
+                        ),
                     ),
                     (
                         "pattern_speed",
                         format!(
-                            "b: 999.9 ms per frame with the pattern check, the pattern check \
-                             {milliseconds} ms of it, memory 1 MB"
+                            "#!/bin/sh\necho 'b: {micro_ms} ms per frame with the pattern check, \
+                             the pattern check {micro_ms} ms of it, memory 1 MB, \
+                             input {MOCK_DIGEST}'\n"
                         ),
                     ),
                 ];
-                for (program, line) in lines {
-                    let path = directory.join(program);
-                    // A child that another test forks holds this process's open files until it
-                    // runs its program. Running the stand-in in that window fails with "Text file
-                    // busy" (https://github.com/rust-lang/rust/issues/114554). A shell writes it,
-                    // so this process never holds it open.
-                    let written = Command::new("/bin/sh")
-                        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh"])
-                        .arg(format!("#!/bin/sh\necho '{line}'\n"))
-                        .arg(&path)
-                        .status()
-                        .expect("a shell starts");
-                    assert!(
-                        written.success(),
-                        "the shell did not write {}: {written}",
-                        path.display()
-                    );
-                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                        .expect("the stand-in can be made runnable");
+                for (program, body) in scripts {
+                    Self::write_script(&directory.join(program), &body);
                 }
                 directory
+            }
+
+            /// Builds a mock pair where every odd/even pair slot incurs a deterministic 10%
+            /// execution-order penalty (`penalize_first = true` penalizes slot 0 & 2 of each ABBA
+            /// quartet; `false` penalizes slot 1 & 3), while `head` has `head_pct`% of `base`.
+            fn build_order_biased_film(
+                &self,
+                tag: &str,
+                head_pct: u64,
+                penalize_first: bool,
+            ) -> (PathBuf, PathBuf) {
+                let base_dir = self.0.join(format!("{tag}-base"));
+                let head_dir = self.0.join(format!("{tag}-head"));
+                fs::create_dir_all(&base_dir).expect("base dir");
+                fs::create_dir_all(&head_dir).expect("head dir");
+                let slot_file = self.0.join(format!("{tag}-slot"));
+                let make_script = |is_head: bool| {
+                    let mult = if is_head { head_pct } else { 100 };
+                    let target_rem = usize::from(!penalize_first);
+                    format!(
+                        "#!/bin/sh\n\
+                         key=$(printf '%s' \"$1\" | tr ' ' '_')\n\
+                         f='{slot}'\"-$key\"\n\
+                         n=0\n\
+                         [ -f \"$f\" ] && n=$(cat \"$f\")\n\
+                         printf '%s' \"$((n + 1))\" > \"$f\"\n\
+                         if [ \"$n\" -lt 2 ]; then\n\
+                           ms=10.00\n\
+                         else\n\
+                           rem=$(((n - 2) % 2))\n\
+                           base=$((1000 * {mult} / 100))\n\
+                           if [ \"$rem\" -eq {target_rem} ]; then\n\
+                             val=$((base * 110 / 100))\n\
+                           else\n\
+                             val=$base\n\
+                           fi\n\
+                           ms=$(printf '%d.%02d' $((val / 100)) $((val % 100)))\n\
+                         fi\n\
+                         echo \"1080p25 film, mock: $ms ms per frame, 10.0 frames per second, 1 failed, 2 replay stretches, input {MOCK_DIGEST}\"\n",
+                        slot = slot_file.display(),
+                    )
+                };
+                Self::write_script(&base_dir.join("film_speed"), &make_script(false));
+                Self::write_script(&head_dir.join("film_speed"), &make_script(true));
+                (base_dir, head_dir)
             }
         }
 
         impl Drop for Scratch {
             fn drop(&mut self) {
-                // A directory that stays behind does not make a test wrong.
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
 
         #[test]
-        fn a_head_a_quarter_slower_passes_with_a_row_for_every_measurement() {
+        fn a_head_within_limits_passes_with_a_row_for_every_measurement() {
             let scratch = Scratch::new("passes");
-            let comparison = compare(
-                &scratch.build("base", "8.0"),
-                &scratch.build("head", "10.0"),
+            let comparison = compare_suite(
+                &scratch.build("base", "10.00", "8.0"),
+                &scratch.build("head", "10.50", "10.0"),
+                Suite::All,
             )
             .expect("both builds run");
-            assert!(comparison.too_slow.is_none());
+            assert!(comparison.too_slow.is_none(), "{:?}", comparison.too_slow);
             assert_eq!(
-                comparison.table.matches("| 8.0 | 10.0 | 125% |").count(),
+                comparison
+                    .table
+                    .matches("| 3 | 10.00 | 10.50 | 105.0% |")
+                    .count(),
+                2
+            );
+            assert_eq!(
+                comparison
+                    .table
+                    .matches("| 3 | 8.00 | 10.00 | 125.0% |")
+                    .count(),
                 10
             );
         }
 
         #[test]
-        fn a_head_more_than_a_quarter_slower_fails_on_every_measurement() {
+        fn a_head_above_limits_confirms_over_five_abba_blocks_and_fails() {
             let scratch = Scratch::new("fails");
-            let comparison = compare(
-                &scratch.build("base", "8.0"),
-                &scratch.build("head", "10.1"),
+            let comparison = compare_suite(
+                &scratch.build("base", "10.00", "8.0"),
+                &scratch.build("head", "11.60", "10.1"),
+                Suite::All,
             )
             .expect("both builds run");
             let reason = comparison.too_slow.expect("the head is too slow");
-            assert_eq!(reason.matches("pattern_speed").count(), 4, "{reason}");
+            assert_eq!(reason.matches("film_speed").count(), 2, "{reason}");
             assert_eq!(reason.matches("analysis_speed").count(), 6, "{reason}");
+            assert_eq!(reason.matches("pattern_speed").count(), 4, "{reason}");
+            assert_eq!(comparison.table.matches("| 5 |").count(), 12);
+        }
+
+        #[test]
+        fn complete_abba_blocks_cancel_deterministic_first_and_second_slot_order_bias() {
+            let scratch = Scratch::new("order-bias");
+
+            // 0% actual slowdown under +10% second-slot penalty: must report exact 100.0% and pass.
+            let (base, head) = scratch.build_order_biased_film("zero-second", 100, false);
+            let cmp = compare_suite(&base, &head, Suite::Film).expect("runs");
+            assert!(cmp.too_slow.is_none(), "{}\n{:?}", cmp.table, cmp.too_slow);
+            assert_eq!(
+                cmp.table.matches("| 3 | 10.50 | 10.50 | 100.0% |").count(),
+                2
+            );
+
+            // 8% actual slowdown under +10% first-slot penalty: must catch all-six (> 105%), pass Ofcom (<= 115%).
+            let (base, head) = scratch.build_order_biased_film("all6-first", 108, true);
+            let cmp = compare_suite(&base, &head, Suite::Film).expect("runs");
+            let reason = cmp.too_slow.expect("all-six 8% slowdown must be caught");
+            assert!(
+                reason.contains("all six") && !reason.contains("Ofcom"),
+                "{reason}"
+            );
+            assert!(
+                cmp.table
+                    .contains("| 5 | 10.50 | 11.34 | 108.0%, too slow | <= 105% |"),
+                "{}",
+                cmp.table
+            );
+            assert!(
+                cmp.table
+                    .contains("| 3 | 10.50 | 11.34 | 108.0% | <= 115% |"),
+                "{}",
+                cmp.table
+            );
+
+            // 18% actual slowdown under +10% first-slot penalty: must catch both all-six and Ofcom (> 115%).
+            let (base, head) = scratch.build_order_biased_film("ofcom-first", 118, true);
+            let cmp = compare_suite(&base, &head, Suite::Film).expect("runs");
+            let reason = cmp.too_slow.expect("both 18% slowdowns must be caught");
+            assert!(
+                reason.contains("all six") && reason.contains("Ofcom"),
+                "{reason}"
+            );
+            assert!(
+                cmp.table.contains("118.0%, too slow | <= 115% |"),
+                "{}",
+                cmp.table
+            );
+        }
+
+        #[test]
+        fn adaptive_confirmation_recovers_from_transient_initial_jitter() {
+            let scratch = Scratch::new("jitter");
+            let base = scratch.build("base", "10.00", "8.0");
+            let head = scratch.0.join("head");
+            fs::create_dir_all(&head).expect("head dir");
+            let counter_prefix = scratch.0.join("calls");
+            // Per selection (`$1`): call 1 is warmup; calls 2..=5 spike slow (blocks 1 and 2 of
+            // the initial 3 ABBA blocks -> triggers 2 confirmation blocks); calls 6..=11 run at
+            // 10.00 ms (final 5-block median is 10.00 ms -> passes without flaking).
+            let script = format!(
+                "#!/bin/sh\n\
+                 key=$(printf '%s' \"$1\" | tr ' ' '_')\n\
+                 c='{p}'\"-$key\"\n\
+                 n=0\n\
+                 [ -f \"$c\" ] && n=$(cat \"$c\")\n\
+                 n=$((n + 1))\n\
+                 printf '%s' \"$n\" > \"$c\"\n\
+                 if [ \"$n\" -ge 2 ] && [ \"$n\" -le 5 ]; then ms=12.00; else ms=10.00; fi\n\
+                 echo \"1080p25 film, mock: $ms ms per frame, 10.0 frames per second, 1 failed, 2 replay stretches, input {MOCK_DIGEST}\"\n",
+                p = counter_prefix.display()
+            );
+            Scratch::write_script(&head.join("film_speed"), &script);
+
+            let comparison = compare_suite(&base, &head, Suite::Film).expect("both builds run");
+            assert!(
+                comparison.too_slow.is_none(),
+                "transient jitter must recover in confirmation blocks: {:?}",
+                comparison.too_slow
+            );
+            assert_eq!(
+                comparison
+                    .table
+                    .matches("| 5 | 10.00 | 10.00 | 100.0% |")
+                    .count(),
+                2,
+                "{}",
+                comparison.table
+            );
+        }
+
+        #[test]
+        fn compare_suite_fails_when_input_digests_differ_or_are_missing_or_malformed() {
+            let scratch = Scratch::new("digest-checks");
+            let write_pair = |tag: &str, base_line: &str, head_line: &str| {
+                let base = scratch.0.join(format!("{tag}-base"));
+                let head = scratch.0.join(format!("{tag}-head"));
+                fs::create_dir_all(&base).expect("base dir");
+                fs::create_dir_all(&head).expect("head dir");
+                Scratch::write_script(
+                    &base.join("film_speed"),
+                    &format!("#!/bin/sh\necho \"{base_line}\"\n"),
+                );
+                Scratch::write_script(
+                    &head.join("film_speed"),
+                    &format!("#!/bin/sh\necho \"{head_line}\"\n"),
+                );
+                (base, head)
+            };
+
+            // Differing valid SHA3-256 digests fail loudly.
+            let (base, head) = write_pair(
+                "mismatch",
+                &format!(
+                    "1080p25 film, mock: 10.00 ms per frame, 100.0 frames per second, input {MOCK_DIGEST}"
+                ),
+                &format!(
+                    "1080p25 film, mock: 10.00 ms per frame, 100.0 frames per second, input {OTHER_DIGEST}"
+                ),
+            );
+            let error = compare_suite(&base, &head, Suite::Film)
+                .err()
+                .expect("mismatched input digests must fail");
+            assert!(error.contains("workload input digest mismatch"), "{error}");
+
+            // Missing digests on BOTH builds must fail rather than comparing None == None.
+            let (base, head) = write_pair(
+                "missing",
+                "1080p25 film, mock: 10.00 ms per frame, 100.0 frames per second",
+                "1080p25 film, mock: 10.00 ms per frame, 100.0 frames per second",
+            );
+            let error = compare_suite(&base, &head, Suite::Film)
+                .err()
+                .expect("missing input digests on both builds must fail");
+            assert!(error.contains("no valid SHA3-256 input digest"), "{error}");
+
+            // Malformed (too-short / non-hex) digests on BOTH builds must fail.
+            let (base, head) = write_pair(
+                "malformed",
+                "1080p25 film, mock: 10.00 ms per frame, 100.0 frames per second, input deadbeef",
+                "1080p25 film, mock: 10.00 ms per frame, 100.0 frames per second, input deadbeef",
+            );
+            let error = compare_suite(&base, &head, Suite::Film)
+                .err()
+                .expect("malformed input digests on both builds must fail");
+            assert!(error.contains("no valid SHA3-256 input digest"), "{error}");
         }
 
         #[test]
         fn a_build_without_the_examples_is_a_failed_run() {
             let scratch = Scratch::new("missing");
-            let problem = compare(&scratch.0, &scratch.build("head", "1.0"))
-                .err()
-                .expect("the base has no examples");
+            let problem = compare_suite(
+                &scratch.0,
+                &scratch.build("head", "10.00", "1.0"),
+                Suite::All,
+            )
+            .err()
+            .expect("the base has no examples");
             assert!(problem.starts_with("cannot run "), "{problem}");
         }
     }

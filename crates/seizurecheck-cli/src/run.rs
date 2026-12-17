@@ -298,7 +298,7 @@ fn check_using(
         pictures.capture_arc(position, frame);
     });
     analyzer.allow_retry();
-    let replay_handled_parallel = if check.threads.get() >= 8 {
+    let replay_handled_parallel = if let Some(workers) = replay_worker_count(check.threads.get()) {
         type StretchReq = (
             u64,
             u64,
@@ -320,7 +320,6 @@ fn check_using(
                 }
             }
         }
-        let workers = (check.threads.get() / 6).clamp(2, 4);
         let base_worker_options = options.clone();
         let max_replay_decode = if options.decode_threads > 1 {
             check.threads.get().max(1)
@@ -1017,6 +1016,76 @@ fn analyzer_for_with(
     let capture = check.html.path().is_some()
         || (check.html == Html::Automatic && check.json != Some(Destination::StandardOutput));
     let has_patterns = check.rule_sets.iter().any(|rule| rule.pattern.is_some());
+    let schedule = plan_parallel_schedule(
+        parallel,
+        capture,
+        has_patterns,
+        check.rule_sets.len(),
+        check.threads.get(),
+        pixels,
+        bytes,
+        reserve,
+    );
+    ParallelAnalyzer::new(
+        &check.rule_sets,
+        check.viewing_condition,
+        format,
+        check.threads,
+        parallel,
+        schedule.image_bytes,
+    )
+    .map(|mut analyzer| {
+        if schedule.queue_capacity != PARALLEL_QUEUE_DEFAULT {
+            analyzer.set_queue_capacity(schedule.queue_capacity);
+        }
+        if parallel
+            && has_patterns
+            && schedule.granted_pattern_workers > schedule.default_pattern_workers
+        {
+            analyzer.set_pattern_workers(schedule.granted_pattern_workers);
+        }
+        if let Some(budget) = schedule.recent_budget
+            && budget > 0
+        {
+            analyzer.keep_recent(budget);
+        }
+        (
+            analyzer,
+            stills::Pictures::new(schedule.image_bytes),
+            schedule.frames_ahead,
+        )
+    })
+}
+
+/// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
+fn replay_worker_count(threads: usize) -> Option<usize> {
+    (threads >= 8).then(|| (threads / 6).clamp(2, 4))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ParallelSchedule {
+    frames_ahead: usize,
+    queue_capacity: usize,
+    default_pattern_workers: usize,
+    granted_pattern_workers: usize,
+    recent_budget: Option<usize>,
+    image_bytes: u64,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure scheduler calculation over CLI memory, thread, and rule-set parameters"
+)]
+fn plan_parallel_schedule(
+    parallel: bool,
+    capture: bool,
+    has_patterns: bool,
+    rule_sets_len: usize,
+    threads: usize,
+    pixels: u64,
+    bytes: u64,
+    reserve: u64,
+) -> ParallelSchedule {
     let mut spare = if parallel {
         bytes.saturating_sub(reserve)
     } else {
@@ -1030,22 +1099,20 @@ fn analyzer_for_with(
     )
     .expect("queue frame delta fits u64");
     let extra_queue_bytes = pixels.saturating_mul(6).saturating_mul(extra_queue_frames);
-    let (frames_ahead, queue_capacity) =
-        if parallel && check.threads.get() >= 4 && spare >= extra_queue_bytes {
-            spare = spare.saturating_sub(extra_queue_bytes);
-            (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
-        } else {
-            (FRAMES_AHEAD_DEFAULT, PARALLEL_QUEUE_DEFAULT)
-        };
-    let target_pattern_workers = if check.threads.get() >= 16 {
-        (check.threads.get() / 3).clamp(4, 8)
-    } else if check.threads.get() >= 8 {
-        (check.threads.get() / 2).min(6)
+    let (frames_ahead, queue_capacity) = if parallel && threads >= 4 && spare >= extra_queue_bytes {
+        spare = spare.saturating_sub(extra_queue_bytes);
+        (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
+    } else {
+        (FRAMES_AHEAD_DEFAULT, PARALLEL_QUEUE_DEFAULT)
+    };
+    let target_pattern_workers = if threads >= 16 {
+        (threads / 3).clamp(4, 8)
+    } else if threads >= 8 {
+        (threads / 2).min(6)
     } else {
         1
     };
-    let default_pattern_workers =
-        target_pattern_workers.min(check.rule_sets.len().saturating_mul(2));
+    let default_pattern_workers = target_pattern_workers.min(rule_sets_len.saturating_mul(2));
     let mut granted_pattern_workers = default_pattern_workers;
     if parallel && has_patterns && target_pattern_workers > default_pattern_workers {
         let per_worker = pixels.saturating_mul(48);
@@ -1057,43 +1124,28 @@ fn analyzer_for_with(
             spare = spare.saturating_sub(per_worker.saturating_mul(extra as u64));
         }
     }
-    let recent_budget =
-        if parallel && has_patterns && check.rule_sets.len() >= 6 && check.threads.get() >= 12 {
-            usize::try_from(pixels.saturating_mul(6 * 256)).ok()
-        } else if parallel && has_patterns && check.threads.get() >= 8 && spare > 0 {
-            let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 256));
-            spare = spare.saturating_sub(half_spare);
-            usize::try_from(half_spare).ok()
-        } else {
-            None
-        };
+    let recent_budget = if parallel && has_patterns && rule_sets_len >= 6 && threads >= 12 {
+        usize::try_from(pixels.saturating_mul(6 * 256)).ok()
+    } else if parallel && has_patterns && threads >= 8 && spare > 0 {
+        let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 256));
+        spare = spare.saturating_sub(half_spare);
+        usize::try_from(half_spare).ok()
+    } else {
+        None
+    };
     let image_bytes = if capture && parallel {
         spare.min(4 * 1024 * 1024 * 1024)
     } else {
         0
     };
-    ParallelAnalyzer::new(
-        &check.rule_sets,
-        check.viewing_condition,
-        format,
-        check.threads,
-        parallel,
+    ParallelSchedule {
+        frames_ahead,
+        queue_capacity,
+        default_pattern_workers,
+        granted_pattern_workers,
+        recent_budget,
         image_bytes,
-    )
-    .map(|mut analyzer| {
-        if queue_capacity != PARALLEL_QUEUE_DEFAULT {
-            analyzer.set_queue_capacity(queue_capacity);
-        }
-        if parallel && has_patterns && granted_pattern_workers > default_pattern_workers {
-            analyzer.set_pattern_workers(granted_pattern_workers);
-        }
-        if let Some(budget) = recent_budget
-            && budget > 0
-        {
-            analyzer.keep_recent(budget);
-        }
-        (analyzer, stills::Pictures::new(image_bytes), frames_ahead)
-    })
+    }
 }
 
 /// Recent luminance for two pattern detectors per rule, plus 16 queued pictures and
@@ -2643,5 +2695,177 @@ mod tests {
             std::fs::read_to_string(&json_no_html).expect("read json_no_html"),
             "JSON output must be bit-identical across early-unchanged HTML and no-HTML paths"
         );
+    }
+
+    fn fixture_1080p25_info() -> (
+        seizurecheck_core::frame::FrameFormat,
+        seizurecheck_decode::VideoInfo,
+    ) {
+        use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+        use seizurecheck_core::frame::{BitDepth, FieldOrder, FrameFormat};
+        use seizurecheck_decode::{Rational, VideoFile};
+
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let mut info = VideoFile::open(fixture)
+            .expect("fixture opens")
+            .info()
+            .clone();
+        let format = FrameFormat {
+            width: 1920,
+            height: 1080,
+            bit_depth: BitDepth::new(8).expect("8-bit"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        info.format = format;
+        info.frame_rate = Some(Rational {
+            numerator: 25,
+            denominator: 1,
+        });
+        (format, info)
+    }
+
+    struct ScheduleExpect {
+        args: &'static [&'static str],
+        ram_gib: u64,
+        bounds: bool,
+        ahead: usize,
+        qcap: usize,
+        min_workers: usize,
+        exact_workers: Option<usize>,
+        budget: usize,
+    }
+
+    fn assert_cli_schedule(
+        format: seizurecheck_core::frame::FrameFormat,
+        info: &seizurecheck_decode::VideoInfo,
+        expect: &ScheduleExpect,
+    ) {
+        use std::ffi::OsString;
+
+        let gib = 1024_u64 * 1024 * 1024;
+        let owned: Vec<OsString> = expect.args.iter().map(OsString::from).collect();
+        let super::Request::Check(check) = super::arguments::parse(&owned) else {
+            panic!("valid check arguments: {:?}", expect.args);
+        };
+        let (analyzer, _, frames_ahead) =
+            super::analyzer_for_with(&check, format, info, true, Some(expect.ram_gib * gib))
+                .expect("analyzer builds");
+        let label = format!("{:?} @ {}G", expect.args, expect.ram_gib);
+        assert_eq!(analyzer.uses_bounds_pass(), expect.bounds, "{label}");
+        assert_eq!(frames_ahead, expect.ahead, "{label}");
+        assert_eq!(analyzer.queue_capacity(), expect.qcap, "{label}");
+        assert!(analyzer.pattern_workers() >= expect.min_workers, "{label}");
+        if let Some(exact) = expect.exact_workers {
+            assert_eq!(analyzer.pattern_workers(), exact, "{label}");
+        }
+        assert_eq!(analyzer.recent_budget(), expect.budget, "{label}");
+    }
+
+    /// Guards high-core CLI scheduling through the production memory-reserve and configuration
+    /// path (`analyzer_for_with`) across 24, 12 and 4 threads: large lookahead queues, bounded
+    /// pattern-worker grants, in-memory replay windows, time-range fallback and concurrent replay
+    /// worker counts for 1080p25 feature films.
+    #[test]
+    fn cli_parallel_schedule_allocates_workers_queues_and_replay_window_for_1080p() {
+        let (format, info) = fixture_1080p25_info();
+        let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
+        let cases = [
+            // 24t all-six: 32 GiB (>18.09 GiB), 16 GiB (15.40..18.09 GiB), 8 GiB (<15.40 GiB).
+            ScheduleExpect {
+                args: &["--threads", "24", "f"],
+                ram_gib: 32,
+                bounds: true,
+                ahead: 128,
+                qcap: 128,
+                min_workers: 8,
+                exact_workers: Some(8),
+                budget: window,
+            },
+            ScheduleExpect {
+                args: &["--threads", "24", "f"],
+                ram_gib: 16,
+                bounds: true,
+                ahead: 8,
+                qcap: 16,
+                min_workers: 8,
+                exact_workers: Some(8),
+                budget: window,
+            },
+            ScheduleExpect {
+                args: &["--threads", "24", "f"],
+                ram_gib: 8,
+                bounds: false,
+                ahead: 8,
+                qcap: 16,
+                min_workers: 0,
+                exact_workers: Some(0),
+                budget: 0,
+            },
+            // 24t and 12t Ofcom: set_pattern_workers upgrades from 2 to 8 (24t) and 6 (12t).
+            ScheduleExpect {
+                args: &["--standard", "ofcom-annex-1", "--threads", "24", "f"],
+                ram_gib: 16,
+                bounds: true,
+                ahead: 128,
+                qcap: 128,
+                min_workers: 8,
+                exact_workers: Some(8),
+                budget: window,
+            },
+            ScheduleExpect {
+                args: &["--standard", "ofcom-annex-1", "--threads", "12", "f"],
+                ram_gib: 16,
+                bounds: true,
+                ahead: 128,
+                qcap: 128,
+                min_workers: 6,
+                exact_workers: Some(6),
+                budget: window,
+            },
+            // 12t all-six (8..15 range), 4t all-six (minimum parallel pass), and time-range fallback.
+            ScheduleExpect {
+                args: &["--threads", "12", "f"],
+                ram_gib: 24,
+                bounds: true,
+                ahead: 128,
+                qcap: 128,
+                min_workers: 2,
+                exact_workers: None,
+                budget: window,
+            },
+            ScheduleExpect {
+                args: &["--threads", "4", "f"],
+                ram_gib: 32,
+                bounds: true,
+                ahead: 128,
+                qcap: 128,
+                min_workers: 1,
+                exact_workers: Some(1),
+                budget: 0,
+            },
+            ScheduleExpect {
+                args: &["--threads", "24", "--to", "60", "f"],
+                ram_gib: 32,
+                bounds: false,
+                ahead: 8,
+                qcap: 16,
+                min_workers: 0,
+                exact_workers: Some(0),
+                budget: 0,
+            },
+        ];
+        for expect in &cases {
+            assert_cli_schedule(format, &info, expect);
+        }
+        assert_eq!(super::replay_worker_count(24), Some(4));
+        assert_eq!(super::replay_worker_count(12), Some(2));
+        assert_eq!(super::replay_worker_count(4), None);
     }
 }

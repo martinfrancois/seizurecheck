@@ -148,6 +148,10 @@ impl Analyzer {
             all6_static: None,
             last_batch_frame: None,
             packed_u64_pool: Vec::new(),
+            #[cfg(test)]
+            max_committed_all6_batch: 0,
+            #[cfg(test)]
+            max_committed_band_batch: 0,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -245,6 +249,10 @@ impl Analyzer {
             all6_static: None,
             last_batch_frame: None,
             packed_u64_pool: Vec::new(),
+            #[cfg(test)]
+            max_committed_all6_batch: 0,
+            #[cfg(test)]
+            max_committed_band_batch: 0,
         };
         let band = Band::new(viewing_condition, format.width, format.height);
         let numbers = Numbers::of(format.colour.transfer);

@@ -97,19 +97,78 @@ cargo xtask real-footage [--offline] [--record] [--jobs N] [--program PATH]
   that program, such as the one of a release archive, in place of building one.";
 
 const BENCHMARK_USAGE: &str = "
-cargo xtask benchmark <base directory> <head directory>
+cargo xtask benchmark <base directory> <head directory> [--suite all|film]
+cargo xtask benchmark --against-baseline [--suite all|film]
+cargo xtask benchmark --base <git ref> [--suite all|film]
 
-  Each directory holds an `analysis_speed` and a `pattern_speed` built with
-  `cargo build --release --locked -p seizurecheck-core \\
-    --example analysis_speed --example pattern_speed`,
-  as in docs/performance.md.";
+  Compares `film_speed`, `analysis_speed` and `pattern_speed` (or `film_speed` alone with
+  --suite film) across balanced ABBA blocks with adaptive confirmation. --against-baseline
+  checks out the pinned commit in docs/performance-baseline.toml in a temporary detached
+  worktree, stages identical benchmark sources, and compares it against the current checkout.";
 
 fn benchmark(arguments: &[String]) -> ExitCode {
-    let [base, head] = arguments else {
-        eprintln!("{BENCHMARK_USAGE}");
-        return ExitCode::from(EXIT_USAGE);
+    let mut suite = benchmark::Suite::All;
+    let mut against_baseline = false;
+    let mut base_ref: Option<String> = None;
+    let mut positional: Vec<&str> = Vec::new();
+    let mut iter = arguments.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--against-baseline" => against_baseline = true,
+            "--base" => {
+                let Some(value) = iter.next() else {
+                    eprintln!("--base requires a git ref\n{BENCHMARK_USAGE}");
+                    return ExitCode::from(EXIT_USAGE);
+                };
+                base_ref = Some(value.clone());
+            }
+            "--suite" => {
+                let Some(value) = iter.next() else {
+                    eprintln!("--suite requires `all` or `film`\n{BENCHMARK_USAGE}");
+                    return ExitCode::from(EXIT_USAGE);
+                };
+                suite = match value.as_str() {
+                    "all" => benchmark::Suite::All,
+                    "film" => benchmark::Suite::Film,
+                    other => {
+                        eprintln!("unknown --suite {other:?}; expected `all` or `film`");
+                        return ExitCode::from(EXIT_USAGE);
+                    }
+                };
+            }
+            other if other.starts_with('-') => {
+                eprintln!("unknown option {other}\n{BENCHMARK_USAGE}");
+                return ExitCode::from(EXIT_USAGE);
+            }
+            value => positional.push(value),
+        }
+    }
+
+    let result = if against_baseline || base_ref.is_some() {
+        if !positional.is_empty() || (against_baseline && base_ref.is_some()) {
+            eprintln!("{BENCHMARK_USAGE}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+        let resolved = match base_ref {
+            Some(reference) => reference,
+            None => match benchmark::pinned_baseline_commit(repository()) {
+                Ok(commit) => commit,
+                Err(problem) => {
+                    eprintln!("{problem}");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
+        benchmark::compare_against_ref(repository(), &resolved, suite)
+    } else {
+        let [base, head] = positional.as_slice() else {
+            eprintln!("{BENCHMARK_USAGE}");
+            return ExitCode::from(EXIT_USAGE);
+        };
+        benchmark::compare_suite(Path::new(base), Path::new(head), suite)
     };
-    match benchmark::compare(Path::new(base), Path::new(head)) {
+
+    match result {
         Ok(comparison) => {
             println!("{}", comparison.table);
             match comparison.too_slow {
@@ -982,6 +1041,98 @@ mod tests {
         assert!(
             missing.is_empty(),
             "ci/run does not pass these variables into the container: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn the_benchmark_workflow_guards_against_the_pinned_baseline_without_congesting_main() {
+        let workflow = read_workflow("benchmark.yml");
+        let events = &workflow["on"];
+        let pr_paths: Vec<&str> = events["pull_request"]["paths"]
+            .as_vec()
+            .expect("pull_request paths")
+            .iter()
+            .filter_map(|node| node.as_str())
+            .collect();
+        let push_paths: Vec<&str> = events["push"]["paths"]
+            .as_vec()
+            .expect("push paths")
+            .iter()
+            .filter_map(|node| node.as_str())
+            .collect();
+        let push_branches: Vec<&str> = events["push"]["branches"]
+            .as_vec()
+            .expect("push branches")
+            .iter()
+            .filter_map(|node| node.as_str())
+            .collect();
+        assert_eq!(push_branches, vec!["main"]);
+        assert_eq!(pr_paths, push_paths);
+        for required in [
+            "crates/seizurecheck-core/**",
+            "crates/seizurecheck-testgen/**",
+            "xtask/src/benchmark.rs",
+            "docs/performance-baseline.toml",
+            ".github/workflows/benchmark.yml",
+        ] {
+            assert!(
+                pr_paths.contains(&required),
+                "benchmark.yml path filters must include {required}: {pr_paths:?}"
+            );
+        }
+        assert!(!events["schedule"].is_badvalue());
+        assert!(!events["workflow_dispatch"].is_badvalue());
+
+        let group = workflow["concurrency"]["group"]
+            .as_str()
+            .expect("concurrency group");
+        assert!(
+            group.contains("github.event_name == 'pull_request'")
+                && group.contains("format('pr-{0}', github.event.pull_request.number)"),
+            "PR runs must cancel only superseded runs of the same PR: {group}"
+        );
+        assert!(
+            group.contains("github.event_name == 'push'")
+                && group.contains("format('push-{0}', github.ref_name)"),
+            "push runs on main must share a per-branch cancellation group: {group}"
+        );
+        assert!(
+            group.contains("github.run_id"),
+            "scheduled and manual runs must keep independent run_id concurrency groups: {group}"
+        );
+        assert_eq!(
+            workflow["concurrency"]["cancel-in-progress"].as_bool(),
+            Some(true)
+        );
+
+        let steps = workflow["jobs"]["benchmark"]["steps"]
+            .as_vec()
+            .expect("benchmark steps");
+        let runs: String = steps
+            .iter()
+            .filter_map(|step| step["run"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            runs.contains(super::benchmark::BASELINE_FILE),
+            "benchmark.yml must read the pinned baseline commit from {}",
+            super::benchmark::BASELINE_FILE
+        );
+        assert!(
+            runs.contains("--example film_speed"),
+            "benchmark.yml must build film_speed"
+        );
+        assert!(
+            runs.contains("crates/seizurecheck-testgen/src"),
+            "benchmark.yml must stage crates/seizurecheck-testgen/src into base"
+        );
+        assert!(
+            runs.contains("cargo xtask benchmark"),
+            "benchmark.yml must run cargo xtask benchmark"
+        );
+        assert!(
+            !runs.contains("${{ steps.baseline.outputs.ref }}"),
+            "benchmark.yml must pass baseline ref through env rather than shell interpolation"
         );
     }
 }

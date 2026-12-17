@@ -413,7 +413,10 @@ Platform, language and decoding:
 - [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark,
   narrowed by ADR 0127
 - [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
-  benchmark fails when the head takes a quarter longer than the base
+  benchmark fails when the head takes a quarter longer than the base, narrowed by ADR 0405
+- [ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md): feature-film
+  speed is guarded by fast structural tests in `ci/run` and a pinned-baseline ABBA `film_speed`
+  benchmark workflow on code pull requests, main pushes and nightly
 - [ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md): release
   builds compile `seizurecheck-core` as one codegen unit, so that where code sits in the crate does
   not decide what the compiler inlines into the analysis

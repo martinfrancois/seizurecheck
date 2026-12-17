@@ -976,3 +976,23 @@ fn cinema_white_p3_decoded_sdr_and_pq_have_literal_luminance() {
         );
     }
 }
+
+/// Guards ADR 0396: 8-bit 4:2:0 H.264 video must decode into native 8-bit `PlanarYCbCr8`
+/// planes rather than silently widening to 16-bit `PlanarYCbCr`.
+#[test]
+fn h264_8bit_420_decodes_to_native_8bit_planar_ycbcr() {
+    let decoded = frames("h264-420-8-bt709.mp4", &once());
+    assert!(!decoded.is_empty(), "h264-420-8-bt709.mp4 has frames");
+    for (index, frame) in decoded.iter().enumerate() {
+        assert!(
+            matches!(
+                frame.pixels(),
+                Pixels::PlanarYCbCr8 {
+                    subsampling: seizurecheck_core::frame::ChromaSubsampling::Cs420,
+                    ..
+                }
+            ),
+            "frame {index} of h264-420-8-bt709.mp4 must stay native 8-bit PlanarYCbCr8 (ADR 0396)"
+        );
+    }
+}

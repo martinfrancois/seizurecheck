@@ -20,6 +20,7 @@
 //!   weighs less;
 //! - `--threads <n>`: the analysis on `n` threads instead of the calling thread alone.
 
+use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,7 @@ use seizurecheck_core::rule_set::{ITU_R_BT1702_3, RuleSet};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::Samples;
 use seizurecheck_testgen::pattern::PatternSet;
+use sha3::{Digest as _, Sha3_256};
 
 /// The pictures of the cost table, as layers of the pattern set's format.
 const PICTURES: [(&str, &str); 6] = [
@@ -180,6 +182,29 @@ fn options() -> Options {
     options
 }
 
+fn hex_digest(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn picture_digest(picture: &[u16], frames: u32) -> String {
+    let mut hasher = Sha3_256::new();
+    hasher.update(frames.to_le_bytes());
+    let mut buf = [0_u8; 2 * 2048];
+    for chunk in picture.chunks(2048) {
+        let mut cursor = 0;
+        for &sample in chunk {
+            buf[cursor..cursor + 2].copy_from_slice(&sample.to_le_bytes());
+            cursor += 2;
+        }
+        hasher.update(&buf[..cursor]);
+    }
+    hex_digest(&hasher.finalize())
+}
+
 /// The fastest of `repeat` runs of `run`.
 fn fastest(repeat: usize, run: impl Fn() -> Duration) -> Duration {
     (0..repeat).map(|_| run()).min().expect("at least one run")
@@ -194,6 +219,7 @@ fn main() {
     });
     for &(name, pattern) in chosen {
         let picture = picture(pattern);
+        let digest = picture_digest(&picture, options.frames);
         let time = |rule_set| run(&picture, rule_set, options.frames, options.threads);
         reset_peak_memory();
         let flashes = fastest(options.repeat, || time(&without));
@@ -207,8 +233,8 @@ fn main() {
             _ => "not reported".to_owned(),
         };
         println!(
-            "{name}: {:.1} ms per frame with the pattern check, \
-             the pattern check {:.1} ms of it, memory {memory}",
+            "{name}: {:.2} ms per frame with the pattern check, \
+             the pattern check {:.2} ms of it, memory {memory}, input {digest}",
             per_frame(both),
             per_frame(both.saturating_sub(flashes))
         );

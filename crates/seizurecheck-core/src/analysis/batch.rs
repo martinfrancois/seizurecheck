@@ -740,6 +740,10 @@ impl Analyzer {
             Deferred,
         }
         type CodeTriple<'a> = (&'a mut [[u8; 3]], &'a [[u8; 3]], &'a [[u8; 3]]);
+        #[cfg(test)]
+        {
+            self.max_committed_band_batch = self.max_committed_band_batch.max(batch.len());
+        }
 
         let k = plan.frames.len();
         let width = self.frame.width;
@@ -2438,5 +2442,102 @@ mod tests {
                 "tight-budget captures {tight_caps:?} must cover all pattern starts {expected_starts:?}"
             );
         }
+    }
+
+    fn clean_panning_yuv8_frames(count: usize, width: usize, height: usize) -> Vec<Frame> {
+        let format = FrameFormat {
+            width: u32::try_from(width).expect("width"),
+            height: u32::try_from(height).expect("height"),
+            bit_depth: BitDepth::new(8).expect("8-bit"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        (0..count)
+            .map(|idx| {
+                let shift = idx * 2;
+                let y = (0..height)
+                    .flat_map(|row| {
+                        (0..width).map(move |col| {
+                            u8::try_from(52 + ((row + (col + shift) / 4) % 96)).expect("luma")
+                        })
+                    })
+                    .collect();
+                Frame::new(
+                    format,
+                    Timestamp {
+                        pts: i64::try_from(idx).expect("pts"),
+                        time_base,
+                    },
+                    Pixels::PlanarYCbCr8 {
+                        y,
+                        cb: vec![120_u8; (width / 2) * (height / 2)],
+                        cr: vec![136_u8; (width / 2) * (height / 2)],
+                        subsampling: ChromaSubsampling::Cs420,
+                    },
+                )
+                .expect("valid 8-bit 4:2:0 frame")
+            })
+            .collect()
+    }
+
+    /// Guards ADR 0398, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 Ofcom-only fast path:
+    /// production `ParallelAnalyzer::feed` must commit full 7-frame band batches, keep deferred
+    /// `LazyRedShare` whole-frame certification active, and avoid spurious pattern replay on clean
+    /// motion.
+    #[test]
+    fn ofcom_25fps_yuv8_fast_path_plans_full_batch_and_avoids_replay() {
+        let (width, height) = (128_usize, 64_usize);
+        // Fixed literal length: 3 opening frames + two full 7-frame batches + 1 trailing frame.
+        let frames = clean_panning_yuv8_frames(18, width, height);
+        let format = *frames[0].format();
+
+        let mut parallel = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            0,
+        )
+        .expect("parallel analyzer");
+        parallel.set_queue_capacity(32);
+        parallel
+            .feed(|offer| {
+                for (i, frame) in frames.iter().enumerate() {
+                    offer(frame.clone(), frames.get(i + 1).map(Frame::timestamp))
+                        .expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        let primary = parallel.primary_mut();
+        assert_eq!(
+            primary.max_committed_band_batch, 7,
+            "production ParallelAnalyzer::feed must commit full 7-frame Ofcom batches (ADR 0398)"
+        );
+        let lazy = primary
+            .lazy_red_share
+            .as_ref()
+            .expect("Ofcom fast path must keep LazyRedShare active (ADR 0403)");
+        assert!(
+            matches!(
+                &primary.red_detections[lazy.red_detection].gradual,
+                Some(super::GradualRed::RedShare {
+                    states: crate::flash::red::ShareStates::Empty,
+                    ..
+                })
+            ),
+            "non-red Ofcom stream must keep deferred RedShare unallocated in Pass 1"
+        );
+        assert!(
+            parallel.replay_stretches(None).is_empty(),
+            "clean 25 fps panning stream must certify without spurious pattern replay (ADR 0402)"
+        );
+        let _ = parallel.finish(None).expect("finish").expect("resolved");
     }
 }

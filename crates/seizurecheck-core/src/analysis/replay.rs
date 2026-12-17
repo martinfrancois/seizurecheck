@@ -12914,4 +12914,16 @@ mod tests {
             "Wave 229c coalesced flush_pretrial + parallel probe witness + early priority release must match direct Analyzer bit-for-bit"
         );
     }
+
+    #[test]
+    fn parallel_replay_worker_count_keeps_multi_worker_allocation() {
+        // 4-thread film_speed with 2 independent stretches must allocate 2 workers (never 1).
+        assert_eq!(super::replay_worker_count(2, 2, 4), 2);
+        // 24-thread CLI with 4+ stretches must allocate all 4 workers (never collapse to 1 or 2).
+        assert_eq!(super::replay_worker_count(4, 4, 24), 4);
+        assert_eq!(super::replay_worker_count(4, 8, 24), 4);
+        // Fewer stretches than requested workers bounds cleanly to the stretch count.
+        assert_eq!(super::replay_worker_count(4, 2, 24), 2);
+        assert_eq!(super::replay_worker_count(4, 1, 24), 1);
+    }
 }

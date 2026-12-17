@@ -545,6 +545,35 @@ impl ParallelAnalyzer {
         self.plane_pool = Some(pool);
     }
 
+    /// Configured input queue capacity (number of buffered decoded frames ahead of analysis).
+    #[must_use]
+    pub fn queue_capacity(&self) -> usize {
+        self.queue_capacity
+    }
+
+    /// Configured concurrency limit for asynchronous pattern-bound pre-scans (`0` when inactive).
+    #[must_use]
+    pub fn pattern_workers(&self) -> usize {
+        if self.analyzers.len() == 1 {
+            self.analyzers[0].async_pattern_workers()
+        } else {
+            0
+        }
+    }
+
+    /// Byte budget for keeping recent decoded frames in memory for zero-seek pattern replay.
+    #[must_use]
+    pub fn recent_budget(&self) -> usize {
+        self.window.budget
+    }
+
+    /// Whether Pass 1 runs the bounded pattern pre-scan with deferred replay rather than full
+    /// inline pattern analysis on every frame.
+    #[must_use]
+    pub fn uses_bounds_pass(&self) -> bool {
+        self.analyzers.len() == 1 && self.analyzers[0].pass.uses_bounds()
+    }
+
     /// Whether every measured pattern bound was conclusive.
     #[must_use]
     pub fn resolved(&self) -> bool {

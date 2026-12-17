@@ -1073,6 +1073,10 @@ impl core::fmt::Debug for AsyncPatternBounds {
 }
 
 impl AsyncPatternBounds {
+    pub(super) fn max_concurrent(&self) -> usize {
+        self.shared.max_concurrent
+    }
+
     /// Schedules up to `max_concurrent` single-threaded frame pre-scan tasks on `bands`.
     pub(super) fn new(max_concurrent: usize, width: usize, bands: Arc<Bands>) -> Self {
         let threads = bands.thread_count();

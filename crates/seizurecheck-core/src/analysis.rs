@@ -412,6 +412,13 @@ pub struct Analyzer {
     /// Reusable per-band `Vec<u64>` spares for All-6 packed transition bitsets (`packed_wcag`,
     /// `gradual_wcag`, `packed_trace`, `packed_last_lum`), eliminating per-batch heap churn.
     packed_u64_pool: Vec<Vec<Vec<u64>>>,
+    /// Largest All-6 batch committed through production `commit_all6_p2` (test observation only).
+    #[cfg(test)]
+    pub(crate) max_committed_all6_batch: usize,
+    /// Largest single-standard band batch committed through production `run_band_batch`
+    /// (test observation only).
+    #[cfg(test)]
+    pub(crate) max_committed_band_batch: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -504,6 +511,13 @@ impl Analyzer {
             self.photometries[photometry].recycle_bound_plane(plane);
         }
         self.apply_pattern_bounds(number, timestamp, pixels, result);
+    }
+
+    /// Configured concurrency limit for asynchronous pattern-bound pre-scans (`0` when inactive).
+    pub(super) fn async_pattern_workers(&self) -> usize {
+        self.async_pattern
+            .as_ref()
+            .map_or(0, AsyncPatternBounds::max_concurrent)
     }
 
     /// Enables asynchronous frame-parallel pattern-bound pre-scans up to `workers` concurrent tasks.

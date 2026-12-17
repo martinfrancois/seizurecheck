@@ -1,0 +1,14 @@
+# Pinned reference commit for performance regression checks (`cargo xtask benchmark`
+# and `.github/workflows/benchmark.yml`).
+#
+# Full 1080p Dominion (179,995 frames, 25 fps, 1h59m59.8s, H.264 SDR BT.709 4:2:0,
+# --json and --html enabled) measured back-to-back on an Intel Core Ultra 9 285
+# (24 threads, release x86_64-unknown-linux-gnu build, 2026-12-17):
+#   All six rule sets: 14m53.78s (893.78 s, 201.39 fps) against the 15m00s (900.00 s) budget
+#   Ofcom Annex 1:     12m05.83s (725.83 s, 247.99 fps) against the 15m00s (900.00 s) budget
+#
+# Update `commit` only after clean, uninstrumented back-to-back full Dominion runs confirm
+# both rule selections remain under 15 minutes with byte-identical JSON and HTML reports.
+# See docs/adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md.
+
+commit = "6643b6bfccc817b0e73c6d04fe9c36ad2356a53b"
