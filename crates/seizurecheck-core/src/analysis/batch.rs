@@ -2289,6 +2289,16 @@ mod tests {
         )
         .expect("parallel analyzer");
         parallel.keep_recent(window_budget);
+        // The analyzer leaves a stretch to external replay when its pattern results arrive too
+        // late, because its first frame has left the window or it looks open for too long. The
+        // default cap lets them trail far enough for either, so thread scheduling would decide
+        // which replay runs. With 8 frames, every closed stretch here is known in time.
+        parallel
+            .primary_mut()
+            .async_pattern
+            .as_mut()
+            .expect("async pattern bounds")
+            .limit_in_flight(8);
         let mut captured = BTreeSet::new();
         parallel
             .feed_with_pictures(
@@ -2310,18 +2320,8 @@ mod tests {
         let stretches = parallel.replay_stretches(None);
         let needed_external = !stretches.is_empty();
         for (first, last) in stretches {
-            let mut prev_pos: Option<u64> = None;
             for pos in first..=last {
                 parallel.replay(pos, &frames[usize::try_from(pos).expect("small pos")]);
-                if let Some(before) = prev_pos
-                    && parallel.pattern_started_at(before)
-                {
-                    captured.insert(before);
-                }
-                if parallel.pattern_started_at(pos) {
-                    captured.insert(pos);
-                }
-                prev_pos = Some(pos);
             }
         }
         let analysis = parallel
@@ -2335,9 +2335,7 @@ mod tests {
     fn async_window_replay_matches_exact_on_closed_and_open_stretches() {
         // Warm-up (non-grey) -> closed stripe stretch -> clean restart -> open stripe stretch
         // extending all the way to EOF (verifies open-stretch snap_last cap and non-pop invariant).
-        // 240 frames stay within the 256-frame window cap while exceeding `AsyncPatternBounds`'s
-        // `max_in_flight` (160) so Stretch 1 is guaranteed to close and spawn `AsyncWindowReplay`
-        // before EOF even on slower 4-vCPU runners.
+        // 240 frames stay within the 256-frame window cap.
         let frames: Vec<Frame> = (0..240_i64)
             .map(|pts| {
                 let striped = (8..50).contains(&pts) || pts >= 196;
@@ -2431,17 +2429,27 @@ mod tests {
             tight_got, expected,
             "tight-budget async window replay must match direct exact analysis"
         );
-        // When an evicted stretch falls back to external replay while a later burst is already
-        // cached in `ledger.replayed`, `Analyzer::replay` drains the cached burst in one shot and
-        // the CLI recovers any uncached stills via `stills.rs`; full in-memory capture coverage is
-        // asserted unconditionally whenever the window settles all stretches (`!tight_ext` and
-        // Subtest 1 above).
-        if !tight_ext {
-            assert!(
-                expected_starts.is_subset(&tight_caps),
-                "tight-budget captures {tight_caps:?} must cover all pattern starts {expected_starts:?}"
-            );
-        }
+        assert!(
+            !tight_ext,
+            "tight-budget window should settle all stretches in memory"
+        );
+        assert!(
+            expected_starts.is_subset(&tight_caps),
+            "tight-budget captures {tight_caps:?} must cover all pattern starts {expected_starts:?}"
+        );
+
+        // 3. Replay starts one frame before a stretch, so a window of one frame never holds its
+        // start. The analyzer then needs external replay and must still give the same result.
+        // The CLI's `stills.rs` takes the pictures of such bursts, so captures are not checked.
+        let (evicted_got, _, evicted_ext, _) = run_all6_window_case(&frames, 4, approx_frame_bytes);
+        assert!(
+            evicted_ext,
+            "a one-frame window must leave the bursts to external replay"
+        );
+        assert_eq!(
+            evicted_got, expected,
+            "external replay after eviction must match direct exact analysis"
+        );
     }
 
     fn clean_panning_yuv8_frames(count: usize, width: usize, height: usize) -> Vec<Frame> {
