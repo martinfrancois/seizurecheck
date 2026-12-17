@@ -1133,6 +1133,13 @@ impl Analyzer {
         capture: &mut dyn FnMut(u64, &Frame),
     ) {
         let _ = self.join_async_window(Some(pictures));
+        if matches!(end, WindowEnd::Finished(_))
+            && let Some(ledger) = self.ledger.as_mut()
+        {
+            for (photometry, plane) in ledger.flush_sampled_pending() {
+                self.photometries[photometry].recycle_bound_plane(plane);
+            }
+        }
         for (frame_idx, frame) in self.take_replay_captures() {
             capture(frame_idx, &frame);
         }
@@ -1144,6 +1151,17 @@ impl Analyzer {
         let exact = ledger.exact;
         ledger.exact = false;
         self.read_window(pictures, end, capture);
+        if matches!(end, WindowEnd::Finished(_))
+            && let Some(timeline) = &self.timeline
+            && let Ok(committed) = u32::try_from(self.frames)
+            && let Ok(buffered) = u32::try_from(pictures.len())
+            && let Some(earlier) = committed.min(timeline.frames()).checked_sub(buffered)
+        {
+            let frames = committed.min(timeline.frames());
+            for (frame_idx, pic) in self.drain_ledger_capturing(pictures, earlier + 1, frames) {
+                capture(frame_idx, &pic);
+            }
+        }
         if let Some(ledger) = &mut self.ledger {
             ledger.exact = exact;
         }
@@ -1355,27 +1373,11 @@ impl Analyzer {
                         break;
                     }
                     Some(consumed) if consumed > 0 => {
-                        for step_n in n..n + consumed {
-                            let drain_max = if closed && step_n == frames {
-                                step_n
-                            } else {
-                                step_n.saturating_sub(1)
-                            };
-                            self.drain_ledger_through(drain_max);
-                            for k in [step_n - 1, step_n] {
-                                if k >= oldest
-                                    && (k < step_n || (closed && k == frames))
-                                    && self
-                                        .rules
-                                        .iter()
-                                        .filter_map(|r| r.pattern.as_ref())
-                                        .any(|p| p.recent_starts().any(|v| v == k))
-                                {
-                                    capture(u64::from(k - 1), &pictures[(k - oldest) as usize]);
-                                }
-                            }
+                        for (frame_idx, pic) in
+                            self.drain_ledger_capturing(pictures, oldest, frames)
+                        {
+                            capture(frame_idx, &pic);
                         }
-                        self.drain_ledger();
                         n += consumed;
                         if self.ledger.as_ref().is_some_and(|l| l.failed || l.retry) {
                             break;

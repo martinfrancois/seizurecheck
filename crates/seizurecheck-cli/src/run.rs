@@ -937,7 +937,7 @@ fn automatic_name(file: &Path) -> PathBuf {
 
 /// What a report file holds before it is persisted into place.
 enum OutputContent {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     Text(String),
     Prepared(Result<NamedTempFile, NoVerdict>),
 }
@@ -1930,7 +1930,7 @@ fn write_everything(
         let mut beside: Vec<(PathBuf, NamedTempFile)> = Vec::with_capacity(files.len());
         for (path, content) in files {
             let file = match content {
-                #[cfg(test)]
+                #[cfg(all(test, unix))]
                 OutputContent::Text(text) => written_beside(&path, &text)?,
                 OutputContent::Prepared(prepared) => prepared?,
             };

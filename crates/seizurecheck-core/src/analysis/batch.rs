@@ -2331,9 +2331,12 @@ mod tests {
     fn async_window_replay_matches_exact_on_closed_and_open_stretches() {
         // Warm-up (non-grey) -> closed stripe stretch -> clean restart -> open stripe stretch
         // extending all the way to EOF (verifies open-stretch snap_last cap and non-pop invariant).
-        let frames: Vec<Frame> = (0..156_i64)
+        // 240 frames stay within the 256-frame window cap while exceeding `AsyncPatternBounds`'s
+        // `max_in_flight` (160) so Stretch 1 is guaranteed to close and spawn `AsyncWindowReplay`
+        // before EOF even on slower 4-vCPU runners.
+        let frames: Vec<Frame> = (0..240_i64)
             .map(|pts| {
-                let striped = (8..50).contains(&pts) || pts >= 110;
+                let striped = (8..50).contains(&pts) || pts >= 196;
                 let offset = u8::try_from((pts % 5) * 8).expect("small offset");
                 make_pattern_yuv8_frame(128, 64, pts, 24, striped, offset)
             })
