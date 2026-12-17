@@ -75,40 +75,59 @@ It takes `--frames`, `--repeat` and `--threads` as `analysis_speed` does, 60 fra
 
 ## Benchmark
 
-`cargo xtask benchmark <base> <head>` compares two builds of both examples and fails when the head
-takes more than 5/4 of the base's time on any measurement.
-[ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md)
-says why. Each of 3 rounds runs every measurement with the base and then with the head, 30 frames
-each, and the fastest time of each build counts: the whole time per frame of `analysis_speed`, and
-the pattern check's part of it for `pattern_speed`. A machine with fewer than four processors runs
-the four-thread measurements on one thread per processor. It prints a Markdown table of the
-results.
+`cargo xtask benchmark` guards core-analysis throughput for both the 1080p25 feature-film fast
+paths (`film_speed`) and the core microbenchmarks (`analysis_speed` and `pattern_speed`) against the
+pinned reference commit in `docs/performance-baseline.toml` (currently [6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b),
+where full 1080p *Dominion* ran in 14m53.78s under all six rule sets and 12m05.83s under Ofcom Annex 1).
+`film_speed` exercises `ParallelAnalyzer` on pre-built frames in memory and excludes FFmpeg decoding,
+report I/O and >4-thread CLI replay-window heuristics; those invariants are guarded separately by
+unit and integration tests in `ci/run`.
+[ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md) and
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) record the design
+and thresholds.
 
-| Example | What it analyses | Threads |
-| --- | --- | --- |
-| `analysis_speed` | all six rule sets, sRGB, still | 1 and 4 |
-| `analysis_speed` | all six rule sets, sRGB, flashing | 1 |
-| `analysis_speed` | all six rule sets, SDR video, pan | 1 and 4 |
-| `analysis_speed` | all six rule sets, PQ 10 bit, flashing red | 1 |
-| `pattern_speed` | uniform grey | 1 |
-| `pattern_speed` | stripes, period 20 pixels | 1 |
-| `pattern_speed` | binary noise per pixel | 1 and 4 |
+After one untimed warmup pass on `film_speed`, each measurement runs 3 complete balanced ABBA blocks
+(`base`, `head`, `head`, `base` per block) on the same machine and takes the median block ratio
+`(head₁ + head₂) / (base₁ + base₂)`, cancelling systematic first-slot or second-slot order bias. Any
+measurement that exceeds its budget after 3 blocks automatically runs 2 additional complete ABBA
+confirmation blocks (5 balanced blocks total) before failing. Both local and hosted comparisons stage
+identical benchmark example sources and `crates/seizurecheck-testgen/src` from `head` into the
+temporary `base` checkout and verify matching SHA3-256 input digests so both revisions analyse
+byte-identical frames. Microbenchmark thread counts (`1 and 4`) are capped by the machine's
+available processors; `film_speed` always runs on at least 4 threads so `ParallelAnalyzer`'s
+bounded and parallel replay fast path stays active.
 
-The workflow `.github/workflows/benchmark.yml` runs it when started by hand,
-`gh workflow run benchmark.yml --ref <branch>`, against `main` or the ref its `base` input names.
-On a maintainer's machine, with the base checked out in a second worktree:
+| Example | What it analyses | Threads | Frames | Slowdown limit |
+| --- | --- | ---: | ---: | ---: |
+| `film_speed` | all six rule sets, 1080p25 `PlanarYCbCr8` natural pan + active flash/red + stripe replay (`ParallelAnalyzer`) | 4 | 240 | `<= 105%` |
+| `film_speed` | Ofcom Annex 1, 1080p25 `PlanarYCbCr8` natural pan + active flash/red + stripe replay (`ParallelAnalyzer`) | 4 | 240 | `<= 115%` |
+| `analysis_speed` | all six rule sets, sRGB, still | 1 and 4 | 30 | `<= 125%` |
+| `analysis_speed` | all six rule sets, sRGB, flashing | 1 | 30 | `<= 125%` |
+| `analysis_speed` | all six rule sets, SDR video, pan | 1 and 4 | 30 | `<= 125%` |
+| `analysis_speed` | all six rule sets, PQ 10 bit, flashing red | 1 | 30 | `<= 125%` |
+| `pattern_speed` | uniform grey (total time with pattern check) | 1 | 30 | `<= 125%` |
+| `pattern_speed` | stripes, period 20 pixels (pattern check delta) | 1 | 30 | `<= 125%` |
+| `pattern_speed` | binary noise per pixel (pattern check delta) | 1 and 4 | 30 | `<= 125%` |
+
+The workflow `.github/workflows/benchmark.yml` runs this gate automatically on pull requests and
+pushes to `main` that touch analysis, testgen, benchmark or toolchain paths, on a nightly schedule,
+and on demand via `gh workflow run benchmark.yml --ref <branch>`. Concurrency groups cancel
+superseded runs for the same pull request or rapid back-to-back pushes to `main` so merges never
+queue behind older benchmark runs.
+
+Any contributor on Linux, macOS or Windows can run the exact same check locally without needing
+*Dominion* or a 24-core machine:
 
 ```sh
-git worktree add ../seizurecheck-base main
-for checkout in ../seizurecheck-base .; do
-  (cd "$checkout" && cargo build --release --locked -p seizurecheck-core \
-    --example analysis_speed --example pattern_speed)
-done
-cargo xtask benchmark ../seizurecheck-base/target/release/examples target/release/examples
+cargo xtask benchmark --against-baseline               # film gates + all microbenchmarks
+cargo xtask benchmark --against-baseline --suite film  # fast feature-film gates only
 ```
 
-Both builds need the options the benchmark passes, so the base must contain the benchmark's own
-change.
+`--against-baseline` checks out the pinned commit from `docs/performance-baseline.toml` in a
+temporary detached worktree, stages identical benchmark sources from the current checkout, builds
+the release examples for both revisions, runs the balanced ABBA comparison, and removes the
+temporary worktree automatically. Two pre-built example directories can
+still be compared directly with `cargo xtask benchmark <base_dir> <head_dir> [--suite all|film]`.
 
 What Rust takes on the frames of the pattern model's cost table, `pattern_speed` with the pattern
 check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,
@@ -256,6 +275,73 @@ Both runs matched the reference JSON reports byte for byte (3,920,858 bytes for
 Ofcom alone and 28,745,954 bytes for all six) and matched the reference HTML
 reports byte for byte (302,169,814 bytes and 2,701,899,669 bytes) after
 accounting for the documentation link ref ([ADR 0161](adr/0161-a-release-links-the-decision-records-at-its-tag.md)).
+
+### Reproducing the full Dominion measurements
+
+To reproduce the 1080p *Dominion* timings anchored at
+[6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b)
+and verify byte-identical reports on a Linux machine:
+
+1. **Fetch and verify the input file.** Download the publisher's 1080p MP4 from
+   [dominionmovement.com/download](https://dominionmovement.com/download) (CC BY 4.0), keep the
+   recorded basename `Dominion_2018_1080p.mp4` (the reports record the input filename), and verify
+   its size (`4,603,402,821` bytes) and SHA-256 digest:
+
+   ```sh
+   sha256sum Dominion_2018_1080p.mp4
+   # c8b26b838d869c274d66ae10c141ade54ea71622b8ed999b864ddc96b33e018c
+   ```
+
+2. **Build and export an uninstrumented release binary.** Either build natively on the host with
+   the pinned toolchain (`cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli`,
+   yielding `target/release/seizurecheck`) or build inside `ci/run` and copy the executable out of
+   the container's target volume onto the host:
+
+   ```sh
+   ci/run cargo xtask fetch-ffmpeg
+   ci/run cargo build --release --locked -p seizurecheck-cli
+   ci/run sh -c 'mkdir -p /work/target/perfbin && cp /var/cache/seizurecheck/target/release/seizurecheck /work/target/perfbin/'
+   ```
+
+3. **Check host load, RAM and cooling before starting.** Record 1-minute load average
+   (`/proc/loadavg`), available memory (`free -h`), and CPU package temperature
+   (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). For 24-thread all-six 1080p25 analysis,
+   the CLI's parallel reserve is 15.4 GiB and large lookahead queues (`128`/`128`) require 18.1 GiB,
+   so ensure at least 20 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and avoid
+   concurrent builds or tests. Warm the OS page cache once (`cat Dominion_2018_1080p.mp4 > /dev/null`)
+   or stage the file on a RAM-backed filesystem so disk seek latency does not distort the first run.
+
+4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
+   outputs to a clean temporary directory with at least 4 GiB free (the all-six HTML report is
+   2.7 GB because it embeds still frames for every failure):
+
+   ```sh
+   out="$(mktemp -d)"
+   bin="$PWD/target/perfbin/seizurecheck" # or target/release/seizurecheck for a native build
+   film=/path/to/Dominion_2018_1080p.mp4
+
+   /usr/bin/time -v "$bin" --threads 24 --standard ofcom-annex-1 \
+     --json "$out/ofcom.json" --html "$out/ofcom.html" "$film"
+
+   /usr/bin/time -v "$bin" --threads 24 \
+     --json "$out/all6.json" --html "$out/all6.html" "$film"
+   ```
+
+   Record elapsed wall time, `User time + System time` (total core-seconds), effective cores
+   (`(user + sys) / wall`), maximum resident set size, exit code (`1` for both), and post-run load
+   average and CPU temperature.
+
+5. **Verify bit-exact parity against a reference build.** On the same crate version and input
+   basename (`Dominion_2018_1080p.mp4`), compare JSON byte for byte (`cmp`). Across crate versions
+   or release tags, normalize `tool_version` in JSON and HTML as well as the ADR 0161 documentation
+   link ref (`blob/<ref>/docs/`) in HTML before comparing byte for byte.
+
+6. **Rapid local iteration before full-film runs.** During optimisation work, avoid running the
+   full 15-minute film after every small edit. Use `cargo xtask benchmark --against-baseline --suite film`
+   plus standalone stream-copy excerpts (`ffmpeg -ss <start> -t <seconds> -i Dominion_2018_1080p.mp4 -c copy excerpt.mp4`)
+   analysed without `--from`/`--to` (time-range flags disable frame-threaded decoding and parallel
+   analysis), tracking both CPU time and wall time, then confirm meaningful wins on back-to-back
+   full *Dominion* runs. See [Performance engineering](agents/performance-engineering.md).
 
 ### A reference rate for HD
 

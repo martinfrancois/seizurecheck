@@ -1,0 +1,93 @@
+# Performance engineering
+
+Methodology and empirical lessons from cutting full two-hour 1080p *Dominion* analysis from a
+projected 4h52m to 14m53.78s (all six rule sets) and 12m05.83s (Ofcom Annex 1 alone) with 100%
+bit-exact JSON and HTML parity. Read this page before changing hot analysis/decoding paths,
+investigating a speed regression, reproducing full-film numbers, or updating
+`docs/performance-baseline.toml`.
+
+## Before proposing an optimisation
+
+1. Check [Unsuccessful and rejected optimizations](../performance.md#unsuccessful-and-rejected-optimizations)
+   first. Over 160 experiments are recorded with measured outcomes, root causes and revisit criteria.
+   Retry a rejected idea only when its stated revisit criteria have changed.
+2. Check whether the change preserves fast-path invariants guarded by unit tests:
+   - 8-bit 4:2:0 H.264 decodes to `Pixels::PlanarYCbCr8` ([ADR 0396](../adr/0396-native-8-bit-planar-ycbcr-frame-storage.md));
+   - 25 fps 8-bit SDR BT.709 streams take `plan_all6_batch` (`K = 20`, `BitSlicedBand`,
+     [ADR 0401](../adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md)) and
+     Ofcom-only `plan_band_batch` (`K = 7`,
+     [ADR 0398](../adr/0398-band-persistent-multi-frame-flash-batching.md));
+   - non-red colour streams stay lazily certified ([ADR 0403](../adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md));
+   - clean panning streams certify in `scan_q` without spurious pattern replay
+     ([ADR 0402](../adr/0402-quantized-row-major-pattern-bounding-and-compaction.md));
+   - CLI high-core scheduling allocates large lookahead queues, bounded pattern workers,
+     in-memory replay windows and concurrent replay workers (`cli_parallel_schedule` in
+     `crates/seizurecheck-cli/src/run.rs`).
+
+## Measurement discipline
+
+- **Track both CPU time / hardware counters and wall-clock time.** Record `user + sys` core-seconds
+  (or `perf stat` instructions/cycles) alongside elapsed wall time. When CPU time drops while wall
+  time rises (or vice versa), stop and diagnose the discrepancy (lock contention, thread starvation,
+  cache spilling, thermal throttling or host load) instead of guessing or trusting one metric.
+- **Control host load and thermal state.** Record 1-minute load average, CPU idle percentage and
+  package temperature before and after runs. On shared or enclosed hosts, thermal throttling or
+  background load can swing wall time by 5% to 20%: re-measure after load settles rather than
+  rejecting a sound change on a noisy run.
+- **Validate samples against the full film.** Short excerpts can overstate gains or miss full-film
+  effects (such as pattern replay scheduling, temporal cache staleness and memory reclaim). Use a
+  fast local core-analysis gate (`cargo xtask benchmark --against-baseline --suite film`) and
+  standalone stream-copy excerpts analysed without `--from`/`--to` (which disable parallel decoding
+  and analysis) for rapid iteration, then verify meaningful gains on full 1080p *Dominion* with
+  `--threads 24`, `--json` and `--html` on a host with at least 20 GiB free RAM before claiming an
+  end-to-end speedup.
+- **Use complete balanced ABBA blocks for wall-clock comparisons.** Run `base`, `head`, `head`,
+  `base` per block on the same machine after a warmup pass and compare the median block ratio
+  `(head₁ + head₂) / (base₁ + base₂)` so first-slot and second-slot order bias cancels cleanly.
+- **Keep parity exact.** Compare JSON and HTML reports byte for byte (normalizing `tool_version`
+  and the ADR 0161 doc link ref only when comparing across versions or tags) and verify identical
+  exit codes on every measured workload.
+
+## Hardware and architecture findings (reference Intel Core Ultra 9 285, Linux x86-64)
+
+The hardware observations below were measured on the 24-core Intel Core Ultra 9 285 (8 P-cores +
+16 E-cores, 32 KiB E-core L1I/L1D, shared 4 MiB E-core L2 clusters, 36 MiB L3, baseline x86-64
+SSE2). Remeasure before generalizing cache-size thresholds to ARM64 or other cache hierarchies:
+
+- **Keep Phase-1 working sets small and watch `TemporalPatternTracker` staleness.** On the reference
+  CPU, keeping Phase-1 band sweeps single-pass within the 3-slot tile ring (`<= 34 KiB`/thread)
+  avoided 32 KiB L1D spills. Earlier with `u32` `lum_outs`, `ALL6_MAX_BATCH_FRAMES > 14` spilled
+  shared 4 MiB E-core L2 clusters; even after `lum_q` lifted that L2 cap, raising `K` from 20 to 32
+  made `TemporalPatternTracker` checkpoints 12 frames staler and cost more in pattern re-evaluations
+  than flash batching saved.
+- **Never oversubscribe physical cores.** Keep total active OS threads at or below physical core
+  count (`<= N_cores`) and bound concurrent `AsyncPatternBounds` jobs to fit L3 capacity. Dedicated
+  extra OS thread pools beside Rayon caused CFS preemption and L2/L3 thrashing.
+- **Respect heterogeneous P/E scheduling and task granularity.** Keep fine-grained `.with_max_len(1)`
+  work stealing on `Bands::run` so P-cores do not stall behind E-cores on hybrid CPUs, and avoid
+  submitting `< 2 ms` critical-path tasks to a busy shared Rayon pool.
+- **Preserve baseline SSE2 auto-vectorisation shapes on x86-64.** Keep hot loops branchless on
+  narrow 16-byte / `u16` chunks without table gathers, and inspect disassembly when changing loop
+  element widths. Blanket `x86-64-v3`/AVX2 compilation yielded `< 1.2%` net gain on the hot kernels.
+- **Keep `seizurecheck-core` and `seizurecheck-decode` at one codegen unit in release builds**
+  ([ADR 0311](../adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md),
+  [ADR 0184](../adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md)) with
+  `lto = "thin"`. Fat LTO measured 0.0% speedup while slowing release links.
+
+## Regression gate and updating the baseline
+
+- Contributors on Linux, macOS and Windows run the same CI regression gate locally with:
+
+  ```sh
+  cargo xtask benchmark --against-baseline           # film gates + microbenchmarks
+  cargo xtask benchmark --against-baseline --suite film  # fast feature-film gates only
+  ```
+
+- `.github/workflows/benchmark.yml` runs the same check against the pinned commit in
+  `docs/performance-baseline.toml` on code PRs, pushes to `main` (cancelling superseded `main` runs
+  so merges never queue), nightly and on demand
+  ([ADR 0405](../adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md)).
+- Update `docs/performance-baseline.toml` only after clean, uninstrumented back-to-back full
+  *Dominion* runs (Ofcom-only followed by all six, `--json` and `--html`) confirm both stay under
+  15 minutes with byte-identical reports. The exact reproduction procedure is in
+  [Reproducing the full Dominion measurements](../performance.md#reproducing-the-full-dominion-measurements).

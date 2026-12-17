@@ -70,8 +70,13 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
   expected result.
 - [Rust style and determinism](docs/agents/rust-style.md): read before writing Rust, above all
   arithmetic that can change a verdict.
-- [Performance](docs/performance.md): read before a change meant to make seizurecheck faster, and
-  before measuring one with `cargo xtask benchmark`.
+- [Performance engineering](docs/agents/performance-engineering.md): read before optimising hot
+  paths, evaluating speedups, investigating wall-time vs CPU-work discrepancies, updating
+  `docs/performance-baseline.toml`, or running `cargo xtask benchmark`. Holds the methodology and
+  cache/concurrency lessons from the feature-film speedup work.
+- [Performance measurements and rejected attempts](docs/performance.md): read before proposing a
+  new optimisation (check the rejected-optimisations log first) and for exact *Dominion*
+  reproduction commands and historical tables.
 - [Dependencies](docs/agents/dependencies.md): read before adding or updating a crate, a tool, a
   GitHub action or the container image, and before writing a tool, a script or a workflow step of
   your own.

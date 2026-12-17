@@ -89,12 +89,11 @@ follow. Keep a performance change only when a measurement shows the gain, and pu
 in the pull request: what was run, on what input, the numbers before and after. A change that
 makes a verdict differ between platforms is never worth its speed.
 
-[Performance](../performance.md) says how to measure: the `analysis_speed` and `pattern_speed`
-examples of `seizurecheck-core` for one build, and `cargo xtask benchmark`, which compares two builds
-and fails when the head takes more than a quarter longer than the base.
-`.github/workflows/benchmark.yml` runs the benchmark when someone starts it by hand; nothing runs it
-on every change
-([ADR 0127](../adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md)).
+[Performance engineering](performance-engineering.md) and [Performance](../performance.md) cover the
+benchmarking methodology, `film_speed`, `analysis_speed` and `pattern_speed`, and
+`cargo xtask benchmark --against-baseline`
+([ADR 0127](../adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md),
+[ADR 0405](../adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md)).
 
 ## Comments
 

@@ -312,6 +312,7 @@ has the decision, and
 - [Specification and decision records](specification-and-decision-records.md)
 - [Testing](testing.md)
 - [Rust style and determinism](rust-style.md)
+- [Performance engineering](performance-engineering.md)
 - [Dependencies](dependencies.md)
 - [Documentation and writing](documentation-and-writing.md)
 - [The README](readme.md)
