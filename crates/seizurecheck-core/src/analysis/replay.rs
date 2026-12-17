@@ -1132,6 +1132,13 @@ impl Analyzer {
         end: WindowEnd,
         capture: &mut dyn FnMut(u64, &Frame),
     ) {
+        let mut last_captured: Option<u64> = None;
+        let mut emit = |frame_idx: u64, frame: &Frame| {
+            if last_captured != Some(frame_idx) {
+                last_captured = Some(frame_idx);
+                capture(frame_idx, frame);
+            }
+        };
         let _ = self.join_async_window(Some(pictures));
         if matches!(end, WindowEnd::Finished(_))
             && let Some(ledger) = self.ledger.as_mut()
@@ -1141,7 +1148,7 @@ impl Analyzer {
             }
         }
         for (frame_idx, frame) in self.take_replay_captures() {
-            capture(frame_idx, &frame);
+            emit(frame_idx, &frame);
         }
         let Some(ledger) = &mut self.ledger else {
             return;
@@ -1150,7 +1157,7 @@ impl Analyzer {
         // A caller supplying pictures must opt into retries separately.
         let exact = ledger.exact;
         ledger.exact = false;
-        self.read_window(pictures, end, capture);
+        self.read_window(pictures, end, &mut emit);
         if matches!(end, WindowEnd::Finished(_))
             && let Some(timeline) = &self.timeline
             && let Ok(committed) = u32::try_from(self.frames)
@@ -1159,7 +1166,7 @@ impl Analyzer {
         {
             let frames = committed.min(timeline.frames());
             for (frame_idx, pic) in self.drain_ledger_capturing(pictures, earlier + 1, frames) {
-                capture(frame_idx, &pic);
+                emit(frame_idx, &pic);
             }
         }
         if let Some(ledger) = &mut self.ledger {
@@ -1242,7 +1249,10 @@ impl Analyzer {
                             .any(|p| p.recent_starts().any(|v| v == k))
                         && let Some(pic) = pictures.get((k - oldest) as usize)
                     {
-                        captured.push((u64::from(k - 1), Arc::clone(pic)));
+                        let pos = u64::from(k - 1);
+                        if captured.last().is_none_or(|&(prev, _)| prev != pos) {
+                            captured.push((pos, Arc::clone(pic)));
+                        }
                     }
                 }
             }
