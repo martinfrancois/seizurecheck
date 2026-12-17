@@ -45,10 +45,13 @@ preserving bit-exact flags and crop settings. All other codecs stay on one threa
 stream carries an alternative transfer characteristics SEI message under frame threading, the
 decoder returns an immediate refusal so the caller retries on one thread.
 
-In `seizurecheck-cli`, `check_using` selects 2 to 4 decoder threads (`(threads / 4).clamp(2, 4)`)
-when running with at least 4 worker threads and no `--from`/`--to` time range. If opening, reading
-the first frame, decoding or checking for deferred errors fails with `decode_threads > 1`, the CLI
-discards the state and reruns `check_using` with `decode_threads = 1`.
+In `seizurecheck-cli`, `check` selects 2 to 5 decoder threads (`(threads / 4).clamp(2, 5)`)
+when running with at least 4 worker threads and no `--from`/`--to` time range. During parallel
+pattern replay, `replay_decode_threads` selects up to 4 decoder threads when multiple stretch
+readers run concurrently and up to 8 when a single replay reader runs solo, clamped to the
+configured worker ceiling (preserving single-threaded mode when `--threads 1` or a time range is
+used). If opening, reading the first frame, decoding or checking for deferred errors fails with
+`decode_threads > 1`, the CLI discards the state and reruns `check_using` with `decode_threads = 1`.
 
 ### Consequences
 

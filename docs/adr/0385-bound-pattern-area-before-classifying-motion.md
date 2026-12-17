@@ -10,6 +10,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0387](0387-report-short-pattern-warnings-from-the-presence-map.md), which uses the exact young area for short-pattern warnings.
 
+Narrowed by [ADR 0402](0402-quantized-row-major-pattern-bounding-and-compaction.md), which bounds pattern area through quantized `i16` row-major tiles, hitting-set sampling, Boyer-Moore probing and single-pass compaction.
+
 ## Context and Problem Statement
 
 Checking all six rule sets on the complete 17,620-frame *Tears of Steel* reference

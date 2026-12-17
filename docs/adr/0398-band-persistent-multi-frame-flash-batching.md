@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Band-persistent multi-frame flash batching
 
+Narrowed by [ADR 0401](0401-all-six-band-persistent-batching-and-bit-sliced-counters.md), which extends band-persistent batching to all six rule sets up to `K = 20` frames with 64-pixel bit-sliced counters and overlapped Phase 1b execution.
+
 ## Context and Problem Statement
 
 [ADR 0394](0394-share-the-worker-pool-with-pattern-scans.md) fuses colour conversion, photometry,

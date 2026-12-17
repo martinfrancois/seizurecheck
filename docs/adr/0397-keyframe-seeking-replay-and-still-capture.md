@@ -8,6 +8,8 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Keyframe-seeking replay and still capture
 
+Narrowed by [ADR 0404](0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md), which schedules parallel replay stretches in LPT order on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials.
+
 ## Context and Problem Statement
 
 [ADR 0391](0391-replay-patterns-from-an-empty-map.md) replays only the stretches where pattern

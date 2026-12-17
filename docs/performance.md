@@ -236,6 +236,27 @@ Each excerpt produced the same exit code and byte-identical reports as the
 detailed check. The 30-minute target requires 100 frames/s averaged over the
 whole film. [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md).
 
+After the band-persistent all-six flash batching, 64-pixel bit-sliced counters,
+quantized row-major pattern bounding, lazy whole-frame red-share certification
+and parallel LPT pattern replay
+([ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md),
+[ADR 0402](adr/0402-quantized-row-major-pattern-bounding-and-compaction.md),
+[ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md) and
+[ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md)),
+the complete 179,995-frame 1080p copy of *Dominion* ran back-to-back on the same
+Intel Core Ultra 9 285 (24 threads, release `x86_64-unknown-linux-gnu` build,
+JSON and HTML output enabled, measured 2026-12-17):
+
+| Rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m08.94s (728.94 s) | 246.93 | 11,420.0 core-s | 15.67 | 1 |
+| All six rule sets | 14m52.28s (892.28 s) | 201.72 | 18,592.7 core-s | 20.84 | 1 |
+
+Both runs matched the reference JSON reports byte for byte (3,920,858 bytes for
+Ofcom alone and 28,745,954 bytes for all six) and matched the reference HTML
+reports byte for byte (302,169,814 bytes and 2,701,899,669 bytes) after
+accounting for the documentation link ref ([ADR 0161](adr/0161-a-release-links-the-decision-records-at-its-tag.md)).
+
 ### A reference rate for HD
 
 [Itochu's HD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/03/6972/)
@@ -1508,3 +1529,808 @@ c /b/pattern_speed --threads 4 --picture "binary noise per pixel" --frames 30
 c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --frames 30
 c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```
+
+## Unsuccessful and rejected optimizations
+
+During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps
+feature-film benchmark (*Dominion*, 179,995 frames, ~2 h) and its stratified 1080p excerpt suites
+(10-clip 3,796-frame suite, 4-slice 9-minute suite, and 20-slice 10-minute stratified suite) on the
+Intel Core Ultra 9 285 (8 P-cores + 16 E-cores, 32 KiB E-core L1I/L1D, shared 4 MiB E-core L2
+clusters, 36 MiB L3, baseline x86-64 SSE2), every candidate change was gated on 100% bit-exact JSON
+and HTML parity plus hardware-counter or interleaved A-B-A benchmarks. The approaches below were
+reverted, abandoned, skipped as neutral, or mathematically disproven. They are recorded here so
+future work does not repeat dead ends unless the listed assumptions change.
+
+### Decoding, fingerprinting and frame pipeline
+
+* **Custom 4-way `u64` pixel fingerprint and synchronous `RandomState::hash_one` on the reader
+  thread.**
+  * *Tried:* Replaced stdlib SipHash-1-3 (`RandomState::hash_one`) replay fingerprinting with a
+    custom 4-way keyed `u64` mixer; when code review rejected the custom hash for collision-strength
+    risk, restored synchronous `RandomState::hash_one` directly on the reader thread.
+  * *Measured outcome:* Synchronous `RandomState::hash_one` regressed every excerpt (`16.64 s` to
+    `17.70 s` across the 10-clip Ofcom suite).
+  * *Root cause:* Hashing ~6.2 MB/frame synchronously serialized the decoder/reader thread.
+    Offloading stdlib `RandomState::hash_one` to a scoped worker thread recovered throughput
+    (`17.10 s`) while keeping stdlib SipHash-1-3.
+  * *Revisit criteria:* Only if a vetted, faster stdlib/crate keyed hash becomes acceptable under
+    the replay-integrity contract.
+
+* **Overlapping pre-decode `input_file` SHA3-256 with decoding.**
+  * *Tried:* Moved input-file SHA3-256 hashing off the startup critical path by overlapping it with
+    frame decoding.
+  * *Measured outcome:* Rejected on specification review during the single-standard pass (later
+    re-engineered only where startup contract allows).
+  * *Root cause:* Violated ADR 0107's guarantee that the input digest is verified synchronously
+    before decoding begins.
+  * *Revisit criteria:* Only via an ADR updating the startup digest contract.
+
+* **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
+  * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto
+    a background thread (`BackgroundDrop`) during report finalization.
+  * *Measured outcome:* Contributed to ~34 active threads on 24 cores (`+248 core-s` pattern CPU,
+    `+145 core-s` Phase 1 CPU, `+24.0 s` `join` on the full 1080p film); `BackgroundDrop` alongside a
+    nearly full encrypted Btrfs volume saw finalization spike from `7.0 s` to `29.0 s`.
+  * *Root cause:* Thread oversubscription preempted Rayon flash/pattern workers, and background
+    `munmap` risked `mmap_lock` contention during HTML writing.
+  * *Revisit criteria:* Keep `decode_threads <= 5` on 24 cores (never push total runnable threads
+    past physical cores) and keep teardown synchronous unless `Analyzer::finish` drop itself exceeds
+    `1 s`.
+
+### Y'CbCr conversion and photometry
+
+* **Fused Y'CbCr 4:2:0 to RGB, change/single-channel masks, and dual photometry kernels.**
+  * *Tried:* Four iterations fusing 4:2:0 Y'CbCr unpacking directly with diff masks and dual
+    photometry: per-pixel branchless 4:2:0 fusion, a monolithic 2-row `measure_ycbcr8_420_2rows_dual_own_8`
+    kernel, a 16×2 planar `prev_r/g/b` + `max_y_by_cr` fused pass, and a 2×64 L1D-tiled planar
+    `PACKUSWB` pass re-interleaving into `now_code`.
+  * *Measured outcome:* Regressed across every iteration: `+21.5 s` CPU (`37.84 s` to `40.19 s` on
+    the 10-clip all-six suite; kernel alone took `13.4%` E-core / `10.8%` P-core), `+1.3%` cycles on
+    motion excerpts (`3.54%` vs `2.78%` combined), and `+0.7%` to `+7.9%` cycles with E-core IPC
+    drops (`2.78` to `2.66`).
+  * *Root cause:* Register spills, E-core 32 KiB L1I overflow, unpredictable per-pixel branches on
+    H.264 grain, duplicate writeback traffic whenever downstream code still required interleaved
+    `[[u8; 3]]`, and moving block min/max out of 4-wide SSE2 into scalar `cmp+cmov` chains.
+  * *Revisit criteria:* Only if every downstream consumer (`photometry`, `flash::red`, masks) natively
+    reads planar `(r, g, b)` tile planes with zero re-interleaving, branches are const-specialized,
+    and block min/max stays in 4-wide SSE2.
+
+* **Zero-LUT 8-wide baseline-SSE2 integer chroma offsets in `conversion.rs`.**
+  * *Tried:* Replaced the 256-entry `i16` chroma offset LUTs (`cb_b`, `cb_g`, `cr_r`, `cr_g`) with
+    8-wide SSE2 integer multiply-shift arithmetic (`pmulhw`/`pmullw`/`pmaddwd`), plus `si == 0`
+    toward-mask skipping.
+  * *Measured outcome:* Regressed RGB conversion CPU by `+61%` on the 20-slice stratified 1080p
+    benchmark (`30.9` to `49.7 core-s`, ~`+225 core-s` projected on the full film).
+  * *Root cause:* Baseline SSE2 lacks SSSE3 `pmaddubsw` and 256-bit widens; emulating exact 24-bit
+    chroma coefficients executed far more instructions and spills than L1D-hot 512-byte LUT gathers.
+  * *Revisit criteria:* Only on targets with AVX2/AVX-512, or test `si == 0` toward-mask skipping in
+    strict isolation without removing the LUTs.
+
+* **`sc_max_gb` doomed-leg pruning inside `convert_row16` and scalar sub-block `changed_masks`.**
+  * *Tried:* Added per-pixel `sc_max_gb` comparisons inside `convert_row16`, and separately tried a
+    scalar sub-block loop for `changed_masks`.
+  * *Measured outcome:* `sc_max_gb` regressed RGB conversion by `+10.3%` to `+14.6%` across 1080p
+    excerpts; scalar `changed_masks` regressed Phase 1 by `+51 ms` on a single 15 s clip.
+  * *Root cause:* Unconditional per-pixel work inside the 16-pixel conversion loop penalized every
+    changed pixel more than downstream single-channel pruning saved; scalar masking lost SSE2
+    vectorization.
+  * *Revisit criteria:* Keep `convert_row16` and `changed_masks` strictly vectorized without
+    detector-specific per-pixel branches.
+
+* **Fusing block min/max and `to_q` quantization into the photometry weighted-sum loop (or using
+  scalar min/max).**
+  * *Tried:* Replaced the separate vectorized `update_block_minmax_and_quantize_16` pass with scalar
+    min/max or a fused 4-wide/16-wide weighted-sum + min/max + quantization loop, and separately
+    tried fusing `cur_step`/`prev_step` abs-diff + `sub_blk` + `red_gate_16` into dual photometry.
+  * *Measured outcome:* Regressed `p1_photo` by `+23.8%` to `+42.4%` (`+9.9 core-s` on the 1080p
+    mini-suite) for fused `minmax + to_q`, `+26.0%` (`+10.1 core-s`) for fused 4-wide `DualWeight`,
+    and `+17%` to `+19%` for fused `cur_step`/`sub_blk`.
+  * *Root cause:* The 128-byte `la16`/`lb16` stack buffers are 100% L1D-resident (2 cache lines);
+    keeping `update_block_minmax_and_quantize_16` as a pure loop lets LLVM auto-vectorize both loops
+    without register spills, whereas fusing broke SSE2 vectorization and exceeded E-core register/L1I
+    budgets.
+  * *Revisit criteria:* Never break the separate vectorized `update_block_minmax_and_quantize_16`
+    pass unless disassembly verifies straight-line spill-free SSE2 codegen.
+
+* **Outlining `update_cutoffs_64_from_blocks` and upfront `as_chunks::<64>()` in `photometry.rs`.**
+  * *Tried:* Outlined `update_cutoffs_64_from_blocks` (shrinking `measure_strip_dual_own_8_bits_inner_soa`
+    from `44.1 KiB` to `25.6 KiB`) and added upfront `as_chunks::<64>()` slice proofs.
+  * *Measured outcome:* Regressed `photo` by `+2.03%` (`+2.24 core-s`, `4.6×` measurement drift) on
+    the 20-slice stratified 1080p benchmark.
+  * *Root cause:* Perturbed LLVM's register allocation and loop codegen inside the hot dual-photometry
+    inner loop.
+  * *Revisit criteria:* Test codegen refactors one function at a time with warmed A-B-A gating.
+
+* **Emitting a pre-quantized 4 MiB `lum_q` plane, `TileRedSummary`, or `block_max_rgb` in Phase 1.**
+  * *Tried:* Emitted pooled `lum_q: Arc<Vec<i16>>` (`4 MiB`/plane) in Phase 1, unconditional `16×16`
+    `TileRedSummary` RGB bounding boxes, or `8 KiB` per-frame `block_max_rgb` dark-group exports.
+  * *Measured outcome:* `lum_q` regressed Phase 1 by `+38 core-s` (`photo +25%`), bloated RSS by
+    `+500–600 MiB`, and gave `0.0%` speedup in `compact_planes` (strided ramp walks still fetched one
+    64-byte cache line per step regardless of 2 B vs 4 B pixels). `TileRedSummary` added
+    `+5.6 core-s` to Phase 1 while saving only `~100 ms` in lazy-red certification. `block_max_rgb`
+    regressed total mini-suite CPU by `+27.4 core-s`.
+  * *Root cause:* Adding `1.72 MiB`/band pushed Phase 1 working sets from `3.44 MiB` to `5.16 MiB`,
+    crossing the 4 MiB E-core shared L2 cliff; single bright highlights invalidated 1,920-px lines
+    and mixed-brightness tiles defeated RGB-box pruning.
+  * *Revisit criteria:* Do not add extra per-frame output planes in Phase 1 while per-band working
+    sets sit near the 4 MiB shared L2 limit (revisit only if primary luminance planes shrink from
+    `u32` to `u16`).
+
+### Flash detection and bit-sliced counting
+
+* **16-bit quantized interval SoA `(skip_lo, skip_hi)` + 16-pixel block envelopes in `flash::detection`.**
+  * *Tried:* Added 4 B/px `(skip_lo, skip_hi)` + `(blk_lo, blk_hi)` envelope arrays (`~16 MiB`/frame
+    across 2 detectors) and a 3-level `lum_changed` -> envelope -> candidate filter.
+  * *Measured outcome:* Regressed total cycles by `+5.95%` to `+7.43%` (`+20B` to `+40B` cycles,
+    `+348M` to `+955M` branch misses); `detect_turns_and_joint_bits` jumped `3.8% -> 8.21%` and
+    `detect_short_turns_bits` jumped `2.4% -> 7.21%`.
+  * *Root cause:* Most video pixels are in `DIR_NONE` or hovering at their active extremum, where
+    `(skip_lo, skip_hi)` is empty (`skip_lo >= skip_hi`), so the envelope almost never skipped while
+    adding `~30 KiB`/tile of L1/L2 pressure and heavy branch mispredictions.
+  * *Revisit criteria:* Only with an in-place zero-extra-state SIMD filter, or restricted strictly
+    to blocks already known to contain wide-gap `DIR_RISING`/`DIR_FALLING` pixels.
+
+* **In-place `DIR_NONE` min/max absorption inside the 8-pixel SSE2 `turn_mask_*` loop.**
+  * *Tried:* Unpacked 8-pixel `(lo_i32, hi_i32)` branches and emulated 32-bit `min`/`max` inside the
+    8-pixel baseline-SSE2 loop to absorb non-transitioning `DIR_NONE` drift in place.
+  * *Measured outcome:* Regressed cycles by `+1.1%` to `+2.0%` (`+32.8B` to `+58.6B` instructions;
+    `detect_short_turns_bits` `3.31% -> 5.88%`); moving `DIR_NONE` handling out of the vector loop
+    immediately recovered `-1.93%` cycles on motion excerpts.
+  * *Root cause:* Once a pixel has a single 20 cd/m² excursion it never re-enters `DIR_NONE`; >95%
+    of steady-state blocks are mixed/directed and paid ~22 wasted baseline-SSE2 emulation
+    instructions (no SSE4.1 `PMINSD`/`PMAXSD`) per 8 pixels.
+  * *Revisit criteria:* Only if `SSE4.1+` is enabled or gated behind a per-block `any_none` bitset
+    so steady-state blocks pay zero instructions.
+
+* **Auxiliary per-pixel/per-block detection bitmasks (`other_q`, `none_mask`, `dir_bits`,
+  `cur_step`, `ALL_ZERO_FALLING`, 3-slot `tile_blocks_ring`).**
+  * *Tried:* Multiple attempts to pre-filter `flash::detection` using a 4 MiB/detector `other_q`
+    plane, separate `none_mask`/`dir_bits` bitmaps, eager `joint_cand_q64`, `cur_step + prev_step`
+    thresholds, `ALL_ZERO_FALLING` flags, or a 3-slot `tile_blocks_ring` computing per-block
+    `short_possible`/`joint_possible`/`below_cutoff` masks.
+  * *Measured outcome:* Every variant regressed `p1_det`: `+5.6%` to `+16.0%` (`other_q` + split
+    bitmaps), `+9%` to `+17%` (`cur_step`/`none_mask`), `+4.2%` (`other_q` + `ALL_ZERO_FALLING`),
+    and `+5.29%` (`+9.74 core-s` on the 20-slice benchmark, plus parity mismatch, for
+    `tile_blocks_ring`).
+  * *Root cause:* Bloated the 4 MiB shared E-core L2 working set, split single-stream `active_q`
+    loads into multiple streams, and added per-block branch/dispatch overhead exceeding the rare
+    cold `older` / `other` loads saved.
+  * *Revisit criteria:* Do not add extra multi-MiB per-pixel planes or per-block pre-pass bitmasks
+    around the inlined SSE2 `p1_det` inner loop.
+
+* **Outlined 4-wide continuation peeler, single-mask `any_hit` split-on-hit, `+1`-biased
+  `DIR_RISING`, and inlined `nz_blocks` accumulators in `flash::detection`.**
+  * *Tried:* (a) `#[inline(never)]` 4-wide `[i32; 4]` continuation/zero-diff peelers; (b) replacing
+    branchless 3-flag-array SSE2 packing with `any_hit` + scalar split-on-hit + `rev_mask`
+    pre-filter; (c) `+1`-biasing `DIR_RISING` in `pack_active_q` + `origin != old` + inline
+    `joint_prev_older`; (d) accumulating 6 live `nz_*`/`tcut_differs` `u64` masks inside the hot
+    block loop.
+  * *Measured outcome:* (a) `+1.9%` to `+18.0%` `p1_det` regression (plus parity mismatch); (b)
+    `+47.2%` `p1_det` regression (`+40.2 core-s`, `+2.72%` wall); (c) `+3.28%` `det` / `+1.02%`
+    `cnt` regression (skipping `(a == 0, v_q == 0)` was also mathematically unsound for
+    return-to-extreme `v == lo == 0`); (d) `+1.72%` `det` regression (`+3.77 core-s`, `18×` drift)
+    from GPR spills.
+  * *Root cause:* The straight-line branchless SSE2 `pcmpgtw`/`pmovmskb` kernel + sparse scalar
+    loop is strictly register- and branch-sensitive; adding scalar split-on-hit, out-of-line quarter
+    scans, or 6 extra live GPRs breaks auto-vectorization or causes stack spills.
+  * *Revisit criteria:* Keep `turn_mask_*_q16_split` strictly branchless and register-lean; verify
+    any `detection.rs` change individually with disassembly and A-B-A gating.
+
+* **Scalar `HeadSlot` counting tweaks (1-slot caching, >2 extra live locals, inlining 14-variable
+  twin loops, minimum-tracking coarse cache, raised `shift_block` dense threshold, inline
+  `HistDelta`, inline `over_snaps`, scalar 6-branch `over_snapshot_tile`, single-threaded
+  `unpack_into`).**
+  * *Tried:* Multiple micro-optimizations on the pre-bit-sliced scalar counter: caching the last
+    pixel's `(head, last, spill)`, adding >2 live locals or inlining a 14-variable twin loop across
+    call sites, tracking minimum run frames in a coarse cache, raising `shift_block`'s dense
+    threshold, inline fixed-size `HistDelta` and `[Option<BatchOverSnap>; 12]` (`+3.1 KiB`/band-frame),
+    a scalar 6-branch `over_snapshot_tile`, and single-threaded `unpack_into`.
+  * *Measured outcome:* 1-slot caching regressed `+2.7%` total cycles (`+15.9 core-s` on one 15 s
+    clip); twin-loop inlining added `+10%` CPU; inline `HistDelta` regressed 10-clip Ofcom wall to
+    `18.71 s`; `over_snaps` + scalar `over_snapshot_tile` + single-threaded `unpack_into` regressed
+    10-clip all-six wall `43.78 s -> 46.06 s` (`+94 ms` in `p2_merge`, `+8–10%` CPU, `p2_admit` up
+    to `2.84 s`).
+  * *Root cause:* x86-64's 16 GPRs cannot hold extra live locals in scalar counter loops; natural
+    live-action pixels rarely share adjacent state; struct bloat hurt cache traffic.
+  * *Revisit criteria:* Largely superseded by 64-pixel bit-sliced `BitSlicedBand`; never add extra
+    live GPRs or multi-KiB inline optional arrays to per-band frame outputs.
+
+* **Deferring `over_snapshot` (`lazy_over_bpos = true`) for already-exceeding Ofcom/NHK counters.**
+  * *Tried:* Skipped L2-hot Phase 1 `over_snapshot_tile` and deferred snapshots to Phase 2 even when
+    a counter was already exceeding at batch start.
+  * *Measured outcome:* Pushed `all6` snapshot cost from `499 ms` to `1,174 ms` on a flash-heavy
+    15 s clip, driving a `38.37 s -> 40.56 s` regression on the 10-clip all-six suite.
+  * *Root cause:* Already-exceeding counters almost always remain exceeding throughout the batch, so
+    deferring forced cold band re-reads outside the L2-resident 2-row tile loop.
+  * *Revisit criteria:* Re-measure only if bit-sliced band snapshots fit completely in 30 KiB L1D
+    and Phase 1 tile residency no longer matters.
+
+* **Branchy sparse/zero-guarded `BitSlicedBand` updates, register-only `close_edges_masks`,
+  monomorphized Harley-Seal `Csa16`/`Csa8` + 64-block chunk-major `start_ring`, sparse
+  `PackedLumBits`, carry-lookahead `ge_u6_masks`, and 64-byte `BitSlicedCore` side tables.**
+  * *Tried:* (a) `<= 3`-bit / `{0,1}` / per-level `if m != 0` guards in `accum_level_deltas` and
+    `inc_u6`/`dec_u6`; (b) 6-bit register timestamps `last_p0`/`last_p1` (`ge_u6`/`set_const_u6`)
+    replacing `[u64; 64]` stack histograms in `close_edges_masks`; (c) `+2,178` LOC of monomorphized
+    `Csa16`/`Csa8` accumulators + 512-byte power-of-two chunk-major `start_ring` + batch
+    re-attachment; (d) `PackedLumBits::Sparse` (`bs_cnt_ge_mask` scan) + `tile_tier_had_over` +
+    software-`count_ones`-gated `abs_diff_ge_mask_64` + 21-op carry-lookahead `ge_u6_masks`; (e)
+    shrinking `BitSlicedCore` `128 B -> 64 B` via lazy `cont_tr_off` / `PauseBlock` side tables.
+  * *Measured outcome:* (a) `+422M` branch misses (`+13.4B` cycles) on a flash-heavy excerpt; (b)
+    `close_edges_masks` flat (`1.54% -> 1.53%`) with `+16.3B` instructions; (c) `+4.8%` normalized
+    `p1_cnt` regression; (d) `+3.5%` to `+9.6%` `cnt/det` regression; (e) `+0.81%` `cnt` and
+    `+3.26%` Phase 1 wall regression.
+  * *Root cause:* On Arrow Lake, a 16–20 cycle branch misprediction costs 3× more than a branchless
+    4–6 cycle SWAR popcount or 7-step L1D OR loop (at 25 fps, `ef = 8`); large monomorphized CSA
+    arrays overflowed 32 KiB E-core L1I; exact 512-byte power-of-two `start_ring` strides induced
+    32 KiB L1D set-associativity conflicts; baseline x86-64 lacks `POPCNT`; and side-table
+    indirection outweighed shrinking `BitSlicedCore` from 128 B to 64 B.
+  * *Revisit criteria:* Keep bit-sliced inner loops branchless and compact (L1I-safe), avoid
+    power-of-two `start_ring` strides, and revisit register `close_edges_masks` only at `>= 50–60 fps`
+    where `ef` doubles.
+
+* **Cross-predicate luminance counter twinning (`C7 <- {C13, C9, C14}` flat, `C7 <- {C13, C9 <- C14}`
+  2-level, and `C0` WCAG onto `C7`).**
+  * *Tried:* Twinning ITU-R/NHK/WCAG luminance counters onto `C7` in a flat 1-level tree, in a
+    zero-cliff 2-level hierarchical tree (`+3,890` LOC), and twinning standalone WCAG `C0` onto `C7`.
+  * *Measured outcome:* Flat 1-level tree regressed `p1_cnt` by `+9.3%` normalized; 2-level tree
+    produced zero gain (`+0.12%` `cnt` on the 20-slice benchmark, within `0.11 core-s` drift); `C0`
+    twinning was rejected before implementation.
+  * *Root cause:* Flat twinning broke `C9 <- C14` sharing on the first >66 ms gradual ramp. The
+    2-level tree empirically proved that `C9` (WCAG 10% relative contrast) and `C7` (ITU-R 20 cd/m²
+    absolute contrast) diverge on nearly 100% of dark/midtone blocks in real footage, immediately
+    falling back to two separate 1-level pairs. Twinning `C0` would break `p1b(N) || p1(N+1)`
+    concurrency and cannot rewind `C7` on mid-batch `FinePatternFilter` drops.
+  * *Revisit criteria:* Only twin counters whose detection predicates agree on >90% of real-video
+    blocks (e.g., identical threshold differing only above `160 cd/m²`).
+
+* **Pass-2 deferral for luminance flash detectors.**
+  * *Tried:* Analyzed applying `LazyRedShare`-style Pass-2 deferral to luminance flash counters.
+  * *Measured outcome:* Empirically ruled out before implementation.
+  * *Root cause:* Bit-exact JSON requires exact `transition_counts` down to `count >= 1`; on the
+    1080p feature film, active luminance `transition_counts` cover `80.1%` of frames for Ofcom/ISO,
+    `78.1%` for ITU-R/NHK, and `95.2%` for WCAG, leaving no sparse regime to defer.
+  * *Revisit criteria:* Only if a non-default mode ever omits non-failing `transition_counts`.
+
+### Red flash and lazy red share
+
+* **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
+  * *Tried:* Added a conditional `SHARE_WAS_TURNING_BIT` write in `RedShare8`'s hot loop, then
+    tested removing `min_ratio` altogether.
+  * *Measured outcome:* Conditional write regressed Pass 1 by `+21 s` on the full film; removing
+    `min_ratio` regressed `ShareBand::advance`/extrema CPU by `>3%`.
+  * *Root cause:* `min_ratio` eliminates exact red-share work on non-red pixels cheaply, provided
+    its fast loop stays write-minimal and branch-lean.
+  * *Revisit criteria:* Keep `min_ratio` intact; do not add conditional writes to its hot loop.
+
+* **Splitting fused dual-detector Tier-1 `RedShare8` passes, halving `SHARE_RATIO_SCALE` (`4096 ->
+  2048`), adding `block_special_mask` / `clamped_grey_mask`, or extra per-block metadata arrays.**
+  * *Tried:* Split `lit_a | lit_b` union into separate `a` and `b` passes on `bmr_qa != bmr_qb` or
+    `bmr_qa == 0`; added `block_special_mask` and Ofcom `clamped_grey_mask`; halved
+    `SHARE_RATIO_SCALE` to `2048`; added `block_zero_mask`, `block_wt_mask`, and
+    `block_max_ratio_q16` (`+768 KiB`) while raising dense gather threshold from `> 4` to `>= 24`;
+    split `filter_nonred_both` into two `filter_nonred_one` calls; and inlined duplicate
+    `share_pair_todo_nonred_fast64` + `lit_a_only`/`lit_b_only` copies.
+  * *Measured outcome:* Every variant regressed `red(share)`: `+2.0%` to `+2.85%` total cycles
+    (`block_special_mask` / inlined `lit_*` copies), `+1.6%` to `+1.9%` cycles (`+71B` to `+85B`
+    instructions) when splitting `filter_nonred_both`, `+8%` to `+15%` when splitting `can_union` /
+    `bmr_qa != bmr_qb` / `SHARE_RATIO_SCALE = 2048`, and `+14.0%` to `+41.0%` for the `+768 KiB`
+    metadata arrays + `>= 24` gather threshold.
+  * *Root cause:* Splitting fused dual-detector passes doubled RGB de-interleaving, LUT loads, and
+    `eval_safe_gb` work; `SHARE_RATIO_SCALE = 2048` doubled `+1` rounding slop; extra metadata
+    arrays spilled L1/L2; raising the gather threshold pushed 5–23-pixel blocks onto branchy scalar
+    `cttz` loops; and duplicating inlined expansions bloated `share_pair_with_tables` (`42.8 KiB`)
+    well past the 32 KiB E-core L1I cache.
+  * *Revisit criteria:* Keep Tier-1 passes fused and per-block metadata minimal; outline (do not
+    duplicate) hot dense filters so `share_pair_with_tables` fits in 32 KiB L1I.
+
+* **Two 8 KiB `RED_DIST_CLASS` (`32³ × 2-bit`) LUTs and branchy `GREY_UV_BT709` / 1-entry caches.**
+  * *Tried:* Probed two 8 KiB (`16 KiB` total) 2-bit RGB-cell LUTs before register-only chromaticity
+    checks; separately added four data-dependent fast-exit branches (`r == g && g == b` 512 B LUT,
+    1-entry `(rgb, uv9)` cache, L1 and L∞ exits) around `fast_uv_packed_bt709_check`.
+  * *Measured outcome:* The 16 KiB LUTs gave `0%` speedup on `detect_*_fifth_8` while inflating
+    `share_pair_todo_nonred` (`2.69% -> 3.79%`); the four fast-exit branches added `+112M` to
+    `+377M` branch misses (`+2.5%` cycles), and removing all four immediately cut cycles by `-4.69%`
+    on motion excerpts.
+  * *Root cause:* Adding 16 KiB of random-access LUTs atop `BeyondCache` (8 KiB) + `safe_gb`
+    (12 KiB) + `lo16`/`hi16` (4 KiB) overflowed 32 KiB E-core L1D; four unpredictable branches cost
+    far more than 6-cycle branchless integer arithmetic.
+  * *Revisit criteria:* Keep sub-10-cycle scalar checks strictly branchless; any future LUT must be
+    `<= 2 KiB` and probed only immediately before exact `chroma8_exact`.
+
+* **Baseline-SSE2 3-byte AoS RGB envelopes / quarter-block `deinterleave_16`, `u64` dense ratio
+  filters, per-8-pixel UV/ratio helpers, `UvCone`/`alpha_64`/6-step `RatioLadder`, `RECIP_HI_512`,
+  and `pack_16_bools` in `flash/red.rs`.**
+  * *Tried:* (a) 3-byte-strided `block_rgb_envelope` and quarter-block `block_max_ratio: [u16; 4]`
+    with baseline-SSE2 `deinterleave_16`; (b) exact `u64` table ratio filter in dense 64-px loops
+    (and 8-px chunked `u64` Pass B); (c) replacing 64-pixel block loops (`filter_uv_one_soa`,
+    `filter_nonred_*_soa`) with per-8-pixel helpers (`eval_uv_chunk8_sse2`, `pmulhuw_ratio_chunk_8`,
+    `UvLightTier`), concave-tangent/linear-cone `UvCone`/`alpha_64`/`safe_ok` pre-peels, 6-step
+    `RatioLadder`, or bypassing `eval_safe_gb_soa` on `bmr_q >= 2049`; (d) standalone `RECIP_HI_512`
+    + `0x7FFF` sentinel chunk skip; (e) replacing `pack_flags_64` with `pmovmskb`-lowering
+    `pack_16_bools` + `as_chunks::<64>()`.
+  * *Measured outcome:* (a) `+1.97%` cycles on mixed-color clips (`block_rgb_envelope`) and `+14%`
+    to `+43.6%` `red(share)` regression (`deinterleave_16`); (b) `+4.6%` total cycles (`+84.7B`
+    instructions) for `u64` dense loop; (c) `+18.9%` to `+27.5%` (`eval_uv_chunk8_sse2`), `+11%` to
+    `+17%` (`pmulhuw_ratio_chunk_8`), `+4.3%` (`safe_ok`), `+13.5%` to `+32.4%` (skipping
+    `eval_safe_gb_soa` + `UvLightTier`), `+17.25%` (`RatioLadder` + `u64` Pass B), and `+10%` to
+    `+11.2%` on warm/red scenes (`alpha_64` + `UvCone`, `-1.3%` net for `+1,100` LOC); (d) `-0.02%`
+    wall / `-0.06%` `red_share` (neutral); (e) `+6.57%` `red_share` (`51×` drift) on the 20-slice
+    benchmark.
+  * *Root cause:* Baseline SSE2 lacks `PSHUFB` (making 3-byte AoS de-interleaving scalar-heavy) and
+    64-bit integer SIMD multiply/compare (`pmulq`/`pcmpgtq`); per-8-pixel helper calls and extra
+    pre-peel branches broke tight 64-pixel register-resident loops and E-core L1I; `eval_safe_gb_soa`
+    already filters most pixels cheaply even when `bmr_q >= 2049`; and `pack_16_bools` disturbed
+    LLVM's SIMD register allocation in the surrounding byte-ratio loops.
+  * *Revisit criteria:* Keep 64-pixel block-level SoA `eval_safe_gb_soa` + `lo32/hi32` +
+    `filter_uv_one_soa` intact on baseline SSE2; revisit `u64` or AoS-shuffle designs only on
+    SSSE3/AVX2 targets.
+
+* **Y'CbCr `Cr` tile skip and `light_changed_mask`-only skipping in `RedShare8`.**
+  * *Tried:* Analyzed skipping `RedShare8` updates on non-red tiles with low `Cr` or unchanged
+    `OfcomTable` luminance (`[16,16,16] -> [15,16,16]`).
+  * *Measured outcome:* **Mathematically unsound  -  rejected before implementation.**
+  * *Root cause:* `ShareExtrema::advance` must maintain minimum non-red `turning`, `origin_frame`,
+    and `PHASE_DARK` `continuous_from` on non-red pixels for future jumps into saturated red, and
+    under `OfcomTable` (`table[0..=16]` constant), code changes with zero luminance delta still
+    update `turning` and `origin_frame`.
+  * *Revisit criteria:* Never under the exact `ShareExtrema::advance` specification.
+
+* **Deferring windowed WCAG `BT.1886` `RedShare8` (`LazyRedShare` Level-1/1.5 and `4×4` lattice
+  `ShareExtrema` certifier).**
+  * *Tried:* Extended `LazyRedShare` (which succeeded on `WholeFrame` `OfcomTable`, `2.7%` candidate
+    frames, `0` fallbacks, `13×` cheaper than eager) to windowed `WCAG 2.3.1` (`341×256` window,
+    `21,824 px = 1.05%` of 1080p) using stateless Level-1/1.5 certification and then an exact
+    stateful `1/16`-rate `4×4` lattice `ShareExtrema` tracker.
+  * *Measured outcome:* Failed on the full 1080p feature film despite winning on short excerpts:
+    stateless Level-1/1.5 hit `65,480` candidate frames (`36%` of the film), burned `~3,000 core-s`
+    in background certification (nearly `2×` eager `BT.1886` `RedShare8`'s `1,609 core-s`), and
+    still left `82` frames uncertified up to frame `170,813` (triggering a `310 s` full-film disk
+    replay, `22.5 min` wall or `30 min` timeout). The `4×4` lattice tracker still left `89` frames
+    uncertified up to frame `170,812` (`23.48 min` wall, `+338 core-s` Pass-1 red CPU plus `+310 s`
+    disk replay).
+  * *Root cause:* At WCAG's `1.05%` window threshold, real feature films sustain genuine `RedShare`
+    activity through the end of the film, and lit non-red pixels carry unbounded `min_ratio` state
+    back to the last dark/red reset; any uncertified late frame forces a `1..=max_uncert` disk
+    replay that dwarfs eager Pass-1 `RedShare8`.
+  * *Revisit criteria:* Keep `LazyRedShare` strictly for `WholeFrame` cohorts (`Ofcom`, `ISO`, or
+    `ITU-R`/`NHK`-only runs without `WCAG`). Only revisit WCAG deferral if exact local settlement
+    guarantees `max_uncert == 0` with zero disk replay.
+
+### Pattern scanning, probing and compaction
+
+#### Mathematically unsound approaches and theoretical dead ends (not shipped)
+
+* **Sub-50% column sampling (`x % 3`, `x % 4`) or sub-66.7% diagonal sampling (`d % 4 ∈ {0, 1}`,
+  `d % 3 == 0`, `d % 2 == 0`).**
+  * *Outcome:* **Mathematically unsound.**
+  * *Proof:* Across a 16×16 tile boundary, `x % 3 == 0` or `x % 4 == 0` leaves both boundary
+    columns `31` and `32` unsampled; placing stripes on `y ∈ {13, 14, 15}` and `x ∈ {1, 2, 3}`
+    yields a coherent `70.83% >= 7/10` non-checkerboard pattern tile with zero sampled hits. For
+    diagonals, fine runs check `d + 1` and coarse runs check `d + 2`; the exact minimum hitting-set
+    density avoiding both distance-1 and distance-2 unsampled pairs on `ℤ` is `2/3` (`d % 3 != 2`).
+  * *Revisit criteria:* Never under the current 16×16 cross-direction coherence rules (for `2-of-4`
+    diagonals, only if a standard raises `band.finest >= 4.0 px`).
+
+* **Whole-frame temporal pattern skipping (`time_on_screen = 0.5 s`) and unconditional `cov.full`
+  cadence widening.**
+  * *Outcome:* **Mathematically unsound for all-six.**
+  * *Proof:* ITU-R BT.1702-3, Ofcom Annex 1, and NHK/JBA all set `text_states_time = false`, so
+    `ShortPattern` triggers on even a single frame when `young > 25%`. `UncountedPattern` uses
+    `Keep::IfItLasts` at `0.5 s`, and odd-line incoherent patterns are invisible to sampled scans,
+    so full certification cannot exceed `0.5 s`.
+  * *Revisit criteria:* Frame skipping applies only to single-standard runs where every selected
+    standard has `text_states_time = true` (e.g., ISO 9241-391 alone).
+
+* **Relaxed-threshold cross-photometry (`OfcomTable` ↔ `BT.1886`) single-pass `probe_q`
+  certification.**
+  * *Outcome:* **Mathematically unsound.**
+  * *Proof:* Regularity (`within(3/8)`) is non-monotonic in contrast threshold `C`: a 6-pair
+    `0`/`20 cd/m²` grating with a `13 cd/m²` intra-stripe ripple passes at `C = 20` (100% coverage)
+    but breaks regularity at relaxed `C' = 11.15` (0% coverage, false negative). Moreover, because
+    of the concave EOTF ratio across RGB, a `20 cd/m²` edge in one photometry only guarantees an
+    `11.15–11.7 cd/m²` edge in the other (`9.13 cd/m²` at super-white `255`).
+  * *Revisit criteria:* Only zero-relaxation edge-count-only domination on identical-EOTF pairings
+    (or dark `max_rgb <= 142` subsets, though line-wide dark-group skipping also regressed in
+    practice because a single bright pixel disqualifies a 1,920-px line).
+
+* **Sparse edge matrices, raw row-equality caching, and L∞-margin `TemporalPatternTracker`.**
+  * *Outcome:* Abandoned on empirical measurement before shipping.
+  * *Root cause:* Natural textured footage hits up to `98%` active row/column edge density
+    (ruling out sparse matrices), handheld H.264 footage had `0%` exact row matches, and L∞-margin
+    tracking over `prev_q` would add `+720 GB` of frame reads across the 2-hour film while a single
+    moving block invalidates an entire 1,920-px row group.
+  * *Revisit criteria:* Only for synthetic/screen-capture content with large stationary regions.
+
+#### Scanning, tile layout and `EdgeQ` representation
+
+* **Early `u8` proxy (`lane_group_u8`, `lane_count_u8`), early standalone/tile-converted `i16`
+  scanners, and fused 3-direction `Cols + DR + DL` scanning.**
+  * *Tried:* `u8` integer-cd/m² proxy scanning (`lane_group_u8`), byte-wide `lane_count_u8`,
+    standalone full-frame `u32 -> i16` quantization (`~25 MB`/frame), tile-converted `i16` scanning
+    with `Rows` quantization, and fusing Columns + DownRight + DownLeft into one block-aligned pass.
+  * *Measured outcome:* All regressed vs clean L1D-hot `tile_q` scanning: `lane_count_u8` raised
+    cycles (`74.2B -> 78.2B` on a clean excerpt), standalone/tile `i16` spent up to `31%` of P-core
+    cycles in strided `u32` refinement or stack spills (`43.05–45.21 s` on 10-clip all-six), and
+    fused 3-direction scanning added `+3.8 s` CPU on 10-clip Ofcom from simultaneous 3-direction
+    live-state pressure.
+  * *Revisit criteria:* Keep the compact L1D-hot `tile_q` `scan_q` design; never add a separate
+    full-frame quantization pass or fuse 3 simultaneous directional state arrays.
+
+* **Smaller pattern tile width `TILE_W = 96`, lazy `8×8` sub-block envelopes (`ensure_sub8_q`),
+  direct-indexed skipped lanes without min/max reset, per-pixel `block_ranges` diagonal branches,
+  and 3-state `BoundsOnly` smooth-block kernels.**
+  * *Tried:* Shrunk `TILE_W` `240 -> 96`; computed lazy `8×8` `(min_q, max_q)` sub-blocks over
+    `plane_q` with `2·longest` gap-splitting; skipped resetting min/max on direct-indexed skipped
+    lanes; added per-pixel `block_ranges` branches in `scan_diagonals_row_major`; and extended
+    `can_skip_slice_q_preq` to a 3-state `BoundsOnly` kernel.
+  * *Measured outcome:* `TILE_W = 96` regressed from 2.5× more tile setup; `8×8` sub-blocks
+    regressed `cov.scan` `+7%` to `+18%`; un-reset skipped lanes regressed `+21.7B` cycles (global
+    min/max defeated `can_skip_slice_q`); per-pixel diagonal checks regressed 10-clip Ofcom wall
+    `17.94 -> 18.44 s`; `BoundsOnly` yielded `~0.0%` net gain (`+0.84 s` wall on the 20-slice suite).
+  * *Revisit criteria:* `TILE_W = 240` (`4.0 KiB`) already fits comfortably in L1D; revisit finer
+    sub-blocks only if computed for zero extra memory reads during an existing pass.
+
+* **50% even-row sampling (`y % 2 == 0`, `mult = 2`) with lazy/deferred odd-row plateau checks.**
+  * *Tried:* Four attempts to scan only even rows inside `scan_all4_sampled_q` and defer odd-row
+    plateau verification to `has_possible_plateau_run` / `check_lazy_row_plateau` (both
+    unconditionally and guarded behind `cb > 0 && !any_row_plateau && ub > 10`), or to elide SIMD
+    `scan_odd_plat_slice_q`.
+  * *Measured outcome:* Regressed textured clips across every iteration: `+1.8%` to `+2.5%` CPU in
+    `has_possible_plateau_run`, `+3.16%` to `+3.20%` total cycles (`+400M` branch misses), `+20.6 core-s`
+    net on the 9-minute suite (`cov.probe +27.3 s` vs `cov.scan -6.7 s`), and `+37%` to `+82%`
+    `cov.probe` explosion when eliding SIMD `scan_odd_plat_slice_q`.
+  * *Root cause:* `tile_q` is already 4.0 KiB L1D-hot for columns/diagonals; scanning all rows or
+    fusing SIMD `scan_odd_plat_slice_q` in L1D costs `< 1%`, preserves `no_row_plateau` temporal
+    caching, and avoids cold `4.15–8.3 MiB` second-pass reads over `plane_q`/`luminance`.
+  * *Revisit criteria:* Only if `block_col_edge_ub` proves zero column crossings *before* scanning
+    rows so zero odd-row plateau fallback ever runs.
+
+* **Packed-lane sampled SIMD (`load_packed_row`, `pack_q`, compact stride-2 columns, half-width
+  even-column SIMD) on baseline SSE2.**
+  * *Tried:* Four variants packing active `1-of-2` columns and `2-of-3`/`1-of-3` diagonals into
+    contiguous SIMD buffers (`pack_q`, `pack_col_*`, `scan_cols_step8_stride2_q`) to avoid masked
+    lanes, then scattering bounds back.
+  * *Measured outcome:* Consistently slower on baseline SSE2: `+14.5%` normalized `cov` regression
+    (`load_packed_row`), `+7.0%` to `+8.8%` `cov` regression (`+15.5 core-s` on one 3-min clip for
+    2-stage `pack_q`), `+7%` to `+18%` `cov.scan` (`pack_col_*`), and `+1.94%` `cov_scan` (stride-2
+    columns).
+  * *Root cause:* Without SSSE3 `PSHUFB` or AVX2 `vpgather`/256-bit permutes, non-contiguous `i16`
+    gathers lower to scalar `movzwl`+`pinsrw` chains or multi-pass L1D shuffle/store-forwarding
+    copies, costing more than the 1-cycle masked `pand` they eliminated, while packing doubled active
+    lane density and increased Tier-2 crossing frequency.
+  * *Revisit criteria:* Only on SSSE3/AVX2 targets, or if horizontal quantization emits
+    pre-deinterleaved even/odd planes directly with zero extra pass.
+
+* **L1I bloat and runtime checks inside `scan_row_slice_step8_core_q` (5-copy `SAMPLE`, runtime
+  `preserve_existing`/`rb_hot` checks, outlined `dispatch_crossings_step8_q`, suffix edge-budget
+  termination).**
+  * *Tried:* Restored 5 `SAMPLE` monomorphizations (`~40 KiB` total, including `8.3 KiB` dense Cols),
+    added runtime `init_lo[k] == i16::MIN` / `rb_hot` checks + `#[inline(never)] dispatch_crossings_step8_q`,
+    and added 67-band suffix edge-budget group termination.
+  * *Measured outcome:* 5-copy `SAMPLE` regressed `pat_cpu` by `+337 core-s` (`7,545 -> 7,882 core-s`)
+    on the full 1080p film across every `cov` sub-phase; runtime checks + outlined dispatch regressed
+    `pat_cpu` by `+15.4 core-s` on the 9-minute suite; suffix edge-budget regressed `cov.scan` by
+    `+6%` to `+18%` (and forced `compact` rescans).
+  * *Root cause:* Pushing `scan_q`'s hot scanning engine past the 32 KiB E-core L1I cache or adding
+    runtime checks inside the ~600M-iteration `step8` loop causes systematic IPC loss.
+  * *Revisit criteria:* Keep `scan_q`'s hot scanning engine `<= 28–32 KiB` L1I with zero extra
+    runtime checks or function calls inside `step8`.
+
+* **Growing `EdgeQ` past 8 bytes, coarsening `EdgeQ` to `u8`, embedding inline edges in `HotLaneQ`,
+  or linked `EdgeChunk` arenas.**
+  * *Tried:* Expanded `EdgeQ` from 8 B to 16 B (2-pixel lookahead or 6 local samples) and `Edge`
+    from 16 B to 24 B; repacked 8 B `EdgeQ` to four `u8` (`1 cd/m²`) samples; embedded `[EdgeQ; 14]`
+    inline inside `HotLaneQ` (`128 B`, `3.2×` stride) or added `w_span`/`p_span` (`48 B`); and
+    replaced per-lane `Vec<EdgeQ>` with a 64 B linked `EdgeChunk` arena.
+  * *Measured outcome:* 16 B `EdgeQ` regressed cycles across all tested clips (`+6.8B` to `+26.8B`
+    cycles, `+130` to `+325 MiB` RSS); `u8` `EdgeQ` regressed cycles by `+6.5%` to `+10.8%` (`+753M`
+    to `+1.97B` branch misses); 128 B `HotLaneQ` regressed `cov.scan` `+6.3%` and `cov.probe`
+    `+8%` to `+15.6%` (`+44 core-s` on the mini-suite); linked `EdgeChunk` regressed `pat_cpu`
+    `+3.01%` (`cov.full +8.85%`, `compact +3.87%`, `+2.60%` wall).
+  * *Root cause:* Every crossing on ~9,000 lanes across 24 threads writes an `EdgeQ` record even
+    when the lane never reaches probing, so doubling `EdgeQ` or tripling `HotLaneQ` thrashes L1D/L2;
+    `u8` quantization widened uncertainty `256×` and added `t_cross` boundary branches; linked chunks
+    paid repeated gather copies on multi-probed candidate lanes.
+  * *Revisit criteria:* Keep `EdgeQ` at 8 bytes (`i16` `1/256 cd/m²`) and `HotLaneQ` compact; any
+    inline edge slab must live in a separate indexed side-array, not inside `HotLaneQ` or a linked
+    list.
+
+#### Probing, bucketing and upper-bound tightening
+
+* **Eager/two-pass window bracket pre-filters, monotonic left-to-right pre-filters, wide-bracket-first
+  refinement, and aggressive nested bracket inlining.**
+  * *Tried:* Nine variants attempting to reject probe windows before touching `plane`/`plane_q`:
+    Stage-0 interval bounds, eager pre-computed `[lo_at, hi_at]`, linear and Boyer-Moore
+    `prefilter_candidate_span_q`, window-wide cached brackets + telescoping sums (`window_zero_load_fail_q`),
+    post-`end_w` pre-walk zero-load scans, monotonic left-to-right `zero_ok_end`, outlined
+    `probe_window_two_pass_q` / `bracket_window_reject_q` / two-phase `probe_window_q`, 3-tier
+    Boyer-Moore with wide-bracket-first refinement, and aggressive nested inlining of bracket/step
+    helpers.
+  * *Measured outcome:* Every single variant regressed: `+3.1%` to `+5.1%` cycles (`prefilter_*`),
+    `+3.8B` to `+9.8B` cycles / `+436M` branch misses (`window_zero_load_fail_q`), `+20%` to `+31%`
+    `cov.probe` (`probe_window_two_pass_q` / `bracket_window_reject_q`), `+11.8%` to `+22%` `pat_cpu`
+    (`probe_window_q`), `+7.88%` CPU (`3-tier` + wide-bracket-first), and `+24B` to `+50B`
+    instructions (cached brackets / nested inlining).
+  * *Root cause:* The inline single-pass right-to-left Boyer-Moore loop already rejects most noise
+    windows on its very first step (`k = end_w`) with zero call overhead and sublinear `w_len` jumps.
+    Left-to-right or eager pre-passes destroy sublinear skipping, two-pass sweeps double work on
+    surviving/striped windows, and inlining bloats `probe_and_collect_*` past L1I (`14.7 -> 23.3 KiB`).
+  * *Revisit criteria:* Keep the compact single-pass inline right-to-left Boyer-Moore prober intact;
+    never add eager pre-bucket sweeps or two-pass window helpers.
+
+* **Uncapping `eval_pre_probe_tile_bound`, upfront per-line edge-cluster UB, mid-probe `#3B`, and
+  `full_spx_val` temporal caching.**
+  * *Tried:* Raised `eval_pre_probe_tile_bound` cap from `600` to `1,536`/`2,400`/`4,096` lines;
+    replaced O(1) `strong_line_ub` with `strong_line_ub_span` / `bracket_feasible_span_q` /
+    clustered `strong_line_ub_edges_q`; invoked `#3B` mid-probe before Buckets 4 & 5; and cached
+    per-group `full_spx_val` across `cov.full` checkpoints.
+  * *Measured outcome:* Regressed `cov.full` by `+17%` to `+69%` and `pat_cpu` by `+7.1` to
+    `+33.1 core-s` across excerpt suites; mid-probe `#3B` regressed `cov_probe/comp/full` by
+    `+0.85%` to `+2.5%` for `+1,662` LOC; `full_spx_val` regressed `cov.full` on all 4 slices of the
+    9-minute suite.
+  * *Root cause:* On dense frames that exceed `25%` anyway, depositing thousands of lines into tile
+    bounds or dereferencing heap `lane.edges` on unprobed lines adds heavy L1D/L2 misses before
+    early-busting; H.264 grain invalidates `16×16` blocks over 11-frame checkpoint intervals.
+  * *Revisit criteria:* Keep `strong_line_ub` O(1) zero-load ALU and keep `#3B` strictly pre-probe
+    at `<= 600` candidate lines.
+
+* **Reordering `'bucket_probe_q` / `'bucket_all4` away from descending-edge-count-first.**
+  * *Tried:* Replaced descending-edge-count buckets with 4 spatial-order buckets, cheap-first order,
+    or 16-line band-averaged buckets.
+  * *Measured outcome:* Spatial/cheap-first regressed `cov` by `+2.8` to `+3.2 core-s` on dense
+    clips; band-averaged bucketing regressed `cov.full` by `+79.1%` (`+44.7 core-s`, `+8.03%` wall).
+  * *Root cause:* Probing highest-edge-count lines first busts `> 25%` in the first ~20 lines on
+    dense frames, skipping hundreds of line probes.
+  * *Revisit criteria:* Never move away from descending-edge-count-first on frames that may bust.
+
+* **Sorted `1.5×` diagonal interval-union deposit, active-tile-masked `complement_q`, 3-mask
+  diagonal tile unions, `adaptive_full`, and `force_unsampled_for_empty_proof`.**
+  * *Tried:* (a) Per-diagonal interval projection + sort/merge (`1.5×` bound) + dilated active-tile
+    masking on busted-sampled frames; (b) 3-mask (`M_acr`/`M_aln`) diagonal tile union (`3 × 256 KiB`
+    per worker); (c) `adaptive_full` flipping `prefer_full = true` on `K = 20` checkpoints; (d)
+    forcing `allow_sampled = false` after 240 frames without a restart.
+  * *Measured outcome:* (a) `+14.8 core-s` `cov` regression on dense excerpts; (b) `+6%` to `+20%`
+    `cov` regression (`+7.5%` to `+25%` `pat_cpu`); (c) exploded `cov.full` `3–4×` (`+15.4 core-s`
+    net on one 3-min clip); (d) multiplied full scans `2.2–2.6×` (`+80 core-s` on 9-min, ~`+1,100
+    core-s` on full film) for **zero** additional restarts.
+  * *Root cause:* Sorting projected intervals and tripling tile-mask footprints cost more than tighter
+    bounds saved; dilated active-tile masks activate most tiles on busy video; `adaptive_full`
+    conflated mandatory checkpoints with sampled busts; and textured scenes without restarts have
+    genuine edges on nearly every frame.
+  * *Revisit criteria:* Only revisit `1.5×` diagonal tightening with a zero-sort O(1) bitset, active
+    masking only when `< 35%` of tiles are active, and `adaptive_full` only on `>= 2` consecutive
+    actual sampled busts.
+
+#### Compaction and detailed frame-map construction
+
+* **Splitting `single_pass_all` / `direct_all` DR/DL into 2-pass `StrongOnly` -> `WeakMasked`,
+  4-stage sequential tile-scanning cascades, `exceeds(2 * sampled_lb)` handoff, `count_tile_fine_pixels`,
+  and `rm_q_covers_crit_for_clone`.**
+  * *Tried:* Five attempts to replace single-pass `AllWithFineMask` on dense `direct_all` frames
+    with `StrongOnly` -> `WeakOnlyMasked`/`WeakMasked` cascades (including 4-stage sequential
+    `Rows -> Cols -> DR -> DL` per-tile scans), lowering the direct-to-compact handoff to
+    `exceeds(2 * sampled_lb)`, exact `count_tile_fine_pixels` summing, and `rm_q_covers_crit_for_clone`
+    scanning for ITU->NHK `pair_clone`.
+  * *Measured outcome:* Every split regressed `compact` on dense scenes: `+67 core-s` (plus
+    checkerboard parity bug from `WeakOnlyMasked` `seg_hits` resetting `previous_pairs`), `+20%`
+    normalized (`s1` jumped `17.3 -> 27.9 s`), `+2.6%` to `+38%` (`direct_all = false`), `+9.70%`
+    (`+16.3 core-s`), `+10.53%` (`+16.6 core-s`, `+3.75%` wall for 4-stage tile scans);
+    `count_tile_fine_pixels` scanned 2.27M tiles for `0` pruned tiles (`2.96 s` waste);
+    `rm_q_covers_crit_for_clone` added `+35 core-s` outside `compact` for 1 extra clone.
+  * *Root cause:* `direct_all` only fires on already-dense frames where surviving fine tiles still
+    intersect ~70% of diagonals; splitting pays two edge passes, turns write-only weak fills into
+    read-modify-write loops (`if target[p] < 32768`), and re-enables Stage-1 diagonal backfill.
+  * *Revisit criteria:* Keep 1-pass `AllWithFineMask` fused across all 4 directions when
+    `single_pass_all == true`, keep `prune_weak_if_not_exceeds` strictly to O(1) `!exceeds(upper_fine)`,
+    and keep `probe_and_write_compact_chains_q <= 3 KiB`.
+
+* **Dirty-span/dirty-tile scatter-clearing, per-sample `cur_col / tile_side` tracking, and `w_len = 1`
+  Boyer-Moore probing in `Chains::detailed`.**
+  * *Tried:* (a) Tracking `strong_tiles` via `cur_col / tile_side` inside `StagedLines::read_band_direct`;
+    (b) replacing contiguous vector `memset` in `Detailed::read` and `compact_planes` with dirty-run
+    scatter-clearing (`DetailedBandScratch`, `compact_dirty`, `compact_dirty_bands`, `line_wrote`);
+    (c) switching `Chains::detailed` to `lum_q` + `w_len = 1` Boyer-Moore `probe_and_write_chains_span_q`
+    (with `% width` in diagonal loops).
+  * *Measured outcome:* (a) `build_detailed` rose `2.0% -> 2.93%` (exceeding `-0.4%` saved in
+    `read_all`); (b) `+16.3B` instructions (`+0.61%` cycles) in `build_detailed` and bloated
+    `compact_planes_impl` `55.5 -> 62.6 KiB` L1I while saving only `240 ms` in `clr`; (c) regressed
+    replay `+15–25%` and roll `+14–17%`.
+  * *Root cause:* Frames entering `build_detailed`/`compact` have dense stripes where contiguous
+    vector `memset` beats strided scatter-clearing; per-sample integer division/modulo is expensive;
+    and at `LEAST_PAIRS = 2`, `w_len = 1` gives zero Boyer-Moore skipping while paying backward-sync
+    + strided refinement overhead.
+  * *Revisit criteria:* Only revisit scatter-clearing if the 2D `ChainSample` raster is replaced by
+    sparse per-band lists; never run Boyer-Moore probing at `w_len = 1`.
+
+### Pattern replay and parallel orchestration
+
+* **Single-threaded `compact_planes` witnessing and speculative parallel witnessing / 28-chunk
+  per-frame `parallel_compact_planes_q`.**
+  * *Tried:* (a) Single-threaded `scan_q + compact_planes` inside `witness_frame` / `roll_phase_parts`;
+    (b) speculative 13-frame parallel gap-reset witnessing, 16-frame forward parallel witness bursts,
+    and stride-12 forward pre-witnessing; (c) 28-chunk `parallel_compact_planes_q` splitting DR/DL
+    into 6+6 chunks with per-call `FastRowMajorQ` scratch.
+  * *Measured outcome:* (a) Saved `-112` to `-192 core-s` CPU on the 9-minute suite, **but regressed
+    wall time `2.9×` on `on_frame` (`4.5 -> 13.1 s`) and `93.1 -> 133.9 s` on the 6-minute suite**;
+    (b) 16-frame speculative bursts exploded 9-minute CPU by `+681 core-s` (`+3.2 GiB` RSS);
+    speculative gap-reset regressed `on_frame` `4.58 -> 6.66 s`; stride-12 pre-witnessing regressed
+    wall `93.1 -> 99.0 s` (`+600–950 MiB` RSS); (c) 28-chunk `parallel_compact_planes_q` regressed
+    9-minute CPU by `+112.7 core-s` (`+9.3 s` wall).
+  * *Root cause:* Single-threaded witnessing serialized `on_frame`/`bands.join` while 23 cores idled;
+    speculative bursts witnessed frames that `held(gap)` or early abort skipped anyway and allocated
+    hundreds of MiB of cold scratch; splitting DR/DL into 6+6 chunks quantized the 8 MB frame `12×`
+    per call and churned `~120 MB` of `FastRowMajorQ` per frame.
+  * *Revisit criteria:* Parallelize witnessing only across non-speculative frames (or within a frame
+    with a small reused scratch pool without re-quantizing diagonals or zero-filling 16 MiB planes).
+
+* **Proactive `roll_phase_core`, serial 1-thread replay of long (`> 400`-frame) stretches, shorter
+  trial tier `(180, 96)`, and lowering `allow_mid_trial` minimum gap (`500 -> 260` frames).**
+  * *Tried:* Left `roll_phase_core` active when `active_stretch.is_none()` and routed long stretches
+    through 1-thread `AsyncWindowReplay`; added a `(180, 96)` medium-stretch trial tier; and lowered
+    `allow_mid_trial` minimum gap from `500` to `260` frames.
+  * *Measured outcome:* Proactive rolling exploded `roll_f` `14×` (`4,774 -> 67,613` frames,
+    `324.4 core-s`) and 1-thread `AsyncWindowReplay` stalled Pass 1 in `win_wait = 266.0 s` (`+64 s`
+    wall on the full film); `(180, 96)` trials failed `check_trial` and increased replayed frames by
+    `+65%` to `+68%`; lowering `allow_mid_trial` to `260` hit a live mid-gap NHK `uncounted_pattern`,
+    replaying a long stretch `3×` and blowing its worker wall from `101.3 s` to `346.6 s` (`+110 s`
+    full-film wall).
+  * *Root cause:* Rolling checkpoints without an active stretch wastes work on clean scenes; long
+    stretches must defer to multi-worker post-Pass-1 replay rather than starving 24 Pass-1 cores;
+    and shorter gaps/trials frequently fail convergence, paying `trial + full_stretch`.
+  * *Revisit criteria:* Never roll when `active_stretch.is_none()`; keep `AsyncWindowReplay` for
+    short stretches (`<= 400` frames); keep `allow_mid_trial >= 500` frames unless a cheap backward
+    probe first proves `>= 150` pattern-free frames for every detector.
+
+* **Static sub-pool thread partitioning for replay (`4 × 6t`, `2 × 12t` cap, disjoint `P2`/`P1`
+  `6+18`/`4+8` sub-pools, and flattening `Chains::detailed`).**
+  * *Tried:* Isolated `4 × 6t` replay pools; capped replay workers at `2 × 12t`; split replay's
+    `step_bands.join(P2, P1)` into disjoint `(p2_bands, p1_bands)` sub-pools (`6+18`, `4+8`); and
+    flattened nested Rayon inside `Chains::detailed`.
+  * *Measured outcome:* `4 × 6t` took `142.2 s` on full-film Ofcom replay due to a 6-thread
+    straggler; `2 × 12t` added `+468 core-s` (`+14.0 s` wall) on full-film all-six replay; disjoint
+    `(p2, p1)` sub-pools regressed replay stretch wall by `+12.53%` (`+5.62 s` suite wall, `-1.85`
+    effective cores); flattening `Chains::detailed` slowed dense stretches.
+  * *Root cause:* Static partitions strand cores whenever one stretch or the 3-detector `P2` stage
+    cannot saturate its dedicated threads, while 12-thread per-frame barriers are ~22% less
+    core-efficient than 6-thread workers when decode-heavy stretches run alongside.
+  * *Revisit criteria:* Keep unified Rayon pools with 4 replay workers (allowing dynamic priority
+    allocation like `12 + 4 + 4 + 4` only when a single stretch dominates).
+
+* **Oversubscribing 24 cores with dedicated OS threads (`PatternPool` / `apply-pat`), excess
+  `AsyncPatternBounds` concurrency (`target_pattern_workers = 23`, `burst_threshold = 16/48`,
+  `max_in_flight = 256/320`), and nested `bands.join` (`split_idle`) inside pattern workers.**
+  * *Tried:* Spawned 10–14 dedicated OS threads for `AsyncPatternBounds` or a dedicated `apply-pat`
+    thread alongside the 24-thread Rayon pool; raised pattern workers to 23, `max_in_flight` to
+    256–320, or `burst_threshold` to 16/48; and nested `bands.join` (`split_idle`) inside pattern
+    workers.
+  * *Measured outcome:* Dedicated OS threads regressed 10-clip Ofcom wall (`18.1 -> 18.93 s`) and on
+    all-six exploded `prep` (`201 -> 5,799 ms`) and `coh` (`0.68 -> 7.59 s`) on dense excerpts;
+    `split_idle` + `max_in_flight = 256` bloated RSS `+2.15 GiB` and slowed `join` `25.6 -> 28.8 s`;
+    `burst_threshold = 16` + `max_in_flight = 320` added `+248 core-s` pattern CPU and `+145 core-s`
+    Phase 1 CPU on the full film; capping concurrency to `steady = 8 / max_burst = 8 / burst = 24`
+    cut `cov` by `-333 core-s` on the full film.
+  * *Root cause:* Exceeding physical core count (`> 24` runnable OS threads) triggers CFS preemption
+    and L2/L3 thrashing inside Rayon barriers; unbounded concurrent pattern jobs saturate shared
+    36 MiB L3 and DRAM bandwidth.
+  * *Revisit criteria:* Keep total active OS threads `<= N_cores` and bound concurrent pattern jobs
+    to fit within shared L3 capacity.
+
+* **Removing `.with_max_len(1)` / coarse `Bands::run` chunking on heterogeneous P/E cores,
+  32-shard `ScratchPool`, tiny `< 2 ms` `bands.run` barriers in `prepare_all6_p1b`, and lock-free
+  `#[repr(align(64))]` `All6BandOut`.**
+  * *Tried:* Removed `.with_max_len(1)` from `Bands::run` + 32-shard `ScratchPool` + `Mutex` queue
+    `run_scratch_fine`; ran 3 `self.bands.run` barriers inside `prepare_all6_p1b` (and parallelized
+    `bpos_jobs`); and replaced `Mutex<All6BandFrameOut>` with `#[repr(align(64))]` lock-free slices.
+  * *Measured outcome:* Removing `.with_max_len(1)` + 32-shard `ScratchPool` regressed cycles by
+    `+3.02%` (`+32.4B` instructions, `+231 MiB` RSS, `+1.22 s` sys); `prepare_all6_p1b` Rayon
+    barriers regressed `prep` by `+65%` to `+124%` (`3.54 -> 5.81 s` on 6-min, `219 -> 490 ms` on
+    mini-suite); lock-free `All6BandOut` was strictly neutral (`+0.04%` wall, `-0.01%` CPU).
+  * *Root cause:* On heterogeneous 8P+16E CPUs, coarse static chunks stall on E-cores while P-cores
+    spin in Rayon; sharding scratch by thread prevents reuse; submitting `< 1 ms` tasks to a shared
+    Rayon pool busy with background pattern/replay work incurs `~5 ms` queue-wait latency; and
+    uncontended `Mutex` locks totaled only `~0.23 s` over the entire 2-hour film.
+  * *Revisit criteria:* Keep fine-grained `.with_max_len(1)` P/E balancing, never submit `< 2 ms`
+    critical-path work to a shared busy Rayon pool, and only revisit lock-free `All6BandOut` if
+    profiling shows `> 1%` wall time in `reduce_band_results_direct`.
+
+* **Phase 1b (`p1b`) admission/WCAG/Trace scheduling experiments (speculative rollback,
+  `local_bands`, serializing `wcag`/`trace`, fine-grained red parallelism, nested `bands.join`,
+  `wf` tile-outer loop, `SynchronyGate` worker cap, and `PREFIX8`/`CropCntCache`).**
+  * *Tried:* (a) Speculative Phase 1b WCAG with `16×16` coarse-tile rollback; (b) single-threaded
+    `local_bands` for WCAG `resolved_f`; (c) serializing `wcag`/`trace` inside `p1b`; (d) lowering
+    `RED_P1B_PAR_THRESHOLD` (`65,536 -> 4,096` or `16,384`), switching `p1b` to `run_scratch_fine` /
+    `run_fine`, and nesting `bands.join(run_coh_and_reds, run_wt)` inside `p1b`; (e) 2-row-tile-outer
+    `wf` loop; (f) capping `SynchronyGate` to `6..=8` workers + per-frame `FrameTileCounts` (`+1,236`
+    LOC); (g) standalone `2 KiB` `PREFIX8` LUT + `CropCntCache` (`+950` LOC).
+  * *Measured outcome:* (a) Rolled back on `50–80%` of batches (`+34 s` CPU, `47.29 s` wall); (b)
+    saved `-9.3 s` CPU but regressed 10-clip wall `38.31 -> 39.99 s`; (c) stalled `p1b` past `p1`
+    (`8.48 s` vs `6.71 s`); (d) regressed `wr` by `+34.0 s` on the full film (`99.8 -> 133.9 s`),
+    `p1b` by `+7.2%` to `+11.1%`, and `tg` by `+59.0%` (`31.2 -> 49.7 s`); (e) regressed `wf`
+    `+4.2%` normalized; (f) regressed `p1b` `+1.79%` (`-0.24%` wall, within drift); (g) neutral
+    (`-0.12%` wall, `-0.06%` CPU).
+  * *Root cause:* `p1b(N)` already overlaps concurrently with `p1(N+1)` inside `bands.join` and nests
+    `wf || tg`; either serializing `p1b` stages or flooding the shared Rayon pool with extra nested
+    `bands.join` / fine-grained tasks degrades critical-path wall time.
+  * *Revisit criteria:* Keep `wf || tg` parallel inside `p1b`, keep `RED_P1B_PAR_THRESHOLD = 65_536`
+    with coarse `run`/`run_scratch`, and do not add extra nested `bands.join` layers inside `p1b`.
+
+### Batching, memory and cache architecture
+
+* **Raising `ALL6_MAX_BATCH_FRAMES` past the L2 / temporal-staleness sweet spot (`k = 12` pre-bit-sliced;
+  `k = 20`, `24` with `u32` `lum_outs`; `k = 32` with `i16` `lum_q`).**
+  * *Tried:* Increased multi-frame batch size to amortize per-batch overhead and widen parallel
+    reduction (`k = 6 -> 12` with scalar counters; `k = 14 -> 20` and `24` with bit-sliced counters
+    and `u32` `lum_outs`; `k = 20 -> 32` after shrinking luminance planes).
+  * *Measured outcome:* `k = 12` (scalar) regressed 10-clip all-six wall `39.31 -> 40.75 s`; `k = 20`
+    regressed cycles on all 3 tested clips (`+2.1B` to `+4.2B` cycles, `+300 MiB` RSS); `k = 24`
+    regressed 10-clip wall `29.42 -> 31.01 s` (`+5.4%`); `k = 32` improved `photo`/`red`/`det`/`cnt`
+    by `-8.0 core-s` combined, **but regressed `pat_cpu` by `+14.93 core-s` (`+3.77%`) and
+    `apply_pat` by `+39.4%`** (`+11.9 core-s` net CPU regression).
+  * *Root cause:* With `u32` `lum_outs` (`245 KiB`/frame/band), `k > 14` pushed per-band buffers
+    (`4.92–5.90 MiB`) past the 4 MiB E-core shared L2 cache. Even after `lum_q` lifted the L2 cap,
+    `k = 32` made `TemporalPatternTracker`'s `last_clean_*` checkpoint 12 frames staler, costing
+    `~2×` more in pattern re-evaluations than flash/photometry saved.
+  * *Revisit criteria:* Only revisit `k > 20` if `TemporalPatternTracker` updates incrementally
+    within a batch (or flash and pattern batch sizes are decoupled).
+
+* **Multi-frame 2-pass tile buffering (`batch_r/g/b` + `batch_lum`, 22-slot `code_{r,g,b}_ring`,
+  and Stage-decoupled `TileBatchTrBuf`).**
+  * *Tried:* Buffered 20 frames of tile SoA RGB (`230 KiB`) + dual `u32` luminance (`614 KiB`) to
+    run 20-frame batch-coalesced `RedShare8` and `Extrema` deadband pruning; buffered 22 slots of
+    RGB (`253 KiB`/thread) to batch-hoist solo `BT.1886` `RedShare8`; and buffered 20 frames of
+    `(rise, fall)` transition bitsets (`60–100 KiB`) between `Det` and `Cnt` for block-outer ×
+    `K`-frame-inner counting.
+  * *Measured outcome:* 2-pass 20-frame tile buffering regressed 9-minute wall `120.5 -> 124.5 s`
+    (`+79.1 core-s` CPU; `det`, `red`, `rgb`, `photo`, and `pat` all slowed); 22-slot RGB regressed
+    `red(share)` `+3.5%` to `+8.2%` and `p1` wall `+813 ms`; `TileBatchTrBuf` regressed both `cnt`
+    (`+4.4%` to `+6.7%`) and `det` (`+5.9%` to `+6.4%`).
+  * *Root cause:* Buffering 20 frames per tile pushed working sets out of 32 KiB L1D (`253 KiB` or
+    `60–100 KiB`) and past the 4 MiB shared L2 across 4-core E-core clusters (`4 × 1.6 MiB =
+    6.4 MiB > 4 MiB`), while H.264 motion invalidated enough pixels per 64-px block that Pass B still
+    ran on most blocks anyway.
+  * *Revisit criteria:* Keep the Phase-1 tile loop single-pass within the 3-slot L1D working set
+    (`<= 34 KiB`/thread) on CPUs with `<= 4 MiB` shared cluster L2 caches.
+
+* **Raising `ReplayWindow` to `1,024` frames and `History::spares` to `160` + `thread_local!`
+  `ScratchPool`.**
+  * *Tried:* Increased `ReplayWindow` max frames from `512` to `1,024`, raised `History::spares`
+    from `48` to `160`, and moved `ScratchPool` to `thread_local!`.
+  * *Measured outcome:* `ReplayWindow = 1,024` bloated RSS from `~4.9 GiB` to `8.8–9.1 GiB` (`+4 GiB`)
+    and delayed gap-reset rolling by 512 frames; `History::spares = 160` + `TLS_SCRATCH` added
+    `+1.75 GiB` RSS (`6.17 -> 7.92 GiB`), triggering `kswapd0`/`kcompactd0` kernel reclaim stalls.
+  * *Root cause:* Retaining hundreds of extra full-resolution frames and per-thread cold scratch
+    buffers provides no replay speedup once keyframe seeking works, while exhausting RAM headroom.
+  * *Revisit criteria:* Keep `ReplayWindow <= 512` frames and `History::spares <= 48` (unless frame
+    planes shrink substantially and `roll_phase` decouples from `near_eviction`).
+
+### Compiler, target codegen and SIMD dispatch
+
+* **Switching `[profile.release]` from `lto = "thin"` to `lto = "fat"` + `codegen-units = 1`.**
+  * *Tried:* Built the release workspace with fat LTO and single codegen unit.
+  * *Measured outcome:* `88.96 s` wall / `1,552.0 core-s` vs `88.62 s` / `1,548.8 core-s` on the
+    1080p mini-suite (**`0.0%` speedup**) with noticeably longer release link times.
+  * *Root cause:* `seizurecheck-core` already compiles as one codegen unit (ADR 0311), and
+    `lto = "thin"` already captures the useful cross-crate inlining.
+  * *Revisit criteria:* Only if evaluating profile-guided optimization (PGO).
+
+* **Blanket `x86-64-v3` (`+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3`) target probes.**
+  * *Tried:* Two throwaway probes compiling the codebase with `-C target-cpu=x86-64-v3` /
+    `+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3,-fma` to measure the upper bound of portable
+    runtime SIMD dispatch before investing in dispatch plumbing.
+  * *Measured outcome:* Early probe yielded only `-2.8%` to `-3.9%` wall (`p1_cnt -14%` from
+    hardware `POPCNT`, `cov -0.2%`, dense replay `-0.8%`, `photo` regressed); later warmed A-B-A
+    probe on the 20-slice/mini-suite yielded only `-1.18%` wall (`-0.75%` CPU), with `p1b -2.43%`
+    offset by regressions in `det` (`+5.42%`), `photo` (`+4.07%`), and `cov_full` (`+2.34%`).
+  * *Root cause:* Hot kernels are either memory-bandwidth/branch/algorithm-bound or explicitly
+    structured for 8-wide/16-byte SSE2 chunks and scalar table lookups; blanket AVX2 auto-vectorization
+    adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
+  * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
+    explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
+
+* **Breaking branchless `u16` SIMD max-finding and fused mask-packing consolidation on baseline SSE2.**
+  * *Tried:* Replaced a `u16` representation that lowered to branchless SSE2 maximum-finding, and
+    separately fused multiple mask/packing passes into a single register-heavy loop.
+  * *Measured outcome:* Regressed 10-clip all-six wall by `+0.46 s` (`u16` max) and slowed every
+    clip (`+68.2 core-s` on opening clip for fused mask/packing) due to GPR/XMM spills.
+  * *Revisit criteria:* Preserve narrow `u16`/16-byte branchless SIMD shapes on baseline SSE2 and
+    verify disassembly whenever altering hot loop element widths.
