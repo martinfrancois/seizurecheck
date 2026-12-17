@@ -101,8 +101,8 @@ order:
 
 1. **Opening, demo and "Before you rely on a result"** (goal 1, the stranger). Within the first
    screen, about 40 lines of the rendered page: one sentence on what seizurecheck is, with
-   "photosensitive epilepsy (PSE)"; a list of four lines on what it reads, what it gives, where it
-   runs and what it costs; and the start of the demo. Its two recordings together are taller
+   "photosensitive epilepsy (PSE)"; a list of five lines on what it reads, what it gives, how fast
+   it checks, where it runs and what it costs; and the start of the demo. Its two recordings together are taller
    than a screen ([The demo](#the-demo)). Right after them: the one command that checks a file,
    and two limits a reader needs to interpret the result. Motion counts as flashing, and some
    people react to video that passes every standard. The first screen serves a creator who exported a

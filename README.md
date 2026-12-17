@@ -5,7 +5,8 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
 
 - **Reads** a video you exported, such as an MP4 or MOV, or an animated GIF.
 - **Gives** a pass or a fail under each of [six published rule sets](#rule-sets), and says where and why it fails.
-- **Runs** on your own machine, uploads nothing and sends no telemetry; on a 24-core desktop it checked a two-hour 1080p film across all six rule sets in 14m 54s ([how long a film takes](#how-long-a-film-takes)).
+- **Checks** fast: a two-hour 1080p film across all rule sets in under 15 minutes (over 8× real time, over 200 fps; [how long a film takes](#how-long-a-film-takes)).
+- **Runs** on your own machine, uploads nothing and sends no telemetry.
 - **Costs** nothing: [free and open source](#licence).
 
 **Passes**
@@ -312,18 +313,17 @@ seizurecheck finds hazards. It does not write a corrected copy of a video
 
 ### How long a film takes
 
-Measured on 2026-12-17 on a 24-core Intel Core Ultra 9 285 (Linux x86-64, 24 threads, JSON and HTML
-reports enabled) on the full two-hour 1080p H.264 copy of
-[*Dominion*](https://dominionmovement.com/download) (1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4);
-full hardware details, methodology and reproduction steps are in
-[native 1080p feature film measurements](docs/performance.md#native-1080p-feature-film). Times on
-other videos and machines vary with frame count, resolution (4K holds four times as many pixels as
-1080p), processor core count, selected rule sets and pattern density.
-
-| Rule sets | Elapsed time | Playback speed | Frames/s |
+| Rule sets | Elapsed time&nbsp;¹ | Playback speed | Frames/s |
 | --- | ---: | ---: | ---: |
 | All six rule sets (default) | 14m 54s | 8.1× | 201 |
 | Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m 06s | 9.9× | 248 |
+
+¹ Measured with default settings (plus JSON output) on a 24-core Intel Core Ultra 9 285 desktop
+checking the two-hour 1080p H.264 copy of [*Dominion*](https://dominionmovement.com/download)
+(1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4). Times vary with frame count, resolution (4K has
+four times as many pixels as 1080p), processor core count, selected rule sets and pattern density;
+see [native 1080p feature film measurements](docs/performance.md#native-1080p-feature-film) for
+full hardware details, methodology and reproduction steps.
 
 ### When a failure may come from motion
 
