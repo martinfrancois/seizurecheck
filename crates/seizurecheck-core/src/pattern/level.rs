@@ -18,6 +18,39 @@ pub(crate) const NO_LEVEL: u32 = u32::MAX;
 // has the measurement.
 const TRIM: u8 = 1;
 
+/// Exact 64-bit reciprocal multipliers `ceil(2^64 / d)` for `d in 2..=256`.
+///
+/// For any `sum <= d * u32::MAX` (`< 2^40`) and `r = (d - (2^64 % d)) % d < 2^8`,
+/// `sum * r < 2^48 < 2^64`, so `((u128::from(sum) * u128::from(RECIP[d])) >> 64)` equals
+/// `sum / d` bit-for-bit across all valid stripe means.
+const RECIP: [u64; 257] = {
+    let mut table = [0_u64; 257];
+    let mut d = 2_usize;
+    while d <= 256 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "for d >= 2, ceil(2^64 / d) <= 2^63 < u64::MAX"
+        )]
+        {
+            table[d] = (1_u128 << 64).div_ceil(d as u128) as u64;
+        }
+        d += 1;
+    }
+    table
+};
+
+#[inline]
+fn mean_u32(sum: u64, samples: usize) -> u32 {
+    if samples == 1 {
+        u32::try_from(sum).expect("a mean of u32 values")
+    } else if let Some(&recip) = RECIP.get(samples) {
+        u32::try_from((u128::from(sum) * u128::from(recip)) >> 64).expect("a mean of u32 values")
+    } else {
+        let denom = u64::try_from(samples).expect("a stripe's samples");
+        u32::try_from(sum / denom).expect("a mean of u32 values")
+    }
+}
+
 /// The levels of the stripes of one band of rows, taken pixel by pixel in the order of the band.
 /// A pixel whose stripe holds the pixel one sample back along its line takes that pixel's level,
 /// so the samples of a stripe are added up once for the pixels of one line in one band.
@@ -30,6 +63,9 @@ pub(crate) struct Levels {
     height: usize,
     first_row: usize,
     critical: CriticalDifference,
+    peer_cutoff: u32,
+    peer_critical: Option<CriticalDifference>,
+    any_peer_diverge: bool,
 }
 
 impl Levels {
@@ -48,6 +84,9 @@ impl Levels {
             height,
             first_row,
             critical,
+            peer_cutoff: u32::MAX,
+            peer_critical: None,
+            any_peer_diverge: false,
         }
     }
 
@@ -69,6 +108,28 @@ impl Levels {
         self.height = height;
         self.first_row = first_row;
         self.critical = critical;
+        self.peer_cutoff = u32::MAX;
+        self.peer_critical = None;
+        self.any_peer_diverge = false;
+    }
+
+    /// Configures an optional peer critical difference to watch for any level disagreement
+    /// at or above `cutoff` during this band.
+    pub(crate) fn set_peer_watch(&mut self, watch: Option<(u32, CriticalDifference)>) {
+        if let Some((cutoff, crit)) = watch {
+            self.peer_cutoff = cutoff;
+            self.peer_critical = Some(crit);
+        } else {
+            self.peer_cutoff = u32::MAX;
+            self.peer_critical = None;
+        }
+        self.any_peer_diverge = false;
+    }
+
+    /// Whether any `stripe_level` evaluation since [`Self::reset`] / [`Self::set_peer_watch`]
+    /// disagreed with the watched peer critical difference.
+    pub(crate) const fn any_peer_diverge(&self) -> bool {
+        self.any_peer_diverge
     }
 
     /// The level of the stripe of the pixel `here` at `column` and `row` of the frame whose map is
@@ -94,6 +155,12 @@ impl Levels {
         self.rows[1][column] = NO_LEVEL;
     }
 
+    /// Records that no pixel in `range` of `row` takes a level.
+    pub(crate) fn skip_range(&mut self, row: usize, range: core::ops::Range<usize>) {
+        self.advance(row);
+        self.rows[1][range].fill(NO_LEVEL);
+    }
+
     /// Records that no pixel of `row` takes a level.
     pub(crate) fn skip_row(&mut self, row: usize) {
         self.advance(row);
@@ -112,7 +179,7 @@ impl Levels {
     /// The level of [`Self::of`], from the pixel one sample back along the line where it lies on
     /// the same stripe, else from the stripe's samples.
     fn stripe_level(
-        &self,
+        &mut self,
         luminance: &[u32],
         map: &[MapPixel],
         here: MapPixel,
@@ -164,22 +231,34 @@ impl Levels {
             };
             let a = luminance[left];
             let b = luminance[right];
-            return if self.critical.is_reached(a.min(b), a.max(b)) {
-                NO_LEVEL
-            } else {
-                luminance[first]
-            };
+            let darker = a.min(b);
+            let brighter = a.max(b);
+            let reached = self.critical.is_reached(darker, brighter);
+            if darker >= self.peer_cutoff
+                && self
+                    .peer_critical
+                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
+            {
+                self.any_peer_diverge = true;
+            }
+            return if reached { NO_LEVEL } else { luminance[first] };
         }
         // As a soft edge drifts through a sample, a critically different pair does not
         // give one level for the stripe (ADR 0239).
         if here.stripe_width() == 1 {
             let a = luminance[first];
             let b = luminance[last];
-            return if self.critical.is_reached(a.min(b), a.max(b)) {
-                NO_LEVEL
-            } else {
-                a.midpoint(b)
-            };
+            let darker = a.min(b);
+            let brighter = a.max(b);
+            let reached = self.critical.is_reached(darker, brighter);
+            if darker >= self.peer_cutoff
+                && self
+                    .peer_critical
+                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
+            {
+                self.any_peer_diverge = true;
+            }
+            return if reached { NO_LEVEL } else { a.midpoint(b) };
         }
         let stride = isize::try_from(width).expect("a frame width") * down + across;
         let trim = isize::from(TRIM);
@@ -187,8 +266,8 @@ impl Levels {
         let sum: u64 = (trim..=to)
             .map(|steps| u64::from(luminance[sample_at(first, stride, steps)]))
             .sum();
-        let samples = u64::try_from(to - trim + 1).expect("a stripe's samples");
-        u32::try_from(sum / samples).expect("a mean of u32 values")
+        let samples = usize::try_from(to - trim + 1).expect("a stripe's samples");
+        mean_u32(sum, samples)
     }
 }
 
@@ -414,5 +493,99 @@ mod tests {
             }
         }
         assert!(checked > 7_000);
+    }
+
+    #[test]
+    fn recip_table_division_is_bit_exact_across_all_d_and_boundary_u32_sums() {
+        use super::mean_u32;
+
+        for d in 1_usize..=256 {
+            let d64 = d as u64;
+            let max_sum = d64 * u64::from(u32::MAX);
+            let mut probes = vec![
+                0_u64,
+                1,
+                d64.saturating_sub(1),
+                d64,
+                d64 + 1,
+                2 * d64 - 1,
+                2 * d64,
+                u64::from(u32::MAX),
+                u64::from(u32::MAX) + 1,
+                max_sum.saturating_sub(d64 + 1),
+                max_sum.saturating_sub(d64),
+                max_sum.saturating_sub(d64 - 1),
+                max_sum.saturating_sub(1),
+                max_sum,
+            ];
+            for k in [
+                1_u64,
+                7,
+                1_000,
+                65_535,
+                65_536,
+                1_000_000,
+                u64::from(u32::MAX) / 2,
+            ] {
+                let base = k.saturating_mul(d64);
+                if base <= max_sum {
+                    probes.push(base);
+                    if base > 0 {
+                        probes.push(base - 1);
+                    }
+                    if base < max_sum {
+                        probes.push(base + 1);
+                    }
+                }
+            }
+            for sum in probes {
+                if sum > max_sum {
+                    continue;
+                }
+                let expected = u32::try_from(sum / d64).expect("fits u32");
+                assert_eq!(mean_u32(sum, d), expected, "d={d} sum={sum}");
+            }
+        }
+        // Fallback path above 256 samples remains exact as well.
+        for d in [257_usize, 300, 507] {
+            let d64 = d as u64;
+            for sum in [
+                0_u64,
+                d64 - 1,
+                d64,
+                d64 * u64::from(u32::MAX) - 1,
+                d64 * u64::from(u32::MAX),
+            ] {
+                assert_eq!(
+                    mean_u32(sum, d),
+                    u32::try_from(sum / d64).expect("fits u32")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skip_range_matches_per_pixel_skip() {
+        let mut a = Levels::new(32, 8, 0, CRITICAL);
+        let mut b = Levels::new(32, 8, 0, CRITICAL);
+        let lum = vec![200_u32; 32 * 8];
+        let map = vec![MapPixel::on_stripe(true, 1, 1); 32 * 8];
+        for row in 0..4 {
+            for col in 0..8 {
+                let _ = a.of(&lum, &map, map[row * 32 + col], col, row);
+                let _ = b.of(&lum, &map, map[row * 32 + col], col, row);
+            }
+            for col in 8..24 {
+                a.skip(col, row);
+            }
+            b.skip_range(row, 8..24);
+            for col in 24..32 {
+                assert_eq!(
+                    a.of(&lum, &map, map[row * 32 + col], col, row),
+                    b.of(&lum, &map, map[row * 32 + col], col, row),
+                );
+            }
+            assert_eq!(a.rows, b.rows, "row={row}");
+        }
     }
 }

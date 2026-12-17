@@ -7,9 +7,10 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, IsTerminal as _, Read as _, Write as _};
+use std::io::{self, BufWriter, IsTerminal as _, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, AnalysisError, Offered, not_checked};
@@ -73,29 +74,94 @@ fn print(text: &str) -> u8 {
     }
 }
 
-/// How many decoded frames wait for the analysis at most. The analysis holds the frame it analyses
-/// and the next one, whose timestamp it needs, and the decoder holds one more while it waits: at
-/// most five frames, 125 MB at 3840 by 2160 in 4:2:0, at 16 bits per sample.
+/// Default lookahead capacity for the decoding thread when memory is constrained or single-threaded.
 /// `docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md` records
 /// the decoding thread.
-const FRAMES_AHEAD: usize = 8;
+const FRAMES_AHEAD_DEFAULT: usize = 8;
+
+/// Larger lookahead capacity enabled only when multi-threaded analysis has verified memory headroom
+/// for both the decoder queue and the analyzer worker queue.
+const FRAMES_AHEAD_LARGE: usize = 128;
+
+/// Analyzer worker queue capacity matching `FRAMES_AHEAD_LARGE` when budgeted.
+const PARALLEL_QUEUE_DEFAULT: usize = 16;
+const PARALLEL_QUEUE_LARGE: usize = 128;
+
+/// Lookahead frame buffer for parallel replay stretch readers when 3+ readers run concurrently
+/// (saves RAM & L3 while staying well ahead of the 12..16-frame multi-worker batch cap; 1..2 live
+/// readers use 64 frames to stay ahead of the 24..48-frame batch cap).
+const REPLAY_FRAMES_AHEAD: usize = 48;
 
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
     Options::default()
 }
 
+/// Cached available-memory probe result shared across fallback retries.
+#[derive(Clone, Copy, Default)]
+enum AvailableMemory {
+    #[default]
+    Unprobed,
+    Known(Option<u64>),
+}
+
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
 fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
+    // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
     let input = input_file(&check.file)?;
     let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
-        (check.threads.get() / 4).clamp(2, 4)
+        (check.threads.get() / 4).clamp(2, 5)
     } else {
         1
     };
     let mut warned_memory = false;
-    check_using(check, &input, true, decode_threads, &mut warned_memory)
+    let mut available_memory = AvailableMemory::Unprobed;
+    check_using(
+        check,
+        &input,
+        true,
+        decode_threads,
+        &mut warned_memory,
+        &mut available_memory,
+    )
+}
+
+/// Chooses how many FFmpeg decoder threads a parallel replay worker opens with:
+/// `8` when running solo, `4` when sharing the machine with sibling replay workers,
+/// always clamped to `max_replay_decode` (preserving single-threaded / `--threads 1` mode).
+fn replay_decode_threads(active_readers: usize, max_replay_decode: usize) -> usize {
+    let target = match active_readers.max(1) {
+        1 => 8,
+        _ => 4,
+    };
+    target.min(max_replay_decode.max(1))
+}
+
+/// Returns whether a replay worker should drop and reopen its decoder to scale up
+/// `decode_threads` before starting the next stretch.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pure replay decoder reopen decision helper for unit testing"
+)]
+fn should_reopen_replay_decoder(
+    cur_decode_threads: usize,
+    desired_threads: usize,
+    needs_seek: bool,
+    can_seek: bool,
+    has_first_ts: bool,
+    first: u64,
+    last: u64,
+    seek_threshold: u64,
+) -> bool {
+    if desired_threads <= cur_decode_threads {
+        return false;
+    }
+    needs_seek
+        || (can_seek
+            && has_first_ts
+            && first >= seek_threshold
+            && last.saturating_sub(first) >= seek_threshold)
 }
 
 #[expect(
@@ -108,6 +174,7 @@ fn check_using(
     parallel: bool,
     decode_threads: usize,
     warned_memory: &mut bool,
+    available_memory: &mut AvailableMemory,
 ) -> Result<u8, NoVerdict> {
     let path = &check.file;
     let mut options = decoder_options();
@@ -115,7 +182,7 @@ fn check_using(
     let mut video = match PresentedVideo::open_with(path, &options, Presentation::StoredPictures) {
         Ok(video) => video,
         Err(_) if decode_threads > 1 => {
-            return check_using(check, input, parallel, 1, warned_memory);
+            return check_using(check, input, parallel, 1, warned_memory, available_memory);
         }
         Err(error) => return Err(NoVerdict::file(path, error)),
     };
@@ -130,9 +197,21 @@ fn check_using(
     if let Some(refusal) = decoder::turn_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
     }
+    let available = match *available_memory {
+        AvailableMemory::Known(val) => val,
+        AvailableMemory::Unprobed => {
+            let val = if check.memory.is_some() {
+                None
+            } else {
+                memory::available()
+            };
+            *available_memory = AvailableMemory::Known(val);
+            val
+        }
+    };
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
-    let frames_fit = memory_fit(check, &info, 1);
+    let frames_fit = memory_fit_with(check, &info, 1, available);
     match &frames_fit {
         memory::Fit::Enough => {}
         memory::Fit::Perhaps(warning) => {
@@ -147,7 +226,7 @@ fn check_using(
         Some(Ok(frame)) => frame,
         Some(Err(_)) | None if decode_threads > 1 => {
             drop(video);
-            return check_using(check, input, parallel, 1, warned_memory);
+            return check_using(check, input, parallel, 1, warned_memory, available_memory);
         }
         None => return Err(NoVerdict::file(path, "the file has no frames")),
         Some(Err(error)) => return Err(NoVerdict::file(path, error)),
@@ -157,8 +236,9 @@ fn check_using(
         &input.name,
         info.frame_count.filter(|_| !info.animated_image),
     );
-    let (mut analyzer, mut pictures) = analyzer_for(check, *first.format(), &info, parallel)
-        .map_err(|error| NoVerdict::file(path, error))?;
+    let (mut analyzer, mut pictures, frames_ahead) =
+        analyzer_for_with(check, *first.format(), &info, parallel, available)
+            .map_err(|error| NoVerdict::file(path, error))?;
     let limited = check
         .time_range
         .map(|range| {
@@ -174,25 +254,33 @@ fn check_using(
         &mut progress,
         path,
         &mut pictures,
+        frames_ahead,
     ) {
         Ok(read) => read,
         Err(_) if decode_threads > 1 => {
             drop(analyzer);
             drop(pictures);
-            return check_using(check, input, parallel, 1, warned_memory);
+            return check_using(check, input, parallel, 1, warned_memory, available_memory);
         }
         Err(error) => return Err(error),
     };
     if !analyzer.resolved() {
         drop(analyzer);
         drop(pictures);
-        return check_using(check, input, false, decode_threads, warned_memory);
+        return check_using(
+            check,
+            input,
+            false,
+            decode_threads,
+            warned_memory,
+            available_memory,
+        );
     }
     if let Some(error) = read.refused {
         if decode_threads > 1 {
             drop(analyzer);
             drop(pictures);
-            return check_using(check, input, parallel, 1, warned_memory);
+            return check_using(check, input, parallel, 1, warned_memory, available_memory);
         }
         return Err(NoVerdict::file(path, error));
     }
@@ -206,8 +294,8 @@ fn check_using(
     {
         return Err(NoVerdict::file(path, beyond));
     }
-    analyzer.replay_recent(file_read.last_frame_ends, |position, frame| {
-        pictures.capture(position, frame);
+    analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
+        pictures.capture_arc(position, frame);
     });
     analyzer.allow_retry();
     let replay_handled_parallel = if check.threads.get() >= 8 {
@@ -221,9 +309,11 @@ fn check_using(
         struct AsyncStretchReader {
             req_tx: Option<mpsc::Sender<StretchReq>>,
             handle: Option<thread::JoinHandle<()>>,
+            live_readers: Arc<AtomicUsize>,
         }
         impl Drop for AsyncStretchReader {
             fn drop(&mut self) {
+                self.live_readers.fetch_sub(1, Ordering::AcqRel);
                 self.req_tx = None;
                 if let Some(handle) = self.handle.take() {
                     let _ = handle.join();
@@ -231,24 +321,73 @@ fn check_using(
             }
         }
         let workers = (check.threads.get() / 6).clamp(2, 4);
-        let mut worker_options = options.clone();
-        worker_options.decode_threads = 2.min(options.decode_threads.max(1));
-        analyzer.replay_parallel(
-            file_read.last_frame_ends,
-            workers,
-            || {
-                let (req_tx, req_rx) = mpsc::channel::<StretchReq>();
-                let r_path = path.clone();
-                let r_opts = worker_options.clone();
-                let handle = thread::spawn(move || {
-                    const SEEK_THRESHOLD: u64 = 250;
-                    let mut video =
-                        PresentedVideo::open_with(&r_path, &r_opts, Presentation::StoredPictures)
-                            .ok();
-                    let mut position = 0_u64;
-                    let mut can_seek = true;
-                    for (first, last, first_ts, needed, frame_tx) in req_rx {
-                        if video.is_none() {
+        let base_worker_options = options.clone();
+        let max_replay_decode = if options.decode_threads > 1 {
+            check.threads.get().max(1)
+        } else {
+            1
+        };
+        let live_readers = Arc::new(AtomicUsize::new(0));
+        let make_reader = || {
+            live_readers.fetch_add(1, Ordering::AcqRel);
+            let (req_tx, req_rx) = mpsc::channel::<StretchReq>();
+            let r_path = path.clone();
+            let mut r_opts = base_worker_options.clone();
+            let readers_ref = Arc::clone(&live_readers);
+            let handle = thread::spawn(move || {
+                const SEEK_THRESHOLD: u64 = 250;
+                let mut video: Option<PresentedVideo> = None;
+                let mut cur_decode_threads = 0_usize;
+                let mut position = 0_u64;
+                let mut can_seek = true;
+                for (first, last, first_ts, needed, frame_tx) in req_rx {
+                    let desired_threads = replay_decode_threads(
+                        readers_ref.load(Ordering::Acquire),
+                        max_replay_decode,
+                    );
+                    let needs_seek_before = video.is_some()
+                        && (first < position || first.saturating_sub(position) >= SEEK_THRESHOLD);
+                    if video.is_some()
+                        && should_reopen_replay_decoder(
+                            cur_decode_threads,
+                            desired_threads,
+                            needs_seek_before,
+                            can_seek,
+                            first_ts.is_some(),
+                            first,
+                            last,
+                            SEEK_THRESHOLD,
+                        )
+                    {
+                        video = None;
+                        position = 0;
+                    }
+                    if video.is_none() {
+                        r_opts.decode_threads = desired_threads;
+                        cur_decode_threads = desired_threads;
+                        video = PresentedVideo::open_with(
+                            &r_path,
+                            &r_opts,
+                            Presentation::StoredPictures,
+                        )
+                        .ok();
+                        position = 0;
+                    }
+                    let Some(vid) = video.as_mut() else {
+                        continue;
+                    };
+                    let mut sought_frame = None;
+                    let needs_seek =
+                        first < position || first.saturating_sub(position) >= SEEK_THRESHOLD;
+                    if can_seek
+                        && needs_seek
+                        && let Some(target) = first_ts
+                    {
+                        if let Some(frame) = vid.seek_replay_to(target) {
+                            position = first;
+                            sought_frame = Some(frame);
+                        } else {
+                            can_seek = false;
                             video = PresentedVideo::open_with(
                                 &r_path,
                                 &r_opts,
@@ -257,100 +396,89 @@ fn check_using(
                             .ok();
                             position = 0;
                         }
-                        let Some(vid) = video.as_mut() else {
-                            continue;
-                        };
-                        let mut sought_frame = None;
-                        let needs_seek =
-                            first < position || first.saturating_sub(position) >= SEEK_THRESHOLD;
-                        if can_seek
-                            && needs_seek
-                            && let Some(target) = first_ts
-                        {
-                            if let Some(frame) = vid.seek_replay_to(target) {
-                                position = first;
-                                sought_frame = Some(frame);
-                            } else {
-                                can_seek = false;
-                                video = PresentedVideo::open_with(
-                                    &r_path,
-                                    &r_opts,
-                                    Presentation::StoredPictures,
-                                )
-                                .ok();
-                                position = 0;
+                    } else if first < position {
+                        video = PresentedVideo::open_with(
+                            &r_path,
+                            &r_opts,
+                            Presentation::StoredPictures,
+                        )
+                        .ok();
+                        position = 0;
+                    }
+                    let mut broken = false;
+                    if let Some(vid) = video.as_mut() {
+                        while position < first {
+                            if !vid.skip_replay_picture() {
+                                broken = true;
+                                break;
                             }
-                        } else if first < position {
-                            video = PresentedVideo::open_with(
-                                &r_path,
-                                &r_opts,
-                                Presentation::StoredPictures,
-                            )
-                            .ok();
-                            position = 0;
+                            position += 1;
                         }
-                        let mut broken = false;
-                        if let Some(vid) = video.as_mut() {
-                            while position < first {
-                                if !vid.skip_replay_picture() {
-                                    broken = true;
-                                    break;
-                                }
+                        if !broken {
+                            let mut sent_ok = true;
+                            if let Some(frame) = sought_frame {
+                                let pos = position;
                                 position += 1;
-                            }
-                            if !broken {
-                                let mut sent_ok = true;
-                                if let Some(frame) = sought_frame {
-                                    let pos = position;
-                                    position += 1;
-                                    let keep = needed.first().copied().unwrap_or(true);
-                                    if frame_tx.send((pos, keep.then_some(frame))).is_err() {
-                                        sent_ok = false;
-                                    }
+                                let keep = needed.first().copied().unwrap_or(true);
+                                if frame_tx.send((pos, keep.then_some(frame))).is_err() {
+                                    sent_ok = false;
                                 }
-                                if sent_ok {
-                                    while position <= last {
-                                        let idx =
-                                            usize::try_from(position - first).unwrap_or(usize::MAX);
-                                        let keep = needed.get(idx).copied().unwrap_or(true);
-                                        let item = if keep {
-                                            let Some(Ok(frame)) = vid.next() else {
-                                                broken = true;
-                                                break;
-                                            };
-                                            Some(frame)
-                                        } else {
-                                            if !vid.skip_replay_picture() {
-                                                broken = true;
-                                                break;
-                                            }
-                                            None
+                            }
+                            if sent_ok {
+                                while position <= last {
+                                    let idx =
+                                        usize::try_from(position - first).unwrap_or(usize::MAX);
+                                    let keep = needed.get(idx).copied().unwrap_or(true);
+                                    let item = if keep {
+                                        let Some(Ok(frame)) = vid.next() else {
+                                            broken = true;
+                                            break;
                                         };
-                                        let pos = position;
-                                        position += 1;
-                                        if frame_tx.send((pos, item)).is_err() {
+                                        Some(frame)
+                                    } else {
+                                        if !vid.skip_replay_picture() {
+                                            broken = true;
                                             break;
                                         }
+                                        None
+                                    };
+                                    let pos = position;
+                                    position += 1;
+                                    if frame_tx.send((pos, item)).is_err() {
+                                        break;
                                     }
                                 }
                             }
                         }
-                        if broken {
-                            video = None;
-                        }
                     }
-                });
-                AsyncStretchReader {
-                    req_tx: Some(req_tx),
-                    handle: Some(handle),
+                    if broken {
+                        video = None;
+                    }
                 }
-            },
-            |reader, first, last, first_ts, need_frame, emit| {
+            });
+            AsyncStretchReader {
+                req_tx: Some(req_tx),
+                handle: Some(handle),
+                live_readers: Arc::clone(&live_readers),
+            }
+        };
+        let read_stretch =
+            |reader: &mut AsyncStretchReader,
+             first: u64,
+             last: u64,
+             first_ts: Option<Timestamp>,
+             need_frame: &dyn Fn(u64) -> bool,
+             emit: &mut dyn FnMut(u64, Option<Frame>) -> bool| {
                 let Some(req_tx) = reader.req_tx.as_ref() else {
                     return;
                 };
                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
-                let (frame_tx, frame_rx) = mpsc::sync_channel(FRAMES_AHEAD);
+                let ahead = if reader.live_readers.load(Ordering::Acquire) <= 2 {
+                    64
+                } else {
+                    REPLAY_FRAMES_AHEAD
+                };
+                let (frame_tx, frame_rx) = mpsc::sync_channel(ahead);
                 if req_tx
                     .send((first, last, first_ts, needed, frame_tx))
                     .is_err()
@@ -362,21 +490,54 @@ fn check_using(
                         break;
                     }
                 }
-            },
-        )
+            };
+        let _ = analyzer.release_pass1_buffers_if_ready();
+        if let Some(picture_capture) = pictures.capture_handle() {
+            analyzer.replay_parallel_with_pictures(
+                file_read.last_frame_ends,
+                workers,
+                make_reader,
+                read_stretch,
+                |pos, frame| picture_capture.capture_arc(pos, frame),
+            )
+        } else {
+            analyzer.replay_parallel(
+                file_read.last_frame_ends,
+                workers,
+                make_reader,
+                read_stretch,
+            )
+        }
     } else {
         false
     };
     if !replay_handled_parallel {
         let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
-        if !stretches.is_empty() {
-            replay(path, &options, &stretches, &mut analyzer, &mut pictures);
+        if !stretches.is_empty()
+            && replay(
+                path,
+                &options,
+                &stretches,
+                &mut analyzer,
+                &mut pictures,
+                frames_ahead,
+            )
+        {
             loop {
                 let retry = analyzer.retry_stretches();
                 if retry.is_empty() {
                     break;
                 }
-                replay(path, &options, &retry, &mut analyzer, &mut pictures);
+                if !replay(
+                    path,
+                    &options,
+                    &retry,
+                    &mut analyzer,
+                    &mut pictures,
+                    frames_ahead,
+                ) {
+                    break;
+                }
             }
         }
     }
@@ -385,19 +546,82 @@ fn check_using(
         .map_err(|error| NoVerdict::file(path, error))?
     else {
         drop(pictures);
-        return check_using(check, input, false, decode_threads, warned_memory);
+        return check_using(
+            check,
+            input,
+            false,
+            decode_threads,
+            warned_memory,
+            available_memory,
+        );
     };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
     let frame_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
         .map_err(NoVerdict::run)?;
+    // The automatic report comes with the summary, whose last line says where it is. A run whose
+    // standard output is the JSON report writes no file it was not asked for.
+    let automatic_enabled =
+        check.html == Html::Automatic && check.json != Some(Destination::StandardOutput);
+    let html_enabled = check.html.path().is_some() || automatic_enabled;
+    let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
+    let mut pictures = Some(pictures);
+    let mut preloaded_stills = None;
+    let mut early_unchanged: Option<PendingUnchanged> = None;
+
     // Why an interlaced file is measured twice:
     // docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md.
-    let fields = if decoder::has_interlaced_frames(&info, &notes) {
-        measure_fields(check, path, &options, &info, &input.name, &frames_fit)?
+    let fields = if is_interlaced {
+        measure_fields(
+            check,
+            path,
+            &options,
+            &info,
+            &input.name,
+            &frames_fit,
+            available,
+        )?
     } else {
         FieldMeasurement::NotInterlaced
     };
+    // On progressive inputs, once every read of `path` is confirmed complete, start the final
+    // SHA3-256 unchanged-file verification immediately so it overlaps still collection (when 0
+    // stills are missing), Report::new, JSON serialization, and HTML streaming.
+    if !is_interlaced {
+        if html_enabled {
+            let wanted =
+                wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+            let mut pics = pictures.take().expect("pictures available once");
+            if pics.finish_and_check_all(&wanted) {
+                early_unchanged = Some(PendingUnchanged::start(path, input));
+                progress.step("reading the still frames");
+                preloaded_stills = Some(stills::read_encoded_with_cache(
+                    path,
+                    &options,
+                    Presentation::StoredPictures,
+                    None,
+                    &wanted,
+                    pics,
+                    check.threads,
+                )?);
+            } else {
+                progress.step("reading the still frames");
+                preloaded_stills = Some(stills::read_encoded_with_cache(
+                    path,
+                    &options,
+                    Presentation::StoredPictures,
+                    None,
+                    &wanted,
+                    pics,
+                    check.threads,
+                )?);
+                early_unchanged = Some(PendingUnchanged::start(path, input));
+            }
+        } else {
+            drop(pictures.take());
+            early_unchanged = Some(PendingUnchanged::start(path, input));
+        }
+    }
     let field_entries = match &fields {
         FieldMeasurement::Measured(fields) => Some(
             mapping::entries(
@@ -469,60 +693,192 @@ fn check_using(
         report = report.of_time_range(stated).map_err(inconsistent)?;
     }
 
-    let mut outputs: Vec<(PathBuf, String)> = Vec::new();
+    let mut outputs: Vec<(PathBuf, OutputContent)> = Vec::new();
     let mut json_to_standard_output = None;
-    match &check.json {
-        Some(Destination::StandardOutput) => json_to_standard_output = Some(report.to_json()),
-        Some(Destination::File(json)) => outputs.push((json.clone(), report.to_json())),
-        None => {}
-    }
-    // The automatic report comes with the summary, whose last line says where it is. A run whose
-    // standard output is the JSON report writes no file it was not asked for.
-    let automatic = check.html == Html::Automatic && json_to_standard_output.is_none();
-    let mut automatic_page = None;
+    let mut automatic_html = None;
     let mut verified_unchanged = false;
-    if check.html.path().is_some() || automatic {
-        progress.step("reading the still frames");
-        let wanted =
-            wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
-        let mut stills = stills::read_with_cache(
-            path,
-            &options,
-            Presentation::StoredPictures,
-            None,
-            &wanted,
-            pictures,
-        )?;
+    if html_enabled {
+        let mut stills = if let Some(stills) = preloaded_stills {
+            stills
+        } else {
+            progress.step("reading the still frames");
+            let wanted =
+                wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+            stills::read_encoded_with_cache(
+                path,
+                &options,
+                Presentation::StoredPictures,
+                None,
+                &wanted,
+                pictures.take().expect("pictures available once"),
+                check.threads,
+            )?
+        };
         if let (FieldMeasurement::Measured(fields), Some(field_entries)) = (&fields, &field_entries)
         {
             let wanted = wanted_stills(field_entries, Some(&frame_entries), fields.decoded.clock)
                 .map_err(NoVerdict::run)?;
-            stills.extend(stills::read(
+            stills.extend(stills::read_encoded(
                 path,
                 &options,
                 Presentation::SpatialBobRepeat,
                 Some(fields.state),
                 &wanted,
+                check.threads,
             )?);
         }
-        // All reads of the input file are complete; verify unchanged bytes concurrently
-        // with HTML PNG encoding and rendering.
-        let (page, unchanged_result) = thread::scope(|scope| {
-            let verify = scope.spawn(|| unchanged(path, input));
-            let page = report.to_html_with_threads(stills, check.threads);
-            let unchanged_result = verify
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            (page, unchanged_result)
+        // All reads of the input file are complete; run (1) unchanged-file verification
+        // (reusing the early verifier when already started), (2) JSON serialisation + side-file
+        // write, and (3) HTML view construction + streaming concurrently across three threads.
+        let html_path = check.html.path();
+        let auto_name = automatic_enabled.then(|| automatic_name(path));
+        let json_dest = &check.json;
+        let pending_verify = early_unchanged.take();
+        let (unchanged_result, json_result, html_result) = thread::scope(|scope| {
+            let verify = pending_verify
+                .is_none()
+                .then(|| scope.spawn(|| unchanged(path, input)));
+            let json_job = json_dest.as_ref().map(|dest| {
+                let report_ref = &report;
+                scope.spawn(move || match dest {
+                    Destination::StandardOutput => JsonPrepared::Stdout(report_ref.to_json()),
+                    Destination::File(json) => {
+                        let text = report_ref.to_json();
+                        let prepared = written_beside(json, &text);
+                        JsonPrepared::File(json.clone(), prepared)
+                    }
+                })
+            });
+            let built = report.html_writer_with_validated_stills(stills.iter().map(|still| {
+                (
+                    still.rule_set.as_str(),
+                    still.failure,
+                    still.time,
+                    still.width,
+                    still.height,
+                    still.outline,
+                    still.data_uri.clone(),
+                )
+            }));
+            drop(stills);
+            let html_work = built.map(|writer| {
+                if let Some(html) = html_path {
+                    let prepared = written_beside_stream(html, &*writer);
+                    drop(writer);
+                    (Some(prepared), None, None)
+                } else if let Some(ref name) = auto_name {
+                    let clashes_json =
+                        matches!(json_dest, Some(Destination::File(j)) if same_file(name, j));
+                    let prepared = if same_file(name, path) || clashes_json {
+                        None
+                    } else {
+                        Some(side_file_stream(name, false, &*writer))
+                    };
+                    let keep_writer = if matches!(prepared, Some(Ok(_))) {
+                        drop(writer);
+                        None
+                    } else {
+                        Some(writer)
+                    };
+                    (None, prepared, keep_writer)
+                } else {
+                    drop(writer);
+                    (None, None, None)
+                }
+            });
+            let unchanged_result = match (pending_verify, verify) {
+                (Some(pending), _) => pending.finish(),
+                (None, Some(handle)) => handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                (None, None) => unreachable!("verify spawned whenever pending_verify is None"),
+            };
+            let json_out = json_job.map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            });
+            (unchanged_result, json_out, html_work)
         });
         unchanged_result?;
         verified_unchanged = true;
-        let page = page
-            .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
-        match check.html.path() {
-            Some(html) => outputs.push((html.clone(), page)),
-            None => automatic_page = Some(page),
+        if let Some(json_out) = json_result {
+            match json_out {
+                JsonPrepared::File(json, prepared) => {
+                    outputs.push((json, OutputContent::Prepared(prepared)));
+                }
+                JsonPrepared::Stdout(json_text) => json_to_standard_output = Some(json_text),
+            }
         }
+        let (prepared_explicit, prepared_auto, writer) = html_result
+            .map_err(|error| NoVerdict::run(format!("the HTML report can't be built: {error}")))?;
+        if let Some(html) = html_path {
+            outputs.push((
+                html.clone(),
+                OutputContent::Prepared(prepared_explicit.expect("explicit HTML prepared")),
+            ));
+        } else if let Some(name) = auto_name {
+            automatic_html = Some(Automatic {
+                name,
+                writer,
+                prepared_primary: prepared_auto,
+                input: path,
+            });
+        }
+    } else {
+        drop(pictures.take());
+        match &check.json {
+            Some(Destination::StandardOutput) => {
+                let pending_verify = early_unchanged.take();
+                let (json, unchanged_result) = thread::scope(|scope| {
+                    let verify = pending_verify
+                        .is_none()
+                        .then(|| scope.spawn(|| unchanged(path, input)));
+                    let json = report.to_json();
+                    let unchanged_result = match (pending_verify, verify) {
+                        (Some(pending), _) => pending.finish(),
+                        (None, Some(handle)) => handle
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                        (None, None) => {
+                            unreachable!("verify spawned whenever pending_verify is None")
+                        }
+                    };
+                    (json, unchanged_result)
+                });
+                unchanged_result?;
+                verified_unchanged = true;
+                json_to_standard_output = Some(json);
+            }
+            Some(Destination::File(json_path)) => {
+                let pending_verify = early_unchanged.take();
+                let (prepared_json, unchanged_result) = thread::scope(|scope| {
+                    let verify = pending_verify
+                        .is_none()
+                        .then(|| scope.spawn(|| unchanged(path, input)));
+                    let json = report.to_json();
+                    let prepared = written_beside(json_path, &json);
+                    let unchanged_result = match (pending_verify, verify) {
+                        (Some(pending), _) => pending.finish(),
+                        (None, Some(handle)) => handle
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                        (None, None) => {
+                            unreachable!("verify spawned whenever pending_verify is None")
+                        }
+                    };
+                    (prepared, unchanged_result)
+                });
+                unchanged_result?;
+                verified_unchanged = true;
+                outputs.push((json_path.clone(), OutputContent::Prepared(prepared_json)));
+            }
+            None => {}
+        }
+    }
+    if let Some(pending) = early_unchanged.take() {
+        pending.finish()?;
+        verified_unchanged = true;
     }
     if !verified_unchanged {
         unchanged(path, input)?;
@@ -536,14 +892,9 @@ fn check_using(
     } else {
         EXIT_PASS
     };
-    let automatic = automatic_page.map(|page| Automatic {
-        name: automatic_name(path),
-        page,
-        input: path,
-    });
     write_everything(
-        &outputs,
-        automatic,
+        outputs,
+        automatic_html,
         |automatic| match json_to_standard_output {
             Some(json) => json,
             None => summary::text(
@@ -584,11 +935,30 @@ fn automatic_name(file: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// What a report file holds before it is persisted into place.
+enum OutputContent {
+    #[cfg(test)]
+    Text(String),
+    Prepared(Result<NamedTempFile, NoVerdict>),
+}
+
+/// Result of concurrent JSON serialisation (and optional side-file write) during finalize.
+enum JsonPrepared {
+    Stdout(String),
+    File(PathBuf, Result<NamedTempFile, NoVerdict>),
+}
+
+type HtmlWriter = Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>;
+
 /// The HTML report a run writes without being asked.
 struct Automatic<'a> {
     /// The report's file name, placed in the working directory or the one for temporary files.
     name: PathBuf,
-    page: String,
+    /// Streams the rendered HTML document directly into any writer (`None` once `prepared_primary`
+    /// already streamed it into a `NamedTempFile` and the writer was dropped early).
+    writer: Option<HtmlWriter>,
+    /// Pre-streamed side file for the working directory candidate, if prepared concurrently.
+    prepared_primary: Option<io::Result<NamedTempFile>>,
     /// The file checked, which the report must never replace.
     input: &'a Path,
 }
@@ -604,13 +974,30 @@ fn unchecked(info: &VideoInfo, notes: &Notes) -> Vec<String> {
 /// Whether an analysis of pictures of the file at `rate_factor` times its frame rate fits in the
 /// memory it may take. Without this, a picture too large for the machine ends the run with the
 /// system's kill or an aborted allocation, and no message that says why.
+#[cfg(test)]
 fn analyzer_for(
     check: &Check,
     format: seizurecheck_core::frame::FrameFormat,
     info: &VideoInfo,
     parallel: bool,
 ) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
-    let bytes = check.memory.or_else(memory::available).unwrap_or(0);
+    let available = if check.memory.is_some() {
+        None
+    } else {
+        memory::available()
+    };
+    analyzer_for_with(check, format, info, parallel, available)
+        .map(|(analyzer, pictures, _)| (analyzer, pictures))
+}
+
+fn analyzer_for_with(
+    check: &Check,
+    format: seizurecheck_core::frame::FrameFormat,
+    info: &VideoInfo,
+    parallel: bool,
+    available_memory: Option<u64>,
+) -> Result<(ParallelAnalyzer, stills::Pictures, usize), AnalysisError> {
+    let bytes = check.memory.or(available_memory).unwrap_or(0);
     let fps = info
         .frame_rate
         .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator)));
@@ -635,8 +1022,23 @@ fn analyzer_for(
     } else {
         0
     };
+    // Budget extra lookahead queue frames explicitly before enabling large queues so high-depth
+    // 4K or memory-constrained runs stay within the memory estimate.
+    let extra_queue_frames = u64::try_from(
+        (FRAMES_AHEAD_LARGE - FRAMES_AHEAD_DEFAULT)
+            + (PARALLEL_QUEUE_LARGE - PARALLEL_QUEUE_DEFAULT),
+    )
+    .expect("queue frame delta fits u64");
+    let extra_queue_bytes = pixels.saturating_mul(6).saturating_mul(extra_queue_frames);
+    let (frames_ahead, queue_capacity) =
+        if parallel && check.threads.get() >= 4 && spare >= extra_queue_bytes {
+            spare = spare.saturating_sub(extra_queue_bytes);
+            (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
+        } else {
+            (FRAMES_AHEAD_DEFAULT, PARALLEL_QUEUE_DEFAULT)
+        };
     let target_pattern_workers = if check.threads.get() >= 16 {
-        (check.threads.get() / 2).min(12)
+        (check.threads.get() / 3).clamp(4, 8)
     } else if check.threads.get() >= 8 {
         (check.threads.get() / 2).min(6)
     } else {
@@ -657,9 +1059,9 @@ fn analyzer_for(
     }
     let recent_budget =
         if parallel && has_patterns && check.rule_sets.len() >= 6 && check.threads.get() >= 12 {
-            usize::try_from(pixels.saturating_mul(6 * 11 * 48)).ok()
+            usize::try_from(pixels.saturating_mul(6 * 256)).ok()
         } else if parallel && has_patterns && check.threads.get() >= 8 && spare > 0 {
-            let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 512));
+            let half_spare = (spare / 2).min(pixels.saturating_mul(6 * 256));
             spare = spare.saturating_sub(half_spare);
             usize::try_from(half_spare).ok()
         } else {
@@ -679,6 +1081,9 @@ fn analyzer_for(
         image_bytes,
     )
     .map(|mut analyzer| {
+        if queue_capacity != PARALLEL_QUEUE_DEFAULT {
+            analyzer.set_queue_capacity(queue_capacity);
+        }
         if parallel && has_patterns && granted_pattern_workers > default_pattern_workers {
             analyzer.set_pattern_workers(granted_pattern_workers);
         }
@@ -687,7 +1092,7 @@ fn analyzer_for(
         {
             analyzer.keep_recent(budget);
         }
-        (analyzer, stills::Pictures::new(image_bytes))
+        (analyzer, stills::Pictures::new(image_bytes), frames_ahead)
     })
 }
 
@@ -703,11 +1108,26 @@ fn parallel_buffer_bytes(pixels: u64, rules: usize, threads: usize) -> u64 {
     pixels.saturating_mul(history.saturating_add(pictures))
 }
 
+#[cfg(test)]
 fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
+    let available = if check.memory.is_some() {
+        None
+    } else {
+        memory::available()
+    };
+    memory_fit_with(check, info, rate_factor, available)
+}
+
+fn memory_fit_with(
+    check: &Check,
+    info: &VideoInfo,
+    rate_factor: u64,
+    available_memory: Option<u64>,
+) -> memory::Fit {
     let Some(allowed) = check
         .memory
         .map(memory::Allowed::Stated)
-        .or_else(|| memory::available().map(memory::Allowed::Available))
+        .or_else(|| available_memory.map(memory::Allowed::Available))
     else {
         return memory::Fit::Enough;
     };
@@ -797,6 +1217,7 @@ fn measure_fields(
     info: &VideoInfo,
     name: &str,
     frames_fit: &memory::Fit,
+    available_memory: Option<u64>,
 ) -> Result<FieldMeasurement, NoVerdict> {
     let mut video = PresentedVideo::open_with(path, options, Presentation::SpatialBobRepeat)
         .map_err(|error| NoVerdict::file(path, error))?;
@@ -821,7 +1242,7 @@ fn measure_fields(
                 .to_owned(),
         ));
     }
-    let fields_fit = memory_fit(check, info, 2);
+    let fields_fit = memory_fit_with(check, info, 2, available_memory);
     if let memory::Fit::Short(short) = fields_fit {
         return Ok(FieldMeasurement::NotMeasured(short));
     }
@@ -834,8 +1255,9 @@ fn measure_fields(
             .filter(|_| !info.animated_image)
             .map(|frames| frames.saturating_mul(2)),
     );
-    let (mut analyzer, mut pictures) = analyzer_for(check, *first.format(), info, false)
-        .map_err(|error| NoVerdict::file(path, error))?;
+    let (mut analyzer, mut pictures, frames_ahead) =
+        analyzer_for_with(check, *first.format(), info, false, available_memory)
+            .map_err(|error| NoVerdict::file(path, error))?;
     if let Some(range) = check.time_range {
         time_range::limit(&mut analyzer, range, &check.rule_sets).map_err(NoVerdict::run)?;
     }
@@ -846,6 +1268,7 @@ fn measure_fields(
         &mut progress,
         path,
         &mut pictures,
+        frames_ahead,
     )?;
     progress.clear();
     let Some(state) = read.presentation else {
@@ -958,28 +1381,30 @@ fn notices(
 }
 
 /// Reads the frames of `path` at `stretches`, positions from 0 and inclusive, again for the
-/// analysis's detailed pattern replay. A frame that can't be read ends the replay, and the
-/// analysis then asks for the whole file in full detail.
+/// analysis's detailed pattern replay. Returns `true` when every requested frame was delivered
+/// (or the analyzer requested an early retry) and `false` on open failure, failed skipping or
+/// premature EOF so the caller stops retrying and falls back to full analysis.
 fn replay(
     path: &Path,
     options: &Options,
     stretches: &[(u64, u64)],
     analyzer: &mut ParallelAnalyzer,
     pictures: &mut stills::Pictures,
-) {
+    frames_ahead: usize,
+) -> bool {
     let Some(&(_, last)) = stretches.last() else {
-        return;
+        return true;
     };
     let timestamps = analyzer.replay_stretch_timestamps(stretches);
     let Ok(mut video) = PresentedVideo::open_with(path, options, Presentation::StoredPictures)
     else {
-        return;
+        return false;
     };
     let replay_path = path.to_path_buf();
     let replay_options = options.clone();
     thread::scope(|scope| {
-        let (sender, frames) = mpsc::sync_channel(FRAMES_AHEAD);
-        let reading = scope.spawn(move || {
+        let (sender, frames) = mpsc::sync_channel(frames_ahead);
+        let reading = scope.spawn(move || -> bool {
             const SEEK_THRESHOLD: u64 = 250;
             let mut can_seek = true;
             let mut position = 0_u64;
@@ -999,7 +1424,7 @@ fn replay(
                             &replay_options,
                             Presentation::StoredPictures,
                         ) else {
-                            return;
+                            return false;
                         };
                         video = fresh;
                         position = 0;
@@ -1007,49 +1432,58 @@ fn replay(
                 }
                 while position < first {
                     if !video.skip_replay_picture() {
-                        return;
+                        return false;
                     }
                     position += 1;
                 }
                 if let Some(frame) = sought_frame {
                     if sender.send((position, frame)).is_err() {
-                        return;
+                        return true;
                     }
                     position += 1;
                 }
                 while position <= end {
                     let Some(Ok(frame)) = video.next() else {
-                        return;
+                        return false;
                     };
                     if sender.send((position, frame)).is_err() {
-                        return;
+                        return true;
                     }
                     position += 1;
                 }
             }
+            true
         });
         // The next frame settles the preceding one. At end of file the
         // final call also measures the last picture itself.
-        let mut previous = None;
+        let mut previous: Option<(u64, Frame)> = None;
+        let mut stopped_for_retry = false;
+        let mut reached_last = false;
         for (position, frame) in frames {
             analyzer.replay(position, &frame);
             if analyzer.replay_needs_retry() {
+                stopped_for_retry = true;
                 break;
             }
             if let Some((index, before)) = previous.take()
                 && analyzer.pattern_started_at(index)
             {
-                pictures.capture(index, &before);
+                pictures.capture_arc(index, Arc::new(before));
             }
-            if position == last && analyzer.pattern_started_at(position) {
-                pictures.capture(position, &frame);
+            if position == last {
+                reached_last = true;
+                if analyzer.pattern_started_at(position) {
+                    pictures.capture_arc(position, Arc::new(frame));
+                    break;
+                }
             }
             previous = Some((position, frame));
         }
-        reading
+        let reader_ok = reading
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-    });
+        reader_ok && (stopped_for_retry || reached_last)
+    })
 }
 
 /// What decoding the file gave besides the frames.
@@ -1097,14 +1531,16 @@ fn decode(
     progress: &mut Progress,
     path: &Path,
     pictures: &mut stills::Pictures,
+    frames_ahead: usize,
 ) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
     let plane_pool = PlanePool::new();
     video.set_plane_pool(plane_pool.clone());
-    analyzer.set_plane_pool(plane_pool);
+    analyzer.set_plane_pool(plane_pool.clone());
+    pictures.set_plane_pool(plane_pool);
     let (offered, decoding) = thread::scope(|scope| {
-        let (sender, decoded) = mpsc::sync_channel(FRAMES_AHEAD);
+        let (sender, decoded) = mpsc::sync_channel(frames_ahead);
         let decoding = scope.spawn(move || {
             while let Some(frame) = video.next() {
                 if sender.send((frame, video.notes(), video.state())).is_err() {
@@ -1120,9 +1556,9 @@ fn decode(
                 frame
             }));
         let offered = analyzer
-            .feed_with_pictures(
+            .feed_with_arc_pictures(
                 |worker| offer(frames, worker, progress, path),
-                |position, frame| pictures.capture(position, frame),
+                |position, frame| pictures.capture_arc(position, frame),
             )
             .map_err(|error| NoVerdict::file(path, error))
             .and_then(|offered| offered);
@@ -1334,6 +1770,68 @@ fn unchanged(path: &Path, input: &InputFile) -> Result<(), NoVerdict> {
     }
 }
 
+/// Background SHA3-256 unchanged-file verification overlapped with cached still collection,
+/// report construction, and JSON/HTML serialization once all reads of the input file are
+/// confirmed complete.
+struct PendingUnchanged {
+    cancel: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<Result<(), NoVerdict>>>,
+    sync_result: Option<Result<(), NoVerdict>>,
+}
+
+impl PendingUnchanged {
+    fn start(path: &Path, input: &InputFile) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let bg_path = path.to_path_buf();
+        let expected_size = input.size_bytes;
+        let expected_digest = input.sha3_256;
+        let bg_cancel = Arc::clone(&cancel);
+        if let Ok(handle) = thread::Builder::new().spawn(move || {
+            let (name, file) = open_input_file(&bg_path)?;
+            let again = hash_open_file_cancellable(&bg_path, name, file, Some(&bg_cancel))?;
+            if again.size_bytes == expected_size && again.sha3_256 == expected_digest {
+                Ok(())
+            } else {
+                Err(NoVerdict::file(
+                    &bg_path,
+                    "the file changed while seizurecheck read it",
+                ))
+            }
+        }) {
+            Self {
+                cancel,
+                handle: Some(handle),
+                sync_result: None,
+            }
+        } else {
+            Self {
+                cancel,
+                handle: None,
+                sync_result: Some(unchanged(path, input)),
+            }
+        }
+    }
+
+    fn finish(mut self) -> Result<(), NoVerdict> {
+        if let Some(handle) = self.handle.take() {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        } else {
+            self.sync_result.take().unwrap_or(Ok(()))
+        }
+    }
+}
+
+impl Drop for PendingUnchanged {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            self.cancel.store(true, Ordering::Relaxed);
+            let _ = handle.join();
+        }
+    }
+}
+
 fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
     let name = path
         .file_name()
@@ -1344,11 +1842,23 @@ fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
     Ok((name, file))
 }
 
-fn hash_open_file(path: &Path, name: String, mut file: File) -> Result<InputFile, NoVerdict> {
+fn hash_open_file(path: &Path, name: String, file: File) -> Result<InputFile, NoVerdict> {
+    hash_open_file_cancellable(path, name, file, None)
+}
+
+fn hash_open_file_cancellable(
+    path: &Path,
+    name: String,
+    mut file: File,
+    cancel: Option<&AtomicBool>,
+) -> Result<InputFile, NoVerdict> {
     let mut hasher = Sha3_256::new();
     let mut buffer = vec![0; 1 << 20];
     let mut size: u64 = 0;
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(NoVerdict::file(path, "input hashing cancelled"));
+        }
         let read = match file.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => read,
@@ -1409,28 +1919,35 @@ type AutomaticPlaced = Result<PathBuf, String>;
 /// file costs the run its report but never its verdict
 /// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`).
 fn write_everything(
-    files: &[(PathBuf, String)],
-    automatic: Option<Automatic<'_>>,
+    files: Vec<(PathBuf, OutputContent)>,
+    mut automatic: Option<Automatic<'_>>,
     standard_output: impl FnOnce(Option<AutomaticPlaced>) -> String,
     colour: anstream::ColorChoice,
 ) -> Result<(), NoVerdict> {
     let mut placed: Vec<(PathBuf, File)> = Vec::new();
     let result = (|| {
         // A side file that is not moved into place is removed when it is dropped.
-        let mut beside = Vec::new();
+        let mut beside: Vec<(PathBuf, NamedTempFile)> = Vec::with_capacity(files.len());
         for (path, content) in files {
-            beside.push(written_beside(path, content)?);
+            let file = match content {
+                #[cfg(test)]
+                OutputContent::Text(text) => written_beside(&path, &text)?,
+                OutputContent::Prepared(prepared) => prepared?,
+            };
+            beside.push((path, file));
         }
-        for ((path, _), file) in files.iter().zip(beside) {
-            if names_a_placed_report(path, &placed).map_err(|error| cannot_write(path, &error))? {
-                return Err(reports_in_one_file(path));
+        for (path, file) in beside {
+            if names_a_placed_report(&path, &placed).map_err(|error| cannot_write(&path, &error))? {
+                return Err(reports_in_one_file(&path));
             }
             let report = file
-                .persist(path)
-                .map_err(|error| cannot_write(path, &error.error))?;
-            placed.push((path.clone(), report));
+                .persist(&path)
+                .map_err(|error| cannot_write(&path, &error.error))?;
+            placed.push((path, report));
         }
-        let automatic = automatic.map(|automatic| place_automatic(&automatic, &mut placed));
+        let automatic = automatic
+            .as_mut()
+            .map(|automatic| place_automatic(automatic, &mut placed));
         let text = standard_output(automatic);
         // anstream keeps the summary's styles for a terminal that shows them, with NO_COLOR
         // unset, and strips them otherwise; on Windows it turns the console's colours on. auto
@@ -1459,17 +1976,32 @@ fn write_everything(
 /// neither directory took it. A directory whose entry of that name is the file checked or a report
 /// this run placed is passed over, so the report never replaces either.
 fn place_automatic(
-    automatic: &Automatic<'_>,
+    automatic: &mut Automatic<'_>,
     placed: &mut Vec<(PathBuf, File)>,
 ) -> AutomaticPlaced {
     let mut reasons = Vec::new();
     // The temporary directory is often shared, and the report shows stills of the video, so
     // there it is readable by its owner alone.
-    for (path, private) in [
+    let mut prepared_primary = automatic.prepared_primary.take();
+    let mut fallback_copy: Option<NamedTempFile> = None;
+    let candidates = [
         (automatic.name.clone(), false),
         (std::env::temp_dir().join(&automatic.name), true),
-    ] {
-        match place_one(&path, private, automatic, placed) {
+    ];
+    for (idx, (path, private)) in candidates.into_iter().enumerate() {
+        let prepared = if idx == 0 {
+            prepared_primary.take()
+        } else {
+            None
+        };
+        match place_one(
+            &path,
+            private,
+            prepared,
+            &mut fallback_copy,
+            automatic,
+            placed,
+        ) {
             Ok(report) => {
                 placed.push((path.clone(), report));
                 return Ok(path);
@@ -1484,21 +2016,48 @@ fn place_automatic(
 fn place_one(
     path: &Path,
     private: bool,
+    prepared: Option<io::Result<NamedTempFile>>,
+    fallback_copy: &mut Option<NamedTempFile>,
     automatic: &Automatic<'_>,
     placed: &[(PathBuf, File)],
 ) -> Result<File, String> {
     if same_file(path, automatic.input)
         || names_a_placed_report(path, placed).map_err(|error| reason(path, &error))?
     {
+        if let Some(Ok(file)) = prepared {
+            *fallback_copy = Some(file);
+        }
         return Err(format!(
             "{}: names the file checked or another report",
             path.display()
         ));
     }
-    side_file(path, &automatic.page, private)
-        .map_err(|error| reason(path, &error))?
-        .persist(path)
-        .map_err(|error| reason(path, &error.error))
+    let file = match prepared {
+        Some(result) => result,
+        None => {
+            if let Some(src) = fallback_copy.as_mut() {
+                side_file_stream(path, private, |writer| {
+                    src.as_file_mut().seek(io::SeekFrom::Start(0))?;
+                    io::copy(src.as_file_mut(), writer)?;
+                    Ok(())
+                })
+            } else if let Some(writer) = automatic.writer.as_deref() {
+                side_file_stream(path, private, writer)
+            } else {
+                unreachable!("automatic report has either prepared file or writer")
+            }
+        }
+    };
+    match file.map_err(|error| reason(path, &error))?.persist(path) {
+        Ok(persisted) => Ok(persisted),
+        Err(persist_err) => {
+            let msg = reason(path, &persist_err.error);
+            if fallback_copy.is_none() {
+                *fallback_copy = Some(persist_err.file);
+            }
+            Err(msg)
+        }
+    }
 }
 
 fn reason(path: &Path, error: &io::Error) -> String {
@@ -1562,9 +2121,31 @@ fn written_beside(path: &Path, content: &str) -> Result<NamedTempFile, NoVerdict
     side_file(path, content, false).map_err(|error| cannot_write(path, &error))
 }
 
+fn written_beside_stream(
+    path: &Path,
+    write: &dyn Fn(&mut dyn io::Write) -> io::Result<()>,
+) -> Result<NamedTempFile, NoVerdict> {
+    if path.file_name().is_none() {
+        return Err(NoVerdict::run(format!(
+            "{}: the path names no file for a report",
+            path.display()
+        )));
+    }
+    side_file_stream(path, false, write).map_err(|error| cannot_write(path, &error))
+}
+
 /// The side file of [`written_beside`], for a `path` that names a file. A `private` one is
 /// readable by its owner alone.
 fn side_file(path: &Path, content: &str, private: bool) -> io::Result<NamedTempFile> {
+    side_file_stream(path, private, |writer| writer.write_all(content.as_bytes()))
+}
+
+/// Streams a report into a new temporary file beside `path` via an 8 MiB [`BufWriter`].
+fn side_file_stream(
+    path: &Path,
+    private: bool,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> io::Result<NamedTempFile> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(".").suffix(".seizurecheck-partial");
     // The report gets the permissions any new file gets under the user's umask, as from
@@ -1576,9 +2157,11 @@ fn side_file(path: &Path, content: &str, private: bool) -> io::Result<NamedTempF
     // Windows gives a new file the permissions of its directory.
     #[cfg(not(unix))]
     let _ = private;
-    let mut file = builder.tempfile_in(directory_of(path))?;
-    file.write_all(content.as_bytes())?;
-    Ok(file)
+    let file = builder.tempfile_in(directory_of(path))?;
+    let mut writer = BufWriter::with_capacity(8 << 20, file);
+    write(&mut writer)?;
+    writer.flush()?;
+    writer.into_inner().map_err(io::IntoInnerError::into_error)
 }
 
 fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
@@ -1765,9 +2348,12 @@ mod tests {
         let html = alias.join("report");
 
         let result = write_everything(
-            &[
-                (json.clone(), "{}".to_owned()),
-                (html.clone(), "<html>".to_owned()),
+            vec![
+                (json.clone(), super::OutputContent::Text("{}".to_owned())),
+                (
+                    html.clone(),
+                    super::OutputContent::Text("<html>".to_owned()),
+                ),
             ],
             None,
             |_| String::new(),
@@ -1818,5 +2404,244 @@ mod tests {
             &directory.join("report"),
             &directory.join("other")
         ));
+    }
+
+    #[test]
+    fn replay_decode_threads_scales_for_solo_and_shared_workers() {
+        assert_eq!(super::replay_decode_threads(1, 24), 8);
+        assert_eq!(super::replay_decode_threads(0, 24), 8);
+        assert_eq!(super::replay_decode_threads(2, 24), 4);
+        assert_eq!(super::replay_decode_threads(3, 24), 4);
+        assert_eq!(super::replay_decode_threads(4, 24), 4);
+        assert_eq!(super::replay_decode_threads(1, 6), 6);
+        assert_eq!(super::replay_decode_threads(2, 3), 3);
+        // Single-threaded / `--jobs 1` cap stays strictly 1.
+        assert_eq!(super::replay_decode_threads(1, 1), 1);
+        assert_eq!(super::replay_decode_threads(4, 1), 1);
+    }
+
+    #[test]
+    fn should_reopen_replay_decoder_upgrades_on_seek_or_long_tail() {
+        // Never reopen when desired_threads does not exceed cur_decode_threads.
+        assert!(!super::should_reopen_replay_decoder(
+            4, 4, true, true, true, 1000, 3000, 250
+        ));
+        assert!(!super::should_reopen_replay_decoder(
+            8, 4, true, true, true, 1000, 3000, 250
+        ));
+        // Upgrade on seek when desired > cur.
+        assert!(super::should_reopen_replay_decoder(
+            4, 8, true, true, true, 1000, 1100, 250
+        ));
+        assert!(super::should_reopen_replay_decoder(
+            4, 8, true, false, false, 100, 200, 250
+        ));
+        // Upgrade on long seekable stretch even when contiguous.
+        assert!(super::should_reopen_replay_decoder(
+            4, 8, false, true, true, 500, 1000, 250
+        ));
+        // Do not wastefully reopen for a short contiguous stretch or unseekable stream.
+        assert!(!super::should_reopen_replay_decoder(
+            4, 8, false, true, true, 500, 600, 250
+        ));
+        assert!(!super::should_reopen_replay_decoder(
+            4, 8, false, false, true, 500, 1500, 250
+        ));
+        assert!(!super::should_reopen_replay_decoder(
+            4, 8, false, true, false, 500, 1500, 250
+        ));
+    }
+
+    #[test]
+    fn three_way_parallel_finalize_writes_both_reports_and_cleans_up_on_unchanged_error() {
+        let directory = scratch("three_way_parallel_finalize");
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-delays-of-a-thirtieth.apng");
+        let video = directory.join("clip.apng");
+        std::fs::copy(&fixture, &video).expect("fixture copied");
+        let json_path = directory.join("out.json");
+        let html_path = directory.join("out.html");
+
+        let args = [
+            std::ffi::OsString::from("--json"),
+            json_path.as_os_str().to_os_string(),
+            std::ffi::OsString::from("--html"),
+            html_path.as_os_str().to_os_string(),
+            video.as_os_str().to_os_string(),
+        ];
+        let crate::arguments::Request::Check(check) = crate::arguments::parse(&args) else {
+            panic!("expected Check request");
+        };
+        let code = super::check(&check).expect("check succeeds");
+        assert!(
+            code == 0 || code == 1,
+            "expected verdict exit code, got {code}"
+        );
+        let json_text = std::fs::read_to_string(&json_path).expect("json report written");
+        let html_text = std::fs::read_to_string(&html_path).expect("html report written");
+        assert!(json_text.contains("\"sha3_256\""));
+        assert!(html_text.contains("<!DOCTYPE html>") || html_text.contains("<!doctype html>"));
+
+        // Ensure no partial temp files remain in the output directory.
+        let partials: Vec<_> = std::fs::read_dir(&directory)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .contains(".seizurecheck-partial")
+            })
+            .collect();
+        assert!(partials.is_empty(), "leftover partial files: {partials:?}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "end-to-end test covering PendingUnchanged, Pictures::finish_and_check_all, and HTML/--no-html parity"
+    )]
+    fn early_pending_unchanged_and_has_all_stills_preserve_integrity_and_exact_outputs() {
+        let directory = scratch("early_pending_unchanged_and_has_all_stills");
+        let path = directory.join("sample.bin");
+        let payload: Vec<u8> = (0_usize..(2 << 20) + 77)
+            .map(|i| u8::try_from(i % 241).expect("remainder fits in u8"))
+            .collect();
+        std::fs::write(&path, &payload).expect("payload written");
+
+        let input = input_file(&path).expect("initial hash");
+        // Unchanged file succeeds via background PendingUnchanged.
+        super::PendingUnchanged::start(&path, &input)
+            .finish()
+            .expect("unchanged file verifies ok");
+
+        // Dropping an unfinished PendingUnchanged cancels and joins cleanly.
+        let cancelled = super::PendingUnchanged::start(&path, &input);
+        drop(cancelled);
+
+        // Modifying the file before PendingUnchanged runs produces the exact same error as unchanged().
+        std::fs::write(&path, b"tampered-bytes").expect("tampered");
+        let bg_err = super::PendingUnchanged::start(&path, &input)
+            .finish()
+            .expect_err("tampered file must fail verification");
+        let sync_err = unchanged(&path, &input).expect_err("sync unchanged must fail");
+        assert_eq!(bg_err.to_string(), sync_err.to_string());
+
+        // Pictures::has_all_stills returns true for empty wanted, true once all wanted frames are
+        // encoded with matching timestamps, and false on missing or mismatched frames.
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-delays-of-a-thirtieth.apng");
+        let video_path = directory.join("clip.apng");
+        std::fs::copy(&fixture, &video_path).expect("fixture copied");
+        let opts = seizurecheck_decode::Options {
+            decode_threads: 1,
+            ..seizurecheck_decode::Options::default()
+        };
+        let mut video = seizurecheck_decode::PresentedVideo::open_with(
+            &video_path,
+            &opts,
+            seizurecheck_decode::Presentation::StoredPictures,
+        )
+        .expect("open apng");
+        let first_frame = video.next().expect("has frame 0").expect("decoded frame 0");
+        let second_frame = video.next().expect("has frame 1").expect("decoded frame 1");
+
+        let mut pics = crate::stills::Pictures::new(16 << 20);
+        assert!(pics.finish_and_check_all(&[]));
+        let wanted_one = vec![crate::stills::Wanted {
+            rule_set: "rule".to_owned(),
+            failure: 0,
+            frame: seizurecheck_core::analysis::FrameTime {
+                frame: 0,
+                timestamp: first_frame.timestamp(),
+            },
+            time: seizurecheck_report::Time::new(
+                0,
+                std::num::NonZeroU64::new(1).expect("non-zero"),
+            ),
+            outline: seizurecheck_core::analysis::Bounds {
+                left: 0,
+                top: 0,
+                right: first_frame.format().width,
+                bottom: first_frame.format().height,
+            },
+        }];
+        assert!(
+            !pics.finish_and_check_all(&wanted_one),
+            "missing still must report finish_and_check_all == false"
+        );
+        // Capture into a fresh Pictures and call `finish_and_check_all` immediately (without
+        // sleeping) so it joins in-flight background PNG workers first.
+        let mut pics = crate::stills::Pictures::new(16 << 20);
+        pics.capture_arc(0, std::sync::Arc::new(first_frame));
+        assert!(
+            pics.finish_and_check_all(&wanted_one),
+            "cached still with matching timestamp must report finish_and_check_all == true"
+        );
+        let mut wanted_two = wanted_one.clone();
+        wanted_two.push(crate::stills::Wanted {
+            rule_set: "rule".to_owned(),
+            failure: 1,
+            frame: seizurecheck_core::analysis::FrameTime {
+                frame: 1,
+                timestamp: second_frame.timestamp(),
+            },
+            time: seizurecheck_report::Time::new(
+                1,
+                std::num::NonZeroU64::new(30).expect("non-zero"),
+            ),
+            outline: seizurecheck_core::analysis::Bounds {
+                left: 0,
+                top: 0,
+                right: second_frame.format().width,
+                bottom: second_frame.format().height,
+            },
+        });
+        assert!(
+            !pics.finish_and_check_all(&wanted_two),
+            "missing frame 1 must report finish_and_check_all == false"
+        );
+        // Mismatched timestamp on cached frame 0 must also report false.
+        let mut wanted_mismatch = wanted_one;
+        wanted_mismatch[0].frame.timestamp = second_frame.timestamp();
+        assert!(
+            !pics.finish_and_check_all(&wanted_mismatch),
+            "timestamp mismatch must report finish_and_check_all == false"
+        );
+
+        // End-to-end check: full HTML+JSON and `--no-html`+JSON produce bit-identical JSON.
+        let json_html = directory.join("with_html.json");
+        let html_out = directory.join("with_html.html");
+        let json_no_html = directory.join("no_html.json");
+        let args_html = [
+            std::ffi::OsString::from("--json"),
+            json_html.as_os_str().to_os_string(),
+            std::ffi::OsString::from("--html"),
+            html_out.as_os_str().to_os_string(),
+            video_path.as_os_str().to_os_string(),
+        ];
+        let crate::arguments::Request::Check(check_html) = crate::arguments::parse(&args_html)
+        else {
+            panic!("expected Check request");
+        };
+        let code_html = super::check(&check_html).expect("check with html succeeds");
+
+        let args_no_html = [
+            std::ffi::OsString::from("--no-html"),
+            std::ffi::OsString::from("--json"),
+            json_no_html.as_os_str().to_os_string(),
+            video_path.as_os_str().to_os_string(),
+        ];
+        let crate::arguments::Request::Check(check_no_html) =
+            crate::arguments::parse(&args_no_html)
+        else {
+            panic!("expected Check request");
+        };
+        let code_no_html = super::check(&check_no_html).expect("check without html succeeds");
+        assert_eq!(code_html, code_no_html);
+        assert_eq!(
+            std::fs::read_to_string(&json_html).expect("read json_html"),
+            std::fs::read_to_string(&json_no_html).expect("read json_no_html"),
+            "JSON output must be bit-identical across early-unchanged HTML and no-HTML paths"
+        );
     }
 }

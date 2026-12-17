@@ -39,6 +39,23 @@ impl Counts {
         }
     }
 
+    /// The count recorded at the frame with timestamp `pts`, or `0` if none.
+    pub(super) fn count_at_pts(&self, pts: i64) -> u32 {
+        if let Some(open) = &self.open
+            && open.start.pts <= pts
+        {
+            return open.count;
+        }
+        let idx = self.closed.partition_point(|s| s.end.pts <= pts);
+        if let Some(s) = self.closed.get(idx)
+            && s.start.pts <= pts
+            && pts < s.end.pts
+        {
+            return s.count;
+        }
+        0
+    }
+
     /// The stretches, and the kind of count when the final stretch holds
     /// the moment it ends at: it was still open, or the end of a range cut
     /// it short. A closed stretch ends at the frame whose count fell to zero.

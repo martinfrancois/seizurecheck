@@ -173,7 +173,7 @@ dl.about dd { margin: 0; }
 {% for still in failure.stills %}
 <figure>
 <svg viewBox="0 0 {{ still.width }} {{ still.height }}" role="img" aria-label="{{ still.caption }}">
-<image href="{{ still.data_uri }}" x="0" y="0" width="{{ still.width }}" height="{{ still.height }}"/>
+<image href="{{ still.data_uri|safe }}" x="0" y="0" width="{{ still.width }}" height="{{ still.height }}"/>
 {% if let Some(outline) = still.outline %}<rect class="outline-outer" x="{{ outline.x }}" y="{{ outline.y }}" width="{{ outline.width }}" height="{{ outline.height }}"/>
 <rect class="outline-inner" x="{{ outline.x }}" y="{{ outline.y }}" width="{{ outline.width }}" height="{{ outline.height }}"/>{% endif %}
 </svg>

@@ -2,14 +2,13 @@
 //! comes from the caller stays a plain string here; the template escapes it.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 
 use askama::Template;
 
-use super::Still;
 use super::brief;
 use super::format;
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
@@ -52,7 +51,12 @@ const MIN_BAR_WIDTH: f64 = 3.0;
 
 /// A still frame with its PNG ready to embed.
 pub(crate) struct EncodedStill<'report> {
-    pub(crate) still: &'report Still,
+    pub(crate) rule_set: &'report str,
+    pub(crate) failure: usize,
+    pub(crate) time: Time,
+    pub(crate) width: NonZeroU32,
+    pub(crate) height: NonZeroU32,
+    pub(crate) outline: Option<crate::model::Window>,
     pub(crate) data_uri: Arc<str>,
     pub(crate) source: Option<&'report crate::SourceSample>,
 }
@@ -241,6 +245,14 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
 impl Page {
     pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>]) -> Self {
         let drawn = Drawn::of(report);
+        let mut stills_by_failure: HashMap<(&str, usize), Vec<&EncodedStill<'_>>> =
+            HashMap::with_capacity(stills.len());
+        for encoded in stills {
+            stills_by_failure
+                .entry((encoded.rule_set, encoded.failure))
+                .or_default()
+                .push(encoded);
+        }
         Self {
             title: format!("seizurecheck report: {}", report.input.name),
             presentation: report
@@ -276,7 +288,7 @@ impl Page {
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, drawn, stills))
+                .map(|rule_set| rule_set_view(rule_set, drawn, &stills_by_failure))
                 .collect(),
             about: about(report),
             light: LIGHT,
@@ -776,7 +788,7 @@ fn interpretation_count(rule_sets: &[RuleSetResult]) -> String {
 fn rule_set_view(
     rule_set: &RuleSetResult,
     drawn: Drawn,
-    stills: &[EncodedStill<'_>],
+    stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> RuleSetView {
     RuleSetView {
         anchor: anchor(rule_set),
@@ -789,7 +801,7 @@ fn rule_set_view(
             .failures
             .iter()
             .enumerate()
-            .map(|(index, failure)| failure_view(rule_set, index, failure, stills))
+            .map(|(index, failure)| failure_view(rule_set, index, failure, stills_by_failure))
             .collect(),
         warnings: rule_set.warnings.iter().map(warning_text).collect(),
         interpretations: rule_set
@@ -907,7 +919,7 @@ fn failure_view(
     rule_set: &RuleSetResult,
     index: usize,
     failure: &Failure,
-    stills: &[EncodedStill<'_>],
+    stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> FailureView {
     let titles: Vec<String> = failure
         .interpretations
@@ -936,13 +948,14 @@ fn failure_view(
         found: failure.pattern_found_in_words(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
-        stills: stills
-            .iter()
-            .filter(|encoded| {
-                encoded.still.rule_set == rule_set.id && encoded.still.failure == index
+        stills: stills_by_failure
+            .get(&(rule_set.id.as_str(), index))
+            .map(|list| {
+                list.iter()
+                    .map(|encoded| still_view(encoded, failure))
+                    .collect()
             })
-            .map(|encoded| still_view(encoded, failure))
-            .collect(),
+            .unwrap_or_default(),
     }
 }
 
@@ -1116,8 +1129,7 @@ pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<St
 }
 
 fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
-    let still = encoded.still;
-    let outline = still.outline.map(|window| Rectangle {
+    let outline = encoded.outline.map(|window| Rectangle {
         x: window.x,
         y: window.y,
         width: window.width.get(),
@@ -1133,9 +1145,12 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
         }
     };
     let mut caption = if outline.is_some() {
-        format!("Frame at {}, {outlined} outlined", format::time(still.time))
+        format!(
+            "Frame at {}, {outlined} outlined",
+            format::time(encoded.time)
+        )
     } else {
-        format!("Frame at {}", format::time(still.time))
+        format!("Frame at {}", format::time(encoded.time))
     };
     if let Some(source) = encoded.source {
         use std::fmt::Write as _;
@@ -1148,8 +1163,8 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
     }
     StillView {
         data_uri: Arc::clone(&encoded.data_uri),
-        width: still.image.width.get(),
-        height: still.image.height.get(),
+        width: encoded.width.get(),
+        height: encoded.height.get(),
         outline,
         caption,
     }

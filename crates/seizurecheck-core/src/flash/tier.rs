@@ -7,14 +7,325 @@
 
 use super::clock::FrameNumber;
 use super::counting::{Counter, FlashArea, HeadSlot, RunReadings};
+use super::counting_bs::{
+    BitSlicedBand, eq_u6, extract_u6, ge_u6, saturating_sub_const_u6, set_const_u6, set_masks_u6,
+};
 use super::detection::Direction;
 use crate::bands::Bands;
 use crate::rule_set::StrengthLimit;
 
-/// One band's slices of [`RunStrengths`]: the luminance each pixel's newest run started
-/// from, the first frame of that run stronger than the limit, and whether it started after a
-/// pause.
-pub(crate) type StrengthBand<'a> = (&'a mut [u32], &'a mut [FrameNumber], &'a mut [bool]);
+/// Compact 4-byte packed strong-run frame `(strong_frame << 1) | u32::from(strong_after_a_pause)`.
+/// Stored in a Structure-of-Arrays layout separate from `before` so snapshot scans read 16 pixels
+/// per 64-byte cache line and `strong_bits`-proven writes never touch `before`.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StrengthSlot(pub(crate) u32);
+
+impl StrengthSlot {
+    #[inline]
+    pub(crate) const fn strong_frame(self) -> FrameNumber {
+        self.0 >> 1
+    }
+
+    #[inline]
+    pub(crate) const fn after_pause(self) -> bool {
+        (self.0 & 1) != 0
+    }
+}
+
+/// One band's mutable struct-of-arrays slices `(strong, before, run_strong)` of [`RunStrengths`].
+/// `run_strong` holds 1 bit per pixel (`1` iff the pixel's current run is already recorded strong)
+/// for 64-pixel-aligned bands (empty otherwise).
+pub(crate) type StrengthBand<'a> = (&'a mut [StrengthSlot], &'a mut [u32], &'a mut [u64]);
+
+/// Parent counter head-slot slice, uniformity flags, detached block bitmap, and base block index.
+type ParentPlace0<'a> = (&'a [HeadSlot], &'a [bool], &'a [u64], usize);
+
+/// Pixel-base offset and mutable dense undo log `(pixel_index, old_packed, new_packed)`.
+type DenseUndoLog<'a> = (usize, &'a mut Vec<(u32, u32, u32)>);
+
+/// 64-byte (single cache line) bit-sliced NHK strong-run state for 64 pixels.
+/// Replaces 256 bytes of `StrengthSlot` + 8 bytes of `run_strong` (4.1x smaller in L2!).
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BitSlicedStrengthBlock {
+    /// 6-bit `(strong_frame - band_epoch + 1)` per pixel (`0` = expired / `< band_epoch`).
+    pub(crate) off: [u64; 6],
+    /// Bit `p` is 1 iff pixel `p`'s recorded strong run started after a pause.
+    pub(crate) after_pause: u64,
+    /// Bit `p` is 1 iff pixel `p`'s current run is already recorded strong.
+    pub(crate) run_strong: u64,
+}
+
+/// Rare historical strong-run block overwrite log entry (pushed only when `need_undo` is true
+/// and a write overwrites an existing strong run or a weak continuation writes `run <= target`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StrengthBlockUndo {
+    pub(crate) blk: u16,
+    pub(crate) write_frame: FrameNumber,
+    pub(crate) old_epoch: FrameNumber,
+    pub(crate) old_off: [u64; 6],
+    pub(crate) old_after_pause: u64,
+}
+
+/// Per-band bit-sliced NHK tier strength state (`num_blocks * 64` bytes, ~30 KiB at 1080p).
+#[derive(Clone, Debug)]
+pub(crate) struct BitSlicedStrengthBand {
+    pub(crate) blocks: Vec<BitSlicedStrengthBlock>,
+    /// Band-uniform epoch for `blocks[*].off` (`0` = uninitialized).
+    pub(crate) band_epoch: FrameNumber,
+    /// Newest strong-run frame recorded anywhere in this band (`0` = none).
+    pub(crate) band_newest_strong: FrameNumber,
+    /// Rare historical block overwrites during the active batch.
+    pub(crate) undo: Vec<StrengthBlockUndo>,
+    pub(crate) undo_max_frame: FrameNumber,
+    pub(crate) undo_blk_bmp: [u64; 8],
+    pub(crate) undo_blk_overflow: bool,
+    /// 1 bit per 64-pixel block: set iff `blocks[blk].run_strong != 0`.
+    /// Lets `SAME_ORIGIN_RUN` skip an entire tile in 1 branch when `!any_strong_turns`.
+    pub(crate) run_strong_nz: Vec<u64>,
+}
+
+impl BitSlicedStrengthBand {
+    pub(crate) fn new(num_blocks: usize) -> Self {
+        Self {
+            blocks: vec![BitSlicedStrengthBlock::default(); num_blocks],
+            band_epoch: 0,
+            band_newest_strong: 0,
+            undo: Vec::new(),
+            undo_max_frame: 0,
+            undo_blk_bmp: [0; 8],
+            undo_blk_overflow: false,
+            run_strong_nz: vec![0_u64; num_blocks.div_ceil(64)],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_run_strong_in(&self, blk0: usize, blk1: usize) -> bool {
+        if blk0 >= blk1 {
+            return false;
+        }
+        let bw0 = blk0 >> 6;
+        let bw1 = (blk1 - 1) >> 6;
+        for bw in bw0..=bw1 {
+            let mut m = self.run_strong_nz[bw];
+            if m == 0 {
+                continue;
+            }
+            let word_start = bw * 64;
+            if blk0 > word_start {
+                m &= !0_u64 << (blk0 - word_start);
+            }
+            if blk1 < word_start + 64 {
+                m &= (1_u64 << (blk1 - word_start)) - 1;
+            }
+            if m != 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Rebases `self.band_epoch` up to `new_epoch`, shifting `blocks[*].off` while preserving
+    /// `blocks[*].run_strong`.
+    #[inline(never)]
+    fn rebase_band_epoch(&mut self, new_epoch: FrameNumber) {
+        if self.band_epoch == 0 {
+            self.band_epoch = new_epoch;
+            return;
+        }
+        if new_epoch <= self.band_epoch {
+            return;
+        }
+        if self.band_newest_strong > 0 {
+            if self.band_newest_strong < new_epoch {
+                for b in &mut self.blocks {
+                    b.off = [0; 6];
+                    b.after_pause = 0;
+                }
+            } else {
+                let shift = new_epoch - self.band_epoch;
+                for b in &mut self.blocks {
+                    let any = b.off[0] | b.off[1] | b.off[2] | b.off[3] | b.off[4] | b.off[5];
+                    if any != 0 {
+                        saturating_sub_const_u6(&mut b.off, shift);
+                    }
+                }
+            }
+        }
+        self.band_epoch = new_epoch;
+    }
+
+    /// Rebases `band_epoch` once per batch and clears prior batch's block undo log.
+    #[inline]
+    pub(crate) fn begin_batch_frames(&mut self, first_wf: FrameNumber, last_frame: FrameNumber) {
+        if self.band_epoch == 0 {
+            self.band_epoch = first_wf;
+        } else if last_frame.saturating_sub(self.band_epoch) >= 63 {
+            self.rebase_band_epoch(first_wf);
+        }
+        if !self.undo.is_empty() {
+            self.undo.clear();
+            self.undo_max_frame = 0;
+            self.undo_blk_bmp = [0; 8];
+            self.undo_blk_overflow = false;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ensure_band_epoch(&mut self, now: FrameNumber, new_wf: FrameNumber) -> [u64; 6] {
+        if self.band_epoch == 0 {
+            self.band_epoch = new_wf;
+        } else if now.saturating_sub(self.band_epoch) >= 63 {
+            self.rebase_band_epoch(new_wf);
+        }
+        let now_off = now - self.band_epoch + 1;
+        debug_assert!((1..=63).contains(&now_off));
+        [
+            if (now_off & 1) != 0 { !0_u64 } else { 0 },
+            if (now_off & 2) != 0 { !0_u64 } else { 0 },
+            if (now_off & 4) != 0 { !0_u64 } else { 0 },
+            if (now_off & 8) != 0 { !0_u64 } else { 0 },
+            if (now_off & 16) != 0 { !0_u64 } else { 0 },
+            if (now_off & 32) != 0 { !0_u64 } else { 0 },
+        ]
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "disjoint field borrow helper for cold historical strength undo push"
+    )]
+    fn push_undo_raw(
+        undo: &mut Vec<StrengthBlockUndo>,
+        undo_max_frame: &mut FrameNumber,
+        undo_blk_bmp: &mut [u64; 8],
+        undo_blk_overflow: &mut bool,
+        blk: usize,
+        write_frame: FrameNumber,
+        old_epoch: FrameNumber,
+        old_off: [u64; 6],
+        old_after_pause: u64,
+    ) {
+        undo.push(StrengthBlockUndo {
+            blk: u16::try_from(blk).expect("band block index fits u16"),
+            write_frame,
+            old_epoch,
+            old_off,
+            old_after_pause,
+        });
+        if blk < 512 {
+            undo_blk_bmp[blk >> 6] |= 1_u64 << (blk & 63);
+        } else {
+            *undo_blk_overflow = true;
+        }
+        if write_frame > *undo_max_frame {
+            *undo_max_frame = write_frame;
+        }
+    }
+
+    /// Returns `(strong_m, strong_wo_m)` for live tile queries (`target_frame >= band_newest_strong`).
+    #[inline]
+    pub(crate) fn strong_masks_live(
+        &self,
+        blk: usize,
+        active: u64,
+        wo: u64,
+        window_from: FrameNumber,
+    ) -> (u64, u64) {
+        if self.band_newest_strong < window_from || self.band_epoch == 0 {
+            return (0, 0);
+        }
+        let b = &self.blocks[blk];
+        let ge_lo = if window_from <= self.band_epoch {
+            ge_u6(&b.off, 1)
+        } else {
+            let lo_off = window_from - self.band_epoch + 1;
+            if lo_off <= 63 {
+                ge_u6(&b.off, lo_off)
+            } else {
+                0
+            }
+        };
+        let sm = active & ge_lo;
+        (sm, sm & wo & !b.after_pause)
+    }
+
+    /// Returns `(strong_m, strong_wo_m)` for exact historical queries at `(target_frame, target_wf)`.
+    #[inline]
+    pub(crate) fn strong_masks_at(
+        &self,
+        blk: usize,
+        active: u64,
+        wo: u64,
+        target_frame: FrameNumber,
+        target_wf: FrameNumber,
+    ) -> (u64, u64) {
+        if self.band_newest_strong < target_wf || self.band_epoch == 0 {
+            return (0, 0);
+        }
+        let (off, after_pause, epoch) = if target_frame < self.undo_max_frame
+            && (self.undo_blk_overflow
+                || (blk < 512 && ((self.undo_blk_bmp[blk >> 6] >> (blk & 63)) & 1) != 0))
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "band block index fits in u16 (bounded by band width)"
+            )]
+            let blk_u16 = blk as u16;
+            if let Some(u) = self
+                .undo
+                .iter()
+                .find(|u| u.blk == blk_u16 && u.write_frame > target_frame)
+            {
+                (u.old_off, u.old_after_pause, u.old_epoch)
+            } else {
+                let b = &self.blocks[blk];
+                (b.off, b.after_pause, self.band_epoch)
+            }
+        } else {
+            let b = &self.blocks[blk];
+            (b.off, b.after_pause, self.band_epoch)
+        };
+        if epoch == 0 {
+            return (0, 0);
+        }
+        let ge_lo = if target_wf <= epoch {
+            ge_u6(&off, 1)
+        } else {
+            let lo_off = target_wf - epoch + 1;
+            if lo_off <= 63 { ge_u6(&off, lo_off) } else { 0 }
+        };
+        let mut sm = active & ge_lo;
+        if sm == 0 {
+            return (0, 0);
+        }
+        if target_frame < self.band_newest_strong {
+            if target_frame < epoch {
+                return (0, 0);
+            }
+            let hi_off = target_frame - epoch + 1;
+            if hi_off < 63 {
+                sm &= !ge_u6(&off, hi_off + 1);
+            }
+        }
+        (sm, sm & wo & !after_pause)
+    }
+}
+
+/// Read-only view of a band's NHK tier strong-run state for snapshot queries.
+#[derive(Clone, Copy)]
+pub(crate) enum TierStrongRef<'a> {
+    Dense(&'a [StrengthSlot]),
+    BitSliced(&'a BitSlicedStrengthBand),
+}
+
+/// Mutable band-local NHK tier storage handed into `batch_all6` Phase 1.
+pub(crate) enum All6TierBand<'a> {
+    BitSliced(&'a mut BitSlicedStrengthBand, &'a mut [u32]),
+    Dense(StrengthBand<'a>),
+}
 
 /// What the pixels with at least some number of runs show at one frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,15 +345,212 @@ pub(crate) struct Flashing {
 #[derive(Clone, Debug)]
 pub(crate) struct RunStrengths {
     limit: StrengthLimit,
-    /// Per pixel, the luminance its newest run started from.
-    before: Vec<u32>,
-    /// Per pixel, the first frame of its newest run that is stronger than
-    /// the limit, or 0 when it has had none.
-    pub(crate) strong: Vec<FrameNumber>,
-    /// Per pixel, whether that run started after a pause. The ring can drop
-    /// the run while it is still inside the counting window, so this is kept
-    /// with the frame.
-    pub(crate) strong_after_a_pause: Vec<bool>,
+    /// Per-pixel 4-byte packed strong-run frame `(strong_frame << 1) | after_pause`.
+    pub(crate) strong: Vec<StrengthSlot>,
+    /// Per-pixel luminance that the pixel's newest run started from.
+    pub(crate) before: Vec<u32>,
+    /// 1 bit per pixel: `1` guarantees this pixel's current run is already recorded in `strong`
+    /// (replaces 4-byte `before` writes on strong starts and skips already-strong continuations).
+    pub(crate) run_strong: Vec<u64>,
+    /// Compact 64-byte/block bit-sliced per-band storage used in `batch_all6` (4x smaller in L2).
+    pub(crate) bs_bands: Vec<BitSlicedStrengthBand>,
+    /// True while `bs_bands` holds the authoritative strong-run state (lazy sync-back to `strong`).
+    pub(crate) bs_active: bool,
+    /// True when this tier tracks a detector whose origin stays constant across every member of a
+    /// run (`AdjacentExtrema` / NHK AE), so `before` storage is unnecessary and freed.
+    pub(crate) same_origin_run: bool,
+}
+
+/// Pure 4-wide signed-`i32` SSE2 quarter `abs_diff(lhs, rhs) >= thresh_u32` mask for dense blocks
+/// (`> 4` set bits in `mask`).
+///
+/// Requires `lhs[k] <= (1 << 30)`, `rhs[k] <= (1 << 30)`, and `1 <= thresh_u32 <= i32::MAX as u32`
+/// (guaranteed for all photometry luminances `<= MAX_LIGHT` and simple SDR tier thresholds).
+/// Shared out-of-line so both `HAS_UNDO` monomorphizations keep hot E-core L1I compact.
+#[inline(never)]
+fn abs_diff_ge_mask_i32_dense(lhs: &[u32; 64], rhs: &[u32; 64], thresh_u32: u32, mask: u64) -> u64 {
+    let thresh_m1 = (thresh_u32 - 1).cast_signed();
+    let mut out = 0_u64;
+    for quarter in 0..4 {
+        let base = quarter * 16;
+        let q_mask = ((mask >> base) & 0xFFFF) as u16;
+        if q_mask == 0 {
+            continue;
+        }
+        let q1 = q_mask & q_mask.wrapping_sub(1);
+        if (q1 & q1.wrapping_sub(1)) == 0 {
+            let mut rem_q = q_mask;
+            while rem_q != 0 {
+                let off = base + rem_q.trailing_zeros() as usize;
+                rem_q &= rem_q - 1;
+                if lhs[off].abs_diff(rhs[off]) >= thresh_u32 {
+                    out |= 1_u64 << off;
+                }
+            }
+            continue;
+        }
+        let mut flags = [false; 16];
+        for (i, flag) in flags.iter_mut().enumerate() {
+            let idx = base + i;
+            debug_assert!(lhs[idx] <= (1 << 30) && rhs[idx] <= (1 << 30));
+            let diff = lhs[idx].cast_signed().wrapping_sub(rhs[idx].cast_signed());
+            let sign = diff >> 31;
+            let abs_d = (diff ^ sign).wrapping_sub(sign);
+            *flag = abs_d > thresh_m1;
+        }
+        let mut packed = 0_u16;
+        for (i, &hit) in flags.iter().enumerate() {
+            packed |= u16::from(hit) << i;
+        }
+        out |= u64::from(packed & q_mask) << base;
+    }
+    out
+}
+
+/// Zero-`POPCNT` sparse/quarter `abs_diff(lhs, rhs) >= thresh_u32` mask over a 64-pixel block.
+#[inline]
+fn abs_diff_ge_mask_i32(lhs: &[u32; 64], rhs: &[u32; 64], thresh_u32: u32, mut mask: u64) -> u64 {
+    let t1 = mask & mask.wrapping_sub(1);
+    let t2 = t1 & t1.wrapping_sub(1);
+    let t3 = t2 & t2.wrapping_sub(1);
+    if (t3 & t3.wrapping_sub(1)) == 0 {
+        let mut out = 0_u64;
+        while mask != 0 {
+            let off = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if lhs[off].abs_diff(rhs[off]) >= thresh_u32 {
+                out |= 1_u64 << off;
+            }
+        }
+        return out;
+    }
+    if thresh_u32 == 0 {
+        return mask;
+    }
+    abs_diff_ge_mask_i32_dense(lhs, rhs, thresh_u32, mask)
+}
+
+/// Copies `src[k]` to `dst[k]` for every lane `k` set in `mask`, using contiguous slice copies
+/// for full blocks and full 16-pixel quarters.
+#[inline]
+fn copy_masked_u32_64(dst: &mut [u32; 64], src: &[u32; 64], mut mask: u64) {
+    if mask == !0_u64 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let t1 = mask & mask.wrapping_sub(1);
+    let t2 = t1 & t1.wrapping_sub(1);
+    let t3 = t2 & t2.wrapping_sub(1);
+    if (t3 & t3.wrapping_sub(1)) == 0 {
+        while mask != 0 {
+            let off = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            dst[off] = src[off];
+        }
+        return;
+    }
+    for quarter in 0..4 {
+        let base = quarter * 16;
+        let mut q = ((mask >> base) & 0xFFFF) as u16;
+        if q == 0xFFFF {
+            dst[base..base + 16].copy_from_slice(&src[base..base + 16]);
+        } else {
+            while q != 0 {
+                let off = base + q.trailing_zeros() as usize;
+                q &= q - 1;
+                dst[off] = src[off];
+            }
+        }
+    }
+}
+
+/// Out-of-line handler for continuations that just crossed the NHK strength threshold.
+/// Keeping this out-of-line keeps the hot `record_tile_bs_simple` loop compact in E-core L1I.
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "out-of-line bit-parallel newly_strong continuation updater for L1I compactness"
+)]
+fn record_newly_strong_block<const HAS_UNDO: bool>(
+    sblk: &mut BitSlicedStrengthBlock,
+    newly_strong: u64,
+    g_blk: usize,
+    now: FrameNumber,
+    ep: FrameNumber,
+    mut undo_pushed: bool,
+    newest_strong: &mut FrameNumber,
+    undo_vec: &mut Vec<StrengthBlockUndo>,
+    undo_max_frame: &mut FrameNumber,
+    undo_blk_bmp: &mut [u64; 8],
+    undo_blk_overflow: &mut bool,
+    bs_counter: &BitSlicedBand,
+    parent_counter: Option<(&BitSlicedBand, &[u64])>,
+) {
+    let src = match parent_counter {
+        Some((p, det)) if (det[g_blk >> 6] >> (g_blk & 63)) & 1 == 0 => p,
+        _ => bs_counter,
+    };
+    if newly_strong.is_power_of_two() {
+        let off = newly_strong.trailing_zeros() as usize;
+        if let Some((run, after_pause)) = src.find_current_run(g_blk, off, now)
+            && run >= ep
+        {
+            let run_off = run - ep + 1;
+            debug_assert!((1..=63).contains(&run_off));
+            let cur_off = extract_u6(&sblk.off, off);
+            if cur_off != run_off {
+                if HAS_UNDO && !undo_pushed {
+                    BitSlicedStrengthBand::push_undo_raw(
+                        undo_vec,
+                        undo_max_frame,
+                        undo_blk_bmp,
+                        undo_blk_overflow,
+                        g_blk,
+                        now,
+                        ep,
+                        sblk.off,
+                        sblk.after_pause,
+                    );
+                }
+                set_const_u6(&mut sblk.off, newly_strong, run_off);
+                if after_pause {
+                    sblk.after_pause |= newly_strong;
+                } else {
+                    sblk.after_pause &= !newly_strong;
+                }
+                if run > *newest_strong {
+                    *newest_strong = run;
+                }
+            }
+        }
+    } else {
+        src.for_each_current_run_mask(g_blk, newly_strong, now, ep, |run, hit, paused| {
+            let run_off = run - ep + 1;
+            debug_assert!((1..=63).contains(&run_off));
+            let need_write = hit & !eq_u6(&sblk.off, run_off);
+            if need_write != 0 {
+                if HAS_UNDO && !undo_pushed {
+                    BitSlicedStrengthBand::push_undo_raw(
+                        undo_vec,
+                        undo_max_frame,
+                        undo_blk_bmp,
+                        undo_blk_overflow,
+                        g_blk,
+                        now,
+                        ep,
+                        sblk.off,
+                        sblk.after_pause,
+                    );
+                    undo_pushed = true;
+                }
+                set_const_u6(&mut sblk.off, need_write, run_off);
+                sblk.after_pause = (sblk.after_pause & !need_write) | (paused & need_write);
+                if run > *newest_strong {
+                    *newest_strong = run;
+                }
+            }
+        });
+    }
 }
 
 impl RunStrengths {
@@ -50,70 +558,1304 @@ impl RunStrengths {
     pub(crate) fn new(pixels: usize, limit: StrengthLimit) -> Self {
         Self {
             limit,
+            strong: vec![StrengthSlot::default(); pixels],
             before: vec![0; pixels],
-            strong: vec![0; pixels],
-            strong_after_a_pause: vec![false; pixels],
+            run_strong: vec![0; pixels.div_ceil(64)],
+            bs_bands: Vec::new(),
+            bs_active: false,
+            same_origin_run: false,
         }
     }
 
-    /// Splits the strength history into mutable per-band slices for fused recording.
+    #[inline]
+    pub(crate) const fn limit(&self) -> StrengthLimit {
+        self.limit
+    }
+
+    #[inline]
+    pub(crate) fn is_bs_active(&self) -> bool {
+        self.bs_active
+    }
+
+    /// Unpacks `bs_bands` back into dense `strong` + `run_strong` when falling back to single-frame
+    /// or non-spill paths.
+    pub(crate) fn ensure_dense_synced(&mut self) {
+        if !self.bs_active {
+            return;
+        }
+        let mut px_base = 0_usize;
+        let mut blk_base = 0_usize;
+        for band in &self.bs_bands {
+            let ep = band.band_epoch;
+            for (blk_idx, sblk) in band.blocks.iter().enumerate() {
+                let g_blk = blk_base + blk_idx;
+                if g_blk < self.run_strong.len() {
+                    self.run_strong[g_blk] = sblk.run_strong;
+                }
+                let start = px_base + blk_idx * 64;
+                let any = sblk.off[0]
+                    | sblk.off[1]
+                    | sblk.off[2]
+                    | sblk.off[3]
+                    | sblk.off[4]
+                    | sblk.off[5];
+                if ep == 0 || any == 0 {
+                    let end = (start + 64).min(self.strong.len());
+                    self.strong[start..end].fill(StrengthSlot::default());
+                } else {
+                    let end = (start + 64).min(self.strong.len());
+                    for bit in 0..(end - start) {
+                        let off = extract_u6(&sblk.off, bit);
+                        self.strong[start + bit] = if off != 0 {
+                            let f = ep + off - 1;
+                            let ap = ((sblk.after_pause >> bit) & 1) != 0;
+                            StrengthSlot((f << 1) | u32::from(ap))
+                        } else {
+                            StrengthSlot::default()
+                        };
+                    }
+                }
+            }
+            blk_base += band.blocks.len();
+            px_base += band.blocks.len() * 64;
+        }
+        self.bs_active = false;
+    }
+
+    /// Splits into bit-sliced per-band storage for `batch_all6` whenever every band is 64-pixel
+    /// aligned and `limit` is a simple SDR `u32` threshold; falls back to dense otherwise.
+    ///
+    /// When `same_origin_run` is true (`AdjacentExtrema` / NHK AE), frees the 8.3 MiB `before`
+    /// buffer and hands out empty `&mut []` `before` slices.
+    pub(crate) fn split_all6_bands_mut(
+        &mut self,
+        bands: &Bands,
+        first_wf: FrameNumber,
+        allow_bs: bool,
+        same_origin_run: bool,
+    ) -> (StrengthLimit, Vec<All6TierBand<'_>>) {
+        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+        let change_limit = u64::from(self.limit.change_cd_m2) * units;
+        let simple_sdr = allow_bs
+            && self.limit.bright_state_share.is_none()
+            && change_limit < u64::from(i32::MAX as u32);
+        let all_aligned = simple_sdr
+            && bands
+                .of(&self.strong)
+                .all(|chunk| !chunk.is_empty() && chunk.len().is_multiple_of(64));
+        if !all_aligned {
+            let (lim, dense) = self.split_bands_mut(bands);
+            return (lim, dense.into_iter().map(All6TierBand::Dense).collect());
+        }
+        let num_bands = bands.of(&self.strong).count();
+        if self.bs_bands.len() != num_bands {
+            self.bs_bands = bands
+                .of(&self.strong)
+                .map(|chunk| BitSlicedStrengthBand::new(chunk.len() / 64))
+                .collect();
+        }
+        if !self.bs_active {
+            // Hydrate `bs_bands` from dense `strong` / `run_strong` in case single-frame ran first.
+            let mut px_base = 0_usize;
+            let mut blk_base = 0_usize;
+            for band in &mut self.bs_bands {
+                band.band_epoch = first_wf;
+                band.band_newest_strong = 0;
+                band.undo.clear();
+                band.undo_max_frame = 0;
+                band.undo_blk_bmp = [0; 8];
+                band.undo_blk_overflow = false;
+                band.run_strong_nz.fill(0);
+                for (blk_idx, sblk) in band.blocks.iter_mut().enumerate() {
+                    let g_blk = blk_base + blk_idx;
+                    sblk.off = [0; 6];
+                    sblk.after_pause = 0;
+                    sblk.run_strong = if g_blk < self.run_strong.len() {
+                        self.run_strong[g_blk]
+                    } else {
+                        0
+                    };
+                    if sblk.run_strong != 0 {
+                        band.run_strong_nz[blk_idx >> 6] |= 1_u64 << (blk_idx & 63);
+                    }
+                    let start = px_base + blk_idx * 64;
+                    for bit in 0..64 {
+                        let slot = self.strong[start + bit];
+                        let sf = slot.strong_frame();
+                        if sf >= first_wf {
+                            let off = sf - first_wf + 1;
+                            if off <= 63 {
+                                let b = 1_u64 << bit;
+                                set_const_u6(&mut sblk.off, b, off);
+                                if slot.after_pause() {
+                                    sblk.after_pause |= b;
+                                }
+                                if sf > band.band_newest_strong {
+                                    band.band_newest_strong = sf;
+                                }
+                            }
+                        }
+                    }
+                }
+                blk_base += band.blocks.len();
+                px_base += band.blocks.len() * 64;
+            }
+            self.bs_active = true;
+        }
+        let limit = self.limit;
+        if same_origin_run {
+            self.same_origin_run = true;
+            if !self.before.is_empty() {
+                self.before = Vec::new();
+            }
+            let slices = self
+                .bs_bands
+                .iter_mut()
+                .map(|bs| All6TierBand::BitSliced(bs, &mut []))
+                .collect();
+            return (limit, slices);
+        }
+        if self.before.len() != self.strong.len() {
+            self.before.resize(self.strong.len(), 0);
+        }
+        let slices = self
+            .bs_bands
+            .iter_mut()
+            .zip(bands.of_mut(&mut self.before))
+            .map(|(bs, before)| All6TierBand::BitSliced(bs, before))
+            .collect();
+        (limit, slices)
+    }
+
+    /// Splits the strength history into mutable per-band `(strong, before, run_strong)` struct-of-arrays slices.
     pub(crate) fn split_bands_mut(
         &mut self,
         bands: &Bands,
     ) -> (StrengthLimit, Vec<StrengthBand<'_>>) {
-        let slices = bands
-            .of_mut(&mut self.before)
-            .zip(bands.of_mut(&mut self.strong))
-            .zip(bands.of_mut(&mut self.strong_after_a_pause))
-            .map(|((before, strong), after_pause)| (before, strong, after_pause))
-            .collect();
+        self.ensure_dense_synced();
+        let band_pixels = bands.width() * crate::bands::BAND_ROWS;
+        let slices = if self.same_origin_run && self.before.is_empty() {
+            if band_pixels > 0 && band_pixels.is_multiple_of(64) {
+                bands
+                    .of_mut(&mut self.strong)
+                    .zip(self.run_strong.chunks_mut(band_pixels / 64))
+                    .map(|(s, rs)| (s, &mut [][..], rs))
+                    .collect()
+            } else {
+                bands
+                    .of_mut(&mut self.strong)
+                    .map(|s| (s, &mut [][..], &mut [][..]))
+                    .collect()
+            }
+        } else if band_pixels > 0 && band_pixels.is_multiple_of(64) {
+            bands
+                .of_mut(&mut self.strong)
+                .zip(bands.of_mut(&mut self.before))
+                .zip(self.run_strong.chunks_mut(band_pixels / 64))
+                .map(|((s, b), rs)| (s, b, rs))
+                .collect()
+        } else {
+            bands
+                .of_mut(&mut self.strong)
+                .zip(bands.of_mut(&mut self.before))
+                .map(|(s, b)| (s, b, &mut [][..]))
+                .collect()
+        };
         (self.limit, slices)
     }
 
-    /// Updates one band's run strengths directly from L1-hot band slices after
-    /// `BandRing::record` updated `place0` and `uniform` for this band.
+    /// 12-op branchless bit-sliced NHK tier update operating on 64-byte `BitSlicedStrengthBlock`s
+    /// (zero scalar `while strong_new != 0` loops, 4x smaller L2 footprint, pure signed-`i32` SSE2
+    /// quarter `abs_diff` check, bit-parallel `for_each_current_run_mask` for multi-pixel
+    /// continuations, horizon-filtered block undo).
+    #[inline(never)]
     #[expect(
         clippy::too_many_arguments,
-        reason = "strength limit, mutable band histories, band transitions/origins/luminance and newest runs"
+        clippy::too_many_lines,
+        clippy::similar_names,
+        reason = "const-specialized HAS_UNDO 64-pixel bit-sliced NHK tier kernel"
     )]
-    pub(crate) fn record_band(
+    pub(crate) fn record_tile_bs_simple<const HAS_UNDO: bool, const SAME_ORIGIN_RUN: bool>(
         limit: StrengthLimit,
-        before: &mut [u32],
-        strong: &mut [FrameNumber],
-        after_pause: &mut [bool],
-        transitions: &[Option<Direction>],
+        bs_band: &mut BitSlicedStrengthBand,
+        before_slice: &mut [u32],
+        t_blk0: usize,
+        rise: &[u64],
+        fall: &[u64],
+        nz_blocks: Option<u64>,
+        new_start_words: &[u64],
+        paused_new_words: &[u64],
+        strong_bits: Option<&[u64]>,
+        any_strong_turns: bool,
+        origins: &[u32],
+        luminance: &[u32],
+        now: FrameNumber,
+        new_wf: FrameNumber,
+        bs_counter: &BitSlicedBand,
+        parent_counter: Option<(&BitSlicedBand, &[u64])>,
+    ) {
+        let n_blocks = rise.len().min(fall.len());
+        if SAME_ORIGIN_RUN
+            && !any_strong_turns
+            && !bs_band.has_run_strong_in(t_blk0, t_blk0 + n_blocks)
+        {
+            return;
+        }
+        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+        let change_u32 = u32::try_from(u64::from(limit.change_cd_m2) * units)
+            .expect("simple SDR tier threshold fits u32");
+        let thresh_u32 = if matches!(limit.comparison, crate::rule_set::Comparison::MoreThan) {
+            change_u32.saturating_add(1)
+        } else {
+            change_u32
+        };
+        let now_cm = bs_band.ensure_band_epoch(now, new_wf);
+        let ep = bs_band.band_epoch;
+        let s_blocks = &mut bs_band.blocks[t_blk0..t_blk0 + n_blocks];
+        let run_strong_nz = &mut bs_band.run_strong_nz;
+        let mut newest_strong = bs_band.band_newest_strong;
+        let undo_vec = &mut bs_band.undo;
+        let undo_max_frame = &mut bs_band.undo_max_frame;
+        let undo_blk_bmp = &mut bs_band.undo_blk_bmp;
+        let undo_blk_overflow = &mut bs_band.undo_blk_overflow;
+        let ns_words = &new_start_words[..n_blocks];
+        let pn_words = &paused_new_words[..n_blocks];
+        let strong_words = strong_bits.map(|sb| &sb[..n_blocks]);
+
+        if SAME_ORIGIN_RUN {
+            let sb = strong_words.expect("SAME_ORIGIN_RUN requires strong_bits");
+            let mut chunk_off = 0_usize;
+            while chunk_off < n_blocks {
+                let chunk_n = (n_blocks - chunk_off).min(64);
+                let mut nz = if chunk_off == 0
+                    && chunk_n == n_blocks
+                    && let Some(m) = nz_blocks
+                {
+                    #[cfg(debug_assertions)]
+                    {
+                        let mut chk = 0_u64;
+                        for i in 0..chunk_n {
+                            chk |= u64::from((rise[i] | fall[i]) != 0) << i;
+                        }
+                        debug_assert_eq!(m, chk, "record_tile_bs_simple nz_blocks mismatch");
+                    }
+                    m
+                } else {
+                    let mut m = 0_u64;
+                    for i in 0..chunk_n {
+                        m |= u64::from((rise[chunk_off + i] | fall[chunk_off + i]) != 0) << i;
+                    }
+                    m
+                };
+                while nz != 0 {
+                    let i = nz.trailing_zeros() as usize;
+                    nz &= nz - 1;
+                    let block = chunk_off + i;
+                    let mask = rise[block] | fall[block];
+                    let g_blk = t_blk0 + block;
+                    let bw = g_blk >> 6;
+                    let bbit = 1_u64 << (g_blk & 63);
+                    let sbw = sb[block];
+                    if sbw == 0 {
+                        if (run_strong_nz[bw] & bbit) != 0 {
+                            let ns = ns_words[block];
+                            let sblk = &mut s_blocks[block];
+                            if (sblk.run_strong & ns) != 0 {
+                                sblk.run_strong &= !ns;
+                                if sblk.run_strong == 0 {
+                                    run_strong_nz[bw] &= !bbit;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let ns = ns_words[block];
+                    let sblk = &mut s_blocks[block];
+                    let mut rs = sblk.run_strong;
+                    let mut undo_pushed = false;
+                    if ns != 0 {
+                        let strong_new = ns & sbw;
+                        let weak_new = ns & !sbw;
+                        if strong_new != 0 {
+                            if HAS_UNDO {
+                                let old_any = sblk.off[0]
+                                    | sblk.off[1]
+                                    | sblk.off[2]
+                                    | sblk.off[3]
+                                    | sblk.off[4]
+                                    | sblk.off[5];
+                                if (strong_new & old_any) != 0 {
+                                    BitSlicedStrengthBand::push_undo_raw(
+                                        undo_vec,
+                                        undo_max_frame,
+                                        undo_blk_bmp,
+                                        undo_blk_overflow,
+                                        g_blk,
+                                        now,
+                                        ep,
+                                        sblk.off,
+                                        sblk.after_pause,
+                                    );
+                                    undo_pushed = true;
+                                }
+                            }
+                            let pn = pn_words[block];
+                            set_masks_u6(&mut sblk.off, strong_new, &now_cm);
+                            sblk.after_pause = (sblk.after_pause & !strong_new) | (pn & strong_new);
+                            rs = (rs & !weak_new) | strong_new;
+                            sblk.run_strong = rs;
+                            run_strong_nz[bw] |= bbit;
+                            if now > newest_strong {
+                                newest_strong = now;
+                            }
+                        } else if (rs & weak_new) != 0 {
+                            rs &= !weak_new;
+                            sblk.run_strong = rs;
+                            if rs == 0 {
+                                run_strong_nz[bw] &= !bbit;
+                            }
+                        }
+                    }
+                    let newly_strong = ((mask & !ns) & !rs) & sbw;
+                    if newly_strong != 0 {
+                        sblk.run_strong = rs | newly_strong;
+                        run_strong_nz[bw] |= bbit;
+                        record_newly_strong_block::<HAS_UNDO>(
+                            sblk,
+                            newly_strong,
+                            g_blk,
+                            now,
+                            ep,
+                            undo_pushed,
+                            &mut newest_strong,
+                            undo_vec,
+                            undo_max_frame,
+                            undo_blk_bmp,
+                            undo_blk_overflow,
+                            bs_counter,
+                            parent_counter,
+                        );
+                    }
+                }
+                chunk_off += chunk_n;
+            }
+            bs_band.band_newest_strong = newest_strong;
+            return;
+        }
+
+        let (before_chunks, _) = before_slice[..n_blocks * 64].as_chunks_mut::<64>();
+        let (orig_chunks, _) = origins[..n_blocks * 64].as_chunks::<64>();
+        let (lum_chunks, _) = luminance[..n_blocks * 64].as_chunks::<64>();
+
+        let mut chunk_off = 0_usize;
+        while chunk_off < n_blocks {
+            let chunk_n = (n_blocks - chunk_off).min(64);
+            let mut nz = if chunk_off == 0
+                && chunk_n == n_blocks
+                && let Some(m) = nz_blocks
+            {
+                #[cfg(debug_assertions)]
+                {
+                    let mut chk = 0_u64;
+                    for i in 0..chunk_n {
+                        chk |= u64::from((rise[i] | fall[i]) != 0) << i;
+                    }
+                    debug_assert_eq!(m, chk, "record_tile_bs_simple nz_blocks mismatch");
+                }
+                m
+            } else {
+                let mut m = 0_u64;
+                for i in 0..chunk_n {
+                    m |= u64::from((rise[chunk_off + i] | fall[chunk_off + i]) != 0) << i;
+                }
+                m
+            };
+            while nz != 0 {
+                let i = nz.trailing_zeros() as usize;
+                nz &= nz - 1;
+                let block = chunk_off + i;
+                let mask = rise[block] | fall[block];
+                let g_blk = t_blk0 + block;
+                let bw = g_blk >> 6;
+                let bbit = 1_u64 << (g_blk & 63);
+                let ns = ns_words[block];
+                let sblk = &mut s_blocks[block];
+                let mut rs = sblk.run_strong;
+                let mut undo_pushed = false;
+                if ns != 0 {
+                    let (strong_new, weak_new) = if let Some(sb) = strong_words {
+                        let sbw = sb[block];
+                        (ns & sbw, ns & !sbw)
+                    } else {
+                        let sn = abs_diff_ge_mask_i32(
+                            &orig_chunks[block],
+                            &lum_chunks[block],
+                            thresh_u32,
+                            ns,
+                        );
+                        (sn, ns & !sn)
+                    };
+                    if strong_new != 0 {
+                        if HAS_UNDO {
+                            let old_any = sblk.off[0]
+                                | sblk.off[1]
+                                | sblk.off[2]
+                                | sblk.off[3]
+                                | sblk.off[4]
+                                | sblk.off[5];
+                            if (strong_new & old_any) != 0 {
+                                BitSlicedStrengthBand::push_undo_raw(
+                                    undo_vec,
+                                    undo_max_frame,
+                                    undo_blk_bmp,
+                                    undo_blk_overflow,
+                                    g_blk,
+                                    now,
+                                    ep,
+                                    sblk.off,
+                                    sblk.after_pause,
+                                );
+                                undo_pushed = true;
+                            }
+                        }
+                        let pn = pn_words[block];
+                        set_masks_u6(&mut sblk.off, strong_new, &now_cm);
+                        sblk.after_pause = (sblk.after_pause & !strong_new) | (pn & strong_new);
+                        rs = (rs & !weak_new) | strong_new;
+                        sblk.run_strong = rs;
+                        run_strong_nz[bw] |= bbit;
+                        if now > newest_strong {
+                            newest_strong = now;
+                        }
+                    } else if (rs & weak_new) != 0 {
+                        rs &= !weak_new;
+                        sblk.run_strong = rs;
+                        if rs == 0 {
+                            run_strong_nz[bw] &= !bbit;
+                        }
+                    }
+                    if weak_new != 0 {
+                        copy_masked_u32_64(
+                            &mut before_chunks[block],
+                            &orig_chunks[block],
+                            weak_new,
+                        );
+                    }
+                }
+                let cont = (mask & !ns) & !rs;
+                if cont != 0 {
+                    let newly_strong = abs_diff_ge_mask_i32(
+                        &before_chunks[block],
+                        &lum_chunks[block],
+                        thresh_u32,
+                        cont,
+                    );
+                    if newly_strong != 0 {
+                        sblk.run_strong = rs | newly_strong;
+                        run_strong_nz[bw] |= bbit;
+                        record_newly_strong_block::<HAS_UNDO>(
+                            sblk,
+                            newly_strong,
+                            g_blk,
+                            now,
+                            ep,
+                            undo_pushed,
+                            &mut newest_strong,
+                            undo_vec,
+                            undo_max_frame,
+                            undo_blk_bmp,
+                            undo_blk_overflow,
+                            bs_counter,
+                            parent_counter,
+                        );
+                    }
+                }
+            }
+            chunk_off += chunk_n;
+        }
+        bs_band.band_newest_strong = newest_strong;
+    }
+
+    /// Specialized simple-SDR bit-sliced tier update with 1-bit `run_strong` tracking
+    /// (zero `before` writes on strong starts, zero `old_slot`/`undo` branches when `!HAS_UNDO`).
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "const-specialized HAS_UNDO bit-sliced tier kernel with 1-bit run_strong tracking"
+    )]
+    fn record_band_bits_bs_simple<const HAS_UNDO: bool>(
+        thresh_u32: u32,
+        strong_slice: &mut [StrengthSlot],
+        before_slice: &mut [u32],
+        run_strong: &mut [u64],
+        rise: &[u64],
+        fall: &[u64],
+        new_start_words: &[u64],
+        paused_new_words: &[u64],
+        strong_bits: Option<&[u64]>,
+        origins: &[u32],
+        luminance: &[u32],
+        now: FrameNumber,
+        px_base: usize,
+        mut undo_log: Option<&mut Vec<(u32, u32, u32)>>,
+        find_run: impl Fn(usize, usize) -> Option<(FrameNumber, bool)>,
+    ) {
+        let now_even = StrengthSlot(now << 1);
+        for (block, (&rw, &fw)) in rise.iter().zip(fall).enumerate() {
+            let mask = rw | fw;
+            if mask == 0 {
+                continue;
+            }
+            let start = block * 64;
+            let ns = new_start_words[block];
+            let pn = paused_new_words[block];
+            let mut rs = run_strong[block];
+            if ns != 0 {
+                let strong64: &mut [StrengthSlot; 64] = (&mut strong_slice[start..start + 64])
+                    .try_into()
+                    .expect("64-pixel aligned block");
+                if let Some(sbw) = strong_bits.map(|sb| sb[block]) {
+                    let mut strong_new = ns & sbw;
+                    let mut weak_new = ns & !sbw;
+                    rs = (rs & !weak_new) | strong_new;
+                    if !HAS_UNDO && strong_new == !0_u64 && pn == 0 {
+                        strong64.fill(now_even);
+                    } else {
+                        while strong_new != 0 {
+                            let off = strong_new.trailing_zeros() as usize;
+                            strong_new &= strong_new - 1;
+                            let new_packed = (now << 1) | u32::from(((pn >> off) & 1) != 0);
+                            if HAS_UNDO {
+                                let old_packed = strong64[off].0;
+                                strong64[off] = StrengthSlot(new_packed);
+                                if let Some(log) = undo_log.as_deref_mut() {
+                                    #[expect(
+                                        clippy::cast_possible_truncation,
+                                        reason = "pixel index fits u32"
+                                    )]
+                                    log.push((
+                                        (px_base + start + off) as u32,
+                                        old_packed,
+                                        new_packed,
+                                    ));
+                                }
+                            } else {
+                                strong64[off] = StrengthSlot(new_packed);
+                            }
+                        }
+                    }
+                    if weak_new != 0 {
+                        let before64: &mut [u32; 64] = (&mut before_slice[start..start + 64])
+                            .try_into()
+                            .expect("64-pixel aligned block");
+                        let orig64: &[u32; 64] = origins[start..start + 64]
+                            .try_into()
+                            .expect("64-pixel aligned block");
+                        while weak_new != 0 {
+                            let off = weak_new.trailing_zeros() as usize;
+                            weak_new &= weak_new - 1;
+                            before64[off] = orig64[off];
+                        }
+                    }
+                } else {
+                    let before64: &mut [u32; 64] = (&mut before_slice[start..start + 64])
+                        .try_into()
+                        .expect("64-pixel aligned block");
+                    let orig64: &[u32; 64] = origins[start..start + 64]
+                        .try_into()
+                        .expect("64-pixel aligned block");
+                    let lum64: &[u32; 64] = luminance[start..start + 64]
+                        .try_into()
+                        .expect("64-pixel aligned block");
+                    let mut nm = ns;
+                    while nm != 0 {
+                        let off = nm.trailing_zeros() as usize;
+                        nm &= nm - 1;
+                        let bit = 1_u64 << off;
+                        let origin = orig64[off];
+                        if origin.abs_diff(lum64[off]) >= thresh_u32 {
+                            rs |= bit;
+                            let new_packed = (now << 1) | u32::from(((pn >> off) & 1) != 0);
+                            if HAS_UNDO {
+                                let old_packed = strong64[off].0;
+                                strong64[off] = StrengthSlot(new_packed);
+                                if let Some(log) = undo_log.as_deref_mut() {
+                                    #[expect(
+                                        clippy::cast_possible_truncation,
+                                        reason = "pixel index fits u32"
+                                    )]
+                                    log.push((
+                                        (px_base + start + off) as u32,
+                                        old_packed,
+                                        new_packed,
+                                    ));
+                                }
+                            } else {
+                                strong64[off] = StrengthSlot(new_packed);
+                            }
+                        } else {
+                            rs &= !bit;
+                            before64[off] = origin;
+                        }
+                    }
+                }
+            }
+            let mut cont = (mask & !ns) & !rs;
+            if cont != 0 {
+                let before64: &[u32; 64] = before_slice[start..start + 64]
+                    .try_into()
+                    .expect("64-pixel aligned block");
+                let lum64: &[u32; 64] = luminance[start..start + 64]
+                    .try_into()
+                    .expect("64-pixel aligned block");
+                while cont != 0 {
+                    let off = cont.trailing_zeros() as usize;
+                    cont &= cont - 1;
+                    if before64[off].abs_diff(lum64[off]) >= thresh_u32 {
+                        rs |= 1_u64 << off;
+                        if let Some((run, after_pause)) = find_run(block, off) {
+                            let local = start + off;
+                            let old_slot = strong_slice[local];
+                            if old_slot.strong_frame() != run {
+                                let new_packed = (run << 1) | u32::from(after_pause);
+                                let old_packed = old_slot.0;
+                                if new_packed != old_packed {
+                                    strong_slice[local] = StrengthSlot(new_packed);
+                                    if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                        #[expect(
+                                            clippy::cast_possible_truncation,
+                                            reason = "pixel index fits u32"
+                                        )]
+                                        log.push((
+                                            (px_base + local) as u32,
+                                            old_packed,
+                                            new_packed,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            run_strong[block] = rs;
+        }
+    }
+
+    /// Bit-sliced variant of [`Self::record_band_bits`]: consumes precomputed 64-pixel
+    /// `(new_start, paused_new)` masks straight from [`super::counting_bs::BitSlicedBand`]
+    /// without reading `HeadSlot`s, invoking `find_run(block, bit)` ONLY on rare weak
+    /// continuations that newly cross `limit`.
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "band-local SoA tier slices updated directly from bit-sliced new_start/paused_new masks"
+    )]
+    pub(crate) fn record_band_bits_bs(
+        limit: StrengthLimit,
+        strong_slice: &mut [StrengthSlot],
+        before_slice: &mut [u32],
+        run_strong: &mut [u64],
+        rise: &[u64],
+        fall: &[u64],
+        new_start_words: &[u64],
+        paused_new_words: &[u64],
+        strong_bits: Option<&[u64]>,
+        origins: &[u32],
+        luminance: &[u32],
+        now: FrameNumber,
+        mut undo: Option<DenseUndoLog<'_>>,
+        find_run: impl Fn(usize, usize) -> Option<(FrameNumber, bool)>,
+    ) {
+        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+        let change_limit = u64::from(limit.change_cd_m2) * units;
+        let strict = matches!(limit.comparison, crate::rule_set::Comparison::MoreThan);
+        if limit.bright_state_share.is_none()
+            && let Ok(change_u32) = u32::try_from(change_limit)
+            && !run_strong.is_empty()
+            && strong_slice.len().is_multiple_of(64)
+        {
+            let thresh_u32 = if strict {
+                change_u32.saturating_add(1)
+            } else {
+                change_u32
+            };
+            if let Some((px_base, log)) = undo {
+                Self::record_band_bits_bs_simple::<true>(
+                    thresh_u32,
+                    strong_slice,
+                    before_slice,
+                    run_strong,
+                    rise,
+                    fall,
+                    new_start_words,
+                    paused_new_words,
+                    strong_bits,
+                    origins,
+                    luminance,
+                    now,
+                    px_base,
+                    Some(log),
+                    find_run,
+                );
+            } else {
+                Self::record_band_bits_bs_simple::<false>(
+                    thresh_u32,
+                    strong_slice,
+                    before_slice,
+                    run_strong,
+                    rise,
+                    fall,
+                    new_start_words,
+                    paused_new_words,
+                    strong_bits,
+                    origins,
+                    luminance,
+                    now,
+                    0,
+                    None,
+                    find_run,
+                );
+            }
+            return;
+        }
+        let (share_from, share_num, share_den) = match limit.bright_state_share {
+            Some(share) => (
+                u64::from(share.darker_state_from_cd_m2) * units,
+                u64::from(share.numerator),
+                u64::from(share.denominator),
+            ),
+            None => (u64::MAX, 0, 1),
+        };
+        let mut write_strong = |local: usize, run: FrameNumber, after_pause: bool| {
+            let old_slot = strong_slice[local];
+            if old_slot.strong_frame() == run {
+                return;
+            }
+            let new_packed = (run << 1) | u32::from(after_pause);
+            let old_packed = old_slot.0;
+            if new_packed != old_packed {
+                strong_slice[local] = StrengthSlot(new_packed);
+                if let Some((px_base, log)) = undo.as_mut() {
+                    log.push((
+                        u32::try_from(*px_base + local).expect("pixel index fits u32"),
+                        old_packed,
+                        new_packed,
+                    ));
+                }
+            }
+        };
+        let exceeds = |before_lum: u32, lum: u32| -> bool {
+            let darker = u64::from(before_lum.min(lum));
+            let brighter = u64::from(before_lum.max(lum));
+            let change = brighter - darker;
+            if darker >= share_from {
+                let lhs = change * share_den;
+                let rhs = darker * share_num;
+                if strict { lhs > rhs } else { lhs >= rhs }
+            } else if strict {
+                change > change_limit
+            } else {
+                change >= change_limit
+            }
+        };
+        for (block, (&rw, &fw)) in rise.iter().zip(fall).enumerate() {
+            let mask = rw | fw;
+            if mask == 0 {
+                continue;
+            }
+            let start = block * 64;
+            let ns = new_start_words[block];
+            let pn = paused_new_words[block];
+            let mut rs = if block < run_strong.len() {
+                run_strong[block]
+            } else {
+                0
+            };
+            let mut nm = ns;
+            while nm != 0 {
+                let off = nm.trailing_zeros() as usize;
+                nm &= nm - 1;
+                let local = start + off;
+                let origin = origins[local];
+                if exceeds(origin, luminance[local]) {
+                    rs |= 1_u64 << off;
+                    write_strong(local, now, ((pn >> off) & 1) != 0);
+                } else {
+                    rs &= !(1_u64 << off);
+                    before_slice[local] = origin;
+                }
+            }
+            let mut cont = (mask & !ns) & !rs;
+            while cont != 0 {
+                let off = cont.trailing_zeros() as usize;
+                cont &= cont - 1;
+                let local = start + off;
+                if exceeds(before_slice[local], luminance[local]) {
+                    rs |= 1_u64 << off;
+                    if let Some((run, after_pause)) = find_run(block, off) {
+                        write_strong(local, run, after_pause);
+                    }
+                }
+            }
+            if block < run_strong.len() {
+                run_strong[block] = rs;
+            }
+        }
+    }
+
+    /// Like [`record_band`], reading compact 64-pixel `(rise, fall)` bitsets directly with
+    /// optional precomputed `strong_bits` (avoiding `origins`/`luminance`/`before` traffic when
+    /// `run == now`) and an SDR `u32` fast path.
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "band-local SoA tier slices, (rise, fall) bitsets, optional strong_bits, origins, luminance, parent ring and undo log"
+    )]
+    pub(crate) fn record_band_bits(
+        limit: StrengthLimit,
+        strong_slice: &mut [StrengthSlot],
+        before_slice: &mut [u32],
+        rise: &[u64],
+        fall: &[u64],
+        strong_bits: Option<&[u64]>,
         origins: &[u32],
         luminance: &[u32],
         place0: &[HeadSlot],
         uniform: &[bool],
+        parent_place0: Option<ParentPlace0<'_>>,
         now: FrameNumber,
+        mut undo: Option<DenseUndoLog<'_>>,
     ) {
-        for (block, directions) in transitions.chunks(64).enumerate() {
-            if directions.iter().all(Option::is_none) {
+        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+        let change_limit = u64::from(limit.change_cd_m2) * units;
+        let strict = matches!(limit.comparison, crate::rule_set::Comparison::MoreThan);
+        if limit.bright_state_share.is_none()
+            && let Ok(change_u32) = u32::try_from(change_limit)
+        {
+            let thresh_u32 = if strict {
+                change_u32.saturating_add(1)
+            } else {
+                change_u32
+            };
+            if let Some((px_base, log)) = undo {
+                Self::record_band_bits_simple::<true>(
+                    thresh_u32,
+                    strong_slice,
+                    before_slice,
+                    rise,
+                    fall,
+                    strong_bits,
+                    origins,
+                    luminance,
+                    place0,
+                    uniform,
+                    parent_place0,
+                    now,
+                    px_base,
+                    Some(log),
+                );
+            } else {
+                Self::record_band_bits_simple::<false>(
+                    thresh_u32,
+                    strong_slice,
+                    before_slice,
+                    rise,
+                    fall,
+                    strong_bits,
+                    origins,
+                    luminance,
+                    place0,
+                    uniform,
+                    parent_place0,
+                    now,
+                    0,
+                    None,
+                );
+            }
+            return;
+        }
+        let (share_from, share_num, share_den) = match limit.bright_state_share {
+            Some(share) => (
+                u64::from(share.darker_state_from_cd_m2) * units,
+                u64::from(share.numerator),
+                u64::from(share.denominator),
+            ),
+            None => (u64::MAX, 0, 1),
+        };
+        for (block, (&rw, &fw)) in rise.iter().zip(fall).enumerate() {
+            let mut mask = rw | fw;
+            if mask == 0 {
                 continue;
             }
             let start = block * 64;
-            let is_uniform = uniform[block];
-            let rep_run = place0[start].head;
-            for (offset, direction) in directions.iter().enumerate() {
-                if direction.is_none() {
-                    continue;
-                }
+            let (src_heads, src_uniform) = if let Some((p_heads, p_uni, detached, blk_base)) =
+                parent_place0
+                && (detached[(blk_base + block) >> 6] >> ((blk_base + block) & 63)) & 1 == 0
+            {
+                (p_heads, p_uni)
+            } else {
+                (place0, uniform)
+            };
+            let is_uniform = src_uniform[block];
+            let rep_run = src_heads[start].head;
+            while mask != 0 {
+                let offset = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
                 let local = start + offset;
                 let run_val = if is_uniform {
                     rep_run
                 } else {
-                    place0[local].head
+                    src_heads[local].head
                 };
                 let run = run_val.frame();
-                if run == now {
-                    before[local] = origins[local];
+                let before_lum = if before_slice.is_empty() {
+                    if run != now && strong_slice[local].strong_frame() == run {
+                        continue;
+                    }
+                    origins[local]
+                } else if run == now {
+                    let origin = origins[local];
+                    before_slice[local] = origin;
+                    origin
+                } else {
+                    if strong_slice[local].strong_frame() == run {
+                        continue;
+                    }
+                    before_slice[local]
+                };
+                let lum = luminance[local];
+                let darker = u64::from(before_lum.min(lum));
+                let brighter = u64::from(before_lum.max(lum));
+                let change = brighter - darker;
+                let exceeded = if darker >= share_from {
+                    let lhs = change * share_den;
+                    let rhs = darker * share_num;
+                    if strict { lhs > rhs } else { lhs >= rhs }
+                } else if strict {
+                    change > change_limit
+                } else {
+                    change >= change_limit
+                };
+                if exceeded {
+                    let new_packed = (run << 1) | u32::from(run_val.started_after_a_pause());
+                    let old_packed = strong_slice[local].0;
+                    if new_packed != old_packed {
+                        strong_slice[local] = StrengthSlot(new_packed);
+                        if let Some((px_base, log)) = undo.as_mut() {
+                            log.push((
+                                u32::try_from(*px_base + local).expect("pixel index fits u32"),
+                                old_packed,
+                                new_packed,
+                            ));
+                        }
+                    }
                 }
-                let darker = before[local].min(luminance[local]);
-                let brighter = before[local].max(luminance[local]);
-                if limit.is_exceeded(darker, brighter) {
-                    strong[local] = run;
-                    after_pause[local] = run_val.started_after_a_pause();
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "specialized simple-threshold band update without per-pixel uniform/undo branches"
+    )]
+    fn record_band_bits_simple<const HAS_UNDO: bool>(
+        thresh_u32: u32,
+        strong_slice: &mut [StrengthSlot],
+        before_slice: &mut [u32],
+        rise: &[u64],
+        fall: &[u64],
+        strong_bits: Option<&[u64]>,
+        origins: &[u32],
+        luminance: &[u32],
+        place0: &[HeadSlot],
+        uniform: &[bool],
+        parent_place0: Option<ParentPlace0<'_>>,
+        now: FrameNumber,
+        px_base: usize,
+        mut undo_log: Option<&mut Vec<(u32, u32, u32)>>,
+    ) {
+        for (block, (&rw, &fw)) in rise.iter().zip(fall).enumerate() {
+            let mut mask = rw | fw;
+            if mask == 0 {
+                continue;
+            }
+            let start = block * 64;
+            let (src_heads, src_uniform) = if let Some((p_heads, p_uni, detached, blk_base)) =
+                parent_place0
+                && (detached[(blk_base + block) >> 6] >> ((blk_base + block) & 63)) & 1 == 0
+            {
+                (p_heads, p_uni)
+            } else {
+                (place0, uniform)
+            };
+            let sb_word = strong_bits.map(|sb| sb[block]);
+            if src_uniform[block] {
+                let rep_run = src_heads[start].head;
+                let run = rep_run.frame();
+                let new_packed = (run << 1) | u32::from(rep_run.started_after_a_pause());
+                if run == now {
+                    if let Some(sbw) = sb_word {
+                        let mut strong_m = mask & sbw;
+                        while strong_m != 0 {
+                            let local = start + strong_m.trailing_zeros() as usize;
+                            strong_m &= strong_m - 1;
+                            let old_packed = strong_slice[local].0;
+                            if new_packed != old_packed {
+                                strong_slice[local] = StrengthSlot(new_packed);
+                                if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                    log.push((
+                                        u32::try_from(px_base + local)
+                                            .expect("pixel index fits u32"),
+                                        old_packed,
+                                        new_packed,
+                                    ));
+                                }
+                            }
+                        }
+                        let mut weak_m = mask & !sbw;
+                        while weak_m != 0 {
+                            let local = start + weak_m.trailing_zeros() as usize;
+                            weak_m &= weak_m - 1;
+                            before_slice[local] = origins[local];
+                        }
+                    } else {
+                        while mask != 0 {
+                            let local = start + mask.trailing_zeros() as usize;
+                            mask &= mask - 1;
+                            let origin = origins[local];
+                            before_slice[local] = origin;
+                            if origin.abs_diff(luminance[local]) >= thresh_u32 {
+                                let old_packed = strong_slice[local].0;
+                                if new_packed != old_packed {
+                                    strong_slice[local] = StrengthSlot(new_packed);
+                                    if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                        log.push((
+                                            u32::try_from(px_base + local)
+                                                .expect("pixel index fits u32"),
+                                            old_packed,
+                                            new_packed,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    while mask != 0 {
+                        let local = start + mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        if strong_slice[local].strong_frame() == run {
+                            continue;
+                        }
+                        if before_slice[local].abs_diff(luminance[local]) >= thresh_u32 {
+                            let old_packed = strong_slice[local].0;
+                            if new_packed != old_packed {
+                                strong_slice[local] = StrengthSlot(new_packed);
+                                if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                    log.push((
+                                        u32::try_from(px_base + local)
+                                            .expect("pixel index fits u32"),
+                                        old_packed,
+                                        new_packed,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some(sbw) = sb_word {
+                while mask != 0 {
+                    let offset = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let local = start + offset;
+                    let run_val = src_heads[local].head;
+                    let run = run_val.frame();
+                    if run == now {
+                        if (sbw >> offset) & 1 != 0 {
+                            let new_packed =
+                                (run << 1) | u32::from(run_val.started_after_a_pause());
+                            let old_packed = strong_slice[local].0;
+                            if new_packed != old_packed {
+                                strong_slice[local] = StrengthSlot(new_packed);
+                                if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                    log.push((
+                                        u32::try_from(px_base + local)
+                                            .expect("pixel index fits u32"),
+                                        old_packed,
+                                        new_packed,
+                                    ));
+                                }
+                            }
+                        } else {
+                            before_slice[local] = origins[local];
+                        }
+                        continue;
+                    }
+                    if strong_slice[local].strong_frame() == run {
+                        continue;
+                    }
+                    if before_slice[local].abs_diff(luminance[local]) >= thresh_u32 {
+                        let new_packed = (run << 1) | u32::from(run_val.started_after_a_pause());
+                        let old_packed = strong_slice[local].0;
+                        if new_packed != old_packed {
+                            strong_slice[local] = StrengthSlot(new_packed);
+                            if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                log.push((
+                                    u32::try_from(px_base + local).expect("pixel index fits u32"),
+                                    old_packed,
+                                    new_packed,
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else {
+                while mask != 0 {
+                    let offset = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let local = start + offset;
+                    let run_val = src_heads[local].head;
+                    let run = run_val.frame();
+                    let before_lum = if run == now {
+                        let origin = origins[local];
+                        before_slice[local] = origin;
+                        origin
+                    } else {
+                        if strong_slice[local].strong_frame() == run {
+                            continue;
+                        }
+                        before_slice[local]
+                    };
+                    if before_lum.abs_diff(luminance[local]) >= thresh_u32 {
+                        let new_packed = (run << 1) | u32::from(run_val.started_after_a_pause());
+                        let old_packed = strong_slice[local].0;
+                        if new_packed != old_packed {
+                            strong_slice[local] = StrengthSlot(new_packed);
+                            if HAS_UNDO && let Some(log) = undo_log.as_deref_mut() {
+                                log.push((
+                                    u32::try_from(px_base + local).expect("pixel index fits u32"),
+                                    old_packed,
+                                    new_packed,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "band-local SoA tier slices, transition masks, counter heads, and optional undo log"
+    )]
+    pub(crate) fn record_band(
+        limit: StrengthLimit,
+        strong_slice: &mut [StrengthSlot],
+        before_slice: &mut [u32],
+        transitions: &[Option<Direction>],
+        tr_masks: Option<&[u64]>,
+        origins: &[u32],
+        luminance: &[u32],
+        place0: &[HeadSlot],
+        uniform: &[bool],
+        parent_place0: Option<ParentPlace0<'_>>,
+        now: FrameNumber,
+        mut undo: Option<DenseUndoLog<'_>>,
+    ) {
+        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+        let change_limit = u64::from(limit.change_cd_m2) * units;
+        let strict = matches!(limit.comparison, crate::rule_set::Comparison::MoreThan);
+        let (share_from, share_num, share_den) = match limit.bright_state_share {
+            Some(share) => (
+                u64::from(share.darker_state_from_cd_m2) * units,
+                u64::from(share.numerator),
+                u64::from(share.denominator),
+            ),
+            None => (u64::MAX, 0, 1),
+        };
+        for (block, directions) in transitions.chunks(64).enumerate() {
+            let mut mask = if let Some(masks) = tr_masks {
+                let m = masks[block];
+                if m == 0 {
+                    continue;
+                }
+                m
+            } else {
+                if directions.iter().all(Option::is_none) {
+                    continue;
+                }
+                super::detection::transitions_mask(directions)
+            };
+            let start = block * 64;
+            let (src_heads, src_uniform) = if let Some((p_heads, p_uni, detached, blk_base)) =
+                parent_place0
+                && (detached[(blk_base + block) >> 6] >> ((blk_base + block) & 63)) & 1 == 0
+            {
+                (p_heads, p_uni)
+            } else {
+                (place0, uniform)
+            };
+            let is_uniform = src_uniform[block];
+            let rep_run = src_heads[start].head;
+            while mask != 0 {
+                let offset = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let local = start + offset;
+                let run_val = if is_uniform {
+                    rep_run
+                } else {
+                    src_heads[local].head
+                };
+                let run = run_val.frame();
+                let before_lum = if before_slice.is_empty() {
+                    if run != now && strong_slice[local].strong_frame() == run {
+                        continue;
+                    }
+                    origins[local]
+                } else if run == now {
+                    let origin = origins[local];
+                    before_slice[local] = origin;
+                    origin
+                } else {
+                    if strong_slice[local].strong_frame() == run {
+                        continue;
+                    }
+                    before_slice[local]
+                };
+                let lum = luminance[local];
+                let darker = u64::from(before_lum.min(lum));
+                let brighter = u64::from(before_lum.max(lum));
+                let change = brighter - darker;
+                let exceeded = if darker >= share_from {
+                    let lhs = change * share_den;
+                    let rhs = darker * share_num;
+                    if strict { lhs > rhs } else { lhs >= rhs }
+                } else if strict {
+                    change > change_limit
+                } else {
+                    change >= change_limit
+                };
+                if exceeded {
+                    let new_packed = (run << 1) | u32::from(run_val.started_after_a_pause());
+                    let old_packed = strong_slice[local].0;
+                    if new_packed != old_packed {
+                        strong_slice[local] = StrengthSlot(new_packed);
+                        if let Some((px_base, log)) = undo.as_mut() {
+                            log.push((
+                                u32::try_from(*px_base + local).expect("pixel index fits u32"),
+                                old_packed,
+                                new_packed,
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -137,13 +1879,60 @@ impl RunStrengths {
         now: FrameNumber,
         bands: &Bands,
     ) {
-        // Keep all three histories in the same band; a wrong offset reads another pixel's run.
+        // Keep the strength history in the same band; a wrong offset reads another pixel's run.
         // See docs/adr/0276-record-relaxed-tier-strength-on-row-bands.md.
+        self.ensure_dense_synced();
+        self.run_strong.fill(0);
         let limit = self.limit;
+        let same_origin_run = self.same_origin_run && self.before.is_empty();
+        if same_origin_run {
+            let jobs: Vec<_> = bands
+                .of_mut(&mut self.strong)
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    if band_any.is_some_and(|flags| !flags[index]) {
+                        return None;
+                    }
+                    Some((index, item))
+                })
+                .collect();
+            bands.run(jobs, |(index, strong_band)| {
+                let first = Bands::first_row(index) * bands.width();
+                for (block, directions) in transitions[first..][..strong_band.len()]
+                    .chunks(64)
+                    .enumerate()
+                {
+                    if directions.iter().all(Option::is_none) {
+                        continue;
+                    }
+                    let start = block * 64;
+                    for (offset, direction) in directions.iter().enumerate() {
+                        if direction.is_none() {
+                            continue;
+                        }
+                        let local = start + offset;
+                        let pixel = first + local;
+                        let run = counter.run_frame(pixel, 0);
+                        if run != now && strong_band[local].strong_frame() == run {
+                            continue;
+                        }
+                        let before_lum = origins[pixel];
+                        let lum = luminance[pixel];
+                        let darker = before_lum.min(lum);
+                        let brighter = before_lum.max(lum);
+                        if limit.is_exceeded(darker, brighter) {
+                            strong_band[local] = StrengthSlot(
+                                (run << 1) | u32::from(counter.started_after_a_pause(pixel, 0)),
+                            );
+                        }
+                    }
+                }
+            });
+            return;
+        }
         let jobs: Vec<_> = bands
-            .of_mut(&mut self.before)
-            .zip(bands.of_mut(&mut self.strong))
-            .zip(bands.of_mut(&mut self.strong_after_a_pause))
+            .of_mut(&mut self.strong)
+            .zip(bands.of_mut(&mut self.before))
             .enumerate()
             .filter_map(|(index, item)| {
                 if band_any.is_some_and(|flags| !flags[index]) {
@@ -152,9 +1941,12 @@ impl RunStrengths {
                 Some((index, item))
             })
             .collect();
-        bands.run(jobs, |(index, ((before, strong), after_pause))| {
+        bands.run(jobs, |(index, (strong_band, before_band))| {
             let first = Bands::first_row(index) * bands.width();
-            for (block, directions) in transitions[first..][..before.len()].chunks(64).enumerate() {
+            for (block, directions) in transitions[first..][..strong_band.len()]
+                .chunks(64)
+                .enumerate()
+            {
                 if directions.iter().all(Option::is_none) {
                     continue;
                 }
@@ -166,15 +1958,24 @@ impl RunStrengths {
                     let local = start + offset;
                     let pixel = first + local;
                     let run = counter.run_frame(pixel, 0);
-                    if run == now {
-                        before[local] = origins[pixel];
-                    }
+                    let before_lum = if run == now {
+                        let origin = origins[pixel];
+                        before_band[local] = origin;
+                        origin
+                    } else {
+                        if strong_band[local].strong_frame() == run {
+                            continue;
+                        }
+                        before_band[local]
+                    };
                     // A later member can lie on either side of where the run began.
-                    let darker = before[local].min(luminance[pixel]);
-                    let brighter = before[local].max(luminance[pixel]);
+                    let lum = luminance[pixel];
+                    let darker = before_lum.min(lum);
+                    let brighter = before_lum.max(lum);
                     if limit.is_exceeded(darker, brighter) {
-                        strong[local] = run;
-                        after_pause[local] = counter.started_after_a_pause(pixel, 0);
+                        strong_band[local] = StrengthSlot(
+                            (run << 1) | u32::from(counter.started_after_a_pause(pixel, 0)),
+                        );
                     }
                 }
             }
@@ -214,7 +2015,7 @@ impl RunStrengths {
                     empty,
                     |flashing, pixel, column, row| {
                         flashing.run_started |= counter.run_frame(pixel, 0) == now;
-                        if self.strong[pixel] >= window_from {
+                        if self.strong[pixel].strong_frame() >= window_from {
                             flashing.strong.include(column, row);
                         }
                     },
@@ -240,15 +2041,15 @@ impl RunStrengths {
                     flashing.run_started_without_pauses |= started
                         && has_runs_without_pauses
                         && counter.run_counts_under(pixel, 0, RunReadings::WITHOUT_PAUSES);
-                    let strong = self.strong[pixel];
+                    let slot = self.strong[pixel];
+                    let strong = slot.strong_frame();
                     if strong >= window_from {
                         // A strong run that started after a pause is no run
                         // under the lenient reading: its members continue a
                         // run older than the window, which is no strong run
                         // of the window. A newer strong run would have taken
                         // its place here.
-                        let strong_without_pauses =
-                            has_runs_without_pauses && !self.strong_after_a_pause[pixel];
+                        let strong_without_pauses = has_runs_without_pauses && !slot.after_pause();
                         flashing.strong.include(column, row);
                         flashing.strong.count_under([
                             true,
@@ -344,15 +2145,611 @@ mod tests {
                         "origin: {threads}/{now}/{pixel}"
                     );
                     assert_eq!(
-                        strengths.strong[pixel], strong,
+                        strengths.strong[pixel].strong_frame(),
+                        strong,
                         "strength: {threads}/{now}/{pixel}"
                     );
                     assert_eq!(
-                        strengths.strong_after_a_pause[pixel],
+                        strengths.strong[pixel].after_pause(),
                         now == 20 && group != 0,
                         "pause: {threads}/{now}/{pixel}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn abs_diff_ge_mask_i32_matches_scalar_all_densities() {
+        let mut state: u64 = 0x1234_5678_9ABC_DEF1;
+        let mut next_u64 = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+
+        let max_light = 1_u32 << 30;
+        let thresholds = [
+            0_u32,
+            1,
+            40 * 65_536,
+            40 * 65_536 + 1,
+            1 << 29,
+            max_light,
+            max_light + 1,
+            i32::MAX.cast_unsigned(),
+        ];
+        let mut masks = vec![
+            0_u64,
+            1,
+            1_u64 << 63,
+            0x0000_0000_0000_000F,
+            0x0000_0000_0000_001F,
+            0x0000_FFFF_0000_0000,
+            0xFFFF_0000_0003_0005,
+            0x0001_0003_0007_FFFF,
+            !0_u64,
+        ];
+        for _ in 0..32 {
+            masks.push(next_u64());
+        }
+
+        for &thresh in &thresholds {
+            let mut lhs = [0_u32; 64];
+            let mut rhs = [0_u32; 64];
+            for idx in 0..64 {
+                match idx % 8 {
+                    0 => {
+                        lhs[idx] = 0;
+                        rhs[idx] = thresh.min(max_light);
+                    }
+                    1 => {
+                        lhs[idx] = thresh.min(max_light);
+                        rhs[idx] = 0;
+                    }
+                    2 => {
+                        lhs[idx] = 100_000;
+                        rhs[idx] = 100_000_u32
+                            .saturating_add(thresh.saturating_sub(1))
+                            .min(max_light);
+                    }
+                    3 => {
+                        lhs[idx] = max_light;
+                        rhs[idx] = max_light.saturating_sub(thresh);
+                    }
+                    _ => {
+                        lhs[idx] =
+                            u32::try_from(next_u64() % u64::from(max_light + 1)).expect("fits u32");
+                        rhs[idx] =
+                            u32::try_from(next_u64() % u64::from(max_light + 1)).expect("fits u32");
+                    }
+                }
+            }
+            for &mask in &masks {
+                let got = abs_diff_ge_mask_i32(&lhs, &rhs, thresh, mask);
+                let mut expected = 0_u64;
+                for idx in 0..64 {
+                    if ((mask >> idx) & 1) != 0 && lhs[idx].abs_diff(rhs[idx]) >= thresh {
+                        expected |= 1_u64 << idx;
+                    }
+                }
+                assert_eq!(got, expected, "thresh={thresh} mask={mask:#x}");
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "end-to-end verification of record_tile_bs_simple across sparse, dense, twin, and undo paths"
+    )]
+    fn record_tile_bs_simple_matches_scalar_and_undo() {
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let unit = 65_536_u32;
+        let blocks = 4_usize;
+        let pixels = blocks * 64;
+        let mut parent_bs = BitSlicedBand::new(pixels);
+        let mut child_bs = BitSlicedBand::new(pixels);
+        // Blocks 0, 2 attached to parent; blocks 1, 3 detached in child.
+        let detached = [0b1010_u64];
+
+        let mut tier_band = BitSlicedStrengthBand::new(blocks);
+        let mut before = vec![0_u32; pixels];
+        // Ground-truth per-frame strong state for verifying `strong_masks_at` undo!
+        let mut ref_strong_frame = vec![0_u32; pixels];
+        let mut ref_after_pause = vec![false; pixels];
+        let mut ref_before = vec![0_u32; pixels];
+        let mut ref_run_start = vec![0_u32; pixels];
+        let mut ref_run_paused = vec![false; pixels];
+        let mut snapshots: Vec<(FrameNumber, FrameNumber, Vec<u32>, Vec<bool>)> = Vec::new();
+
+        // Batch frames 1..=25 (with a pause gap at frame 15!).
+        let frames: &[(FrameNumber, FrameNumber)] = &[
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+            (15, 10),
+            (16, 10),
+            (17, 10),
+            (18, 10),
+        ];
+        parent_bs.begin_batch_frames(1, 18, 1);
+        child_bs.begin_batch_frames(1, 18, 1);
+        tier_band.begin_batch_frames(1, 18);
+
+        let mut prev_wf = 1_u32;
+        for (step, &(now, wf)) in frames.iter().enumerate() {
+            let mut rise = [0_u64; 4];
+            let mut fall = [0_u64; 4];
+            let mut ns_words = [0_u64; 4];
+            let mut pn_words = [0_u64; 4];
+            let mut origins = vec![10 * unit; pixels];
+            let mut lum = vec![10 * unit; pixels];
+
+            match now {
+                1 => {
+                    // Block 0: all 64 start weak; Block 1: 16-px quarter weak + 16-px strong;
+                    // Block 2: 32 start weak; Block 3: 1 pixel starts weak.
+                    rise[0] = !0_u64;
+                    rise[1] = 0x0000_FFFF_0000_FFFF;
+                    rise[2] = 0x0000_0000_FFFF_FFFF;
+                    rise[3] = 1_u64 << 7;
+                    lum.fill(30 * unit); // +20 cd/m2 (weak)
+                    lum[96..112].fill(80 * unit); // +70 cd/m2 (strong)
+                }
+                2 => {
+                    // Block 0: upper half starts new weak run on frame 2; lower half continues from frame 1 and crosses 40!
+                    // Block 1: quarter 0 continues from frame 1 and crosses 40!
+                    // Block 2: single pixel continues and crosses 40!
+                    // Block 3: single pixel continues and crosses 40!
+                    fall[0] = 0xFFFF_FFFF_0000_0000;
+                    rise[0] = 0x0000_0000_FFFF_FFFF;
+                    rise[1] = 0x0000_0000_0000_FFFF;
+                    rise[2] = 1_u64 << 5;
+                    rise[3] = 1_u64 << 7;
+                    lum[0..32].fill(60 * unit); // +50 cd/m2 -> newly_strong (32 pixels from frame 1!)
+                    origins[32..64].fill(30 * unit);
+                    lum[32..64].fill(20 * unit); // weak new falling run
+                    lum[64..80].fill(70 * unit); // newly_strong (16 pixels from frame 1)
+                    lum[128 + 5] = 65 * unit; // single-pixel newly_strong
+                    lum[192 + 7] = 75 * unit; // single-pixel newly_strong
+                }
+                3 => {
+                    // Block 0: pixels 0..16 start strong new run (overwriting frame 1 -> tests strong_new undo!),
+                    // pixels 32..64 continue weak run from frame 2 and cross 40 (multi-frame newly_strong!).
+                    fall[0] = 0xFFFF_FFFF_0000_FFFF;
+                    origins[0..16].fill(60 * unit);
+                    lum[0..16].fill(0); // -60 cd/m2 (strong new!)
+                    lum[32..64].fill(100 * unit); // |30 - 100| = 70 (newly_strong from frame 2!)
+                }
+                15 => {
+                    // After pause (wf jumped from 1 to 10): weak paused runs start on blocks 0 & 1.
+                    rise[0] = 0x00FF_00FF_00FF_00FF;
+                    rise[1] = 0xFFFF_FFFF_0000_0000;
+                    for p in 0..pixels {
+                        origins[p] = 20 * unit;
+                        lum[p] = 45 * unit; // +25 cd/m2 (weak, paused)
+                    }
+                }
+                16 => {
+                    // Continuations of paused runs cross 40 on blocks 0 & 1 (testing paused_mask in for_each_current_run_mask!).
+                    rise[0] = 0x00FF_00FF_00FF_00FF;
+                    rise[1] = 0xFFFF_FFFF_0000_0000;
+                    lum.fill(90 * unit); // |20 - 90| = 70 (newly_strong, paused!)
+                }
+                17 => {
+                    // Strong new runs overwrite prior paused strong runs on block 0.
+                    fall[0] = 0x000F_000F_000F_000F;
+                    for p in 0..pixels {
+                        origins[p] = 90 * unit;
+                        lum[p] = 10 * unit;
+                    }
+                }
+                _ => {
+                    // Quiet frames or mild weak transitions.
+                    rise[2] = 0x0F0F_0000_0000_0000;
+                    for p in 128..192 {
+                        origins[p] = 50 * unit;
+                        lum[p] = 60 * unit;
+                    }
+                }
+            }
+
+            let mut p_delta = [0_i32; 11];
+            let mut c_delta = [0_i32; 11];
+            for blk in 0..blocks {
+                let is_det = ((detached[0] >> blk) & 1) != 0;
+                let (ns, pn, _) = if is_det {
+                    child_bs.record_block::<11>(
+                        blk,
+                        rise[blk],
+                        fall[blk],
+                        now,
+                        prev_wf,
+                        wf,
+                        &mut c_delta,
+                    )
+                } else {
+                    parent_bs.record_block::<11>(
+                        blk,
+                        rise[blk],
+                        fall[blk],
+                        now,
+                        prev_wf,
+                        wf,
+                        &mut p_delta,
+                    )
+                };
+                ns_words[blk] = ns;
+                pn_words[blk] = pn;
+            }
+            parent_bs.cur_wf = wf;
+            parent_bs.last_now = now;
+            child_bs.cur_wf = wf;
+            child_bs.last_now = now;
+            prev_wf = wf;
+
+            // Update ground truth.
+            for blk in 0..blocks {
+                let m = rise[blk] | fall[blk];
+                for bit in 0..64 {
+                    if ((m >> bit) & 1) == 0 {
+                        continue;
+                    }
+                    let px = blk * 64 + bit;
+                    let is_ns = ((ns_words[blk] >> bit) & 1) != 0;
+                    let is_pn = ((pn_words[blk] >> bit) & 1) != 0;
+                    let before_lum = if is_ns {
+                        ref_run_start[px] = now;
+                        ref_run_paused[px] = is_pn;
+                        ref_before[px] = origins[px];
+                        origins[px]
+                    } else {
+                        if ref_strong_frame[px] == ref_run_start[px] && ref_run_start[px] != 0 {
+                            continue;
+                        }
+                        ref_before[px]
+                    };
+                    let darker = before_lum.min(lum[px]);
+                    let brighter = before_lum.max(lum[px]);
+                    if limit.is_exceeded(darker, brighter) {
+                        ref_strong_frame[px] = ref_run_start[px];
+                        ref_after_pause[px] = ref_run_paused[px];
+                    }
+                }
+            }
+
+            // Exercise HAS_UNDO=false on step 0 and HAS_UNDO=true on subsequent steps.
+            if step == 0 {
+                RunStrengths::record_tile_bs_simple::<false, false>(
+                    limit,
+                    &mut tier_band,
+                    &mut before,
+                    0,
+                    &rise,
+                    &fall,
+                    None,
+                    &ns_words,
+                    &pn_words,
+                    None,
+                    true,
+                    &origins,
+                    &lum,
+                    now,
+                    wf,
+                    &child_bs,
+                    Some((&parent_bs, &detached)),
+                );
+            } else {
+                RunStrengths::record_tile_bs_simple::<true, false>(
+                    limit,
+                    &mut tier_band,
+                    &mut before,
+                    0,
+                    &rise,
+                    &fall,
+                    None,
+                    &ns_words,
+                    &pn_words,
+                    None,
+                    true,
+                    &origins,
+                    &lum,
+                    now,
+                    wf,
+                    &child_bs,
+                    Some((&parent_bs, &detached)),
+                );
+            }
+
+            // Check live `strong_masks_live` immediately after each frame!
+            for blk in 0..blocks {
+                let (got_sm, got_swo) = tier_band.strong_masks_live(blk, !0_u64, !0_u64, wf);
+                let mut exp_sm = 0_u64;
+                let mut exp_swo = 0_u64;
+                for bit in 0..64 {
+                    let px = blk * 64 + bit;
+                    if ref_strong_frame[px] >= wf {
+                        exp_sm |= 1_u64 << bit;
+                        if !ref_after_pause[px] {
+                            exp_swo |= 1_u64 << bit;
+                        }
+                    }
+                }
+                assert_eq!(got_sm, exp_sm, "live sm mismatch at now={now} blk={blk}");
+                assert_eq!(got_swo, exp_swo, "live swo mismatch at now={now} blk={blk}");
+            }
+            snapshots.push((now, wf, ref_strong_frame.clone(), ref_after_pause.clone()));
+        }
+
+        // Verify historical `strong_masks_at` against every saved frame snapshot via undo!
+        for (target_f, target_wf, exp_sf, exp_ap) in &snapshots {
+            for blk in 0..blocks {
+                let (got_sm, got_swo) =
+                    tier_band.strong_masks_at(blk, !0_u64, !0_u64, *target_f, *target_wf);
+                let mut exp_sm = 0_u64;
+                let mut exp_swo = 0_u64;
+                for bit in 0..64 {
+                    let px = blk * 64 + bit;
+                    if exp_sf[px] >= *target_wf {
+                        exp_sm |= 1_u64 << bit;
+                        if !exp_ap[px] {
+                            exp_swo |= 1_u64 << bit;
+                        }
+                    }
+                }
+                assert_eq!(
+                    got_sm, exp_sm,
+                    "historical sm mismatch at target_f={target_f} blk={blk}"
+                );
+                assert_eq!(
+                    got_swo, exp_swo,
+                    "historical swo mismatch at target_f={target_f} blk={blk}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "differential test proving Wave 150 #3B SAME_ORIGIN_RUN matches full before_band"
+    )]
+    fn wave150_nhk_ae_same_origin_run_3b_matches_full_before_band() {
+        let unit = crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: crate::rule_set::Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let thresh_u32 = 40 * unit + 1;
+        let blocks = 4_usize;
+        let pixels = blocks * 64;
+        let mut bs_counter = BitSlicedBand::new(pixels);
+        let mut ref_band = BitSlicedStrengthBand::new(blocks);
+        let mut fast_band = BitSlicedStrengthBand::new(blocks);
+        let mut before_ref = vec![0_u32; pixels];
+
+        // Track AdjacentExtrema-style constant-origin runs per pixel:
+        // origin only changes on direction reversal (ns == 1 and direction flips).
+        let mut dir_rising = vec![false; pixels];
+        let mut has_dir = vec![false; pixels];
+        let mut cur_origin = vec![20 * unit; pixels];
+        let mut cur_lum = vec![20 * unit; pixels];
+
+        let frames: &[(FrameNumber, FrameNumber)] = &[
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+            (6, 1),
+            (7, 1),
+            (18, 12), // pause gap!
+            (19, 12),
+            (20, 12),
+            (21, 13),
+            (22, 14),
+        ];
+        bs_counter.begin_batch_frames(1, 22, 1);
+        ref_band.begin_batch_frames(1, 22);
+        fast_band.begin_batch_frames(1, 22);
+
+        let mut prev_wf = 1_u32;
+        let mut seed = 0x3B_150_u32;
+        let mut snapshots: Vec<(FrameNumber, FrameNumber)> = Vec::new();
+        for (step, &(now, wf)) in frames.iter().enumerate() {
+            let mut rise = [0_u64; 4];
+            let mut fall = [0_u64; 4];
+            let mut strong_bits = [0_u64; 4];
+            let mut origins = vec![0_u32; pixels];
+            let mut lum = vec![0_u32; pixels];
+
+            // Frame 4 is an all-weak frame (zero strong bits!) to exercise the 1-branch tile skip
+            // when `!any_strong_turns && !has_run_strong_in` as well as clearing `run_strong`.
+            for px in 0..pixels {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let [a, b, _, _] = seed.to_le_bytes();
+                let blk = px >> 6;
+                let bit = 1_u64 << (px & 63);
+                if now == 4 && blk >= 2 {
+                    continue;
+                }
+                if a.is_multiple_of(4) {
+                    continue;
+                }
+                let want_rise = if now == 4 {
+                    !dir_rising[px]
+                } else if !has_dir[px] {
+                    (b & 1) != 0
+                } else if b.is_multiple_of(4) {
+                    !dir_rising[px]
+                } else {
+                    dir_rising[px]
+                };
+                if !has_dir[px] || want_rise != dir_rising[px] {
+                    // Reversal -> new origin is previous extreme `cur_lum[px]`.
+                    cur_origin[px] = cur_lum[px];
+                    dir_rising[px] = want_rise;
+                    has_dir[px] = true;
+                }
+                let delta_cd = if now == 4 {
+                    25_u32 // weak
+                } else if b.is_multiple_of(8) {
+                    55_u32 // strong immediately
+                } else {
+                    22_u32 // gradual step: weak on 1st frame, crosses 40 on continuation!
+                };
+                let next_lum = if want_rise {
+                    cur_lum[px].saturating_add(delta_cd * unit).min(300 * unit)
+                } else {
+                    cur_lum[px].saturating_sub(delta_cd * unit)
+                };
+                if next_lum.abs_diff(cur_origin[px]) < 20 * unit {
+                    continue;
+                }
+                cur_lum[px] = next_lum;
+                origins[px] = cur_origin[px];
+                lum[px] = next_lum;
+                if want_rise {
+                    rise[blk] |= bit;
+                } else {
+                    fall[blk] |= bit;
+                }
+                if next_lum.abs_diff(cur_origin[px]) >= thresh_u32 {
+                    strong_bits[blk] |= bit;
+                }
+            }
+            let any_strong = strong_bits.iter().any(|&w| w != 0);
+            let mut ns_words = [0_u64; 4];
+            let mut pn_words = [0_u64; 4];
+            let mut delta = [0_i32; 11];
+            for blk in 0..blocks {
+                let (ns, pn, _) = bs_counter
+                    .record_block::<11>(blk, rise[blk], fall[blk], now, prev_wf, wf, &mut delta);
+                ns_words[blk] = ns;
+                pn_words[blk] = pn;
+            }
+            bs_counter.cur_wf = wf;
+            bs_counter.last_now = now;
+            prev_wf = wf;
+
+            if step == 0 {
+                RunStrengths::record_tile_bs_simple::<false, false>(
+                    limit,
+                    &mut ref_band,
+                    &mut before_ref,
+                    0,
+                    &rise,
+                    &fall,
+                    None,
+                    &ns_words,
+                    &pn_words,
+                    Some(&strong_bits),
+                    any_strong,
+                    &origins,
+                    &lum,
+                    now,
+                    wf,
+                    &bs_counter,
+                    None,
+                );
+                RunStrengths::record_tile_bs_simple::<false, true>(
+                    limit,
+                    &mut fast_band,
+                    &mut [],
+                    0,
+                    &rise,
+                    &fall,
+                    None,
+                    &ns_words,
+                    &pn_words,
+                    Some(&strong_bits),
+                    any_strong,
+                    &[],
+                    &[],
+                    now,
+                    wf,
+                    &bs_counter,
+                    None,
+                );
+            } else {
+                RunStrengths::record_tile_bs_simple::<true, false>(
+                    limit,
+                    &mut ref_band,
+                    &mut before_ref,
+                    0,
+                    &rise,
+                    &fall,
+                    None,
+                    &ns_words,
+                    &pn_words,
+                    Some(&strong_bits),
+                    any_strong,
+                    &origins,
+                    &lum,
+                    now,
+                    wf,
+                    &bs_counter,
+                    None,
+                );
+                RunStrengths::record_tile_bs_simple::<true, true>(
+                    limit,
+                    &mut fast_band,
+                    &mut [],
+                    0,
+                    &rise,
+                    &fall,
+                    None,
+                    &ns_words,
+                    &pn_words,
+                    Some(&strong_bits),
+                    any_strong,
+                    &[],
+                    &[],
+                    now,
+                    wf,
+                    &bs_counter,
+                    None,
+                );
+            }
+
+            assert_eq!(
+                fast_band.blocks, ref_band.blocks,
+                "blocks mismatch at now={now}"
+            );
+            assert_eq!(
+                fast_band.band_newest_strong, ref_band.band_newest_strong,
+                "band_newest_strong mismatch at now={now}"
+            );
+            assert_eq!(
+                fast_band.run_strong_nz, ref_band.run_strong_nz,
+                "run_strong_nz mismatch at now={now}"
+            );
+            for blk in 0..blocks {
+                assert_eq!(
+                    fast_band.strong_masks_live(blk, !0_u64, !0_u64, wf),
+                    ref_band.strong_masks_live(blk, !0_u64, !0_u64, wf),
+                    "live strong masks mismatch at now={now} blk={blk}"
+                );
+            }
+            snapshots.push((now, wf));
+        }
+
+        for &(target_f, target_wf) in &snapshots {
+            for blk in 0..blocks {
+                assert_eq!(
+                    fast_band.strong_masks_at(blk, !0_u64, !0_u64, target_f, target_wf),
+                    ref_band.strong_masks_at(blk, !0_u64, !0_u64, target_f, target_wf),
+                    "historical strong masks mismatch at target_f={target_f} blk={blk}"
+                );
             }
         }
     }

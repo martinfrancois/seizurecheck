@@ -4,6 +4,7 @@
 mod lattice;
 
 use super::super::scan::LEAST_PAIRS;
+use super::super::scan_q::{BoundPlane, EdgeQ, FastRowMajorQ, PlaneView};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::flash::detection::FastCritical;
 use crate::rule_set::CriticalDifference;
@@ -166,14 +167,88 @@ impl LineRuns {
 }
 
 /// Exact fast reject for [`LineScan::read_slice_into_raw`]: a raw plateau run
-/// requires strictly more than `2 * LEAST_PAIRS` (at least 5) transitions
+/// requires strictly more than `2 * LEAST_PAIRS` (at least 11) transitions
 /// alternating between the exact same two `u32` levels that reach `critical`.
 #[inline]
+#[expect(
+    clippy::too_many_lines,
+    reason = "4-wide SSE2 pre-filter and alternating 2-level plateau run check stay inline together"
+)]
 pub(in crate::pattern) fn has_possible_plateau_run(
     samples: &[u32],
     critical: CriticalDifference,
 ) -> bool {
     const MIN_EDGES: usize = 2 * LEAST_PAIRS + 1;
+    let n = samples.len();
+    if n <= MIN_EDGES {
+        return false;
+    }
+    // Branchless 4-wide SSE2 necessary-condition filter: every plateau edge is a direct
+    // adjacent jump `|samples[i] - samples[i - 1]| >= min_change`. On SDR/HDR luminances
+    // (`< 2^30`), `i32` difference cannot overflow and rejects >99.9% of rows with zero
+    // branch mispredictions.
+    let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+    let abs_min = u64::from(critical.least_change_cd_m2) * units;
+    let min_change_u64 = match (
+        critical.bright_state_contrast,
+        critical.darker_state_below_cd_m2,
+    ) {
+        (None, _) => abs_min,
+        (Some(mc), Some(cutoff)) if mc.denominator > 0 => {
+            let bright_min =
+                (2_u128 * u128::from(cutoff) * u128::from(units) * u128::from(mc.numerator))
+                    / u128::from(mc.denominator);
+            abs_min.min(u64::try_from(bright_min).unwrap_or(u64::MAX))
+        }
+        _ => 0,
+    };
+    #[expect(
+        clippy::needless_bitwise_bool,
+        reason = "branchless bitwise logic preserves SSE2 auto-vectorization"
+    )]
+    if min_change_u64 > 0 && min_change_u64 < (1_u64 << 30) {
+        #[expect(clippy::cast_possible_truncation, reason = "checked < 2^30")]
+        let change_m1 = (min_change_u64 - 1) as i32;
+        let neg_change_m1 = -change_m1;
+        let a_slice = &samples[..n - 1];
+        let b_slice = &samples[1..];
+        let pairs = n - 1;
+        let n8 = pairs & !7;
+        let mut or_acc = [0_u32; 4];
+        let mut hits = [0_u32; 4];
+        let mut i = 0_usize;
+        while i < n8 {
+            let a: &[u32; 8] = a_slice[i..i + 8].try_into().unwrap();
+            let b: &[u32; 8] = b_slice[i..i + 8].try_into().unwrap();
+            for k in 0..4 {
+                let a0 = a[k];
+                let b0 = b[k];
+                or_acc[k] |= a0 | b0;
+                let d0 = a0.cast_signed().wrapping_sub(b0.cast_signed());
+                let h0 = u32::from((d0 > change_m1) | (d0 < neg_change_m1));
+                let a1 = a[k + 4];
+                let b1 = b[k + 4];
+                or_acc[k] |= a1 | b1;
+                let d1 = a1.cast_signed().wrapping_sub(b1.cast_signed());
+                let h1 = u32::from((d1 > change_m1) | (d1 < neg_change_m1));
+                hits[k] += h0 + h1;
+            }
+            i += 8;
+        }
+        let mut or_all = or_acc[0] | or_acc[1] | or_acc[2] | or_acc[3];
+        let mut hit_all = hits[0] + hits[1] + hits[2] + hits[3];
+        while i < pairs {
+            let a0 = a_slice[i];
+            let b0 = b_slice[i];
+            or_all |= a0 | b0;
+            let d0 = a0.cast_signed().wrapping_sub(b0.cast_signed());
+            hit_all += u32::from((d0 > change_m1) | (d0 < neg_change_m1));
+            i += 1;
+        }
+        if (or_all & 0xC000_0000) == 0 && (hit_all as usize) < MIN_EDGES {
+            return false;
+        }
+    }
     let Some((&first, rest)) = samples.split_first() else {
         return false;
     };
@@ -205,6 +280,92 @@ pub(in crate::pattern) fn has_possible_plateau_run(
         } else {
             edges = 1;
             pair_state = 0;
+        }
+        prev = last;
+        last = value;
+    }
+    false
+}
+
+/// Sound necessary-condition filter on biased-`i16` (`lum >> 8`) samples for
+/// [`has_possible_plateau_run`]: every true `u32` plateau run with minimum jump `M`
+/// has `|q(hi) - q(lo)| >= (M >> 8)` and at least `2 * LEAST_PAIRS + 1` alternating
+/// 2-level transitions in `i16`. Returns `true` whenever a `u32` plateau run is possible.
+#[inline]
+pub(in crate::pattern) fn has_possible_plateau_run_q(
+    samples_q: &[i16],
+    critical: CriticalDifference,
+) -> bool {
+    const MIN_EDGES: usize = 2 * LEAST_PAIRS + 1;
+    let len = samples_q.len();
+    if len <= MIN_EDGES {
+        return false;
+    }
+    let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
+    let abs_min = u64::from(critical.least_change_cd_m2) * units;
+    let min_change_u64 = match (
+        critical.bright_state_contrast,
+        critical.darker_state_below_cd_m2,
+    ) {
+        (None, _) => abs_min,
+        (Some(mc), Some(cutoff)) if mc.denominator > 0 => {
+            let bright_min =
+                (2_u128 * u128::from(cutoff) * u128::from(units) * u128::from(mc.numerator))
+                    / u128::from(mc.denominator);
+            abs_min.min(u64::try_from(bright_min).unwrap_or(u64::MAX))
+        }
+        _ => 0,
+    };
+    let min_change_q = min_change_u64 >> 8;
+    if min_change_q == 0 || min_change_q > u64::from(u16::MAX) {
+        return true;
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "checked 1..=u16::MAX")]
+    let min_q_i32 = min_change_q as i32;
+    let a_slice = &samples_q[..len - 1];
+    let b_slice = &samples_q[1..];
+    let pairs = len - 1;
+    let n8 = pairs & !7;
+    let mut hits = 0_usize;
+    let mut idx = 0_usize;
+    while idx < n8 {
+        let left: &[i16; 8] = a_slice[idx..idx + 8].try_into().unwrap();
+        let right: &[i16; 8] = b_slice[idx..idx + 8].try_into().unwrap();
+        for lane in 0..8 {
+            let diff = (i32::from(left[lane]) - i32::from(right[lane])).abs();
+            hits += usize::from(diff >= min_q_i32);
+        }
+        idx += 8;
+    }
+    while idx < pairs {
+        let diff = (i32::from(a_slice[idx]) - i32::from(b_slice[idx])).abs();
+        hits += usize::from(diff >= min_q_i32);
+        idx += 1;
+    }
+    if hits < MIN_EDGES {
+        return false;
+    }
+    let Some((&first, rest)) = samples_q.split_first() else {
+        return false;
+    };
+    let mut prev = first;
+    let mut last = first;
+    let mut edges = 0_usize;
+    let mut pair_ok = false;
+    for &value in rest {
+        if value == last {
+            continue;
+        }
+        if value == prev {
+            if pair_ok {
+                edges += 1;
+                if edges >= MIN_EDGES {
+                    return true;
+                }
+            }
+        } else {
+            edges = 1;
+            pair_ok = (i32::from(value) - i32::from(last)).abs() >= min_q_i32;
         }
         prev = last;
         last = value;
@@ -358,6 +519,12 @@ impl LineScan {
         match_history(&mut self.next, previous, frame, from);
         core::mem::swap(previous, &mut self.next);
     }
+
+    fn has_raw_runs(&mut self, samples: &[u32], critical: CriticalDifference) -> bool {
+        self.raw.clear();
+        self.read_slice_into_raw(samples, critical);
+        !self.raw.is_empty()
+    }
 }
 
 fn match_history(current: &mut LineRuns, previous: &LineRuns, frame: u32, from: u32) {
@@ -402,6 +569,11 @@ pub(super) struct PlateauMotion {
     pub(super) has_any_runs: bool,
     /// Whether `claim` currently holds any non-zero byte.
     pub(super) has_any_claim: bool,
+    /// Whether `claim` writes were deferred on a `history_only` frame and must be rebuilt
+    /// before `claim` is read.
+    pub(super) claim_stale: bool,
+    /// Most recent `from` frame cutoff passed to `observe*`, used by [`Self::ensure_claims`].
+    last_from: u32,
 }
 
 /// The bit of [`PlateauMotion::claim`] that a row sets.
@@ -726,17 +898,374 @@ pub(super) fn possible_cross_active(
         .any(|x| x)
 }
 
+/// [`PlaneView`]-aware wrapper for [`possible_cross_active`]: when `view.plane_q` is present,
+/// rejects non-plateau active rows/columns directly on `2 B/px` `plane_q` and decodes exact `u32`
+/// samples via `view.oracle` only for surviving candidates.
+#[expect(
+    clippy::too_many_lines,
+    reason = "plane view, geometry, rule, worker pool, active row/col bitsets and optional block envelopes"
+)]
+pub(super) fn possible_cross_active_view(
+    view: PlaneView<'_>,
+    width: usize,
+    critical: CriticalDifference,
+    bands: &Bands,
+    active_rows: &[u64],
+    active_cols: &[u64],
+    block_ranges: Option<&[(u32, u32)]>,
+) -> bool {
+    let Some(pq) = view.plane_q else {
+        if let super::super::scan_q::ExactLuminance::Plane(plane) = view.oracle {
+            return possible_cross_active(
+                plane,
+                width,
+                critical,
+                bands,
+                active_rows,
+                active_cols,
+                block_ranges,
+            );
+        }
+        let mut materialized = Vec::new();
+        let plane = view.oracle.materialize_into(&mut materialized);
+        return possible_cross_active(
+            plane,
+            width,
+            critical,
+            bands,
+            active_rows,
+            active_cols,
+            block_ranges,
+        );
+    };
+    if active_rows.iter().all(|&w| w == 0) || active_cols.iter().all(|&w| w == 0) {
+        return false;
+    }
+    let height = pq.len() / width;
+    let min_edges = 2 * LEAST_PAIRS + 1;
+    let block_cols = width.div_ceil(BAND_ROWS);
+    let block_rows = height.div_ceil(BAND_ROWS);
+    let mut active_band_jobs: Vec<(usize, &[i16])> = Vec::new();
+    for (by, band_slice) in pq.chunks(width * BAND_ROWS).enumerate() {
+        let r0 = by * BAND_ROWS;
+        let r1 = (r0 + BAND_ROWS).min(height);
+        let any_row_active = (r0..r1).any(|r| (active_rows[r / 64] & (1_u64 << (r % 64))) != 0);
+        if !any_row_active {
+            continue;
+        }
+        if let Some(ranges) = block_ranges
+            && super::super::scan::block_row_edge_ub(ranges, width, block_cols, by, critical)
+                < min_edges
+        {
+            continue;
+        }
+        active_band_jobs.push((by, band_slice));
+    }
+    if active_band_jobs.is_empty() {
+        return false;
+    }
+    let col_block_ok: Option<Vec<bool>> = block_ranges.map(|ranges| {
+        (0..block_cols)
+            .map(|bx| {
+                let c0 = bx * BAND_ROWS;
+                let c1 = (c0 + BAND_ROWS).min(width);
+                let any_col = (c0..c1).any(|c| (active_cols[c / 64] & (1_u64 << (c % 64))) != 0);
+                any_col
+                    && super::super::scan::block_col_edge_ub(
+                        ranges, height, block_cols, block_rows, bx, critical,
+                    ) >= min_edges
+            })
+            .collect()
+    });
+    if col_block_ok
+        .as_ref()
+        .is_some_and(|ok| ok.iter().all(|&v| !v))
+    {
+        return false;
+    }
+    let oracle = view.oracle;
+    let band_hits: Vec<Vec<(usize, Range<usize>)>> = bands.run_scratch(
+        active_band_jobs,
+        || {
+            (
+                LineScan::default(),
+                Vec::<u32>::new(),
+                Vec::<[u8; 3]>::new(),
+            )
+        },
+        |(scan, row_u32, rgb_buf), (by, band_slice)| {
+            let mut hits = Vec::new();
+            let r0 = by * BAND_ROWS;
+            for (offset, samples_q) in band_slice.chunks_exact(width).enumerate() {
+                let row = r0 + offset;
+                if (active_rows[row / 64] & (1_u64 << (row % 64))) == 0 {
+                    continue;
+                }
+                if !has_possible_plateau_run_q(samples_q, critical) {
+                    continue;
+                }
+                let samples = oracle.row_slice(row, width, row_u32, rgb_buf);
+                scan.raw.clear();
+                scan.read_slice_into_raw(samples, critical);
+                for run in &scan.raw.runs {
+                    let positions = &scan.raw.positions[run.range()];
+                    hits.push((
+                        row,
+                        positions[0] as usize..*positions.last().unwrap() as usize,
+                    ));
+                }
+            }
+            hits
+        },
+    );
+    let mut row_ranges: Vec<Vec<Range<usize>>> = Vec::new();
+    let mut col_candidates = vec![0_u64; active_cols.len()];
+    let mut any_hit = false;
+    for hits in band_hits {
+        for (row, range) in hits {
+            if !any_hit {
+                row_ranges.resize_with(height, Vec::new);
+                any_hit = true;
+            }
+            let start = range.start;
+            let end = range.end;
+            row_ranges[row].push(range);
+            for c in start..end {
+                if (active_cols[c / 64] & (1_u64 << (c % 64))) != 0 {
+                    col_candidates[c / 64] |= 1_u64 << (c % 64);
+                }
+            }
+        }
+    }
+    if !any_hit {
+        return false;
+    }
+    let mut col_groups: Vec<(usize, Vec<usize>)> = Vec::new();
+    for bx in 0..block_cols {
+        if col_block_ok.as_ref().is_some_and(|ok| !ok[bx]) {
+            continue;
+        }
+        let c0 = bx * BAND_ROWS;
+        let c1 = (c0 + BAND_ROWS).min(width);
+        let cols: Vec<usize> = (c0..c1)
+            .filter(|&c| (col_candidates[c / 64] & (1_u64 << (c % 64))) != 0)
+            .collect();
+        if !cols.is_empty() {
+            col_groups.push((c0, cols));
+        }
+    }
+    if col_groups.is_empty() {
+        return false;
+    }
+    let row_ranges = &row_ranges;
+    bands
+        .run_scratch(
+            col_groups,
+            || (LineScan::default(), Vec::<i16>::new(), Vec::<u32>::new()),
+            |(scan, col_q, col_u32), (_c0, cols)| {
+                for col in cols {
+                    col_q.clear();
+                    col_q.extend(pq.chunks_exact(width).map(|r| r[col]));
+                    if !has_possible_plateau_run_q(col_q, critical) {
+                        continue;
+                    }
+                    col_u32.clear();
+                    col_u32.reserve(height);
+                    for y in 0..height {
+                        col_u32.push(oracle.get(y * width + col));
+                    }
+                    scan.raw.clear();
+                    scan.read_slice_into_raw(col_u32, critical);
+                    if scan.raw.runs.iter().any(|run| {
+                        let positions = &scan.raw.positions[run.range()];
+                        let r_start = positions[0] as usize;
+                        let r_end = *positions.last().unwrap() as usize;
+                        row_ranges[r_start..r_end]
+                            .iter()
+                            .flatten()
+                            .any(|r| r.contains(&col))
+                    }) {
+                        return true;
+                    }
+                }
+                false
+            },
+        )
+        .into_iter()
+        .any(|x| x)
+}
+
 /// A frame without raw runs breaks every correspondence with earlier stripes.
-pub(crate) fn clears_plateau(plane: &[u32], critical: CriticalDifference, bands: &Bands) -> bool {
-    let mut probe = PlateauMotion::default();
-    probe.observe(plane, critical, 1, 1, bands);
-    !probe.has_any_runs
+///
+/// Probes 3 representative rows (`height / 2`, `height / 4`, `0`) directly from `plane`'s
+/// exact-row oracle before materializing an `8.3 MiB` `Vec<u32>` or touching `bands`.
+pub(crate) fn clears_plateau(
+    plane: &BoundPlane,
+    critical: CriticalDifference,
+    bands: &Bands,
+) -> bool {
+    let width = bands.width();
+    if width == 0 || plane.len() == 0 {
+        return true;
+    }
+    let height = plane.len() / width;
+    let oracle = plane.as_view().oracle;
+    let mut row_buf = Vec::new();
+    let mut rgb_buf = Vec::new();
+    let mut scan = LineScan::default();
+    let mut prev_y = usize::MAX;
+    for y in [height / 2, height / 4, 0] {
+        if y >= height || y == prev_y {
+            continue;
+        }
+        prev_y = y;
+        let samples = oracle.row_slice(y, width, &mut row_buf, &mut rgb_buf);
+        scan.raw.clear();
+        scan.read_slice_into_raw(samples, critical);
+        if !scan.raw.is_empty() {
+            return false;
+        }
+    }
+    let mat = plane.materialize_u32(bands);
+    clears_plateau_slice(&mat, critical, bands)
+}
+
+/// Full row+column plateau check over an already-materialized `u32` luminance plane.
+pub(crate) fn clears_plateau_slice(
+    plane: &[u32],
+    critical: CriticalDifference,
+    bands: &Bands,
+) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+
+    let width = bands.width();
+    if width == 0 || plane.is_empty() {
+        return true;
+    }
+    let height = plane.len() / width;
+    let found = AtomicBool::new(false);
+    let row_jobs: Vec<&[u32]> = bands.of(plane).collect();
+    bands.run_scratch(row_jobs, LineScan::default, |scan, band_slice| {
+        if found.load(AtomicOrdering::Relaxed) {
+            return;
+        }
+        let mut prev: Option<&[u32]> = None;
+        for samples in band_slice.chunks_exact(width) {
+            if prev == Some(samples) {
+                continue;
+            }
+            prev = Some(samples);
+            scan.raw.clear();
+            scan.read_slice_into_raw(samples, critical);
+            if !scan.raw.is_empty() {
+                found.store(true, AtomicOrdering::Relaxed);
+                return;
+            }
+        }
+    });
+    if found.load(AtomicOrdering::Relaxed) {
+        return false;
+    }
+    let col_groups: Vec<usize> = (0..width.div_ceil(BAND_ROWS)).collect();
+    bands.run_scratch(
+        col_groups,
+        || (Vec::<u32>::new(), LineScan::default()),
+        |(gathered, scan), group| {
+            if found.load(AtomicOrdering::Relaxed) {
+                return;
+            }
+            let first_col = group * BAND_ROWS;
+            let count = (width - first_col).min(BAND_ROWS);
+            let need = count * height;
+            if gathered.len() < need {
+                gathered.resize(need, 0);
+            }
+            let gathered = &mut gathered[..need];
+            super::super::scan::gather_columns(plane, width, first_col, gathered);
+            for offset in 0..count {
+                if found.load(AtomicOrdering::Relaxed) {
+                    return;
+                }
+                let col_samples = &gathered[offset * height..(offset + 1) * height];
+                if offset > 0 && col_samples == &gathered[(offset - 1) * height..offset * height] {
+                    continue;
+                }
+                scan.raw.clear();
+                scan.read_slice_into_raw(col_samples, critical);
+                if !scan.raw.is_empty() {
+                    found.store(true, AtomicOrdering::Relaxed);
+                    return;
+                }
+            }
+        },
+    );
+    !found.load(AtomicOrdering::Relaxed)
 }
 
 impl PlateauMotion {
-    /// Clears runs and claims for a frame that cannot contain any critical edge.
-    pub(super) fn observe_empty(&mut self, pixels: usize) {
+    /// Whether `claim` may hold non-zero bytes or is stale from a `history_only` frame.
+    pub(super) const fn has_claim_or_stale(&self) -> bool {
+        self.has_any_claim || self.claim_stale
+    }
+
+    /// Materializes `self.claim` from `self.lines` if prior `history_only` frames deferred claim
+    /// writes. No-op when `self.claim` is already up to date.
+    pub(super) fn ensure_claims(&mut self, pixels: usize, bands: &Bands) {
+        if !self.claim_stale {
+            if self.claim.len() != pixels {
+                self.claim.resize(pixels, 0);
+            }
+            return;
+        }
         self.claim.resize(pixels, 0);
+        if !self.has_any_runs {
+            self.claim.fill(0);
+            self.has_any_claim = false;
+            self.claim_stale = false;
+            return;
+        }
+        let from = self.last_from;
+        let [rows, columns] = &self.lines;
+        let mut any_turned = rows
+            .iter()
+            .any(|line| line.runs.iter().any(|run| run.turned_since(from)));
+        let mut turned_columns = Vec::new();
+        for (col, line) in columns.iter().enumerate() {
+            if line.runs.iter().any(|run| run.turned_since(from)) {
+                any_turned = true;
+                turned_columns.push(col);
+            }
+        }
+        if !any_turned {
+            self.claim.fill(0);
+            self.has_any_claim = false;
+            self.claim_stale = false;
+            return;
+        }
+        let width = bands.width();
+        let jobs = bands
+            .of_mut(&mut self.claim)
+            .zip(rows.chunks(BAND_ROWS))
+            .enumerate()
+            .collect();
+        let claimed = bands.run(jobs, |(band, (claim, lines))| {
+            let first_row = Bands::first_row(band);
+            claim.fill(0);
+            let mut any = false;
+            for (previous, of_row) in lines.iter().zip(claim.chunks_mut(width)) {
+                any |= claim_row(of_row, previous, from);
+            }
+            for &column in &turned_columns {
+                any |= claim_column(claim, &columns[column], column, width, first_row, from);
+            }
+            any
+        });
+        self.has_any_claim = claimed.contains(&true);
+        self.claim_stale = false;
+    }
+
+    /// Clears runs and claims for a frame that cannot contain any critical edge.
+    pub(super) fn observe_empty(&mut self, pixels: usize, history_only: bool) {
         if self.has_any_runs {
             for axis in &mut self.lines {
                 for line in axis {
@@ -745,16 +1274,40 @@ impl PlateauMotion {
             }
             self.has_any_runs = false;
         }
-        if self.has_any_claim {
-            self.claim.fill(0);
+        if history_only {
+            self.claim_stale |= self.has_any_claim || self.claim.len() != pixels;
             self.has_any_claim = false;
+            return;
         }
+        let must_zero = self.has_any_claim || self.claim_stale;
+        self.claim.resize(pixels, 0);
+        if must_zero {
+            self.claim.fill(0);
+        }
+        self.has_any_claim = false;
+        self.claim_stale = false;
     }
 
     /// Updates runs and claims for a frame whose luminance plane is identical
     /// to the frame immediately before it.
-    pub(super) fn observe_repeat(&mut self, from: u32, bands: &Bands) {
+    pub(super) fn observe_repeat(
+        &mut self,
+        pixels: usize,
+        from: u32,
+        history_only: bool,
+        bands: &Bands,
+    ) {
+        self.last_from = from;
         if !self.has_any_runs {
+            if !history_only && (self.claim_stale || self.claim.len() != pixels) {
+                let must_zero = self.has_any_claim || self.claim_stale;
+                self.claim.resize(pixels, 0);
+                if must_zero {
+                    self.claim.fill(0);
+                }
+                self.has_any_claim = false;
+                self.claim_stale = false;
+            }
             return;
         }
         let mut any_expired = false;
@@ -781,22 +1334,33 @@ impl PlateauMotion {
                 }
                 if line_turned {
                     any_turned = true;
-                    if axis_index == 1 {
+                    if !history_only && axis_index == 1 {
                         turned_columns.push(line_index);
                     }
                 }
             }
         }
-        if !any_expired {
-            return;
-        }
-        if !any_turned {
-            if self.has_any_claim {
-                self.claim.fill(0);
+        if history_only {
+            if any_expired || any_turned || self.has_any_claim || self.claim.len() != pixels {
+                self.claim_stale = true;
                 self.has_any_claim = false;
             }
             return;
         }
+        if !any_expired && !self.claim_stale && self.claim.len() == pixels {
+            return;
+        }
+        if !any_turned {
+            let must_zero = self.has_any_claim || self.claim_stale;
+            self.claim.resize(pixels, 0);
+            if must_zero {
+                self.claim.fill(0);
+            }
+            self.has_any_claim = false;
+            self.claim_stale = false;
+            return;
+        }
+        self.claim.resize(pixels, 0);
         let width = bands.width();
         let [rows, columns] = &self.lines;
         let jobs = bands
@@ -817,6 +1381,7 @@ impl PlateauMotion {
             any
         });
         self.has_any_claim = claimed.contains(&true);
+        self.claim_stale = false;
     }
 
     /// Reads every row and every column of `plane` on the threads of `bands`: the columns in
@@ -824,6 +1389,7 @@ impl PlateauMotion {
     /// own pixels. A line reads only its own samples and its own runs of the frame before, and a
     /// claim is the union of a row's and a column's bit, so no claim depends on the number of
     /// threads, see `docs/adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md`.
+    #[cfg(test)]
     pub(super) fn observe(
         &mut self,
         plane: &[u32],
@@ -832,21 +1398,40 @@ impl PlateauMotion {
         from: u32,
         bands: &Bands,
     ) {
-        self.observe_with_dedup(plane, critical, frame, from, bands, true);
+        self.observe_with_dedup(plane, critical, frame, from, false, bands, true);
     }
 
+    /// Like [`Self::observe`], skipping per-pixel `claim` writes when `history_only` is true.
+    pub(super) fn observe_maybe_history(
+        &mut self,
+        plane: &[u32],
+        critical: CriticalDifference,
+        frame: u32,
+        from: u32,
+        history_only: bool,
+        bands: &Bands,
+    ) {
+        self.observe_with_dedup(plane, critical, frame, from, history_only, bands, true);
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "plateau state, frame luminance, rule, bounds, history_only flag, pool and dedup toggle"
+    )]
     fn observe_with_dedup(
         &mut self,
         plane: &[u32],
         critical: CriticalDifference,
         frame: u32,
         from: u32,
+        history_only: bool,
         bands: &Bands,
         dedup: bool,
     ) {
+        self.last_from = from;
         let width = bands.width();
         let height = plane.len() / width;
-        self.claim.resize(plane.len(), 0);
         let [rows, columns] = &mut self.lines;
         rows.resize_with(height, LineRuns::default);
         columns.resize_with(width, LineRuns::default);
@@ -883,7 +1468,7 @@ impl PlateauMotion {
                         from,
                     );
                     any_runs |= !previous.is_empty();
-                    if previous.runs.iter().any(|run| run.turned_since(from)) {
+                    if !history_only && previous.runs.iter().any(|run| run.turned_since(from)) {
                         turned.push(first_col + offset);
                     }
                 }
@@ -893,11 +1478,50 @@ impl PlateauMotion {
         let mut turned = Vec::new();
         let mut any_runs = false;
         for (group_turned, group_runs) in col_results {
-            turned.extend(group_turned);
+            if !history_only {
+                turned.extend(group_turned);
+            }
             any_runs |= group_runs;
         }
+        if history_only {
+            let jobs = rows.chunks_mut(BAND_ROWS).enumerate().collect();
+            let row_runs = bands.run_scratch(jobs, LineScan::default, |scan, (band, lines)| {
+                let first_row = Bands::first_row(band);
+                let mut band_runs = false;
+                for offset in 0..lines.len() {
+                    let row = first_row + offset;
+                    let row_samples = &plane[row * width..(row + 1) * width];
+                    let same_samples = dedup
+                        && offset > 0
+                        && row_samples == &plane[(row - 1) * width..row * width];
+                    let (done, rest) = lines.split_at_mut(offset);
+                    let previous = &mut rest[0];
+                    scan.observe_line(
+                        row_samples,
+                        same_samples,
+                        dedup.then(|| done.last()).flatten(),
+                        previous,
+                        critical,
+                        frame,
+                        from,
+                    );
+                    band_runs |= !previous.is_empty();
+                }
+                band_runs
+            });
+            for band_runs in row_runs {
+                any_runs |= band_runs;
+            }
+            self.has_any_runs = any_runs;
+            if any_runs || self.has_any_claim || self.claim.len() != plane.len() {
+                self.claim_stale = true;
+            }
+            self.has_any_claim = false;
+            return;
+        }
         let columns = &*columns;
-        let had_claim = self.has_any_claim;
+        let must_zero_claim = self.has_any_claim || self.claim_stale;
+        self.claim.resize(plane.len(), 0);
         let jobs = bands
             .of_mut(&mut self.claim)
             .zip(rows.chunks_mut(BAND_ROWS))
@@ -906,7 +1530,7 @@ impl PlateauMotion {
         let row_results =
             bands.run_scratch(jobs, LineScan::default, |scan, (band, (claim, lines))| {
                 let first_row = Bands::first_row(band);
-                if had_claim {
+                if must_zero_claim {
                     claim.fill(0);
                 }
                 let mut band_runs = false;
@@ -945,7 +1569,654 @@ impl PlateauMotion {
         }
         self.has_any_runs = any_runs;
         self.has_any_claim = any_claim;
+        self.claim_stale = false;
     }
+
+    /// `rm_q`-gated equivalent of [`Self::observe`]: proves zero raw plateau runs on non-ambiguous
+    /// rows and columns whose `rm_q` lane lacks the 4-extreme alternating signature (or whose group
+    /// was skipped with `edge_ub < 2 * LEAST_PAIRS + 1`), skipping `gather_columns` and
+    /// `observe_line` on those lines while preserving 100% bit-exact state and claims.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "plateau state, exact luminance plane, rule, frame bounds, history_only flag, worker pool and pre-scanned rm_q"
+    )]
+    pub(super) fn observe_with_rm_q(
+        &mut self,
+        plane: &[u32],
+        critical: CriticalDifference,
+        frame: u32,
+        from: u32,
+        history_only: bool,
+        bands: &Bands,
+        rm_q: &FastRowMajorQ,
+        use_peer: bool,
+    ) {
+        let width = bands.width();
+        let height = plane.len() / width;
+        let Some((row_cand, col_cand)) =
+            plateau_candidates_from_rm_q(plane, width, height, rm_q, use_peer, critical)
+        else {
+            self.last_from = from;
+            self.observe_empty(plane.len(), history_only);
+            return;
+        };
+        self.observe_with_candidates(
+            plane,
+            critical,
+            frame,
+            from,
+            history_only,
+            bands,
+            &row_cand,
+            &col_cand,
+        );
+    }
+
+    /// Advances bounded flat-stripe motion using precomputed candidate row/column masks from
+    /// [`plateau_candidates_from_rm_q`].
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "plateau state, exact luminance plane, rule, frame bounds, history_only flag, worker pool and candidate row/col masks"
+    )]
+    pub(super) fn observe_with_candidates(
+        &mut self,
+        plane: &[u32],
+        critical: CriticalDifference,
+        frame: u32,
+        from: u32,
+        history_only: bool,
+        bands: &Bands,
+        row_cand: &[bool],
+        col_cand: &[bool],
+    ) {
+        self.last_from = from;
+        let width = bands.width();
+        let height = plane.len() / width;
+        let any_row_cand = !row_cand.is_empty();
+        let any_col_cand = !col_cand.is_empty();
+        if !any_row_cand && !any_col_cand {
+            self.observe_empty(plane.len(), history_only);
+            return;
+        }
+        let had_runs = self.has_any_runs;
+        let [rows, columns] = &mut self.lines;
+        rows.resize_with(height, LineRuns::default);
+        columns.resize_with(width, LineRuns::default);
+        let mut turned = Vec::new();
+        let mut any_runs = false;
+        if any_col_cand {
+            let col_cand_ref = col_cand;
+            let groups: Vec<_> = columns
+                .chunks_mut(BAND_ROWS)
+                .enumerate()
+                .filter(|(group, lines)| {
+                    let first_col = group * BAND_ROWS;
+                    let has_cand = col_cand_ref[first_col..first_col + lines.len()]
+                        .iter()
+                        .any(|&c| c);
+                    has_cand || (had_runs && lines.iter().any(|l| !l.is_empty()))
+                })
+                .collect();
+            let col_results = if groups.is_empty() {
+                Vec::new()
+            } else {
+                bands.run_scratch(
+                    groups,
+                    || (Vec::<u32>::new(), LineScan::default()),
+                    |(gathered, scan), (group, lines)| {
+                        let first_col = group * BAND_ROWS;
+                        let count = lines.len();
+                        let cand_count = col_cand_ref[first_col..first_col + count]
+                            .iter()
+                            .filter(|&&c| c)
+                            .count();
+                        if cand_count == 0 {
+                            if had_runs {
+                                for line in lines.iter_mut() {
+                                    line.clear();
+                                }
+                            }
+                            return (Vec::new(), false);
+                        }
+                        let mut group_turned = Vec::new();
+                        let mut group_runs = false;
+                        if cand_count <= 4 {
+                            if gathered.len() < height {
+                                gathered.resize(height, 0);
+                            }
+                            let col_samples = &mut gathered[..height];
+                            for (offset, previous) in lines.iter_mut().enumerate() {
+                                let col = first_col + offset;
+                                if !col_cand_ref[col] {
+                                    if had_runs {
+                                        previous.clear();
+                                    }
+                                    continue;
+                                }
+                                for (r, dst) in col_samples.iter_mut().enumerate() {
+                                    *dst = plane[r * width + col];
+                                }
+                                scan.observe_line(
+                                    col_samples,
+                                    false,
+                                    None,
+                                    previous,
+                                    critical,
+                                    frame,
+                                    from,
+                                );
+                                group_runs |= !previous.is_empty();
+                                if !history_only
+                                    && previous.runs.iter().any(|run| run.turned_since(from))
+                                {
+                                    group_turned.push(col);
+                                }
+                            }
+                        } else {
+                            let need = count * height;
+                            if gathered.len() < need {
+                                gathered.resize(need, 0);
+                            }
+                            let gathered = &mut gathered[..need];
+                            super::super::scan::gather_columns(plane, width, first_col, gathered);
+                            let mut last_scanned: Option<usize> = None;
+                            for offset in 0..count {
+                                let col = first_col + offset;
+                                if !col_cand_ref[col] {
+                                    if had_runs {
+                                        lines[offset].clear();
+                                    }
+                                    continue;
+                                }
+                                let col_samples = &gathered[offset * height..(offset + 1) * height];
+                                let same_samples = last_scanned == Some(offset.wrapping_sub(1))
+                                    && offset > 0
+                                    && col_samples
+                                        == &gathered[(offset - 1) * height..offset * height];
+                                let (done, rest) = lines.split_at_mut(offset);
+                                let previous = &mut rest[0];
+                                scan.observe_line(
+                                    col_samples,
+                                    same_samples,
+                                    same_samples.then(|| done.last()).flatten(),
+                                    previous,
+                                    critical,
+                                    frame,
+                                    from,
+                                );
+                                last_scanned = Some(offset);
+                                group_runs |= !previous.is_empty();
+                                if !history_only
+                                    && previous.runs.iter().any(|run| run.turned_since(from))
+                                {
+                                    group_turned.push(col);
+                                }
+                            }
+                        }
+                        (group_turned, group_runs)
+                    },
+                )
+            };
+            for (group_turned, group_runs) in col_results {
+                if !history_only {
+                    turned.extend(group_turned);
+                }
+                any_runs |= group_runs;
+            }
+        } else if had_runs {
+            for col in columns.iter_mut() {
+                col.clear();
+            }
+        }
+        if history_only {
+            if any_row_cand {
+                let row_cand_ref = row_cand;
+                let jobs: Vec<_> = rows
+                    .chunks_mut(BAND_ROWS)
+                    .enumerate()
+                    .filter(|(band, lines)| {
+                        let first_row = Bands::first_row(*band);
+                        let has_cand = row_cand_ref[first_row..first_row + lines.len()]
+                            .iter()
+                            .any(|&c| c);
+                        has_cand || (had_runs && lines.iter().any(|l| !l.is_empty()))
+                    })
+                    .collect();
+                let row_runs = if jobs.is_empty() {
+                    Vec::new()
+                } else {
+                    bands.run_scratch(jobs, LineScan::default, |scan, (band, lines)| {
+                        let first_row = Bands::first_row(band);
+                        let mut band_runs = false;
+                        let mut last_scanned: Option<usize> = None;
+                        for offset in 0..lines.len() {
+                            let row = first_row + offset;
+                            if !row_cand_ref[row] {
+                                if had_runs {
+                                    lines[offset].clear();
+                                }
+                                continue;
+                            }
+                            let row_samples = &plane[row * width..(row + 1) * width];
+                            let same_samples = last_scanned == Some(offset.wrapping_sub(1))
+                                && offset > 0
+                                && row_samples == &plane[(row - 1) * width..row * width];
+                            let (done, rest) = lines.split_at_mut(offset);
+                            let previous = &mut rest[0];
+                            scan.observe_line(
+                                row_samples,
+                                same_samples,
+                                same_samples.then(|| done.last()).flatten(),
+                                previous,
+                                critical,
+                                frame,
+                                from,
+                            );
+                            last_scanned = Some(offset);
+                            band_runs |= !previous.is_empty();
+                        }
+                        band_runs
+                    })
+                };
+                for band_runs in row_runs {
+                    any_runs |= band_runs;
+                }
+            } else if had_runs {
+                for row in rows.iter_mut() {
+                    row.clear();
+                }
+            }
+            self.has_any_runs = any_runs;
+            if any_runs || self.has_any_claim || self.claim.len() != plane.len() {
+                self.claim_stale = true;
+            }
+            self.has_any_claim = false;
+            return;
+        }
+        let columns = &*columns;
+        let must_zero_claim = self.has_any_claim || self.claim_stale;
+        self.claim.resize(plane.len(), 0);
+        if !any_row_cand && turned.is_empty() {
+            if had_runs {
+                for row in rows.iter_mut() {
+                    row.clear();
+                }
+            }
+            if must_zero_claim {
+                self.claim.fill(0);
+            }
+            self.has_any_runs = any_runs;
+            self.has_any_claim = false;
+            self.claim_stale = false;
+            return;
+        }
+        let row_cand_ref = row_cand;
+        let turned_ref = &turned;
+        let need_all_bands = must_zero_claim || !turned_ref.is_empty();
+        let jobs: Vec<_> = bands
+            .of_mut(&mut self.claim)
+            .zip(rows.chunks_mut(BAND_ROWS))
+            .enumerate()
+            .filter(|(band, (_, lines))| {
+                if need_all_bands {
+                    return true;
+                }
+                let first_row = Bands::first_row(*band);
+                let has_cand = any_row_cand
+                    && row_cand_ref[first_row..first_row + lines.len()]
+                        .iter()
+                        .any(|&c| c);
+                has_cand || (had_runs && lines.iter().any(|l| !l.is_empty()))
+            })
+            .collect();
+        let row_results = if jobs.is_empty() {
+            Vec::new()
+        } else {
+            bands.run_scratch(jobs, LineScan::default, |scan, (band, (claim, lines))| {
+                let first_row = Bands::first_row(band);
+                if must_zero_claim {
+                    claim.fill(0);
+                }
+                let mut band_runs = false;
+                let mut band_claim = false;
+                let mut last_scanned: Option<usize> = None;
+                for offset in 0..lines.len() {
+                    let row = first_row + offset;
+                    if !any_row_cand || !row_cand_ref[row] {
+                        if had_runs {
+                            lines[offset].clear();
+                        }
+                        continue;
+                    }
+                    let row_samples = &plane[row * width..(row + 1) * width];
+                    let same_samples = last_scanned == Some(offset.wrapping_sub(1))
+                        && offset > 0
+                        && row_samples == &plane[(row - 1) * width..row * width];
+                    let (done, rest) = lines.split_at_mut(offset);
+                    let previous = &mut rest[0];
+                    scan.observe_line(
+                        row_samples,
+                        same_samples,
+                        same_samples.then(|| done.last()).flatten(),
+                        previous,
+                        critical,
+                        frame,
+                        from,
+                    );
+                    last_scanned = Some(offset);
+                    band_runs |= !previous.is_empty();
+                    let of_row = &mut claim[offset * width..(offset + 1) * width];
+                    band_claim |= claim_row(of_row, previous, from);
+                }
+                for &column in turned_ref {
+                    band_claim |=
+                        claim_column(claim, &columns[column], column, width, first_row, from);
+                }
+                (band_runs, band_claim)
+            })
+        };
+        let mut any_claim = false;
+        for (band_runs, band_claim) in row_results {
+            any_runs |= band_runs;
+            any_claim |= band_claim;
+        }
+        self.has_any_runs = any_runs;
+        self.has_any_claim = any_claim;
+        self.claim_stale = false;
+    }
+}
+
+/// Extracts exact row and column masks that contain at least one raw plateau run under
+/// `critical`, gated by a pre-scanned `rm_q`. Returns `None` with zero heap allocations when
+/// neither axis has any raw plateau run.
+///
+/// Any row or column flagged by `rm_q` (whether due to `ambig`, quantized `i16` slack, or
+/// irregular transitions) is verified immediately via [`LineScan::read_slice_into_raw`] so false
+/// candidates never escape into Phase 2 or spuriously break peer plateau equivalence.
+#[expect(
+    clippy::too_many_lines,
+    reason = "checks rm_q row and column candidates with exact raw-run verification and batched column gathers"
+)]
+pub(super) fn plateau_candidates_from_rm_q(
+    plane: &[u32],
+    width: usize,
+    height: usize,
+    rm_q: &FastRowMajorQ,
+    use_peer: bool,
+    critical: CriticalDifference,
+) -> Option<(Vec<bool>, Vec<bool>)> {
+    let row_groups = &rm_q.valid_groups[0];
+    let col_groups = &rm_q.valid_groups[1];
+    let mut scan = LineScan::default();
+    let mut row_cand: Vec<bool> = Vec::new();
+    let mut last_row_checked: Option<(usize, bool)> = None;
+    for y in 0..height {
+        let gi = y / BAND_ROWS;
+        if !row_groups.get(gi).copied().unwrap_or(false) {
+            continue;
+        }
+        let lane = &rm_q.row_lanes[y];
+        let lane_cand = if lane.ambig {
+            true
+        } else {
+            let (wl, wh, pl, ph) =
+                lane.final_bounds(rm_q.row_lo[y], rm_q.row_hi[y], &rm_q.peer_pool);
+            let (edges, lo, hi) = if use_peer && lane.peer_idx != u32::MAX {
+                (&rm_q.peer_pool[lane.peer_idx as usize].edges, pl, ph)
+            } else {
+                (&lane.edges, wl, wh)
+            };
+            lane_has_plateau_cand_q(edges, width, lo, hi)
+        };
+        if !lane_cand {
+            continue;
+        }
+        let row_samples = &plane[y * width..(y + 1) * width];
+        let has_runs = if let Some((prev_y, prev_has)) = last_row_checked
+            && prev_y + 1 == y
+            && row_samples == &plane[prev_y * width..y * width]
+        {
+            prev_has
+        } else {
+            scan.has_raw_runs(row_samples, critical)
+        };
+        last_row_checked = Some((y, has_runs));
+        if has_runs {
+            if row_cand.is_empty() {
+                row_cand.resize(height, false);
+            }
+            row_cand[y] = true;
+        }
+    }
+    let mut col_cand: Vec<bool> = Vec::new();
+    let mut col_buf: Vec<u32> = Vec::new();
+    let mut group_cands = [0_usize; BAND_ROWS];
+    let num_col_groups = width.div_ceil(BAND_ROWS);
+    for gi in 0..num_col_groups {
+        if !col_groups.get(gi).copied().unwrap_or(false) {
+            continue;
+        }
+        let first_col = gi * BAND_ROWS;
+        let end_col = (first_col + BAND_ROWS).min(width);
+        let mut cand_len = 0_usize;
+        for x in first_col..end_col {
+            let lane = &rm_q.col_lanes[x];
+            let lane_cand = if lane.ambig {
+                true
+            } else {
+                let (wl, wh, pl, ph) =
+                    lane.final_bounds(rm_q.col_lo[x], rm_q.col_hi[x], &rm_q.peer_pool);
+                let (edges, lo, hi) = if use_peer && lane.peer_idx != u32::MAX {
+                    (&rm_q.peer_pool[lane.peer_idx as usize].edges, pl, ph)
+                } else {
+                    (&lane.edges, wl, wh)
+                };
+                lane_has_plateau_cand_q(edges, height, lo, hi)
+            };
+            if lane_cand {
+                group_cands[cand_len] = x;
+                cand_len += 1;
+            }
+        }
+        if cand_len == 0 {
+            continue;
+        }
+        if cand_len <= 4 {
+            col_buf.resize(height, 0);
+            for &x in &group_cands[..cand_len] {
+                for (r, dst) in col_buf.iter_mut().enumerate() {
+                    *dst = plane[r * width + x];
+                }
+                if scan.has_raw_runs(&col_buf, critical) {
+                    if col_cand.is_empty() {
+                        col_cand.resize(width, false);
+                    }
+                    col_cand[x] = true;
+                }
+            }
+        } else {
+            let count = end_col - first_col;
+            let need = count * height;
+            if col_buf.len() < need {
+                col_buf.resize(need, 0);
+            }
+            let gathered = &mut col_buf[..need];
+            super::super::scan::gather_columns(plane, width, first_col, gathered);
+            let mut last_col_checked: Option<(usize, bool)> = None;
+            for &x in &group_cands[..cand_len] {
+                let offset = x - first_col;
+                let samples = &gathered[offset * height..(offset + 1) * height];
+                let has_runs = if let Some((prev_off, prev_has)) = last_col_checked
+                    && prev_off + 1 == offset
+                    && samples == &gathered[prev_off * height..offset * height]
+                {
+                    prev_has
+                } else {
+                    scan.has_raw_runs(samples, critical)
+                };
+                last_col_checked = Some((offset, has_runs));
+                if has_runs {
+                    if col_cand.is_empty() {
+                        col_cand.resize(width, false);
+                    }
+                    col_cand[x] = true;
+                }
+            }
+        }
+    }
+    if row_cand.is_empty() && col_cand.is_empty() {
+        None
+    } else {
+        Some((row_cand, col_cand))
+    }
+}
+
+/// Returns whether `crit_a` and `crit_b` produce 100% identical raw [`LineRuns`] on every
+/// candidate row in `row_cand` and every candidate column in `col_cand`.
+///
+/// Lines whose 16×16 blocks all stay strictly below `cutoff` are accepted in O(blocks) without
+/// reading pixels; lines touching any block with `hi >= cutoff` compare exact
+/// [`LineScan::read_slice_into_raw`] output under `crit_a` and `crit_b`. Because
+/// [`PlateauMotion::observe_with_candidates`] reads `plane` and `critical` solely through
+/// `read_slice_into_raw`, equality here guarantees bit-identical plateau state and claims.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "exact per-candidate-line raw plateau run comparison across rows and columns with block-range fast path"
+)]
+pub(super) fn candidate_lines_raw_runs_identical(
+    plane: &[u32],
+    width: usize,
+    height: usize,
+    row_cand: &[bool],
+    col_cand: &[bool],
+    cutoff: u32,
+    block_ranges: &[(u32, u32)],
+    crit_a: CriticalDifference,
+    crit_b: CriticalDifference,
+) -> bool {
+    if plane.len() != width * height {
+        return false;
+    }
+    let block_cols = width.div_ceil(BAND_ROWS);
+    let block_rows = height.div_ceil(BAND_ROWS);
+    let blocks_ok = block_ranges.len() == block_cols * block_rows;
+    let mut scan_a = LineScan::default();
+    let mut scan_b = LineScan::default();
+    let mut last_row_ok: Option<usize> = None;
+    for (y, &is_cand) in row_cand.iter().enumerate() {
+        if !is_cand {
+            continue;
+        }
+        if blocks_ok {
+            let by = y / BAND_ROWS;
+            let row_blocks = &block_ranges[by * block_cols..(by + 1) * block_cols];
+            if row_blocks.iter().all(|&(_, hi)| hi < cutoff) {
+                continue;
+            }
+        }
+        let samples = &plane[y * width..(y + 1) * width];
+        if let Some(prev_y) = last_row_ok
+            && samples == &plane[prev_y * width..(prev_y + 1) * width]
+        {
+            continue;
+        }
+        scan_a.raw.clear();
+        scan_a.read_slice_into_raw(samples, crit_a);
+        scan_b.raw.clear();
+        scan_b.read_slice_into_raw(samples, crit_b);
+        if scan_a.raw != scan_b.raw {
+            return false;
+        }
+        last_row_ok = Some(y);
+    }
+    let mut col_buf: Vec<u32> = Vec::new();
+    let mut group_cands = [0_usize; BAND_ROWS];
+    for bx in 0..block_cols {
+        let first_col = bx * BAND_ROWS;
+        let end_col = (first_col + BAND_ROWS).min(width);
+        let mut cand_len = 0_usize;
+        for (x, &is_cand) in col_cand.iter().enumerate().take(end_col).skip(first_col) {
+            if is_cand {
+                group_cands[cand_len] = x;
+                cand_len += 1;
+            }
+        }
+        if cand_len == 0 {
+            continue;
+        }
+        if blocks_ok && (0..block_rows).all(|by| block_ranges[by * block_cols + bx].1 < cutoff) {
+            continue;
+        }
+        if cand_len <= 4 {
+            col_buf.resize(height, 0);
+            for &x in &group_cands[..cand_len] {
+                for (r, dst) in col_buf.iter_mut().enumerate() {
+                    *dst = plane[r * width + x];
+                }
+                scan_a.raw.clear();
+                scan_a.read_slice_into_raw(&col_buf, crit_a);
+                scan_b.raw.clear();
+                scan_b.read_slice_into_raw(&col_buf, crit_b);
+                if scan_a.raw != scan_b.raw {
+                    return false;
+                }
+            }
+        } else {
+            let count = end_col - first_col;
+            let need = count * height;
+            if col_buf.len() < need {
+                col_buf.resize(need, 0);
+            }
+            let gathered = &mut col_buf[..need];
+            super::super::scan::gather_columns(plane, width, first_col, gathered);
+            let mut last_off_ok: Option<usize> = None;
+            for &x in &group_cands[..cand_len] {
+                let offset = x - first_col;
+                let samples = &gathered[offset * height..(offset + 1) * height];
+                if let Some(prev_off) = last_off_ok
+                    && samples == &gathered[prev_off * height..(prev_off + 1) * height]
+                {
+                    continue;
+                }
+                scan_a.raw.clear();
+                scan_a.read_slice_into_raw(samples, crit_a);
+                scan_b.raw.clear();
+                scan_b.read_slice_into_raw(samples, crit_b);
+                if scan_a.raw != scan_b.raw {
+                    return false;
+                }
+                last_off_ok = Some(offset);
+            }
+        }
+    }
+    true
+}
+
+/// Read-only necessary condition for a raw plateau run (`>= 2 * LEAST_PAIRS + 1` alternating
+/// transitions between two exact luminance levels) on a non-ambiguous `rm_q` edge list.
+/// Works identically whether or not `edges` already has its trailing frame-end sentinel (`at == line_len`).
+#[inline]
+fn lane_has_plateau_cand_q(edges: &[EdgeQ], line_len: usize, lo: i16, hi: i16) -> bool {
+    let raw_len = if edges.last().is_some_and(|e| e.at() == line_len) {
+        edges.len() - 1
+    } else {
+        edges.len()
+    };
+    if raw_len <= 2 * LEAST_PAIRS + 1 {
+        return false;
+    }
+    let finalized = &edges[..raw_len - 1];
+    if finalized
+        .windows(4)
+        .any(|w| w[0].extreme_q() == w[2].extreme_q() && w[1].extreme_q() == w[3].extreme_q())
+    {
+        return true;
+    }
+    let last = edges[raw_len - 1];
+    let last_ext = if last.rising() { hi } else { lo };
+    let prev = &edges[raw_len - 4..raw_len - 1];
+    prev[0].extreme_q() == prev[2].extreme_q() && prev[1].extreme_q() == last_ext
 }
 
 /// The samples of a line between two neighbouring edges that both moved, in each run that turned
@@ -1210,7 +2481,8 @@ mod tests {
         for columns in [false, true] {
             let (plane, width) = stripes(0, columns, 20);
             let bands = Bands::new(width);
-            assert!(!clears_plateau(&plane, CRITICAL, &bands));
+            let bound = super::BoundPlane::Exact(std::sync::Arc::new(plane));
+            assert!(!clears_plateau(&bound, CRITICAL, &bands));
         }
     }
 
@@ -1310,8 +2582,8 @@ mod tests {
         let mut saw_claim = false;
         for (frame, from) in [(1, 1), (2, 1), (3, 1), (4, 1), (5, 2), (6, 4), (7, 6)] {
             let plane = make_frame(frame);
-            deduped.observe_with_dedup(&plane, CRITICAL, frame, from, &bands, true);
-            direct.observe_with_dedup(&plane, CRITICAL, frame, from, &bands, false);
+            deduped.observe_with_dedup(&plane, CRITICAL, frame, from, false, &bands, true);
+            direct.observe_with_dedup(&plane, CRITICAL, frame, from, false, &bands, false);
             assert_eq!(
                 deduped.claim, direct.claim,
                 "claim mismatch at frame {frame}"
@@ -1325,5 +2597,215 @@ mod tests {
             saw_claim |= deduped.has_any_claim;
         }
         assert!(saw_claim);
+    }
+
+    #[test]
+    fn clears_plateau_three_row_fast_reject_matches_full_slice() {
+        use super::{BoundPlane, clears_plateau_slice};
+        use std::sync::Arc;
+
+        let width = 128;
+        let height = 64;
+        let bands = Bands::new(width);
+        let stripe_row: Vec<u32> = (0..width)
+            .map(|x| if (x / 5) % 2 == 0 { 0 } else { 200 << 16 })
+            .collect();
+
+        // 1. Clean uniform plane -> both true.
+        let clean = vec![50 << 16; width * height];
+        assert!(clears_plateau_slice(&clean, CRITICAL, &bands));
+        assert!(clears_plateau(
+            &BoundPlane::Exact(Arc::new(clean)),
+            CRITICAL,
+            &bands
+        ));
+
+        // 2. Stripes only on each of the 3 fast-reject probe rows AND on a non-probed row.
+        for target_row in [0, height / 4, height / 2, height - 1, 7] {
+            let mut plane = vec![50 << 16; width * height];
+            plane[target_row * width..(target_row + 1) * width].copy_from_slice(&stripe_row);
+            let full = clears_plateau_slice(&plane, CRITICAL, &bands);
+            let fast = clears_plateau(&BoundPlane::Exact(Arc::new(plane)), CRITICAL, &bands);
+            assert_eq!(fast, full, "mismatch on row {target_row}");
+            assert!(!fast);
+        }
+
+        // 3. Column-only stripes (all 3 probe rows are uniform -> falls through to full column scan).
+        let (col_plane, col_width) = stripes(0, true, 20);
+        let col_bands = Bands::new(col_width);
+        let full = clears_plateau_slice(&col_plane, CRITICAL, &col_bands);
+        let fast = clears_plateau(
+            &BoundPlane::Exact(Arc::new(col_plane)),
+            CRITICAL,
+            &col_bands,
+        );
+        assert_eq!(fast, full);
+        assert!(!fast);
+    }
+
+    #[test]
+    fn history_only_claim_skip_and_lazy_rebuild_match_always_claiming_bit_exact() {
+        let width = 128;
+        let height = 48;
+        let bands = Bands::with_threads(width, core::num::NonZeroUsize::new(2).unwrap()).unwrap();
+        let make_plane = |phase: usize| -> Vec<u32> {
+            let mut out = vec![50 << 16; width * height];
+            for y in 4..44 {
+                for x in 8..120 {
+                    let row_hi = ((x + phase) / 4).is_multiple_of(2);
+                    let col_hi = ((y + phase) / 4).is_multiple_of(2);
+                    out[y * width + x] = if row_hi ^ col_hi { 200 << 16 } else { 0 };
+                }
+            }
+            out
+        };
+        let empty_plane = vec![50 << 16; width * height];
+        let all_rows = vec![true; height];
+        let all_cols = vec![true; width];
+
+        let mut reference = PlateauMotion::default();
+        let mut deferred = PlateauMotion::default();
+
+        // Sequence exercising:
+        // - history_only moving stripes -> turn -> !history_only non-repeat
+        // - history_only moving stripes -> !history_only REPEAT (must rebuild stale claims!)
+        // - history_only empty -> !history_only repeat
+        // - history_only moving stripes -> direct ensure_claims() (end_patterns path)
+        let steps: &[(u32, Option<usize>, bool, bool)] = &[
+            (1, Some(0), false, true),
+            (2, Some(1), false, true),
+            (3, Some(2), false, true),
+            (4, Some(1), false, true), // turn on history_only
+            (5, Some(1), true, false), // !history_only REPEAT immediately after history_only turn!
+            (6, Some(0), false, true),
+            (7, Some(1), false, false), // !history_only non-repeat
+            (8, None, false, true),     // history_only empty
+            (9, None, true, false),     // !history_only repeat after empty
+            (10, Some(0), false, true),
+            (11, Some(1), false, true),
+            (12, Some(0), false, true), // turn on history_only, then ensure_claims()
+        ];
+
+        for &(frame, phase_opt, is_repeat, history_only) in steps {
+            let from = frame.saturating_sub(10).max(1);
+            if is_repeat {
+                reference.observe_repeat(width * height, from, false, &bands);
+                deferred.observe_repeat(width * height, from, history_only, &bands);
+            } else if let Some(phase) = phase_opt {
+                let plane = make_plane(phase);
+                reference.observe_with_candidates(
+                    &plane, CRITICAL, frame, from, false, &bands, &all_rows, &all_cols,
+                );
+                deferred.observe_with_candidates(
+                    &plane,
+                    CRITICAL,
+                    frame,
+                    from,
+                    history_only,
+                    &bands,
+                    &all_rows,
+                    &all_cols,
+                );
+            } else {
+                reference.observe_empty(empty_plane.len(), false);
+                deferred.observe_empty(empty_plane.len(), history_only);
+            }
+            assert_eq!(
+                deferred.has_any_runs, reference.has_any_runs,
+                "frame {frame} has_any_runs"
+            );
+            if !history_only {
+                assert_eq!(deferred.claim, reference.claim, "frame {frame} claim");
+                assert_eq!(
+                    deferred.has_any_claim, reference.has_any_claim,
+                    "frame {frame} has_any_claim"
+                );
+            }
+        }
+        // Final frame was history_only: ensure_claims must reconstruct bit-exact claims.
+        deferred.ensure_claims(width * height, &bands);
+        assert_eq!(deferred.claim, reference.claim, "ensure_claims mismatch");
+        assert_eq!(
+            deferred.has_any_claim, reference.has_any_claim,
+            "ensure_claims has_any_claim"
+        );
+    }
+
+    #[test]
+    fn active_only_candidate_jobs_match_full_observe_across_sparse_bands_and_turns() {
+        const LOW: u32 = 0;
+        const HIGH: u32 = 200 << 16;
+        let width = 96_usize; // 6 column groups of 16
+        let height = 96_usize; // 6 row bands of 16
+        let bands = Bands::with_threads(width, core::num::NonZeroUsize::new(4).unwrap()).unwrap();
+        let make_sparse_plane = |phase: usize, active_region: usize| -> Vec<u32> {
+            let mut plane = vec![LOW; width * height];
+            let (y0, y1, x0, x1) = match active_region {
+                0 => (0, 32, 0, 32),   // top-left 2x2 bands
+                1 => (64, 96, 64, 96), // bottom-right 2x2 bands (previous top-left runs must clear!)
+                _ => (32, 64, 16, 48), // middle bands
+            };
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let stripe_x = ((x + phase) / 4).is_multiple_of(2);
+                    let stripe_y = ((y + phase) / 4).is_multiple_of(2);
+                    plane[y * width + x] = if stripe_x ^ stripe_y { HIGH } else { LOW };
+                }
+            }
+            plane
+        };
+        let sparse_cands = |active_region: usize| -> (Vec<bool>, Vec<bool>) {
+            let mut row_cand = vec![false; height];
+            let mut col_cand = vec![false; width];
+            let (y0, y1, x0, x1) = match active_region {
+                0 => (0, 32, 0, 32),
+                1 => (64, 96, 64, 96),
+                _ => (32, 64, 16, 48),
+            };
+            row_cand[y0..y1].fill(true);
+            col_cand[x0..x1].fill(true);
+            (row_cand, col_cand)
+        };
+
+        let mut direct = PlateauMotion::default();
+        let mut filtered = PlateauMotion::default();
+        // Exercise: initial sparse active -> move -> turn (creates claims) -> move to disjoint
+        // region (must zero stale claims AND clear old runs!) -> history_only -> back to full.
+        let steps = [
+            (1_u32, 0_usize, 0_usize, false),
+            (2, 1, 0, false),
+            (3, 0, 0, false), // reversal in region 0 -> claims!
+            (4, 0, 1, false), // jump to region 1 -> must zero old claims and clear region 0 runs
+            (5, 1, 1, true),  // history_only sparse bands
+            (6, 0, 1, false), // reversal in region 1 -> claims!
+            (7, 0, 2, false), // jump to region 2
+        ];
+        for (frame, phase, region, history_only) in steps {
+            let from = frame.saturating_sub(10).max(1);
+            let plane = make_sparse_plane(phase, region);
+            let (row_cand, col_cand) = sparse_cands(region);
+            direct.observe(&plane, CRITICAL, frame, from, &bands);
+            filtered.observe_with_candidates(
+                &plane,
+                CRITICAL,
+                frame,
+                from,
+                history_only,
+                &bands,
+                &row_cand,
+                &col_cand,
+            );
+            assert_eq!(
+                filtered.has_any_runs, direct.has_any_runs,
+                "frame {frame} has_any_runs"
+            );
+            if !history_only {
+                assert_eq!(filtered.claim, direct.claim, "frame {frame} claim");
+                assert_eq!(
+                    filtered.has_any_claim, direct.has_any_claim,
+                    "frame {frame} has_any_claim"
+                );
+            }
+        }
     }
 }

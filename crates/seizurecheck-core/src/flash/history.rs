@@ -36,6 +36,25 @@ impl<T: Copy + Default> History<T> {
         }
     }
 
+    /// The number of pixels per frame plane.
+    pub(crate) const fn pixels(&self) -> usize {
+        self.pixels
+    }
+
+    /// Drops all kept frames and spare buffers, freeing backing memory while preserving `pixels`.
+    pub(crate) fn clear(&mut self) {
+        self.frames = VecDeque::new();
+        self.spares = Vec::new();
+    }
+
+    /// Trims spare buffers down to at most `max_spares` entries and releases excess capacity.
+    pub(crate) fn trim_spares(&mut self, max_spares: usize) {
+        if self.spares.len() > max_spares {
+            self.spares.truncate(max_spares);
+            self.spares.shrink_to_fit();
+        }
+    }
+
     /// Recycles the plane when no other stage holds a reference.
     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
         if self.spares.len() < 48

@@ -10,7 +10,180 @@ use crate::photometry::Photometer;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-fn witness(frame: &Frame, photometer: &Photometer, bands: &Bands) -> Vec<u32> {
+/// Single-threaded fused luminance + 16x16 `block_ranges` + `(min_l, max_l)` for use inside
+/// outer frame-parallel witness workers (zero nested Rayon barriers, zero heap allocs).
+pub(crate) fn witness_frame_with_blocks_serial(
+    frame: &Frame,
+    photometer: &Photometer,
+    lum: &mut Vec<u32>,
+    block_ranges: &mut Vec<(u32, u32)>,
+    codes: &mut Vec<[u8; 3]>,
+) -> (u32, u32) {
+    let width = frame.width();
+    let height = frame.height();
+    let pixels = width * height;
+    if lum.len() != pixels {
+        lum.resize(pixels, 0);
+    }
+    let band_rows = crate::bands::BAND_ROWS;
+    let block_cols = width.div_ceil(band_rows);
+    let block_rows = height.div_ceil(band_rows);
+    let total_blocks = block_rows * block_cols;
+    if block_ranges.len() != total_blocks {
+        block_ranges.resize(total_blocks, (u32::MAX, 0));
+    }
+    let mut f_lo = u32::MAX;
+    let mut f_hi = 0_u32;
+    if frame.format().bit_depth.bits() == 8 && photometer.has_fast_own_8() {
+        for (band_idx, (dst, brow)) in lum
+            .chunks_mut(width * band_rows)
+            .zip(block_ranges.chunks_mut(block_cols))
+            .enumerate()
+        {
+            let first_row = crate::bands::Bands::first_row(band_idx);
+            codes.resize(dst.len(), [0_u8; 3]);
+            rgb_band_into_8(frame, first_row, codes);
+            photometer.replay_row(codes, dst);
+            brow.fill((u32::MAX, 0));
+            for row_slice in dst.chunks_exact(width) {
+                for (bx, chunk) in row_slice.chunks(band_rows).enumerate() {
+                    let (mut lo, mut hi) = brow[bx];
+                    for &v in chunk {
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                    brow[bx] = (lo, hi);
+                    f_lo = f_lo.min(lo);
+                    f_hi = f_hi.max(hi);
+                }
+            }
+        }
+        return (f_lo, f_hi);
+    }
+    codes.resize(width, [0_u8; 3]);
+    let mut red = vec![false; width];
+    for (by, (band_slice, brow)) in lum
+        .chunks_mut(width * band_rows)
+        .zip(block_ranges.chunks_mut(block_cols))
+        .enumerate()
+    {
+        brow.fill((u32::MAX, 0));
+        let first_row = by * band_rows;
+        for (dy, out) in band_slice.chunks_exact_mut(width).enumerate() {
+            rgb_row_into(frame, first_row + dy, codes);
+            if photometer
+                .measure_band_own_8(codes, out, &mut red)
+                .is_none()
+            {
+                for (&rgb, light) in codes.iter().zip(out.iter_mut()) {
+                    *light = photometer.luminance(rgb.map(u16::from));
+                }
+            }
+            for (bx, chunk) in out.chunks(band_rows).enumerate() {
+                let (mut lo, mut hi) = brow[bx];
+                for &v in chunk {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                brow[bx] = (lo, hi);
+                f_lo = f_lo.min(lo);
+                f_hi = f_hi.max(hi);
+            }
+        }
+    }
+    (f_lo, f_hi)
+}
+
+pub(crate) fn witness_frame_with_blocks(
+    frame: &Frame,
+    photometer: &Photometer,
+    bands: &Bands,
+    lum: &mut Vec<u32>,
+    block_ranges: &mut Vec<(u32, u32)>,
+) -> (u32, u32) {
+    let width = frame.width();
+    let height = frame.height();
+    let pixels = width * height;
+    if lum.len() != pixels {
+        lum.resize(pixels, 0);
+    }
+    let band_rows = crate::bands::BAND_ROWS;
+    let block_cols = width.div_ceil(band_rows);
+    let block_rows = height.div_ceil(band_rows);
+    let total_blocks = block_rows * block_cols;
+    if block_ranges.len() != total_blocks {
+        block_ranges.resize(total_blocks, (u32::MAX, 0));
+    }
+    if frame.format().bit_depth.bits() == 8 && photometer.has_fast_own_8() {
+        let jobs: Vec<_> = bands
+            .of_mut(lum)
+            .zip(block_ranges.chunks_mut(block_cols))
+            .enumerate()
+            .collect();
+        let stats = bands.run_scratch(
+            jobs,
+            Vec::<[u8; 3]>::new,
+            |codes, (band_idx, (dst, brow))| {
+                let first_row = crate::bands::Bands::first_row(band_idx);
+                codes.resize(dst.len(), [0_u8; 3]);
+                rgb_band_into_8(frame, first_row, codes);
+                photometer.replay_row(codes, dst);
+                brow.fill((u32::MAX, 0));
+                let mut b_lo = u32::MAX;
+                let mut b_hi = 0_u32;
+                for row_slice in dst.chunks_exact(width) {
+                    for (bx, chunk) in row_slice.chunks(band_rows).enumerate() {
+                        let (mut lo, mut hi) = brow[bx];
+                        for &v in chunk {
+                            lo = lo.min(v);
+                            hi = hi.max(v);
+                        }
+                        brow[bx] = (lo, hi);
+                        b_lo = b_lo.min(lo);
+                        b_hi = b_hi.max(hi);
+                    }
+                }
+                (b_lo, b_hi)
+            },
+        );
+        return stats
+            .into_iter()
+            .fold((u32::MAX, 0_u32), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+    }
+    bands.map(lum, |start, dst| {
+        let mut row = vec![[0u8; 3]; width];
+        let mut red = vec![false; width];
+        for (y, out) in (start / width..).zip(dst.chunks_exact_mut(width)) {
+            rgb_row_into(frame, y, &mut row);
+            if photometer.measure_band_own_8(&row, out, &mut red).is_none() {
+                for (&rgb, light) in row.iter().zip(out) {
+                    *light = photometer.luminance(rgb.map(u16::from));
+                }
+            }
+        }
+    });
+    let mut f_lo = u32::MAX;
+    let mut f_hi = 0_u32;
+    for (by, band_slice) in lum.chunks(width * band_rows).enumerate() {
+        let brow = &mut block_ranges[by * block_cols..(by + 1) * block_cols];
+        brow.fill((u32::MAX, 0));
+        for row_slice in band_slice.chunks_exact(width) {
+            for (bx, chunk) in row_slice.chunks(band_rows).enumerate() {
+                let (mut lo, mut hi) = brow[bx];
+                for &v in chunk {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                brow[bx] = (lo, hi);
+                f_lo = f_lo.min(lo);
+                f_hi = f_hi.max(hi);
+            }
+        }
+    }
+    (f_lo, f_hi)
+}
+
+pub(crate) fn witness_frame(frame: &Frame, photometer: &Photometer, bands: &Bands) -> Vec<u32> {
     let width = frame.width();
     let mut lum = vec![0; width * frame.height()];
     if frame.format().bit_depth.bits() == 8 && photometer.has_fast_own_8() {
@@ -38,6 +211,78 @@ fn witness(frame: &Frame, photometer: &Photometer, bands: &Bands) -> Vec<u32> {
     lum
 }
 
+/// Lightweight stillness-phase checkpoint (`~64` bytes instead of a ~45 MB `PatternDetector`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PhaseState {
+    pub(crate) reference: u32,
+    pub(crate) latest: u32,
+    pub(crate) recent: VecDeque<(u32, Arc<Frame>)>,
+    pub(crate) failed: bool,
+}
+
+impl PhaseState {
+    pub(crate) fn held(&self, gap: u32) -> bool {
+        self.latest != 0 && self.latest + 1 >= gap
+    }
+
+    pub(crate) fn update(&mut self, number: u32, gap: u32, turn: u32) {
+        if !self.held(gap) {
+            self.reference = 0;
+        } else if self.reference < turn {
+            self.reference = number;
+        }
+    }
+
+    pub(crate) fn reset_after_empty_gap(&mut self) {
+        self.reference = 0;
+        self.latest = 0;
+        self.recent.clear();
+        self.failed = false;
+    }
+
+    /// Advances this lightweight stillness-phase tracker by one frame, invoking `check_frame`
+    /// only when the last proven sighting expired and an untested frame must be witnessed.
+    pub(crate) fn advance_one(
+        &mut self,
+        number: u32,
+        presence: Result<bool, Arc<Frame>>,
+        time_on_screen: crate::rule_set::Interval,
+        timeline: &Timeline,
+        mut check_frame: impl FnMut(u32, &Frame) -> bool,
+    ) {
+        let gap = timeline.oldest_within(number, time_on_screen);
+        let turn = timeline.oldest_within(number, MOTION_LOOKBACK);
+        match presence {
+            Ok(true) => {
+                self.recent.clear();
+                self.latest = number;
+            }
+            Ok(false) => {}
+            Err(frame) => self.recent.push_back((number, frame)),
+        }
+        while self.recent.front().is_some_and(|(k, _)| *k + 1 < gap) {
+            self.recent.pop_front();
+        }
+        if self.recent.len() > 32 {
+            self.failed = true;
+            self.recent.clear();
+        }
+        if !self.held(gap) && !self.failed {
+            while let Some((k, frame)) = self.recent.pop_back() {
+                if k + 1 < gap {
+                    break;
+                }
+                if check_frame(k, &frame) {
+                    self.latest = k;
+                    break;
+                }
+            }
+            self.recent.clear();
+        }
+        self.update(number, gap, turn);
+    }
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "pulse, plateau and stillness histories expire independently"
@@ -63,9 +308,18 @@ impl Trial {
     fn update(&mut self, number: u32, gap: u32, turn: u32) {
         if !self.held(gap) {
             self.reference = 0;
+            self.latest = 0;
         } else if self.reference < turn {
             self.reference = number;
         }
+    }
+
+    pub(super) const fn allows_peer_resync(&self, other: &Self) -> bool {
+        (self.aligned && other.aligned)
+            || (self.aligned == other.aligned
+                && self.reference == other.reference
+                && self.latest == other.latest
+                && self.failed == other.failed)
     }
 }
 
@@ -85,10 +339,9 @@ impl PatternDetector {
         }));
     }
 
-    pub(crate) fn copy_phase(&mut self, source: &Self) -> Option<()> {
+    pub(crate) fn copy_phase_state(&mut self, from: &PhaseState) -> Option<()> {
         let to = self.trial.as_mut()?;
-        let from = source.trial.as_ref()?;
-        if from.failed || self.key != source.key {
+        if from.failed {
             return None;
         }
         to.reference = from.reference;
@@ -119,19 +372,46 @@ impl PatternDetector {
         );
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "frame number, presence witness, timeline, worker pool, staging, photometer and observer"
-    )]
-    pub(crate) fn advance_reference_noting(
+    pub(crate) fn trial_stride_state(&self) -> Option<(u32, bool)> {
+        self.trial.as_ref().map(|t| (t.latest, t.failed))
+    }
+
+    /// Returns the frames in `trial.recent` (newest-first, with `k + 1 >= gap`) that
+    /// [`Self::advance_reference_with_witness`] will need to witness on frame `number` when
+    /// `presence` is not `Ok(true)`, allowing the caller to batch-witness them in parallel.
+    pub(crate) fn trial_recent_needed_for(
+        &self,
+        number: u32,
+        is_known_true: bool,
+        timeline: &Timeline,
+    ) -> Option<Vec<(u32, Arc<Frame>)>> {
+        if is_known_true {
+            return None;
+        }
+        let trial = self.trial.as_ref()?;
+        if trial.failed || trial.recent.is_empty() {
+            return None;
+        }
+        let gap = timeline.oldest_within(number, self.key.time_on_screen);
+        if trial.held(gap) && number + 1 != trial.from {
+            return None;
+        }
+        let mut out = Vec::new();
+        for (k, frame) in trial.recent.iter().rev() {
+            if *k + 1 < gap {
+                break;
+            }
+            out.push((*k, Arc::clone(frame)));
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    pub(crate) fn advance_reference_with_witness(
         &mut self,
         number: u32,
         presence: Result<bool, Arc<Frame>>,
         timeline: &Timeline,
-        bands: &Bands,
-        staging: &mut Staging,
-        photometer: &Photometer,
-        on_witness: &mut dyn FnMut(u32, bool),
+        witness: &mut dyn FnMut(u32, &Frame) -> bool,
     ) {
         let mut trial = self.trial.take().unwrap();
         let gap = timeline.oldest_within(number, self.key.time_on_screen);
@@ -158,18 +438,7 @@ impl PatternDetector {
                 if k + 1 < gap {
                     break;
                 }
-                let plane = witness(&plane, photometer, bands);
-                self.scan_map(
-                    &plane,
-                    false,
-                    bands,
-                    &mut staging.chains,
-                    &mut staging.samples,
-                    &mut staging.dot_rows,
-                );
-                let found = self.map.iter().any(|p| p.pairs != 0);
-                on_witness(k, found);
-                if found {
+                if witness(k, &plane) {
                     trial.latest = k;
                     break;
                 }
@@ -181,6 +450,47 @@ impl PatternDetector {
             self.clear_map(false);
         }
         self.trial = Some(trial);
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "frame number, presence witness, timeline, worker pool, staging, photometer and observer"
+    )]
+    pub(crate) fn advance_reference_noting(
+        &mut self,
+        number: u32,
+        presence: Result<bool, Arc<Frame>>,
+        timeline: &Timeline,
+        bands: &Bands,
+        staging: &mut Staging,
+        photometer: &Photometer,
+        on_witness: &mut dyn FnMut(u32, bool),
+    ) {
+        let width = self.width;
+        let critical = self.key.critical_difference;
+        let band = self.band;
+        let least_pairs = self.key.least_pairs;
+        let checkerboards_exempt = self.key.checkerboards_exempt;
+        let lum = &mut staging.witness_lum;
+        let block_ranges = &mut staging.witness_blocks;
+        let scratch = staging.witness_scratch.get_or_insert_with(Default::default);
+        self.advance_reference_with_witness(number, presence, timeline, &mut |k, plane| {
+            let range = witness_frame_with_blocks(plane, photometer, bands, lum, block_ranges);
+            let found = super::has_any_pattern_pixel_with_blocks(
+                lum,
+                width,
+                range,
+                Some(block_ranges),
+                critical,
+                &band,
+                least_pairs,
+                checkerboards_exempt,
+                bands,
+                scratch,
+            );
+            on_witness(k, found);
+            found
+        });
     }
 
     pub(crate) fn check_trial(
@@ -238,6 +548,69 @@ impl PatternDetector {
                 motion.mark_earlier_tracks();
             } else if number == trial.from || (number - trial.from).is_multiple_of(8) {
                 trial.no_tracks = self
+                    .motion
+                    .as_ref()
+                    .is_none_or(MotionWindow::tracks_replaced);
+            }
+        }
+        if !waiting && trial.aligned && trial.plateau && trial.no_tracks {
+            trial.settled = Some(number);
+        }
+    }
+
+    /// Advances this detector's active trial state when `synced_motion_with_peer` is enabled
+    /// (reading `peer`'s already-updated `motion` and `plateau` instead of stale local state).
+    pub(crate) fn check_trial_with_synced_motion(
+        &mut self,
+        number: u32,
+        repeated: bool,
+        timeline: &Timeline,
+        peer: &Self,
+    ) {
+        let Some(trial) = self.trial.as_mut() else {
+            return;
+        };
+        if trial.failed || trial.settled.is_some() {
+            return;
+        }
+        if trial.from == number && repeated {
+            trial.failed = true;
+            return;
+        }
+        let gap = timeline.oldest_within(number, self.key.time_on_screen);
+        let turn = timeline.oldest_within(number, MOTION_LOOKBACK);
+        let counts = peer.motion.as_ref().map(MotionWindow::counts);
+        if !trial.aligned {
+            if counts.is_some_and(|c| c.iter().any(|&k| k != 0)) {
+                trial.latest = number;
+                trial.update(number, gap, turn);
+                self.stillness.reference_at = trial.reference;
+                trial.aligned = true;
+            } else if gap > trial.from {
+                trial.aligned = true;
+            } else {
+                trial.update(number, gap, turn);
+            }
+        }
+        trial.plateau |= !peer.plateau.has_any_runs;
+        let mut waiting = false;
+        for (tile, last) in trial.tile_last.iter_mut().enumerate() {
+            if *last == 0 {
+                continue;
+            }
+            if counts.is_some_and(|c| c[tile] != 0) {
+                *last = number;
+            } else if *last + 1 < gap {
+                *last = 0;
+                continue;
+            }
+            waiting = true;
+        }
+        if !trial.no_tracks {
+            if number == trial.from && peer.motion.is_some() {
+                // `peer` already called `mark_earlier_tracks()` at `trial.from`.
+            } else if number == trial.from || (number - trial.from).is_multiple_of(8) {
+                trial.no_tracks = peer
                     .motion
                     .as_ref()
                     .is_none_or(MotionWindow::tracks_replaced);

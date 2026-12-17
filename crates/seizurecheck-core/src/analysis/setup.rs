@@ -117,6 +117,7 @@ impl Analyzer {
             red_detections: Vec::new(),
             red_cohorts: Vec::new(),
             countings: Vec::new(),
+            countings_for_cache: Arc::from([]),
             rules: Vec::new(),
             pass: super::MeasurementPass::Both,
             unresolved: false,
@@ -129,10 +130,24 @@ impl Analyzer {
             limits: None,
             gate: Gate::EVERY_FRAME,
             pattern_staging: Staging::default(),
+            map_pool: Arc::default(),
             async_pattern: None,
+            pattern_last_full_ts: None,
+            pattern_need_clean_checkpoint: false,
+            pattern_temporal: super::pattern_async::TemporalPatternTracker::new(
+                frame.width,
+                frame.height,
+            ),
             before_sdr_numbers: None,
             margin_end: None,
             ledger: None,
+            lazy_red_share: None,
+            lazy_red_share_extra: None,
+            async_window: None,
+            pending_replay_captures: Vec::new(),
+            all6_static: None,
+            last_batch_frame: None,
+            packed_u64_pool: Vec::new(),
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -166,6 +181,112 @@ impl Analyzer {
         }
         analyzer.stand_in_for_merging_stages();
         analyzer.stand_in_for_detection_stages();
+        analyzer.init_pattern_stages();
+        Ok(analyzer)
+    }
+
+    /// Lightweight pattern-only analyzer for detailed pattern replay stretches.
+    ///
+    /// Allocates only `photometries` and `patterns` (with the exact same indices and stand-in
+    /// pairings as [`Self::new`] so [`Self::take_over`] matches 1-to-1) and reuses `bands`,
+    /// skipping all flash detection, red detection, red cohort, bit-sliced counting, tier,
+    /// scene-change, and temporal-tracker allocations.
+    pub(super) fn new_patterns_only(
+        rule_sets: &[RuleSet],
+        viewing_condition: ViewingCondition,
+        format: FrameFormat,
+        bands: Arc<Bands>,
+    ) -> Result<Self, AnalysisError> {
+        let frame = frame_size(&format).map_err(AnalysisError::Format)?;
+        if format.colour.primaries == Primaries::P3Cinema && format.colour.transfer == Transfer::Hlg
+        {
+            return Err(AnalysisError::HlgWithCinemaWhite);
+        }
+        let pixels = frame.width * frame.height;
+        let mut analyzer = Self {
+            format,
+            frame,
+            viewing_condition,
+            clock: Clock::new(longest_interval(rule_sets)),
+            frames: 0,
+            code_values: CodeValueHistory::new(format.bit_depth, pixels),
+            same_code_values_as_before: false,
+            ever_non_grey: false,
+            photometries: Vec::new(),
+            detections: Vec::new(),
+            red_detections: Vec::new(),
+            red_cohorts: Vec::new(),
+            countings: Vec::new(),
+            countings_for_cache: Arc::from([]),
+            rules: Vec::new(),
+            pass: super::MeasurementPass::Both,
+            unresolved: false,
+            offered_end: None,
+            bands,
+            boxes: Boxes::new(format.width, format.height),
+            scratch: Scratch::default(),
+            timeline: None,
+            patterns: Vec::new(),
+            limits: None,
+            gate: Gate::EVERY_FRAME,
+            pattern_staging: Staging::default(),
+            map_pool: Arc::default(),
+            async_pattern: None,
+            pattern_last_full_ts: None,
+            pattern_need_clean_checkpoint: false,
+            pattern_temporal: super::pattern_async::TemporalPatternTracker::new(0, 0),
+            before_sdr_numbers: None,
+            margin_end: None,
+            ledger: None,
+            lazy_red_share: None,
+            lazy_red_share_extra: None,
+            async_window: None,
+            pending_replay_captures: Vec::new(),
+            all6_static: None,
+            last_batch_frame: None,
+            packed_u64_pool: Vec::new(),
+        };
+        let band = Band::new(viewing_condition, format.width, format.height);
+        let numbers = Numbers::of(format.colour.transfer);
+        let transfer = format.colour.transfer;
+        let mut held_to_sdr_numbers = Vec::new();
+        let add_for =
+            |analyzer: &mut Self, rule_set: &RuleSet, nums: Numbers, level: Option<u32>| {
+                let model = PhotometricModel::for_content(transfer, rule_set.sdr_video_display);
+                let photometry = analyzer.photometry_stage(model, pixels);
+                if let Some(luminance) = level {
+                    analyzer.photometries[photometry].watch(luminance);
+                }
+                if let Some(pattern) = rule_set.pattern {
+                    let critical_difference =
+                        rule_set.luminance_flash.critical_difference_for(nums);
+                    let _ = analyzer.pattern_detector_for(
+                        pattern,
+                        photometry,
+                        critical_difference,
+                        band,
+                        pixels,
+                    );
+                }
+            };
+        for rule_set in rule_sets {
+            let level = match (numbers, rule_set.hdr_numbers_above_cd_m2) {
+                (Numbers::Hdr, Some(level)) => {
+                    Some(level.saturating_mul(LUMINANCE_UNITS_PER_CD_M2))
+                }
+                _ => None,
+            };
+            add_for(&mut analyzer, rule_set, numbers, level);
+            if let Some(level) = level {
+                held_to_sdr_numbers.push((rule_set, level));
+            }
+        }
+        if !held_to_sdr_numbers.is_empty() {
+            analyzer.before_sdr_numbers = Some(analyzer.lengths());
+        }
+        for (rule_set, level) in held_to_sdr_numbers {
+            add_for(&mut analyzer, rule_set, Numbers::Sdr, Some(level));
+        }
         analyzer.init_pattern_stages();
         Ok(analyzer)
     }
@@ -264,6 +385,7 @@ impl Analyzer {
             reading.luminance,
         );
         // A relaxed tier asks how strong a transition is.
+        self.detections[detection].own_measures_origins |= rule_set.relaxed_tier.is_some();
         self.detections[detection].measures_origins |= rule_set.relaxed_tier.is_some();
         let red_detection = self.red_detection_stage(
             photometry,
@@ -446,6 +568,8 @@ impl Analyzer {
             stand_in: None,
             peer: None,
             synced_with_peer: false,
+            synced_motion_with_peer: false,
+            last_frame_pair_identical: false,
             detector: None,
         });
         self.patterns.len() - 1
@@ -509,6 +633,7 @@ impl Analyzer {
             lookback,
             scene_rule.luminance_transition,
         );
+        self.detections[detection].own_measures_origins = true;
         self.detections[detection].measures_origins = true;
         SceneState {
             rule: scene_rule,

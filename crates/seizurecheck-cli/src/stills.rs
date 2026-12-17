@@ -6,21 +6,30 @@
 //! pass gave it, or the stills could show another picture than the one that failed. Why:
 //! `docs/adr/0108-still-frames-come-from-a-second-pass-over-the-file.md`.
 
-use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::collections::{BTreeMap, HashSet};
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 
 use seizurecheck_core::analysis::{Bounds, FrameTime};
 use seizurecheck_core::colour::Range;
 use seizurecheck_core::conversion::rgb_row;
-use seizurecheck_core::frame::{BitDepth, Frame, Timestamp};
+use seizurecheck_core::frame::{BitDepth, Frame, PlanePool, Timestamp};
 use seizurecheck_decode::{Options, Presentation, PresentationState, PresentedVideo};
-use seizurecheck_report::{Still, StillImage, Time, Window};
+use seizurecheck_report::{StillImage, Time, ValidatedPngDataUri, Window};
 
 use crate::no_verdict::NoVerdict;
 
 /// The widest a still frame is.
 const MAX_WIDTH: u32 = 960;
+
+/// Number of lightweight background thumbnail + PNG encoder workers during Pass 1 and replay.
+const BACKGROUND_WORKERS: usize = 4;
+
+/// Bounded queue depth for in-flight `Arc<Frame>` jobs handed to background thumbnail workers.
+const BACKGROUND_QUEUE: usize = 64;
 
 /// A still frame the report needs.
 #[derive(Debug, Clone)]
@@ -37,94 +46,472 @@ pub struct Wanted {
     pub outline: Bounds,
 }
 
-/// Reads the file again, with the options of the first reading, and gives a still frame for
-/// each wanted one.
-pub fn read(
+/// A still frame already scaled and PNG-encoded as a validated `data:` URI.
+#[derive(Debug, Clone)]
+pub(super) struct EncodedStill {
+    pub(super) rule_set: String,
+    pub(super) failure: usize,
+    pub(super) time: Time,
+    pub(super) width: NonZeroU32,
+    pub(super) height: NonZeroU32,
+    pub(super) outline: Option<Window>,
+    pub(super) data_uri: ValidatedPngDataUri,
+}
+
+/// Reads the file again, with the options of the first reading, and gives a pre-encoded still
+/// frame for each wanted one.
+pub(super) fn read_encoded(
     path: &Path,
     options: &Options,
     presentation: Presentation,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
-) -> Result<Vec<Still>, NoVerdict> {
-    read_with_cache(
+    threads: NonZeroUsize,
+) -> Result<Vec<EncodedStill>, NoVerdict> {
+    read_encoded_with_cache(
         path,
         options,
         presentation,
         expected,
         wanted,
         Pictures::default(),
+        threads,
     )
 }
 
-/// One thumbnail per source position. Keep the source timestamp so the
-/// report can reject a mismatched cache entry and read the frame again.
 #[derive(Default)]
-pub(super) struct Pictures {
+struct PictureStore {
     remaining: u64,
-    images: BTreeMap<u64, (Timestamp, Scaled)>,
+    images: BTreeMap<u64, (Timestamp, EncodedScaled)>,
 }
 
-impl Pictures {
-    pub(super) fn new(bytes: u64) -> Self {
+impl PictureStore {
+    fn new(bytes: u64) -> Self {
         Self {
             remaining: bytes,
             images: BTreeMap::new(),
         }
     }
 
-    pub(super) fn capture(&mut self, position: u64, frame: &Frame) {
+    fn insert(&mut self, position: u64, timestamp: Timestamp, encoded: EncodedScaled) {
         if self.images.contains_key(&position) {
             return;
         }
-        let format = frame.format();
-        let factor = format.width.div_ceil(MAX_WIDTH).max(1);
-        let width = u64::from(format.width.div_ceil(factor));
-        let height = u64::from(format.height.div_ceil(factor));
-        let bytes = width * height * 3;
+        let bytes = encoded.data_uri.as_str().len() as u64;
         // The fallback decoder stops at the last missing frame. Retaining
         // the newest positions minimizes that extra prefix even when replay
         // presents earlier pattern failures after the flash pass.
-        if self.remaining < bytes
+        while self.remaining < bytes
             && self
                 .images
                 .first_key_value()
-                .is_some_and(|(&oldest, (_, image))| {
-                    position > oldest && image.image.rgb.len() as u64 == bytes
-                })
+                .is_some_and(|(&oldest, _)| position > oldest)
         {
-            self.images.pop_first();
-            self.remaining += bytes;
+            if let Some((_, (_, evicted))) = self.images.pop_first() {
+                self.remaining = self
+                    .remaining
+                    .saturating_add(evicted.data_uri.as_str().len() as u64);
+            }
         }
         if self.remaining >= bytes {
-            self.images
-                .insert(position, (frame.timestamp(), scaled(frame)));
+            self.images.insert(position, (timestamp, encoded));
             self.remaining -= bytes;
         }
     }
+}
+
+fn recycle_frame(frame: Arc<Frame>, pool: Option<&PlanePool>) {
+    if let Some(pool) = pool
+        && let Ok(owned) = Arc::try_unwrap(frame)
+    {
+        pool.put_frame(owned);
+    }
+}
+
+type PictureJob = (u64, Arc<Frame>);
+type SharedPictureRx = Arc<Mutex<mpsc::Receiver<PictureJob>>>;
+type SeekChunkResult = Result<Option<Vec<(u64, EncodedScaled)>>, NoVerdict>;
+
+fn drain_picture_queue(
+    rx: &Mutex<mpsc::Receiver<PictureJob>>,
+    store: &Mutex<PictureStore>,
+    cancel: &AtomicBool,
+    pool: Option<&PlanePool>,
+) {
+    let mut png_scratch = Vec::new();
+    loop {
+        let job = {
+            let guard = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.recv()
+        };
+        let Ok((position, frame)) = job else {
+            break;
+        };
+        if cancel.load(Ordering::Relaxed) {
+            recycle_frame(frame, pool);
+            continue;
+        }
+        let timestamp = frame.timestamp();
+        let scaled = scaled(&frame);
+        recycle_frame(frame, pool);
+        let encoded = encode_scaled(&scaled, &mut png_scratch);
+        let mut guard = store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.insert(position, timestamp, encoded);
+    }
+}
+
+/// Thread-safe handle into [`Pictures`] for capturing stills from parallel replay workers.
+///
+/// Must be dropped before [`Pictures::finish`] so the background worker channel closes cleanly.
+pub(super) struct PictureCapture {
+    seen: Arc<Mutex<HashSet<u64>>>,
+    tx: Option<mpsc::SyncSender<PictureJob>>,
+    store: Arc<Mutex<PictureStore>>,
+    pool: Option<PlanePool>,
+}
+
+impl PictureCapture {
+    pub(super) fn capture_arc(&self, position: u64, frame: Arc<Frame>) {
+        let inserted = {
+            let mut guard = self
+                .seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.insert(position)
+        };
+        if !inserted {
+            recycle_frame(frame, self.pool.as_ref());
+            return;
+        }
+        if let Some(tx) = self.tx.as_ref() {
+            if let Err(mpsc::SendError((_, returned))) = tx.send((position, frame)) {
+                recycle_frame(returned, self.pool.as_ref());
+            }
+        } else {
+            let timestamp = frame.timestamp();
+            let scaled = scaled(&frame);
+            recycle_frame(frame, self.pool.as_ref());
+            let mut png_scratch = Vec::new();
+            let encoded = encode_scaled(&scaled, &mut png_scratch);
+            let mut guard = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.insert(position, timestamp, encoded);
+        }
+    }
+}
+
+/// One pre-encoded PNG thumbnail per source position, produced asynchronously by lightweight
+/// background workers during Pass 1. Keeps the source timestamp so the report can reject a
+/// mismatched cache entry and read the frame again.
+pub(super) struct Pictures {
+    budget: u64,
+    seen: Arc<Mutex<HashSet<u64>>>,
+    pool: Option<PlanePool>,
+    tx: Option<mpsc::SyncSender<PictureJob>>,
+    rx: Option<SharedPictureRx>,
+    store: Arc<Mutex<PictureStore>>,
+    cancel: Arc<AtomicBool>,
+    workers: Vec<thread::JoinHandle<()>>,
+    started: bool,
+    sync_scratch: Vec<u8>,
+}
+
+impl Default for Pictures {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl Pictures {
+    pub(super) fn new(bytes: u64) -> Self {
+        Self {
+            budget: bytes,
+            seen: Arc::new(Mutex::new(HashSet::new())),
+            pool: None,
+            tx: None,
+            rx: None,
+            store: Arc::new(Mutex::new(PictureStore::new(bytes))),
+            cancel: Arc::new(AtomicBool::new(false)),
+            workers: Vec::new(),
+            started: false,
+            sync_scratch: Vec::new(),
+        }
+    }
+
+    pub(super) fn set_plane_pool(&mut self, pool: PlanePool) {
+        self.pool = Some(pool);
+    }
+
+    /// Returns a `Send + Sync` capture handle for parallel replay workers, or `None` when
+    /// thumbnail caching is disabled (`budget == 0`).
+    pub(super) fn capture_handle(&mut self) -> Option<PictureCapture> {
+        if self.budget == 0 {
+            return None;
+        }
+        self.ensure_started();
+        Some(PictureCapture {
+            seen: Arc::clone(&self.seen),
+            tx: self.tx.clone(),
+            store: Arc::clone(&self.store),
+            pool: self.pool.clone(),
+        })
+    }
+
+    fn ensure_started(&mut self) {
+        if self.started || self.budget == 0 {
+            return;
+        }
+        self.started = true;
+        let (tx, rx) = mpsc::sync_channel::<(u64, Arc<Frame>)>(BACKGROUND_QUEUE);
+        let rx = Arc::new(Mutex::new(rx));
+        let mut workers = Vec::with_capacity(BACKGROUND_WORKERS);
+        for _ in 0..BACKGROUND_WORKERS {
+            let worker_rx = Arc::clone(&rx);
+            let worker_store = Arc::clone(&self.store);
+            let worker_cancel = Arc::clone(&self.cancel);
+            let worker_pool = self.pool.clone();
+            if let Ok(handle) = thread::Builder::new().spawn(move || {
+                drain_picture_queue(
+                    &worker_rx,
+                    &worker_store,
+                    &worker_cancel,
+                    worker_pool.as_ref(),
+                );
+            }) {
+                workers.push(handle);
+            }
+        }
+        if !workers.is_empty() {
+            self.tx = Some(tx);
+            self.rx = Some(rx);
+            self.workers = workers;
+        }
+    }
+
+    pub(super) fn capture_arc(&mut self, position: u64, frame: Arc<Frame>) {
+        if self.budget == 0 {
+            recycle_frame(frame, self.pool.as_ref());
+            return;
+        }
+        let inserted = {
+            let mut guard = self
+                .seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.insert(position)
+        };
+        if !inserted {
+            recycle_frame(frame, self.pool.as_ref());
+            return;
+        }
+        self.ensure_started();
+        if let Some(tx) = self.tx.as_ref() {
+            if let Err(mpsc::SendError((_, returned))) = tx.send((position, frame)) {
+                recycle_frame(returned, self.pool.as_ref());
+            }
+        } else {
+            let timestamp = frame.timestamp();
+            let scaled = scaled(&frame);
+            recycle_frame(frame, self.pool.as_ref());
+            let encoded = encode_scaled(&scaled, &mut self.sync_scratch);
+            let mut guard = self
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.insert(position, timestamp, encoded);
+        }
+    }
+
+    /// Joins all background thumbnail encoder workers so `self.store` contains every captured
+    /// still, then returns whether every wanted still is already cached with an exact matching
+    /// timestamp (so [`read_encoded_with_cache`] is guaranteed not to reopen the input file).
+    pub(super) fn finish_and_check_all(&mut self, wanted: &[Wanted]) -> bool {
+        self.finish_background();
+        if wanted.is_empty() {
+            return true;
+        }
+        let store = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        wanted.iter().all(|still| {
+            store
+                .images
+                .get(&still.frame.frame)
+                .is_some_and(|(ts, _)| *ts == still.frame.timestamp)
+        })
+    }
+
+    fn finish_background(&mut self) {
+        self.tx = None;
+        if let Some(rx) = self.rx.take() {
+            drain_picture_queue(&rx, &self.store, &self.cancel, self.pool.as_ref());
+        }
+        for handle in self.workers.drain(..) {
+            handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        }
+    }
+
+    fn finish(mut self) -> BTreeMap<u64, (Timestamp, EncodedScaled)> {
+        self.finish_background();
+        let mut guard = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut guard.images)
+    }
+}
+
+impl Drop for Pictures {
+    fn drop(&mut self) {
+        if !self.workers.is_empty() {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.tx = None;
+            self.rx = None;
+            for handle in self.workers.drain(..) {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+fn read_seek_chunk(
+    path: &Path,
+    options: &Options,
+    presentation: Presentation,
+    chunk: &[(u64, Timestamp)],
+) -> Result<Option<Vec<(u64, EncodedScaled)>>, NoVerdict> {
+    const SEEK_THRESHOLD: u64 = 250;
+    let mut video = PresentedVideo::open_with(path, options, presentation)
+        .map_err(|error| NoVerdict::file(path, error))?;
+    let mut position = 0_u64;
+    let mut png_scratch = Vec::new();
+    let mut out = Vec::with_capacity(chunk.len());
+    for &(target_index, timestamp) in chunk {
+        if target_index.saturating_sub(position) >= SEEK_THRESHOLD {
+            if let Some(frame) = video.seek_replay_to(timestamp) {
+                if frame.timestamp() != timestamp {
+                    return Err(NoVerdict::file(
+                        path,
+                        "the second reading of the file, for the still frames, gave another frame \
+                         at a failure than the analysis read",
+                    ));
+                }
+                out.push((
+                    target_index,
+                    encode_scaled(&scaled(&frame), &mut png_scratch),
+                ));
+                position = target_index + 1;
+                continue;
+            }
+            return Ok(None);
+        }
+        while position < target_index {
+            if !video.skip_replay_picture() {
+                return Ok(None);
+            }
+            position += 1;
+        }
+        if position != target_index {
+            return Ok(Some(out));
+        }
+        let Some(frame) = video.next() else {
+            return Ok(Some(out));
+        };
+        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+        if frame.timestamp() != timestamp {
+            return Err(NoVerdict::file(
+                path,
+                "the second reading of the file, for the still frames, gave another frame at a \
+                 failure than the analysis read",
+            ));
+        }
+        out.push((
+            target_index,
+            encode_scaled(&scaled(&frame), &mut png_scratch),
+        ));
+        position += 1;
+    }
+    Ok(Some(out))
+}
+
+fn encode_decoded_missing(
+    decoded: Vec<(u64, Frame)>,
+    threads: NonZeroUsize,
+    images: &mut BTreeMap<u64, EncodedScaled>,
+) {
+    if decoded.is_empty() {
+        return;
+    }
+    let workers = threads.get().min(decoded.len()).max(1);
+    if workers == 1 {
+        let mut png_scratch = Vec::new();
+        for (index, frame) in decoded {
+            images.insert(index, encode_scaled(&scaled(&frame), &mut png_scratch));
+        }
+        return;
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let run_worker = || {
+        let mut png_scratch = Vec::new();
+        let mut local = Vec::new();
+        loop {
+            let idx = next.fetch_add(1, Ordering::Relaxed);
+            let Some((position, frame)) = decoded.get(idx) else {
+                break;
+            };
+            local.push((*position, encode_scaled(&scaled(frame), &mut png_scratch)));
+        }
+        local
+    };
+    thread::scope(|scope| {
+        let handles: Vec<_> = (1..workers)
+            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, run_worker).ok())
+            .collect();
+        for (position, encoded) in run_worker() {
+            images.insert(position, encoded);
+        }
+        for handle in handles {
+            for (position, encoded) in handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            {
+                images.insert(position, encoded);
+            }
+        }
+    });
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "reads uncached stills via keyframe seeking with verified sequential fallback"
 )]
-pub(super) fn read_with_cache(
+pub(super) fn read_encoded_with_cache(
     path: &Path,
     options: &Options,
     presentation: Presentation,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
-    mut saved: Pictures,
-) -> Result<Vec<Still>, NoVerdict> {
+    saved: Pictures,
+    threads: NonZeroUsize,
+) -> Result<Vec<EncodedStill>, NoVerdict> {
     const SEEK_THRESHOLD: u64 = 250;
-    let mut images = BTreeMap::new();
+    let mut saved_images = saved.finish();
+    let mut images: BTreeMap<u64, EncodedScaled> = BTreeMap::new();
     for still in wanted {
-        if let Some((timestamp, image)) = saved.images.remove(&still.frame.frame)
+        if let Some((timestamp, image)) = saved_images.remove(&still.frame.frame)
             && timestamp == still.frame.timestamp
         {
             images.insert(still.frame.frame, image);
         }
     }
-    drop(saved);
+    drop(saved_images);
     let mut missing = BTreeMap::new();
     for still in wanted {
         if !images.contains_key(&still.frame.frame) {
@@ -134,56 +521,62 @@ pub(super) fn read_with_cache(
         }
     }
     if let Some((&last, _)) = missing.last_key_value() {
-        let mut video = PresentedVideo::open_with(path, options, presentation)
-            .map_err(|error| NoVerdict::file(path, error))?;
         let can_seek = presentation == Presentation::StoredPictures && expected.is_none();
-        let mut position = 0_u64;
         if can_seek {
+            let missing_list: Vec<(u64, Timestamp)> =
+                missing.iter().map(|(&k, &v)| (k, v)).collect();
             let mut fell_back = false;
-            for (&target_index, &timestamp) in &missing {
-                if target_index.saturating_sub(position) >= SEEK_THRESHOLD {
-                    if let Some(frame) = video.seek_replay_to(timestamp) {
-                        if frame.timestamp() != timestamp {
-                            return Err(NoVerdict::file(
-                                path,
-                                "the second reading of the file, for the still frames, gave \
-                                 another frame at a failure than the analysis read",
-                            ));
+            if threads.get() >= 4 && missing_list.len() >= 4 && last >= SEEK_THRESHOLD * 2 {
+                let workers = (threads.get() / 4).clamp(2, 8).min(missing_list.len());
+                let chunk_len = missing_list.len().div_ceil(workers);
+                let mut worker_options = options.clone();
+                worker_options.decode_threads = 2.min(options.decode_threads.max(1));
+                let results: Vec<SeekChunkResult> = thread::scope(|scope| {
+                    let handles: Vec<_> = missing_list
+                        .chunks(chunk_len)
+                        .map(|chunk| {
+                            let opts = &worker_options;
+                            scope.spawn(move || read_seek_chunk(path, opts, presentation, chunk))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle
+                                .join()
+                                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                        })
+                        .collect()
+                });
+                for result in results {
+                    match result? {
+                        Some(entries) => {
+                            for (pos, encoded) in entries {
+                                images.entry(pos).or_insert(encoded);
+                            }
                         }
-                        images.entry(target_index).or_insert_with(|| scaled(&frame));
-                        position = target_index + 1;
-                        continue;
+                        None => {
+                            fell_back = true;
+                        }
                     }
-                    fell_back = true;
-                    break;
                 }
-                while position < target_index {
-                    let Some(frame) = video.next() else {
-                        break;
-                    };
-                    frame.map_err(|error| NoVerdict::file(path, error))?;
-                    position += 1;
+            } else {
+                match read_seek_chunk(path, options, presentation, &missing_list)? {
+                    Some(entries) => {
+                        for (pos, encoded) in entries {
+                            images.entry(pos).or_insert(encoded);
+                        }
+                    }
+                    None => {
+                        fell_back = true;
+                    }
                 }
-                if position != target_index {
-                    break;
-                }
-                let Some(frame) = video.next() else {
-                    break;
-                };
-                let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
-                if frame.timestamp() != timestamp {
-                    return Err(NoVerdict::file(
-                        path,
-                        "the second reading of the file, for the still frames, gave another frame \
-                         at a failure than the analysis read",
-                    ));
-                }
-                images.entry(target_index).or_insert_with(|| scaled(&frame));
-                position += 1;
             }
             if fell_back {
-                video = PresentedVideo::open_with(path, options, presentation)
+                const SEQUENTIAL_ENCODE_BATCH: usize = 16;
+                let mut video = PresentedVideo::open_with(path, options, presentation)
                     .map_err(|error| NoVerdict::file(path, error))?;
+                let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
                 for index in 0..=last {
                     let Some(frame) = video.next() else {
                         break;
@@ -197,11 +590,27 @@ pub(super) fn read_with_cache(
                                  another frame at a failure than the analysis read",
                             ));
                         }
-                        images.entry(index).or_insert_with(|| scaled(&frame));
+                        if !images.contains_key(&index) {
+                            decoded.push((index, frame));
+                            if decoded.len() >= SEQUENTIAL_ENCODE_BATCH {
+                                encode_decoded_missing(
+                                    std::mem::take(&mut decoded),
+                                    threads,
+                                    &mut images,
+                                );
+                            }
+                        }
                     }
+                }
+                if !decoded.is_empty() {
+                    encode_decoded_missing(decoded, threads, &mut images);
                 }
             }
         } else {
+            const SEQUENTIAL_ENCODE_BATCH: usize = 16;
+            let mut video = PresentedVideo::open_with(path, options, presentation)
+                .map_err(|error| NoVerdict::file(path, error))?;
+            let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
             for index in 0..=last {
                 let Some(frame) = video.next() else {
                     break;
@@ -218,41 +627,36 @@ pub(super) fn read_with_cache(
                              frame at a failure than the analysis read",
                         ));
                     }
-                    images.entry(index).or_insert_with(|| scaled(&frame));
+                    decoded.push((index, frame));
+                    if decoded.len() >= SEQUENTIAL_ENCODE_BATCH {
+                        encode_decoded_missing(std::mem::take(&mut decoded), threads, &mut images);
+                    }
                 }
+            }
+            if !decoded.is_empty() {
+                encode_decoded_missing(decoded, threads, &mut images);
             }
         }
     }
-    // Transfer the buffer to its last occurrence. Only earlier references
-    // to the same frame need a copy.
-    let last_use: BTreeMap<_, _> = wanted
-        .iter()
-        .enumerate()
-        .map(|(i, w)| (w.frame.frame, i))
-        .collect();
     wanted
         .iter()
-        .enumerate()
-        .map(|(index, still)| {
+        .map(|still| {
             let frame = still.frame.frame;
-            let image = if last_use[&frame] == index {
-                images.remove(&frame)
-            } else {
-                images.get(&frame).cloned()
-            };
-            let image = image.ok_or_else(|| {
+            let image = images.get(&frame).ok_or_else(|| {
                 NoVerdict::file(
                     path,
                     "the second reading of the file, for the still frames, ended before a \
                      failure",
                 )
             })?;
-            Ok(Still {
+            Ok(EncodedStill {
                 rule_set: still.rule_set.clone(),
                 failure: still.failure,
                 time: still.time,
-                outline: outline(still.outline, &image),
-                image: image.image,
+                width: image.width,
+                height: image.height,
+                outline: outline_for(still.outline, image.width, image.height, image.factor),
+                data_uri: image.data_uri.clone(),
             })
         })
         .collect()
@@ -263,6 +667,27 @@ pub(super) fn read_with_cache(
 struct Scaled {
     image: StillImage,
     factor: u32,
+}
+
+/// A scaled frame already encoded as a validated PNG `data:` URI.
+#[derive(Debug, Clone)]
+struct EncodedScaled {
+    width: NonZeroU32,
+    height: NonZeroU32,
+    factor: u32,
+    data_uri: ValidatedPngDataUri,
+}
+
+fn encode_scaled(scaled: &Scaled, png_scratch: &mut Vec<u8>) -> EncodedScaled {
+    let data_uri = scaled
+        .image
+        .encode_validated_png_data_uri_with_scratch(png_scratch);
+    EncodedScaled {
+        width: scaled.image.width,
+        height: scaled.image.height,
+        factor: scaled.factor,
+        data_uri,
+    }
 }
 
 /// The frame as 8-bit R'G'B', each block of `factor` by `factor` pixels averaged into one, with
@@ -387,15 +812,16 @@ impl EightBits {
 }
 
 /// The outline in the still's pixels: the blocks the bounds touch.
-fn outline(bounds: Bounds, scaled: &Scaled) -> Option<Window> {
-    let factor = scaled.factor;
+fn outline_for(
+    bounds: Bounds,
+    width: NonZeroU32,
+    height: NonZeroU32,
+    factor: u32,
+) -> Option<Window> {
     let left = bounds.left / factor;
     let top = bounds.top / factor;
-    let right = bounds.right.div_ceil(factor).min(scaled.image.width.get());
-    let bottom = bounds
-        .bottom
-        .div_ceil(factor)
-        .min(scaled.image.height.get());
+    let right = bounds.right.div_ceil(factor).min(width.get());
+    let bottom = bounds.bottom.div_ceil(factor).min(height.get());
     Some(Window {
         x: left,
         y: top,
@@ -433,5 +859,179 @@ mod tests {
         let sixteen = EightBits::new(Range::Full, depth(16));
         assert_eq!(sixteen.convert(65535), 255);
         assert_eq!(sixteen.convert(32896), 128);
+    }
+
+    #[test]
+    fn picture_capture_handle_deduplicates_across_threads_and_serves_cache() {
+        use std::num::NonZeroUsize;
+        use std::path::PathBuf;
+        use std::sync::Arc;
+        use std::thread;
+
+        use seizurecheck_core::analysis::{Bounds, FrameTime};
+        use seizurecheck_decode::{Options, Presentation, PresentedVideo};
+        use seizurecheck_report::Time;
+
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-delays-of-a-thirtieth.apng");
+        let options = Options::default();
+        let mut video = PresentedVideo::open_with(&path, &options, Presentation::StoredPictures)
+            .expect("open fixture");
+        let mut frames = Vec::new();
+        while let Some(Ok(frame)) = video.next() {
+            frames.push(Arc::new(frame));
+        }
+        assert!(frames.len() >= 2, "fixture must have multiple frames");
+
+        let mut pictures = super::Pictures::new(1 << 24);
+        let handle = Arc::new(pictures.capture_handle().expect("cache enabled"));
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                let cap = Arc::clone(&handle);
+                let frames_ref = &frames;
+                scope.spawn(move || {
+                    for (idx, frame) in frames_ref.iter().enumerate() {
+                        cap.capture_arc(idx as u64, Arc::clone(frame));
+                    }
+                });
+            }
+        });
+        drop(handle);
+
+        let last_idx = frames.len() - 1;
+        let wanted = vec![
+            super::Wanted {
+                rule_set: "rule".to_owned(),
+                failure: 0,
+                frame: FrameTime {
+                    frame: 0,
+                    timestamp: frames[0].timestamp(),
+                },
+                time: Time::new(0, std::num::NonZeroU64::new(1).expect("nz")),
+                outline: Bounds {
+                    left: 0,
+                    top: 0,
+                    right: frames[0].format().width,
+                    bottom: frames[0].format().height,
+                },
+            },
+            super::Wanted {
+                rule_set: "rule".to_owned(),
+                failure: 1,
+                frame: FrameTime {
+                    frame: last_idx as u64,
+                    timestamp: frames[last_idx].timestamp(),
+                },
+                time: Time::new(1, std::num::NonZeroU64::new(30).expect("nz")),
+                outline: Bounds {
+                    left: 0,
+                    top: 0,
+                    right: frames[last_idx].format().width,
+                    bottom: frames[last_idx].format().height,
+                },
+            },
+        ];
+
+        let threads = NonZeroUsize::new(2).expect("nz");
+        let cached = super::read_encoded_with_cache(
+            &path,
+            &options,
+            Presentation::StoredPictures,
+            None,
+            &wanted,
+            pictures,
+            threads,
+        )
+        .expect("cached read succeeds");
+        let uncached = super::read_encoded(
+            &path,
+            &options,
+            Presentation::StoredPictures,
+            None,
+            &wanted,
+            threads,
+        )
+        .expect("uncached seek-chunk read succeeds");
+        assert_eq!(cached.len(), uncached.len());
+        for (a, b) in cached.iter().zip(&uncached) {
+            assert_eq!(a.width, b.width);
+            assert_eq!(a.height, b.height);
+            assert_eq!(a.outline, b.outline);
+            assert_eq!(a.data_uri, b.data_uri);
+        }
+    }
+
+    #[test]
+    fn finish_and_check_all_joins_background_workers_and_tolerates_unrelated_eviction() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        use seizurecheck_core::analysis::{Bounds, FrameTime};
+        use seizurecheck_core::frame::Frame;
+        use seizurecheck_decode::{Options, Presentation, PresentedVideo};
+        use seizurecheck_report::Time;
+
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-delays-of-a-thirtieth.apng");
+        let options = Options {
+            decode_threads: 1,
+            ..Options::default()
+        };
+        let mut video = PresentedVideo::open_with(&fixture, &options, Presentation::StoredPictures)
+            .expect("open apng");
+        let frames: Vec<Arc<Frame>> = std::iter::from_fn(|| video.next())
+            .take(3)
+            .map(|r| Arc::new(r.expect("frame")))
+            .collect();
+        assert!(frames.len() >= 2);
+
+        let make_wanted = |idx: usize| super::Wanted {
+            rule_set: "rule".to_owned(),
+            failure: idx,
+            frame: FrameTime {
+                frame: idx as u64,
+                timestamp: frames[idx].timestamp(),
+            },
+            time: Time::new(idx as u64, std::num::NonZeroU64::new(30).expect("nz")),
+            outline: Bounds {
+                left: 0,
+                top: 0,
+                right: frames[idx].format().width,
+                bottom: frames[idx].format().height,
+            },
+        };
+
+        // 1. Calling `finish_and_check_all` immediately joins in-flight background workers.
+        let mut pics = super::Pictures::new(16 << 20);
+        pics.capture_arc(0, Arc::clone(&frames[0]));
+        pics.capture_arc(1, Arc::clone(&frames[1]));
+        assert!(pics.finish_and_check_all(&[make_wanted(0), make_wanted(1)]));
+        assert!(!pics.finish_and_check_all(&[make_wanted(0), make_wanted(2)]));
+
+        // 2. When an unrelated still was evicted (so `store.images.len() < seen.len()`),
+        //    `finish_and_check_all` still returns `true` for retained wanted stills and `false`
+        //    if any wanted still is missing.
+        let mut pics_evict = super::Pictures::new(16 << 20);
+        pics_evict.capture_arc(0, Arc::clone(&frames[0]));
+        pics_evict.capture_arc(1, Arc::clone(&frames[1]));
+        pics_evict.finish_background();
+        {
+            let mut store = pics_evict
+                .store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(store.images.len(), 2);
+            // Simulate eviction of unrelated frame 0 while frame 1 remains cached.
+            store.images.remove(&0);
+            assert_eq!(store.images.len(), 1);
+        }
+        assert!(
+            pics_evict.finish_and_check_all(&[make_wanted(1)]),
+            "retained wanted still must succeed even when an unrelated still was evicted"
+        );
+        assert!(
+            !pics_evict.finish_and_check_all(&[make_wanted(0)]),
+            "evicted wanted still must report false"
+        );
     }
 }

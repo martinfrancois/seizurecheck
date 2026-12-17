@@ -2,8 +2,9 @@
 //! limit, with its uses under the lenient readings.
 
 use crate::bands::Bands;
+use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::{Clock, FrameNumber};
-use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings};
+use crate::flash::counting::{BatchOverSnap, Bounds, Counter, FlashArea, RunReadings};
 use crate::flash::tier::RunStrengths;
 use crate::frame::Timestamp;
 use crate::rule_set::{FlashKind, FlashRule, LenientReading, Readings, RelaxedTier, StrengthLimit};
@@ -118,6 +119,10 @@ pub(super) struct TierState {
 }
 
 impl TierState {
+    pub(super) fn transition_limit(&self) -> u32 {
+        self.tier.transition_limit()
+    }
+
     pub(super) fn recent_starts(&self) -> impl Iterator<Item = super::FrameTime> + '_ {
         [&self.flashes, &self.strength, &self.duration]
             .into_iter()
@@ -145,6 +150,168 @@ impl TierState {
             lenient: [None; TierReadings::LENIENT.len()],
             evaluated,
         }
+    }
+
+    /// Closes any open tier use and records no tier failures on a frame proven
+    /// not to exceed the entry flash area limit.
+    pub(super) fn take_not_over(&mut self) {
+        self.close();
+        for spans in [&mut self.flashes, &mut self.strength, &mut self.duration] {
+            spans.track(None);
+        }
+        self.lenient = [None; TierReadings::LENIENT.len()];
+    }
+
+    /// Whether `tier_snap.since` can be read on the next frame (false once `open` and all
+    /// `lenient` spans are already open, skipping `update_since` on >99% of storm frames).
+    pub(crate) fn needs_since(&self) -> bool {
+        self.open.is_none() || self.lenient.iter().any(Option::is_none)
+    }
+
+    /// Exact equivalent of [`Self::take_counted`] for a frame of a band-persistent
+    /// batch whose entry flash area, fast area, strength flags, balanced transitions,
+    /// and all four `flashing_since` dates were captured inline in Phase 1 while the
+    /// band rings and strengths were L2-hot.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "batch tier step takes precomputed Phase-1 snapshot, rule, clock, frame metadata and gate"
+    )]
+    pub(super) fn take_counted_batch(
+        &mut self,
+        rule: &FlashRule,
+        snap: &BatchOverSnap,
+        balanced: Option<BalancedTransitions>,
+        frame_pixels: u64,
+        number: FrameNumber,
+        at: FrameTime,
+        window_from: FrameNumber,
+        clock: &Clock,
+        gate: Gate,
+    ) {
+        let area = snap.area;
+        let newest = Judged {
+            at,
+            number,
+            window_from,
+            frame_pixels,
+            balanced,
+        };
+        let Some(bounds) = newest.over(area, rule.area) else {
+            self.take_not_over();
+            return;
+        };
+        let tier_snap = snap
+            .tier
+            .as_ref()
+            .expect("tiered batch snapshot includes relaxed-tier measurements");
+        let fast = tier_snap.fast_area;
+        let flashing = tier_snap.flashing;
+        self.decided = true;
+        let tier_use = match &mut self.open {
+            Some(tier_use) => tier_use,
+            open @ None => {
+                let since = tier_snap.since[0].expect("the flash area has a pixel");
+                self.dated_from_a_full_ring |= since.ring_was_full;
+                open.insert(TierUse {
+                    warning: None,
+                    since: FrameTime {
+                        frame: gate.position(since.frame),
+                        timestamp: clock.timestamp_of(since.frame),
+                    },
+                    until: newest.at,
+                    broke_a_limit: false,
+                })
+            }
+        };
+        if gate.reports(newest.at) {
+            tier_use.warn(self.tier.clause, newest, area.pixels, bounds);
+        }
+        if flashing.run_started {
+            tier_use.until = newest.at;
+        }
+
+        let found = |limit, transitions| Found {
+            kind: FlashKind::Luminance,
+            clause: self.tier.clause,
+            limit,
+            transitions,
+        };
+        let entry_transitions = rule.transition_limit() + 1;
+        let too_fast = newest.over(fast, rule.area).map(|bounds| {
+            let found = found(Limit::RelaxedFlashes, self.tier.transition_limit() + 1);
+            newest.failure(found, fast.pixels, bounds, LenientOutcome::REMAINS)
+        });
+        let too_strong = newest.over(flashing.strong, rule.area).map(|bounds| {
+            let found = found(Limit::RelaxedStrength, entry_transitions);
+            newest.failure(
+                found,
+                flashing.strong.pixels,
+                bounds,
+                LenientOutcome::REMAINS,
+            )
+        });
+        let (since, until) = (tier_use.since, tier_use.until);
+        let too_long = clock
+            .is_longer_apart(since.timestamp, until.timestamp, self.tier.longest)
+            .then(|| {
+                let limit = Limit::RelaxedDuration {
+                    since: gate.clip(since),
+                    until: gate.clip(until),
+                };
+                newest.failure(
+                    found(limit, entry_transitions),
+                    area.pixels,
+                    bounds,
+                    LenientOutcome::REMAINS,
+                )
+            });
+        tier_use.broke_a_limit |= too_fast.is_some() || too_strong.is_some() || too_long.is_some();
+
+        let mut breaks = [TierBreaks::default(); TierReadings::LENIENT.len()];
+        for (index, readings) in TierReadings::LENIENT.into_iter().enumerate() {
+            let pixels = readings.pixels();
+            let is_over = |a: FlashArea| {
+                rule.area
+                    .is_exceeded(a.pixels_under(pixels), newest.frame_pixels)
+            };
+            if !is_over(area) {
+                self.lenient[index] = None;
+                continue;
+            }
+            let l_use = match &mut self.lenient[index] {
+                Some(l_use) => l_use,
+                open @ None => {
+                    let since_idx = usize::from(readings.direction_never_expires)
+                        + 2 * usize::from(readings.from_the_oldest_run);
+                    let since = tier_snap.since[since_idx].expect("the flash area has a pixel");
+                    open.insert(LenientTierUse {
+                        since: clock.timestamp_of(since.frame),
+                        until: newest.at.timestamp,
+                    })
+                }
+            };
+            let started = if readings.direction_never_expires {
+                flashing.run_started_without_pauses
+            } else {
+                flashing.run_started
+            };
+            if started {
+                l_use.until = newest.at.timestamp;
+            }
+            breaks[index] = TierBreaks {
+                flashes: is_over(fast),
+                strength: is_over(flashing.strong),
+                duration: clock.is_longer_apart(l_use.since, l_use.until, self.tier.longest),
+            };
+        }
+
+        let too_fast = self.with_lenient(too_fast, &breaks, |b| b.flashes);
+        let too_strong = self.with_lenient(too_strong, &breaks, |b| b.strength);
+        let too_long = self.with_lenient(too_long, &breaks, |b| b.duration);
+        self.flashes.track(gate.pass(too_fast));
+        self.strength.track(gate.pass(too_strong));
+        self.duration.track(gate.pass(too_long));
     }
 
     /// Ends the use of the tier that the frame before was in. It draws a
@@ -199,13 +366,13 @@ impl TierState {
         // The counted area holds its pixels under the reading applied only, and the lenient
         // readings of the tier need each count of its own.
         let together = if over {
+            self.strengths.ensure_dense_synced();
             frame.stage.counter.tier_frame(
                 runs_over(frame.stage.transition_limit) - 1,
                 runs_over(self.tier.transition_limit()) - 1,
                 arrival.window_from,
                 number,
                 &self.strengths.strong,
-                &self.strengths.strong_after_a_pause,
                 frame.bands,
             )
         } else {

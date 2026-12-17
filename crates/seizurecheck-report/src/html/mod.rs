@@ -12,9 +12,11 @@ mod view;
 
 pub(crate) use view::repository_url;
 
-use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
+use std::io;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use askama::Template as _;
@@ -53,6 +55,81 @@ pub struct StillImage {
     pub rgb: Vec<u8>,
 }
 
+/// A `data:image/png;base64,...` URI already validated as safe for direct embedding into the
+/// HTML report, either because [`StillImage`] encoded it or because [`Self::parse`] checked it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedPngDataUri(Arc<str>);
+
+impl ValidatedPngDataUri {
+    /// Checks that `uri` is a `data:image/png;base64,...` URI containing only standard base64
+    /// characters.
+    #[must_use]
+    pub fn parse(uri: Arc<str>) -> Option<Self> {
+        is_valid_png_data_uri(&uri).then_some(Self(uri))
+    }
+
+    /// The underlying `data:image/png;base64,...` string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Consumes the wrapper and returns the shared URI string.
+    #[must_use]
+    pub fn into_arc(self) -> Arc<str> {
+        self.0
+    }
+}
+
+impl StillImage {
+    /// Encodes the image as a `data:image/png;base64,...` URI using the report's PNG encoder.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `self.rgb.len()` does not match `self.width * self.height * 3`.
+    #[must_use]
+    pub fn encode_png_data_uri(&self) -> Arc<str> {
+        let mut png = Vec::new();
+        png_data_uri_into(self, &mut png)
+    }
+
+    /// Encodes the image as a `data:image/png;base64,...` URI, reusing `scratch` for the
+    /// temporary PNG bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `self.rgb.len()` does not match `self.width * self.height * 3`.
+    #[must_use]
+    pub fn encode_png_data_uri_with_scratch(&self, scratch: &mut Vec<u8>) -> Arc<str> {
+        png_data_uri_into(self, scratch)
+    }
+
+    /// Encodes the image as a pre-validated PNG `data:` URI so the HTML writer does not need to
+    /// re-scan the base64 bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `self.rgb.len()` does not match `self.width * self.height * 3`.
+    #[must_use]
+    pub fn encode_validated_png_data_uri(&self) -> ValidatedPngDataUri {
+        ValidatedPngDataUri(self.encode_png_data_uri())
+    }
+
+    /// Like [`Self::encode_validated_png_data_uri`], reusing `scratch` for the temporary PNG
+    /// bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `self.rgb.len()` does not match `self.width * self.height * 3`.
+    #[must_use]
+    pub fn encode_validated_png_data_uri_with_scratch(
+        &self,
+        scratch: &mut Vec<u8>,
+    ) -> ValidatedPngDataUri {
+        ValidatedPngDataUri(self.encode_png_data_uri_with_scratch(scratch))
+    }
+}
+
 impl Report {
     /// The report as one HTML file, with the given still frames next to their failures.
     ///
@@ -89,36 +166,196 @@ impl Report {
         Ok(page.render().expect("the report template renders"))
     }
 
+    /// Streams the HTML report directly to `writer` without buffering the whole document in memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(ReportError)` for the same invalid still frames as in [`Self::to_html`],
+    /// and `Ok(Err(io::Error))` when writing to `writer` fails.
+    pub fn write_html_with_threads(
+        &self,
+        stills: impl AsRef<[Still]>,
+        threads: NonZeroUsize,
+        writer: &mut dyn io::Write,
+    ) -> Result<io::Result<()>, ReportError> {
+        let page = self.page_with_pictures(stills.as_ref(), threads)?;
+        drop(stills);
+        Ok(page.write_into(writer))
+    }
+
+    /// Streams the HTML report directly to `writer` using still frames whose PNG `data:` URIs
+    /// have already been encoded (for example via [`StillImage::encode_png_data_uri`]).
+    ///
+    /// Each item is `(rule_set, failure, time, width, height, outline, data_uri)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(ReportError)` when a still names an unknown failure, disagrees with its
+    /// reported presentation time, or has an outline reaching outside `(width, height)`.
+    /// Returns `Ok(Err(io::Error))` when writing to `writer` fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any `data_uri` is not a valid `data:image/png;base64,...` URI containing only
+    /// standard base64 characters.
+    pub fn write_html_with_encoded_stills<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                Arc<str>,
+            ),
+        >,
+        writer: &mut dyn io::Write,
+    ) -> Result<io::Result<()>, ReportError> {
+        let page = self.page_with_encoded_stills(stills)?;
+        Ok(page.write_into(writer))
+    }
+
+    /// Validates pre-encoded still frames and returns a reusable writer closure that streams
+    /// the HTML report directly to any [`io::Write`] without buffering the document in memory.
+    ///
+    /// Each item is `(rule_set, failure, time, width, height, outline, data_uri)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(ReportError)` for the same invalid still frames as in
+    /// [`Self::write_html_with_encoded_stills`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if any `data_uri` is not a valid `data:image/png;base64,...` URI containing only
+    /// standard base64 characters.
+    #[expect(
+        clippy::type_complexity,
+        reason = "returns a boxed streaming writer closure without adding a new public wrapper type"
+    )]
+    pub fn html_writer_with_encoded_stills<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                Arc<str>,
+            ),
+        >,
+    ) -> Result<Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>, ReportError> {
+        let page = self.page_with_encoded_stills(stills)?;
+        Ok(Box::new(move |writer: &mut dyn io::Write| {
+            page.write_into(writer)
+        }))
+    }
+
+    /// Like [`Self::write_html_with_encoded_stills`], accepting [`ValidatedPngDataUri`] values
+    /// produced by [`StillImage::encode_validated_png_data_uri`] or [`ValidatedPngDataUri::parse`]
+    /// so their base64 bytes are not re-scanned.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(ReportError)` for the same invalid still frames as in
+    /// [`Self::write_html_with_encoded_stills`], and `Ok(Err(io::Error))` when writing fails.
+    pub fn write_html_with_validated_stills<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                ValidatedPngDataUri,
+            ),
+        >,
+        writer: &mut dyn io::Write,
+    ) -> Result<io::Result<()>, ReportError> {
+        let page = self.page_with_validated_stills(stills)?;
+        Ok(page.write_into(writer))
+    }
+
+    /// Like [`Self::html_writer_with_encoded_stills`], accepting [`ValidatedPngDataUri`] values
+    /// so their base64 bytes are not re-scanned.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(ReportError)` for the same invalid still frames as in
+    /// [`Self::html_writer_with_encoded_stills`].
+    #[expect(
+        clippy::type_complexity,
+        reason = "returns a boxed streaming writer closure without adding a new public wrapper type"
+    )]
+    pub fn html_writer_with_validated_stills<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                ValidatedPngDataUri,
+            ),
+        >,
+    ) -> Result<Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>, ReportError> {
+        let page = self.page_with_validated_stills(stills)?;
+        Ok(Box::new(move |writer: &mut dyn io::Write| {
+            page.write_into(writer)
+        }))
+    }
+
+    fn failure_and_presentation_tables(&self) -> FailureTables<'_> {
+        let failure_counts: HashMap<&str, usize> = self
+            .rule_sets
+            .iter()
+            .map(|rule_set| (rule_set.id.as_str(), rule_set.failures.len()))
+            .collect();
+        let mut presentation_sources: HashMap<(&str, usize), &crate::SourceSample> = HashMap::new();
+        if let Some(presentation) = self.presentation.as_ref() {
+            presentation_sources.reserve(presentation.failures.len());
+            for failure in &presentation.failures {
+                if let Ok(index) = usize::try_from(failure.failure) {
+                    presentation_sources
+                        .entry((failure.rule_set.as_str(), index))
+                        .or_insert(&failure.still);
+                }
+            }
+        }
+        (failure_counts, presentation_sources)
+    }
+
     fn page_with_pictures(
         &self,
         stills: &[Still],
         threads: NonZeroUsize,
     ) -> Result<view::Page, ReportError> {
+        let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
         let mut entries = Vec::with_capacity(stills.len());
-        let mut unique = BTreeMap::new();
-        let mut images = Vec::new();
+        let mut unique: HashMap<(NonZeroU32, NonZeroU32, u64), Vec<usize>> = HashMap::new();
+        let mut images: Vec<&StillImage> = Vec::new();
         for still in stills {
-            let failures = self
-                .rule_sets
-                .iter()
-                .find(|rule_set| rule_set.id == still.rule_set)
-                .map_or(0, |rule_set| rule_set.failures.len());
+            let failures = failure_counts
+                .get(still.rule_set.as_str())
+                .copied()
+                .unwrap_or(0);
             if still.failure >= failures {
                 return Err(ReportError::StillForUnknownFailure {
                     rule_set: still.rule_set.clone(),
                     failure: still.failure,
                 });
             }
-            let source = self.presentation.as_ref().and_then(|presentation| {
-                presentation
-                    .failures
-                    .iter()
-                    .find(|failure| {
-                        failure.rule_set == still.rule_set
-                            && failure.failure == still.failure as u64
-                    })
-                    .map(|failure| &failure.still)
-            });
+            let source = presentation_sources
+                .get(&(still.rule_set.as_str(), still.failure))
+                .copied();
             if source.is_some_and(|source| {
                 source.time.cmp_exact(still.time) != std::cmp::Ordering::Equal
             }) {
@@ -128,22 +365,136 @@ impl Report {
             }
             validate_still(still)?;
             let image = &still.image;
-            let key = (image.width, image.height, image.rgb.as_slice());
-            let index = *unique.entry(key).or_insert_with(|| {
-                images.push(image);
-                images.len() - 1
-            });
+            let hash = hash_bytes(&image.rgb);
+            let bucket = unique.entry((image.width, image.height, hash)).or_default();
+            let index =
+                if let Some(&existing) = bucket.iter().find(|&&idx| images[idx].rgb == image.rgb) {
+                    existing
+                } else {
+                    let idx = images.len();
+                    images.push(image);
+                    bucket.push(idx);
+                    idx
+                };
             entries.push((still, source, index));
         }
         let urls = encode_images(&images, threads);
         let encoded: Vec<_> = entries
             .into_iter()
             .map(|(still, source, index)| view::EncodedStill {
-                still,
+                rule_set: still.rule_set.as_str(),
+                failure: still.failure,
+                time: still.time,
+                width: still.image.width,
+                height: still.image.height,
+                outline: still.outline,
                 source,
                 data_uri: Arc::clone(&urls[index]),
             })
             .collect();
+        Ok(view::Page::new(self, &encoded))
+    }
+
+    fn page_with_encoded_stills<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                Arc<str>,
+            ),
+        >,
+    ) -> Result<view::Page, ReportError> {
+        self.page_with_encoded_stills_inner(stills, true)
+    }
+
+    fn page_with_validated_stills<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                ValidatedPngDataUri,
+            ),
+        >,
+    ) -> Result<view::Page, ReportError> {
+        self.page_with_encoded_stills_inner(
+            stills.into_iter().map(
+                |(rule_set, failure, time, width, height, outline, data_uri)| {
+                    (rule_set, failure, time, width, height, outline, data_uri.0)
+                },
+            ),
+            false,
+        )
+    }
+
+    fn page_with_encoded_stills_inner<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                Arc<str>,
+            ),
+        >,
+        validate_uris: bool,
+    ) -> Result<view::Page, ReportError> {
+        let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
+        let mut checked_uris: HashSet<usize> = HashSet::new();
+        let mut encoded = Vec::new();
+        for (rule_set, failure, time, width, height, outline, data_uri) in stills {
+            let failures = failure_counts.get(rule_set).copied().unwrap_or(0);
+            if failure >= failures {
+                return Err(ReportError::StillForUnknownFailure {
+                    rule_set: rule_set.to_owned(),
+                    failure,
+                });
+            }
+            let source = presentation_sources.get(&(rule_set, failure)).copied();
+            if source.is_some_and(|source| source.time.cmp_exact(time) != std::cmp::Ordering::Equal)
+            {
+                return Err(ReportError::Presentation {
+                    reason: "the HTML still must have its reported presentation time",
+                });
+            }
+            if outline.is_some_and(|outline| !fits(outline, width, height)) {
+                return Err(ReportError::OutlineOutsideStill {
+                    rule_set: rule_set.to_owned(),
+                    failure,
+                });
+            }
+            if validate_uris {
+                let addr = Arc::as_ptr(&data_uri).cast::<u8>().addr();
+                if checked_uris.insert(addr) {
+                    assert!(
+                        is_valid_png_data_uri(&data_uri),
+                        "pre-encoded still data_uri must be a valid data:image/png;base64,... URI"
+                    );
+                }
+            }
+            encoded.push(view::EncodedStill {
+                rule_set,
+                failure,
+                time,
+                width,
+                height,
+                outline,
+                data_uri,
+                source,
+            });
+        }
         Ok(view::Page::new(self, &encoded))
     }
 }
@@ -370,6 +721,11 @@ impl FailureKind {
     }
 }
 
+type FailureTables<'report> = (
+    HashMap<&'report str, usize>,
+    HashMap<(&'report str, usize), &'report crate::SourceSample>,
+);
+
 fn validate_still(still: &Still) -> Result<(), ReportError> {
     let image = &still.image;
     let expected = u64::from(image.width.get()) * u64::from(image.height.get()) * 3;
@@ -379,7 +735,10 @@ fn validate_still(still: &Still) -> Result<(), ReportError> {
             failure: still.failure,
         });
     }
-    if still.outline.is_some_and(|outline| !fits(outline, image)) {
+    if still
+        .outline
+        .is_some_and(|outline| !fits(outline, image.width, image.height))
+    {
         return Err(ReportError::OutlineOutsideStill {
             rule_set: still.rule_set.clone(),
             failure: still.failure,
@@ -388,47 +747,115 @@ fn validate_still(still: &Still) -> Result<(), ReportError> {
     Ok(())
 }
 
-/// The caller handles one batch, and also picks up any batch whose worker could not start.
-fn encode_images(images: &[&StillImage], threads: NonZeroUsize) -> Vec<Arc<str>> {
-    fn encode(batch: &[&StillImage]) -> Vec<Arc<str>> {
-        batch
-            .iter()
-            .map(|image| Arc::from(png_data_uri(image)))
-            .collect()
-    }
+const DATA_URI_PREFIX: &str = "data:image/png;base64,";
 
-    // Cap temporary PNG buffers as well as the number of workers.
-    let chunk = images.len().div_ceil(threads.get().min(12)).max(1);
-    if images.len() <= chunk {
-        return encode(images);
+fn is_valid_png_data_uri(uri: &str) -> bool {
+    let Some(rest) = uri.strip_prefix(DATA_URI_PREFIX) else {
+        return false;
+    };
+    rest.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
+#[inline]
+const fn wymix(a: u64, b: u64) -> u64 {
+    let r = (a as u128).wrapping_mul(b as u128);
+    let bytes = r.to_le_bytes();
+    let lo = u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]);
+    let hi = u64::from_le_bytes([
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+    ]);
+    lo ^ hi
+}
+
+fn hash_bytes(data: &[u8]) -> u64 {
+    const P0: u64 = 0xA076_1D64_78BD_642F;
+    const P1: u64 = 0xE703_7ED1_A0B4_28DB;
+    const P2: u64 = 0x8EBC_6AF0_9C88_C6E3;
+
+    let mut s0 = wymix(P0 ^ u64::try_from(data.len()).unwrap_or(u64::MAX), P0);
+    let mut s1 = P1;
+    let (chunks, rem) = data.as_chunks::<16>();
+    for c in chunks {
+        let w0 = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+        let w1 = u64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]);
+        s0 = wymix(s0 ^ w0, P1);
+        s1 = wymix(s1 ^ w1, P2);
     }
-    thread::scope(|scope| {
-        let (first, others) = images.split_at(chunk);
-        let batches: Vec<_> = others
-            .chunks(chunk)
-            .map(|batch| {
-                let worker = thread::Builder::new().spawn_scoped(scope, move || encode(batch));
-                (batch, worker)
-            })
+    if !rem.is_empty() {
+        let mut tail = [0_u8; 16];
+        tail[..rem.len()].copy_from_slice(rem);
+        let w0 = u64::from_le_bytes([
+            tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], tail[6], tail[7],
+        ]);
+        let w1 = u64::from_le_bytes([
+            tail[8], tail[9], tail[10], tail[11], tail[12], tail[13], tail[14], tail[15],
+        ]);
+        s0 = wymix(s0 ^ w0, P1);
+        s1 = wymix(s1 ^ w1, P2);
+    }
+    wymix(s0 ^ P0, s1 ^ P1)
+}
+
+/// Encodes all distinct images across up to `threads` workers using dynamic atomic work-stealing.
+/// The caller participates in the same queue, so even if worker threads fail to spawn, every image
+/// is still encoded.
+fn encode_images(images: &[&StillImage], threads: NonZeroUsize) -> Vec<Arc<str>> {
+    if images.is_empty() {
+        return Vec::new();
+    }
+    let workers = threads.get().min(images.len()).max(1);
+    if workers == 1 {
+        let mut png_buf = Vec::new();
+        return images
+            .iter()
+            .map(|image| png_data_uri_into(image, &mut png_buf))
             .collect();
-        let mut urls = encode(first);
-        for (batch, worker) in batches {
-            urls.extend(match worker {
-                Ok(handle) => handle
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-                Err(_) => encode(batch),
-            });
+    }
+    let next = AtomicUsize::new(0);
+    let run_worker = || {
+        let mut png_buf = Vec::new();
+        let mut local = Vec::new();
+        loop {
+            let idx = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&image) = images.get(idx) else {
+                break;
+            };
+            local.push((idx, png_data_uri_into(image, &mut png_buf)));
         }
-        urls
+        local
+    };
+    thread::scope(|scope| {
+        let handles: Vec<_> = (1..workers)
+            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, run_worker).ok())
+            .collect();
+        let mut slots: Vec<Option<Arc<str>>> = vec![None; images.len()];
+        for (idx, uri) in run_worker() {
+            slots[idx] = Some(uri);
+        }
+        for handle in handles {
+            let part = handle
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            for (idx, uri) in part {
+                slots[idx] = Some(uri);
+            }
+        }
+        slots
+            .into_iter()
+            .map(|slot| slot.expect("every image is encoded once"))
+            .collect()
     })
 }
 
 /// The still frame as a `data:` address of a PNG image, so the report needs no other file.
-fn png_data_uri(image: &StillImage) -> String {
-    let mut png = Vec::new();
+/// Reuses `png` across calls and encodes base64 directly into the final `String`.
+fn png_data_uri_into(image: &StillImage, png: &mut Vec<u8>) -> Arc<str> {
+    png.clear();
     {
-        let mut encoder = png::Encoder::new(&mut png, image.width.get(), image.height.get());
+        let mut encoder = png::Encoder::new(&mut *png, image.width.get(), image.height.get());
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         // A plain PNG has one frame; the encoder writes an animation only when asked to.
@@ -439,11 +866,399 @@ fn png_data_uri(image: &StillImage) -> String {
             .write_image_data(&image.rgb)
             .expect("the pixel data was checked against the size");
     }
-    let base64 = base64::engine::general_purpose::STANDARD.encode(&png);
-    format!("data:image/png;base64,{base64}")
+    let encoded_len = base64::encoded_len(png.len(), true).unwrap_or(0);
+    let mut uri = String::with_capacity(DATA_URI_PREFIX.len() + encoded_len);
+    uri.push_str(DATA_URI_PREFIX);
+    base64::engine::general_purpose::STANDARD.encode_string(&*png, &mut uri);
+    Arc::from(uri)
 }
 
-fn fits(outline: Window, image: &StillImage) -> bool {
-    u64::from(outline.x) + u64::from(outline.width.get()) <= u64::from(image.width.get())
-        && u64::from(outline.y) + u64::from(outline.height.get()) <= u64::from(image.height.get())
+fn fits(outline: Window, width: NonZeroU32, height: NonZeroU32) -> bool {
+    u64::from(outline.x) + u64::from(outline.width.get()) <= u64::from(width.get())
+        && u64::from(outline.y) + u64::from(outline.height.get()) <= u64::from(height.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+    use std::sync::Arc;
+
+    use crate::model::{
+        Area, ColourDescription, Comparison, CountEffect, CountLimit, CountScope, CountStretch,
+        Curve, Failure, FailureKind, InputFile, Limit, Measurement, Number, PhotometricModel,
+        Quantity, Report, RuleSetKind, RuleSetResult, Sha3Digest, Time, Verdict, Video,
+        ViewingCondition, Window,
+    };
+    use crate::{ReportError, Still, StillImage};
+
+    fn time(num: u64, den: u64) -> Time {
+        Time::new(num, NonZeroU64::new(den).expect("non-zero denominator"))
+    }
+
+    fn sample_failure(start_num: u64, end_num: u64, kind: FailureKind) -> Failure {
+        let pixels = NonZeroU32::new(1920 * 1080).expect("non-zero pixels");
+        Failure {
+            kind,
+            found_in: None,
+            start: time(start_num, 24),
+            end: time(end_num, 24),
+            clause: "Test clause <1 & 2>".to_owned(),
+            recommendation: false,
+            limit: Limit::FlashLimit,
+            measurements: vec![Measurement {
+                quantity: Quantity::TransitionsInOneSecond,
+                measured: Number::from(7),
+                lower_bound: false,
+                limit: Number::from(6),
+                comparison: Comparison::MoreThan,
+            }],
+            area: Area::whole_frame(
+                1920 * 1080,
+                pixels,
+                Number::new(0.25).expect("finite"),
+                Comparison::MoreThan,
+            ),
+            focus: None,
+            pattern: None,
+            balanced_transitions: None,
+            interpretations: Vec::new(),
+            rests_on_interpretation: false,
+            rests_on: Vec::new(),
+            removed_under_lenient_readings: false,
+            lenient_readings_evaluated: Vec::new(),
+            lenient_readings_not_evaluated: Vec::new(),
+        }
+    }
+
+    fn sample_rule_set(id: &str, name: &str, failures: Vec<Failure>) -> RuleSetResult {
+        RuleSetResult {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            short_name: name.to_owned(),
+            edition: "2024".to_owned(),
+            kind: RuleSetKind::Standard,
+            pattern_rule: false,
+            analysis_version: 1,
+            verdict: Verdict::Fail,
+            verdict_under_lenient_readings: Verdict::Fail,
+            window: None,
+            photometric_model: PhotometricModel {
+                curve: Curve::Bt1886,
+                peak_cd_m2: 200,
+            },
+            count_limits: vec![CountLimit {
+                kind: FailureKind::LuminanceFlash,
+                limit: 6,
+                effect: CountEffect::Fails,
+            }],
+            failures,
+            warnings: Vec::new(),
+            transition_counts_scope: CountScope::WholeVideo,
+            transition_counts: vec![CountStretch {
+                kind: FailureKind::LuminanceFlash,
+                start: time(0, 24),
+                end: time(24, 24),
+                count: 7,
+                lower_bound: false,
+            }],
+            interpretations: Vec::new(),
+            evidence_notes: Vec::new(),
+        }
+    }
+
+    fn sample_report() -> Report {
+        Report::new(
+            "0.2.1",
+            InputFile {
+                name: "clip <test> & \"quotes\".mp4".to_owned(),
+                size_bytes: 4096,
+                sha3_256: Sha3Digest([0x5a; 32]),
+            },
+            Video {
+                width: 1920,
+                height: 1080,
+                duration: Some(time(120, 24)),
+                colour: ColourDescription {
+                    primaries: "bt709".to_owned(),
+                    transfer: "bt709".to_owned(),
+                    matrix: "bt709".to_owned(),
+                    range: "limited".to_owned(),
+                },
+                empty_frame_slots: None,
+                unstated_length: None,
+            },
+            ViewingCondition::Default {
+                display_width_css_px: 1920,
+                display_height_css_px: 1080,
+                pattern_nearest_viewing_distance_picture_heights: Number::new(3.2).expect("finite"),
+                pattern_farthest_viewing_distance_picture_heights: Number::from(9),
+            },
+            Vec::new(),
+            vec![
+                sample_rule_set(
+                    "rule-a",
+                    "Rule A <alpha>",
+                    vec![
+                        sample_failure(0, 24, FailureKind::LuminanceFlash),
+                        sample_failure(48, 72, FailureKind::RedFlash),
+                    ],
+                ),
+                sample_rule_set(
+                    "rule-b",
+                    "Rule B & beta",
+                    vec![
+                        sample_failure(0, 24, FailureKind::LuminanceFlash),
+                        sample_failure(72, 96, FailureKind::LuminanceFlash),
+                    ],
+                ),
+            ],
+        )
+        .expect("consistent test report")
+    }
+
+    fn make_image(width: u32, height: u32, seed: u8) -> StillImage {
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let r =
+                    u8::try_from((x.wrapping_mul(17) + y.wrapping_mul(31) + u32::from(seed)) % 256)
+                        .expect("mod 256");
+                let g =
+                    u8::try_from((x.wrapping_mul(13) ^ y.wrapping_mul(7) ^ u32::from(seed)) % 256)
+                        .expect("mod 256");
+                let b = seed.wrapping_add(u8::try_from((x + y) % 256).expect("mod 256"));
+                rgb.extend_from_slice(&[r, g, b]);
+            }
+        }
+        StillImage {
+            width: NonZeroU32::new(width).expect("non-zero"),
+            height: NonZeroU32::new(height).expect("non-zero"),
+            rgb,
+        }
+    }
+
+    fn sample_stills() -> Vec<Still> {
+        let shared = make_image(32, 18, 1);
+        let distinct_a = make_image(32, 18, 2);
+        let distinct_b = make_image(24, 16, 3);
+        let outline_a = Some(Window {
+            x: 2,
+            y: 3,
+            width: NonZeroU32::new(10).expect("non-zero"),
+            height: NonZeroU32::new(8).expect("non-zero"),
+        });
+        vec![
+            Still {
+                rule_set: "rule-a".to_owned(),
+                failure: 0,
+                time: time(0, 24),
+                image: shared.clone(),
+                outline: outline_a,
+            },
+            Still {
+                rule_set: "rule-a".to_owned(),
+                failure: 1,
+                time: time(48, 24),
+                image: distinct_a,
+                outline: None,
+            },
+            // Shared pixels across rule sets: exercises HashMap deduplication + O(F+S) grouping.
+            Still {
+                rule_set: "rule-b".to_owned(),
+                failure: 0,
+                time: time(0, 24),
+                image: shared,
+                outline: outline_a,
+            },
+            Still {
+                rule_set: "rule-b".to_owned(),
+                failure: 1,
+                time: time(72, 24),
+                image: distinct_b,
+                outline: Some(Window {
+                    x: 0,
+                    y: 0,
+                    width: NonZeroU32::new(24).expect("non-zero"),
+                    height: NonZeroU32::new(16).expect("non-zero"),
+                }),
+            },
+        ]
+    }
+
+    #[test]
+    fn streaming_and_pre_encoded_html_are_byte_identical_to_to_html() {
+        let report = sample_report();
+        let stills = sample_stills();
+
+        let baseline = report.to_html(&stills).expect("baseline renders");
+        // Verify HTML escaping still works on filenames and rule names.
+        assert!(!baseline.contains("clip <test>"));
+        assert!(baseline.contains("clip &#60;test&#62; &#38; &#34;quotes&#34;.mp4"));
+
+        for threads in [1, 2, 4, 16] {
+            let n = NonZeroUsize::new(threads).expect("non-zero");
+            let rendered = report
+                .to_html_with_threads(&stills, n)
+                .expect("threaded renders");
+            assert_eq!(
+                rendered.as_bytes(),
+                baseline.as_bytes(),
+                "to_html_with_threads({threads}) must be byte-identical to to_html"
+            );
+
+            let mut streamed = Vec::new();
+            report
+                .write_html_with_threads(&stills, n, &mut streamed)
+                .expect("valid stills")
+                .expect("write to Vec succeeds");
+            assert_eq!(
+                streamed,
+                baseline.as_bytes(),
+                "write_html_with_threads({threads}) must be byte-identical to to_html"
+            );
+        }
+
+        let mut scratch = Vec::new();
+        let pre_encoded: Vec<_> = stills
+            .iter()
+            .map(|still| {
+                let uri = still.image.encode_png_data_uri_with_scratch(&mut scratch);
+                (
+                    still.rule_set.as_str(),
+                    still.failure,
+                    still.time,
+                    still.image.width,
+                    still.image.height,
+                    still.outline,
+                    uri,
+                )
+            })
+            .collect();
+
+        let mut pre_streamed = Vec::new();
+        report
+            .write_html_with_encoded_stills(pre_encoded.iter().cloned(), &mut pre_streamed)
+            .expect("valid pre-encoded stills")
+            .expect("write to Vec succeeds");
+        assert_eq!(
+            pre_streamed,
+            baseline.as_bytes(),
+            "write_html_with_encoded_stills must be byte-identical to to_html"
+        );
+
+        let writer = report
+            .html_writer_with_encoded_stills(pre_encoded)
+            .expect("valid pre-encoded writer");
+        let mut from_writer = Vec::new();
+        writer(&mut from_writer).expect("writer succeeds");
+        assert_eq!(
+            from_writer,
+            baseline.as_bytes(),
+            "html_writer_with_encoded_stills must be byte-identical to to_html"
+        );
+    }
+
+    #[test]
+    fn pre_encoded_stills_validate_outline_and_unknown_failure() {
+        let report = sample_report();
+        let uri = make_image(8, 8, 9).encode_png_data_uri();
+        let w = NonZeroU32::new(8).expect("non-zero");
+        let err = report
+            .write_html_with_encoded_stills(
+                [(
+                    "rule-a",
+                    0,
+                    time(0, 24),
+                    w,
+                    w,
+                    Some(Window {
+                        x: 5,
+                        y: 0,
+                        width: NonZeroU32::new(4).expect("non-zero"),
+                        height: NonZeroU32::new(4).expect("non-zero"),
+                    }),
+                    Arc::clone(&uri),
+                )],
+                &mut Vec::new(),
+            )
+            .expect_err("outline exceeds width");
+        assert_eq!(
+            err,
+            ReportError::OutlineOutsideStill {
+                rule_set: "rule-a".to_owned(),
+                failure: 0,
+            }
+        );
+
+        let err = report
+            .write_html_with_encoded_stills(
+                [("rule-a", 99, time(0, 24), w, w, None, uri)],
+                &mut Vec::new(),
+            )
+            .expect_err("unknown failure");
+        assert_eq!(
+            err,
+            ReportError::StillForUnknownFailure {
+                rule_set: "rule-a".to_owned(),
+                failure: 99,
+            }
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "valid data:image/png;base64")]
+    fn pre_encoded_stills_reject_non_base64_data_uri() {
+        let report = sample_report();
+        let w = NonZeroU32::new(8).expect("non-zero");
+        let bad: Arc<str> = Arc::from("data:image/png;base64,abc\"/><script>");
+        let _ = report.write_html_with_encoded_stills(
+            [("rule-a", 0, time(0, 24), w, w, None, bad)],
+            &mut Vec::new(),
+        );
+    }
+
+    #[test]
+    fn validated_png_data_uri_matches_encoded_stills_and_rejects_invalid_input() {
+        use crate::ValidatedPngDataUri;
+
+        let report = sample_report();
+        let img = make_image(8, 8, 17);
+        let validated = img.encode_validated_png_data_uri();
+        let mut scratch = Vec::new();
+        let validated_scratch = img.encode_validated_png_data_uri_with_scratch(&mut scratch);
+        assert_eq!(validated, validated_scratch);
+        assert_eq!(validated.as_str(), img.encode_png_data_uri().as_ref());
+        assert!(ValidatedPngDataUri::parse(Arc::clone(&validated.clone().into_arc())).is_some());
+        assert!(
+            ValidatedPngDataUri::parse(Arc::from("data:image/png;base64,abc\"/><script>"))
+                .is_none()
+        );
+        assert!(ValidatedPngDataUri::parse(Arc::from("data:text/html;base64,AAAA")).is_none());
+
+        let still = Still {
+            rule_set: "rule-a".to_owned(),
+            failure: 0,
+            time: time(0, 24),
+            image: img,
+            outline: None,
+        };
+        let baseline = report.to_html(&[still]).expect("baseline html");
+        let w = NonZeroU32::new(8).expect("non-zero");
+        let mut streamed = Vec::new();
+        report
+            .write_html_with_validated_stills(
+                [("rule-a", 0, time(0, 24), w, w, None, validated.clone())],
+                &mut streamed,
+            )
+            .expect("valid")
+            .expect("write succeeds");
+        assert_eq!(streamed, baseline.as_bytes());
+
+        let writer = report
+            .html_writer_with_validated_stills([("rule-a", 0, time(0, 24), w, w, None, validated)])
+            .expect("valid writer");
+        let mut from_writer = Vec::new();
+        writer(&mut from_writer).expect("writer succeeds");
+        assert_eq!(from_writer, baseline.as_bytes());
+    }
 }

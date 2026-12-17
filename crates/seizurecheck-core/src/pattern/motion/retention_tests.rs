@@ -95,7 +95,7 @@ fn read_after_legacy_expiry(
         Planes {
             before: Some(before),
             now,
-            returned: &vec![false; WIDTH * HEIGHT],
+            last_and_gap: None,
             luminance,
             width: WIDTH,
             critical: CRITICAL,

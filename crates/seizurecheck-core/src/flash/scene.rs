@@ -78,6 +78,43 @@ impl SceneChanges {
         (rising, falling)
     }
 
+    /// Counts strong rising and falling transitions in one band from compact 64-pixel `(rise, fall)` bitsets.
+    pub(crate) fn count_band_bits(
+        strength: StrengthLimit,
+        rise: &[u64],
+        fall: &[u64],
+        origins: &[u32],
+        luminance: &[u32],
+    ) -> (u64, u64) {
+        let mut rising: u64 = 0;
+        let mut falling: u64 = 0;
+        for (blk, (&rw, &fw)) in rise.iter().zip(fall).enumerate() {
+            if (rw | fw) == 0 {
+                continue;
+            }
+            let base = blk * 64;
+            let mut rbits = rw;
+            while rbits != 0 {
+                let off = rbits.trailing_zeros() as usize;
+                rbits &= rbits - 1;
+                let i = base + off;
+                if strength.is_exceeded(origins[i], luminance[i]) {
+                    rising += 1;
+                }
+            }
+            let mut fbits = fw;
+            while fbits != 0 {
+                let off = fbits.trailing_zeros() as usize;
+                fbits &= fbits - 1;
+                let i = base + off;
+                if strength.is_exceeded(luminance[i], origins[i]) {
+                    falling += 1;
+                }
+            }
+        }
+        (rising, falling)
+    }
+
     /// Records a frame from pre-accumulated strong `(rising, falling)` pixel counts.
     pub(crate) fn record_counts(
         &mut self,

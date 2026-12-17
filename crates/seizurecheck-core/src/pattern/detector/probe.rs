@@ -12,11 +12,13 @@ use super::{
     TileRole, Tiles, Timeline,
 };
 use crate::pattern::motion::{TURN_MEMORY, WINDOW};
-use std::{collections::VecDeque, sync::Arc};
+use crate::pattern::scan_q::BoundPlane;
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Probe {
-    pub(super) history: VecDeque<(u32, Arc<Vec<u32>>)>,
+    pub(super) history: VecDeque<(u32, BoundPlane)>,
     state: Option<Box<State>>,
     key: Option<DetectorKey>,
     pub(super) mature: u64,
@@ -27,7 +29,7 @@ pub(super) struct Probe {
 struct State {
     start: u32,
     through: u32,
-    previous: Vec<MapPixel>,
+    previous: Arc<Vec<MapPixel>>,
     last: Vec<u32>,
     motion: MotionWindow,
 }
@@ -45,9 +47,9 @@ impl PatternDetector {
     pub(crate) fn begin_probe(
         &mut self,
         n: u32,
-        plane: &Arc<Vec<u32>>,
+        plane: &BoundPlane,
         eligible: bool,
-        recycled: &mut Vec<Arc<Vec<u32>>>,
+        recycled: &mut Vec<BoundPlane>,
     ) {
         let probe = &mut self.probe;
         if !eligible || self.key.least_pairs != 6 || plane.len() > 2_100_000 {
@@ -67,11 +69,10 @@ impl PatternDetector {
         }
         if probe.history.len() == 32
             && let Some((_, old)) = probe.history.pop_front()
-            && Arc::strong_count(&old) == 1
         {
             recycled.push(old);
         }
-        probe.history.push_back((n, Arc::clone(plane)));
+        probe.history.push_back((n, plane.clone()));
         probe.mature = 0;
         probe.on_screen = 0;
     }
@@ -104,9 +105,10 @@ impl PatternDetector {
         // A repeat on the next frame could make this frame the start of a
         // held panel, changing the short exposure even before it matures.
         let mut hold = super::held::Hold::default();
+        let last_lum = self.probe.history.back()?.1.materialize_u32(bands);
         hold.repeat(
             n + 1,
-            &self.probe.history.back()?.1,
+            &last_lum,
             self.width,
             self.key,
             &self.band,
@@ -156,7 +158,7 @@ impl PatternDetector {
                 Box::new(State {
                     start: first,
                     through: first - 1,
-                    previous: vec![MapPixel::default(); pixels],
+                    previous: Arc::new(vec![MapPixel::default(); pixels]),
                     last: vec![0; pixels],
                     motion: MotionWindow::uncertain(self.tiles, width, pixels, first),
                 })
@@ -164,10 +166,10 @@ impl PatternDetector {
         let critical = self.key.critical_difference;
         let next = state.through + 1;
         let mut scratch = core::mem::take(&mut self.before);
-        scratch.resize(pixels, MapPixel::default());
+        Arc::make_mut(&mut scratch).resize(pixels, MapPixel::default());
         for k in next..=n {
-            let (_, lum) = self.probe.history.get((k - first) as usize)?;
-            let lum = Arc::clone(lum);
+            let (_, lum_bp) = self.probe.history.get((k - first) as usize)?;
+            let lum = lum_bp.materialize_u32(bands);
             if Projection::find(&lum, width, &self.band).is_some() {
                 return None;
             }
@@ -187,35 +189,32 @@ impl PatternDetector {
             }
             let map = if k == n { &self.map } else { &scratch };
             if state.start == k {
-                state.previous.copy_from_slice(map);
-                for (last, px) in state.last.iter_mut().zip(map) {
+                state.previous = Arc::clone(map);
+                for (last, px) in state.last.iter_mut().zip(map.iter()) {
                     // Assume an absent pixel was last present immediately
                     // before the first retained map. This can only add returns.
-                    *last = if px.pairs == 0 { k - 1 } else { k };
+                    *last = if px.pairs == 0 { k - 1 } else { 0 };
                 }
                 state.through = k;
                 continue;
             }
             let gap_from = timeline.oldest_within(k, self.key.time_on_screen);
-            let returned = &mut staging.returned;
-            returned.resize(pixels, false);
             let jobs = bands
                 .of_mut(&mut state.last)
-                .zip(bands.of_mut(returned))
+                .zip(bands.of(&state.previous))
                 .zip(bands.of(map))
                 .collect();
-            bands.run(jobs, |((last, ret), now)| {
-                for ((last, ret), px) in last.iter_mut().zip(ret).zip(now) {
-                    *ret = px.pairs != 0 && *last != 0 && *last + 1 < k && *last + 1 >= gap_from;
-                    if px.pairs != 0 {
-                        *last = k;
+            bands.run(jobs, |((last, prev), now)| {
+                for ((last, prev), px) in last.iter_mut().zip(prev).zip(now) {
+                    if prev.pairs != 0 && px.pairs == 0 {
+                        *last = k - 1;
                     }
                 }
             });
             let planes = Planes {
                 before: Some(&state.previous),
                 now: map,
-                returned,
+                last_and_gap: Some((&state.last, gap_from)),
                 luminance: &lum,
                 width,
                 critical,
@@ -229,9 +228,10 @@ impl PatternDetector {
                 bands,
                 &mut staging.tracks,
                 k == n,
+                None,
             );
             if k == n {
-                state.previous.copy_from_slice(map);
+                state.previous = Arc::clone(map);
             } else {
                 core::mem::swap(&mut scratch, &mut state.previous);
             }

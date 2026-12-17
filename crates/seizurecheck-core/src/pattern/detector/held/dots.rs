@@ -85,11 +85,12 @@ impl Dots {
         let mut found = FramePatterns::default();
         area::find(
             &map,
-            &vec![0; size],
+            None,
             &vec![onset; size],
             onset,
             &vec![Class::Stationary; tiles.count()],
             &roles,
+            None,
             width,
             tiles,
             pairs,
@@ -244,11 +245,12 @@ mod tests {
         let mut found = FramePatterns::default();
         area::find(
             &map,
-            &[0; 12],
+            None,
             &[1; 12],
             1,
             &classes,
             &roles,
+            None,
             6,
             tiles,
             &[6],
@@ -274,11 +276,12 @@ mod tests {
         let mut native_area = AreaScratch::default();
         area::find(
             &native_map,
-            &claims,
+            Some(&claims),
             &[1; 12],
             1,
             &classes,
             &dots.roles,
+            None,
             6,
             tiles,
             &[6],

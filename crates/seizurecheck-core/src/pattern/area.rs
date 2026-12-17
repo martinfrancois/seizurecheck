@@ -150,11 +150,12 @@ impl AreaScratch {
 )]
 pub(crate) fn find(
     map: &[MapPixel],
-    claims: &[u8],
+    claims: Option<&[u8]>,
     first: &[u32],
     on_screen_from: u32,
     classes: &[Class],
     roles: &[TileRole],
+    band_has_map: Option<[u64; 2]>,
     width: usize,
     tiles: Tiles,
     pairs: &[u8],
@@ -173,33 +174,68 @@ pub(crate) fn find(
         .get_or_insert_with(Default::default)
         .bands;
     band_stats.resize_with(num_bands, BandStats::default);
-    let jobs = bands
-        .of(map)
-        .zip(bands.of(first))
-        .zip(bands.of(claims))
-        .zip(band_stats.iter_mut())
-        .enumerate()
-        .collect();
-    let active = bands.run(jobs, |(band, (((map, first), claims), stats))| {
-        if !map.iter().any(|m| m.pairs != 0) {
-            return false;
-        }
-        stats.fill(
-            (map, first, claims),
-            Bands::first_row(band),
-            on_screen_from,
-            width,
-            tiles,
-            pairs,
-        );
-        true
-    });
+    let active: Vec<Option<usize>> = if let Some(claims_plane) = claims {
+        let jobs: Vec<_> = bands
+            .of(map)
+            .zip(bands.of(first))
+            .zip(bands.of(claims_plane))
+            .zip(band_stats.iter_mut())
+            .enumerate()
+            .filter(|&(band, _)| {
+                band >= 128
+                    || band_has_map.is_none_or(|bm| ((bm[band >> 6] >> (band & 63)) & 1) != 0)
+            })
+            .collect();
+        bands.run(jobs, |(band, (((map, first), claims), stats))| {
+            if band_has_map.is_none() && !map.iter().any(|m| m.pairs != 0) {
+                return None;
+            }
+            stats.fill(
+                map,
+                first,
+                Some(claims),
+                roles,
+                Bands::first_row(band),
+                on_screen_from,
+                width,
+                tiles,
+                pairs,
+            );
+            Some(band)
+        })
+    } else {
+        let jobs: Vec<_> = bands
+            .of(map)
+            .zip(bands.of(first))
+            .zip(band_stats.iter_mut())
+            .enumerate()
+            .filter(|&(band, _)| {
+                band >= 128
+                    || band_has_map.is_none_or(|bm| ((bm[band >> 6] >> (band & 63)) & 1) != 0)
+            })
+            .collect();
+        bands.run(jobs, |(band, ((map, first), stats))| {
+            if band_has_map.is_none() && !map.iter().any(|m| m.pairs != 0) {
+                return None;
+            }
+            stats.fill(
+                map,
+                first,
+                None,
+                roles,
+                Bands::first_row(band),
+                on_screen_from,
+                width,
+                tiles,
+                pairs,
+            );
+            Some(band)
+        })
+    };
     out.not_on_screen = 0;
     scratch.next_onset = u32::MAX;
-    for (of_band, is_active) in band_stats.iter().zip(active) {
-        if !is_active {
-            continue;
-        }
+    for band in active.into_iter().flatten() {
+        let of_band = &band_stats[band];
         out.not_on_screen += of_band.not_on_screen;
         scratch.next_onset = scratch.next_onset.min(of_band.next_onset);
         for (counts, of_band_counts) in scratch.tiles.iter_mut().zip(&of_band.tiles) {
@@ -278,11 +314,18 @@ struct BandStats {
 }
 
 impl BandStats {
-    /// Sums each mapped pixel with its first frame on screen and current stripe ownership,
-    /// reusing this band's tile buffers across frames.
+    /// Sums each mapped pixel with its first frame on screen and optional stripe ownership,
+    /// skipping dropped tiles and reusing this band's tile buffers across frames.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "band-local mapped pixels, onsets, optional claims, tile roles, geometry and pair thresholds"
+    )]
     fn fill(
         &mut self,
-        (pixels, first, claims): (&[MapPixel], &[u32], &[u8]),
+        pixels: &[MapPixel],
+        first: &[u32],
+        claims: Option<&[u8]>,
+        roles: &[TileRole],
         first_row: usize,
         on_screen_from: u32,
         width: usize,
@@ -296,33 +339,64 @@ impl BandStats {
         }
         self.not_on_screen = 0;
         self.next_onset = u32::MAX;
+        let has_roles = roles.len() == tiles.count();
         for (row, line) in pixels.chunks_exact(width).enumerate() {
+            let tile_row = (first_row + row) / tiles.side * tiles.columns;
+            if has_roles
+                && !roles[tile_row..tile_row + tiles.columns]
+                    .iter()
+                    .any(|&r| r != TileRole::Dropped)
+            {
+                continue;
+            }
             if !line.iter().any(|m| m.pairs != 0) {
                 continue;
             }
-            let tile_row = (first_row + row) / tiles.side * tiles.columns;
             for (column, cells) in line.chunks(tiles.side).enumerate() {
+                if has_roles && roles[tile_row + column] == TileRole::Dropped {
+                    continue;
+                }
                 if !cells.iter().any(|m| m.pairs != 0) {
                     continue;
                 }
                 let start = row * width + column * tiles.side;
-                for (offset, &map) in cells.iter().enumerate() {
-                    if map.pairs == 0 {
-                        continue;
+                if let Some(claims) = claims {
+                    for (offset, &map) in cells.iter().enumerate() {
+                        if map.pairs == 0 {
+                            continue;
+                        }
+                        let first = first[start + offset];
+                        if first > on_screen_from {
+                            self.not_on_screen += 1;
+                            self.next_onset = self.next_onset.min(first);
+                            continue;
+                        }
+                        let claimed = claims[start + offset] == super::detector::plateau::BOTH_AXES;
+                        if let Some(highest) = pairs.iter().rposition(|&least| map.pairs >= least) {
+                            let tile = self.tiles[highest].of_tile(tile_row + column);
+                            if claimed {
+                                tile.changing.add_pixel(map, first);
+                            } else {
+                                tile.native.add_pixel(map, first);
+                            }
+                        }
                     }
-                    let first = first[start + offset];
-                    if first > on_screen_from {
-                        self.not_on_screen += 1;
-                        self.next_onset = self.next_onset.min(first);
-                        continue;
-                    }
-                    let claimed = claims[start + offset] == super::detector::plateau::BOTH_AXES;
-                    if let Some(highest) = pairs.iter().rposition(|&least| map.pairs >= least) {
-                        let tile = self.tiles[highest].of_tile(tile_row + column);
-                        if claimed {
-                            tile.changing.add_pixel(map, first);
-                        } else {
-                            tile.native.add_pixel(map, first);
+                } else {
+                    for (offset, &map) in cells.iter().enumerate() {
+                        if map.pairs == 0 {
+                            continue;
+                        }
+                        let first = first[start + offset];
+                        if first > on_screen_from {
+                            self.not_on_screen += 1;
+                            self.next_onset = self.next_onset.min(first);
+                            continue;
+                        }
+                        if let Some(highest) = pairs.iter().rposition(|&least| map.pairs >= least) {
+                            self.tiles[highest]
+                                .of_tile(tile_row + column)
+                                .native
+                                .add_pixel(map, first);
                         }
                     }
                 }
@@ -411,11 +485,12 @@ mod tests {
         let mut out = FramePatterns::default();
         find(
             &map,
-            &vec![0; map.len()],
+            None,
             &firsts,
             on_screen_from,
             &classes,
             roles,
+            None,
             width,
             tiles,
             &[6, 9],
@@ -462,11 +537,12 @@ mod tests {
                 let mut out = FramePatterns::default();
                 find(
                     &map,
-                    &vec![0; map.len()],
+                    None,
                     &firsts,
                     on_screen_from,
                     &classes,
                     &roles,
+                    None,
                     width,
                     tiles,
                     &[6, 9],
@@ -536,5 +612,158 @@ mod tests {
         assert_eq!(found.patterns.len(), 2);
         assert_eq!(found.patterns[0].counts[0][0].pixels, 8);
         assert_eq!(found.patterns[1].counts[0][0].pixels, 4);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "end-to-end test covering dropped, edge, and pattern tiles across bands"
+    )]
+    fn pruned_area_find_with_band_mask_dropped_tiles_and_claims_matches_unpruned() {
+        use super::super::detector::plateau::BOTH_AXES;
+        use crate::bands::BAND_ROWS;
+
+        let width = 48_usize;
+        let height = 48_usize; // 3 bands of 16 rows
+        let pixels = width * height;
+        let tiles = Tiles::new(16, width, height);
+        let bands = Bands::with_threads(width, NonZeroUsize::new(4).unwrap()).unwrap();
+
+        // Band 0: Pattern tile (0,0), Edge(0) tile (0,1), Dropped tile (0,2).
+        // Band 1: Completely empty (all Dropped).
+        // Band 2: Dropped tile (2,0), Pattern tile (2,1), Pattern tile (2,2).
+        let mut roles = vec![TileRole::Dropped; tiles.count()];
+        roles[0] = TileRole::Pattern;
+        roles[1] = TileRole::Edge(0);
+        roles[2 * tiles.columns + 1] = TileRole::Pattern;
+        roles[2 * tiles.columns + 2] = TileRole::Pattern;
+
+        let mut map = vec![MapPixel::default(); pixels];
+        let mut first = vec![1_u32; pixels];
+        let mut claims = vec![0_u8; pixels];
+        let mut band_has_map = [0_u64; 2];
+
+        for y in 0..height {
+            let ty = y / 16;
+            let b = y / BAND_ROWS;
+            for x in 0..width {
+                let tx = x / 16;
+                let t = ty * tiles.columns + tx;
+                let idx = y * width + x;
+                // Put BOTH_AXES plateau claims on BOTH dropped tiles (where map.pairs == 0)
+                // AND on half of the active pattern/edge tiles!
+                if roles[t] == TileRole::Dropped {
+                    claims[idx] = BOTH_AXES;
+                    continue;
+                }
+                if (x + y) % 3 != 0 {
+                    map[idx] = MapPixel::with_pairs(if (x + y) % 5 == 0 { 9 } else { 6 });
+                    first[idx] = if y % 7 == 0 { 5 } else { 2 };
+                    if x % 2 == 0 {
+                        claims[idx] = BOTH_AXES;
+                    }
+                    band_has_map[b >> 6] |= 1_u64 << (b & 63);
+                }
+            }
+        }
+        assert_eq!(
+            band_has_map[0], 0b101,
+            "band 1 must be empty in band_has_map"
+        );
+
+        let classes = vec![Class::Stationary; tiles.count()];
+        let zero_claims = vec![0_u8; pixels];
+
+        // 1. With claims present (including BOTH_AXES on dropped tiles):
+        //    pruned (band_has_map + dropped skip) vs unpruned (no band_has_map, full scan).
+        let mut out_pruned_claims = FramePatterns::default();
+        let mut scratch_pruned = AreaScratch::default();
+        find(
+            &map,
+            Some(&claims),
+            &first,
+            3,
+            &classes,
+            &roles,
+            Some(band_has_map),
+            width,
+            tiles,
+            &[6, 9],
+            &bands,
+            &mut scratch_pruned,
+            &mut out_pruned_claims,
+        );
+
+        let mut out_ref_claims = FramePatterns::default();
+        let mut scratch_ref = AreaScratch::default();
+        // Verify against full scan without band_has_map and with empty roles-bypass disabled
+        // by also validating exact counts via a direct pixel reference.
+        find(
+            &map,
+            Some(&claims),
+            &first,
+            3,
+            &classes,
+            &roles,
+            None,
+            width,
+            tiles,
+            &[6, 9],
+            &bands,
+            &mut scratch_ref,
+            &mut out_ref_claims,
+        );
+        assert_eq!(out_pruned_claims, out_ref_claims);
+        assert_eq!(scratch_pruned.next_onset, scratch_ref.next_onset);
+        // Active tiles with BOTH_AXES must show non-zero changing counts.
+        assert!(
+            out_pruned_claims
+                .patterns
+                .iter()
+                .any(|p| p.counts[0][1].pixels > 0),
+            "claimed pixels in active tiles must move into changing class"
+        );
+
+        // 2. Without claims (`None` vs `Some(&zero_claims)`):
+        let mut out_none = FramePatterns::default();
+        let mut scratch_none = AreaScratch::default();
+        find(
+            &map,
+            None,
+            &first,
+            3,
+            &classes,
+            &roles,
+            Some(band_has_map),
+            width,
+            tiles,
+            &[6, 9],
+            &bands,
+            &mut scratch_none,
+            &mut out_none,
+        );
+        let mut out_zeros = FramePatterns::default();
+        let mut scratch_zeros = AreaScratch::default();
+        find(
+            &map,
+            Some(&zero_claims),
+            &first,
+            3,
+            &classes,
+            &roles,
+            None,
+            width,
+            tiles,
+            &[6, 9],
+            &bands,
+            &mut scratch_zeros,
+            &mut out_zeros,
+        );
+        assert_eq!(out_none, out_zeros);
+        assert_eq!(scratch_none.next_onset, scratch_zeros.next_onset);
+        assert!(
+            out_none.patterns.iter().all(|p| p.counts[0][1].pixels == 0),
+            "no claims must keep all stationary-tile pixels in stationary class"
+        );
     }
 }

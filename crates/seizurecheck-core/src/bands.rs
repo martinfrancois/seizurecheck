@@ -36,22 +36,36 @@ pub(crate) fn same<T: Copy + PartialEq>(a: &[T], b: &[T]) -> bool {
 type ScratchItem = Box<dyn Any + Send>;
 type ScratchBucket = (TypeId, Vec<ScratchItem>);
 
-/// Reusable per-type worker scratch buffers owned by [`Bands`], keeping
-/// temporary per-worker allocations warm across calls and frames instead of
-/// repeatedly allocating and freeing them on every parallel dispatch.
+#[repr(align(64))]
 #[derive(Default)]
-struct ScratchPool {
+struct ScratchSlot {
     buckets: Mutex<Vec<ScratchBucket>>,
+}
+
+/// Reusable per-type worker scratch buffers owned by [`Bands`], sharded into
+/// cache-line-aligned per-thread slots indexed by Rayon worker index so parallel
+/// dispatches reuse warm allocations without global mutex contention.
+struct ScratchPool {
+    slots: Box<[ScratchSlot]>,
+}
+
+impl Default for ScratchPool {
+    fn default() -> Self {
+        Self::with_slots(1)
+    }
 }
 
 impl core::fmt::Debug for ScratchPool {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("ScratchPool").finish_non_exhaustive()
+        f.debug_struct("ScratchPool")
+            .field("slots", &self.slots.len())
+            .finish_non_exhaustive()
     }
 }
 
 struct PooledScratch<'a, S: Send + 'static> {
     pool: &'a ScratchPool,
+    slot: usize,
     value: Option<Box<S>>,
 }
 
@@ -60,16 +74,35 @@ impl<S: Send + 'static> Drop for PooledScratch<'_, S> {
         if !std::thread::panicking()
             && let Some(value) = self.value.take()
         {
-            self.pool.put(value);
+            self.pool.put(self.slot, value);
         }
     }
 }
 
 impl ScratchPool {
+    fn with_slots(slot_count: usize) -> Self {
+        let count = slot_count.max(1);
+        let slots = (0..count)
+            .map(|_| ScratchSlot::default())
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        Self { slots }
+    }
+
+    #[inline]
+    fn current_slot(&self) -> usize {
+        if self.slots.len() <= 1 {
+            return 0;
+        }
+        let pool_slots = self.slots.len() - 1;
+        rayon::current_thread_index().map_or(pool_slots, |i| i % pool_slots)
+    }
+
     fn checkout<S: Send + 'static>(&self, init: &(impl Fn() -> S + Sync)) -> PooledScratch<'_, S> {
         let tid = TypeId::of::<S>();
+        let slot = self.current_slot();
         let cached = {
-            let mut guard = self
+            let mut guard = self.slots[slot]
                 .buckets
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -84,13 +117,14 @@ impl ScratchPool {
         };
         PooledScratch {
             pool: self,
+            slot,
             value: Some(value),
         }
     }
 
-    fn put<S: Send + 'static>(&self, value: Box<S>) {
+    fn put<S: Send + 'static>(&self, slot: usize, value: Box<S>) {
         let tid = TypeId::of::<S>();
-        let mut guard = self
+        let mut guard = self.slots[slot]
             .buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -141,18 +175,20 @@ impl Bands {
         width: usize,
         threads: NonZeroUsize,
     ) -> Result<Self, ThreadPoolBuildError> {
-        let pool = if threads.get() == 1 {
-            None
+        let (pool, scratch) = if threads.get() == 1 {
+            (None, Arc::new(ScratchPool::with_slots(1)))
         } else {
-            Some(
-                ThreadPoolBuilder::new()
-                    .num_threads(threads.get())
-                    .build()?,
-            )
+            let pool = ThreadPoolBuilder::new()
+                .num_threads(threads.get())
+                .build()?;
+            let slots = pool.current_num_threads() + 1;
+            (Some(pool), Arc::new(ScratchPool::with_slots(slots)))
         };
         Ok(Self {
+            width,
+            pixels: width * BAND_ROWS,
             pool,
-            ..Self::new(width)
+            scratch,
         })
     }
 
@@ -164,6 +200,13 @@ impl Bands {
     /// Whether work runs on the calling thread alone.
     pub(crate) fn is_single_threaded(&self) -> bool {
         self.pool.is_none()
+    }
+
+    /// The number of worker threads backing this band pool (`1` when single-threaded).
+    pub(crate) fn thread_count(&self) -> usize {
+        self.pool
+            .as_ref()
+            .map_or(1, rayon::ThreadPool::current_num_threads)
     }
 
     /// The bands of `plane`, a plane of the frame, in order. The last band
@@ -213,6 +256,22 @@ impl Bands {
         }
         match &self.pool {
             None => jobs.into_iter().map(work).collect(),
+            Some(pool) => pool.install(|| jobs.into_par_iter().map(&work).collect()),
+        }
+    }
+
+    /// Like [`Self::run`], forcing single-item work-stealing granularity (`with_max_len(1)`) so
+    /// faster cores seamlessly steal heavy per-frame tasks from slower cores.
+    pub(crate) fn run_fine<J, R>(&self, jobs: Vec<J>, work: impl Fn(J) -> R + Sync) -> Vec<R>
+    where
+        J: Send,
+        R: Send,
+    {
+        if jobs.len() <= 1 {
+            return jobs.into_iter().map(work).collect();
+        }
+        match &self.pool {
+            None => jobs.into_iter().map(work).collect(),
             Some(pool) => {
                 pool.install(|| jobs.into_par_iter().with_max_len(1).map(&work).collect())
             }
@@ -240,10 +299,44 @@ impl Bands {
                 let mut state = init();
                 jobs.into_iter().map(|job| work(&mut state, job)).collect()
             }
+            Some(pool) => pool.install(|| jobs.into_par_iter().map_init(init, &work).collect()),
+        }
+    }
+
+    /// Like [`Self::run_scratch`], forcing single-item work-stealing granularity for heavy
+    /// uneven band-persistent batches.
+    pub(crate) fn run_scratch_fine<J, S, R>(
+        &self,
+        jobs: Vec<J>,
+        allocate: impl Fn() -> S + Sync,
+        work: impl Fn(&mut S, J) -> R + Sync,
+    ) -> Vec<R>
+    where
+        J: Send,
+        S: Send + 'static,
+        R: Send,
+    {
+        if jobs.len() <= 1 {
+            let mut state = self.scratch.checkout(&allocate);
+            return jobs
+                .into_iter()
+                .map(|job| work(state.value.as_deref_mut().expect("checked out"), job))
+                .collect();
+        }
+        match &self.pool {
+            None => {
+                let mut state = self.scratch.checkout(&allocate);
+                jobs.into_iter()
+                    .map(|job| work(state.value.as_deref_mut().expect("checked out"), job))
+                    .collect()
+            }
             Some(pool) => pool.install(|| {
                 jobs.into_par_iter()
                     .with_max_len(1)
-                    .map_init(init, &work)
+                    .map_init(
+                        || self.scratch.checkout(&allocate),
+                        |state, job| work(state.value.as_deref_mut().expect("checked out"), job),
+                    )
                     .collect()
             }),
         }
@@ -452,6 +545,26 @@ mod tests {
                     .enumerate()
                     .all(|(index, &pixel)| usize::from(pixel) == index % 251)
             );
+        }
+    }
+
+    #[test]
+    fn multithreaded_per_thread_scratch_reuses_and_isolates_buffers() {
+        for count in [1, 2, 4, 8] {
+            let bands = Bands::with_threads(16, threads(count)).expect("threads");
+            for round in 0_usize..4 {
+                let out = bands.run_scratch(
+                    (0_usize..68).collect(),
+                    || Vec::<usize>::with_capacity(16),
+                    |buf, job| {
+                        buf.clear();
+                        buf.push(job + round * 100);
+                        buf[0]
+                    },
+                );
+                let expected: Vec<usize> = (0..68).map(|j| j + round * 100).collect();
+                assert_eq!(out, expected);
+            }
         }
     }
 }

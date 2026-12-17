@@ -81,6 +81,10 @@ pub(super) enum Observation {
 }
 
 impl Hold {
+    pub(super) fn is_continuing(&self, number: u32) -> bool {
+        self.last == number - 1
+    }
+
     pub(super) fn repeat(
         &mut self,
         number: u32,

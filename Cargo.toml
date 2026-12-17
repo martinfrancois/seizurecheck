@@ -104,6 +104,9 @@ opt-level = 3
 [profile.dev.package.simd-adler32]
 opt-level = 3
 
+[profile.release]
+lto = "thin"
+
 # One unit keeps the decoding time the same whatever else the crate holds. Why:
 # docs/adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md
 [profile.release.package.seizurecheck-decode]

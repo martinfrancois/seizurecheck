@@ -7,7 +7,8 @@
 pub(super) mod rectangle;
 
 use super::band::{Band, PERIOD_UNITS};
-use crate::bands::Bands;
+use super::scan_q::{ExactLuminance, PlaneView};
+use crate::bands::{BAND_ROWS, Bands};
 
 const SIDE: usize = u64::BITS as usize;
 
@@ -53,6 +54,50 @@ impl Patch {
         // Equal light and dark areas include checkerboards. A sparse foreground also
         // leaves space between its rows for the half-pitch test. A 2D dot lattice
         // must also vary along both axes, so reject 1D stripes before pitch search.
+        if count * 3 >= 4096
+            || dots[1..].iter().all(|&row| row == dots[0])
+            || dots.iter().all(|&row| row == 0 || row == u64::MAX)
+        {
+            return None;
+        }
+        Some(Self {
+            dots,
+            foreground,
+            background,
+        })
+    }
+
+    fn read_oracle(oracle: ExactLuminance<'_>, width: usize, x: usize, y: usize) -> Option<Self> {
+        if let ExactLuminance::Plane(frame) = oracle {
+            return Self::read(frame, width, x, y);
+        }
+        let first = oracle.get(y * width + x);
+        let mut second = None;
+        let mut dots = [0_u64; SIDE];
+        let mut count = 0;
+        for (dy, bits) in dots.iter_mut().enumerate() {
+            let row_base = (y + dy) * width + x;
+            for bit in 0..SIDE {
+                let sample = oracle.get(row_base + bit);
+                if sample != first {
+                    if sample != *second.get_or_insert(sample) {
+                        return None;
+                    }
+                    *bits |= 1 << bit;
+                }
+            }
+            count += bits.count_ones();
+        }
+        let second = second?;
+        let (foreground, background) = if count > 2048 {
+            count = 4096 - count;
+            for row in &mut dots {
+                *row = !*row;
+            }
+            (first, second)
+        } else {
+            (second, first)
+        };
         if count * 3 >= 4096
             || dots[1..].iter().all(|&row| row == dots[0])
             || dots.iter().all(|&row| row == 0 || row == u64::MAX)
@@ -177,7 +222,7 @@ fn row_offsets((pitch_x, pitch_y): (i32, i32)) -> [(isize, isize); 4] {
 }
 
 /// A verified dot lattice and the four sample offsets that join its dots into rows.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Projection {
     pub(super) pitch: (isize, isize),
     offsets: [(isize, isize); 4],
@@ -188,11 +233,69 @@ pub(super) struct Projection {
 impl Projection {
     /// Every patch must agree on the pitch and polarity.
     pub(super) fn find(frame: &[u32], width: usize, band: &Band) -> Option<Self> {
-        let height = frame.len() / width;
+        Self::find_view(PlaneView::exact(frame), width, band, None)
+    }
+
+    /// Fast-reject on pre-quantized `i16` plane (`plane_q`) when available, falling back to exact
+    /// `u32` oracle patch reads so the result is 100% bit-exact with [`Self::find`].
+    pub(super) fn find_view(
+        view: PlaneView<'_>,
+        width: usize,
+        band: &Band,
+        block_ranges: Option<&[(u32, u32)]>,
+    ) -> Option<Self> {
+        let len = view.len();
+        let height = len / width;
         if width < SIDE || height < SIDE {
             return None;
         }
-        let center = Patch::read(frame, width, (width - SIDE) / 2, (height - SIDE) / 2)?;
+        let cx = (width - SIDE) / 2;
+        let cy = (height - SIDE) / 2;
+        if let Some(pq) = view.plane_q {
+            let first = pq[cy * width + cx];
+            let mut second = None;
+            let mut count = 0_usize;
+            for r in cy..cy + SIDE {
+                let row = &pq[r * width + cx..r * width + cx + SIDE];
+                for &sample in row {
+                    if sample != first {
+                        if sample != *second.get_or_insert(sample) {
+                            return None;
+                        }
+                        count += 1;
+                    }
+                }
+            }
+            if second.is_none() {
+                if let Some(ranges) = block_ranges {
+                    let block_cols = width.div_ceil(BAND_ROWS);
+                    let by0 = cy / BAND_ROWS;
+                    let by1 = (cy + SIDE - 1) / BAND_ROWS;
+                    let bx0 = cx / BAND_ROWS;
+                    let bx1 = (cx + SIDE - 1) / BAND_ROWS;
+                    let first_lo = ranges[by0 * block_cols + bx0].0;
+                    let mut all_const = true;
+                    'chk: for by in by0..=by1 {
+                        for bx in bx0..=bx1 {
+                            let (lo, hi) = ranges[by * block_cols + bx];
+                            if lo != first_lo || hi != first_lo {
+                                all_const = false;
+                                break 'chk;
+                            }
+                        }
+                    }
+                    if all_const {
+                        return None;
+                    }
+                }
+            } else {
+                let fg_count = count.min(4096 - count);
+                if fg_count * 3 >= 4096 {
+                    return None;
+                }
+            }
+        }
+        let center = Patch::read_oracle(view.oracle, width, cx, cy)?;
         let (dx, dy) = center.pitch()?;
         let pitch_squared = u64::from((dx * dx + dy * dy).unsigned_abs()) * PERIOD_UNITS.pow(2);
         if ((dy == 0 || dx == dy.abs()) && center.differences(dx, dy).1 == 0)
@@ -204,7 +307,12 @@ impl Projection {
 
         for y in (0..height).step_by(SIDE) {
             for x in (0..width).step_by(SIDE) {
-                let patch = Patch::read(frame, width, x.min(width - SIDE), y.min(height - SIDE));
+                let patch = Patch::read_oracle(
+                    view.oracle,
+                    width,
+                    x.min(width - SIDE),
+                    y.min(height - SIDE),
+                );
                 if !patch.is_some_and(|p| {
                     p.foreground == center.foreground
                         && p.background == center.background

@@ -9,9 +9,14 @@
 use core::cmp::{Ordering, Reverse};
 use core::ops::Range;
 
-use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
-use super::scan::{ChainSample, Chains, DIRECTIONS, Direction, LEAST_PAIRS};
-use crate::bands::Bands;
+use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
+use super::scan::{
+    BoundLines, Chain, ChainLimits, ChainSample, Chains, DIRECTIONS, Direction, Edge, LEAST_PAIRS,
+    OUT_OF_REACH,
+};
+use super::scan_fast::{self, FastEdge};
+use super::scan_q::{self, EdgeQ, PlaneView, RecordedStrongRun};
+use crate::bands::{BAND_ROWS, Bands};
 
 /// Stripes continue on the neighbouring parallel line and noise does not: a tile is coherent
 /// when this share of its pixels with a strong chain or more has a neighbour across the stripe
@@ -488,9 +493,18 @@ pub(super) fn build_detailed(
                 .map_or(1, |(_, dy)| dy.unsigned_abs().max(1).min(height));
             let start = first_row.saturating_sub(halo);
             let end = (first_row + rows + halo).min(height);
-            let (planes, any) = detailed.read(width, b, halo, start, end, temp);
-            if any {
-                read_all(planes, width, (first_row, start), tiles, rule, chunk, tests);
+            let (planes, wrote) = detailed.read(width, b, halo, start, end, temp);
+            if wrote[0] || wrote[1] || wrote[2] || wrote[3] {
+                read_all(
+                    planes,
+                    wrote,
+                    width,
+                    (first_row, start),
+                    tiles,
+                    rule,
+                    chunk,
+                    tests,
+                );
             } else {
                 chunk.fill(MapPixel::default());
             }
@@ -499,8 +513,13 @@ pub(super) fn build_detailed(
     finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "planes, active-plane flags, row bounds, tile geometry, map rule, output chunk and tile tests"
+)]
 fn read_all(
     planes: [&[ChainSample]; 4],
+    wrote: [bool; 4],
     width: usize,
     (first_row, start): (usize, usize),
     tiles: Tiles,
@@ -510,30 +529,65 @@ fn read_all(
 ) {
     let height = planes[0].len() / width;
     chunk.fill(MapPixel::default());
+    let empty_sample = ChainSample::default();
     for (row, of_row) in (first_row..).zip(chunk.chunks_exact_mut(width)) {
         let local = row - start;
-        let [horizontal, vertical, down_right, down_left] =
-            planes.map(|p| &p[local * width..][..width]);
+        let row_off = local * width;
+        let horizontal = &planes[0][row_off..][..width];
+        let vertical = &planes[1][row_off..][..width];
+        let down_right = &planes[2][row_off..][..width];
+        let down_left = &planes[3][row_off..][..width];
         let tile_row = row / tiles.side;
         let edge = row % tiles.side == 0 || row % tiles.side + 1 == tiles.side;
         for (tx, pixels) in of_row.chunks_mut(tiles.side).enumerate() {
+            let x0 = tx * tiles.side;
+            let x1 = x0 + pixels.len();
+            let mut tile_max = 0_u8;
+            if wrote[0] {
+                for &s in &horizontal[x0..x1] {
+                    tile_max = tile_max.max(s.pairs);
+                }
+            }
+            if wrote[1] {
+                for &s in &vertical[x0..x1] {
+                    tile_max = tile_max.max(s.pairs);
+                }
+            }
+            if wrote[2] {
+                for &s in &down_right[x0..x1] {
+                    tile_max = tile_max.max(s.pairs);
+                }
+            }
+            if wrote[3] {
+                for &s in &down_left[x0..x1] {
+                    tile_max = tile_max.max(s.pairs);
+                }
+            }
+            if tile_max < rule.strong_pairs {
+                continue;
+            }
             let tile = tests.of_tile(tile_row * tiles.columns + tx);
             for (offset, map) in pixels.iter_mut().enumerate() {
-                let x = tx * tiles.side + offset;
-                let pairs = horizontal[x]
-                    .pairs
-                    .max(vertical[x].pairs)
-                    .max(down_right[x].pairs)
-                    .max(down_left[x].pairs);
+                let x = x0 + offset;
+                let s0 = if wrote[0] {
+                    horizontal[x]
+                } else {
+                    empty_sample
+                };
+                let s1 = if wrote[1] { vertical[x] } else { empty_sample };
+                let s2 = if wrote[2] {
+                    down_right[x]
+                } else {
+                    empty_sample
+                };
+                let s3 = if wrote[3] { down_left[x] } else { empty_sample };
+                let pairs = s0.pairs.max(s1.pairs).max(s2.pairs).max(s3.pairs);
                 if pairs < rule.strong_pairs {
                     continue;
                 }
                 let mut winner = 0;
                 let mut best = u32::MAX;
-                for (i, &s) in [horizontal[x], vertical[x], down_right[x], down_left[x]]
-                    .iter()
-                    .enumerate()
-                {
+                for (i, &s) in [s0, s1, s2, s3].iter().enumerate() {
                     if s.pairs >= rule.strong_pairs && u32::from(s.period) < best {
                         best = u32::from(s.period);
                         winner = i;
@@ -544,7 +598,7 @@ fn read_all(
                 let mut part = Partial::default();
                 read_pixel(
                     (width, plane),
-                    (direction, plane[local * width + x]),
+                    (direction, plane[row_off + x]),
                     (height, start),
                     (x, local),
                     (tiles, edge || offset == 0),
@@ -552,13 +606,18 @@ fn read_all(
                     (map, &mut part),
                 );
                 map.pairs = pairs;
-                if crossing(weak_period(horizontal[x]), weak_period(vertical[x])) {
-                    part.bits |= ROWS_AND_COLUMNS;
-                }
-                let nearby =
-                    |p: &[ChainSample]| own_then_beside(x, width).find_map(|k| weak_period(p[k]));
-                if crossing(nearby(down_right), nearby(down_left)) {
-                    part.bits |= DIAGONALS;
+                if rule.checkerboards_exempt {
+                    if wrote[0] && wrote[1] && crossing(weak_period(s0), weak_period(s1)) {
+                        part.bits |= ROWS_AND_COLUMNS;
+                    }
+                    if wrote[2] && wrote[3] {
+                        let nearby = |p: &[ChainSample]| {
+                            own_then_beside(x, width).find_map(|k| weak_period(p[k]))
+                        };
+                        if crossing(nearby(down_right), nearby(down_left)) {
+                            part.bits |= DIAGONALS;
+                        }
+                    }
                 }
                 count_pixel(map, part, tile, rule);
             }
@@ -701,7 +760,9 @@ fn count_compact_pixel(
     test.strong += 1;
     if (u64::from(best) + 1) * fine_unit > rule.finest {
         test.fine += 1;
-        presence[pixel / 32] |= 1 << (pixel % 32);
+        if !presence.is_empty() {
+            presence[pixel / 32] |= 1 << (pixel % 32);
+        }
     }
     let selected = &planes[dir];
     let light = selected[pixel] & (1 << 14);
@@ -748,8 +809,413 @@ fn count_compact_pixel(
     }
 }
 
+/// Packs 8 `{0, 1}` bytes into an 8-bit mask in 1 multiply + 1 shift (zero carry into bit 56).
+#[inline]
+fn pack_8_u8(flags: [u8; 8]) -> u32 {
+    const PACK8_MUL: u64 = 0x0102_0408_1020_4080;
+    (u64::from_le_bytes(flags).wrapping_mul(PACK8_MUL) >> 56) as u32
+}
+
+/// Evaluates an entire interior `16×16` tile (where every row has a 1-pixel border in all 4
+/// directions) using baseline-SSE2 `i16` lane ops (`pminsw`, `pcmpeqw`, `pcmpgtw`, `paddb`)
+/// and `[u8; 16]` per-lane accumulators reduced ONCE per tile (zero `bits()`, zero per-row popcnt).
+#[inline]
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "branchless 16-lane SSE2 auto-vectorized i16 arithmetic; rank(x) is in 0..=32767 = i16::MAX and dr/dl name diagonal planes"
+)]
+fn interior_tile_16x16(
+    planes: &[Vec<u16>; 4],
+    r0: usize,
+    c0: usize,
+    width: usize,
+    min_period: u16,
+    test: &mut TileTests,
+    presence: &mut [u32],
+    clear_presence: bool,
+) {
+    #[inline]
+    fn rank_i16(x: u16) -> i16 {
+        ((x & 0x3fff) | ((!x & 0x8000) >> 1)) as i16
+    }
+
+    #[inline]
+    fn same_u8(x: u16, y: u16) -> u8 {
+        u8::from((x ^ y) < 16384)
+    }
+
+    #[inline]
+    fn near_u16(v: u16, a: u16, b: u16) -> u16 {
+        if v != 0 {
+            v
+        } else if a != 0 {
+            a
+        } else {
+            b
+        }
+    }
+
+    #[inline]
+    #[expect(
+        clippy::needless_bitwise_bool,
+        reason = "branch-free 16-lane checkerboard period check"
+    )]
+    fn cross_u8(v: u16, w: u16) -> u8 {
+        let a = v & 0x3fff;
+        let b = w & 0x3fff;
+        u8::from((v != 0) & (w != 0) & close(a, b))
+    }
+
+    let [rows, cols, right, left] = planes;
+    let write_presence = !presence.is_empty();
+    let min_period_i = min_period.min(16384) as i16;
+    let fine_diag_i = i16::try_from(FINE_DIAGONAL_PERIOD).expect("fine diagonal period fits i16");
+
+    let mut c_strong = [0_u8; 16];
+    let mut c_fine = [0_u8; 16];
+    let mut c_ord = [0_u8; 16];
+    let mut c_acr = [0_u8; 16];
+    let mut c_alo = [0_u8; 16];
+    let mut c_cab = [0_u8; 16];
+    let mut c_ccd = [0_u8; 16];
+
+    for row in r0..r0 + 16 {
+        let first = row * width + c0;
+        if clear_presence && write_presence {
+            presence[first / 32] &= !(0xffff_u32 << (first % 32));
+        }
+        let r_sl: &[u16; 16] = rows[first..first + 16].try_into().unwrap();
+        let c_sl: &[u16; 16] = cols[first..first + 16].try_into().unwrap();
+        let dr_sl: &[u16; 16] = right[first..first + 16].try_into().unwrap();
+        let dl_sl: &[u16; 16] = left[first..first + 16].try_into().unwrap();
+
+        let mut any_r = 0_u16;
+        let mut any_c = 0_u16;
+        let mut any_dr = 0_u16;
+        let mut any_dl = 0_u16;
+        for i in 0..16 {
+            any_r |= r_sl[i];
+            any_c |= c_sl[i];
+            any_dr |= dr_sl[i];
+            any_dl |= dl_sl[i];
+        }
+        if (any_r | any_c | any_dr | any_dl) < 32768 {
+            continue;
+        }
+
+        let mut rr = [0_i16; 16];
+        let mut cr = [0_i16; 16];
+        let mut drr = [0_i16; 16];
+        let mut dlr = [0_i16; 16];
+        let mut best = [0_i16; 16];
+        let mut active = [0_u8; 16];
+        let mut fine = [0_u8; 16];
+        let mut use_a = [0_u8; 16];
+        let mut use_b = [0_u8; 16];
+        let mut use_c = [0_u8; 16];
+        let mut use_d = [0_u8; 16];
+        let mut any_fine_row = 0_u8;
+        let mut any_cd = 0_u8;
+        let mut any_a = 0_u8;
+        let mut any_b = 0_u8;
+        for i in 0..16 {
+            let a = rank_i16(r_sl[i]);
+            let b = rank_i16(c_sl[i]);
+            let c = rank_i16(dr_sl[i]);
+            let d = rank_i16(dl_sl[i]);
+            let mn = a.min(b).min(c.min(d));
+            rr[i] = a;
+            cr[i] = b;
+            drr[i] = c;
+            dlr[i] = d;
+            best[i] = mn;
+            let act = u8::from(mn < 16384);
+            let fn_bit = act & u8::from(mn >= min_period_i);
+            let ua = act & u8::from(a == mn);
+            let ub = (act ^ ua) & u8::from(b == mn);
+            let uc = (act ^ ua ^ ub) & u8::from(c == mn);
+            let ud = act ^ ua ^ ub ^ uc;
+            active[i] = act;
+            fine[i] = fn_bit;
+            use_a[i] = ua;
+            use_b[i] = ub;
+            use_c[i] = uc;
+            use_d[i] = ud;
+            c_strong[i] += act;
+            c_fine[i] += fn_bit;
+            any_fine_row |= fn_bit;
+            any_a |= ua;
+            any_b |= ub;
+            any_cd |= uc | ud;
+        }
+
+        if write_presence && any_fine_row != 0 {
+            let bits = pack_8_u8(fine[0..8].try_into().unwrap())
+                | (pack_8_u8(fine[8..16].try_into().unwrap()) << 8);
+            presence[first / 32] |= bits << (first % 32);
+        }
+
+        let mut ord = [0_u8; 16];
+        if any_a != 0 {
+            let row_next: &[u16; 16] = rows[first + width..first + width + 16].try_into().unwrap();
+            for i in 0..16 {
+                ord[i] |= use_a[i] & same_u8(r_sl[i], row_next[i]);
+            }
+        }
+        if any_b != 0 {
+            let col_next: &[u16; 16] = cols[first + 1..first + 17].try_into().unwrap();
+            for i in 0..16 {
+                ord[i] |= use_b[i] & same_u8(c_sl[i], col_next[i]);
+            }
+        }
+        if any_cd != 0 {
+            let dr_next: &[u16; 16] = right[first + 1 - width..first + 17 - width]
+                .try_into()
+                .unwrap();
+            let dl_next: &[u16; 16] = left[first + 1 + width..first + 17 + width]
+                .try_into()
+                .unwrap();
+            let dr_col: &[u16; 16] = right[first + 1..first + 17].try_into().unwrap();
+            let dl_col: &[u16; 16] = left[first + 1..first + 17].try_into().unwrap();
+            let dr_row: &[u16; 16] = right[first - width..first + 16 - width].try_into().unwrap();
+            let dl_row: &[u16; 16] = left[first + width..first + 16 + width].try_into().unwrap();
+            for i in 0..16 {
+                let o = ord[i]
+                    | (use_c[i] & same_u8(dr_sl[i], dr_next[i]))
+                    | (use_d[i] & same_u8(dl_sl[i], dl_next[i]));
+                let alt = (use_c[i] | use_d[i]) & u8::from(best[i] < fine_diag_i);
+                let acr = (o & (alt ^ 1))
+                    | (alt
+                        & ((use_c[i] & same_u8(dr_sl[i], dr_col[i]))
+                            | (use_d[i] & same_u8(dl_sl[i], dl_col[i]))));
+                let alo = (o & (alt ^ 1))
+                    | (alt
+                        & ((use_c[i] & same_u8(dr_sl[i], dr_row[i]))
+                            | (use_d[i] & same_u8(dl_sl[i], dl_row[i]))));
+                c_ord[i] += o;
+                c_acr[i] += acr;
+                c_alo[i] += alo;
+            }
+        } else {
+            for i in 0..16 {
+                let o = ord[i];
+                c_ord[i] += o;
+                c_acr[i] += o;
+                c_alo[i] += o;
+            }
+        }
+
+        if any_r != 0 && any_c != 0 {
+            for i in 0..16 {
+                c_cab[i] += active[i] & cross_u8(r_sl[i], c_sl[i]);
+            }
+        }
+
+        let dr_prev: &[u16; 16] = right[first - 1..first + 15].try_into().unwrap();
+        let dl_prev: &[u16; 16] = left[first - 1..first + 15].try_into().unwrap();
+        let dr_col: &[u16; 16] = right[first + 1..first + 17].try_into().unwrap();
+        let dl_col: &[u16; 16] = left[first + 1..first + 17].try_into().unwrap();
+        if (any_dr | dr_prev[0] | dr_col[15]) != 0 && (any_dl | dl_prev[0] | dl_col[15]) != 0 {
+            for i in 0..16 {
+                c_ccd[i] += active[i]
+                    & cross_u8(
+                        near_u16(dr_sl[i], dr_prev[i], dr_col[i]),
+                        near_u16(dl_sl[i], dl_prev[i], dl_col[i]),
+                    );
+            }
+        }
+    }
+
+    let sum16 = |a: [u8; 16]| -> u64 { a.into_iter().map(u64::from).sum() };
+    test.strong += sum16(c_strong);
+    test.fine += sum16(c_fine);
+    test.agreeing[0] += sum16(c_ord);
+    test.agreeing[1] += sum16(c_acr);
+    test.agreeing[2] += sum16(c_alo);
+    test.rows_and_columns += sum16(c_cab);
+    test.diagonals += sum16(c_ccd);
+}
+
+/// Evaluates one tile `(tile_row, tile_col)` from `planes` into `test` (and optionally
+/// `presence`), running tile-outer so all 4 planes for a `16×16` tile stay resident in L1D.
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tile-outer helper over 4 compact planes, geometry, rule, output test and optional presence"
+)]
+fn eval_compact_tile(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    tile_row: usize,
+    tile_col: usize,
+    rule: MapRule,
+    fine_unit: u64,
+    min_period: u16,
+    test: &mut TileTests,
+    presence: &mut [u32],
+    clear_presence: bool,
+) {
+    let [rows, cols, right, left] = planes;
+    let r0 = tile_row * tiles.side;
+    let r1 = height.min(r0 + tiles.side);
+    let c0 = tile_col * tiles.side;
+    let c1 = width.min(c0 + tiles.side);
+    let tile_w = c1 - c0;
+    let aligned_16 = tiles.side == 16 && width.is_multiple_of(16);
+    let interior_cols =
+        aligned_16 && tile_col != 0 && tile_col + 1 < tiles.columns && rule.checkerboards_exempt;
+    if interior_cols && r0 > 0 && r0 + 16 < height {
+        interior_tile_16x16(
+            planes,
+            r0,
+            c0,
+            width,
+            min_period,
+            test,
+            presence,
+            clear_presence,
+        );
+        return;
+    }
+    let write_presence = !presence.is_empty();
+    for row in r0..r1 {
+        let first = row * width + c0;
+        if clear_presence && write_presence {
+            if aligned_16 {
+                presence[first / 32] &= !(0xffff_u32 << (first % 32));
+            } else {
+                for p in first..first + tile_w {
+                    presence[p / 32] &= !(1 << (p % 32));
+                }
+            }
+        }
+        if interior_cols && row > 0 && row + 1 < height {
+            let bits = interior_row(planes, first, width, min_period, test);
+            if write_presence {
+                presence[first / 32] |= bits << (first % 32);
+            }
+            continue;
+        }
+        let mut bits = 0_u32;
+        for i in 0..tile_w {
+            let p = first + i;
+            bits |= u32::from((rows[p] | cols[p] | right[p] | left[p]) >> 15) << i;
+        }
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            count_compact_pixel(
+                planes,
+                (width, height),
+                (row, c0 + i),
+                rule,
+                fine_unit,
+                test,
+                presence,
+            );
+        }
+    }
+}
+
+/// Returns `true` iff `tile_index` has at least one strong fine pixel and satisfies `coherent`
+/// using ONLY the strong runs (`value >= 32768`) in `planes` (weak runs are never read).
+pub(super) fn compact_tile_is_coherent(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    rule: MapRule,
+    tile_index: usize,
+) -> bool {
+    let height = planes[0].len() / width;
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let tile_row = tile_index / tiles.columns;
+    let tile_col = tile_index % tiles.columns;
+    let mut test = TileTests::default();
+    let strong_only_rule = MapRule {
+        checkerboards_exempt: false,
+        ..rule
+    };
+    eval_compact_tile(
+        planes,
+        tiles,
+        width,
+        height,
+        tile_row,
+        tile_col,
+        strong_only_rule,
+        fine_unit,
+        min_period,
+        &mut test,
+        &mut [],
+        false,
+    );
+    test.fine > 0 && coherent(&test)
+}
+
+/// Returns `true` iff at least one fine pixel survives tile coherence/two-directional filtering.
+///
+/// By [`role`], a tile can be `TileRole::Edge` only if an adjacent tile is `TileRole::Pattern`
+/// with `fine > 0`. Therefore `∃ surviving pixel ⟺ ∃ tile t: fine > 0 && coherent(t) &&
+/// !two_directional(t)`, allowing immediate early exit on the very first qualifying fine tile
+/// with zero `presence` allocation or neighbor scan.
+pub(super) fn compact_has_any_pattern(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    rule: MapRule,
+    fine_mask: &[u64],
+) -> bool {
+    let height = planes[0].len() / width;
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let tile_count = tiles.count();
+    for (wi, &word) in fine_mask.iter().enumerate() {
+        let mut m = word;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let index = wi * 64 + bit;
+            if index >= tile_count {
+                break;
+            }
+            let tile_row = index / tiles.columns;
+            let tile_col = index % tiles.columns;
+            let mut test = TileTests::default();
+            eval_compact_tile(
+                planes,
+                tiles,
+                width,
+                height,
+                tile_row,
+                tile_col,
+                rule,
+                fine_unit,
+                min_period,
+                &mut test,
+                &mut [],
+                false,
+            );
+            if test.fine > 0 && coherent(&test) && !two_directional(&test, rule) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Only presence and the dropped areas enter the bounded history. A tile's link to one
 /// particular neighbour affects detailed motion tracking but never its acceptance.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "4 compact planes, tile geometry, rule, prior cache, dirty/fine masks and retain flag"
+)]
 pub(super) fn compact_presence(
     planes: &[Vec<u16>; 4],
     tiles: Tiles,
@@ -757,9 +1223,10 @@ pub(super) fn compact_presence(
     rule: MapRule,
     prior: &mut Option<(Vec<TileTests>, Vec<u32>)>,
     dirty: &[bool],
+    fine_mask: Option<&[u64]>,
     retain: bool,
 ) -> (Dropped, u64, Vec<u32>) {
-    let [rows, cols, right, left] = planes;
+    let [rows, ..] = planes;
     let n = rows.len();
     let (mut tests, mut presence) = prior.take().unwrap_or_else(|| {
         (
@@ -768,56 +1235,79 @@ pub(super) fn compact_presence(
         )
     });
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let min_period = (rule.finest / fine_unit).min(16384) as u16;
     let height = n / width;
-    for row in 0..height {
-        let offset = row * width;
-        for (tile_col, chunk) in rows[offset..offset + width].chunks(tiles.side).enumerate() {
-            let index = row / tiles.side * tiles.columns + tile_col;
-            let first = offset + tile_col * tiles.side;
-            let test = &mut tests[index];
-            if !dirty.is_empty() {
-                if !dirty[index] {
-                    continue;
-                }
-                if row % tiles.side == 0 {
-                    *test = TileTests::default();
-                }
-                for p in first..first + chunk.len() {
-                    presence[p / 32] &= !(1 << (p % 32));
-                }
-            }
-            if tiles.side == 16
-                && width.is_multiple_of(16)
-                && tile_col != 0
-                && tile_col + 1 < tiles.columns
-                && row > 0
-                && row + 1 < height
-                && rule.checkerboards_exempt
-            {
-                let min_period = (rule.finest / fine_unit).min(16384) as u16;
-                let bits = interior_row(planes, first, width, min_period, test);
-                presence[first / 32] |= bits << (first % 32);
+    let tile_count = tiles.count();
+    if !dirty.is_empty() {
+        for (index, &is_dirty) in dirty.iter().enumerate() {
+            if !is_dirty {
                 continue;
             }
-            let mut bits = 0u32;
-            for i in 0..chunk.len() {
-                let p = first + i;
-                bits |= u32::from((rows[p] | cols[p] | right[p] | left[p]) >> 15) << i;
-            }
-            while bits != 0 {
-                let i = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                let col = tile_col * tiles.side + i;
-                count_compact_pixel(
+            let tile_row = index / tiles.columns;
+            let tile_col = index % tiles.columns;
+            let test = &mut tests[index];
+            *test = TileTests::default();
+            eval_compact_tile(
+                planes,
+                tiles,
+                width,
+                height,
+                tile_row,
+                tile_col,
+                rule,
+                fine_unit,
+                min_period,
+                test,
+                &mut presence,
+                true,
+            );
+        }
+    } else if let Some(fm) = fine_mask {
+        for (wi, &word) in fm.iter().enumerate() {
+            let mut m = word;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let index = wi * 64 + bit;
+                if index >= tile_count {
+                    break;
+                }
+                let tile_row = index / tiles.columns;
+                let tile_col = index % tiles.columns;
+                eval_compact_tile(
                     planes,
-                    (width, height),
-                    (row, col),
+                    tiles,
+                    width,
+                    height,
+                    tile_row,
+                    tile_col,
                     rule,
                     fine_unit,
-                    test,
+                    min_period,
+                    &mut tests[index],
                     &mut presence,
+                    false,
                 );
             }
+        }
+    } else {
+        for (index, test) in tests.iter_mut().enumerate().take(tile_count) {
+            let tile_row = index / tiles.columns;
+            let tile_col = index % tiles.columns;
+            eval_compact_tile(
+                planes,
+                tiles,
+                width,
+                height,
+                tile_row,
+                tile_col,
+                rule,
+                fine_unit,
+                min_period,
+                test,
+                &mut presence,
+                false,
+            );
         }
     }
     // The final role depends on neighbouring tiles. Preserve every tile before
@@ -829,6 +1319,7 @@ pub(super) fn compact_presence(
         .iter()
         .map(|t| (coherent(t), two_directional(t, rule)))
         .collect();
+    let aligned_16 = tiles.side == 16 && width.is_multiple_of(16);
     let mut dropped = Dropped::default();
     let mut mapped = 0;
     for (i, (test, &(coherent, two))) in tests.iter().zip(&kept).enumerate() {
@@ -840,11 +1331,18 @@ pub(super) fn compact_presence(
             dropped.either += test.fine;
             let row = i / tiles.columns * tiles.side;
             let col = i % tiles.columns * tiles.side;
-            for y in row..height.min(row + tiles.side) {
-                let first = y * width + col;
-                let last = y * width + width.min(col + tiles.side);
-                for p in first..last {
-                    presence[p / 32] &= !(1 << (p % 32));
+            if aligned_16 {
+                for y in row..height.min(row + tiles.side) {
+                    let first = y * width + col;
+                    presence[first / 32] &= !(0xffff_u32 << (first % 32));
+                }
+            } else {
+                for y in row..height.min(row + tiles.side) {
+                    let first = y * width + col;
+                    let last = y * width + width.min(col + tiles.side);
+                    for p in first..last {
+                        presence[p / 32] &= !(1 << (p % 32));
+                    }
                 }
             }
         } else {
@@ -858,6 +1356,2137 @@ pub(super) fn compact_presence(
         }
     }
     (dropped, mapped, presence)
+}
+
+/// Reusable scratch buffers for `compact_roles_and_dropped` and `emit_surviving_map_from_rm_q`.
+#[derive(Debug, Default)]
+pub(super) struct CompactMapScratch {
+    tile_tests: Vec<TileTests>,
+    tile_kept: Vec<(bool, bool)>,
+    touched_tiles: Vec<usize>,
+    tile_tests_retained: bool,
+    recheck_bits: Vec<u64>,
+    recheck_tiles: Vec<usize>,
+    too_fine_tiles: Vec<u64>,
+    active_lines: [Vec<u64>; 4],
+    edges_buf: Vec<Edge>,
+    exact_scratch: Vec<FastEdge>,
+    runs_buf: Vec<StrongRun>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StrongRun {
+    start: usize,
+    end: usize,
+    pairs: u8,
+    period: u16,
+    even: bool,
+}
+
+/// Computes `TileTests::continued_from` on a single tile's border pixels from `planes`, matching
+/// `read_all` + `read_pixel` bit-for-bit. Called lazily only when two or more pattern neighbours
+/// qualify as an edge tile's parent.
+fn tile_continued_from(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    tile_row: usize,
+    tile_col: usize,
+) -> [u64; NEIGHBOURS.len()] {
+    let mut cf = [0_u64; NEIGHBOURS.len()];
+    let r0 = tile_row * tiles.side;
+    let r1 = height.min(r0 + tiles.side);
+    let c0 = tile_col * tiles.side;
+    let c1 = width.min(c0 + tiles.side);
+    let strong = 1_u16 << 15;
+    for row in r0..r1 {
+        let row_edge = row == r0 || row + 1 == r0 + tiles.side;
+        let base = row * width;
+        for col in c0..c1 {
+            if !row_edge && col != c0 {
+                continue;
+            }
+            let p = base + col;
+            let samples = [planes[0][p], planes[1][p], planes[2][p], planes[3][p]];
+            if (samples[0] | samples[1] | samples[2] | samples[3]) < strong {
+                continue;
+            }
+            let mut best = u32::MAX;
+            let mut dir = 0_usize;
+            for (idx, s) in samples.into_iter().enumerate() {
+                if s >= strong {
+                    let per = u32::from(s & 0x3fff);
+                    if per < best {
+                        best = per;
+                        dir = idx;
+                    }
+                }
+            }
+            let (dx, dy) = across(DIRECTIONS[dir]);
+            if let Some((bcol, brow)) = col
+                .checked_add_signed(-dx)
+                .filter(|&c| c < width)
+                .zip(row.checked_add_signed(-dy).filter(|&r| r < height))
+            {
+                let q = brow * width + bcol;
+                let cur_s = planes[dir][p];
+                let prev_s = planes[dir][q];
+                if prev_s >= strong
+                    && (prev_s & (1 << 14)) == (cur_s & (1 << 14))
+                    && let Some(entry) = tiles.entry((col, row), (bcol, brow))
+                {
+                    cf[entry] += 1;
+                }
+            }
+        }
+    }
+    cf
+}
+
+/// Computes the [`TileRole`] for one tile `t` with `own.fine > 0` from cached `tile_tests` and
+/// `tile_kept`, lazily computing [`tile_continued_from`] only when `>= 2` coherent non-checkerboard
+/// neighbours qualify as an edge tile's parent.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tile index, own stats, cached neighbour tables, compact planes and frame geometry"
+)]
+#[inline]
+fn compute_compact_tile_role(
+    t: usize,
+    own: TileTests,
+    is_coherent: bool,
+    is_two_dir: bool,
+    tile_tests: &[TileTests],
+    tile_kept: &[(bool, bool)],
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+) -> TileRole {
+    match (is_coherent, is_two_dir) {
+        (true, false) => TileRole::Pattern,
+        (_, true) => TileRole::Dropped,
+        (false, false) => {
+            let mut cands = [0_u8; NEIGHBOURS.len()];
+            let mut cand_len = 0_usize;
+            for (index, neighbour) in tiles.neighbours(t) {
+                if tile_tests[neighbour].fine > 0 && tile_kept[neighbour] == (true, false) {
+                    let mut block = own;
+                    block.add(&tile_tests[neighbour]);
+                    if coherent(&block) {
+                        cands[cand_len] = u8::try_from(index).expect("eight neighbours");
+                        cand_len += 1;
+                    }
+                }
+            }
+            match cand_len {
+                0 => TileRole::Dropped,
+                1 => TileRole::Edge(cands[0]),
+                _ => {
+                    let cf = tile_continued_from(
+                        planes,
+                        tiles,
+                        width,
+                        height,
+                        t / tiles.columns,
+                        t % tiles.columns,
+                    );
+                    let best = cands[..cand_len]
+                        .iter()
+                        .copied()
+                        .min_by_key(|&idx| Reverse(cf[usize::from(idx)]))
+                        .expect("at least two candidates");
+                    TileRole::Edge(best)
+                }
+            }
+        }
+    }
+}
+
+/// Evaluates only the tiles marked in `fine_mask` from `planes`, writing exact `TileRole`s for
+/// every tile with `fine > 0` (`TileRole::Dropped` for tiles with `fine == 0`), exact `Dropped`
+/// counts, and the `surviving_tiles` bitmask (`roles[t] != TileRole::Dropped`).
+/// When `retain_tests` is `true`, leaves `scratch.tile_tests` and `scratch.tile_kept` populated
+/// for a subsequent [`compact_roles_and_dropped_incremental`] call on the same frame.
+/// Returns `(dropped, any_surviving)`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "compact planes, geometry, rule, fine tile mask, output roles/surviving bitmask, retain flag and reusable scratch"
+)]
+pub(super) fn compact_roles_and_dropped(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    rule: MapRule,
+    fine_mask: &[u64],
+    roles: &mut Vec<TileRole>,
+    surviving_tiles: &mut Vec<u64>,
+    scratch: &mut CompactMapScratch,
+    retain_tests: bool,
+) -> (Dropped, bool) {
+    let height = planes[0].len() / width;
+    let tile_count = tiles.count();
+    let tile_words = tile_count.div_ceil(64);
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    if scratch.tile_tests.len() != tile_count {
+        scratch.tile_tests.clear();
+        scratch.tile_tests.resize(tile_count, TileTests::default());
+        scratch.tile_kept.clear();
+        scratch.tile_kept.resize(tile_count, (false, false));
+        scratch.tile_tests_retained = false;
+    } else if scratch.tile_tests_retained {
+        for &t in &scratch.touched_tiles {
+            scratch.tile_tests[t] = TileTests::default();
+            scratch.tile_kept[t] = (false, false);
+        }
+        scratch.tile_tests_retained = false;
+    }
+    scratch.touched_tiles.clear();
+    for (wi, &word) in fine_mask.iter().enumerate() {
+        let mut m = word;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let index = wi * 64 + bit;
+            if index >= tile_count {
+                break;
+            }
+            let tile_row = index / tiles.columns;
+            let tile_col = index % tiles.columns;
+            let test = &mut scratch.tile_tests[index];
+            *test = TileTests::default();
+            eval_compact_tile(
+                planes,
+                tiles,
+                width,
+                height,
+                tile_row,
+                tile_col,
+                rule,
+                fine_unit,
+                min_period,
+                test,
+                &mut [],
+                false,
+            );
+            scratch.tile_kept[index] = (coherent(test), two_directional(test, rule));
+            scratch.touched_tiles.push(index);
+        }
+    }
+    roles.resize(tile_count, TileRole::Dropped);
+    roles.fill(TileRole::Dropped);
+    surviving_tiles.resize(tile_words, 0);
+    surviving_tiles.fill(0);
+    let mut dropped = Dropped::default();
+    let mut any_surviving = false;
+    for &t in &scratch.touched_tiles {
+        let own = scratch.tile_tests[t];
+        if own.fine == 0 {
+            continue;
+        }
+        let (is_coherent, is_two_dir) = scratch.tile_kept[t];
+        let tile_role = compute_compact_tile_role(
+            t,
+            own,
+            is_coherent,
+            is_two_dir,
+            &scratch.tile_tests,
+            &scratch.tile_kept,
+            planes,
+            tiles,
+            width,
+            height,
+        );
+        if tile_role == TileRole::Dropped {
+            dropped.either += own.fine;
+        } else {
+            roles[t] = tile_role;
+            surviving_tiles[t >> 6] |= 1_u64 << (t & 63);
+            any_surviving = true;
+        }
+        if !is_coherent && !matches!(tile_role, TileRole::Edge(_)) {
+            dropped.incoherent += own.fine;
+        }
+        if is_two_dir {
+            dropped.two_directional += own.fine;
+        }
+    }
+    if retain_tests {
+        scratch.tile_tests_retained = true;
+    } else {
+        for &t in &scratch.touched_tiles {
+            scratch.tile_tests[t] = TileTests::default();
+            scratch.tile_kept[t] = (false, false);
+        }
+    }
+    (dropped, any_surviving)
+}
+
+/// Incrementally updates `roles`, `surviving_tiles`, and `dropped` from a leader stage whose
+/// `tile_tests` and `tile_kept` were retained in `scratch` (`retain_tests = true`).
+/// Re-evaluates `eval_compact_tile` ONLY on tiles marked in `dirty`, and recomputes roles and
+/// exact `Dropped` deltas ONLY on `dirty` tiles and their 8-neighbours, matching a full
+/// [`compact_roles_and_dropped`] call 100% bit-for-bit.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "incremental Stage-1 tile role and Dropped delta update over dirty tiles and their 8-neighbours"
+)]
+pub(super) fn compact_roles_and_dropped_incremental(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    rule: MapRule,
+    dirty: &[bool],
+    roles: &mut [TileRole],
+    surviving_tiles: &mut [u64],
+    mut dropped: Dropped,
+    scratch: &mut CompactMapScratch,
+) -> (Dropped, bool) {
+    let height = planes[0].len() / width;
+    let tile_count = tiles.count();
+    let tile_words = tile_count.div_ceil(64);
+    debug_assert!(
+        scratch.tile_tests_retained
+            && scratch.tile_tests.len() == tile_count
+            && roles.len() == tile_count
+            && surviving_tiles.len() >= tile_words
+    );
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+
+    scratch.recheck_bits.resize(tile_words, 0);
+    scratch.recheck_bits.fill(0);
+    scratch.recheck_tiles.clear();
+    let mut mark_recheck = |t: usize| {
+        let word = &mut scratch.recheck_bits[t >> 6];
+        let mask = 1_u64 << (t & 63);
+        if (*word & mask) == 0 {
+            *word |= mask;
+            scratch.recheck_tiles.push(t);
+        }
+    };
+    for (t, &is_dirty) in dirty.iter().enumerate().take(tile_count) {
+        if !is_dirty {
+            continue;
+        }
+        mark_recheck(t);
+        for (_, n) in tiles.neighbours(t) {
+            mark_recheck(n);
+        }
+    }
+
+    // 1. Subtract old `dropped` contributions of every tile in `dirty ∪ 8-neighbours`.
+    for &t in &scratch.recheck_tiles {
+        let own = scratch.tile_tests[t];
+        if own.fine == 0 {
+            continue;
+        }
+        let (is_coherent, is_two_dir) = scratch.tile_kept[t];
+        let old_role = roles[t];
+        if old_role == TileRole::Dropped {
+            dropped.either -= own.fine;
+        }
+        if !is_coherent && !matches!(old_role, TileRole::Edge(_)) {
+            dropped.incoherent -= own.fine;
+        }
+        if is_two_dir {
+            dropped.two_directional -= own.fine;
+        }
+    }
+
+    // 2. Re-evaluate `eval_compact_tile` ONLY on tiles whose compact pixels (or 1-px border) changed.
+    for (t, &is_dirty) in dirty.iter().enumerate().take(tile_count) {
+        if !is_dirty {
+            continue;
+        }
+        let tile_row = t / tiles.columns;
+        let tile_col = t % tiles.columns;
+        let test = &mut scratch.tile_tests[t];
+        *test = TileTests::default();
+        eval_compact_tile(
+            planes,
+            tiles,
+            width,
+            height,
+            tile_row,
+            tile_col,
+            rule,
+            fine_unit,
+            min_period,
+            test,
+            &mut [],
+            false,
+        );
+        scratch.tile_kept[t] = (coherent(test), two_directional(test, rule));
+        scratch.touched_tiles.push(t);
+    }
+
+    // 3. Recompute roles, `surviving_tiles`, and add new `dropped` contributions for `recheck_tiles`.
+    for &t in &scratch.recheck_tiles {
+        let own = scratch.tile_tests[t];
+        if own.fine == 0 {
+            roles[t] = TileRole::Dropped;
+            surviving_tiles[t >> 6] &= !(1_u64 << (t & 63));
+            continue;
+        }
+        let (is_coherent, is_two_dir) = scratch.tile_kept[t];
+        let tile_role = compute_compact_tile_role(
+            t,
+            own,
+            is_coherent,
+            is_two_dir,
+            &scratch.tile_tests,
+            &scratch.tile_kept,
+            planes,
+            tiles,
+            width,
+            height,
+        );
+        if tile_role == TileRole::Dropped {
+            dropped.either += own.fine;
+            roles[t] = TileRole::Dropped;
+            surviving_tiles[t >> 6] &= !(1_u64 << (t & 63));
+        } else {
+            roles[t] = tile_role;
+            surviving_tiles[t >> 6] |= 1_u64 << (t & 63);
+        }
+        if !is_coherent && !matches!(tile_role, TileRole::Edge(_)) {
+            dropped.incoherent += own.fine;
+        }
+        if is_two_dir {
+            dropped.two_directional += own.fine;
+        }
+    }
+
+    let any_surviving = surviving_tiles.iter().take(tile_words).any(|&w| w != 0);
+    (dropped, any_surviving)
+}
+
+/// Borrowed reference to a leader stage's precomputed [`MapPixel`] storage for differential
+/// Stage-1 cloning.
+#[derive(Clone, Copy)]
+pub(super) enum LeaderMapRef<'a> {
+    Full {
+        band_mask: [u64; 2],
+        map: &'a [MapPixel],
+    },
+    Bands {
+        band_mask: [u64; 2],
+        active_bands: &'a [MapPixel],
+    },
+}
+
+fn band_starts_for_mask(mask: [u64; 2], width: usize, height: usize) -> ([usize; 128], usize) {
+    let num_bands = height.div_ceil(BAND_ROWS);
+    debug_assert!(
+        num_bands <= 128,
+        "compact band storage requires <= 128 bands"
+    );
+    let mut band_starts = [0_usize; 128];
+    let mut total_pixels = 0_usize;
+    for (b, slot) in band_starts.iter_mut().enumerate().take(num_bands) {
+        if ((mask[b >> 6] >> (b & 63)) & 1) != 0 {
+            *slot = total_pixels;
+            let r0 = Bands::first_row(b);
+            let rows = (height - r0).min(BAND_ROWS);
+            total_pixels += rows * width;
+        }
+    }
+    (band_starts, total_pixels)
+}
+
+fn clear_copied_diff_tiles(
+    out: &mut MapOutput<'_>,
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    leader_band_mask: [u64; 2],
+    next_band_mask: [u64; 2],
+    clear_tiles: &[u64],
+) {
+    let tile_count = tiles.count();
+    let num_bands = height.div_ceil(BAND_ROWS);
+    let copied_mask = [
+        leader_band_mask[0] & next_band_mask[0],
+        leader_band_mask[1] & next_band_mask[1],
+    ];
+    for (wi, &word) in clear_tiles.iter().enumerate() {
+        let mut m = word;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let t = wi * 64 + bit;
+            if t >= tile_count {
+                break;
+            }
+            let r0 = (t / tiles.columns) * tiles.side;
+            let r1 = height.min(r0 + tiles.side);
+            let c0 = (t % tiles.columns) * tiles.side;
+            let c1 = width.min(c0 + tiles.side);
+            for row in r0..r1 {
+                if num_bands <= 128 {
+                    let b = row >> 4;
+                    if ((copied_mask[b >> 6] >> (b & 63)) & 1) == 0 {
+                        continue;
+                    }
+                }
+                out.row_range_mut(row, c0, c1, width)
+                    .fill(MapPixel::default());
+            }
+        }
+    }
+}
+
+/// Differential compact-band Stage-1 emitter: clones leader's overlapping bands into `buf`,
+/// zeros only `clear_tiles`, and runs `emit_surviving_map_into` clipped strictly to
+/// `diff_emit_tiles`. Produces 100% bit-exact output relative to
+/// [`emit_surviving_bands_from_rm_q_into`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "differential band clone + clipped surviving-tile emit from pre-scanned rm_q and leader map"
+)]
+pub(super) fn emit_surviving_bands_diff_from_leader_into(
+    lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    rm_q_mode: (i32, i32, bool),
+    leader_map: LeaderMapRef<'_>,
+    clear_tiles: &[u64],
+    diff_emit_tiles: &[u64],
+    any_diff_emit: bool,
+    next_band_mask: [u64; 2],
+    buf: &mut Vec<MapPixel>,
+    scratch: &mut CompactMapScratch,
+) {
+    let num_bands = height.div_ceil(BAND_ROWS);
+    let (s1_starts, total_pixels) = band_starts_for_mask(next_band_mask, width, height);
+    if buf.len() < total_pixels {
+        buf.resize(total_pixels, MapPixel::default());
+    } else {
+        buf.truncate(total_pixels);
+    }
+    let leader_bm = match leader_map {
+        LeaderMapRef::Full { band_mask, .. } | LeaderMapRef::Bands { band_mask, .. } => band_mask,
+    };
+    let leader_starts = match leader_map {
+        LeaderMapRef::Bands { band_mask, .. } => {
+            Some(band_starts_for_mask(band_mask, width, height).0)
+        }
+        LeaderMapRef::Full { .. } => None,
+    };
+    for b in 0..num_bands {
+        if ((next_band_mask[b >> 6] >> (b & 63)) & 1) == 0 {
+            continue;
+        }
+        let r0 = Bands::first_row(b);
+        let len = (height - r0).min(BAND_ROWS) * width;
+        let dst = &mut buf[s1_starts[b]..s1_starts[b] + len];
+        if ((leader_bm[b >> 6] >> (b & 63)) & 1) != 0 {
+            match leader_map {
+                LeaderMapRef::Full { map, .. } => {
+                    let src_start = r0 * width;
+                    dst.copy_from_slice(&map[src_start..src_start + len]);
+                }
+                LeaderMapRef::Bands { active_bands, .. } => {
+                    let src_start = leader_starts.expect("leader bands starts")[b];
+                    dst.copy_from_slice(&active_bands[src_start..src_start + len]);
+                }
+            }
+        } else {
+            dst.fill(MapPixel::default());
+        }
+    }
+    let mut out = MapOutput::CompactBands {
+        band_starts: &s1_starts,
+        buf,
+    };
+    clear_copied_diff_tiles(
+        &mut out,
+        tiles,
+        width,
+        height,
+        leader_bm,
+        next_band_mask,
+        clear_tiles,
+    );
+    if any_diff_emit {
+        emit_surviving_map_into(
+            lines,
+            compact,
+            view,
+            luminance,
+            width,
+            height,
+            tiles,
+            band,
+            rule,
+            rm_q_mode,
+            diff_emit_tiles,
+            &mut out,
+            scratch,
+        );
+    }
+}
+
+/// Differential full-frame Stage-1 emitter: clones leader's overlapping bands into `map`, clears
+/// dirty pool bands and `clear_tiles`, and runs `emit_surviving_map_into` clipped strictly to
+/// `diff_emit_tiles`. Produces 100% bit-exact output relative to [`emit_surviving_map_from_rm_q`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "differential full-frame clone + clipped surviving-tile emit from pre-scanned rm_q and leader map"
+)]
+pub(super) fn emit_surviving_map_diff_from_leader_full(
+    lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    rm_q_mode: (i32, i32, bool),
+    leader_map: LeaderMapRef<'_>,
+    clear_tiles: &[u64],
+    diff_emit_tiles: &[u64],
+    any_diff_emit: bool,
+    prev_band_mask: [u64; 2],
+    next_band_mask: [u64; 2],
+    map: &mut [MapPixel],
+    scratch: &mut CompactMapScratch,
+) {
+    let num_bands = height.div_ceil(BAND_ROWS);
+    let leader_bm = match leader_map {
+        LeaderMapRef::Full { band_mask, .. } | LeaderMapRef::Bands { band_mask, .. } => band_mask,
+    };
+    if num_bands <= 128 {
+        let leader_starts = match leader_map {
+            LeaderMapRef::Bands { band_mask, .. } => {
+                Some(band_starts_for_mask(band_mask, width, height).0)
+            }
+            LeaderMapRef::Full { .. } => None,
+        };
+        for b in 0..num_bands {
+            let in_s1 = ((next_band_mask[b >> 6] >> (b & 63)) & 1) != 0;
+            let in_l = ((leader_bm[b >> 6] >> (b & 63)) & 1) != 0;
+            let in_prev = ((prev_band_mask[b >> 6] >> (b & 63)) & 1) != 0;
+            let start = Bands::first_row(b) * width;
+            let end = (start + BAND_ROWS * width).min(map.len());
+            if in_s1 && in_l {
+                match leader_map {
+                    LeaderMapRef::Full { map: l_map, .. } => {
+                        map[start..end].copy_from_slice(&l_map[start..end]);
+                    }
+                    LeaderMapRef::Bands { active_bands, .. } => {
+                        let src_start = leader_starts.expect("leader bands starts")[b];
+                        map[start..end]
+                            .copy_from_slice(&active_bands[src_start..src_start + (end - start)]);
+                    }
+                }
+            } else if in_prev || in_s1 {
+                map[start..end].fill(MapPixel::default());
+            }
+        }
+    } else {
+        match leader_map {
+            LeaderMapRef::Full { map: l_map, .. } => {
+                map.copy_from_slice(l_map);
+            }
+            LeaderMapRef::Bands { .. } => {
+                unreachable!("ActiveBands is only created when num_bands <= 128");
+            }
+        }
+    }
+    let mut out = MapOutput::Full(map);
+    clear_copied_diff_tiles(
+        &mut out,
+        tiles,
+        width,
+        height,
+        leader_bm,
+        next_band_mask,
+        clear_tiles,
+    );
+    if any_diff_emit {
+        emit_surviving_map_into(
+            lines,
+            compact,
+            view,
+            luminance,
+            width,
+            height,
+            tiles,
+            band,
+            rule,
+            rm_q_mode,
+            diff_emit_tiles,
+            &mut out,
+            scratch,
+        );
+    }
+}
+
+enum MapOutput<'a> {
+    Full(&'a mut [MapPixel]),
+    CompactBands {
+        band_starts: &'a [usize; 128],
+        buf: &'a mut [MapPixel],
+    },
+}
+
+impl MapOutput<'_> {
+    #[inline]
+    fn pixel_mut(&mut self, row: usize, col: usize, width: usize) -> &mut MapPixel {
+        match self {
+            Self::Full(map) => &mut map[row * width + col],
+            Self::CompactBands { band_starts, buf } => {
+                let idx = band_starts[row >> 4] + (row & 15) * width + col;
+                &mut buf[idx]
+            }
+        }
+    }
+
+    #[inline]
+    fn row_range_mut(&mut self, row: usize, c0: usize, c1: usize, width: usize) -> &mut [MapPixel] {
+        match self {
+            Self::Full(map) => &mut map[row * width + c0..row * width + c1],
+            Self::CompactBands { band_starts, buf } => {
+                let base = band_starts[row >> 4] + (row & 15) * width;
+                &mut buf[base + c0..base + c1]
+            }
+        }
+    }
+
+    #[inline]
+    fn slice_and_start(
+        &mut self,
+        row: usize,
+        col: usize,
+        width: usize,
+    ) -> (&mut [MapPixel], usize) {
+        match self {
+            Self::Full(map) => (map, row * width + col),
+            Self::CompactBands { band_starts, buf } => {
+                (buf, band_starts[row >> 4] + (row & 15) * width + col)
+            }
+        }
+    }
+}
+
+#[inline]
+fn write_map_pixel(
+    cur: &mut MapPixel,
+    pairs: u8,
+    flags: u8,
+    to_start: u8,
+    to_end: u8,
+    period: u16,
+) {
+    if cur.pairs == 0 {
+        *cur = MapPixel {
+            pairs,
+            flags,
+            to_start,
+            to_end,
+            period,
+        };
+    } else {
+        cur.pairs = cur.pairs.max(pairs);
+        if period < cur.period {
+            cur.flags = flags;
+            cur.to_start = to_start;
+            cur.to_end = to_end;
+            cur.period = period;
+        }
+    }
+}
+
+/// Emits every strong run in `runs` along `line` (in direction `dir`) clipped tile-by-tile to
+/// `surviving_tiles` with zero per-pixel integer divisions and records every surviving tile that
+/// received a too-fine pixel (`(period + 1) * fine_unit <= finest`) in `too_fine_tiles`.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "tile-clipped zero-division MapPixel emission specialized across all 4 scan directions"
+)]
+fn emit_line_runs_clipped(
+    dir: Direction,
+    di: usize,
+    line: super::scan::Line,
+    edges: &[Edge],
+    runs: &[StrongRun],
+    width: usize,
+    tiles: Tiles,
+    surviving_tiles: &[u64],
+    fine_unit: u64,
+    finest: u64,
+    out: &mut MapOutput<'_>,
+    too_fine_tiles: &mut [u64],
+    any_too_fine_tile: &mut bool,
+) {
+    let dir_bits = u8::try_from(di).expect("four directions");
+    let side = tiles.side;
+    let side_is_16 = side == 16;
+    let tile_cols = tiles.columns;
+    let linear_in_tile = side_is_16 || matches!(out, MapOutput::Full(_));
+
+    match dir {
+        Direction::Rows => {
+            let tile_row_base = (if side_is_16 {
+                line.row >> 4
+            } else {
+                line.row / side
+            }) * tile_cols;
+            for &run in runs {
+                let even_bit = if run.even { EVEN } else { 0 };
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in run.start..run.end {
+                    let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+                    let flags = dir_bits | if edges[stripe].rising { LIGHT } else { 0 } | even_bit;
+                    let span_len = to - from;
+                    let mut pos = from;
+                    let mut tc = if side_is_16 { pos >> 4 } else { pos / side };
+                    let mut next_edge = (tc + 1) * side;
+                    while pos < to {
+                        let chunk_end = to.min(next_edge);
+                        let t = tile_row_base + tc;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            let base_off = pos - from;
+                            let slice = out.row_range_mut(line.row, pos, chunk_end, width);
+                            for (k, cur) in slice.iter_mut().enumerate() {
+                                let offset = base_off + k;
+                                let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                let to_end =
+                                    u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                write_map_pixel(
+                                    cur, run.pairs, flags, to_start, to_end, run.period,
+                                );
+                            }
+                        }
+                        pos = chunk_end;
+                        tc += 1;
+                        next_edge += side;
+                    }
+                }
+            }
+        }
+        Direction::Columns => {
+            let tile_col = if side_is_16 {
+                line.column >> 4
+            } else {
+                line.column / side
+            };
+            for &run in runs {
+                let even_bit = if run.even { EVEN } else { 0 };
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in run.start..run.end {
+                    let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+                    let flags = dir_bits | if edges[stripe].rising { LIGHT } else { 0 } | even_bit;
+                    let span_len = to - from;
+                    let mut pos = from;
+                    let mut tr = if side_is_16 { pos >> 4 } else { pos / side };
+                    let mut next_edge = (tr + 1) * side;
+                    while pos < to {
+                        let chunk_end = to.min(next_edge);
+                        let t = tr * tile_cols + tile_col;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            if linear_in_tile {
+                                let (buf, mut idx) = out.slice_and_start(pos, line.column, width);
+                                for row in pos..chunk_end {
+                                    let offset = row - from;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    write_map_pixel(
+                                        &mut buf[idx],
+                                        run.pairs,
+                                        flags,
+                                        to_start,
+                                        to_end,
+                                        run.period,
+                                    );
+                                    idx += width;
+                                }
+                            } else {
+                                for row in pos..chunk_end {
+                                    let offset = row - from;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let cur = out.pixel_mut(row, line.column, width);
+                                    write_map_pixel(
+                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                    );
+                                }
+                            }
+                        }
+                        pos = chunk_end;
+                        tr += 1;
+                        next_edge += side;
+                    }
+                }
+            }
+        }
+        Direction::DownRight => {
+            let stride = width + 1;
+            for &run in runs {
+                let even_bit = if run.even { EVEN } else { 0 };
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in run.start..run.end {
+                    let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+                    let flags = dir_bits | if edges[stripe].rising { LIGHT } else { 0 } | even_bit;
+                    let span_len = to - from;
+                    let mut pos = from;
+                    while pos < to {
+                        let row = line.row + pos;
+                        let col = line.column + pos;
+                        let (tr, tc, step) = if side_is_16 {
+                            let tr = row >> 4;
+                            let tc = col >> 4;
+                            let step = (to - pos).min(16 - (row & 15)).min(16 - (col & 15));
+                            (tr, tc, step)
+                        } else {
+                            let tr = row / side;
+                            let tc = col / side;
+                            let step_r = side - (row - tr * side);
+                            let step_c = side - (col - tc * side);
+                            (tr, tc, (to - pos).min(step_r).min(step_c))
+                        };
+                        let t = tr * tile_cols + tc;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            let base_off = pos - from;
+                            if linear_in_tile {
+                                let (buf, mut idx) = out.slice_and_start(row, col, width);
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    write_map_pixel(
+                                        &mut buf[idx],
+                                        run.pairs,
+                                        flags,
+                                        to_start,
+                                        to_end,
+                                        run.period,
+                                    );
+                                    idx += stride;
+                                }
+                            } else {
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let cur = out.pixel_mut(row + k, col + k, width);
+                                    write_map_pixel(
+                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                    );
+                                }
+                            }
+                        }
+                        pos += step;
+                    }
+                }
+            }
+        }
+        Direction::DownLeft => {
+            let stride = width.saturating_sub(1);
+            for &run in runs {
+                let even_bit = if run.even { EVEN } else { 0 };
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in run.start..run.end {
+                    let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+                    let flags = dir_bits | if edges[stripe].rising { LIGHT } else { 0 } | even_bit;
+                    let span_len = to - from;
+                    let mut pos = from;
+                    while pos < to {
+                        let row = line.row + pos;
+                        let col = line.column - pos;
+                        let (tr, tc, step) = if side_is_16 {
+                            let tr = row >> 4;
+                            let tc = col >> 4;
+                            let step = (to - pos).min(16 - (row & 15)).min((col & 15) + 1);
+                            (tr, tc, step)
+                        } else {
+                            let tr = row / side;
+                            let tc = col / side;
+                            let step_r = side - (row - tr * side);
+                            let step_c = (col - tc * side) + 1;
+                            (tr, tc, (to - pos).min(step_r).min(step_c))
+                        };
+                        let t = tr * tile_cols + tc;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            let base_off = pos - from;
+                            if linear_in_tile {
+                                let (buf, mut idx) = out.slice_and_start(row, col, width);
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    write_map_pixel(
+                                        &mut buf[idx],
+                                        run.pairs,
+                                        flags,
+                                        to_start,
+                                        to_end,
+                                        run.period,
+                                    );
+                                    idx += stride;
+                                }
+                            } else {
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let cur = out.pixel_mut(row + k, col - k, width);
+                                    write_map_pixel(
+                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                    );
+                                }
+                            }
+                        }
+                        pos += step;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn recorded_run_even_bit(edges_q: &[EdgeQ], run: RecordedStrongRun) -> u8 {
+    const EVEN_TOLERANCE: (usize, usize) = (1, 8);
+    let c_first = usize::from(run.c_first);
+    let c_last = usize::from(run.c_last);
+    if (c_first + 3..=c_last).all(|idx| {
+        super::scan::within(
+            edges_q[idx].at() - edges_q[idx - 2].at(),
+            edges_q[idx - 1].at() - edges_q[idx - 3].at(),
+            EVEN_TOLERANCE,
+        )
+    }) {
+        EVEN
+    } else {
+        0
+    }
+}
+
+/// Emits every recorded strong run in `runs` along `line` directly from already-refined `EdgeQ`s,
+/// clipped tile-by-tile to `surviving_tiles` with zero per-pixel integer divisions and lazy `even`
+/// computation (computed at most once per run, only when a stripe intersects a surviving tile).
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "tile-clipped zero-division MapPixel emission directly from recorded EdgeQ strong runs across all 4 directions"
+)]
+fn emit_line_recorded_runs_clipped(
+    dir: Direction,
+    di: usize,
+    line: super::scan::Line,
+    edges_q: &[EdgeQ],
+    runs: &[RecordedStrongRun],
+    width: usize,
+    tiles: Tiles,
+    surviving_tiles: &[u64],
+    fine_unit: u64,
+    finest: u64,
+    out: &mut MapOutput<'_>,
+    too_fine_tiles: &mut [u64],
+    any_too_fine_tile: &mut bool,
+) {
+    let dir_bits = u8::try_from(di).expect("four directions");
+    let side = tiles.side;
+    let side_is_16 = side == 16;
+    let tile_cols = tiles.columns;
+    let linear_in_tile = side_is_16 || matches!(out, MapOutput::Full(_));
+
+    match dir {
+        Direction::Rows => {
+            let tile_row_base = (if side_is_16 {
+                line.row >> 4
+            } else {
+                line.row / side
+            }) * tile_cols;
+            for &run in runs {
+                let r_start = usize::from(run.start);
+                let r_end = usize::from(run.end);
+                let r_from = edges_q[r_start].at();
+                let r_to = edges_q[r_end].at();
+                if r_from >= r_to {
+                    continue;
+                }
+                let tc0 = if side_is_16 {
+                    r_from >> 4
+                } else {
+                    r_from / side
+                };
+                let tc1 = if side_is_16 {
+                    (r_to - 1) >> 4
+                } else {
+                    (r_to - 1) / side
+                };
+                let mut hits = false;
+                for tc in tc0..=tc1 {
+                    let t = tile_row_base + tc;
+                    if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                        hits = true;
+                        break;
+                    }
+                }
+                if !hits {
+                    continue;
+                }
+                let even_bit = recorded_run_even_bit(edges_q, run);
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in r_start..r_end {
+                    let (from, to) = (edges_q[stripe].at(), edges_q[stripe + 1].at());
+                    let flags =
+                        dir_bits | if edges_q[stripe].rising() { LIGHT } else { 0 } | even_bit;
+                    let span_len = to - from;
+                    let mut pos = from;
+                    let mut tc = if side_is_16 { pos >> 4 } else { pos / side };
+                    let mut next_edge = (tc + 1) * side;
+                    while pos < to {
+                        let chunk_end = to.min(next_edge);
+                        let t = tile_row_base + tc;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            let base_off = pos - from;
+                            let slice = out.row_range_mut(line.row, pos, chunk_end, width);
+                            for (k, cur) in slice.iter_mut().enumerate() {
+                                let offset = base_off + k;
+                                let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                let to_end =
+                                    u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                write_map_pixel(
+                                    cur, run.pairs, flags, to_start, to_end, run.period,
+                                );
+                            }
+                        }
+                        pos = chunk_end;
+                        tc += 1;
+                        next_edge += side;
+                    }
+                }
+            }
+        }
+        Direction::Columns => {
+            let tile_col = if side_is_16 {
+                line.column >> 4
+            } else {
+                line.column / side
+            };
+            for &run in runs {
+                let r_start = usize::from(run.start);
+                let r_end = usize::from(run.end);
+                let r_from = edges_q[r_start].at();
+                let r_to = edges_q[r_end].at();
+                if r_from >= r_to {
+                    continue;
+                }
+                let tr0 = if side_is_16 {
+                    r_from >> 4
+                } else {
+                    r_from / side
+                };
+                let tr1 = if side_is_16 {
+                    (r_to - 1) >> 4
+                } else {
+                    (r_to - 1) / side
+                };
+                let mut hits = false;
+                for tr in tr0..=tr1 {
+                    let t = tr * tile_cols + tile_col;
+                    if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                        hits = true;
+                        break;
+                    }
+                }
+                if !hits {
+                    continue;
+                }
+                let even_bit = recorded_run_even_bit(edges_q, run);
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in r_start..r_end {
+                    let (from, to) = (edges_q[stripe].at(), edges_q[stripe + 1].at());
+                    let flags =
+                        dir_bits | if edges_q[stripe].rising() { LIGHT } else { 0 } | even_bit;
+                    let span_len = to - from;
+                    let mut pos = from;
+                    let mut tr = if side_is_16 { pos >> 4 } else { pos / side };
+                    let mut next_edge = (tr + 1) * side;
+                    while pos < to {
+                        let chunk_end = to.min(next_edge);
+                        let t = tr * tile_cols + tile_col;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            if linear_in_tile {
+                                let (buf, mut idx) = out.slice_and_start(pos, line.column, width);
+                                for row in pos..chunk_end {
+                                    let offset = row - from;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    write_map_pixel(
+                                        &mut buf[idx],
+                                        run.pairs,
+                                        flags,
+                                        to_start,
+                                        to_end,
+                                        run.period,
+                                    );
+                                    idx += width;
+                                }
+                            } else {
+                                for row in pos..chunk_end {
+                                    let offset = row - from;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let cur = out.pixel_mut(row, line.column, width);
+                                    write_map_pixel(
+                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                    );
+                                }
+                            }
+                        }
+                        pos = chunk_end;
+                        tr += 1;
+                        next_edge += side;
+                    }
+                }
+            }
+        }
+        Direction::DownRight => {
+            let stride = width + 1;
+            for &run in runs {
+                let r_start = usize::from(run.start);
+                let r_end = usize::from(run.end);
+                let mut even_bit_opt: Option<u8> = None;
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in r_start..r_end {
+                    let (from, to) = (edges_q[stripe].at(), edges_q[stripe + 1].at());
+                    let base_flags = dir_bits | if edges_q[stripe].rising() { LIGHT } else { 0 };
+                    let span_len = to - from;
+                    let mut pos = from;
+                    while pos < to {
+                        let row = line.row + pos;
+                        let col = line.column + pos;
+                        let (tr, tc, step) = if side_is_16 {
+                            let tr = row >> 4;
+                            let tc = col >> 4;
+                            let step = (to - pos).min(16 - (row & 15)).min(16 - (col & 15));
+                            (tr, tc, step)
+                        } else {
+                            let tr = row / side;
+                            let tc = col / side;
+                            let step_r = side - (row - tr * side);
+                            let step_c = side - (col - tc * side);
+                            (tr, tc, (to - pos).min(step_r).min(step_c))
+                        };
+                        let t = tr * tile_cols + tc;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            let even_bit = *even_bit_opt
+                                .get_or_insert_with(|| recorded_run_even_bit(edges_q, run));
+                            let flags = base_flags | even_bit;
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            let base_off = pos - from;
+                            if linear_in_tile {
+                                let (buf, mut idx) = out.slice_and_start(row, col, width);
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    write_map_pixel(
+                                        &mut buf[idx],
+                                        run.pairs,
+                                        flags,
+                                        to_start,
+                                        to_end,
+                                        run.period,
+                                    );
+                                    idx += stride;
+                                }
+                            } else {
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let cur = out.pixel_mut(row + k, col + k, width);
+                                    write_map_pixel(
+                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                    );
+                                }
+                            }
+                        }
+                        pos += step;
+                    }
+                }
+            }
+        }
+        Direction::DownLeft => {
+            let stride = width.saturating_sub(1);
+            for &run in runs {
+                let r_start = usize::from(run.start);
+                let r_end = usize::from(run.end);
+                let mut even_bit_opt: Option<u8> = None;
+                let run_too_fine = (u64::from(run.period) + 1) * fine_unit <= finest;
+                for stripe in r_start..r_end {
+                    let (from, to) = (edges_q[stripe].at(), edges_q[stripe + 1].at());
+                    let base_flags = dir_bits | if edges_q[stripe].rising() { LIGHT } else { 0 };
+                    let span_len = to - from;
+                    let mut pos = from;
+                    while pos < to {
+                        let row = line.row + pos;
+                        let col = line.column - pos;
+                        let (tr, tc, step) = if side_is_16 {
+                            let tr = row >> 4;
+                            let tc = col >> 4;
+                            let step = (to - pos).min(16 - (row & 15)).min((col & 15) + 1);
+                            (tr, tc, step)
+                        } else {
+                            let tr = row / side;
+                            let tc = col / side;
+                            let step_r = side - (row - tr * side);
+                            let step_c = (col - tc * side) + 1;
+                            (tr, tc, (to - pos).min(step_r).min(step_c))
+                        };
+                        let t = tr * tile_cols + tc;
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                            let even_bit = *even_bit_opt
+                                .get_or_insert_with(|| recorded_run_even_bit(edges_q, run));
+                            let flags = base_flags | even_bit;
+                            if run_too_fine {
+                                too_fine_tiles[t >> 6] |= 1_u64 << (t & 63);
+                                *any_too_fine_tile = true;
+                            }
+                            let base_off = pos - from;
+                            if linear_in_tile {
+                                let (buf, mut idx) = out.slice_and_start(row, col, width);
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    write_map_pixel(
+                                        &mut buf[idx],
+                                        run.pairs,
+                                        flags,
+                                        to_start,
+                                        to_end,
+                                        run.period,
+                                    );
+                                    idx += stride;
+                                }
+                            } else {
+                                for k in 0..step {
+                                    let offset = base_off + k;
+                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end =
+                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let cur = out.pixel_mut(row + k, col - k, width);
+                                    write_map_pixel(
+                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                    );
+                                }
+                            }
+                        }
+                        pos += step;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Emits exact full [`MapPixel`] entries for every surviving tile in `surviving_tiles` directly
+/// from `lines.rm_q()`'s already-scanned `EdgeQ` lists into a reusable compact buffer `buf`
+/// containing ONLY the bands marked in `next_band_mask` (`num_bands <= 128`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "emits compact surviving-band MapPixels directly from pre-scanned rm_q and compact planes"
+)]
+pub(super) fn emit_surviving_bands_from_rm_q_into(
+    lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    rm_q_mode: (i32, i32, bool),
+    surviving_tiles: &[u64],
+    next_band_mask: [u64; 2],
+    buf: &mut Vec<MapPixel>,
+    scratch: &mut CompactMapScratch,
+) {
+    let num_bands = height.div_ceil(BAND_ROWS);
+    debug_assert!(
+        num_bands <= 128,
+        "compact band storage requires <= 128 bands"
+    );
+    let mut band_starts = [0_usize; 128];
+    let mut total_pixels = 0_usize;
+    for (b, slot) in band_starts.iter_mut().enumerate().take(num_bands) {
+        if ((next_band_mask[b >> 6] >> (b & 63)) & 1) != 0 {
+            *slot = total_pixels;
+            let r0 = Bands::first_row(b);
+            let rows = (height - r0).min(BAND_ROWS);
+            total_pixels += rows * width;
+        }
+    }
+    buf.clear();
+    buf.resize(total_pixels, MapPixel::default());
+    let mut out = MapOutput::CompactBands {
+        band_starts: &band_starts,
+        buf,
+    };
+    emit_surviving_map_into(
+        lines,
+        compact,
+        view,
+        luminance,
+        width,
+        height,
+        tiles,
+        band,
+        rule,
+        rm_q_mode,
+        surviving_tiles,
+        &mut out,
+        scratch,
+    );
+}
+
+/// Emits exact full [`MapPixel`] entries for every surviving tile in `surviving_tiles` directly
+/// from `lines.rm_q()`'s already-scanned `EdgeQ` lists, clearing only dirty bands of `map`.
+/// Produces 100% bit-exact `MapPixel` values on every pixel with `pairs > 0` (and `pairs == 0`
+/// everywhere else) relative to `Chains::detailed` + [`build_detailed`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "emits full MapPixel on surviving tiles directly from pre-scanned rm_q and compact planes"
+)]
+pub(super) fn emit_surviving_map_from_rm_q(
+    lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    rm_q_mode: (i32, i32, bool),
+    surviving_tiles: &[u64],
+    prev_band_mask: [u64; 2],
+    next_band_mask: [u64; 2],
+    map: &mut [MapPixel],
+    scratch: &mut CompactMapScratch,
+) {
+    let num_bands = height.div_ceil(BAND_ROWS);
+    if num_bands <= 128 {
+        let clear_mask = [
+            prev_band_mask[0] | next_band_mask[0],
+            prev_band_mask[1] | next_band_mask[1],
+        ];
+        for b in 0..num_bands {
+            if ((clear_mask[b >> 6] >> (b & 63)) & 1) != 0 {
+                let start = Bands::first_row(b) * width;
+                let end = (start + BAND_ROWS * width).min(map.len());
+                map[start..end].fill(MapPixel::default());
+            }
+        }
+    } else {
+        map.fill(MapPixel::default());
+    }
+    let mut out = MapOutput::Full(map);
+    emit_surviving_map_into(
+        lines,
+        compact,
+        view,
+        luminance,
+        width,
+        height,
+        tiles,
+        band,
+        rule,
+        rm_q_mode,
+        surviving_tiles,
+        &mut out,
+        scratch,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared surviving-tile MapPixel emitter with recorded-run fast path and legacy fallback"
+)]
+fn emit_surviving_map_into(
+    lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    (change_i, dark_i, use_peer): (i32, i32, bool),
+    surviving_tiles: &[u64],
+    out: &mut MapOutput<'_>,
+    scratch: &mut CompactMapScratch,
+) {
+    if lines.strong_runs_valid
+        && lines.strong_runs_least == rule.strong_pairs
+        && lines.strong_runs_band == Some(*band)
+        && lines.strong_runs_mode == (change_i, dark_i, use_peer)
+    {
+        emit_surviving_map_from_recorded_runs(
+            lines,
+            view,
+            luminance,
+            width,
+            height,
+            tiles,
+            band,
+            rule,
+            (change_i, dark_i, use_peer),
+            surviving_tiles,
+            out,
+            scratch,
+        );
+        return;
+    }
+    emit_surviving_map_legacy_into(
+        lines,
+        compact,
+        view,
+        luminance,
+        width,
+        height,
+        tiles,
+        band,
+        rule,
+        (change_i, dark_i, use_peer),
+        surviving_tiles,
+        out,
+        scratch,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "emits MapPixels straight from compact_planes recorded strong runs + already-refined EdgeQ slices"
+)]
+fn emit_surviving_map_from_recorded_runs(
+    lines: &mut BoundLines,
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    (change_i, dark_i, use_peer): (i32, i32, bool),
+    surviving_tiles: &[u64],
+    out: &mut MapOutput<'_>,
+    scratch: &mut CompactMapScratch,
+) {
+    const EVEN_TOLERANCE: (usize, usize) = (1, 8);
+
+    let tile_count = tiles.count();
+    let tile_words = tile_count.div_ceil(64);
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    scratch.too_fine_tiles.resize(tile_words, 0);
+    scratch.too_fine_tiles.fill(0);
+    let mut any_too_fine_tile = false;
+    let min_strong_edges = 2 * usize::from(rule.strong_pairs);
+
+    for (di, dir) in DIRECTIONS.into_iter().enumerate() {
+        let limits = ChainLimits::new(dir, band);
+        let stride = dir.stride(width);
+        let active_len = lines.active_strong_lines[di].len();
+        for idx in 0..active_len {
+            let line_index = lines.active_strong_lines[di][idx] as usize;
+            let (off, cnt) = lines.line_strong_range[di][line_index];
+            if cnt == 0 {
+                continue;
+            }
+            let line = lines.all[di][line_index];
+            let slot = match dir {
+                Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
+                Direction::DownRight => {
+                    if line_index < width {
+                        height - 1 + line_index
+                    } else {
+                        height - 2 - (line_index - width)
+                    }
+                }
+            };
+            if cnt != u16::MAX {
+                let rm_q = lines.rm_q();
+                let lane_q = match dir {
+                    Direction::Rows => &rm_q.row_lanes[slot],
+                    Direction::Columns => &rm_q.col_lanes[slot],
+                    Direction::DownRight => &rm_q.dr_lanes[slot],
+                    Direction::DownLeft => &rm_q.dl_lanes[slot],
+                };
+                let edges_q: &[EdgeQ] = if use_peer && lane_q.peer_idx != u32::MAX {
+                    &rm_q.peer_pool[lane_q.peer_idx as usize].edges
+                } else {
+                    &lane_q.edges
+                };
+                let start_idx = off as usize;
+                let runs = &lines.strong_runs[di][start_idx..start_idx + usize::from(cnt)];
+                emit_line_recorded_runs_clipped(
+                    dir,
+                    di,
+                    line,
+                    edges_q,
+                    runs,
+                    width,
+                    tiles,
+                    surviving_tiles,
+                    fine_unit,
+                    rule.finest,
+                    out,
+                    &mut scratch.too_fine_tiles,
+                    &mut any_too_fine_tile,
+                );
+                continue;
+            }
+
+            // Rare single-line fallback (`ambig == true`, `cache.restore`, or index overflow).
+            let first = line.pixel(dir, width, 0);
+            let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
+                let rm_q = lines.rm_q();
+                let (lane_q, l_lo, l_hi) = match dir {
+                    Direction::Rows => {
+                        (&rm_q.row_lanes[slot], rm_q.row_lo[slot], rm_q.row_hi[slot])
+                    }
+                    Direction::Columns => {
+                        (&rm_q.col_lanes[slot], rm_q.col_lo[slot], rm_q.col_hi[slot])
+                    }
+                    Direction::DownRight => {
+                        (&rm_q.dr_lanes[slot], rm_q.dr_lo[slot], rm_q.dr_hi[slot])
+                    }
+                    Direction::DownLeft => {
+                        (&rm_q.dl_lanes[slot], rm_q.dl_lo[slot], rm_q.dl_hi[slot])
+                    }
+                };
+                let (wl, wh, pl, ph) = lane_q.final_bounds(l_lo, l_hi, &rm_q.peer_pool);
+                (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
+            };
+            scratch.edges_buf.clear();
+            if ambig {
+                let exact_bounds = scan_q::rescan_line_exact_u32(
+                    luminance,
+                    first,
+                    stride,
+                    line.length,
+                    change_i,
+                    dark_i,
+                    &mut scratch.exact_scratch,
+                );
+                if !scan_fast::probe_and_finish_fast(
+                    &mut scratch.exact_scratch,
+                    luminance,
+                    first,
+                    stride,
+                    line.length,
+                    exact_bounds,
+                    limits,
+                    rule.strong_pairs,
+                ) {
+                    continue;
+                }
+                scratch
+                    .edges_buf
+                    .extend(scratch.exact_scratch.iter().map(|e| Edge {
+                        at: e.at(),
+                        rising: e.rising(),
+                        extreme: 0,
+                    }));
+            } else {
+                let rm_q = lines.rm_q_mut();
+                let (edges_q, b_q) = if use_peer && peer_idx != u32::MAX {
+                    (&mut rm_q.peer_pool[peer_idx as usize].edges, (p_lo, p_hi))
+                } else {
+                    let e = match dir {
+                        Direction::Rows => &mut rm_q.row_lanes[slot].edges,
+                        Direction::Columns => &mut rm_q.col_lanes[slot].edges,
+                        Direction::DownRight => &mut rm_q.dr_lanes[slot].edges,
+                        Direction::DownLeft => &mut rm_q.dl_lanes[slot].edges,
+                    };
+                    (e, (w_lo, w_hi))
+                };
+                let already_finalized = edges_q.last().is_some_and(|e| e.at() == line.length);
+                let raw_len = if already_finalized {
+                    edges_q.len() - 1
+                } else {
+                    edges_q.len()
+                };
+                if raw_len + 1 < min_strong_edges {
+                    continue;
+                }
+                if already_finalized {
+                    scan_q::finish_unrefined_q(edges_q, view, first, stride);
+                } else if !scan_q::probe_and_finish_q(
+                    edges_q,
+                    view,
+                    first,
+                    stride,
+                    line.length,
+                    b_q,
+                    limits,
+                    rule.strong_pairs,
+                ) {
+                    continue;
+                }
+                scratch.edges_buf.extend(edges_q.iter().map(|e| Edge {
+                    at: e.at(),
+                    rising: e.rising(),
+                    extreme: 0,
+                }));
+            }
+            scratch.runs_buf.clear();
+            let mut previous_end = 0_usize;
+            let mut previous_pairs = 0_u8;
+            let edges = &scratch.edges_buf;
+            super::scan::regular_runs(edges, limits, |raw_start, end, cut| {
+                let Some(Chain {
+                    first: c_first,
+                    last: c_last,
+                    pairs,
+                    period,
+                }) = super::scan::in_band(edges, raw_start, end, cut, limits)
+                else {
+                    return;
+                };
+                let start = if previous_pairs >= pairs {
+                    previous_end.max(raw_start)
+                } else {
+                    raw_start
+                };
+                previous_end = end;
+                previous_pairs = pairs;
+                if start < end {
+                    while scratch.runs_buf.last().is_some_and(|p| p.end > start) {
+                        let prev = scratch.runs_buf.last_mut().expect("non-empty runs");
+                        if prev.start >= start {
+                            scratch.runs_buf.pop();
+                        } else {
+                            prev.end = start;
+                            break;
+                        }
+                    }
+                    if pairs >= rule.strong_pairs {
+                        let even = (c_first + 3..=c_last).all(|idx| {
+                            super::scan::within(
+                                edges[idx].at - edges[idx - 2].at,
+                                edges[idx - 1].at - edges[idx - 3].at,
+                                EVEN_TOLERANCE,
+                            )
+                        });
+                        scratch.runs_buf.push(StrongRun {
+                            start,
+                            end,
+                            pairs,
+                            period,
+                            even,
+                        });
+                    }
+                }
+            });
+            if !scratch.runs_buf.is_empty() {
+                emit_line_runs_clipped(
+                    dir,
+                    di,
+                    line,
+                    &scratch.edges_buf,
+                    &scratch.runs_buf,
+                    width,
+                    tiles,
+                    surviving_tiles,
+                    fine_unit,
+                    rule.finest,
+                    out,
+                    &mut scratch.too_fine_tiles,
+                    &mut any_too_fine_tile,
+                );
+            }
+        }
+    }
+
+    if any_too_fine_tile {
+        for (wi, &word) in scratch.too_fine_tiles.iter().enumerate() {
+            let mut m = word;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let t = wi * 64 + bit;
+                if t >= tile_count {
+                    break;
+                }
+                let r0 = (t / tiles.columns) * tiles.side;
+                let r1 = height.min(r0 + tiles.side);
+                let c0 = (t % tiles.columns) * tiles.side;
+                let c1 = width.min(c0 + tiles.side);
+                for row in r0..r1 {
+                    let row_slice = out.row_range_mut(row, c0, c1, width);
+                    for px in row_slice {
+                        if px.pairs != 0 && (u64::from(px.period) + 1) * fine_unit <= rule.finest {
+                            px.pairs = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "legacy surviving-tile MapPixel emitter fallback for both full-frame and compact-band output"
+)]
+fn emit_surviving_map_legacy_into(
+    lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
+    view: PlaneView<'_>,
+    luminance: &[u32],
+    width: usize,
+    height: usize,
+    tiles: Tiles,
+    band: &Band,
+    rule: MapRule,
+    (change_i, dark_i, use_peer): (i32, i32, bool),
+    surviving_tiles: &[u64],
+    out: &mut MapOutput<'_>,
+    scratch: &mut CompactMapScratch,
+) {
+    const EVEN_TOLERANCE: (usize, usize) = (1, 8);
+
+    let tile_count = tiles.count();
+    let tile_words = tile_count.div_ceil(64);
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    scratch.too_fine_tiles.resize(tile_words, 0);
+    scratch.too_fine_tiles.fill(0);
+    let mut any_too_fine_tile = false;
+    for (di, bits) in scratch.active_lines.iter_mut().enumerate() {
+        let words = lines.all[di].len().div_ceil(64);
+        bits.resize(words, 0);
+        bits.fill(0);
+    }
+    let strong = 1_u16 << 15;
+    for (wi, &word) in surviving_tiles.iter().enumerate() {
+        let mut m = word;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let t = wi * 64 + bit;
+            if t >= tile_count {
+                break;
+            }
+            let r0 = (t / tiles.columns) * tiles.side;
+            let r1 = height.min(r0 + tiles.side);
+            let c0 = (t % tiles.columns) * tiles.side;
+            let c1 = width.min(c0 + tiles.side);
+            for row in r0..r1 {
+                let base = row * width;
+                let mut row_any = false;
+                for col in c0..c1 {
+                    let px = base + col;
+                    if compact[0][px] >= strong {
+                        row_any = true;
+                    }
+                    if compact[1][px] >= strong {
+                        scratch.active_lines[1][col >> 6] |= 1_u64 << (col & 63);
+                    }
+                    if compact[2][px] >= strong {
+                        let dr = if col >= row {
+                            col - row
+                        } else {
+                            width + (row - col) - 1
+                        };
+                        scratch.active_lines[2][dr >> 6] |= 1_u64 << (dr & 63);
+                    }
+                    if compact[3][px] >= strong {
+                        let dl = col + row;
+                        scratch.active_lines[3][dl >> 6] |= 1_u64 << (dl & 63);
+                    }
+                }
+                if row_any {
+                    scratch.active_lines[0][row >> 6] |= 1_u64 << (row & 63);
+                }
+            }
+        }
+    }
+
+    let min_strong_edges = 2 * usize::from(rule.strong_pairs);
+    for (di, dir) in DIRECTIONS.into_iter().enumerate() {
+        let limits = ChainLimits::new(dir, band);
+        let stride = dir.stride(width);
+        let line_count = lines.all[di].len();
+        let active_words = scratch.active_lines[di].len();
+        for wi in 0..active_words {
+            let mut m = scratch.active_lines[di][wi];
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let line_index = wi * 64 + bit;
+                if line_index >= line_count {
+                    break;
+                }
+                let line = lines.all[di][line_index];
+                let first = line.pixel(dir, width, 0);
+                let slot = match dir {
+                    Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
+                    Direction::DownRight => {
+                        if line_index < width {
+                            height - 1 + line_index
+                        } else {
+                            height - 2 - (line_index - width)
+                        }
+                    }
+                };
+                let gi = line_index / BAND_ROWS;
+                let group_valid = lines.rm_q().valid_groups[di]
+                    .get(gi)
+                    .copied()
+                    .unwrap_or(false);
+                if !group_valid {
+                    continue;
+                }
+                let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
+                    let rm_q = lines.rm_q();
+                    let (lane_q, l_lo, l_hi) = match dir {
+                        Direction::Rows => {
+                            (&rm_q.row_lanes[slot], rm_q.row_lo[slot], rm_q.row_hi[slot])
+                        }
+                        Direction::Columns => {
+                            (&rm_q.col_lanes[slot], rm_q.col_lo[slot], rm_q.col_hi[slot])
+                        }
+                        Direction::DownRight => {
+                            (&rm_q.dr_lanes[slot], rm_q.dr_lo[slot], rm_q.dr_hi[slot])
+                        }
+                        Direction::DownLeft => {
+                            (&rm_q.dl_lanes[slot], rm_q.dl_lo[slot], rm_q.dl_hi[slot])
+                        }
+                    };
+                    let (wl, wh, pl, ph) = lane_q.final_bounds(l_lo, l_hi, &rm_q.peer_pool);
+                    (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
+                };
+                let use_peer_edges = use_peer && peer_idx != u32::MAX;
+                scratch.edges_buf.clear();
+                if ambig {
+                    let exact_bounds = scan_q::rescan_line_exact_u32(
+                        luminance,
+                        first,
+                        stride,
+                        line.length,
+                        change_i,
+                        dark_i,
+                        &mut scratch.exact_scratch,
+                    );
+                    if !scan_fast::probe_and_finish_fast(
+                        &mut scratch.exact_scratch,
+                        luminance,
+                        first,
+                        stride,
+                        line.length,
+                        exact_bounds,
+                        limits,
+                        rule.strong_pairs,
+                    ) {
+                        continue;
+                    }
+                    scratch
+                        .edges_buf
+                        .extend(scratch.exact_scratch.iter().map(|e| Edge {
+                            at: e.at(),
+                            rising: e.rising(),
+                            extreme: 0,
+                        }));
+                } else {
+                    let rm_q = lines.rm_q_mut();
+                    let (edges_q, b_q) = if use_peer_edges {
+                        (&mut rm_q.peer_pool[peer_idx as usize].edges, (p_lo, p_hi))
+                    } else {
+                        let e = match dir {
+                            Direction::Rows => &mut rm_q.row_lanes[slot].edges,
+                            Direction::Columns => &mut rm_q.col_lanes[slot].edges,
+                            Direction::DownRight => &mut rm_q.dr_lanes[slot].edges,
+                            Direction::DownLeft => &mut rm_q.dl_lanes[slot].edges,
+                        };
+                        (e, (w_lo, w_hi))
+                    };
+                    let already_finalized = edges_q.last().is_some_and(|e| e.at() == line.length);
+                    let raw_len = if already_finalized {
+                        edges_q.len() - 1
+                    } else {
+                        edges_q.len()
+                    };
+                    if raw_len + 1 < min_strong_edges {
+                        continue;
+                    }
+                    if already_finalized {
+                        scan_q::finish_unrefined_q(edges_q, view, first, stride);
+                    } else if !scan_q::probe_and_finish_q(
+                        edges_q,
+                        view,
+                        first,
+                        stride,
+                        line.length,
+                        b_q,
+                        limits,
+                        rule.strong_pairs,
+                    ) {
+                        continue;
+                    }
+                    scratch.edges_buf.extend(edges_q.iter().map(|e| Edge {
+                        at: e.at(),
+                        rising: e.rising(),
+                        extreme: 0,
+                    }));
+                }
+                scratch.runs_buf.clear();
+                let mut previous_end = 0_usize;
+                let mut previous_pairs = 0_u8;
+                let edges = &scratch.edges_buf;
+                super::scan::regular_runs(edges, limits, |raw_start, end, cut| {
+                    let Some(Chain {
+                        first: c_first,
+                        last: c_last,
+                        pairs,
+                        period,
+                    }) = super::scan::in_band(edges, raw_start, end, cut, limits)
+                    else {
+                        return;
+                    };
+                    let start = if previous_pairs >= pairs {
+                        previous_end.max(raw_start)
+                    } else {
+                        raw_start
+                    };
+                    previous_end = end;
+                    previous_pairs = pairs;
+                    if start < end {
+                        while scratch.runs_buf.last().is_some_and(|p| p.end > start) {
+                            let prev = scratch.runs_buf.last_mut().expect("non-empty runs");
+                            if prev.start >= start {
+                                scratch.runs_buf.pop();
+                            } else {
+                                prev.end = start;
+                                break;
+                            }
+                        }
+                        if pairs >= rule.strong_pairs {
+                            let even = (c_first + 3..=c_last).all(|idx| {
+                                super::scan::within(
+                                    edges[idx].at - edges[idx - 2].at,
+                                    edges[idx - 1].at - edges[idx - 3].at,
+                                    EVEN_TOLERANCE,
+                                )
+                            });
+                            scratch.runs_buf.push(StrongRun {
+                                start,
+                                end,
+                                pairs,
+                                period,
+                                even,
+                            });
+                        }
+                    }
+                });
+                if !scratch.runs_buf.is_empty() {
+                    emit_line_runs_clipped(
+                        dir,
+                        di,
+                        line,
+                        &scratch.edges_buf,
+                        &scratch.runs_buf,
+                        width,
+                        tiles,
+                        surviving_tiles,
+                        fine_unit,
+                        rule.finest,
+                        out,
+                        &mut scratch.too_fine_tiles,
+                        &mut any_too_fine_tile,
+                    );
+                }
+            }
+        }
+    }
+
+    if any_too_fine_tile {
+        for (wi, &word) in scratch.too_fine_tiles.iter().enumerate() {
+            let mut m = word;
+            while m != 0 {
+                let bit = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let t = wi * 64 + bit;
+                if t >= tile_count {
+                    break;
+                }
+                let r0 = (t / tiles.columns) * tiles.side;
+                let r1 = height.min(r0 + tiles.side);
+                let c0 = (t % tiles.columns) * tiles.side;
+                let c1 = width.min(c0 + tiles.side);
+                for row in r0..r1 {
+                    let row_slice = out.row_range_mut(row, c0, c1, width);
+                    for px in row_slice {
+                        if px.pairs != 0 && (u64::from(px.period) + 1) * fine_unit <= rule.finest {
+                            px.pairs = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Combines per-band tile counts into tile roles and clears pixels in dropped tiles.
@@ -1392,6 +4021,7 @@ pub(super) fn keeps_middle_tile(
     let mut pixels = vec![MapPixel::default(); extent * side];
     read_all(
         planes.each_ref().map(Vec::as_slice),
+        [true; 4],
         extent,
         (side, 0),
         tiles,
@@ -1818,5 +4448,713 @@ mod tests {
         assert_eq!(roles, [TileRole::Dropped]);
         assert_eq!(out[0].pairs, 0);
         assert_eq!(dropped.incoherent, 32);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Wave 220b differential test across all 4 directions, side=16 and non-16, partial edges, compact/full output, and fine+coarse overlap"
+    )]
+    fn wave220b_tile_clipped_emit_and_too_fine_guard_match_reference_bit_exact() {
+        use super::{
+            BAND_ROWS, CHAIN_PERIOD_UNITS, DIRECTIONS, EVEN, Edge, LIGHT, MapOutput, OUT_OF_REACH,
+            PERIOD_UNITS, StrongRun, band_starts_for_mask, emit_line_runs_clipped, write_map_pixel,
+        };
+
+        let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+        let finest = 500_u64;
+        let too_fine_period = u16::try_from((finest / fine_unit).saturating_sub(1)).unwrap();
+        let coarse_period = u16::try_from(finest / fine_unit + 20).unwrap();
+        let wide_period = coarse_period + 40;
+
+        let configs = [
+            // Standard 16×16 aligned tiles
+            (64_usize, 48_usize, 16_usize),
+            // Partial-edge 16×16 tiles
+            (53_usize, 37_usize, 16_usize),
+            // Non-16 tile sides (both aligned and partial edges)
+            (50_usize, 42_usize, 8_usize),
+            (53_usize, 37_usize, 12_usize),
+            (60_usize, 45_usize, 20_usize),
+            (70_usize, 50_usize, 24_usize),
+        ];
+
+        let mut seed = 0x220B_C119_u64;
+        let mut next_u64 = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            seed
+        };
+
+        for (width, height, side) in configs {
+            let tiles = Tiles::new(u32::try_from(side).unwrap(), width, height);
+            let tile_count = tiles.count();
+            let tile_words = tile_count.div_ceil(64);
+            let bound = super::super::scan::BoundLines::new(width, height);
+
+            // Pseudo-random surviving mask (~50% tiles surviving, including edge tiles).
+            let mut surviving = vec![0_u64; tile_words];
+            for t in 0..tile_count {
+                if (next_u64() & 1) != 0 {
+                    surviving[t >> 6] |= 1_u64 << (t & 63);
+                }
+            }
+            // Ensure at least one surviving tile exists.
+            surviving[0] |= 1;
+
+            // Compute active 16-row band mask covering every surviving tile (for CompactBands test).
+            let mut band_mask = [0_u64; 2];
+            for t in 0..tile_count {
+                if ((surviving[t >> 6] >> (t & 63)) & 1) == 0 {
+                    continue;
+                }
+                let r0 = (t / tiles.columns) * side;
+                let r1 = height.min(r0 + side);
+                for b in (r0 >> 4)..=((r1 - 1) >> 4) {
+                    band_mask[b >> 6] |= 1_u64 << (b & 63);
+                }
+            }
+
+            // Build synthetic lines + runs across all 4 directions, mixing:
+            // - coarse-only runs
+            // - too-fine-only runs
+            // - overlapping coarse-then-too-fine and too-fine-then-coarse runs
+            let mut line_specs = Vec::new();
+            for (di, dir) in DIRECTIONS.into_iter().enumerate() {
+                for (li, &line) in bound.all[di].iter().enumerate() {
+                    if line.length < 4 || (li % 3 == 2) {
+                        continue;
+                    }
+                    let mut edges = Vec::new();
+                    let mut pos = (li % 3).min(line.length - 1);
+                    let mut rising = (li & 1) == 0;
+                    while pos < line.length {
+                        edges.push(Edge {
+                            at: pos,
+                            rising,
+                            extreme: 0,
+                        });
+                        rising = !rising;
+                        let step = 2 + usize::try_from(next_u64() % 7).unwrap();
+                        pos = (pos + step).min(line.length);
+                        if pos == line.length {
+                            edges.push(Edge {
+                                at: line.length,
+                                rising,
+                                extreme: 0,
+                            });
+                            break;
+                        }
+                    }
+                    if edges.len() < 2 {
+                        continue;
+                    }
+                    let n_stripes = edges.len() - 1;
+                    let period = match (di + li) % 4 {
+                        0 => coarse_period,
+                        1 => too_fine_period,
+                        2 => wide_period,
+                        _ => coarse_period + 5,
+                    };
+                    let pairs = u8::try_from(5 + (li % 4)).unwrap();
+                    let even = (li & 2) == 0;
+                    let mut runs = vec![StrongRun {
+                        start: 0,
+                        end: n_stripes,
+                        pairs,
+                        period,
+                        even,
+                    }];
+                    // Add an overlapping second run in reverse fine/coarse order on every 5th line.
+                    if li % 5 == 0 && n_stripes >= 2 {
+                        let alt_period = if period == too_fine_period {
+                            coarse_period
+                        } else {
+                            too_fine_period
+                        };
+                        runs.push(StrongRun {
+                            start: 0,
+                            end: n_stripes / 2,
+                            pairs: pairs + 1,
+                            period: alt_period,
+                            even: !even,
+                        });
+                    }
+                    line_specs.push((dir, di, line, edges, runs));
+                }
+            }
+
+            // Reference direct per-pixel emission + full surviving-tile post-pass.
+            let mut ref_full = vec![MapPixel::default(); width * height];
+            for (dir, di, line, edges, runs) in &line_specs {
+                let dir_bits = u8::try_from(*di).unwrap();
+                for &run in runs {
+                    let even_bit = if run.even { EVEN } else { 0 };
+                    for stripe in run.start..run.end {
+                        let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
+                        let flags =
+                            dir_bits | if edges[stripe].rising { LIGHT } else { 0 } | even_bit;
+                        let span_len = to - from;
+                        for offset in 0..span_len {
+                            let pos = from + offset;
+                            let (col, row) = match dir {
+                                Direction::Rows => (pos, line.row),
+                                Direction::Columns => (line.column, pos),
+                                Direction::DownRight => (line.column + pos, line.row + pos),
+                                Direction::DownLeft => (line.column - pos, line.row + pos),
+                            };
+                            let t = (row / side) * tiles.columns + (col / side);
+                            if ((surviving[t >> 6] >> (t & 63)) & 1) == 0 {
+                                continue;
+                            }
+                            let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                            let to_end =
+                                u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                            let cur = &mut ref_full[row * width + col];
+                            write_map_pixel(cur, run.pairs, flags, to_start, to_end, run.period);
+                        }
+                    }
+                }
+            }
+            for t in 0..tile_count {
+                if ((surviving[t >> 6] >> (t & 63)) & 1) == 0 {
+                    continue;
+                }
+                let r0 = (t / tiles.columns) * side;
+                let r1 = height.min(r0 + side);
+                let c0 = (t % tiles.columns) * side;
+                let c1 = width.min(c0 + side);
+                for row in r0..r1 {
+                    for px in &mut ref_full[row * width + c0..row * width + c1] {
+                        if px.pairs != 0 && (u64::from(px.period) + 1) * fine_unit <= finest {
+                            px.pairs = 0;
+                        }
+                    }
+                }
+            }
+
+            // Test 1: Tile-clipped emit into MapOutput::Full + `too_fine_tiles` post-pass.
+            let mut fast_full = vec![MapPixel::default(); width * height];
+            let mut too_fine = vec![0_u64; tile_words];
+            let mut any_too_fine = false;
+            {
+                let mut out = MapOutput::Full(&mut fast_full);
+                for (dir, di, line, edges, runs) in &line_specs {
+                    emit_line_runs_clipped(
+                        *dir,
+                        *di,
+                        *line,
+                        edges,
+                        runs,
+                        width,
+                        tiles,
+                        &surviving,
+                        fine_unit,
+                        finest,
+                        &mut out,
+                        &mut too_fine,
+                        &mut any_too_fine,
+                    );
+                }
+                if any_too_fine {
+                    for (wi, &word) in too_fine.iter().enumerate() {
+                        let mut m = word;
+                        while m != 0 {
+                            let bit = m.trailing_zeros() as usize;
+                            m &= m - 1;
+                            let t = wi * 64 + bit;
+                            if t >= tile_count {
+                                break;
+                            }
+                            let r0 = (t / tiles.columns) * side;
+                            let r1 = height.min(r0 + side);
+                            let c0 = (t % tiles.columns) * side;
+                            let c1 = width.min(c0 + side);
+                            for row in r0..r1 {
+                                for px in out.row_range_mut(row, c0, c1, width) {
+                                    if px.pairs != 0
+                                        && (u64::from(px.period) + 1) * fine_unit <= finest
+                                    {
+                                        px.pairs = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                fast_full, ref_full,
+                "MapOutput::Full tile-clipped emit mismatch on {width}x{height} side={side}"
+            );
+
+            // Test 2: Tile-clipped emit into MapOutput::CompactBands + `too_fine_tiles` post-pass.
+            let (band_starts, total_px) = band_starts_for_mask(band_mask, width, height);
+            let mut fast_bands = vec![MapPixel::default(); total_px];
+            let mut too_fine_b = vec![0_u64; tile_words];
+            let mut any_too_fine_b = false;
+            {
+                let mut out = MapOutput::CompactBands {
+                    band_starts: &band_starts,
+                    buf: &mut fast_bands,
+                };
+                for (dir, di, line, edges, runs) in &line_specs {
+                    emit_line_runs_clipped(
+                        *dir,
+                        *di,
+                        *line,
+                        edges,
+                        runs,
+                        width,
+                        tiles,
+                        &surviving,
+                        fine_unit,
+                        finest,
+                        &mut out,
+                        &mut too_fine_b,
+                        &mut any_too_fine_b,
+                    );
+                }
+                if any_too_fine_b {
+                    for (wi, &word) in too_fine_b.iter().enumerate() {
+                        let mut m = word;
+                        while m != 0 {
+                            let bit = m.trailing_zeros() as usize;
+                            m &= m - 1;
+                            let t = wi * 64 + bit;
+                            if t >= tile_count {
+                                break;
+                            }
+                            let r0 = (t / tiles.columns) * side;
+                            let r1 = height.min(r0 + side);
+                            let c0 = (t % tiles.columns) * side;
+                            let c1 = width.min(c0 + side);
+                            for row in r0..r1 {
+                                for px in out.row_range_mut(row, c0, c1, width) {
+                                    if px.pairs != 0
+                                        && (u64::from(px.period) + 1) * fine_unit <= finest
+                                    {
+                                        px.pairs = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let num_bands = height.div_ceil(BAND_ROWS);
+            for b in 0..num_bands {
+                if ((band_mask[b >> 6] >> (b & 63)) & 1) == 0 {
+                    continue;
+                }
+                let r0 = Bands::first_row(b);
+                let len = (height - r0).min(BAND_ROWS) * width;
+                let s = band_starts[b];
+                assert_eq!(
+                    &fast_bands[s..s + len],
+                    &ref_full[r0 * width..r0 * width + len],
+                    "MapOutput::CompactBands tile-clipped emit mismatch on {width}x{height} side={side} band={b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "differential test comparing recorded strong-run emission against legacy across synthetic and random frames"
+    )]
+    fn wave221b_recorded_strong_runs_emit_matches_legacy_bit_exact() {
+        use super::super::scan::{self, BoundLines, CompactPlanes, EdgeCache};
+        use super::super::scan_q::{ExactLuminance, PlaneView};
+        use super::{
+            BAND_ROWS, Band, CompactMapScratch, MapOutput, PERIOD_UNITS, compact_roles_and_dropped,
+            emit_surviving_map_from_recorded_runs, emit_surviving_map_legacy_into, scan_fast,
+            scan_q,
+        };
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+
+        let u = LUMINANCE_UNITS_PER_CD_M2;
+        let crit_itu = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let crit_nhk = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: None,
+            bright_state_contrast: None,
+        };
+
+        let make_band = |side: u32| Band {
+            pixels_per_degree: 60.0,
+            pixels_per_degree_from_afar: None,
+            finest: 64,
+            coarsest: 16 * PERIOD_UNITS,
+            coarsest_along_a_line: 16 * PERIOD_UNITS,
+            tile: side,
+        };
+
+        let mut frames: Vec<(usize, usize, u32, Vec<u32>)> = Vec::new();
+
+        // 1. Synthetic frame with overlapping runs (5-pair run trimmed by an overlapping 7-pair
+        //    run of different period), uneven stripes (`even = false`), diagonals, and bright
+        //    (> 160 cd/m^2) stripes so Stage 0 (ITU) and Stage 1 (NHK) diverge.
+        {
+            let (w, h) = (192, 128);
+            let mut lum = vec![40 * u; w * h];
+            // Rows 0..48: 5-pair run of period 6px (x=4..34) immediately followed by 7-pair run
+            // of period 10px (x=34..104) with overlap edge, plus uneven stripes (x=112..180).
+            for r in 0..48 {
+                for c in 4..34 {
+                    lum[r * w + c] = if ((c - 4) / 3) % 2 == 0 {
+                        20 * u
+                    } else {
+                        120 * u
+                    };
+                }
+                for c in 34..104 {
+                    lum[r * w + c] = if ((c - 34) / 5) % 2 == 0 {
+                        20 * u
+                    } else {
+                        130 * u
+                    };
+                }
+                let mut x = 112;
+                let mut light = true;
+                for k in 0..14 {
+                    let sw = if k % 2 == 0 { 2 } else { 5 };
+                    for c in x..(x + sw).min(w) {
+                        lum[r * w + c] = if light { 140 * u } else { 30 * u };
+                    }
+                    x += sw;
+                    light = !light;
+                }
+            }
+            // Rows 48..96: vertical stripes + bright (>160 cd/m^2) NHK-only stripes.
+            for r in 48..96 {
+                for c in 0..96 {
+                    lum[r * w + c] = if ((r - 48) / 3) % 2 == 0 {
+                        30 * u
+                    } else {
+                        140 * u
+                    };
+                }
+                for c in 96..w {
+                    lum[r * w + c] = if ((c - 96) / 4) % 2 == 0 {
+                        180 * u
+                    } else {
+                        220 * u
+                    };
+                }
+            }
+            // Rows 96..128: DR + DL diagonal stripes.
+            for r in 96..h {
+                for c in 0..96 {
+                    lum[r * w + c] = if ((r + c) / 3) % 2 == 0 {
+                        25 * u
+                    } else {
+                        135 * u
+                    };
+                }
+                for c in 96..w {
+                    lum[r * w + c] = if ((r + w - c) / 3) % 2 == 0 {
+                        175 * u
+                    } else {
+                        225 * u
+                    };
+                }
+            }
+            frames.push((w, h, 16, lum.clone()));
+            frames.push((w, h, 24, lum));
+        }
+
+        // 2. Deterministic pseudo-random striped patches across all 4 orientations and bright tiers.
+        for seed in [1_u64, 7_u64, 42_u64] {
+            let (w, h) = (160, 128);
+            let mut lum = vec![50 * u; w * h];
+            let mut s = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let mut next = || {
+                s = s
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                usize::try_from(s >> 32).unwrap()
+            };
+            for _ in 0..18 {
+                let x0 = next() % (w - 48);
+                let y0 = next() % (h - 48);
+                let bw = 32 + (next() % 32);
+                let bh = 32 + (next() % 32);
+                let dir = next() % 4;
+                let half_p = 2 + (next() % 5);
+                let bright = (next() % 3) == 0;
+                let (lo_v, hi_v) = if bright {
+                    (175 * u, 225 * u)
+                } else {
+                    (25 * u, 130 * u)
+                };
+                for r in y0..(y0 + bh).min(h) {
+                    for c in x0..(x0 + bw).min(w) {
+                        let coord = match dir {
+                            0 => c,
+                            1 => r,
+                            2 => r + c,
+                            _ => r + w - c,
+                        };
+                        lum[r * w + c] = if (coord / half_p) % 2 == 0 {
+                            lo_v
+                        } else {
+                            hi_v
+                        };
+                    }
+                }
+            }
+            frames.push((w, h, 16, lum));
+        }
+
+        let mut total_recorded_runs = 0_usize;
+        for (idx, (width, height, side, lum)) in frames.iter().enumerate() {
+            let (width, height, side) = (*width, *height, *side);
+            let band = make_band(side);
+            let tiles = Tiles::new(side, width, height);
+            let rule = MapRule {
+                strong_pairs: 5,
+                finest: band.finest,
+                checkerboards_exempt: true,
+                dot_pitch: None,
+            };
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(lum.as_slice()),
+                plane_q: None,
+            };
+            let mut lines = BoundLines::new(width, height);
+            let mut compact = CompactPlanes::default();
+            let mut cache0 = EdgeCache::default();
+            let mut cache1 = EdgeCache::default();
+            cache0.reset(&lines);
+            cache1.reset(&lines);
+            let mut fine_mask = Vec::new();
+            let mut roles = Vec::new();
+            let mut surviving = Vec::new();
+            let mut scratch = CompactMapScratch::default();
+
+            let (change_itu, dark_itu) = scan::absolute_only(crit_itu).expect("abs itu");
+            let (_change_nhk, dark_nhk) = scan::absolute_only(crit_nhk).expect("abs nhk");
+            // Pre-scan pair rm_q (wide = NHK, peer = ITU), then run Stage 0 (ITU) and Stage 1 (NHK).
+            let ql = scan_q::FastLaneLimitsQ::try_new(
+                scan_fast::FastLaneLimits::new(change_itu, dark_nhk, dark_itu),
+                width,
+                height,
+                true,
+            )
+            .expect("sdr limits");
+            let g0 = vec![true; lines.all[0].len().div_ceil(BAND_ROWS)];
+            let g1 = vec![true; lines.all[1].len().div_ceil(BAND_ROWS)];
+            let g2 = vec![true; lines.all[2].len().div_ceil(BAND_ROWS)];
+            let g3 = vec![true; lines.all[3].len().div_ceil(BAND_ROWS)];
+            {
+                let (ptr, is_q) = view.cache_key();
+                let rm_q = lines.rm_q_mut();
+                rm_q.valid_plane_ptr = ptr;
+                rm_q.valid_plane_is_q = is_q;
+                rm_q.valid_plane_len = lum.len();
+                rm_q.valid_width = width;
+                rm_q.valid_change = change_itu;
+                rm_q.valid_wide_dark = dark_nhk;
+                rm_q.valid_peer_dark = dark_itu;
+                rm_q.valid_has_peer = true;
+                rm_q.valid_least = 0;
+                rm_q.valid_groups[0] = g0.clone();
+                rm_q.valid_groups[1] = g1.clone();
+                rm_q.valid_groups[2] = g2.clone();
+                rm_q.valid_groups[3] = g3.clone();
+                scan_q::scan_all4_full_q::<true>(
+                    view,
+                    width,
+                    height,
+                    ql,
+                    None,
+                    width.div_ceil(BAND_ROWS),
+                    true,
+                    true,
+                    true,
+                    true,
+                    &g0,
+                    &g1,
+                    &g2,
+                    &g3,
+                    false,
+                    rm_q,
+                );
+            }
+
+            // Stage 0: ITU (`use_peer = true`).
+            lines.record_strong_runs = true;
+            let any0 = scan::compact_planes(
+                &mut compact,
+                width,
+                view,
+                crit_itu,
+                &band,
+                &cache0,
+                &mut lines,
+                rule.strong_pairs,
+                rule.checkerboards_exempt,
+                None,
+                None,
+                None,
+                Some(&mut fine_mask),
+                false,
+                None,
+            );
+            assert!(any0, "frame {idx} must produce Stage-0 fine patterns");
+            assert!(lines.strong_runs_valid, "Stage 0 must record strong runs");
+            total_recorded_runs += lines.strong_runs.iter().map(Vec::len).sum::<usize>();
+            let (_, any_surv0) = compact_roles_and_dropped(
+                &compact,
+                tiles,
+                width,
+                rule,
+                &fine_mask,
+                &mut roles,
+                &mut surviving,
+                &mut scratch,
+                false,
+            );
+            assert!(any_surv0, "frame {idx} Stage 0 must have surviving tiles");
+            let mut rec_map0 = vec![MapPixel::default(); lum.len()];
+            let mut leg_map0 = vec![MapPixel::default(); lum.len()];
+            let mode0 = (
+                change_itu.cast_signed(),
+                dark_itu.min(i32::MAX as u32).cast_signed(),
+                true,
+            );
+            {
+                let mut out_rec = MapOutput::Full(&mut rec_map0);
+                emit_surviving_map_from_recorded_runs(
+                    &mut lines,
+                    view,
+                    lum,
+                    width,
+                    height,
+                    tiles,
+                    &band,
+                    rule,
+                    mode0,
+                    &surviving,
+                    &mut out_rec,
+                    &mut scratch,
+                );
+                let mut out_leg = MapOutput::Full(&mut leg_map0);
+                emit_surviving_map_legacy_into(
+                    &mut lines,
+                    &compact,
+                    view,
+                    lum,
+                    width,
+                    height,
+                    tiles,
+                    &band,
+                    rule,
+                    mode0,
+                    &surviving,
+                    &mut out_leg,
+                    &mut scratch,
+                );
+            }
+            assert_eq!(
+                rec_map0, leg_map0,
+                "Stage 0 recorded-run emit vs legacy mismatch on frame {idx} ({width}x{height} side={side})"
+            );
+
+            // Stage 1: NHK (`use_peer = false`, peer reuse over Stage 0).
+            let mut dirty = vec![false; tiles.count()];
+            let _ = scan::compact_planes(
+                &mut compact,
+                width,
+                view,
+                crit_nhk,
+                &band,
+                &cache1,
+                &mut lines,
+                rule.strong_pairs,
+                rule.checkerboards_exempt,
+                Some((&cache0, dirty.as_mut_slice())),
+                None,
+                Some(180 * u),
+                Some(&mut fine_mask),
+                false,
+                None,
+            );
+            assert!(
+                lines.strong_runs_valid,
+                "Stage 1 must keep strong runs valid"
+            );
+            for (t, &d) in dirty.iter().enumerate() {
+                if d {
+                    fine_mask[t >> 6] |= 1_u64 << (t & 63);
+                }
+            }
+            let (_, any_surv1) = compact_roles_and_dropped(
+                &compact,
+                tiles,
+                width,
+                rule,
+                &fine_mask,
+                &mut roles,
+                &mut surviving,
+                &mut scratch,
+                false,
+            );
+            assert!(any_surv1, "frame {idx} Stage 1 must have surviving tiles");
+            let mut rec_map1 = vec![MapPixel::default(); lum.len()];
+            let mut leg_map1 = vec![MapPixel::default(); lum.len()];
+            let mode1 = (
+                change_itu.cast_signed(),
+                dark_nhk.min(i32::MAX as u32).cast_signed(),
+                false,
+            );
+            {
+                let mut out_rec = MapOutput::Full(&mut rec_map1);
+                emit_surviving_map_from_recorded_runs(
+                    &mut lines,
+                    view,
+                    lum,
+                    width,
+                    height,
+                    tiles,
+                    &band,
+                    rule,
+                    mode1,
+                    &surviving,
+                    &mut out_rec,
+                    &mut scratch,
+                );
+                let mut out_leg = MapOutput::Full(&mut leg_map1);
+                emit_surviving_map_legacy_into(
+                    &mut lines,
+                    &compact,
+                    view,
+                    lum,
+                    width,
+                    height,
+                    tiles,
+                    &band,
+                    rule,
+                    mode1,
+                    &surviving,
+                    &mut out_leg,
+                    &mut scratch,
+                );
+            }
+            assert_eq!(
+                rec_map1, leg_map1,
+                "Stage 1 recorded-run emit vs legacy mismatch on frame {idx} ({width}x{height} side={side})"
+            );
+        }
+        assert!(
+            total_recorded_runs > 0,
+            "must have exercised recorded strong runs"
+        );
     }
 }

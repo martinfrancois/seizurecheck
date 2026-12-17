@@ -612,6 +612,95 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
     }
 }
 
+/// Converts a single pixel `(x, y)` of `frame` to exact 8-bit R'G'B' when the frame is 8-bit
+/// weighted `PlanarYCbCr8` or `PlanarYCbCr` (matching [`rgb_row_into`] and [`rgb_band_into_8`]
+/// bit-for-bit). Returns `None` for other formats so callers can fall back to [`rgb_pixel`].
+#[inline]
+pub(crate) fn rgb_pixel_8(frame: &Frame, x: usize, y: usize) -> Option<[u8; 3]> {
+    let width = frame.width();
+    let format = frame.format();
+    if format.bit_depth.bits() != 8 {
+        return None;
+    }
+    match frame.pixels() {
+        Pixels::PlanarYCbCr8 {
+            subsampling,
+            y: y_plane,
+            cb,
+            cr,
+        } => {
+            let table = table8(format.colour.matrix, format.colour.range)?;
+            let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+            let ci = (y >> subsampling.vertical_shift()) * chroma_width
+                + (x >> subsampling.horizontal_shift());
+            let offsets = table.chroma_offsets_u8(cb[ci], cr[ci]);
+            Some(add_luma8_u8(y_plane[y * width + x], offsets))
+        }
+        Pixels::PlanarYCbCr {
+            subsampling,
+            y: y_plane,
+            cb,
+            cr,
+        } => {
+            let table = table8(format.colour.matrix, format.colour.range)?;
+            let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+            let ci = (y >> subsampling.vertical_shift()) * chroma_width
+                + (x >> subsampling.horizontal_shift());
+            let offsets = table.chroma_offsets(cb[ci], cr[ci]);
+            Some(add_luma8(y_plane[y * width + x], offsets))
+        }
+        Pixels::PackedRgb(_) => None,
+    }
+}
+
+/// Converts a single pixel `(x, y)` of `frame` to exact R'G'B' code values, matching
+/// [`rgb_row_into`] bit-for-bit across every pixel layout, matrix, range, and bit depth.
+#[inline]
+pub(crate) fn rgb_pixel(frame: &Frame, x: usize, y: usize) -> [u16; 3] {
+    if let Some([r, g, b]) = rgb_pixel_8(frame, x, y) {
+        return [u16::from(r), u16::from(g), u16::from(b)];
+    }
+    let width = frame.width();
+    match frame.pixels() {
+        Pixels::PackedRgb(samples) => {
+            let o = (y * width + x) * RGB_COMPONENTS;
+            [samples[o], samples[o + 1], samples[o + 2]]
+        }
+        Pixels::PlanarYCbCr {
+            subsampling,
+            y: y_plane,
+            cb,
+            cr,
+        } => {
+            let format = frame.format();
+            let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+            let ci = (y >> subsampling.vertical_shift()) * chroma_width
+                + (x >> subsampling.horizontal_shift());
+            let converter =
+                Converter::new(format.colour.matrix, format.colour.range, format.bit_depth);
+            converter.convert([y_plane[y * width + x], cb[ci], cr[ci]])
+        }
+        Pixels::PlanarYCbCr8 {
+            subsampling,
+            y: y_plane,
+            cb,
+            cr,
+        } => {
+            let format = frame.format();
+            let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+            let ci = (y >> subsampling.vertical_shift()) * chroma_width
+                + (x >> subsampling.horizontal_shift());
+            let converter =
+                Converter::new(format.colour.matrix, format.colour.range, format.bit_depth);
+            converter.convert([
+                u16::from(y_plane[y * width + x]),
+                u16::from(cb[ci]),
+                u16::from(cr[ci]),
+            ])
+        }
+    }
+}
+
 /// Sets `out`, which holds `rows * width` pixels in row-major order starting at
 /// `first_row`, to the 8-bit R'G'B' code values of that band of `frame`.
 ///
@@ -625,6 +714,7 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
 #[inline(never)]
 #[expect(
     clippy::too_many_lines,
+    clippy::similar_names,
     reason = "specialized 2x2 4:2:0 band converters for PlanarYCbCr8 and PlanarYCbCr share the same band entry point"
 )]
 pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3]]) {
@@ -669,19 +759,64 @@ pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3
             let luma0 = &y[row * width..][..width];
             let luma1 = &y[(row + 1) * width..][..width];
             let (out0, out1) = out[out_offset..out_offset + 2 * width].split_at_mut(width);
-            for ((&cb_s, &cr_s), ((l0, o0), (l1, o1))) in
-                blue_row[..pairs].iter().zip(&red_row[..pairs]).zip(
-                    luma0
+            let mut x = 0;
+            let vec_end = width & !15;
+            while x < vec_end {
+                let cx = x >> 1;
+                let mut dr16 = [0_i16; 16];
+                let mut dg16 = [0_i16; 16];
+                let mut db16 = [0_i16; 16];
+                for p in 0..8 {
+                    let [dr, dg, db] = table.chroma_offsets_u8(blue_row[cx + p], red_row[cx + p]);
+                    dr16[2 * p] = dr;
+                    dr16[2 * p + 1] = dr;
+                    dg16[2 * p] = dg;
+                    dg16[2 * p + 1] = dg;
+                    db16[2 * p] = db;
+                    db16[2 * p + 1] = db;
+                }
+                let y0: &[u8; 16] = luma0[x..x + 16].try_into().expect("16 luma0");
+                let y1: &[u8; 16] = luma1[x..x + 16].try_into().expect("16 luma1");
+                let mut r0 = [0_u8; 16];
+                let mut g0 = [0_u8; 16];
+                let mut b0 = [0_u8; 16];
+                let mut r1 = [0_u8; 16];
+                let mut g1 = [0_u8; 16];
+                let mut b1 = [0_u8; 16];
+                #[expect(clippy::cast_sign_loss, reason = "clamped to 0..=255")]
+                for i in 0..16 {
+                    let v0 = i16::from(y0[i]);
+                    r0[i] = (v0 + dr16[i]).clamp(0, 255) as u8;
+                    g0[i] = (v0 + dg16[i]).clamp(0, 255) as u8;
+                    b0[i] = (v0 + db16[i]).clamp(0, 255) as u8;
+                    let v1 = i16::from(y1[i]);
+                    r1[i] = (v1 + dr16[i]).clamp(0, 255) as u8;
+                    g1[i] = (v1 + dg16[i]).clamp(0, 255) as u8;
+                    b1[i] = (v1 + db16[i]).clamp(0, 255) as u8;
+                }
+                let o0: &mut [[u8; 3]; 16] = (&mut out0[x..x + 16]).try_into().expect("16 rgb0");
+                let o1: &mut [[u8; 3]; 16] = (&mut out1[x..x + 16]).try_into().expect("16 rgb1");
+                for i in 0..16 {
+                    o0[i] = [r0[i], g0[i], b0[i]];
+                    o1[i] = [r1[i], g1[i], b1[i]];
+                }
+                x += 16;
+            }
+            for ((&cb_s, &cr_s), ((l0, o0), (l1, o1))) in blue_row[vec_end >> 1..pairs]
+                .iter()
+                .zip(&red_row[vec_end >> 1..pairs])
+                .zip(
+                    luma0[vec_end..]
                         .as_chunks::<2>()
                         .0
                         .iter()
-                        .zip(out0.as_chunks_mut::<2>().0.iter_mut())
+                        .zip(out0[vec_end..].as_chunks_mut::<2>().0.iter_mut())
                         .zip(
-                            luma1
+                            luma1[vec_end..]
                                 .as_chunks::<2>()
                                 .0
                                 .iter()
-                                .zip(out1.as_chunks_mut::<2>().0.iter_mut()),
+                                .zip(out1[vec_end..].as_chunks_mut::<2>().0.iter_mut()),
                         ),
                 )
             {
@@ -773,6 +908,959 @@ pub(crate) fn rgb_band_into_8(frame: &Frame, first_row: usize, out: &mut [[u8; 3
     for (offset, row_out) in out.chunks_exact_mut(width).enumerate() {
         rgb_row_into(frame, first_row + offset, row_out);
     }
+}
+
+/// Packs 8 `{0, 1}` bytes into an 8-bit mask in 1 multiply + 1 shift (zero carry into bit 56).
+#[cfg(test)]
+#[inline]
+fn pack_8_flags(flags: [u8; 8]) -> u64 {
+    const PACK8_MUL: u64 = 0x0102_0408_1020_4080;
+    u64::from_le_bytes(flags).wrapping_mul(PACK8_MUL) >> 56
+}
+
+/// Packs 16 boolean flags into a 16-bit mask in the low bits of a `u64`, auto-vectorizing
+/// to baseline SSE2 `pmovmskb`.
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "hot 16-pixel SSE2 pmovmskb bitpack")]
+fn pack_16_bools(flags: [bool; 16]) -> u64 {
+    let mut bits = 0_u16;
+    for (i, &f) in flags.iter().enumerate() {
+        bits |= u16::from(f) << i;
+    }
+    u64::from(bits)
+}
+
+/// Sets `(out_r, out_g, out_b)`, each holding `rows * width` samples in row-major order starting
+/// at `first_row`, to the 8-bit R'G'B' code values of that band of `frame` in `SoA` layout
+/// (zero `AoS` interleaving for 8-bit 4:2:0 planar `Y'CbCr` frames).
+///
+/// # Panics
+///
+/// When output slice lengths disagree, are not a multiple of the frame's width, or the band
+/// extends past the frame's height.
+#[inline(never)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "specialized 2x2 4:2:0 PlanarYCbCr8 SoA band converter with general fallback"
+)]
+pub(crate) fn rgb_band_into_8_soa(
+    frame: &Frame,
+    first_row: usize,
+    out_r: &mut [u8],
+    out_g: &mut [u8],
+    out_b: &mut [u8],
+) {
+    let width = frame.width();
+    assert!(
+        out_r.len() == out_g.len() && out_r.len() == out_b.len(),
+        "SoA channel slices must have equal length"
+    );
+    assert!(
+        out_r.len().is_multiple_of(width),
+        "band length must be a multiple of frame width"
+    );
+    let rows = out_r.len() / width;
+    assert!(
+        first_row + rows <= frame.height(),
+        "band {first_row}..{} is outside the frame",
+        first_row + rows
+    );
+    let format = frame.format();
+    if let Pixels::PlanarYCbCr8 {
+        subsampling,
+        y,
+        cb,
+        cr,
+    } = frame.pixels()
+        && format.bit_depth.bits() == 8
+        && subsampling.horizontal_shift() == 1
+        && subsampling.vertical_shift() == 1
+        && let Some(table) = table8(format.colour.matrix, format.colour.range)
+    {
+        let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+        let pairs = width / 2;
+        let has_odd_col = width % 2 == 1;
+        let mut row = first_row;
+        let mut out_offset = 0;
+        let end_row = first_row + rows;
+        let mut row_tmp = Vec::new();
+        if row < end_row && row % 2 == 1 {
+            row_tmp.resize(width, [0_u8; 3]);
+            rgb_row_into(frame, row, &mut row_tmp);
+            for (x, &[r, g, b]) in row_tmp.iter().enumerate() {
+                out_r[out_offset + x] = r;
+                out_g[out_offset + x] = g;
+                out_b[out_offset + x] = b;
+            }
+            row += 1;
+            out_offset += width;
+        }
+        while row + 1 < end_row {
+            let chroma_start = (row >> 1) * chroma_width;
+            let blue_row = &cb[chroma_start..][..chroma_width];
+            let red_row = &cr[chroma_start..][..chroma_width];
+            let luma0 = &y[row * width..][..width];
+            let luma1 = &y[(row + 1) * width..][..width];
+            let (or0, or1) = out_r[out_offset..out_offset + 2 * width].split_at_mut(width);
+            let (og0, og1) = out_g[out_offset..out_offset + 2 * width].split_at_mut(width);
+            let (ob0, ob1) = out_b[out_offset..out_offset + 2 * width].split_at_mut(width);
+            let mut x = 0;
+            let vec_end = width & !15;
+            while x < vec_end {
+                let cx = x >> 1;
+                let mut dr16 = [0_i16; 16];
+                let mut dg16 = [0_i16; 16];
+                let mut db16 = [0_i16; 16];
+                for p in 0..8 {
+                    let [dr, dg, db] = table.chroma_offsets_u8(blue_row[cx + p], red_row[cx + p]);
+                    dr16[2 * p] = dr;
+                    dr16[2 * p + 1] = dr;
+                    dg16[2 * p] = dg;
+                    dg16[2 * p + 1] = dg;
+                    db16[2 * p] = db;
+                    db16[2 * p + 1] = db;
+                }
+                let y0: &[u8; 16] = luma0[x..x + 16].try_into().expect("16 luma0");
+                let y1: &[u8; 16] = luma1[x..x + 16].try_into().expect("16 luma1");
+                let r0: &mut [u8; 16] = (&mut or0[x..x + 16]).try_into().expect("16 r0");
+                let g0: &mut [u8; 16] = (&mut og0[x..x + 16]).try_into().expect("16 g0");
+                let b0: &mut [u8; 16] = (&mut ob0[x..x + 16]).try_into().expect("16 b0");
+                let r1: &mut [u8; 16] = (&mut or1[x..x + 16]).try_into().expect("16 r1");
+                let g1: &mut [u8; 16] = (&mut og1[x..x + 16]).try_into().expect("16 g1");
+                let b1: &mut [u8; 16] = (&mut ob1[x..x + 16]).try_into().expect("16 b1");
+                #[expect(clippy::cast_sign_loss, reason = "clamped to 0..=255")]
+                for i in 0..16 {
+                    let v0 = i16::from(y0[i]);
+                    r0[i] = (v0 + dr16[i]).clamp(0, 255) as u8;
+                    g0[i] = (v0 + dg16[i]).clamp(0, 255) as u8;
+                    b0[i] = (v0 + db16[i]).clamp(0, 255) as u8;
+                    let v1 = i16::from(y1[i]);
+                    r1[i] = (v1 + dr16[i]).clamp(0, 255) as u8;
+                    g1[i] = (v1 + dg16[i]).clamp(0, 255) as u8;
+                    b1[i] = (v1 + db16[i]).clamp(0, 255) as u8;
+                }
+                x += 16;
+            }
+            for p in (vec_end >> 1)..pairs {
+                let offsets = table.chroma_offsets_u8(blue_row[p], red_row[p]);
+                let x0 = p * 2;
+                let [r, g, b] = add_luma8_u8(luma0[x0], offsets);
+                or0[x0] = r;
+                og0[x0] = g;
+                ob0[x0] = b;
+                let [r, g, b] = add_luma8_u8(luma0[x0 + 1], offsets);
+                or0[x0 + 1] = r;
+                og0[x0 + 1] = g;
+                ob0[x0 + 1] = b;
+                let [r, g, b] = add_luma8_u8(luma1[x0], offsets);
+                or1[x0] = r;
+                og1[x0] = g;
+                ob1[x0] = b;
+                let [r, g, b] = add_luma8_u8(luma1[x0 + 1], offsets);
+                or1[x0 + 1] = r;
+                og1[x0 + 1] = g;
+                ob1[x0 + 1] = b;
+            }
+            if has_odd_col {
+                let last = width - 1;
+                let offsets = table.chroma_offsets_u8(blue_row[last >> 1], red_row[last >> 1]);
+                let [r, g, b] = add_luma8_u8(luma0[last], offsets);
+                or0[last] = r;
+                og0[last] = g;
+                ob0[last] = b;
+                let [r, g, b] = add_luma8_u8(luma1[last], offsets);
+                or1[last] = r;
+                og1[last] = g;
+                ob1[last] = b;
+            }
+            row += 2;
+            out_offset += 2 * width;
+        }
+        if row < end_row {
+            row_tmp.resize(width, [0_u8; 3]);
+            rgb_row_into(frame, row, &mut row_tmp);
+            for (x, &[r, g, b]) in row_tmp.iter().enumerate() {
+                out_r[out_offset + x] = r;
+                out_g[out_offset + x] = g;
+                out_b[out_offset + x] = b;
+            }
+        }
+        return;
+    }
+    let mut row_tmp = vec![[0_u8; 3]; width];
+    for offset in 0..rows {
+        rgb_row_into(frame, first_row + offset, &mut row_tmp);
+        let base = offset * width;
+        let dr = &mut out_r[base..base + width];
+        let dg = &mut out_g[base..base + width];
+        let db = &mut out_b[base..base + width];
+        for (x, &[r, g, b]) in row_tmp.iter().enumerate() {
+            dr[x] = r;
+            dg[x] = g;
+            db[x] = b;
+        }
+    }
+}
+
+/// Returns a 16-bit mask of lanes where `a[i].max(low) == b[i].max(low)` via SSE2 `pmaxub + pcmpeqb + pmovmskb`.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    reason = "hot 16-pixel SSE2 clamped equality mask"
+)]
+fn mask16_clamped_eq(a: [u8; 16], b: &[u8; 16], low: u8) -> u64 {
+    let mut f = [false; 16];
+    for i in 0..16 {
+        f[i] = a[i].max(low) == b[i].max(low);
+    }
+    pack_16_bools(f)
+}
+
+/// Returns a 16-bit mask of lanes where `a[i] <= b[i]` via SSE2 `pminub + pcmpeqb + pmovmskb`.
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "hot 16-pixel SSE2 unsigned le mask")]
+fn mask16_le(a: [u8; 16], b: [u8; 16]) -> u64 {
+    let mut f = [false; 16];
+    for i in 0..16 {
+        f[i] = a[i].min(b[i]) == a[i];
+    }
+    pack_16_bools(f)
+}
+
+/// Computes the 5 change/single-channel 16-bit masks for 16 already-converted `SoA` RGB pixels
+/// against `(pr16, pg16, pb16)`, auto-vectorizing to baseline SSE2 `pcmpeqb` + `pmaxub` + `pminub` + `pmovmskb`.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::needless_bitwise_bool,
+    clippy::similar_names,
+    reason = "hot branchless 16-pixel SSE2 5-mask kernel emitting pmovmskb"
+)]
+fn masks_row16_soa<const HAS_SC: bool>(
+    r: [u8; 16],
+    g: [u8; 16],
+    b: [u8; 16],
+    pr16: &[u8; 16],
+    pg16: &[u8; 16],
+    pb16: &[u8; 16],
+    low: u8,
+) -> (u64, u64, u64, u64, u64) {
+    let mut eq_f = [false; 16];
+    for i in 0..16 {
+        eq_f[i] = (pr16[i] == r[i]) & (pg16[i] == g[i]) & (pb16[i] == b[i]);
+    }
+    let ch = pack_16_bools(eq_f) ^ 0xFFFF;
+    if HAS_SC {
+        let c0 = mask16_clamped_eq(r, pr16, low) ^ 0xFFFF;
+        let c1 = mask16_clamped_eq(g, pg16, low) ^ 0xFFFF;
+        let c2 = mask16_clamped_eq(b, pb16, low) ^ 0xFFFF;
+        let c01 = c0 | c1;
+        let lch = c01 | c2;
+        let mu = (c0 & c1) | (c01 & c2);
+        let si = lch & !mu;
+        let r_up = mask16_le(r, *pr16) ^ 0xFFFF;
+        let g_dn = mask16_le(*pg16, g) ^ 0xFFFF;
+        let b_dn = mask16_le(*pb16, b) ^ 0xFFFF;
+        let tw = (c0 & r_up) | (c1 & g_dn) | (c2 & b_dn);
+        (ch, lch, si, mu, tw)
+    } else {
+        (ch, ch, 0, 0, 0)
+    }
+}
+
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::too_many_arguments,
+    clippy::similar_names,
+    reason = "hot branchless 16-pixel SSE2 YCbCr->SoA RGB + 5-mask kernel"
+)]
+fn convert_row16_soa<const HAS_SC: bool>(
+    luma: &[u8; 16],
+    dr16: &[i16; 16],
+    dg16: &[i16; 16],
+    db16: &[i16; 16],
+    pr16: &[u8; 16],
+    pg16: &[u8; 16],
+    pb16: &[u8; 16],
+    or16: &mut [u8; 16],
+    og16: &mut [u8; 16],
+    ob16: &mut [u8; 16],
+    low: u8,
+) -> (u64, u64, u64, u64, u64) {
+    let mut r = [0_u8; 16];
+    let mut g = [0_u8; 16];
+    let mut b = [0_u8; 16];
+    #[expect(clippy::cast_sign_loss, reason = "clamped to 0..=255")]
+    for i in 0..16 {
+        let v = i16::from(luma[i]);
+        r[i] = (v + dr16[i]).clamp(0, 255) as u8;
+        g[i] = (v + dg16[i]).clamp(0, 255) as u8;
+        b[i] = (v + db16[i]).clamp(0, 255) as u8;
+    }
+    *or16 = r;
+    *og16 = g;
+    *ob16 = b;
+    masks_row16_soa::<HAS_SC>(r, g, b, pr16, pg16, pb16, low)
+}
+
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::many_single_char_names,
+    reason = "const-specialized 4:2:0 temporal pre-diff, SoA RGB conversion, and 5-mask kernel"
+)]
+fn rgb_soa_and_masks_band_8_ycbcr_diff_inner<const HAS_SC: bool>(
+    table: &Table8,
+    width: usize,
+    rows: usize,
+    first_row: usize,
+    chroma_width: usize,
+    y: &[u8],
+    cb: &[u8],
+    cr: &[u8],
+    py: &[u8],
+    pcb: &[u8],
+    pcr: &[u8],
+    prev_r: &[u8],
+    prev_g: &[u8],
+    prev_b: &[u8],
+    now_r: &mut [u8],
+    now_g: &mut [u8],
+    now_b: &mut [u8],
+    low: u8,
+    changed_masks: &mut [u64],
+    light_changed_masks: &mut [u64],
+    sc_single_masks: &mut [u64],
+    sc_multi_masks: &mut [u64],
+    sc_toward_masks: &mut [u64],
+) -> (u64, u64) {
+    const NEUTRAL_CHROMA: u64 = 0x8080_8080_8080_8080;
+    let wpr = width / 64;
+    let mut any_diff = 0_u64;
+    let mut any_light_diff = 0_u64;
+
+    for pair_idx in 0..(rows / 2) {
+        let local_r0 = pair_idx * 2;
+        let row = first_row + local_r0;
+        let chroma_start = (row >> 1) * chroma_width;
+        let cb_row = &cb[chroma_start..][..chroma_width];
+        let cr_row = &cr[chroma_start..][..chroma_width];
+        let pcb_row = &pcb[chroma_start..][..chroma_width];
+        let pcr_row = &pcr[chroma_start..][..chroma_width];
+        let luma0 = &y[row * width..][..width];
+        let luma1 = &y[(row + 1) * width..][..width];
+        let pluma0 = &py[row * width..][..width];
+        let pluma1 = &py[(row + 1) * width..][..width];
+        let px0 = local_r0 * width;
+        let (pr0, pr1) = prev_r[px0..px0 + 2 * width].split_at(width);
+        let (pg0, pg1) = prev_g[px0..px0 + 2 * width].split_at(width);
+        let (pb0, pb1) = prev_b[px0..px0 + 2 * width].split_at(width);
+        let (or0, or1) = now_r[px0..px0 + 2 * width].split_at_mut(width);
+        let (og0, og1) = now_g[px0..px0 + 2 * width].split_at_mut(width);
+        let (ob0, ob1) = now_b[px0..px0 + 2 * width].split_at_mut(width);
+        let blk_row0 = local_r0 * wpr;
+        let blk_row1 = (local_r0 + 1) * wpr;
+
+        for w in 0..wpr {
+            let mut ch0 = 0_u64;
+            let mut lch0 = 0_u64;
+            let mut si0 = 0_u64;
+            let mut mu0 = 0_u64;
+            let mut tw0 = 0_u64;
+            let mut ch1 = 0_u64;
+            let mut lch1 = 0_u64;
+            let mut si1 = 0_u64;
+            let mut mu1 = 0_u64;
+            let mut tw1 = 0_u64;
+
+            for q in 0..4 {
+                let x = w * 64 + q * 16;
+                let cx = x >> 1;
+                let sh = q * 16;
+                let cb_w = u64::from_ne_bytes(cb_row[cx..cx + 8].try_into().unwrap());
+                let cr_w = u64::from_ne_bytes(cr_row[cx..cx + 8].try_into().unwrap());
+                let pcb_w = u64::from_ne_bytes(pcb_row[cx..cx + 8].try_into().unwrap());
+                let pcr_w = u64::from_ne_bytes(pcr_row[cx..cx + 8].try_into().unwrap());
+                let chroma_diff = (cb_w ^ pcb_w) | (cr_w ^ pcr_w);
+
+                let y0_a = u64::from_ne_bytes(luma0[x..x + 8].try_into().unwrap());
+                let y0_b = u64::from_ne_bytes(luma0[x + 8..x + 16].try_into().unwrap());
+                let py0_a = u64::from_ne_bytes(pluma0[x..x + 8].try_into().unwrap());
+                let py0_b = u64::from_ne_bytes(pluma0[x + 8..x + 16].try_into().unwrap());
+                let y0_diff = (y0_a ^ py0_a) | (y0_b ^ py0_b);
+
+                let y1_a = u64::from_ne_bytes(luma1[x..x + 8].try_into().unwrap());
+                let y1_b = u64::from_ne_bytes(luma1[x + 8..x + 16].try_into().unwrap());
+                let py1_a = u64::from_ne_bytes(pluma1[x..x + 8].try_into().unwrap());
+                let py1_b = u64::from_ne_bytes(pluma1[x + 8..x + 16].try_into().unwrap());
+                let y1_diff = (y1_a ^ py1_a) | (y1_b ^ py1_b);
+
+                if (chroma_diff | y0_diff | y1_diff) == 0 {
+                    or0[x..x + 16].copy_from_slice(&pr0[x..x + 16]);
+                    og0[x..x + 16].copy_from_slice(&pg0[x..x + 16]);
+                    ob0[x..x + 16].copy_from_slice(&pb0[x..x + 16]);
+                    or1[x..x + 16].copy_from_slice(&pr1[x..x + 16]);
+                    og1[x..x + 16].copy_from_slice(&pg1[x..x + 16]);
+                    ob1[x..x + 16].copy_from_slice(&pb1[x..x + 16]);
+                    continue;
+                }
+
+                // Neutral chroma (`Cb == 128 && Cr == 128` across all 8 pairs): chroma offsets
+                // are identically `[0, 0, 0]` for every weighted matrix/range, so `R = G = B = Y`.
+                if ((cb_w ^ NEUTRAL_CHROMA) | (cr_w ^ NEUTRAL_CHROMA)) == 0 {
+                    if (chroma_diff | y0_diff) == 0 {
+                        or0[x..x + 16].copy_from_slice(&pr0[x..x + 16]);
+                        og0[x..x + 16].copy_from_slice(&pg0[x..x + 16]);
+                        ob0[x..x + 16].copy_from_slice(&pb0[x..x + 16]);
+                    } else {
+                        let y16: [u8; 16] = luma0[x..x + 16].try_into().unwrap();
+                        or0[x..x + 16].copy_from_slice(&y16);
+                        og0[x..x + 16].copy_from_slice(&y16);
+                        ob0[x..x + 16].copy_from_slice(&y16);
+                        let (c, lc, s, m, t) = masks_row16_soa::<HAS_SC>(
+                            y16,
+                            y16,
+                            y16,
+                            pr0[x..x + 16].try_into().unwrap(),
+                            pg0[x..x + 16].try_into().unwrap(),
+                            pb0[x..x + 16].try_into().unwrap(),
+                            low,
+                        );
+                        ch0 |= c << sh;
+                        lch0 |= lc << sh;
+                        si0 |= s << sh;
+                        mu0 |= m << sh;
+                        tw0 |= t << sh;
+                    }
+                    if (chroma_diff | y1_diff) == 0 {
+                        or1[x..x + 16].copy_from_slice(&pr1[x..x + 16]);
+                        og1[x..x + 16].copy_from_slice(&pg1[x..x + 16]);
+                        ob1[x..x + 16].copy_from_slice(&pb1[x..x + 16]);
+                    } else {
+                        let y16: [u8; 16] = luma1[x..x + 16].try_into().unwrap();
+                        or1[x..x + 16].copy_from_slice(&y16);
+                        og1[x..x + 16].copy_from_slice(&y16);
+                        ob1[x..x + 16].copy_from_slice(&y16);
+                        let (c, lc, s, m, t) = masks_row16_soa::<HAS_SC>(
+                            y16,
+                            y16,
+                            y16,
+                            pr1[x..x + 16].try_into().unwrap(),
+                            pg1[x..x + 16].try_into().unwrap(),
+                            pb1[x..x + 16].try_into().unwrap(),
+                            low,
+                        );
+                        ch1 |= c << sh;
+                        lch1 |= lc << sh;
+                        si1 |= s << sh;
+                        mu1 |= m << sh;
+                        tw1 |= t << sh;
+                    }
+                    continue;
+                }
+
+                let mut dr16 = [0_i16; 16];
+                let mut dg16 = [0_i16; 16];
+                let mut db16 = [0_i16; 16];
+                for p in 0..8 {
+                    let [dr, dg, db] = table.chroma_offsets_u8(cb_row[cx + p], cr_row[cx + p]);
+                    dr16[2 * p] = dr;
+                    dr16[2 * p + 1] = dr;
+                    dg16[2 * p] = dg;
+                    dg16[2 * p + 1] = dg;
+                    db16[2 * p] = db;
+                    db16[2 * p + 1] = db;
+                }
+
+                if (chroma_diff | y0_diff) == 0 {
+                    or0[x..x + 16].copy_from_slice(&pr0[x..x + 16]);
+                    og0[x..x + 16].copy_from_slice(&pg0[x..x + 16]);
+                    ob0[x..x + 16].copy_from_slice(&pb0[x..x + 16]);
+                } else {
+                    let (c, lc, s, m, t) = convert_row16_soa::<HAS_SC>(
+                        luma0[x..x + 16].try_into().unwrap(),
+                        &dr16,
+                        &dg16,
+                        &db16,
+                        pr0[x..x + 16].try_into().unwrap(),
+                        pg0[x..x + 16].try_into().unwrap(),
+                        pb0[x..x + 16].try_into().unwrap(),
+                        (&mut or0[x..x + 16]).try_into().unwrap(),
+                        (&mut og0[x..x + 16]).try_into().unwrap(),
+                        (&mut ob0[x..x + 16]).try_into().unwrap(),
+                        low,
+                    );
+                    ch0 |= c << sh;
+                    lch0 |= lc << sh;
+                    si0 |= s << sh;
+                    mu0 |= m << sh;
+                    tw0 |= t << sh;
+                }
+
+                if (chroma_diff | y1_diff) == 0 {
+                    or1[x..x + 16].copy_from_slice(&pr1[x..x + 16]);
+                    og1[x..x + 16].copy_from_slice(&pg1[x..x + 16]);
+                    ob1[x..x + 16].copy_from_slice(&pb1[x..x + 16]);
+                } else {
+                    let (c, lc, s, m, t) = convert_row16_soa::<HAS_SC>(
+                        luma1[x..x + 16].try_into().unwrap(),
+                        &dr16,
+                        &dg16,
+                        &db16,
+                        pr1[x..x + 16].try_into().unwrap(),
+                        pg1[x..x + 16].try_into().unwrap(),
+                        pb1[x..x + 16].try_into().unwrap(),
+                        (&mut or1[x..x + 16]).try_into().unwrap(),
+                        (&mut og1[x..x + 16]).try_into().unwrap(),
+                        (&mut ob1[x..x + 16]).try_into().unwrap(),
+                        low,
+                    );
+                    ch1 |= c << sh;
+                    lch1 |= lc << sh;
+                    si1 |= s << sh;
+                    mu1 |= m << sh;
+                    tw1 |= t << sh;
+                }
+            }
+
+            let b0 = blk_row0 + w;
+            changed_masks[b0] = ch0;
+            light_changed_masks[b0] = lch0;
+            sc_single_masks[b0] = si0;
+            sc_multi_masks[b0] = mu0;
+            sc_toward_masks[b0] = tw0;
+            any_diff |= ch0;
+            any_light_diff |= lch0;
+
+            let b1 = blk_row1 + w;
+            changed_masks[b1] = ch1;
+            light_changed_masks[b1] = lch1;
+            sc_single_masks[b1] = si1;
+            sc_multi_masks[b1] = mu1;
+            sc_toward_masks[b1] = tw1;
+            any_diff |= ch1;
+            any_light_diff |= lch1;
+        }
+    }
+
+    (any_diff, any_light_diff)
+}
+
+/// Fused 8-bit `Y'CbCr` 4:2:0 temporal pre-diff + baseline-SSE2 `PACKUSWB` `SoA` RGB conversion +
+/// 5-mask change/single-channel classification over a horizontal band (typically a 2-row tile).
+///
+/// Writes directly into contiguous per-channel planes `(now_r, now_g, now_b)` without any 3-byte
+/// `AoS` scatter/gather, letting both `Y'CbCr`→RGB conversion and 5-mask generation auto-vectorize
+/// to 16-wide baseline SSE2.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "fused 4:2:0 temporal pre-diff, SoA RGB conversion, and 5-mask classification kernel"
+)]
+pub(crate) fn rgb_soa_and_masks_band_8_ycbcr_diff(
+    frame: &Frame,
+    prev_frame: &Frame,
+    first_row: usize,
+    prev_r: &[u8],
+    prev_g: &[u8],
+    prev_b: &[u8],
+    now_r: &mut [u8],
+    now_g: &mut [u8],
+    now_b: &mut [u8],
+    sc_clamp_low: Option<u8>,
+    changed_masks: &mut [u64],
+    light_changed_masks: &mut [u64],
+    sc_single_masks: &mut [u64],
+    sc_multi_masks: &mut [u64],
+    sc_toward_masks: &mut [u64],
+) -> Option<(u64, u64)> {
+    let width = frame.width();
+    let height = frame.height();
+    let rows = now_r.len() / width;
+    if !width.is_multiple_of(64)
+        || !first_row.is_multiple_of(2)
+        || !rows.is_multiple_of(2)
+        || now_r.len() != now_g.len()
+        || now_r.len() != now_b.len()
+        || prev_r.len() != now_r.len()
+        || prev_g.len() != now_r.len()
+        || prev_b.len() != now_r.len()
+        || prev_frame.format() != frame.format()
+    {
+        return None;
+    }
+    let format = frame.format();
+    if format.bit_depth.bits() != 8 {
+        return None;
+    }
+    let table = table8(format.colour.matrix, format.colour.range)?;
+    let (
+        Pixels::PlanarYCbCr8 {
+            subsampling,
+            y,
+            cb,
+            cr,
+        },
+        Pixels::PlanarYCbCr8 {
+            subsampling: prev_sub,
+            y: py,
+            cb: pcb,
+            cr: pcr,
+        },
+    ) = (frame.pixels(), prev_frame.pixels())
+    else {
+        return None;
+    };
+    if *subsampling != *prev_sub
+        || subsampling.horizontal_shift() != 1
+        || subsampling.vertical_shift() != 1
+    {
+        return None;
+    }
+    let (chroma_width, _) = subsampling.chroma_size(width, height);
+    Some(if let Some(low) = sc_clamp_low {
+        rgb_soa_and_masks_band_8_ycbcr_diff_inner::<true>(
+            table,
+            width,
+            rows,
+            first_row,
+            chroma_width,
+            y,
+            cb,
+            cr,
+            py,
+            pcb,
+            pcr,
+            prev_r,
+            prev_g,
+            prev_b,
+            now_r,
+            now_g,
+            now_b,
+            low,
+            changed_masks,
+            light_changed_masks,
+            sc_single_masks,
+            sc_multi_masks,
+            sc_toward_masks,
+        )
+    } else {
+        rgb_soa_and_masks_band_8_ycbcr_diff_inner::<false>(
+            table,
+            width,
+            rows,
+            first_row,
+            chroma_width,
+            y,
+            cb,
+            cr,
+            py,
+            pcb,
+            pcr,
+            prev_r,
+            prev_g,
+            prev_b,
+            now_r,
+            now_g,
+            now_b,
+            0,
+            changed_masks,
+            light_changed_masks,
+            sc_single_masks,
+            sc_multi_masks,
+            sc_toward_masks,
+        )
+    })
+}
+
+/// Fused 8-bit Y'CbCr 4:2:0 temporal pre-diff + baseline-SSE2 `PACKUSWB` RGB conversion +
+/// 5-mask change/single-channel classification over a horizontal band (typically a 2-row tile).
+///
+/// Compares each `16×2` `Y'CbCr420` macro-block against `prev_frame` in 6 `u64` XOR-ORs (~5 cycles
+/// for 32 pixels). Unchanged blocks copy `prev_code -> now_code` directly and emit zero masks
+/// without running Y'CbCr→RGB math or `build_changed_and_sc_masks_8`.
+///
+/// Returns `Some((any_diff, any_light_diff))` when the fast 8-bit 4:2:0 path applies, or `None`
+/// when the caller should fall back to `rgb_band_into_8` + `build_changed_and_sc_masks_8`.
+#[cfg(test)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::many_single_char_names,
+    reason = "fused 4:2:0 temporal pre-diff, RGB conversion, and 5-mask classification kernel"
+)]
+pub(crate) fn rgb_and_masks_band_8_ycbcr_diff(
+    frame: &Frame,
+    prev_frame: &Frame,
+    first_row: usize,
+    prev_code: &[[u8; 3]],
+    now_code: &mut [[u8; 3]],
+    sc_clamp_low: Option<u8>,
+    changed_masks: &mut [u64],
+    light_changed_masks: &mut [u64],
+    sc_single_masks: &mut [u64],
+    sc_multi_masks: &mut [u64],
+    sc_toward_masks: &mut [u64],
+) -> Option<(u64, u64)> {
+    #[inline]
+    #[expect(
+        clippy::needless_bitwise_bool,
+        clippy::too_many_arguments,
+        clippy::similar_names,
+        reason = "branchless 16-pixel SSE2-friendly YCbCr->RGB + 5-mask kernel"
+    )]
+    fn convert_row16(
+        luma: &[u8; 16],
+        dr16: &[i16; 16],
+        dg16: &[i16; 16],
+        db16: &[i16; 16],
+        prev16: &[[u8; 3]; 16],
+        out16: &mut [[u8; 3]; 16],
+        low: u8,
+        has_sc: bool,
+    ) -> (u64, u64, u64, u64, u64) {
+        let mut r = [0_u8; 16];
+        let mut g = [0_u8; 16];
+        let mut b = [0_u8; 16];
+        #[expect(clippy::cast_sign_loss, reason = "clamped to 0..=255")]
+        for i in 0..16 {
+            let v = i16::from(luma[i]);
+            r[i] = (v + dr16[i]).clamp(0, 255) as u8;
+            g[i] = (v + dg16[i]).clamp(0, 255) as u8;
+            b[i] = (v + db16[i]).clamp(0, 255) as u8;
+        }
+        let mut ch_f = [0_u8; 16];
+        if has_sc {
+            let mut si_f = [0_u8; 16];
+            let mut mu_f = [0_u8; 16];
+            let mut tw_f = [0_u8; 16];
+            for i in 0..16 {
+                let pr = prev16[i][0];
+                let pg = prev16[i][1];
+                let pb = prev16[i][2];
+                let nr = r[i];
+                let ng = g[i];
+                let nb = b[i];
+                out16[i] = [nr, ng, nb];
+                ch_f[i] = u8::from((pr != nr) | (pg != ng) | (pb != nb));
+                let c0 = u8::from(pr.max(low) != nr.max(low));
+                let c1 = u8::from(pg.max(low) != ng.max(low));
+                let c2 = u8::from(pb.max(low) != nb.max(low));
+                let sum = c0 + c1 + c2;
+                si_f[i] = u8::from(sum == 1);
+                mu_f[i] = u8::from(sum > 1);
+                tw_f[i] =
+                    (c0 & u8::from(nr > pr)) | (c1 & u8::from(pg > ng)) | (c2 & u8::from(pb > nb));
+            }
+            let ch = pack_8_flags(ch_f[0..8].try_into().unwrap())
+                | (pack_8_flags(ch_f[8..16].try_into().unwrap()) << 8);
+            let si = pack_8_flags(si_f[0..8].try_into().unwrap())
+                | (pack_8_flags(si_f[8..16].try_into().unwrap()) << 8);
+            let mu = pack_8_flags(mu_f[0..8].try_into().unwrap())
+                | (pack_8_flags(mu_f[8..16].try_into().unwrap()) << 8);
+            let tw = pack_8_flags(tw_f[0..8].try_into().unwrap())
+                | (pack_8_flags(tw_f[8..16].try_into().unwrap()) << 8);
+            (ch, si | mu, si, mu, tw)
+        } else {
+            for i in 0..16 {
+                let pr = prev16[i][0];
+                let pg = prev16[i][1];
+                let pb = prev16[i][2];
+                let nr = r[i];
+                let ng = g[i];
+                let nb = b[i];
+                out16[i] = [nr, ng, nb];
+                ch_f[i] = u8::from((pr != nr) | (pg != ng) | (pb != nb));
+            }
+            let ch = pack_8_flags(ch_f[0..8].try_into().unwrap())
+                | (pack_8_flags(ch_f[8..16].try_into().unwrap()) << 8);
+            (ch, ch, 0, 0, 0)
+        }
+    }
+
+    let width = frame.width();
+    let height = frame.height();
+    let rows = now_code.len() / width;
+    if !width.is_multiple_of(64)
+        || !first_row.is_multiple_of(2)
+        || !rows.is_multiple_of(2)
+        || prev_code.len() != now_code.len()
+        || prev_frame.format() != frame.format()
+    {
+        return None;
+    }
+    let format = frame.format();
+    if format.bit_depth.bits() != 8 {
+        return None;
+    }
+    let table = table8(format.colour.matrix, format.colour.range)?;
+    let (
+        Pixels::PlanarYCbCr8 {
+            subsampling,
+            y,
+            cb,
+            cr,
+        },
+        Pixels::PlanarYCbCr8 {
+            subsampling: prev_sub,
+            y: py,
+            cb: pcb,
+            cr: pcr,
+        },
+    ) = (frame.pixels(), prev_frame.pixels())
+    else {
+        return None;
+    };
+    if *subsampling != *prev_sub
+        || subsampling.horizontal_shift() != 1
+        || subsampling.vertical_shift() != 1
+    {
+        return None;
+    }
+    let (chroma_width, _) = subsampling.chroma_size(width, height);
+    let wpr = width / 64;
+    let low = sc_clamp_low.unwrap_or(0);
+    let has_sc = sc_clamp_low.is_some();
+    let mut any_diff = 0_u64;
+    let mut any_light_diff = 0_u64;
+
+    for pair_idx in 0..(rows / 2) {
+        let local_r0 = pair_idx * 2;
+        let row = first_row + local_r0;
+        let chroma_start = (row >> 1) * chroma_width;
+        let cb_row = &cb[chroma_start..][..chroma_width];
+        let cr_row = &cr[chroma_start..][..chroma_width];
+        let pcb_row = &pcb[chroma_start..][..chroma_width];
+        let pcr_row = &pcr[chroma_start..][..chroma_width];
+        let luma0 = &y[row * width..][..width];
+        let luma1 = &y[(row + 1) * width..][..width];
+        let pluma0 = &py[row * width..][..width];
+        let pluma1 = &py[(row + 1) * width..][..width];
+        let px0 = local_r0 * width;
+        let (prev0, prev1) = prev_code[px0..px0 + 2 * width].split_at(width);
+        let (out0, out1) = now_code[px0..px0 + 2 * width].split_at_mut(width);
+        let blk_row0 = local_r0 * wpr;
+        let blk_row1 = (local_r0 + 1) * wpr;
+
+        for w in 0..wpr {
+            let mut ch0 = 0_u64;
+            let mut lch0 = 0_u64;
+            let mut si0 = 0_u64;
+            let mut mu0 = 0_u64;
+            let mut tw0 = 0_u64;
+            let mut ch1 = 0_u64;
+            let mut lch1 = 0_u64;
+            let mut si1 = 0_u64;
+            let mut mu1 = 0_u64;
+            let mut tw1 = 0_u64;
+
+            for q in 0..4 {
+                let x = w * 64 + q * 16;
+                let cx = x >> 1;
+                let sh = q * 16;
+                let cb_w = u64::from_ne_bytes(cb_row[cx..cx + 8].try_into().unwrap());
+                let cr_w = u64::from_ne_bytes(cr_row[cx..cx + 8].try_into().unwrap());
+                let pcb_w = u64::from_ne_bytes(pcb_row[cx..cx + 8].try_into().unwrap());
+                let pcr_w = u64::from_ne_bytes(pcr_row[cx..cx + 8].try_into().unwrap());
+                let chroma_diff = (cb_w ^ pcb_w) | (cr_w ^ pcr_w);
+
+                let y0_a = u64::from_ne_bytes(luma0[x..x + 8].try_into().unwrap());
+                let y0_b = u64::from_ne_bytes(luma0[x + 8..x + 16].try_into().unwrap());
+                let py0_a = u64::from_ne_bytes(pluma0[x..x + 8].try_into().unwrap());
+                let py0_b = u64::from_ne_bytes(pluma0[x + 8..x + 16].try_into().unwrap());
+                let y0_diff = (y0_a ^ py0_a) | (y0_b ^ py0_b);
+
+                let y1_a = u64::from_ne_bytes(luma1[x..x + 8].try_into().unwrap());
+                let y1_b = u64::from_ne_bytes(luma1[x + 8..x + 16].try_into().unwrap());
+                let py1_a = u64::from_ne_bytes(pluma1[x..x + 8].try_into().unwrap());
+                let py1_b = u64::from_ne_bytes(pluma1[x + 8..x + 16].try_into().unwrap());
+                let y1_diff = (y1_a ^ py1_a) | (y1_b ^ py1_b);
+
+                if (chroma_diff | y0_diff | y1_diff) == 0 {
+                    out0[x..x + 16].copy_from_slice(&prev0[x..x + 16]);
+                    out1[x..x + 16].copy_from_slice(&prev1[x..x + 16]);
+                    continue;
+                }
+
+                let mut dr16 = [0_i16; 16];
+                let mut dg16 = [0_i16; 16];
+                let mut db16 = [0_i16; 16];
+                for p in 0..8 {
+                    let [dr, dg, db] = table.chroma_offsets_u8(cb_row[cx + p], cr_row[cx + p]);
+                    dr16[2 * p] = dr;
+                    dr16[2 * p + 1] = dr;
+                    dg16[2 * p] = dg;
+                    dg16[2 * p + 1] = dg;
+                    db16[2 * p] = db;
+                    db16[2 * p + 1] = db;
+                }
+
+                if (chroma_diff | y0_diff) == 0 {
+                    out0[x..x + 16].copy_from_slice(&prev0[x..x + 16]);
+                } else {
+                    let (c, lc, s, m, t) = convert_row16(
+                        luma0[x..x + 16].try_into().unwrap(),
+                        &dr16,
+                        &dg16,
+                        &db16,
+                        prev0[x..x + 16].try_into().unwrap(),
+                        (&mut out0[x..x + 16]).try_into().unwrap(),
+                        low,
+                        has_sc,
+                    );
+                    ch0 |= c << sh;
+                    lch0 |= lc << sh;
+                    si0 |= s << sh;
+                    mu0 |= m << sh;
+                    tw0 |= t << sh;
+                }
+
+                if (chroma_diff | y1_diff) == 0 {
+                    out1[x..x + 16].copy_from_slice(&prev1[x..x + 16]);
+                } else {
+                    let (c, lc, s, m, t) = convert_row16(
+                        luma1[x..x + 16].try_into().unwrap(),
+                        &dr16,
+                        &dg16,
+                        &db16,
+                        prev1[x..x + 16].try_into().unwrap(),
+                        (&mut out1[x..x + 16]).try_into().unwrap(),
+                        low,
+                        has_sc,
+                    );
+                    ch1 |= c << sh;
+                    lch1 |= lc << sh;
+                    si1 |= s << sh;
+                    mu1 |= m << sh;
+                    tw1 |= t << sh;
+                }
+            }
+
+            let b0 = blk_row0 + w;
+            changed_masks[b0] = ch0;
+            light_changed_masks[b0] = lch0;
+            sc_single_masks[b0] = si0;
+            sc_multi_masks[b0] = mu0;
+            sc_toward_masks[b0] = tw0;
+            any_diff |= ch0;
+            any_light_diff |= lch0;
+
+            let b1 = blk_row1 + w;
+            changed_masks[b1] = ch1;
+            light_changed_masks[b1] = lch1;
+            sc_single_masks[b1] = si1;
+            sc_multi_masks[b1] = mu1;
+            sc_toward_masks[b1] = tw1;
+            any_diff |= ch1;
+            any_light_diff |= lch1;
+        }
+    }
+
+    Some((any_diff, any_light_diff))
 }
 
 /// The forward and inverse Q28 tables used by BT.2020 constant-luminance conversion.
@@ -902,6 +1990,370 @@ mod tests {
                         let ry = pool.take_u8(w * h);
                         assert!(ry.capacity() >= y_cap);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::similar_names,
+        reason = "differential test covering 4:2:0/4:2:2/4:4:4 x BT.709/BT.601/BT.2020 x Narrow/Full"
+    )]
+    fn rgb_soa_matches_aos_across_subsamplings_matrices_and_ranges() {
+        use crate::colour::{ColourDescription, Primaries, Transfer};
+        use crate::frame::{ChromaSubsampling, FieldOrder, FrameFormat, TimeBase, Timestamp};
+
+        let depth = BitDepth::new(8).expect("8-bit");
+        let ts = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).expect("fps"),
+        };
+        for subsampling in [
+            ChromaSubsampling::Cs420,
+            ChromaSubsampling::Cs422,
+            ChromaSubsampling::Cs444,
+        ] {
+            for matrix in [Matrix::Bt709, Matrix::Bt601, Matrix::Bt2020NonConstant] {
+                for range in [Range::Narrow, Range::Full] {
+                    let (w, h) = (128_usize, 6_usize);
+                    let (cw, ch) = match subsampling {
+                        ChromaSubsampling::Cs420 => (w / 2, h / 2),
+                        ChromaSubsampling::Cs422 => (w / 2, h),
+                        ChromaSubsampling::Cs444 => (w, h),
+                        _ => unreachable!(),
+                    };
+                    let format = FrameFormat {
+                        width: u32::try_from(w).unwrap(),
+                        height: u32::try_from(h).unwrap(),
+                        bit_depth: depth,
+                        colour: ColourDescription {
+                            primaries: Primaries::Bt709,
+                            transfer: Transfer::SdrVideo,
+                            matrix,
+                            range,
+                        },
+                        field_order: FieldOrder::Progressive,
+                    };
+                    let mut seed = 0x1234_5678_u32;
+                    let mut next_u8 = || -> u8 {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        (seed >> 24) as u8
+                    };
+                    let py: Vec<u8> = (0..w * h).map(|_| next_u8()).collect();
+                    let pcb: Vec<u8> = (0..cw * ch).map(|_| next_u8()).collect();
+                    let pcr: Vec<u8> = (0..cw * ch).map(|_| next_u8()).collect();
+                    let mut ny = py.clone();
+                    let mut ncb = pcb.clone();
+                    let mut ncr = pcr.clone();
+                    // Keep first 16x2 block identical, mutate row 0 only in second 16x2,
+                    // row 1 only in third, and chroma + both rows in the rest.
+                    for slot in &mut ny[16..32] {
+                        *slot = next_u8();
+                    }
+                    for x in 32..48 {
+                        ny[w + x] = next_u8();
+                    }
+                    for x in 48..w {
+                        ny[x] = next_u8();
+                        ny[w + x] = next_u8();
+                    }
+                    for i in 0..ncb.len() {
+                        if i % 3 == 1 {
+                            ncb[i] = next_u8();
+                            ncr[i] = next_u8();
+                        }
+                    }
+                    let prev_frame = Frame::new(
+                        format,
+                        ts,
+                        Pixels::PlanarYCbCr8 {
+                            y: py,
+                            cb: pcb,
+                            cr: pcr,
+                            subsampling,
+                        },
+                    )
+                    .expect("prev");
+                    let cur_frame = Frame::new(
+                        format,
+                        ts,
+                        Pixels::PlanarYCbCr8 {
+                            y: ny,
+                            cb: ncb,
+                            cr: ncr,
+                            subsampling,
+                        },
+                    )
+                    .expect("cur");
+
+                    // 1. Verify rgb_band_into_8_soa vs rgb_band_into_8 across full band & sub-band.
+                    let mut prev_aos = vec![[0_u8; 3]; w * h];
+                    let mut prev_r = vec![0_u8; w * h];
+                    let mut prev_g = vec![0_u8; w * h];
+                    let mut prev_b = vec![0_u8; w * h];
+                    rgb_band_into_8(&prev_frame, 0, &mut prev_aos);
+                    rgb_band_into_8_soa(&prev_frame, 0, &mut prev_r, &mut prev_g, &mut prev_b);
+                    for i in 0..w * h {
+                        assert_eq!(
+                            [prev_r[i], prev_g[i], prev_b[i]],
+                            prev_aos[i],
+                            "band_into_8_soa mismatch {subsampling:?} {matrix:?} {range:?} px={i}"
+                        );
+                    }
+
+                    // 2. Verify rgb_soa_and_masks_band_8_ycbcr_diff vs rgb_and_masks_band_8_ycbcr_diff.
+                    let blocks = (w * h) / 64;
+                    for sc_low in [None, Some(0_u8), Some(16_u8)] {
+                        let mut aos_out = vec![[0_u8; 3]; w * h];
+                        let mut aos_ch = vec![0_u64; blocks];
+                        let mut aos_lch = vec![0_u64; blocks];
+                        let mut aos_si = vec![0_u64; blocks];
+                        let mut aos_mu = vec![0_u64; blocks];
+                        let mut aos_tw = vec![0_u64; blocks];
+                        let expected = rgb_and_masks_band_8_ycbcr_diff(
+                            &cur_frame,
+                            &prev_frame,
+                            0,
+                            &prev_aos,
+                            &mut aos_out,
+                            sc_low,
+                            &mut aos_ch,
+                            &mut aos_lch,
+                            &mut aos_si,
+                            &mut aos_mu,
+                            &mut aos_tw,
+                        );
+
+                        let mut soa_r = vec![0_u8; w * h];
+                        let mut soa_g = vec![0_u8; w * h];
+                        let mut soa_b = vec![0_u8; w * h];
+                        let mut soa_ch = vec![0_u64; blocks];
+                        let mut soa_lch = vec![0_u64; blocks];
+                        let mut soa_si = vec![0_u64; blocks];
+                        let mut soa_mu = vec![0_u64; blocks];
+                        let mut soa_tw = vec![0_u64; blocks];
+                        let got = rgb_soa_and_masks_band_8_ycbcr_diff(
+                            &cur_frame,
+                            &prev_frame,
+                            0,
+                            &prev_r,
+                            &prev_g,
+                            &prev_b,
+                            &mut soa_r,
+                            &mut soa_g,
+                            &mut soa_b,
+                            sc_low,
+                            &mut soa_ch,
+                            &mut soa_lch,
+                            &mut soa_si,
+                            &mut soa_mu,
+                            &mut soa_tw,
+                        );
+                        assert_eq!(
+                            got, expected,
+                            "{subsampling:?} {matrix:?} {range:?} {sc_low:?}"
+                        );
+                        if got.is_some() {
+                            for i in 0..w * h {
+                                assert_eq!(
+                                    [soa_r[i], soa_g[i], soa_b[i]],
+                                    aos_out[i],
+                                    "diff rgb mismatch {matrix:?} {range:?} {sc_low:?} px={i}"
+                                );
+                            }
+                            assert_eq!(soa_ch, aos_ch);
+                            assert_eq!(soa_lch, aos_lch);
+                            assert_eq!(soa_si, aos_si);
+                            assert_eq!(soa_mu, aos_mu);
+                            assert_eq!(soa_tw, aos_tw);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        clippy::similar_names,
+        reason = "matrix x range x sc_low exhaustive neutral-chroma differential test"
+    )]
+    fn rgb_soa_and_masks_band_8_ycbcr_diff_neutral_chroma_bit_exact() {
+        use crate::colour::{ColourDescription, Primaries, Transfer};
+        use crate::frame::{ChromaSubsampling, FieldOrder, FrameFormat, TimeBase, Timestamp};
+
+        let w = 128_usize;
+        let h = 8_usize;
+        let cw = w / 2;
+        let ch = h / 2;
+        let blocks = (w * h) / 64;
+        for matrix in [
+            Matrix::Bt709,
+            Matrix::Bt601,
+            Matrix::Fcc,
+            Matrix::Bt2020NonConstant,
+        ] {
+            for range in [Range::Narrow, Range::Full] {
+                let format = FrameFormat {
+                    width: u32::try_from(w).unwrap(),
+                    height: u32::try_from(h).unwrap(),
+                    bit_depth: BitDepth::new(8).expect("8-bit"),
+                    colour: ColourDescription {
+                        matrix,
+                        range,
+                        primaries: Primaries::Bt709,
+                        transfer: Transfer::SdrVideo,
+                    },
+                    field_order: FieldOrder::Progressive,
+                };
+                let mut py = vec![0_u8; w * h];
+                let mut pcb = vec![128_u8; cw * ch];
+                let mut pcr = vec![128_u8; cw * ch];
+                let mut cy = vec![0_u8; w * h];
+                let mut ccb = vec![128_u8; cw * ch];
+                let mut ccr = vec![128_u8; cw * ch];
+                for y in 0..h {
+                    for x in 0..w {
+                        py[y * w + x] = ((x * 5 + y * 29) & 0xFF) as u8;
+                        // Row-pair 0: neutral->neutral (half unchanged, half luma-changed)
+                        // Row-pair 1: color->neutral (chroma_diff != 0, cur is neutral 128/128)
+                        // Row-pair 2: neutral->color
+                        // Row-pair 3: neutral with only odd row changing
+                        cy[y * w + x] = match y / 2 {
+                            0 => {
+                                if x < 32 {
+                                    py[y * w + x]
+                                } else {
+                                    py[y * w + x].wrapping_add(17)
+                                }
+                            }
+                            1 => py[y * w + x].wrapping_add(if x % 3 == 0 { 0 } else { 40 }),
+                            2 => py[y * w + x].wrapping_sub(9),
+                            _ => {
+                                if y % 2 == 0 {
+                                    py[y * w + x]
+                                } else {
+                                    py[y * w + x].wrapping_add(31)
+                                }
+                            }
+                        };
+                    }
+                }
+                for cy_i in 0..ch {
+                    for cx_i in 0..cw {
+                        let idx = cy_i * cw + cx_i;
+                        match cy_i {
+                            1 => {
+                                pcb[idx] = 64;
+                                pcr[idx] = 200;
+                                ccb[idx] = 128;
+                                ccr[idx] = 128;
+                            }
+                            2 => {
+                                pcb[idx] = 128;
+                                pcr[idx] = 128;
+                                ccb[idx] = 210;
+                                ccr[idx] = 70;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let tb = TimeBase::new(1, 30).unwrap();
+                let prev_frame = Frame::new(
+                    format,
+                    Timestamp {
+                        pts: 0,
+                        time_base: tb,
+                    },
+                    Pixels::PlanarYCbCr8 {
+                        subsampling: ChromaSubsampling::Cs420,
+                        y: py,
+                        cb: pcb,
+                        cr: pcr,
+                    },
+                )
+                .expect("prev");
+                let cur_frame = Frame::new(
+                    format,
+                    Timestamp {
+                        pts: 1,
+                        time_base: tb,
+                    },
+                    Pixels::PlanarYCbCr8 {
+                        subsampling: ChromaSubsampling::Cs420,
+                        y: cy,
+                        cb: ccb,
+                        cr: ccr,
+                    },
+                )
+                .expect("cur");
+                let mut prev_aos = vec![[0_u8; 3]; w * h];
+                let mut prev_r = vec![0_u8; w * h];
+                let mut prev_g = vec![0_u8; w * h];
+                let mut prev_b = vec![0_u8; w * h];
+                rgb_band_into_8(&prev_frame, 0, &mut prev_aos);
+                rgb_band_into_8_soa(&prev_frame, 0, &mut prev_r, &mut prev_g, &mut prev_b);
+
+                for sc_low in [None, Some(0_u8), Some(16_u8), Some(180_u8)] {
+                    let mut aos_out = vec![[0_u8; 3]; w * h];
+                    let mut aos_ch = vec![0_u64; blocks];
+                    let mut aos_lch = vec![0_u64; blocks];
+                    let mut aos_si = vec![0_u64; blocks];
+                    let mut aos_mu = vec![0_u64; blocks];
+                    let mut aos_tw = vec![0_u64; blocks];
+                    let expected = rgb_and_masks_band_8_ycbcr_diff(
+                        &cur_frame,
+                        &prev_frame,
+                        0,
+                        &prev_aos,
+                        &mut aos_out,
+                        sc_low,
+                        &mut aos_ch,
+                        &mut aos_lch,
+                        &mut aos_si,
+                        &mut aos_mu,
+                        &mut aos_tw,
+                    );
+
+                    let mut soa_r = vec![0_u8; w * h];
+                    let mut soa_g = vec![0_u8; w * h];
+                    let mut soa_b = vec![0_u8; w * h];
+                    let mut soa_ch = vec![0_u64; blocks];
+                    let mut soa_lch = vec![0_u64; blocks];
+                    let mut soa_si = vec![0_u64; blocks];
+                    let mut soa_mu = vec![0_u64; blocks];
+                    let mut soa_tw = vec![0_u64; blocks];
+                    let got = rgb_soa_and_masks_band_8_ycbcr_diff(
+                        &cur_frame,
+                        &prev_frame,
+                        0,
+                        &prev_r,
+                        &prev_g,
+                        &prev_b,
+                        &mut soa_r,
+                        &mut soa_g,
+                        &mut soa_b,
+                        sc_low,
+                        &mut soa_ch,
+                        &mut soa_lch,
+                        &mut soa_si,
+                        &mut soa_mu,
+                        &mut soa_tw,
+                    );
+                    assert_eq!(got, expected, "{matrix:?} {range:?} {sc_low:?}");
+                    for i in 0..w * h {
+                        assert_eq!([soa_r[i], soa_g[i], soa_b[i]], aos_out[i]);
+                    }
+                    assert_eq!(soa_ch, aos_ch);
+                    assert_eq!(soa_lch, aos_lch);
+                    assert_eq!(soa_si, aos_si);
+                    assert_eq!(soa_mu, aos_mu);
+                    assert_eq!(soa_tw, aos_tw);
                 }
             }
         }

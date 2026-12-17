@@ -155,6 +155,37 @@ impl Boxes {
         summed.filter(|summed| summed.transitions >= pixels_of_a_box)
     }
 
+    pub(crate) fn side(self) -> usize {
+        self.side
+    }
+
+    pub(crate) fn columns(self) -> usize {
+        self.columns
+    }
+
+    pub(crate) fn rows(self) -> usize {
+        self.rows
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "method on Boxes matching the measure API"
+    )]
+    pub(crate) fn finalize(self, boxes: &[[u32; 2]]) -> Option<BalancedTransitions> {
+        let mut found = BalancedTransitions {
+            transitions: 0,
+            balanced: 0,
+        };
+        for &[rising, falling] in boxes {
+            let of_box = u64::from(rising) + u64::from(falling);
+            found.transitions += of_box;
+            if BALANCE.is_balanced(rising, falling) {
+                found.balanced += of_box;
+            }
+        }
+        (found.transitions > 0).then_some(found)
+    }
+
     /// How many of the transitions of one frame are balanced: `transitions`
     /// holds the admitted transitions of the frame and `over` says which
     /// pixels are in the flash area. `None` when no pixel of the flash area
@@ -188,18 +219,264 @@ impl Boxes {
                 of_box[1] += of_band[1];
             }
         }
-        let mut found = BalancedTransitions {
-            transitions: 0,
-            balanced: 0,
-        };
-        for [rising, falling] in boxes {
-            let of_box = u64::from(rising) + u64::from(falling);
-            found.transitions += of_box;
-            if BALANCE.is_balanced(rising, falling) {
-                found.balanced += of_box;
+        self.finalize(&boxes)
+    }
+
+    /// Like [`Self::measure`], reading compact 2-bit per-band transition bitsets directly
+    /// so callers never need to unpack a dense `Option<Direction>` plane.
+    pub(crate) fn measure_packed(
+        self,
+        over: WithRuns<'_>,
+        packed: &[Option<super::admission::PackedBandBits>],
+        filtered: Option<&[Option<super::admission::PackedBandBits>]>,
+        bands: &Bands,
+    ) -> Option<BalancedTransitions> {
+        assert_eq!(
+            bands.width(),
+            self.width,
+            "bands of frames as wide as the boxes"
+        );
+        let words_per_row = self.width.div_ceil(64);
+        let aligned = self.width.is_multiple_of(64) && self.side.is_multiple_of(64);
+        let jobs: Vec<_> = over.bands(bands).enumerate().collect();
+        let of_bands = bands.run(jobs, |(band, over)| {
+            let first_row = Bands::first_row(band);
+            let first_box_row = first_row / self.side;
+            let src = filtered
+                .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                .or_else(|| packed.get(band).and_then(Option::as_ref));
+            let Some((rise_b, fall_b)) = src else {
+                return (first_box_row * self.columns, Vec::new());
+            };
+            if over.band_inactive() {
+                return (first_box_row * self.columns, Vec::new());
+            }
+            let rows = rise_b.len() / words_per_row;
+            let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
+            let mut boxes = vec![OfBox::default(); self.columns * box_rows];
+            if aligned {
+                let blocks_per_row = self.width / 64;
+                let blocks_per_box = self.side / 64;
+                for row in 0..rows {
+                    let box_row = (first_row + row) / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let row_block_base = row * blocks_per_row;
+                    for bx in 0..blocks_per_row {
+                        let r_mask = rise_b[w_base + bx];
+                        let f_mask = fall_b[w_base + bx];
+                        if (r_mask | f_mask) == 0 {
+                            continue;
+                        }
+                        let active = over.block_active_mask_64(row_block_base + bx);
+                        if active == 0 {
+                            continue;
+                        }
+                        let of_box = &mut of_row[bx / blocks_per_box];
+                        of_box[0] += (r_mask & active).count_ones();
+                        of_box[1] += (f_mask & active).count_ones();
+                    }
+                }
+            } else {
+                for row in 0..rows {
+                    let box_row = (first_row + row) / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let p_base = row * self.width;
+                    for wi in 0..words_per_row {
+                        let mut rb = rise_b[w_base + wi];
+                        while rb != 0 {
+                            let b = rb.trailing_zeros() as usize;
+                            rb &= rb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && over.has(p_base + col) {
+                                of_row[col / self.side][0] += 1;
+                            }
+                        }
+                        let mut fb = fall_b[w_base + wi];
+                        while fb != 0 {
+                            let b = fb.trailing_zeros() as usize;
+                            fb &= fb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && over.has(p_base + col) {
+                                of_row[col / self.side][1] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            (first_box_row * self.columns, boxes)
+        });
+        let mut boxes = vec![OfBox::default(); self.columns * self.rows];
+        for (first_box, of_band) in of_bands {
+            for (of_box, of_band) in boxes[first_box..].iter_mut().zip(of_band) {
+                of_box[0] += of_band[0];
+                of_box[1] += of_band[1];
             }
         }
-        (found.transitions > 0).then_some(found)
+        self.finalize(&boxes)
+    }
+
+    /// Like [`Self::measure_packed`], evaluating active pixels at historical frame
+    /// `target_frame <= now` directly from `counter`'s 41-frame `(heads, spill)` arrays.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "box geometry, historical counter snapshot, packed bitsets, and thread pool"
+    )]
+    pub(crate) fn measure_packed_at_frame(
+        self,
+        counter: &super::counting::Counter,
+        parent: Option<(&super::counting::Counter, &[Vec<u64>])>,
+        place: usize,
+        target_frame: super::clock::FrameNumber,
+        target_wf: super::clock::FrameNumber,
+        packed: &[Option<super::admission::PackedBandBits>],
+        filtered: Option<&[Option<super::admission::PackedBandBits>]>,
+        bands: &Bands,
+    ) -> Option<BalancedTransitions> {
+        let words_per_row = self.width.div_ceil(64);
+        let aligned = self.width.is_multiple_of(64) && self.side.is_multiple_of(64);
+        let num_bands = packed.len();
+        let jobs: Vec<usize> = (0..num_bands).collect();
+        let of_bands = bands.run(jobs, |band| {
+            let first_row = Bands::first_row(band);
+            let first_box_row = first_row / self.side;
+            let src = filtered
+                .and_then(|fb| fb.get(band).and_then(Option::as_ref))
+                .or_else(|| packed.get(band).and_then(Option::as_ref));
+            let Some((rise_b, fall_b)) = src else {
+                return (first_box_row * self.columns, Vec::new());
+            };
+            let self_ok = counter.band_newest_at(band, place) >= target_wf;
+            let parent_ok = parent.is_some_and(|(p, _)| p.band_newest_at(band, place) >= target_wf);
+            if !self_ok && !parent_ok {
+                return (first_box_row * self.columns, Vec::new());
+            }
+            let rows = rise_b.len() / words_per_row;
+            let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
+            let mut boxes = vec![OfBox::default(); self.columns * box_rows];
+            let delta_plans = counter.build_band_delta_plans(parent, band, target_frame, target_wf);
+            if aligned {
+                let blocks_per_row = self.width / 64;
+                let blocks_per_box = self.side / 64;
+                for row in 0..rows {
+                    let box_row = (first_row + row) / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let row_block_base = row * blocks_per_row;
+                    for bx in 0..blocks_per_row {
+                        let r_mask = rise_b[w_base + bx];
+                        let f_mask = fall_b[w_base + bx];
+                        let cand = r_mask | f_mask;
+                        if cand == 0 {
+                            continue;
+                        }
+                        let active = counter.block_active_mask_at_frame_64_with_plan(
+                            parent,
+                            band,
+                            row_block_base + bx,
+                            place,
+                            target_frame,
+                            target_wf,
+                            cand,
+                            &delta_plans,
+                        );
+                        if active == 0 {
+                            continue;
+                        }
+                        let of_box = &mut of_row[bx / blocks_per_box];
+                        of_box[0] += (r_mask & active).count_ones();
+                        of_box[1] += (f_mask & active).count_ones();
+                    }
+                }
+            } else if self.width.is_multiple_of(64) {
+                let blocks_per_row = self.width / 64;
+                for row in 0..rows {
+                    let y = first_row + row;
+                    let box_row = y / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    let row_block_base = row * blocks_per_row;
+                    for wi in 0..words_per_row {
+                        let r_mask = rise_b[w_base + wi];
+                        let f_mask = fall_b[w_base + wi];
+                        let cand = r_mask | f_mask;
+                        if cand == 0 {
+                            continue;
+                        }
+                        let active = counter.block_active_mask_at_frame_64_with_plan(
+                            parent,
+                            band,
+                            row_block_base + wi,
+                            place,
+                            target_frame,
+                            target_wf,
+                            cand,
+                            &delta_plans,
+                        );
+                        if active == 0 {
+                            continue;
+                        }
+                        let mut rb = r_mask & active;
+                        let base_col = wi << 6;
+                        while rb != 0 {
+                            let b = rb.trailing_zeros() as usize;
+                            rb &= rb - 1;
+                            of_row[(base_col + b) / self.side][0] += 1;
+                        }
+                        let mut fb = f_mask & active;
+                        while fb != 0 {
+                            let b = fb.trailing_zeros() as usize;
+                            fb &= fb - 1;
+                            of_row[(base_col + b) / self.side][1] += 1;
+                        }
+                    }
+                }
+            } else {
+                let has = counter.has_runs_at_frame(
+                    place + 1,
+                    target_frame,
+                    target_wf,
+                    super::counting::RunReadings::default(),
+                );
+                for row in 0..rows {
+                    let y = first_row + row;
+                    let box_row = y / self.side - first_box_row;
+                    let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                    let w_base = row * words_per_row;
+                    for wi in 0..words_per_row {
+                        let mut rb = rise_b[w_base + wi];
+                        while rb != 0 {
+                            let b = rb.trailing_zeros() as usize;
+                            rb &= rb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && has(col, y) {
+                                of_row[col / self.side][0] += 1;
+                            }
+                        }
+                        let mut fb = fall_b[w_base + wi];
+                        while fb != 0 {
+                            let b = fb.trailing_zeros() as usize;
+                            fb &= fb - 1;
+                            let col = (wi << 6) + b;
+                            if col < self.width && has(col, y) {
+                                of_row[col / self.side][1] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            (first_box_row * self.columns, boxes)
+        });
+        let mut boxes = vec![OfBox::default(); self.columns * self.rows];
+        for (first_box, of_band) in of_bands {
+            for (of_box, of_band) in boxes[first_box..].iter_mut().zip(of_band) {
+                of_box[0] += of_band[0];
+                of_box[1] += of_band[1];
+            }
+        }
+        self.finalize(&boxes)
     }
 
     /// The transitions of the flash area in each box that the rows of one
@@ -213,9 +490,46 @@ impl Boxes {
         transitions: &[Option<Direction>],
     ) -> (usize, Vec<OfBox>) {
         let first_box_row = first_row / self.side;
+        if over.band_inactive() {
+            return (first_box_row * self.columns, Vec::new());
+        }
         let rows = transitions.len() / self.width;
         let box_rows = (first_row + rows).div_ceil(self.side) - first_box_row;
         let mut boxes = vec![OfBox::default(); self.columns * box_rows];
+        if self.width.is_multiple_of(64) && self.side.is_multiple_of(64) {
+            let blocks_per_row = self.width / 64;
+            let blocks_per_box = self.side / 64;
+            for (row, tr_row) in transitions.chunks_exact(self.width).enumerate() {
+                let box_row = (first_row + row) / self.side - first_box_row;
+                let of_row = &mut boxes[box_row * self.columns..][..self.columns];
+                let row_block_base = row * blocks_per_row;
+                for (bx, tr64) in tr_row.as_chunks::<64>().0.iter().enumerate() {
+                    let mut r_flags = [0_u8; 64];
+                    let mut f_flags = [0_u8; 64];
+                    let mut any = 0_u8;
+                    for k in 0..64 {
+                        let r = u8::from(tr64[k] == Some(Direction::Rising));
+                        let f = u8::from(tr64[k] == Some(Direction::Falling));
+                        r_flags[k] = r;
+                        f_flags[k] = f;
+                        any |= r | f;
+                    }
+                    if any == 0 {
+                        continue;
+                    }
+                    let active = over.block_active_mask_64(row_block_base + bx);
+                    if active == 0 {
+                        continue;
+                    }
+                    let r_mask = super::detection::pack_flags_64(&r_flags, 64);
+                    let f_mask = super::detection::pack_flags_64(&f_flags, 64);
+                    let of_box = &mut of_row[bx / blocks_per_box];
+                    of_box[0] += (r_mask & active).count_ones();
+                    of_box[1] += (f_mask & active).count_ones();
+                }
+            }
+            return (first_box_row * self.columns, boxes);
+        }
         let rows = over
             .every(self.width)
             .zip(transitions.chunks_exact(self.width));

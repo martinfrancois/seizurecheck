@@ -6,6 +6,7 @@
 //! cross-core synchronization barriers while remaining bit-for-bit identical to single-frame
 //! analysis.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::counting::Arrival;
@@ -19,7 +20,7 @@ use crate::bands::BAND_ROWS;
 use crate::flash::clock::{ClockError, Edge, FrameNumber};
 use crate::flash::counting::{BandRecordPlan, BandRing, FlashArea, Recorded};
 use crate::flash::detection::{
-    Direction, Extrema, count_directions, detect_short_turns, pack_flags_64,
+    Direction, ExtremaSliceMut, count_directions, detect_short_turns, pack_flags_64,
 };
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::frame::{Frame, Timestamp};
@@ -75,6 +76,9 @@ struct BatchBandFrameOut {
     min_lum: u32,
     max_lum: u32,
     any_red: bool,
+    deferred_red_popcount: u32,
+    deferred_red_w0: usize,
+    deferred_red_bits: Vec<u64>,
     same_lum: bool,
     det_any: [bool; 2],
     det_gradual: bool,
@@ -101,6 +105,7 @@ enum BatchRedSlice<'a> {
         cold: &'a mut [red::ColdShare8],
         min_ratio: &'a mut [u16],
     },
+    Deferred,
 }
 
 struct BatchBandJob<'a> {
@@ -110,7 +115,7 @@ struct BatchBandJob<'a> {
     block_outs: Vec<&'a mut [(u32, u32)]>,
     code_tail_outs: Vec<&'a mut [[u8; 3]]>,
     red_tail_outs: Vec<&'a mut [bool]>,
-    extrema: &'a mut [Extrema],
+    extrema: ExtremaSliceMut<'a>,
     final_long_tr: &'a mut [Option<Direction>],
     final_short_tr: &'a mut [Option<Direction>],
     reds: Vec<(&'a mut [Option<Direction>], BatchRedSlice<'a>)>,
@@ -118,21 +123,304 @@ struct BatchBandJob<'a> {
     init_near_newest: Vec<FrameNumber>,
 }
 
+pub(super) enum StreamEvent {
+    Frame {
+        job: (Arc<Frame>, Option<Timestamp>),
+        ran_window_in_batch: bool,
+    },
+    ReplayCapture(u64, Arc<Frame>),
+}
+
+type StreamQueue = VecDeque<(Arc<Frame>, Option<Timestamp>)>;
+
 impl Analyzer {
+    /// Streams consecutive frames from `refill`, continuously pipelining All-6 `Phase 1b(N)`
+    /// concurrently with `Phase 1(N+1)` across all worker cores, while preserving the exact
+    /// Ofcom-only batch path and single-frame fallback path.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "stream loop pipelines All-6 Phase 1b with next-batch Phase 1, Ofcom batches, and single-frame fallback"
+    )]
+    pub(super) fn offer_stream(
+        &mut self,
+        mut window: Option<&mut super::parallel::ReplayWindow>,
+        refill: &mut dyn FnMut(&mut StreamQueue, usize, usize),
+        on_event: &mut dyn FnMut(
+            StreamEvent,
+            &mut Self,
+            Option<&mut super::parallel::ReplayWindow>,
+        ),
+        recycle_unused: &mut dyn FnMut((Arc<Frame>, Option<Timestamp>)),
+    ) -> Result<(), AnalysisError> {
+        type PendingAll6 = (
+            super::batch_all6::All6P1Raw,
+            Vec<(Arc<Frame>, Option<Timestamp>)>,
+        );
+        let mut queue: VecDeque<(Arc<Frame>, Option<Timestamp>)> =
+            VecDeque::with_capacity(super::batch_all6::ALL6_MAX_BATCH_FRAMES * 2);
+        let mut pending: Option<PendingAll6> = None;
+        let is_all6 = self.photometries.len() >= 2;
+        let max_step = if is_all6 {
+            super::batch_all6::ALL6_MAX_BATCH_FRAMES
+        } else {
+            MAX_BATCH_FRAMES
+        };
+        let min_batch_frames: u64 = if is_all6 { 1 } else { 3 };
+
+        let res: Result<(), AnalysisError> = (|| {
+            loop {
+                if let Some((raw, cur_frames)) = pending.take() {
+                    let mut prep = self.prepare_all6_p1b(raw);
+                    let next_overlap = if prep.can_overlap_next {
+                        if queue.len() < max_step {
+                            let min_launch = 4.min(max_step);
+                            refill(&mut queue, min_launch, max_step);
+                        }
+                        let slice = queue.make_contiguous();
+                        let take_max = slice.len().min(max_step);
+                        if take_max >= 1 {
+                            self.plan_all6_batch_at(
+                                &slice[..take_max],
+                                &prep.clock_after,
+                                prep.frames_after,
+                                prep.offered_end_after,
+                            )
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    if let Some(next_plan) = next_overlap {
+                        let next_len = next_plan.frames.len();
+                        let next_frames: Vec<_> = queue.drain(..next_len).collect();
+                        let (p1b_out, next_raw, win_caps) = self.run_all6_p1b_and_next_p1(
+                            &mut prep,
+                            Some((&next_frames, next_plan)),
+                            window.as_deref(),
+                        );
+                        for (frame_idx, pic) in win_caps {
+                            on_event(
+                                StreamEvent::ReplayCapture(frame_idx, pic),
+                                self,
+                                window.as_deref_mut(),
+                            );
+                        }
+                        let mut cur_iter = cur_frames.into_iter();
+                        self.commit_all6_p2(prep, p1b_out, 0, &mut |_, analyzer| {
+                            let job = cur_iter.next().expect("frame per batch slot");
+                            on_event(
+                                StreamEvent::Frame {
+                                    job,
+                                    ran_window_in_batch: true,
+                                },
+                                analyzer,
+                                window.as_deref_mut(),
+                            );
+                        });
+                        for unused in cur_iter {
+                            recycle_unused(unused);
+                        }
+                        let recycled_win = self.step_async_window(window.as_deref());
+                        for (frame_idx, pic) in self.take_replay_captures() {
+                            on_event(
+                                StreamEvent::ReplayCapture(frame_idx, pic),
+                                self,
+                                window.as_deref_mut(),
+                            );
+                        }
+                        for pic in recycled_win {
+                            recycle_unused((pic, None));
+                        }
+                        if !self.pattern_bounds_resolved() {
+                            for unused in next_frames {
+                                recycle_unused(unused);
+                            }
+                            break;
+                        }
+                        pending = Some((next_raw.expect("overlap ran next p1"), next_frames));
+                    } else {
+                        let (p1b_out, _, win_caps) =
+                            self.run_all6_p1b_and_next_p1(&mut prep, None, window.as_deref());
+                        for (frame_idx, pic) in win_caps {
+                            on_event(
+                                StreamEvent::ReplayCapture(frame_idx, pic),
+                                self,
+                                window.as_deref_mut(),
+                            );
+                        }
+                        let mut cur_iter = cur_frames.into_iter();
+                        self.commit_all6_p2(prep, p1b_out, 0, &mut |_, analyzer| {
+                            let job = cur_iter.next().expect("frame per batch slot");
+                            on_event(
+                                StreamEvent::Frame {
+                                    job,
+                                    ran_window_in_batch: true,
+                                },
+                                analyzer,
+                                window.as_deref_mut(),
+                            );
+                        });
+                        for unused in cur_iter {
+                            recycle_unused(unused);
+                        }
+                        let recycled_win = self.step_async_window(window.as_deref());
+                        for (frame_idx, pic) in self.take_replay_captures() {
+                            on_event(
+                                StreamEvent::ReplayCapture(frame_idx, pic),
+                                self,
+                                window.as_deref_mut(),
+                            );
+                        }
+                        for pic in recycled_win {
+                            recycle_unused((pic, None));
+                        }
+                        if !self.pattern_bounds_resolved() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+
+                let target = if self.frames >= min_batch_frames {
+                    max_step
+                } else {
+                    1
+                };
+                if queue.len() < target {
+                    refill(&mut queue, target, target);
+                }
+                if queue.is_empty() {
+                    break;
+                }
+                let slice = queue.make_contiguous();
+                let take_max = slice.len().min(max_step);
+                if let Some(plan) = self.plan_band_batch(&slice[..take_max]) {
+                    if self.has_async_window_in_flight() {
+                        let recycled_win =
+                            self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                        for (frame_idx, pic) in self.take_replay_captures() {
+                            on_event(
+                                StreamEvent::ReplayCapture(frame_idx, pic),
+                                self,
+                                window.as_deref_mut(),
+                            );
+                        }
+                        for pic in recycled_win {
+                            recycle_unused((pic, None));
+                        }
+                    }
+                    self.materialize_all_twins();
+                    let count = plan.frames.len();
+                    let cur_frames: Vec<_> = queue.drain(..count).collect();
+                    self.run_band_batch(&cur_frames, plan, 0, &mut |idx, analyzer| {
+                        let (ref frame, next) = cur_frames[idx];
+                        on_event(
+                            StreamEvent::Frame {
+                                job: (Arc::clone(frame), next),
+                                ran_window_in_batch: false,
+                            },
+                            analyzer,
+                            window.as_deref_mut(),
+                        );
+                    });
+                    for job in cur_frames {
+                        recycle_unused(job);
+                    }
+                    if !self.pattern_bounds_resolved() {
+                        break;
+                    }
+                } else if let Some(plan) = self.plan_all6_batch(&slice[..take_max]) {
+                    let count = plan.frames.len();
+                    let cur_frames: Vec<_> = queue.drain(..count).collect();
+                    let raw = self.run_all6_p1(&cur_frames, plan);
+                    pending = Some((raw, cur_frames));
+                } else {
+                    if self.has_async_window_in_flight() {
+                        let recycled_win =
+                            self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                        for (frame_idx, pic) in self.take_replay_captures() {
+                            on_event(
+                                StreamEvent::ReplayCapture(frame_idx, pic),
+                                self,
+                                window.as_deref_mut(),
+                            );
+                        }
+                        for pic in recycled_win {
+                            recycle_unused((pic, None));
+                        }
+                    }
+                    let (frame, next) = queue.pop_front().expect("queue non-empty");
+                    if self.offer(&frame, next)? == Offered::Ended {
+                        recycle_unused((frame, next));
+                        break;
+                    }
+                    on_event(
+                        StreamEvent::Frame {
+                            job: (frame, next),
+                            ran_window_in_batch: false,
+                        },
+                        self,
+                        window.as_deref_mut(),
+                    );
+                    if !self.pattern_bounds_resolved() {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let recycled_win = self.join_async_window(window.as_deref().map(|w| &w.pictures));
+        for (frame_idx, pic) in self.take_replay_captures() {
+            on_event(
+                StreamEvent::ReplayCapture(frame_idx, pic),
+                self,
+                window.as_deref_mut(),
+            );
+        }
+        for pic in recycled_win {
+            recycle_unused((pic, None));
+        }
+        if let Some((_, cur_frames)) = pending {
+            for job in cur_frames {
+                recycle_unused(job);
+            }
+        }
+        for job in queue {
+            recycle_unused(job);
+        }
+        res
+    }
+
     /// Offers a batch of consecutive frames, using band-persistent multi-frame execution
     /// whenever every stage satisfies the exactness preconditions and falling back to
     /// [`Self::offer`] otherwise. `on_frame` runs after each frame is committed in order.
+    #[allow(dead_code)]
     pub(super) fn offer_batch(
         &mut self,
         batch: &[(Arc<Frame>, Option<Timestamp>)],
         on_frame: &mut dyn FnMut(usize, &mut Self),
     ) -> Result<(), AnalysisError> {
         let mut cursor = 0_usize;
+        let max_step = if self.photometries.len() >= 2 {
+            super::batch_all6::ALL6_MAX_BATCH_FRAMES
+        } else {
+            MAX_BATCH_FRAMES
+        };
         while cursor < batch.len() {
-            let slice = &batch[cursor..batch.len().min(cursor + MAX_BATCH_FRAMES)];
+            let slice = &batch[cursor..batch.len().min(cursor + max_step)];
             if let Some(plan) = self.plan_band_batch(slice) {
+                self.materialize_all_twins();
                 let count = plan.frames.len();
                 self.run_band_batch(&slice[..count], plan, cursor, on_frame);
+                cursor += count;
+                if !self.pattern_bounds_resolved() {
+                    break;
+                }
+            } else if let Some(plan) = self.plan_all6_batch(slice) {
+                let count = plan.frames.len();
+                self.run_all6_batch(&slice[..count], plan, cursor, on_frame);
                 cursor += count;
                 if !self.pattern_bounds_resolved() {
                     break;
@@ -213,9 +501,13 @@ impl Analyzer {
         if self.detections[long_det].extrema.is_empty() {
             return None;
         }
-        for red in &self.red_detections {
+        let deferred_red = self.lazy_red_share.as_ref().map(|l| l.red_detection);
+        for (ri, red) in self.red_detections.iter().enumerate() {
             if red.photometry != 0 || red.test != RedTest::Own {
                 return None;
+            }
+            if deferred_red == Some(ri) {
+                continue;
             }
             match &red.gradual {
                 None
@@ -445,6 +737,7 @@ impl Analyzer {
                 cold: core::slice::ChunksMut<'a, red::ColdShare8>,
                 min_ratio: core::slice::ChunksMut<'a, u16>,
             },
+            Deferred,
         }
         type CodeTriple<'a> = (&'a mut [[u8; 3]], &'a [[u8; 3]], &'a [[u8; 3]]);
 
@@ -600,34 +893,45 @@ impl Analyzer {
             .detections
             .get_disjoint_mut([plan.long_det, plan.short_det])
             .expect("distinct long and short detectors");
-        let mut extrema_iter = self.bands.of_mut(&mut long_stage.extrema);
+        let mut extrema_iter = long_stage.extrema.bands_mut(&self.bands);
         let mut final_long_tr_iter = self.bands.of_mut(&mut long_stage.transitions);
         let mut final_short_tr_iter = self.bands.of_mut(&mut short_stage.transitions);
 
+        let deferred_red = self.lazy_red_share.as_ref().map(|l| l.red_detection);
+        let deferred_red_photo = self.lazy_red_share.as_ref().map(|l| l.photometry);
         let mut red_tr_iters = Vec::with_capacity(num_reds);
         let mut red_state_iters = Vec::with_capacity(num_reds);
-        for r in &mut self.red_detections {
+        for (ri, r) in self.red_detections.iter_mut().enumerate() {
             red_tr_iters.push(self.bands.of_mut(&mut r.transitions));
-            let iter = match &mut r.gradual {
-                None => BatchRedIter::Sampled,
-                Some(GradualRed::SingleChannel(legs)) => BatchRedIter::SingleChannel {
-                    legs: self.bands.of_mut(legs),
-                    active: r.single_channel_active.iter_mut(),
-                },
-                Some(GradualRed::RedShare { states, .. }) => match states {
-                    red::ShareStates::EightOwn {
-                        hot,
-                        origins,
-                        cold,
-                        min_ratio,
-                    } => BatchRedIter::RedShare8 {
-                        hot: self.bands.of_mut(hot),
-                        origins: self.bands.of_mut(origins),
-                        cold: self.bands.of_mut(cold),
-                        min_ratio: self.bands.of_mut(min_ratio),
+            let iter = if deferred_red == Some(ri) {
+                BatchRedIter::Deferred
+            } else {
+                match &mut r.gradual {
+                    None => BatchRedIter::Sampled,
+                    Some(GradualRed::SingleChannel(legs)) => BatchRedIter::SingleChannel {
+                        legs: self.bands.of_mut(legs),
+                        active: r.single_channel_active.iter_mut(),
                     },
-                    _ => unreachable!(),
-                },
+                    Some(GradualRed::RedShare { states, .. }) => match states {
+                        red::ShareStates::EightOwn {
+                            hot,
+                            origins,
+                            cold,
+                            min_ratio,
+                            block_max_ratio,
+                            ..
+                        } => {
+                            block_max_ratio.fill(red::SHARE_BMR_UNINIT);
+                            BatchRedIter::RedShare8 {
+                                hot: self.bands.of_mut(hot),
+                                origins: self.bands.of_mut(origins),
+                                cold: self.bands.of_mut(cold),
+                                min_ratio: self.bands.of_mut(min_ratio),
+                            }
+                        }
+                        _ => unreachable!(),
+                    },
+                }
             };
             red_state_iters.push(iter);
         }
@@ -680,6 +984,7 @@ impl Analyzer {
                         cold: cold.next().expect("band exists"),
                         min_ratio: min_ratio.next().expect("band exists"),
                     },
+                    BatchRedIter::Deferred => BatchRedSlice::Deferred,
                 };
                 reds.push((tr, st));
             }
@@ -724,7 +1029,7 @@ impl Analyzer {
         let lum_count_flags_ref = &lum_count_flags;
         let need_near_area_ref = &plan.need_near_area;
 
-        let band_results = self.bands.run_scratch(
+        let band_results = self.bands.run_scratch_fine(
             jobs,
             BatchWorkerScratch::default,
             |scratch, mut job| {
@@ -770,6 +1075,12 @@ impl Analyzer {
 
                 let mut red_any_ring = [pre_older_band_red_ref[band], pre_prev_band_red_ref[band], false];
 
+                let band_px_w0 = first >> 6;
+                let band_px_w_len = if len == 0 {
+                    0
+                } else {
+                    ((first + len - 1) >> 6) - band_px_w0 + 1
+                };
                 let mut near_newest = job.init_near_newest;
                 let mut frame_outs = Vec::with_capacity(k);
 
@@ -923,6 +1234,8 @@ impl Analyzer {
 
                     let mut band_same_code = true;
                     let mut band_any_red = false;
+                    let mut band_deferred_red_pop = 0_u32;
+                    let mut band_deferred_red_bits: Vec<u64> = Vec::new();
                     let mut band_same_lum = true;
                     let mut long_any = false;
                     let mut long_gradual = false;
@@ -1012,6 +1325,31 @@ impl Analyzer {
                         };
                         band_any_red |= s_any_red;
                         band_same_lum &= s_same_lum;
+                        if deferred_red_photo == Some(0) && s_any_red {
+                            let mut strip_pop = 0_u32;
+                            let s_first = first + off;
+                            let mut pos = 0_usize;
+                            while pos < slen {
+                                let abs_px = s_first + pos;
+                                let bit_off = abs_px & 63;
+                                let step = (64 - bit_off).min(slen - pos);
+                                let mut word = 0_u64;
+                                for (b, &flag) in s_now_red[pos..pos + step].iter().enumerate() {
+                                    if flag {
+                                        word |= 1_u64 << (bit_off + b);
+                                    }
+                                }
+                                if word != 0 {
+                                    strip_pop += word.count_ones();
+                                    if band_deferred_red_bits.is_empty() {
+                                        band_deferred_red_bits.resize(band_px_w_len, 0);
+                                    }
+                                    band_deferred_red_bits[(abs_px >> 6) - band_px_w0] |= word;
+                                }
+                                pos += step;
+                            }
+                            band_deferred_red_pop += strip_pop;
+                        }
 
                         // Red detectors on this sub-strip.
                         let now_planes = RedPlanes {
@@ -1038,6 +1376,7 @@ impl Analyzer {
                                 continue;
                             }
                             let found = match red_state {
+                                BatchRedSlice::Deferred => red::Detected::default(),
                                 BatchRedSlice::SingleChannel { legs, active } => {
                                     if clear_r {
                                         tr.fill(None);
@@ -1147,7 +1486,7 @@ impl Analyzer {
 
                         // Luminance detectors (`long` + `short`) on this sub-strip.
                         let (ev_long, ev_grad, ev_short) = detect_short_turns(
-                            &mut job.extrema[off..off + slen],
+                            job.extrema.sub(off, off + slen),
                             [
                                 &mut long_tr_out[off..off + slen],
                                 &mut short_tr_out[off..off + slen],
@@ -1207,10 +1546,11 @@ impl Analyzer {
                             let events = &mut sparse_red[ri];
                             match &job.reds[ri].1 {
                                 BatchRedSlice::SingleChannel { legs, .. } => {
-                                    for (i, ev) in tr_slice.iter().enumerate() {
-                                        if ev.is_some() {
+                                    for (i, &ev) in tr_slice.iter().enumerate() {
+                                        if let Some(direction) = ev {
                                             events.push(SparseRedEvent {
                                                 pixel: first + i,
+                                                direction,
                                                 origin_frame: legs[i].origin_frame(),
                                                 continuous_from: legs[i].continuous_from(),
                                             });
@@ -1218,17 +1558,18 @@ impl Analyzer {
                                     }
                                 }
                                 BatchRedSlice::RedShare8 { origins, cold, .. } => {
-                                    for (i, ev) in tr_slice.iter().enumerate() {
-                                        if ev.is_some() {
+                                    for (i, &ev) in tr_slice.iter().enumerate() {
+                                        if let Some(direction) = ev {
                                             events.push(SparseRedEvent {
                                                 pixel: first + i,
+                                                direction,
                                                 origin_frame: origins[i],
                                                 continuous_from: cold[i].continuous_from,
                                             });
                                         }
                                     }
                                 }
-                                BatchRedSlice::Sampled => {}
+                                BatchRedSlice::Sampled | BatchRedSlice::Deferred => {}
                             }
                         }
                     }
@@ -1293,6 +1634,9 @@ impl Analyzer {
                         min_lum,
                         max_lum,
                         any_red: band_any_red,
+                        deferred_red_popcount: band_deferred_red_pop,
+                        deferred_red_w0: band_px_w0,
+                        deferred_red_bits: band_deferred_red_bits,
                         same_lum: band_same_lum,
                         det_any,
                         det_gradual: long_gradual,
@@ -1379,6 +1723,8 @@ impl Analyzer {
             let mut min_lum = u32::MAX;
             let mut max_lum = 0_u32;
             let mut any_red = false;
+            let mut deferred_red_popcount = 0_u32;
+            let mut deferred_red_bands: Vec<super::lazy_red_share::RedBitBand> = Vec::new();
             let mut same_lum = true;
             let mut band_max = Vec::with_capacity(num_bands);
             let mut band_red = Vec::with_capacity(num_bands);
@@ -1399,6 +1745,13 @@ impl Analyzer {
                 min_lum = min_lum.min(bo.min_lum);
                 max_lum = max_lum.max(bo.max_lum);
                 any_red |= bo.any_red;
+                deferred_red_popcount += bo.deferred_red_popcount;
+                if !bo.deferred_red_bits.is_empty() {
+                    deferred_red_bands.push(super::lazy_red_share::RedBitBand {
+                        w0: bo.deferred_red_w0,
+                        words: bo.deferred_red_bits,
+                    });
+                }
                 same_lum &= bo.same_lum;
                 band_max.push(bo.max_lum);
                 band_red.push(bo.any_red);
@@ -1510,6 +1863,10 @@ impl Analyzer {
                 }
                 if !self.unresolved {
                     let snapshots = self.pattern_bound_snapshots();
+                    self.pattern_temporal.mark_all_changed_unless_repeat(
+                        pattern_number,
+                        self.same_code_values_as_before,
+                    );
                     let plans = self.build_prescan_plans(&snapshots);
                     let offered_end = self
                         .offered_end
@@ -1519,6 +1876,7 @@ impl Analyzer {
                         .map(|t| i128::from(t.pts));
                     let restart = self.restart_after_newest();
                     if let Some(pool) = self.async_pattern.as_mut() {
+                        let needs_empty_proof = restart.is_some();
                         pool.submit(PreScanJob {
                             number: pattern_number,
                             timestamp: fp.timestamp,
@@ -1528,6 +1886,9 @@ impl Analyzer {
                             limits: Arc::clone(&area_limits),
                             pixels: frame_px,
                             restart,
+                            needs_empty_proof,
+                            allow_sampled: false,
+                            prefer_direct_compact: false,
                         });
                     }
                 }
@@ -1542,8 +1903,14 @@ impl Analyzer {
                     window_from: fp.window_from,
                     merge_from: None,
                 };
+                let deferred_ri = self.lazy_red_share.as_ref().map(|l| l.red_detection);
                 for cohort in &mut self.red_cohorts {
                     let ri = cohort.settings.detection;
+                    if deferred_ri == Some(ri) {
+                        cohort.count = 0;
+                        cohort.area = None;
+                        continue;
+                    }
                     cohort.advance_sparse(
                         &sparse_reds[ri],
                         pixels,
@@ -1553,12 +1920,14 @@ impl Analyzer {
                         &self.bands,
                     );
                 }
+                let counting_for = self.countings_for();
                 for ci in 0..num_counts {
                     let stage = &self.countings[ci];
                     let near_area = near_present[ci].then_some(near_totals[ci]);
                     for rule in &mut self.rules {
                         rule.take_counted_batch_intermediate(
                             ci,
+                            &counting_for,
                             stage,
                             at,
                             frame_px,
@@ -1567,6 +1936,26 @@ impl Analyzer {
                             self.gate,
                         );
                     }
+                }
+                if let Some(mut lazy) = self.lazy_red_share.take() {
+                    let clock = &self.clock;
+                    let red_cohorts = &self.red_cohorts;
+                    lazy.record_frame(
+                        number,
+                        fp.timestamp,
+                        fp.window_from,
+                        deferred_red_popcount,
+                        Some(&deferred_red_bands),
+                        None,
+                        |c_idx| {
+                            red_cohorts[c_idx]
+                                .settings
+                                .merge_interval
+                                .map(|iv| clock.oldest_within(iv, Edge::Inside))
+                        },
+                        &mut self.rules,
+                    );
+                    self.lazy_red_share = Some(lazy);
                 }
             }
 
@@ -1601,13 +1990,14 @@ fn split_ring_3<T>(
 #[cfg(test)]
 mod tests {
     use core::num::NonZeroUsize;
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use super::*;
     use crate::analysis::ParallelAnalyzer;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
-    use crate::rule_set::OFCOM_ANNEX_1;
+    use crate::rule_set::{OFCOM_ANNEX_1, RULE_SETS};
     use crate::viewing_condition::ViewingCondition;
 
     fn make_yuv8_frame(
@@ -1808,5 +2198,235 @@ mod tests {
                 "batch output must match single-frame at {fps} fps"
             );
         }
+    }
+
+    fn make_pattern_yuv8_frame(
+        width: u32,
+        height: u32,
+        pts: i64,
+        fps: u32,
+        striped: bool,
+        luma_offset: u8,
+    ) -> Frame {
+        let w = width as usize;
+        let h = height as usize;
+        let cw = w.div_ceil(2);
+        let ch = h.div_ceil(2);
+        let mut y = vec![0_u8; w * h];
+        let mut cb = vec![128_u8; cw * ch];
+        let mut cr = vec![128_u8; cw * ch];
+        if striped {
+            for row in 0..h {
+                for col in 0..w {
+                    let bright = (col / 4) % 2 == 0;
+                    y[row * w + col] = if bright { 235 } else { 16 };
+                }
+            }
+            // Add a small non-grey, non-red chroma tint in the bottom row so frames stay non-grey.
+            cb[(ch - 1) * cw..ch * cw].fill(152);
+            cr[(ch - 1) * cw..ch * cw].fill(104);
+        } else {
+            // Non-grey blue tint (`cr < 128`) so the pattern fixture does not synthesize a
+            // full-screen saturated-red flash alongside the pattern bursts.
+            y.fill(40_u8.saturating_add(luma_offset));
+            cb.fill(160);
+            cr.fill(96);
+        }
+        let format = FrameFormat {
+            width,
+            height,
+            bit_depth: BitDepth::new(8).expect("8-bit"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        Frame::new(
+            format,
+            Timestamp {
+                pts,
+                time_base: TimeBase::new(1, fps).expect("valid fps"),
+            },
+            Pixels::PlanarYCbCr8 {
+                y,
+                cb,
+                cr,
+                subsampling: ChromaSubsampling::Cs420,
+            },
+        )
+        .expect("valid 8-bit 4:2:0 frame")
+    }
+
+    fn expected_pattern_starts(analysis: &crate::analysis::Analysis) -> BTreeSet<u64> {
+        analysis
+            .results
+            .iter()
+            .filter_map(|r| r.pattern.as_ref())
+            .flat_map(|p| p.failures.iter().map(|f| f.start.frame))
+            .collect()
+    }
+
+    fn run_all6_window_case(
+        frames: &[Frame],
+        threads: usize,
+        window_budget: usize,
+    ) -> (crate::analysis::Analysis, BTreeSet<u64>, bool, bool) {
+        let format = *frames[0].format();
+        let mut parallel = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(threads).expect("non-zero threads"),
+            true,
+            1 << 22,
+        )
+        .expect("parallel analyzer");
+        parallel.keep_recent(window_budget);
+        let mut captured = BTreeSet::new();
+        parallel
+            .feed_with_pictures(
+                |offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                },
+                |pos, _| {
+                    captured.insert(pos);
+                },
+            )
+            .expect("feed_with_pictures");
+        let spawned_async_worker = parallel.primary_mut().async_window.is_some();
+        parallel.replay_recent(None, |pos, _| {
+            captured.insert(pos);
+        });
+        let stretches = parallel.replay_stretches(None);
+        let needed_external = !stretches.is_empty();
+        for (first, last) in stretches {
+            let mut prev_pos: Option<u64> = None;
+            for pos in first..=last {
+                parallel.replay(pos, &frames[usize::try_from(pos).expect("small pos")]);
+                if let Some(before) = prev_pos
+                    && parallel.pattern_started_at(before)
+                {
+                    captured.insert(before);
+                }
+                if parallel.pattern_started_at(pos) {
+                    captured.insert(pos);
+                }
+                prev_pos = Some(pos);
+            }
+        }
+        let analysis = parallel
+            .finish(None)
+            .expect("parallel finish")
+            .expect("parallel resolved");
+        (analysis, captured, needed_external, spawned_async_worker)
+    }
+
+    #[test]
+    fn async_window_replay_matches_exact_on_closed_and_open_stretches() {
+        // Warm-up (non-grey) -> closed stripe stretch -> clean restart -> open stripe stretch
+        // extending all the way to EOF (verifies open-stretch snap_last cap and non-pop invariant).
+        let frames: Vec<Frame> = (0..156_i64)
+            .map(|pts| {
+                let striped = (8..50).contains(&pts) || pts >= 110;
+                let offset = u8::try_from((pts % 5) * 8).expect("small offset");
+                make_pattern_yuv8_frame(128, 64, pts, 24, striped, offset)
+            })
+            .collect();
+        let format = *frames[0].format();
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct analyzer");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+        let expected_starts = expected_pattern_starts(&expected);
+        assert!(
+            expected_starts.len() >= 2,
+            "test fixture must trigger pattern failures in both stretches: {expected_starts:?}"
+        );
+
+        let (async_got, async_caps, async_ext, spawned) = run_all6_window_case(&frames, 4, 1 << 24);
+
+        assert!(
+            spawned,
+            "4-thread All-6 stream with ReplayWindow must offload work to AsyncWindowReplay"
+        );
+        assert!(
+            !async_ext,
+            "4-thread async window should settle both closed and open stretches in memory"
+        );
+        assert_eq!(
+            async_got, expected,
+            "4-thread async window must match single-frame direct analysis"
+        );
+        assert!(
+            expected_starts.is_subset(&async_caps),
+            "async replay captures {async_caps:?} must cover all pattern failure starts {expected_starts:?}"
+        );
+    }
+
+    #[test]
+    fn async_window_replay_under_eviction_preserves_captures_and_exactness() {
+        // 560 frames exceed the 224-frame near_eviction threshold and 256-frame cap, exercising
+        // roll_phase_core, eviction_guard_oldest backpressure, and snapshot-first ReplayCapture
+        // lookup when window.pictures evicts frames during background replay.
+        let frames: Vec<Frame> = (0..560_i64)
+            .map(|pts| {
+                let striped = (8..52).contains(&pts)
+                    || (130..180).contains(&pts)
+                    || (490..536).contains(&pts);
+                let offset = u8::try_from((pts % 7) * 6).expect("small offset");
+                make_pattern_yuv8_frame(128, 64, pts, 24, striped, offset)
+            })
+            .collect();
+        let format = *frames[0].format();
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct analyzer");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+        let expected_starts = expected_pattern_starts(&expected);
+        assert!(
+            expected_starts.len() >= 3,
+            "eviction fixture must trigger pattern failures across all 3 bursts: {expected_starts:?}"
+        );
+
+        // 1. 256-frame window cap eviction (> 224 frames triggers near_eviction + roll_phase).
+        let (async_got, async_caps, async_ext, spawned) = run_all6_window_case(&frames, 4, 1 << 24);
+        assert!(spawned, "256-frame eviction run must use AsyncWindowReplay");
+        assert_eq!(async_got, expected);
+        assert!(
+            !async_ext,
+            "in-memory replay window should settle all stretches in memory"
+        );
+        assert!(
+            expected_starts.is_subset(&async_caps),
+            "eviction captures {async_caps:?} must cover all pattern starts {expected_starts:?}"
+        );
+
+        // 2. Tight byte budget forcing frequent eviction backpressure during async replay.
+        let approx_frame_bytes = 128 * 64 * 3 / 2 + 128;
+        let tight_budget = 96 * approx_frame_bytes;
+        let (tight_got, tight_caps, _, tight_spawned) =
+            run_all6_window_case(&frames, 4, tight_budget);
+        assert!(
+            tight_spawned,
+            "tight-budget eviction run must use AsyncWindowReplay"
+        );
+        assert_eq!(
+            tight_got, expected,
+            "tight-budget async window replay must match direct exact analysis"
+        );
+        assert!(
+            expected_starts.is_subset(&tight_caps),
+            "tight-budget captures {tight_caps:?} must cover all pattern starts {expected_starts:?}"
+        );
     }
 }

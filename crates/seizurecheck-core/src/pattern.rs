@@ -19,21 +19,27 @@ mod frame_map;
 mod level;
 mod motion;
 mod scan;
+mod scan_fast;
+mod scan_q;
 mod still;
 mod timeline;
 
 pub(crate) use band::Band;
-pub(crate) use detector::plateau::clears_plateau;
+pub(crate) use detector::plateau::{clears_plateau, clears_plateau_slice};
 pub(crate) use detector::{
-    DetectorKey, OwnedMeasured, PatternDetector, PreScanScratch, PreScanned, SharedPeer,
-    pre_scan_bound_pair, pre_scan_bound_single,
+    DetectorKey, MapBufferPool, OwnedMeasured, PatternDetector, PhaseState, PreScanScratch,
+    PreScanned, ReplayBatchWorkerScratch, SharedPeer, WitnessStageSpec, exact_dropped_for_stage,
+    has_any_pattern_pixel_with_blocks, pre_scan_bound_pair, pre_scan_bound_single,
+    witness_frame_with_blocks, witness_frame_with_blocks_serial,
 };
 pub(crate) use events::PatternRuleState;
 pub(crate) use frame_map::Dropped;
+pub(crate) use motion::MotionPeerDiverge;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use motion::WINDOW as MOTION_WINDOW;
-pub(crate) use scan::Staging;
-pub(crate) use still::GreyCodes;
+pub(crate) use scan::{GroupSkipMasks, StageCleanGroups, Staging};
+pub(crate) use scan_q::{BoundPlane, quantize_row};
+pub(crate) use still::{GreyCodeBuf, GreyCodePlane, GreyCodePool, GreyCodes};
 pub(crate) use timeline::Timeline;
 
 use crate::analysis::FrameTime;
