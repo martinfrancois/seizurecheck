@@ -249,8 +249,8 @@ JSON and HTML output enabled, measured 2026-12-17):
 
 | Rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Exit code |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m08.94s (728.94 s) | 246.93 | 11,420.0 core-s | 15.67 | 1 |
-| All six rule sets | 14m52.28s (892.28 s) | 201.72 | 18,592.7 core-s | 20.84 | 1 |
+| Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m05.83s (725.83 s) | 247.99 | 11,418.5 core-s | 15.73 | 1 |
+| All six rule sets | 14m53.78s (893.78 s) | 201.39 | 18,606.8 core-s | 20.82 | 1 |
 
 Both runs matched the reference JSON reports byte for byte (3,920,858 bytes for
 Ofcom alone and 28,745,954 bytes for all six) and matched the reference HTML
