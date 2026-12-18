@@ -226,6 +226,11 @@ separate work, record it in an issue.
   a cohesive change of its own. Pushing to a fork needs maintainer edits allowed; when they are
   off, ask the contributor to allow them. After rewriting the contributor's branch, comment on the
   pull request: thank them, and name each of their commits that changed and what changed in it.
+- When a review needs the contributor to act, submit it as a review with **Request changes** on
+  the current head, and put the list of what they need to do in the review body, as
+  [ADR 0415](../adr/0415-a-review-that-needs-the-contributor-to-act-requests-changes.md)
+  records. A longer comment with the evidence can go next to it. After their next push, review
+  again under the rules above.
 - Keep the description true to the branch yourself. When a fix from the maintainer side makes it
   wrong, update it in the same pass; the author never gets asked to fix it. When the author's
   version was already wrong and the diff makes the correct text obvious, fix it too and say in the
