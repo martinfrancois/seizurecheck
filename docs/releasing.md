@@ -117,8 +117,11 @@ numbers, which a release never changes.
 5. Do a dry run of the release build on the branch, see below. Before the first release it is
    required, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what
    it must confirm. After that it is optional.
-6. Merge the release pull request with a rebase merge. The push to `main` runs release-please,
-   which creates a draft release with its tag and calls `.github/workflows/release.yml`. That
+6. Merge the release pull request with a rebase merge, once martinfrancois has said to release:
+   an agent merges it only when he says so in the current task
+   ([ADR 0416](adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)).
+   The push to `main` runs release-please, which creates a draft release with its tag and calls
+   `.github/workflows/release.yml`. That
    workflow builds and checks the five tar archives and the Windows ZIP, writes the reference-set results and the
    checksums, attests the provenance, uploads everything and publishes the draft as the latest
    release.

@@ -857,9 +857,13 @@ How the work is run:
 
 - [ADR 0038](adr/0038-agent-choices-under-the-owners-autonomy-rule.md): what agents may decide alone
 - [ADR 0039](adr/0039-review-loop-then-agent-merges.md): review loop, then the agent merges,
-  narrowed by ADR 0295
+  superseded by ADR 0416, narrowed by ADR 0295
+- [ADR 0416](adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md): an agent merges only
+  when martinfrancois says so, apart from dependency updates and skills he explicitly invokes that
+  say to merge
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
-  the public repository requires the three platform jobs before a merge, narrowed by ADR 0373
+  the public repository requires the three platform jobs before a merge, narrowed by ADR 0373 and
+  ADR 0416
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
   run the checks in parts side by side, and `Check on <os>` passes when every part passed,
   narrowed by ADR 0411
@@ -913,7 +917,8 @@ How the work is run:
   lint stays off
 - [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
   the pull request template and the issue forms ask for the AI prompts, and an outside
-  contributor's pull request waits until its author ticks the understanding box
+  contributor's pull request waits until its author ticks the understanding box, narrowed by
+  ADR 0416
 - [ADR 0389](adr/0389-ask-for-the-ai-harness-and-model.md) records how the templates ask for the AI tool and model.
 - [ADR 0390](adr/0390-give-contributors-guidance-when-they-can-act-on-it.md) explains when to
   flag missing pull request sections and remove resolved claim warnings.

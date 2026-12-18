@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0416](0416-an-agent-merges-only-when-martinfrancois-says-so.md)
 date: 2026-11-13
 decision-makers: [martinfrancois]
 consulted: []
@@ -7,6 +7,10 @@ informed: [Future maintainers and coding agents working on this repository]
 ---
 
 # Pull requests go through a review loop and the agent merges them once approved
+
+Superseded by [ADR 0416](0416-an-agent-merges-only-when-martinfrancois-says-so.md): an agent merges
+only when martinfrancois says so in the current task, for a dependency update, or inside a skill
+he explicitly invokes whose instructions say to merge.
 
 Narrowed by [ADR 0295](0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
 on the public repository the merge also waits for the three required platform checks.

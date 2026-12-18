@@ -13,6 +13,9 @@ Narrowed by
 required check `Check on <os>` passes when every part of its platform's checks passed on a runner
 of its own.
 
+Narrowed by [ADR 0416](0416-an-agent-merges-only-when-martinfrancois-says-so.md): an agent
+merges a pull request, or arms its auto-merge, only under the three conditions that record names.
+
 ## Context and Problem Statement
 
 While the repository was private, hosted minutes were scarce, so the macOS and Windows jobs of

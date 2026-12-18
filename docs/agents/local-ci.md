@@ -168,9 +168,10 @@ The repository is public, so GitHub runs these jobs at no cost:
   workflow opened, such as the release pull request, gets its checks only this way.
 - A ruleset on `main` requires the three jobs, `Check on ubuntu-24.04`, `Check on macos-15` and
   `Check on windows-2025`, on a branch that is up to date with `main`. GitHub merges a pull
-  request only once all three passed, so arming its auto-merge is fine. Renaming a job or a matrix
-  entry in `ci.yml` needs the same change in the ruleset, or every pull request waits for a check
-  that never reports.
+  request only once all three passed, so an agent that may merge it may arm its auto-merge instead
+  ([ADR 0416](../adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)). Renaming a job or
+  a matrix entry in `ci.yml` needs the same change in the ruleset, or every pull request waits for
+  a check that never reports.
   [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)
   has the whole ruleset.
 - The macOS job prints one linker warning: the file of the QTKit framework is ignored because it

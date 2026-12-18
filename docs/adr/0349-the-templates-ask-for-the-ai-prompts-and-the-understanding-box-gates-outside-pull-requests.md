@@ -8,6 +8,10 @@ informed: [Contributors, Future maintainers and coding agents working on this re
 
 # The templates ask for the AI prompts, and the understanding box gates outside pull requests
 
+Narrowed by [ADR 0416](0416-an-agent-merges-only-when-martinfrancois-says-so.md): the 80% bar
+decides what the agent recommends, and it merges only under the three conditions that record
+names.
+
 ## Context and Problem Statement
 
 The pull request template had a section `AI assistance (if used)` with two boxes,
