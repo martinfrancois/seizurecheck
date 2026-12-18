@@ -520,6 +520,49 @@ fn wcag_red_results_disclose_the_retained_trajectory_limits() {
 }
 
 #[test]
+fn a_wcag_luminance_failure_does_not_name_the_red_transition_reading() {
+    // `red-transition-within-66-ms` can decide red flash failures only, and
+    // its lenient reading is not evaluated. A WCAG luminance failure must
+    // therefore name it in neither list, while a red flash failure names it
+    // among the readings not evaluated for it.
+    let luminance = Video::full_frame((30, 1), toggling(BLACK, WHITE, &[2, 3, 4, 5, 6, 7, 8], 40));
+    let red = Video::full_frame(
+        (30, 1),
+        toggling(
+            crate::red::CYAN,
+            crate::red::JUST_RED,
+            &[2, 3, 4, 5, 6, 7, 8],
+            40,
+        ),
+    );
+    for (video, kind, not_evaluated) in [
+        (luminance, FlashKind::Luminance, false),
+        (red, FlashKind::Red, true),
+    ] {
+        let analysis = analyse(&video.definition(), &[WCAG_2_3_1]);
+        let result = &analysis.results[0];
+        assert_eq!(result.verdict, Verdict::Fail);
+        assert!(!result.failures.is_empty(), "a {kind:?} failure expected");
+        for failure in &result.failures {
+            assert_eq!(failure.kind, kind);
+            assert!(
+                !result
+                    .evaluated_for_flash(failure)
+                    .any(|reading| reading.id == "red-transition-within-66-ms"),
+                "a {kind:?} failure names the red reading as evaluated"
+            );
+            assert_eq!(
+                result
+                    .not_evaluated_for_flash(failure)
+                    .any(|reading| reading.id == "red-transition-within-66-ms"),
+                not_evaluated,
+                "a {kind:?} failure names the red reading as not evaluated"
+            );
+        }
+    }
+}
+
+#[test]
 fn frames_further_apart_than_66_ms_rest_on_no_reading_of_their_own() {
     // The 66 ms start at the first frame that shows a change, so a change
     // between two frames takes no time at any frame rate, and one reading

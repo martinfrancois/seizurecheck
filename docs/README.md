@@ -5,21 +5,27 @@ the specifications are under [openspec/](../openspec/).
 
 ## Where to start
 
-- To learn why seizurecheck is built the way it is, read the [design
-  interview](design-interview-2026-11-13.md). It traces every question martinfrancois answered on
-  2026-11-13, with his answers copyedited for typos, and links each to its decision record.
-- To check a rule against its source, read the digest of that standard under [Standards
-  digests](#standards-digests).
+- To learn what seizurecheck prints and what a verdict means, read
+  [reading the output](reading-the-output.md).
 - To know what a pass does not cover, read
   [what a pass does not cover](what-a-pass-does-not-cover.md).
-- To see where seizurecheck works differently from the tools before it, with the sources, read
-  [what makes seizurecheck different](what-makes-seizurecheck-different.md).
+- For the words the output uses, such as transition, critical difference or interpretation, see
+  the [glossary](../CONTEXT.md).
 - To learn how seizurecheck measures a flash and turns the measurement into a verdict, read the
   [analysis model](architecture/analysis-model.md).
 - To learn how seizurecheck finds a regular pattern and judges it, read the
   [pattern model](architecture/pattern-model.md).
+- To check a rule against its source, read the digest of that standard under [Standards
+  digests](#standards-digests).
+- To see where seizurecheck works differently from the tools before it, with the sources, read
+  [what makes seizurecheck different](what-makes-seizurecheck-different.md).
+- To learn why seizurecheck is built the way it is, read the [design
+  interview](design-interview-2026-11-13.md). It traces every question martinfrancois answered on
+  2026-11-13, with his answers copyedited for typos, and links each to its decision record.
 - To change how seizurecheck works, read [AGENTS.md](../AGENTS.md) and the pages under
   [agents/](agents/) first.
+- Every decision, with its reason, is under [Decision records](#decision-records) at the end of
+  this page.
 
 ## The crates
 
@@ -34,6 +40,108 @@ pass on Linux, macOS and Windows, as
 [Local CI and platforms](agents/local-ci.md#the-decoder-on-macos-and-windows) records. The
 `seizurecheck-testgen` crate renders test definitions, the Trace Center's among them, to frames in
 memory with the expected verdict per standard, and `seizurecheck-cli` is the command.
+
+## Reference set
+
+- [Reference set](reference-set/README.md): the three kinds of video seizurecheck is tested against,
+  the list of real broadcasts with a documented outcome, how the maintainer checks the recordings,
+  and the rebuilds made from the findings
+
+## Architecture
+
+- [Analysis model](architecture/analysis-model.md): how seizurecheck measures flashes, red flashes and
+  scene changes under each rule set, with the limits, the algorithms, worked numbers and the
+  source that decided each interpretation
+- [Pattern model](architecture/pattern-model.md): how seizurecheck finds regular patterns and judges
+  them under ITU-R, Ofcom, ISO and NHK/JBA, with the limits, the algorithm, the measured cost and
+  the tests the implementation must generate
+
+## Standards digests
+
+One page per rule set: where to get the text, the clause numbers, the exact boundary wording, and
+what the text leaves undefined with the record or open question that covers each gap. No standards
+text is stored in the repository; ISO is restated, never quoted.
+
+- [ITU-R BT.1702-3](standards/itu-r-bt-1702-3.md)
+- [Ofcom guidance notes, Section 2, Annex 1](standards/ofcom-annex-1-2017.md)
+- [WCAG Success Criterion 2.3.1](standards/wcag-2-3-1.md)
+- [ISO 9241-391:2016](standards/iso-9241-391-2016.md)
+- [Trace Center 2024 proposal](standards/trace-2024-proposal.md)
+- [NHK/JBA guideline, 2020 revision](standards/nhk-jba-2020.md)
+
+## Research notes
+
+Facts gathered for the design, each with the date gathered, how it was gathered, and VERIFIED or
+UNVERIFIED marks.
+
+- [BT.2020 constant luminance](research/bt2020-constant-luminance.md): source clauses, reconstruction
+  interpretation, analytic error bound and a standalone table-certificate generator
+- [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
+  display-light model
+- [Red flash definitions](research/red-flash-definitions.md): how standards and tools define a red
+  flash
+- [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
+  about measuring flashes, and the published sources for each gap
+- [Risks the rules leave](research/risks-the-rules-leave.md): video that the limits can let
+  through and that studies found provocative for some patients
+- [Pattern hazards](research/pattern-hazards.md): the science and the rules on regular patterns
+- [Pattern prototype](research/pattern-prototype.md): what a prototype of the pattern model
+  measured on generated videos and on the reference clips, with the candidate values that lost
+  and the definition of every generated test
+- [Returned pixels under a pan](research/pan-returned-pixels.md): three readings for the pan
+  across a photographed fence, the clips and numbers they were measured with, and what a later
+  attempt has to explain
+- [Motion prototype](research/motion-prototype.md): what was tried to keep motion out of the
+  flash count, what each candidate measured on real footage, and why none was adopted
+- [Motion, second attempt](research/motion-second-attempt.md): a shift test with a return test,
+  its exact definition, what it measured, its cost, and the generated scenes a later reading has
+  to keep failing
+- [Motion, third attempt](research/motion-third-attempt.md): which condition of the second
+  reading kept each false alarm, one shift for the whole picture in six forms, what each form
+  measured, the pinned tests it fails, and the pairs of a flash and a motion that give the same
+  frames
+- [Motion, fourth attempt](research/motion-fourth-attempt.md): a flash measured on the luminance
+  of a region in four forms, for false alarms from motion and for a flash that moves, what each
+  measured, and the scenes each fails
+- [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
+  and FFmpeg facts
+- [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how seizurecheck
+  differs from IRIS
+- [Interlaced presentation controls](research/interlaced-presentation/README.md): public repeat-bob controls and a pinned BWDIF counterexample
+- [Trace test media](research/trace-test-media.md): what the Trace Center's test definitions
+  contain, where they contradict themselves, and how far a prototype of the analysis model agrees
+  with them
+- [MPEG video samples of FFmpeg's test suite](research/mpeg-samples-of-ffmpegs-test-suite.md):
+  what seizurecheck does with each MPEG-2 sample of FFmpeg's test suite, why each sample without a
+  verdict has none, and how far its pictures agree with a second decoder
+- [Needing no FFmpeg build of our own](research/ffmpeg-own-build.md): what each of the six FFmpeg
+  patches needs upstream or in seizurecheck's own code, who publishes FFmpeg builds and why none fits
+  yet, and the plan for retiring the helper repository
+- [OpenSpec in this project](research/openspec-experiments/README.md): what OpenSpec costs and
+  gives, a drift check, an overlap check, what the Spec reviewer finds, a trial of the generated
+  skills, the alternatives, and a test of OpenSpec's verify step against the Spec reviewer, with
+  the scripts to repeat them
+- [Sources](research/sources.md): the bibliography
+
+## Performance
+
+- [Performance](performance.md): how to measure the speed and memory of the analysis, the benchmark
+  that compares two builds, the tests that guard its results, and the figures of the latest
+  measurement
+
+## Releases
+
+- [Releasing](releasing.md): what a release holds, how to cut one, how to rebuild an archive and
+  compare it with a published one, and the results of the first release
+- [First-release checklist](first-release-checklist.md): each gate of the first release with its
+  evidence on a named commit, its open work or a change of the requirement that is not in
+  force yet, and the commands that refresh the evidence
+
+## Agent and contributor guidance
+
+[agents/](agents/) holds the working rules for people and coding agents: the default workflow, specs
+and records, testing, Rust style, dependencies, writing, local CI, issues, and what must never be
+committed.
 
 ## Decision records
 
@@ -370,10 +478,14 @@ The program:
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
   where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147 and ADR 0149
+- [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
+  the rule's area and disclose saturated history
 - [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
   matches the core's enums without a wildcard arm
 - [ADR 0111](adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md): what
   the decoder decided is an interpretation of every verdict
+- [ADR 0255](adr/0255-typed-unsupported-decoding-is-not-damage.md): preserve typed unsupported
+  decoding as not read, separate from damage
 - [ADR 0112](adr/0112-ffmpeg-is-named-in-the-help-with-its-licence.md): the help names FFmpeg and
   its licence
 - [ADR 0113](adr/0113-only-the-selected-rule-sets-are-analysed.md): only the selected rule sets
@@ -759,6 +871,28 @@ How the work is run:
   contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399 and ADR 0400
 - [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explains which issues count toward the claim limit.
 - [ADR 0399](adr/0399-volunteering-during-triage.md) records when a maintainer assigns a volunteer during triage.
+- [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
+  state through GitHub's status field, and labels say its priority, its size and why it waits,
+  narrowed by ADR 0372 and ADR 0388
+- [ADR 0372](adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md): a
+  workflow runs the issue audit and sets the status itself where the rules leave one choice,
+  narrowed by ADR 0382 and ADR 0388
+- [ADR 0388](adr/0388-todo-and-contributor-eligibility.md) records when work enters Todo and who can claim it.
+- [ADR 0382](adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md): pull
+  requests signal the issue audit on the default branch
+- [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after
+  archiving the specification, narrowed by ADR 0303 while the repository was private
+- [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
+  checks use CI's warning flags by default so they can reuse build artifacts
+- [ADR 0352](adr/0352-openspec-stays-and-no-other-spec-tool-replaces-it.md): OpenSpec stays, and
+  no other spec tool replaces it
+- [ADR 0353](adr/0353-the-generated-openspec-skills-are-removed.md): the generated OpenSpec skills
+  are removed
+- [ADR 0354](adr/0354-openspec-verify-is-not-used-and-the-spec-reviewer-stays-the-gate.md):
+  OpenSpec's verify step is not used, and the Spec reviewer stays the gate
+- [ADR 0310](adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md): long
+  functions are split where each part can be checked alone, and Clippy's cognitive complexity
+  lint stays off
 - [ADR 0349](adr/0349-the-templates-ask-for-the-ai-prompts-and-the-understanding-box-gates-outside-pull-requests.md):
   the pull request template and the issue forms ask for the AI prompts, and an outside
   contributor's pull request waits until its author ticks the understanding box
@@ -778,136 +912,3 @@ How the work is run:
 - [ADR 0363](adr/0363-the-demo-is-two-recordings-that-play-once.md): the demo is two recordings,
   of a clip that passes and of one that fails, that play once and stop on their last frame
 
-## Reference set
-
-- [Reference set](reference-set/README.md): the three kinds of video seizurecheck is tested against,
-  the list of real broadcasts with a documented outcome, how the maintainer checks the recordings,
-  and the rebuilds made from the findings
-
-## Architecture
-
-- [Analysis model](architecture/analysis-model.md): how seizurecheck measures flashes, red flashes and
-  scene changes under each rule set, with the limits, the algorithms, worked numbers and the
-  source that decided each interpretation
-- [Pattern model](architecture/pattern-model.md): how seizurecheck finds regular patterns and judges
-  them under ITU-R, Ofcom, ISO and NHK/JBA, with the limits, the algorithm, the measured cost and
-  the tests the implementation must generate
-
-## Standards digests
-
-One page per rule set: where to get the text, the clause numbers, the exact boundary wording, and
-what the text leaves undefined with the record or open question that covers each gap. No standards
-text is stored in the repository; ISO is restated, never quoted.
-
-- [ITU-R BT.1702-3](standards/itu-r-bt-1702-3.md)
-- [Ofcom guidance notes, Section 2, Annex 1](standards/ofcom-annex-1-2017.md)
-- [WCAG Success Criterion 2.3.1](standards/wcag-2-3-1.md)
-- [ISO 9241-391:2016](standards/iso-9241-391-2016.md)
-- [Trace Center 2024 proposal](standards/trace-2024-proposal.md)
-- [NHK/JBA guideline, 2020 revision](standards/nhk-jba-2020.md)
-
-## Research notes
-
-- [BT.2020 constant luminance](research/bt2020-constant-luminance.md): source clauses, reconstruction
-  interpretation, analytic error bound and a standalone table-certificate generator
-
-- [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
-  display-light model.
-
-Facts gathered for the design, each with the date gathered, how it was gathered, and VERIFIED or
-UNVERIFIED marks.
-
-- [Red flash definitions](research/red-flash-definitions.md): how standards and tools define a red
-  flash
-- [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
-  about measuring flashes, and the published sources for each gap
-- [Risks the rules leave](research/risks-the-rules-leave.md): video that the limits can let
-  through and that studies found provocative for some patients
-- [Pattern hazards](research/pattern-hazards.md): the science and the rules on regular patterns
-- [Pattern prototype](research/pattern-prototype.md): what a prototype of the pattern model
-  measured on generated videos and on the reference clips, with the candidate values that lost
-  and the definition of every generated test
-- [Returned pixels under a pan](research/pan-returned-pixels.md): three readings for the pan
-  across a photographed fence, the clips and numbers they were measured with, and what a later
-  attempt has to explain
-- [Motion prototype](research/motion-prototype.md): what was tried to keep motion out of the
-  flash count, what each candidate measured on real footage, and why none was adopted
-- [Motion, second attempt](research/motion-second-attempt.md): a shift test with a return test,
-  its exact definition, what it measured, its cost, and the generated scenes a later reading has
-  to keep failing
-- [Motion, third attempt](research/motion-third-attempt.md): which condition of the second
-  reading kept each false alarm, one shift for the whole picture in six forms, what each form
-  measured, the pinned tests it fails, and the pairs of a flash and a motion that give the same
-  frames
-- [Motion, fourth attempt](research/motion-fourth-attempt.md): a flash measured on the luminance
-  of a region in four forms, for false alarms from motion and for a flash that moves, what each
-  measured, and the scenes each fails
-- [Language and decoding stack](research/language-and-decoding-stack.md): the language comparison
-  and FFmpeg facts
-- [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how seizurecheck
-  differs from IRIS
-- [Interlaced presentation controls](research/interlaced-presentation/README.md): public repeat-bob controls and a pinned BWDIF counterexample
-- [Trace test media](research/trace-test-media.md): what the Trace Center's test definitions
-  contain, where they contradict themselves, and how far a prototype of the analysis model agrees
-  with them
-- [MPEG video samples of FFmpeg's test suite](research/mpeg-samples-of-ffmpegs-test-suite.md):
-  what seizurecheck does with each MPEG-2 sample of FFmpeg's test suite, why each sample without a
-  verdict has none, and how far its pictures agree with a second decoder
-- [Needing no FFmpeg build of our own](research/ffmpeg-own-build.md): what each of the six FFmpeg
-  patches needs upstream or in seizurecheck's own code, who publishes FFmpeg builds and why none fits
-  yet, and the plan for retiring the helper repository
-- [OpenSpec in this project](research/openspec-experiments/README.md): what OpenSpec costs and
-  gives, a drift check, an overlap check, what the Spec reviewer finds, a trial of the generated
-  skills, the alternatives, and a test of OpenSpec's verify step against the Spec reviewer, with
-  the scripts to repeat them
-- [Sources](research/sources.md): the bibliography
-
-## Performance
-
-- [Performance](performance.md): how to measure the speed and memory of the analysis, the benchmark
-  that compares two builds, the tests that guard its results, and the figures of the latest
-  measurement
-
-## Releases
-
-- [Releasing](releasing.md): what a release holds, how to cut one, how to rebuild an archive and
-  compare it with a published one, and the results of the first release
-- [First-release checklist](first-release-checklist.md): each gate of the first release with its
-  evidence on a named commit, its open work or a change of the requirement that is not in
-  force yet, and the commands that refresh the evidence
-
-## Agent and contributor guidance
-
-[agents/](agents/) holds the working rules for people and coding agents: the default workflow, specs
-and records, testing, Rust style, dependencies, writing, local CI, issues, and what must never be
-committed.
-
-- [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after
-  archiving the specification, narrowed by ADR 0303 while the repository was private
-- [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
-  checks use CI's warning flags by default so they can reuse build artifacts
-- [ADR 0352](adr/0352-openspec-stays-and-no-other-spec-tool-replaces-it.md): OpenSpec stays, and
-  no other spec tool replaces it
-- [ADR 0353](adr/0353-the-generated-openspec-skills-are-removed.md): the generated OpenSpec skills
-  are removed
-- [ADR 0354](adr/0354-openspec-verify-is-not-used-and-the-spec-reviewer-stays-the-gate.md):
-  OpenSpec's verify step is not used, and the Spec reviewer stays the gate
-
-- [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
-  the rule's area and disclose saturated history
-
-- [ADR 0255](adr/0255-typed-unsupported-decoding-is-not-damage.md): preserve typed unsupported
-  decoding as not read, separate from damage
-
-- [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
-  state through GitHub's status field, and labels say its priority, its size and why it waits,
-  narrowed by ADR 0372 and ADR 0388
-- [ADR 0372](adr/0372-a-workflow-corrects-the-issue-status-where-the-rules-leave-one-choice.md): a
-  workflow runs the issue audit and sets the status itself where the rules leave one choice,
-  narrowed by ADR 0382 and ADR 0388
-- [ADR 0388](adr/0388-todo-and-contributor-eligibility.md) records when work enters Todo and who can claim it.
-- [ADR 0382](adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md): pull
-  requests signal the issue audit on the default branch
-- [ADR 0310](adr/0310-long-functions-are-split-where-each-part-can-be-checked-alone.md): long
-  functions are split where each part can be checked alone, and Clippy's cognitive complexity
-  lint stays off
