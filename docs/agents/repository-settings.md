@@ -31,6 +31,10 @@ updates the setting's row here in the same pull request.
 
 Wiki and projects are off. Nothing in the repository uses them.
 
+The ruleset has no merge queue. GitHub offers one only to repositories that an organization owns,
+and martinfrancois's personal account owns this one
+([ADR 0417](../adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md)).
+
 Whether a published release and its tag can still be changed is open in
 [issue 438](https://github.com/martinfrancois/seizurecheck/issues/438).
 
