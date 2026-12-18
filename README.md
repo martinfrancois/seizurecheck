@@ -199,9 +199,15 @@ Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and
 - A video you made or exported: MP4 or MOV from a phone, filmed upright or sideways, a video
   editor or a screen recording.
 - An animation for a website or a game: GIF, animated WebP, APNG or AVIF.
-- Other video files: MKV, WebM, AVI, MXF, MPEG transport and program streams (TS, MPG), FLV, ASF,
-  Ogg, NUT, IVF and raw DV.
-- Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 and MPEG-4 Part 2 streams.
+- Other video files: MKV, WebM, AVI, MXF, QT, 3GP, MPEG transport streams (TS, M2TS), MPEG
+  program streams (MPG, PS, VOB), FLV, ASF and WMV, Ogg, NUT, IVF and raw DV.
+- Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 (`.m2v`) and MPEG-4 Part 2 streams.
+
+The video inside can be H.264, AVC-Intra included, HEVC, AV1, VP8, VP9, ProRes, DNxHD, DNxHR,
+MPEG-1, MPEG-2, MPEG-4 Part 2, DV, DVCPRO50, DVCPRO HD, Motion JPEG, FFV1, Theora, WMV2 or
+uncompressed. seizurecheck goes by what a file holds, not by its name. It refuses RealMedia, GXF
+and AV1 in its Annex B form, and files that name other files to read, such as playlists and image
+sequences ([ADR 0079](docs/adr/0079-only-listed-containers-are-opened.md)).
 
 A still PNG, JPEG or WebP image opens, but with one frame it has no flashes to count, so
 seizurecheck refuses it with [exit code 2](docs/reading-the-output.md#exit-codes).

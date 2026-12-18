@@ -597,6 +597,15 @@ format, so they are 144 to 486 kB. FFmpeg 8.1.4 encoded them, because the Alpine
 8.1.3 that `generate.sh` pins. Run with 8.1.4, the script writes every other committed file byte
 for byte except the four MP4 files named under "Interlaced files measured as frames and as fields".
 
+## DNxHD, DNxHR, 3GP and M2TS
+
+`dnxhd-720.mov` holds one DNxHD frame at 1280 by 720, and `dnxhr-lb.mov` three DNxHR LB frames
+at 256 by 120, the smallest size DNxHR takes. `mpeg4.3gp`
+holds MPEG-4 Part 2 in a 3GP file, and `h264.m2ts` H.264 in a transport stream of 192-byte
+packets, as Blu-ray and AVCHD write. FFmpeg 8.1.4 encoded the four, for the reason given under
+"DV, DVCPRO50 and DVCPRO HD". `every_format_and_codec_under_what_it_reads_is_read` decodes them
+with one fixture for each format and codec the README names.
+
 ## Same-length FLV damage
 
 `damaged-flvmux-same-length-final-tag.flv` replaces the final frame tag tail with the

@@ -559,6 +559,63 @@ fn dv_dvcpro50_and_dvcpro_hd_are_read_from_raw_dv_mov_and_avi() {
 }
 
 #[test]
+fn every_format_and_codec_under_what_it_reads_is_read() {
+    // One fixture for each container and codec that the README names under "What it reads", by
+    // FFmpeg's names for the reader and the codec. `mpeg2-program-stream.mpg` was written as a VOB.
+    // A name added to that list needs its row here.
+    let mov = "mov,mp4,m4a,3gp,3g2,mj2";
+    let webm = "matroska,webm";
+    let cases = [
+        ("h264.flv", "flv", "h264"),
+        ("gif-transparent.gif", "gif", "gif"),
+        ("webp-rgba.webp", "webp_anim", "webp_anim"),
+        ("apng-rgb-8.apng", "apng", "apng"),
+        ("avif-444-8.avif", mov, "av1"),
+        ("h264-no-timestamps.h264", "h264", "h264"),
+        ("av1-bare.obu", "obu", "av1"),
+        ("mpeg1.m1v", "mpegvideo", "mpeg1video"),
+        ("mpeg2.m2v", "mpegvideo", "mpeg2video"),
+        ("dvcpro50-pal.mov", mov, "dvvideo"),
+        ("dvcprohd-1080.avi", "avi", "dvvideo"),
+        ("h264-420-8-bt709.mp4", mov, "h264"),
+        ("avc-intra-50.mov", mov, "h264"),
+        ("avc-intra-100.mxf", "mxf", "h264"),
+        ("hevc-bare.hevc", "hevc", "hevc"),
+        ("av1.ivf", "ivf", "av1"),
+        ("vp8.webm", webm, "vp8"),
+        ("vp9-420-8.webm", webm, "vp9"),
+        ("prores-422-10.mov", mov, "prores"),
+        ("dnxhd-720.mov", mov, "dnxhd"),
+        ("dnxhr-lb.mov", mov, "dnxhd"),
+        ("mpeg1-program-stream.mpg", "mpeg", "mpeg1video"),
+        ("mpeg2-program-stream.mpg", "mpeg", "mpeg2video"),
+        ("mpeg4-bare.m4v", "m4v", "mpeg4"),
+        ("mpeg4.3gp", mov, "mpeg4"),
+        ("h264.m2ts", "mpegts", "h264"),
+        ("dv25-pal.dv", "dv", "dvvideo"),
+        ("mjpeg-420-full-range.avi", "avi", "mjpeg"),
+        ("ffv1-gray-8.mkv", webm, "ffv1"),
+        ("theora.ogv", "ogg", "theora"),
+        ("wmv2.asf", "asf", "wmv2"),
+        ("raw-yuv420p.nut", "nut", "rawvideo"),
+    ];
+    for (name, container, codec) in cases {
+        let mut video = open(name, &once());
+        let info = video.info();
+        assert_eq!(
+            (info.container.as_str(), info.codec.as_str()),
+            (container, codec),
+            "{name}"
+        );
+        let decoded = video
+            .by_ref()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
+        assert!(!decoded.is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn every_container_on_the_list_is_read() {
     // One fixture per reader on the list of containers the decoder opens, by FFmpeg's name
     // for the reader, with the number of frames the file holds.

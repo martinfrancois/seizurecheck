@@ -337,6 +337,12 @@ encode mjpeg-420-full-range.avi yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -
 # B-frames in AVI: the container gives no presentation time for some frames.
 encode mpeg4-bframes.avi yuv420p 64x32 9 -c:v mpeg4 -q:v 4 -bf 2
 encode vp8.webm yuv420p 64x32 3 -c:v libvpx -crf 10 -b:v 400k
+# DNxHD takes only the frame sizes of its profiles, so the picture is scaled up to one of them.
+# DNxHR takes any size from 256 by 120. A DNxHD frame at 1280 by 720 is 300 kB, so it is one frame.
+encode dnxhd-720.mov yuv420p 64x32 1 -vf scale=1280:720:flags=bitexact -pix_fmt yuv422p \
+  -c:v dnxhd -b:v 60M
+encode dnxhr-lb.mov yuv420p 64x32 3 -vf scale=256:120:flags=bitexact -pix_fmt yuv422p \
+  -c:v dnxhd -profile:v dnxhr_lb
 
 # --- Transparency as a second coded picture -----------------------------------------------------
 # libvpx codes the opacity of a yuva420p frame as a second picture. The Matroska writer puts it
@@ -366,6 +372,9 @@ encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              #
 encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv
 encode wmv2.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -f asf                        # asf
 encode mpeg2.mxf yuv420p 64x32 3 -c:v mpeg2video -q:v 2 -f mxf                 # mxf
+encode mpeg4.3gp yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f 3gp                      # mov
+encode h264.m2ts yuv420p 64x32 9 -c:v libx264 -preset medium -crf 20 -f mpegts \
+  -mpegts_m2ts_mode 1                                                           # mpegts
 # DV holds only the picture sizes of its formats, so the test picture is scaled up to them: DV25
 # PAL is 720 by 576 in 4:2:0, DVCPRO50 the same size in 4:2:2, and DVCPRO HD 1080 is 1280 by 1080
 # in 4:2:2. A PAL DV25 frame is 144,000 bytes and the others are larger, so each file holds one

@@ -278,7 +278,10 @@ Nothing in the README may itself be a seizure risk:
   `the_rule_set_table_names_every_identifier_of_the_help_and_no_other`, and the comparison table's
   seizurecheck row.
 - A container added to or removed from `CONTAINERS` in `crates/seizurecheck-decode/src/ffi/mod.rs`:
-  the list under "What it reads", and the comparison's "Reads" cell for a common format.
+  the list under "What it reads", and the comparison's "Reads" cell for a common format. A
+  container or codec named under "What it reads" has a row in
+  `every_format_and_codec_under_what_it_reads_is_read` or `every_container_on_the_list_is_read` in
+  `crates/seizurecheck-decode/tests/decode/facts.rs`.
 - A change to the summary's wording, or to a verdict on the demo clips: record the demo again.
   A change to the clips' picture in `xtask/src/smoke.rs`: run `docs/demo/clips.sh` too.
   `docs/demo/record.sh check`, a step of `ci/check.sh`, fails while `pass.txt` or `fail.txt`
