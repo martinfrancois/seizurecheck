@@ -158,7 +158,7 @@ struct Arguments {
     from: Option<Seconds>,
 
     /// Check only the part of the file up to TIME, written as for --from. The frame shown at
-    /// TIME is checked.
+    /// TIME is checked. A TIME after the end of the file checks to the end.
     #[arg(long, value_name = "TIME", value_parser = time_range::time)]
     to: Option<Seconds>,
 

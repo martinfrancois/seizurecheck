@@ -47,6 +47,13 @@ impl NoVerdict {
             message: format!("{reason}. There is no verdict, and no report was written."),
         }
     }
+
+    /// The run ended for `reason` before the file to check was read.
+    pub fn before_checking(reason: impl fmt::Display) -> Self {
+        Self {
+            message: format!("{reason}. Nothing was checked. There is no verdict."),
+        }
+    }
 }
 
 impl fmt::Display for NoVerdict {
@@ -81,6 +88,15 @@ mod tests {
             NoVerdict::run(reason).to_string(),
             "seizurecheck: Error reading frame \\u{1b}]0;title\\u{7}\\r\\u{9b}8m, skipped. There is \
              no verdict, and no report was written."
+        );
+        assert_eq!(
+            NoVerdict::before_checking(format!(
+                "--json {}: the directory is missing",
+                path.display()
+            ))
+            .to_string(),
+            "seizurecheck: --json dir\\u{1b}[2K/a\\nb.mp4: the directory is missing. Nothing was \
+             checked. There is no verdict."
         );
     }
 }

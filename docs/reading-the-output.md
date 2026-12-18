@@ -163,6 +163,9 @@ A failure of ISO 9241-391:2016 5.3 says in the reports that the clause is a reco
 seizurecheck reports a pattern over its limits there as a failure all the same. A pattern failure
 also gives in the reports the period of its stripes and when the pattern came on screen.
 
+What to change in the video so a failure or warning goes away is on
+[Fixing a failure](fixing-a-failure.md), with one section per kind.
+
 A warning never changes a verdict. It marks something a reader should look at: extended flashing
 under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
 five-second span), flashing under the NHK/JBA guideline that stays within the limits only under
@@ -243,6 +246,9 @@ The summary gives the share in one sentence under the failure:
 made them, real if an area flashes; they count as flashing either way, and the report's stills
 show which
 ```
+
+Without an HTML report, as with `--no-html`, there are no stills to open, and the sentence ends
+instead with `run again with --html PATH to write the report whose stills show which`.
 
 To judge such a failure, open the HTML report and look at the still frames of the failure. If the
 picture only moves between them, as a pan or scrolling text does, and no part of it turns bright
@@ -443,7 +449,8 @@ the summary says the fields were not measured.
 `--from TIME` and `--to TIME` check only the part of the file between the two times, counted
 from its first frame and both included. A time is seconds, such as `90` or `90.5`, minutes and
 seconds, such as `1:30.5`, or hours, minutes and seconds, such as `1:01:30`. Either option can be
-left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A frame
+left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A `--to`
+after the end of the file checks to the end, and the summary says where the file ends. A frame
 counts as inside the range by the time it starts, the time the reports give it.
 
 ```sh
@@ -501,7 +508,7 @@ Under the Trace Center proposal on its own, the frames before the margin are dec
 a check of a range near the end of a long file still takes the time to decode the file up to there.
 Whatever the rule sets, decoding stops after the range, any margin after it and the few frames the
 decoder reads ahead, so seizurecheck does not see damage later in the file, and the JSON report
-gives no duration for the file. A range that ends where it starts or before, or that starts or ends
+gives no duration for the file. A range that ends where it starts or before, or that starts at or
 after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
@@ -573,6 +580,12 @@ elementary stream. Why:
 A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and seizurecheck refuses one
 that ends without it as damaged. Why:
 [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
+A still PNG file that holds a second PNG after the first one's `IEND` chunk is refused too, with
+the byte where the second PNG starts, because a viewer that stops at the first `IEND` chunk shows
+only the first picture. Split such a file at that byte and check each part on its own: with `N` for
+the byte named in the reason, `head -c N file.png > first.png` keeps the first PNG and
+`tail -c +$((N + 1)) file.png > second.png` keeps the second. Why:
+[ADR 0412](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md).
 
 FFmpeg logs an error for some complete files, which seizurecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its

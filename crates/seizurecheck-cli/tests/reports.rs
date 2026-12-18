@@ -3131,3 +3131,82 @@ fn a_rule_set_that_fails_once_shows_that_failure_and_nothing_more() {
     assert!(rows[0].0.starts_with("0:05."), "{summary}");
     assert!(!summary.contains("more failure"), "{summary}");
 }
+
+/// A report path in a directory that does not exist is refused before the file to check is read:
+/// the input path does not exist either, and the refusal names the report, not the input.
+#[test]
+fn a_report_in_a_missing_directory_is_refused_before_the_file_is_read() {
+    let directory = scratch("a_report_in_a_missing_directory_is_refused_before_the_file_is_read");
+    let missing_directory = directory.join("no-such-directory");
+    let missing_input = directory.join("missing.mp4");
+    for (option, report_name) in [("--json", "report.json"), ("--html", "report.html")] {
+        let report = missing_directory.join(report_name);
+
+        let output = seizurecheck([
+            option.as_ref(),
+            report.as_os_str(),
+            missing_input.as_os_str(),
+        ]);
+
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert_eq!(stdout(&output), "");
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "seizurecheck: {option} {}: the directory {} does not exist. Nothing was \
+                 checked. There is no verdict.\n",
+                report.display(),
+                missing_directory.display()
+            )
+        );
+        assert!(
+            !stderr(&output).contains("missing.mp4"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!missing_directory.exists());
+    }
+}
+
+/// A report path under a regular file, where no file can be created, is refused before the file
+/// to check is read, for both report options and without naming a side file. Checking under a
+/// regular file stands in for a directory without write permission, which root can write into
+/// all the same.
+#[test]
+fn a_report_under_a_regular_file_is_refused_before_the_file_is_read() {
+    let directory = scratch("a_report_under_a_regular_file_is_refused_before_the_file_is_read");
+    let regular_file = directory.join("file.txt");
+    fs::write(&regular_file, "kept\n").expect("the regular file is written");
+    let missing_input = directory.join("missing.mp4");
+    for (option, report_name) in [("--json", "report.json"), ("--html", "report.html")] {
+        let report = regular_file.join(report_name);
+
+        let output = seizurecheck([
+            option.as_ref(),
+            report.as_os_str(),
+            missing_input.as_os_str(),
+        ]);
+
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert_eq!(stdout(&output), "");
+        let message = stderr(&output);
+        assert!(
+            message.starts_with(&format!(
+                "seizurecheck: {option} {}: cannot create a file in {}: ",
+                report.display(),
+                regular_file.display()
+            )),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(". Nothing was checked. There is no verdict.\n"),
+            "{message}"
+        );
+        assert!(!message.contains("missing.mp4"), "{message}");
+        assert!(!message.contains(".seizurecheck-partial"), "{message}");
+        assert_eq!(
+            fs::read_to_string(&regular_file).expect("the regular file is readable"),
+            "kept\n"
+        );
+    }
+}

@@ -6,7 +6,7 @@
 #   ci/check.sh platform          only the checks that compile and run the code
 #   ci/check.sh all <part>        one part of every check
 #   ci/check.sh platform <part>   one part of the checks that compile and run the code
-#   ci/check.sh parts             the numbers of the parts, one per line
+#   ci/check.sh parts             the names of the parts, one per line: numbers, then remainder
 #
 # The macOS and Windows jobs run `platform`. The other checks read text that
 # is the same on every platform, so the Linux job runs them once. The hosted
@@ -90,7 +90,7 @@ portable_checks() {
   step cargo deny --locked check
   step third_party_is_current
   step actionlint
-  step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh \
+  step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh ci/passed-run.sh \
     ci/tests/gh ci/tests/*.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
@@ -146,10 +146,12 @@ finish_real_footage() {
 # The tests that hosted runners take longest for, split per core integration test binary so a
 # part compiles only the test binary (or binaries) it actually runs. Index 0..part_count-1 maps
 # to parts 1..part_count. Within each binary, part <n> runs its own filters and skips every
-# filter of an earlier part; part 0 (and `remainder`) runs `--lib`, `--doc`, every other
-# integration test binary under crates/seizurecheck-core/tests/ unfiltered, and `flash` and
-# `pattern` skipping all filters below. See
-# docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
+# filter of an earlier part. other_core_tests runs the rest of the core, in part 0, or part 1 on
+# Linux.
+# Part `remainder` runs the unit tests of the core, whose test program takes longer to compile than
+# any other, on a runner of its own. See
+# docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md and
+# docs/adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md
 part_count=3
 flash_groups=(
   ""
@@ -159,15 +161,11 @@ flash_groups=(
 pattern_groups=(
   "oscillation:: lenient_readings:: other_content:: warnings_in_share_2"
   "pulse:: tile_edges:: warnings_in_share_0 warnings_in_share_3"
-  ""
+  "frame_rates:: motion::"
 )
-# Linux runs the frame-rate and motion tests on its separate remainder runner.
-if [[ "${3:-}" != ubuntu-24.04 ]]; then
-  pattern_groups[1]+=" frame_rates:: motion::"
-fi
 
 # Emit `--test <name>` arguments for every integration test target of seizurecheck-core other than
-# `flash` and `pattern`, so newly added test files run automatically in part 0 / remainder.
+# `flash` and `pattern`, so newly added test files run automatically in other_core_tests.
 other_core_test_targets() {
   local entry name
   for entry in crates/seizurecheck-core/tests/*.rs crates/seizurecheck-core/tests/*/main.rs; do
@@ -231,26 +229,49 @@ run_core_target_part() {
   step cargo test --locked -p seizurecheck-core --test "$target" -- "${arguments[@]}"
 }
 
+# The tests of the core that neither the remainder nor a group of a numbered part takes: the
+# documentation tests, the other integration test programs, and the tests of `flash` and `pattern`
+# that no group names.
+other_core_tests() {
+  local other_targets=() arg
+  while IFS= read -r arg; do
+    [ -n "$arg" ] && other_targets+=("$arg")
+  done < <(other_core_test_targets)
+  # Without a target, `cargo test` would run every test of the core here.
+  if [ "${#other_targets[@]}" -gt 0 ]; then
+    step cargo test --locked -p seizurecheck-core "${other_targets[@]}"
+  fi
+  step cargo test --locked -p seizurecheck-core --doc
+  run_core_target_part flash 0
+  run_core_target_part pattern 0
+}
+
+# The part that runs other_core_tests: part 0, which compiles the core's library for the other
+# crates anyway, except on Linux, where part 0 also runs the checks that read text and builds the
+# fuzz target, so part 1 takes them.
+other_core_tests_part=0
+if [[ "${3:-}" = ubuntu-24.04 ]]; then
+  other_core_tests_part=1
+fi
+
 # Filter the core crate only. Each other workspace package runs in full on one runner.
 part_tests() {
   local part=$1
-  if [ "$part" -eq 0 ]; then
-    local other_targets=() arg
-    while IFS= read -r arg; do
-      [ -n "$arg" ] && other_targets+=("$arg")
-    done < <(other_core_test_targets)
-    step cargo test --locked -p seizurecheck-core --lib "${other_targets[@]}"
-    step cargo test --locked -p seizurecheck-core --doc
-    run_core_target_part flash 0
-    run_core_target_part pattern 0
+  if [ "$part" = remainder ]; then
+    step cargo test --locked -p seizurecheck-core --lib
     return
   fi
-  if [ -z "${flash_groups[$((part - 1))]}" ] && [ -z "${pattern_groups[$((part - 1))]}" ]; then
-    echo "ci/check.sh: part $part has no filter in flash_groups or pattern_groups" >&2
-    return 1
+  if [ "$part" -gt 0 ]; then
+    if [ -z "${flash_groups[$((part - 1))]}" ] && [ -z "${pattern_groups[$((part - 1))]}" ]; then
+      echo "ci/check.sh: part $part has no filter in flash_groups or pattern_groups" >&2
+      return 1
+    fi
+    run_core_target_part flash "$part"
+    run_core_target_part pattern "$part"
   fi
-  run_core_target_part flash "$part"
-  run_core_target_part pattern "$part"
+  if [ "$part" -eq "$other_core_tests_part" ]; then
+    other_core_tests
+  fi
 }
 
 platform_checks() {
@@ -261,11 +282,9 @@ platform_checks() {
     if [[ "$platform" != macos-15 && "$platform" != windows-2025 ]]; then
       test_memory_limit_linux
     fi
-    if [ "$part" = remainder ]; then
-      if [ "$platform" = windows-2025 ]; then
-        step cargo test --locked -p seizurecheck-testgen
-      fi
-      part=0
+    # Part 1 is the shortest on Windows, where the generator's tests take longest.
+    if [ "$part" = 1 ] && [ "$platform" = windows-2025 ]; then
+      step cargo test --locked -p seizurecheck-testgen
     fi
     part_tests "$part"
     return
@@ -288,9 +307,7 @@ platform_checks() {
       excluded+=(--exclude seizurecheck-testgen)
     fi
     step cargo test --locked --workspace "${excluded[@]}"
-    if [[ "$platform" != windows-2025 && "$platform" != ubuntu-24.04 ]]; then
-      part_tests 0
-    fi
+    part_tests 0
   else
     step cargo test --locked --workspace
   fi
@@ -325,18 +342,16 @@ fuzz_target_checks() {
 
 if [ "${1:-}" = parts ]; then
   seq 0 "$part_count"
-  if [[ "${2:-}" = windows-2025 || "${2:-}" = ubuntu-24.04 ]]; then
-    echo remainder
-  fi
+  echo remainder
   exit 0
 fi
 
 part="${2:-}"
 # At most two digits, so that the comparison cannot overflow.
 if [ -n "$part" ] &&
-  ! [[ "$part" = remainder && ((${1:-} = platform && (${3:-} = windows-2025 || ${3:-} = ubuntu-24.04)) || (${1:-} = all && ${3:-} = ubuntu-24.04)) ]] &&
+  ! [[ "$part" = remainder ]] &&
   ! [[ "$part" =~ ^(0|[1-9][0-9]?)$ && "$part" -le $part_count ]]; then
-  echo "ci/check.sh: there is no part $part; the parts are 0 to $part_count" >&2
+  echo "ci/check.sh: there is no part $part; the parts are 0 to $part_count and remainder" >&2
   exit 64
 fi
 

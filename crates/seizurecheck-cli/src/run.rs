@@ -108,6 +108,7 @@ enum AvailableMemory {
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
 fn check(check: &Check) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
+    refuse_unwritable_report_paths(check)?;
     // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
     let input = input_file(&check.file)?;
     let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
@@ -290,9 +291,9 @@ fn check_using(
     let (file_read, notes) = (read.decoded, read.notes);
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
-        && let Some(beyond) = time_range::beyond_the_file(range, end)
+        && let Some(reason) = time_range::starts_after_the_file(range, end)
     {
-        return Err(NoVerdict::file(path, beyond));
+        return Err(NoVerdict::file(path, reason));
     }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);
@@ -1561,14 +1562,10 @@ impl Decoded {
     }
 
     /// The time range `range`, read with `margins`, as the report states it. Without --to the
-    /// range runs to the end of the file, which decoding then reached.
+    /// range runs to the end of the file, which decoding then reached, and a --to after that
+    /// end is stated as the end.
     fn stated(&self, range: TimeRange, margins: Margins) -> report::TimeRange {
-        time_range::stated(
-            range,
-            margins,
-            self.read_from,
-            self.end.unwrap_or(Seconds::ZERO),
-        )
+        time_range::stated(range, margins, self.read_from, self.end)
     }
 }
 
@@ -1777,6 +1774,85 @@ fn reports_in_one_file(path: &Path) -> NoVerdict {
         "{}: the JSON and the HTML report would be written to one file",
         path.display()
     ))
+}
+
+/// A report path whose directory takes no file ends the run before the file to check is read,
+/// so an hour of analysis is not thrown away for a path that was wrong from the start. The
+/// probe creates the side file the final write makes, in the report's directory, and drops it,
+/// which removes it. The report the run writes without being asked is not probed: it falls
+/// back to the directory for temporary files already
+/// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`).
+/// `docs/adr/0413-a-report-path-is-checked-before-the-file-is-read.md` records why the probe
+/// makes a side file and not the report itself.
+fn refuse_unwritable_report_paths(check: &Check) -> Result<(), NoVerdict> {
+    let json = match &check.json {
+        Some(Destination::File(path)) => Some(("--json", path)),
+        _ => None,
+    };
+    for (option, report) in json
+        .into_iter()
+        .chain(check.html.path().map(|path| ("--html", path)))
+    {
+        if report.file_name().is_none() {
+            return Err(NoVerdict::before_checking(format!(
+                "{option} {}: the path names no file for a report",
+                report.display()
+            )));
+        }
+        // Dropping the side file removes it, as an unplaced side file is removed.
+        let probe = side_file(report, "", false).map_err(|error| {
+            NoVerdict::before_checking(format!(
+                "{option} {}: {}",
+                report.display(),
+                report_reason(report, &error)
+            ))
+        })?;
+        drop(probe);
+    }
+    Ok(())
+}
+
+/// Why a file beside `path` could not be created or moved to `path`, in words that name the
+/// report's directory and not the side file the write made: `tempfile` puts that file's path in
+/// its error, and the user never asked for it.
+fn report_reason(path: &Path, error: &io::Error) -> String {
+    let directory = directory_of(path);
+    match error.kind() {
+        // Windows says a path under a regular file does not exist, where Unix says it is not a
+        // directory. The regular file is named in both, so the words are the same.
+        io::ErrorKind::NotFound if matches!(directory.metadata(), Ok(entry) if !entry.is_dir()) => {
+            format!(
+                "cannot create a file in {}: not a directory",
+                directory.display()
+            )
+        }
+        io::ErrorKind::NotFound => {
+            format!("the directory {} does not exist", directory.display())
+        }
+        io::ErrorKind::PermissionDenied => {
+            format!(
+                "cannot create a file in {}: permission denied",
+                directory.display()
+            )
+        }
+        io::ErrorKind::NotADirectory => {
+            format!(
+                "cannot create a file in {}: not a directory",
+                directory.display()
+            )
+        }
+        _ => error_words(error),
+    }
+}
+
+/// The words of `error` without the path `tempfile` adds for the side file it tried to make.
+fn error_words(error: &io::Error) -> String {
+    error
+        .to_string()
+        .split(" at path \"")
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn same_file(one: &Path, other: &Path) -> bool {
@@ -1992,9 +2068,7 @@ fn write_everything(
             if names_a_placed_report(&path, &placed).map_err(|error| cannot_write(&path, &error))? {
                 return Err(reports_in_one_file(&path));
             }
-            let report = file
-                .persist(&path)
-                .map_err(|error| cannot_write(&path, &error.error))?;
+            let report = persist(file, &path).map_err(|error| cannot_write(&path, &error.error))?;
             placed.push((path, report));
         }
         let automatic = automatic
@@ -2100,7 +2174,7 @@ fn place_one(
             }
         }
     };
-    match file.map_err(|error| reason(path, &error))?.persist(path) {
+    match persist(file.map_err(|error| reason(path, &error))?, path) {
         Ok(persisted) => Ok(persisted),
         Err(persist_err) => {
             let msg = reason(path, &persist_err.error);
@@ -2113,7 +2187,7 @@ fn place_one(
 }
 
 fn reason(path: &Path, error: &io::Error) -> String {
-    format!("{}: {error}", path.display())
+    format!("{}: {}", path.display(), report_reason(path, error))
 }
 
 /// Whether `path` names a report this run already placed, as two paths that differ only in case
@@ -2209,17 +2283,100 @@ fn side_file_stream(
     // Windows gives a new file the permissions of its directory.
     #[cfg(not(unix))]
     let _ = private;
-    let file = builder.tempfile_in(directory_of(path))?;
+    let file = builder.tempfile_in(verbatim(directory_of(path))?)?;
     let mut writer = BufWriter::with_capacity(8 << 20, file);
     write(&mut writer)?;
     writer.flush()?;
     writer.into_inner().map_err(io::IntoInnerError::into_error)
 }
 
+/// Moves the side file `file` onto `path`, replacing a file or link there, and gives the file
+/// now at `path`. On Windows the destination is the verbatim form of `path`: tempfile 3.27.0's
+/// `persist` clears the temporary attribute and calls `MoveFileExW` with the paths as given,
+/// without the `\\?\` prefix `std::fs::rename` adds, so a destination over 260 UTF-16 code
+/// units would fail there (`docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md`).
+fn persist(file: NamedTempFile, path: &Path) -> Result<File, tempfile::PersistError<File>> {
+    match verbatim(path) {
+        Ok(destination) => file.persist(destination),
+        Err(error) => Err(tempfile::PersistError { error, file }),
+    }
+}
+
+/// `path` in the form tempfile's paths need on Windows: absolute, with the `\\?\` verbatim
+/// prefix `std` adds before its own file operations, so `persist`'s `MoveFileExW` and its
+/// clearing of the temporary attribute reach past the 260-code-unit limit. The side file is
+/// created in the verbatim directory for the same reason, because `persist` names it too.
+/// Elsewhere `path` itself.
+#[cfg(windows)]
+fn verbatim(path: &Path) -> io::Result<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+
+    let absolute = std::path::absolute(path)?;
+    let wide: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(
+        &with_verbatim_prefix(&wide),
+    )))
+}
+
+#[cfg(not(windows))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "off Windows the path is its own verbatim form, and the signature matches the Windows one"
+)]
+fn verbatim(path: &Path) -> io::Result<PathBuf> {
+    Ok(path.to_path_buf())
+}
+
+/// The verbatim form of an absolute Windows path in UTF-16 code units, as `std` makes it for
+/// its file operations: `\\?\` before a drive path, `\\?\UNC\` before a UNC path, a device
+/// path `\\.\` with the `\\?\` prefix in its place, and a path that already has a verbatim
+/// prefix unchanged. A path with none of these prefixes is unchanged.
+#[cfg(any(windows, test))]
+fn with_verbatim_prefix(absolute: &[u16]) -> Vec<u16> {
+    const SEPARATOR: u16 = b'\\' as u16;
+    const QUERY: u16 = b'?' as u16;
+    const DOT: u16 = b'.' as u16;
+    const COLON: u16 = b':' as u16;
+    const VERBATIM: &[u16] = &[SEPARATOR, SEPARATOR, QUERY, SEPARATOR];
+    const NT: &[u16] = &[SEPARATOR, QUERY, QUERY, SEPARATOR];
+    const DEVICE: &[u16] = &[SEPARATOR, SEPARATOR, DOT, SEPARATOR];
+    const UNC: &[u16] = &[SEPARATOR, SEPARATOR];
+    const UNC_VERBATIM: &[u16] = &[
+        SEPARATOR,
+        SEPARATOR,
+        QUERY,
+        SEPARATOR,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        SEPARATOR,
+    ];
+    if absolute.starts_with(VERBATIM) || absolute.starts_with(NT) {
+        return absolute.to_vec();
+    }
+    if absolute.starts_with(DEVICE) {
+        let mut verbatim = VERBATIM.to_vec();
+        verbatim.extend_from_slice(&absolute[DEVICE.len()..]);
+        return verbatim;
+    }
+    if absolute.starts_with(UNC) {
+        let mut verbatim = UNC_VERBATIM.to_vec();
+        verbatim.extend_from_slice(&absolute[UNC.len()..]);
+        return verbatim;
+    }
+    if matches!(absolute, [_, COLON, SEPARATOR, ..]) {
+        let mut verbatim = VERBATIM.to_vec();
+        verbatim.extend_from_slice(absolute);
+        return verbatim;
+    }
+    absolute.to_vec()
+}
+
 fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
     NoVerdict::run(format!(
-        "cannot write the report {}: {error}",
-        path.display()
+        "cannot write the report {}: {}",
+        path.display(),
+        report_reason(path, error)
     ))
 }
 
@@ -2320,7 +2477,7 @@ mod tests {
 
     use seizurecheck_decode::Backdrop;
 
-    use super::{field_memory_warning, input_file, same_file, unchanged};
+    use super::{field_memory_warning, input_file, report_reason, same_file, unchanged};
     #[cfg(unix)]
     use super::{names_a_placed_report, write_everything};
     use crate::memory::Fit;
@@ -2441,6 +2598,35 @@ mod tests {
             .expect_err("a file is not a directory");
 
         assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
+
+    /// A path under a regular file takes no file, and the words say so: Windows reports that
+    /// path as missing, where Unix reports it as not a directory.
+    #[test]
+    fn a_report_under_a_regular_file_says_that_no_file_can_be_created() {
+        let directory = scratch("a_report_under_a_regular_file_says_that_no_file_can_be_created");
+        let regular_file = directory.join("file.txt");
+        std::fs::write(&regular_file, "kept\n").expect("the regular file is written");
+
+        assert_eq!(
+            report_reason(
+                &regular_file.join("report.json"),
+                &std::io::Error::from(std::io::ErrorKind::NotFound)
+            ),
+            format!(
+                "cannot create a file in {}: not a directory",
+                regular_file.display()
+            )
+        );
+
+        let missing = directory.join("missing");
+        assert_eq!(
+            report_reason(
+                &missing.join("report.json"),
+                &std::io::Error::from(std::io::ErrorKind::NotFound)
+            ),
+            format!("the directory {} does not exist", missing.display())
+        );
     }
 
     #[test]
@@ -2867,5 +3053,45 @@ mod tests {
         assert_eq!(super::replay_worker_count(24), Some(4));
         assert_eq!(super::replay_worker_count(12), Some(2));
         assert_eq!(super::replay_worker_count(4), None);
+    }
+
+    /// The `\\?\` form of a Windows absolute path, as wide units in and out, so the cases run on
+    /// every platform.
+    fn verbatim_of(absolute: &str) -> String {
+        let wide: Vec<u16> = absolute.encode_utf16().collect();
+        String::from_utf16(&super::with_verbatim_prefix(&wide)).expect("the path is text")
+    }
+
+    #[test]
+    fn a_windows_drive_path_gets_the_verbatim_prefix() {
+        assert_eq!(
+            verbatim_of(r"C:\some\report.json"),
+            r"\\?\C:\some\report.json"
+        );
+    }
+
+    #[test]
+    fn a_windows_unc_path_gets_the_unc_verbatim_prefix() {
+        assert_eq!(
+            verbatim_of(r"\\server\share\report.json"),
+            r"\\?\UNC\server\share\report.json"
+        );
+    }
+
+    #[test]
+    fn a_windows_device_path_gets_the_verbatim_prefix() {
+        assert_eq!(verbatim_of(r"\\.\C:\report.json"), r"\\?\C:\report.json");
+    }
+
+    #[test]
+    fn an_already_verbatim_windows_path_is_unchanged() {
+        assert_eq!(verbatim_of(r"\\?\C:\report.json"), r"\\?\C:\report.json");
+        assert_eq!(verbatim_of(r"\??\C:\report.json"), r"\??\C:\report.json");
+    }
+
+    #[test]
+    fn a_windows_path_without_a_recognised_prefix_is_unchanged() {
+        assert_eq!(verbatim_of(r"\report.json"), r"\report.json");
+        assert_eq!(verbatim_of("report.json"), "report.json");
     }
 }

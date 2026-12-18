@@ -102,14 +102,17 @@ to get a pass, unless the maintainer decides so and a decision record says why.
 The hosted jobs run these checks in parts, side by side
 ([ADR 0373](../adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md)).
 `ci/check.sh all <part>` and `ci/check.sh platform <part>` run one part, and `ci/check.sh parts`
-prints their numbers. The lists `flash_groups` and `pattern_groups` hold filters for the two
-longest core test programs. Each named part runs its filters and skips the filters of earlier
-parts. Every other core test and each test left over in those programs run in part 0 on macOS
-and in the separate `remainder` job on Linux and Windows. Linux assigns its frame-rate and
-motion pattern tests to that job. Windows also runs the complete `seizurecheck-testgen` package
-there. Part 0 runs the other workspace crates without filters. When a part takes longer than
-the others, move a filter to a different part or add a part to the matrix in `ci.yml`. A
-missing part fails the required checks. Linux
+prints their names: 0 to 3, then `remainder`, the same on every platform. The lists
+`flash_groups` and `pattern_groups` hold filters for the two longest core test programs. Each
+numbered part runs its filters and skips the filters of earlier parts. The `remainder` runs the
+unit tests of the core alone, because their test program takes longer to compile than any other
+([ADR 0411](../adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md)).
+Every other core test and each test left over in the two programs run in part 0, with the other
+workspace crates without filters, except on Linux, whose part 0 also runs the checks that read
+text and builds the fuzz target: there part 1 runs them. On Windows, part 1 runs the complete
+`seizurecheck-testgen` package instead of part 0. When a part takes longer than the others, move a filter to a
+different part or add a part to the matrix in `ci.yml`. A missing part fails the required
+checks. Linux
 parts that only run core tests build the `core-checks` container stage. Its standalone Rust
 entry point calls the same memory estimator as `cargo xtask test-memory`.
 
@@ -142,13 +145,22 @@ x86-64, and `macos-15` is ARM64.
 
 The repository is public, so GitHub runs these jobs at no cost:
 
-- All three platforms run on every pull request and every push to `main`. Linux and Windows run
-  five parts each and macOS four. The jobs are `Part <part> on <os>`. On Linux a
+- All three platforms run on every pull request and on every push to `main` that no earlier run
+  covers, as the next item says. Each platform runs five parts. The jobs are
+  `Part <part> on <os>`. On Linux a
   part runs `ci/run ci/check.sh all <part> ubuntu-24.04`. On macOS and Windows it runs
   `ci/check.sh platform <part> <os>`, which fetches the FFmpeg libraries of the platform and runs Clippy
   in part 0 and the part's tests. The other checks read text that is the same everywhere and run
   in part 0 on Linux only. The job `Check on <os>` passes when every part of its platform passed.
-- On a push to public `main`, macOS starts after the Linux and Windows parts finish. Pull
+- A push to `main` first looks for a run of a pull request, or a run by hand, that passed all
+  three platforms on the same tree. `ci/passed-run.sh` finds it through the artifact
+  `passed-<os>-<tree>` that each passing `Check on <os>` job saves. When one exists, the push
+  runs no part, and its three `Check on <os>` jobs check the parts of that run instead. A push
+  that changes `Cargo.lock`, a `Cargo.toml`, `rust-toolchain.toml`, `.cargo/config.toml`, the
+  FFmpeg pin, `xtask/src/ffmpeg.rs`, `xtask/src/main.rs` or `ci.yml` runs every part, so that
+  `main` saves the dependency caches the pull requests restore.
+  [ADR 0410](../adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md)
+- When a push to public `main` runs its parts, macOS starts after the Linux and Windows parts finish. Pull
   requests and manual runs request all three platforms immediately. The job names and required
   checks are the same on each event.
   [ADR 0383](../adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md)
@@ -210,7 +222,7 @@ The runs: [48303829173](https://github.com/martinfrancois/seizurecheck/actions/r
 [48338300537](https://github.com/martinfrancois/seizurecheck/actions/runs/48338300537), the last
 with five parts on Linux and Windows. In the [macOS trial](https://github.com/martinfrancois/seizurecheck/actions/runs/48405283471),
 four jobs started together and part 4 waited 23 minutes for a runner. The required checks
-reported after 46 minutes 49 seconds. The current four parts divide the same tests among fewer runners.
+reported after 46 minutes 49 seconds.
 
 ### Real footage on every platform
 

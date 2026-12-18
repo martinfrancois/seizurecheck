@@ -111,6 +111,11 @@ impl ColourChunks {
     pub(crate) fn gamma(&self) -> StatedGamma {
         self.gamma
     }
+
+    /// Whether a picture has been read.
+    pub(crate) fn saw_picture(&self) -> bool {
+        self.first.is_some()
+    }
 }
 
 /// The colour chunks of a picture, with `IDAT` before the first that follows picture data:
@@ -137,6 +142,12 @@ fn colour_chunks(data: &[u8]) -> Option<Chunks> {
         }
     }
     None
+}
+
+/// Whether `data` starts with a PNG or MNG signature FFmpeg takes.
+pub(crate) fn starts_with_signature(data: &[u8]) -> bool {
+    data.first_chunk::<8>()
+        .is_some_and(|signature| SIGNATURES.contains(signature))
 }
 
 /// The chunks of a picture, after a signature FFmpeg takes.

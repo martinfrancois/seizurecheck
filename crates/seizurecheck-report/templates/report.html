@@ -151,6 +151,7 @@ dl.about dd { margin: 0; }
 {% for failure in rule_set.failures %}
 <article class="card failure">
 <h3>{{ failure.heading }}</h3>
+<p class="fixing"><a href="{{ failure.fixing.url }}">How to fix it: {{ failure.fixing.label }}</a></p>
 <p>{{ failure.clause }}</p>
 {%- if let Some(found_in) = failure.found_in %}
 <p class="found-in">{{ found_in }}</p>
@@ -189,7 +190,7 @@ dl.about dd { margin: 0; }
 {% if !rule_set.warnings.is_empty() %}
 <h3>Warnings</h3>
 <ul class="entries">
-{% for warning in rule_set.warnings %}<li><span class="warning-text">Warning.</span> {{ warning }}</li>{% endfor %}
+{% for warning in rule_set.warnings %}<li><span class="warning-text">Warning.</span> {{ warning.text }} <a href="{{ warning.fixing.url }}">How to fix it: {{ warning.fixing.label }}</a></li>{% endfor %}
 </ul>
 {% endif %}
 <div class="drawing">

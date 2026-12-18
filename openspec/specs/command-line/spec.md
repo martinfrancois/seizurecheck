@@ -219,6 +219,11 @@ rename it to the destination, never writing through a file or link already there
   system that allows names of that length
 - **THEN** the report is written there
 
+#### Scenario: A report path over the Windows path limit
+
+- **WHEN** a user on Windows gives `--json` a path longer than 260 UTF-16 code units
+- **THEN** the report is written there
+
 ### Requirement: Summary on standard output
 
 After a complete analysis, unless the JSON report goes to standard output, the command SHALL print
@@ -530,12 +535,20 @@ prints the summary or an error.
 The command SHALL take `--from TIME` and `--to TIME` and then check only the frames whose time,
 counted from the first frame of the file, is at least `--from` and at most `--to`. Without
 `--from` the range SHALL start at the first frame, without `--to` it SHALL run to the end of the
-file, and without either the command SHALL check the whole file.
+file, and without either the command SHALL check the whole file. A `--to` after the end of the
+file SHALL check to the end of the file.
 
 #### Scenario: A range without an end
 
 - **WHEN** a user checks a video with `--from 4.7`
 - **THEN** the JSON report's `time_range.to` is the length of the video
+
+#### Scenario: A range that ends after the file
+
+- **WHEN** a user checks an 11 s video with `--from 4.7 --to 20`
+- **THEN** the exit code is 0 or 1 and the failures are those of `--from 4.7`
+- **AND** the JSON report's `time_range.to` is 11 s, the length of the video
+- **AND** the summary says that the range ends where the file ends
 
 ### Requirement: Times of a time range
 
@@ -615,7 +628,8 @@ duration failure SHALL start at the range boundary when flashing began earlier (
 When the command checks a time range, the summary SHALL follow its first line with a value
 labelled "Checked" that names the range, says where the check began to read, and says that the
 verdicts say nothing about the rest of the file and that a check of the whole file can differ in
-the range.
+the range. When the range ends after the end of the file, the value SHALL say that the range ends
+where the file ends.
 
 #### Scenario: The first line of the summary
 
@@ -624,12 +638,16 @@ the range.
   the lines after it is "0:00.00–0:02.50 only, read from 0:00.00; the verdicts say nothing about
   the rest of the file, and a check of the whole file can differ in this range"
 
+#### Scenario: A range that ends after the file in the summary
+
+- **WHEN** a user checks a video with `--to` after its end
+- **THEN** the value labelled "Checked" says that the range ends where the file ends
+
 ### Requirement: A time range the file does not have gets no verdict
 
 The command SHALL exit with code 2, print nothing to standard output, write no report and say
 why on standard error when a TIME can't be read, when the range ends where it starts or before,
-when it starts at or after the end of the file, when it ends after the end of the file, or when
-no frame starts in it.
+when it starts at or after the end of the file, or when no frame starts in it.
 
 #### Scenario: An empty or reversed range
 
@@ -639,9 +657,9 @@ no frame starts in it.
 
 #### Scenario: A range past the end of the file
 
-- **WHEN** a user checks a video with `--to` one second after its end
+- **WHEN** a user checks a video with `--from` at or after its end
 - **THEN** the exit code is 2
-- **AND** standard error says where the time range ends and where the file ends
+- **AND** standard error says where the time range starts and where the file ends
 
 #### Scenario: A range in which no frame starts
 
@@ -667,7 +685,8 @@ no frame starts in it.
 
 - **WHEN** a user checks a video with `--from 1:5`
 - **THEN** the exit code is 2
-- **AND** standard error says that `1:5` is not a time
+- **AND** standard error says that `1:5` is not a time, naming seconds, minutes and seconds, and
+  hours, minutes and seconds
 
 ### Requirement: Damage after a time range
 
@@ -785,6 +804,20 @@ count as flashing either way, and that the report's stills show which. Refer to 
 
 - **WHEN** a video whose whole frame flashes 4 times per second is checked
 - **THEN** the summary does not say "are balanced"
+
+### Requirement: The motion note without an HTML report
+
+Where no HTML report was written, as with `--no-html`, the summary's note on balanced transitions
+SHALL end with how to get the stills instead of pointing at the report's stills. Refer to ADR 0289.
+
+#### Scenario: Lights that are lit in turn, without an HTML report
+
+- **WHEN** the video of the scenario "Lights that are lit in turn" is checked with
+  `--standard itu-r-bt1702-3 --no-html`
+- **THEN** the failure's row holds "100% of the transitions of this failure are balanced: it
+  may be a false alarm if motion alone made them, real if an area flashes; they count as flashing
+  either way; run again with --html PATH to write the report whose stills show which"
+- **AND** the summary does not say "the report's stills show which"
 
 ### Requirement: A time range keeps the area of a failure for scene changes
 
@@ -1332,3 +1365,54 @@ SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 - **THEN** the exit code is 2 and the message is "seizurecheck: --shown-at is the size a web page
   shows the file at, and --screen and --distance describe a screen seen from a distance: give
   one or the other"
+
+### Requirement: A report path that takes no file is refused before the file is read
+
+Before it reads the file to check, for each report to a file (`--json PATH` other than `-`,
+`--html PATH`) the command SHALL create the side file the final write makes in the report's
+directory and remove it. On failure it SHALL exit 2, print nothing to standard output, and say
+on standard error the option, the report path, the reason in words, that nothing was checked,
+and that there is no verdict.
+
+#### Scenario: A JSON report in a missing directory
+
+- **WHEN** a user runs `seizurecheck --json <missing directory>/report.json missing.mp4` and
+  neither the directory nor the file to check exists
+- **THEN** the exit code is 2, standard output is empty, and standard error names `--json`
+  and the report path, says the directory does not exist and that nothing was checked, and
+  does not name `missing.mp4`
+
+#### Scenario: An HTML report in a missing directory
+
+- **WHEN** a user runs `seizurecheck --html <missing directory>/report.html missing.mp4` and
+  neither the directory nor the file to check exists
+- **THEN** the exit code is 2, standard output is empty, and standard error names `--html`
+  and the report path, says the directory does not exist and that nothing was checked, and
+  does not name `missing.mp4`
+
+#### Scenario: A report under a regular file
+
+- **WHEN** a user runs `seizurecheck --json <regular file>/report.json missing.mp4`, or the
+  same with `--html` and `report.html`, where no file can be created in place of the regular
+  file
+- **THEN** the exit code is 2, standard output is empty, and standard error names the option,
+  the report path and the regular file, says that no file can be created in it and that
+  nothing was checked
+
+### Requirement: No message names the side file of a report
+
+No message of the command SHALL name a `.seizurecheck-partial` file. A report that cannot be
+written, before the file is read or at the end after the analysis, SHALL name the report path
+and the reason in words, and not the side file written beside it.
+
+#### Scenario: A report that cannot be written at the end
+
+- **WHEN** a report cannot be moved into place at the end of a run, because a directory stands
+  at the HTML report's path
+- **THEN** the exit code is 2, and standard error names the report path and no
+  `.seizurecheck-partial` file
+
+#### Scenario: A report under a regular file
+
+- **WHEN** a user runs `seizurecheck --json <regular file>/report.json missing.mp4`
+- **THEN** standard error names no `.seizurecheck-partial` file

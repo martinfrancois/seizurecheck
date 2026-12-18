@@ -36,9 +36,12 @@ FPA v3.5, v2.5 for SD tape
 - Modes, per [hardingtest.com's FAQ](https://www.hardingtest.com/#headingEight): "Ofcom/ITC",
   "Japan/NAB 2006 (Japan Only)" and "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)".
   The HD manual 3.6.0 treats Ofcom and ITU as one mode. "Japan NAB 2006" is the 2006 Japanese text,
-  without the 2020 HDR rules. Neither Harding page says what NAB stands for, so the README's
-  comparison gives the mode as their page names it, "Japan (NAB)", rather than as NHK/JBA (checked
-  2026-12-09).
+  without the 2020 HDR rules. Neither Harding page says what NAB stands for. NAB, the National
+  Association of Commercial Broadcasters in Japan, is the former English name of the JBA, which
+  publishes the guideline with NHK ([ABU member page,
+  archived](https://web.archive.org/web/20240527221510/https://www.abu.org.my/portfolio-item/the-japan-commercial-broadcasters-association/)).
+  The README's comparison keeps the name their page uses, "Japan (NAB)", and a footnote says that
+  it is the 2006 edition of the NHK/JBA guideline (checked 2026-12-18).
 - Method, from its manuals and FAQ: per-pixel transitions of at least 20 cd/m2 "after compensation
   for motion and noise", then a search for the opposing transition; a per-pixel count of transitions
   in the most recent second; the verdict looks at "the most active 25% of the image frame"; all
@@ -243,7 +246,7 @@ should be.
 
 ## What a user gets from each tool
 
-Checked on 2026-12-09 at each tool's own page, repository or manual, for the comparison in the
+Checked on 2026-12-18 at each tool's own page, repository or manual, for the comparison in the
 [README](../../README.md#choosing-a-tool). The README's table
 is a short extract of this section: a change to one changes the other in the same pull request.
 Prices are those the pages state, without VAT.
@@ -274,9 +277,9 @@ Prices are those the pages state, without VAT.
   analyser's source is available. A search on 2026-12-07 of hardingfpa.com, hardingtest.com and
   onlineflashtest.com, of GitHub's repositories and code (HardingFPA, Harding FPA, hardingtest,
   onlineflashtest) and of GitLab's projects found no published source, and a search of GitHub's
-  repositories and GitLab's projects for the same names on 2026-12-09 found none either, so the
-  README gives all three "❌&nbsp;No" for open source: open source means the source is published
-  under an open licence.
+  repositories and GitLab's projects for the same names on 2026-12-09 and again on 2026-12-18 found
+  none either, so the README gives all three "❌&nbsp;No" for open source: open source means the
+  source is published under an open licence.
 - **PEAT 1.6** (Trace Center). [Free](https://trace.umd.edu/peat/), Windows only, reads AVI, and
   states that it applies WCAG 2.0 Success Criterion 2.3.1. Its
   [user guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/), in its
@@ -302,7 +305,7 @@ Prices are those the pages state, without VAT.
   "Copy report" saves as text. Its
   [README](https://github.com/rajathtirumangalam/flashlint/blob/3369d37f1fc1695ef79d342b2a48027c8d6e7a41/README.md?plain=1#L55)
   says it "has not been validated against clinical data or the official PEAT or Harding FPA tools".
-- **Formats in the README's "Reads" column** (checked 2026-12-09). HardingFPA Desktop: MXF, MOV,
+- **Formats in the README's "Reads" column** (checked 2026-12-18). HardingFPA Desktop: MXF, MOV,
   AVI and MP4. PEAT: AVI; its user guide, section 9, asks for "AVI file format (uncompressed, or
   compressed with a codec that's installed on your computer)", and under Wine compression changed
   near-limit verdicts (issue 484), so the README gives the guide's own words. OnlineFlashTest.com:
@@ -311,9 +314,22 @@ Prices are those the pages state, without VAT.
   "formats your browser can play", MP4 with H.264 or WebM working best. EA IRIS's README names no
   format; its `vcpkg.json` builds OpenCV with FFmpeg, and its test videos are MP4 and AVI, so the
   README gives "None named; its tests use MP4, AVI". HardingTest.com's home page, FAQ and pricing
-  page name no format, only lengths from under 2 minutes to 4 hours, so the README gives "?".
+  page name no format, only lengths from under 2 minutes to 4 hours. The "Accepted Formats" panel
+  of its [sign-up page](https://hardingtest.com/sign-up) does (checked 2026-12-18): AVI, MOV, MPG,
+  MPEG, M2V, MP4, VOB, WMV, MXF, FLV, QT, PS, 3GP, MKV and M2TS, DPP MXF OP1a included, so the
+  README names five of them and links the page. The page is drawn by a script, so its
+  [archived copy](https://web.archive.org/web/20261218004144/https://hardingtest.com/sign-up)
+  keeps the page but not necessarily the panel; the text is in the site's script bundle
+  `8169-0b2596736416a787.js` of build `U2Jll-a-xW7NfS-BIzmbJ`. The panel also names:
+  - codecs: Apple ProRes, DNxHD, AVC-Intra, H.264, H.265 (HEVC), MPEG-1/2, DV, DVCPRO and MJPEG.
+    AV1 is rejected at upload, also inside an MP4 or MKV file;
+  - frame sizes from 320 by 240 to 8192 by 4320, portrait video rotated automatically, an aspect
+    ratio from 1:1 to 3:1 and an even analysis height. 4K and 8K need the matching analyser
+    licence;
+  - frame rates of 23.976, 24, 25, 29.97, 30, 59.94 and 60 interlaced, and 23.976, 24, 25, 29.97,
+    30, 50, 59.94, 60, 90 and 120 progressive. Rates are checked against these values.
 - **Pass certificates of PEAT and Flash Lint.** Neither PEAT's pages nor Flash Lint's README and
-  live tool offer a certificate (checked 2026-12-09), so the README gives both "❌&nbsp;No".
+  live tool offer a certificate (checked 2026-12-18), so the README gives both "❌&nbsp;No".
 - **Video Audit.** Its [free tool](https://video-audit.com/free-tool) runs in the browser:
   "Processing runs locally in your browser. Video data never leaves your device." It needs "No
   account, signup, or credit card", takes MP4, MOV, WEBM, MKV, AVI and M4V files "Up to ~1 GB

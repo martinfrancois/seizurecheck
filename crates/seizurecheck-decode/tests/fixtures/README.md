@@ -240,9 +240,12 @@ It works in three steps:
    `unproven-` files that name a range comment join a narrow-range Motion JPEG stream, whose
    pictures carry the comment `CS=ITU601`, and a full-range one, in both orders. The
    `colour-description-twice` files, `colour-chunks-twice.mkv` and `range-comment-twice.avi` join
-   two streams whose headers describe the colours alike. The files named `h264-in-mxf-` and
-   `avc-intra-`, the two `h264-long-gop` files and three `unproven-` files test the sequence
-   parameter set FFmpeg makes up for an H.264 stream in MXF or MOV that is 1920, 1440, 1280 or
+   two streams whose headers describe the colours alike. `still-written-twice.png` is
+   `still.png` written twice into one file, so a second PNG starts at byte 134, the first
+   file's length.
+   The files named `h264-in-mxf-` and `avc-intra-`, the two `h264-long-gop` files and three
+   `unproven-` files test the sequence parameter set FFmpeg makes up for an H.264 stream in MXF
+   or MOV that is 1920, 1440, 1280 or
    960 pixels wide, which states the full range and BT.709. The six `h264-in-mxf-` files are
    lossless streams of the test picture at 32 lines, one for each made-up set, with sets of
    their own that state the narrow range. `h264-long-gop.mxf` has P and B frames at 1920 by 1080,

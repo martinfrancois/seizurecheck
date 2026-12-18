@@ -9,6 +9,7 @@ the specifications are under [openspec/](../openspec/).
   [reading the output](reading-the-output.md).
 - To know what a pass does not cover, read
   [what a pass does not cover](what-a-pass-does-not-cover.md).
+- To change a video until each failure passes, read [fixing a failure](fixing-a-failure.md).
 - For the words the output uses, such as transition, critical difference or interpretation, see
   the [glossary](../CONTEXT.md).
 - To learn how seizurecheck measures a flash and turns the measurement into a verdict, read the
@@ -360,7 +361,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
-- [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners
+- [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners, narrowed by ADR 0410
+- [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree
 - [ADR 0377](adr/0377-optimise-development-builds-of-the-cli-and-its-dependencies.md) records why the CLI and its dependencies use optimisation level one during development
 - [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
@@ -465,10 +467,12 @@ The program:
   the command takes one file, and options for rule sets, viewing and reports, narrowed by ADR 0356,
   ADR 0369 and ADR 0370
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
-  a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336
-  and ADR 0356
+  a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
+  ADR 0356 and ADR 0413
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
   the report is written to a new temporary file beside its destination
+- [ADR 0413](adr/0413-a-report-path-is-checked-before-the-file-is-read.md): a report path whose
+  directory takes no file is refused before the file to check is read
 - [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
   HTML report without being asked, in the working directory or else the temporary directory, and
   `--no-html` turns it off, narrowed by ADR 0362
@@ -508,7 +512,10 @@ The program:
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
-  narrowed by ADR 0355 and ADR 0362
+  narrowed by ADR 0355, ADR 0362 and ADR 0409
+- [ADR 0409](adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md): a range that ends
+  after the end of the file checks to the end and states the end of the file, while a range that
+  starts after it still gets no verdict
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md): the first name, superseded by ADR 0328
 - [ADR 0328](adr/0328-the-name-is-seizurecheck.md): the name is seizurecheck, with the tagline "find
@@ -747,6 +754,9 @@ Platform, language and decoding:
 - [ADR 0313](adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md):
   an animated PNG whose chunks before its first frame do not fit FFmpeg's first probe is opened
   with FFmpeg's APNG reader, found by the test of that reader's probe over the whole file
+- [ADR 0412](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md):
+  a PNG file that holds a second PNG after the first one's `IEND` chunk is refused with the
+  byte where the second PNG starts
 - [ADR 0230](adr/0230-an-asf-file-whose-packets-hold-more-frames-than-ffmpeg-reads-gets-no-verdict.md):
   an ASF file whose data packets hold more frames of the video than FFmpeg reads, as files of
   GStreamer's `asfmux` can, gets no verdict, and FFmpeg's `asf_o` reader is not taken;
@@ -851,7 +861,10 @@ How the work is run:
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
   the public repository requires the three platform jobs before a merge, narrowed by ADR 0373
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
-  run the checks in parts side by side, and `Check on <os>` passes when every part passed
+  run the checks in parts side by side, and `Check on <os>` passes when every part passed,
+  narrowed by ADR 0411
+- [ADR 0411](adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md):
+  the unit tests of the core run in a part of their own on every platform
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
 - [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files

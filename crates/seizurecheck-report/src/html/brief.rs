@@ -189,10 +189,15 @@ pub(crate) fn stated(condition: &ViewingCondition) -> String {
 /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
 pub(crate) fn time_range(range: TimeRange) -> String {
     format!(
-        "{}–{} only, read from {}; the verdicts say nothing about the rest of the file, and a \
+        "{}–{} only{}, read from {}; the verdicts say nothing about the rest of the file, and a \
          check of the whole file can differ in this range",
         format::time(range.from),
         format::time(range.to),
+        if range.ends_at_the_file_end {
+            ", where the file ends"
+        } else {
+            ""
+        },
         format::time(range.from.saturating_sub(range.margin_before))
     )
 }

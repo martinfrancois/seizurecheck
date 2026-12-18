@@ -33,12 +33,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  passed-run:
+    # A push to main whose tree a run of a pull request or a manual run already passed on all
+    # three platforms takes that run's results instead of checking the same tree again. Without
+    # it, every merge holds four of the five macOS runners for 20 minutes or more. See
+    # docs/adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md
+    name: Find a run that passed this tree
+    if: github.event_name == 'push'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # When the script finds no such run, or a call to GitHub fails, the output stays empty and
+      # every part runs.
+      - name: Find a run that passed this tree on every platform
+        id: find
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if run="$(ci/passed-run.sh "$GITHUB_SHA" "$BEFORE")"; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+
   part:
     # ci/check.sh divides the checks into parts, and each part runs on a runner of its own, so a
     # platform's checks take about as long as its longest part. The job `check` below reports
     # whether every part of a platform passed. See
     # docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
     name: Part ${{ matrix.part }} on ${{ matrix.os }}
+    needs: passed-run
+    # The job above runs only on a push. Skipped, it leaves no run, and every part runs.
+    if: ${{ !cancelled() && !needs.passed-run.outputs.run }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,11 +82,10 @@ jobs:
           # An ARM64 machine, so this job is also the evidence for ARM64.
           - macos-15
           - windows-2025
-        # The numbers `ci/check.sh parts` prints. The job `check` fails when one is missing here.
-        part: &parts [0, 1, 2, 3]
-        # Linux and Windows part 0 spend most of their time compiling and running the other crates.
-        # Run the remaining core tests alongside part 0 on their own runner.
-        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"ubuntu-24.04","part":"remainder"}]' || '[{"os":"ubuntu-24.04","part":"remainder"},{"os":"windows-2025","part":"remainder"}]') }}
+        # The parts `ci/check.sh parts` prints. The job `check` fails when one is missing here.
+        # The remainder holds the unit tests of the core, the test program slowest to compile. See
+        # docs/adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md
+        part: &parts [0, 1, 2, 3, remainder]
         # The condition reads the repository's visibility. On the public
         # repository it excludes nothing, so all three run on every event. On
         # a private one every hosted minute counts against a small monthly
@@ -151,8 +185,8 @@ jobs:
     # A main push that follows a PR leaves the five macOS runners available to the next PR
     # while its own Linux and Windows parts run. Every push keeps its native checks.
     name: Part ${{ matrix.part }} on ${{ matrix.os }}
-    needs: part
-    if: ${{ !cancelled() && github.event_name == 'push' && github.event.repository.visibility == 'public' }}
+    needs: [passed-run, part]
+    if: ${{ !cancelled() && !needs.passed-run.outputs.run && github.event_name == 'push' && github.event.repository.visibility == 'public' }}
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +201,7 @@ jobs:
     # required check that never reports. See
     # docs/adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md
     name: Check on ${{ matrix.os }}
-    needs: [part, main-macos]
+    needs: [passed-run, part, main-macos]
     # Also when a part failed or was cancelled, so that the required check reports a failure
     # instead of being skipped, which a ruleset counts as passed.
     if: always()
@@ -191,12 +225,13 @@ jobs:
           persist-credentials: false
 
       # Every part that `ci/check.sh parts` names must have passed on this platform, in the
-      # latest attempt of each job. A part missing from the matrix above fails here too.
+      # latest attempt of each job. A part missing from the matrix above fails here too. On a
+      # push that reuses an earlier run of the same tree, the parts of that run must have passed.
       - name: Check that every part passed on ${{ matrix.os }}
         env:
           GH_TOKEN: ${{ github.token }}
           OS: ${{ matrix.os }}
-          RUN: ${{ github.run_id }}
+          RUN: ${{ needs.passed-run.outputs.run || github.run_id }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?filter=latest" \
             --jq '.jobs[] | "\(.name)\t\(.conclusion)"' > jobs.tsv
@@ -216,3 +251,26 @@ jobs:
             fi
           done
           exit "$status"
+
+      # What ci/passed-run.sh looks for when this tree reaches main. The checked-out commit is
+      # the one the parts checked: on a pull request, its merge with the base branch. The name
+      # holds the tree, so that a run of another tree cannot be taken for this one.
+      - name: Name the tree that passed on ${{ matrix.os }}
+        id: tree
+        if: ${{ !needs.passed-run.outputs.run }}
+        env:
+          OS: ${{ matrix.os }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "Run $GITHUB_RUN_ID passed $tree on $OS." > passed.txt
+
+      # A second attempt of the job replaces the artifact of the first instead of failing on it.
+      - name: Record that the tree passed on ${{ matrix.os }}
+        if: ${{ !needs.passed-run.outputs.run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passed-${{ matrix.os }}-${{ steps.tree.outputs.tree }}
+          path: passed.txt
+          if-no-files-found: error
+          overwrite: true
