@@ -16,6 +16,10 @@ of its own.
 Narrowed by [ADR 0416](0416-an-agent-merges-only-when-martinfrancois-says-so.md): an agent
 merges a pull request, or arms its auto-merge, only under the three conditions that record names.
 
+Narrowed by [ADR 0417](0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md):
+several ready pull requests can land together through one integration pull request that passes the
+same rule.
+
 ## Context and Problem Statement
 
 While the repository was private, hosted minutes were scarce, so the macOS and Windows jobs of
