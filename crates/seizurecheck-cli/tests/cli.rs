@@ -193,6 +193,26 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
     ] {
         assert!(help.contains(option), "{option} is missing from:\n{help}");
     }
+    // Both effects of the viewing condition: the flash windows of WCAG and the Trace proposal,
+    // and the band of stripe widths of the four rule sets with a pattern rule. The help wraps
+    // at 100 columns, so compare it with its whitespace folded to one space.
+    let folded = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        folded.contains(
+            "Without --shown-at, --screen and --distance, every rule set assumes the video \
+             fills a display of 1920 by 1080 CSS pixels: WCAG and the Trace proposal for their \
+             flash windows, and the four rule sets with a pattern rule for the band of stripe \
+             widths they count, seen from 3.2 to 9 picture heights."
+        ),
+        "{help}"
+    );
+    assert!(
+        folded.contains(
+            "--shown-at, or a stated screen and distance, moves both the flash windows and the \
+             band of stripe widths the pattern rules count."
+        ),
+        "{help}"
+    );
     assert!(help.contains("FFmpeg"), "{help}");
     assert!(help.contains("LGPL"), "{help}");
 }

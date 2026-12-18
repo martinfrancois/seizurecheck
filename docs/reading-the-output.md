@@ -455,27 +455,34 @@ the rest of the file: a file whose range passes can fail elsewhere. The summary 
 after its first line, the HTML report near its top, and the JSON report in its `time_range`, which is null
 for a check of the whole file.
 
-seizurecheck reads a little more than the range: a margin before it, so that the flashes and patterns
-just before the range count, and for the Trace Center proposal 20 ms after it. The margin before is
-the longest that one of the rule sets you check looks back. Each looks back over the second in which
-it counts transitions, the second for which a pixel keeps the direction of its last transition, and
-the time a transition at its start looks back over. ISO 9241-391 adds the time within which fast
-flashes merge, and the Trace Center proposal the 20 ms within which changes must be in step. The
-NHK/JBA guideline adds the longest flashing its relaxed tier allows and one more second. ITU-R
-BT.1702-3, Ofcom and ISO 9241-391 add the five seconds their extended-flashing warning looks back
-over, which makes theirs the longest. The JSON report gives both margins in its `time_range`, and
-the summary and the HTML report say where the reading began. Nothing found in a margin is reported.
-A failure or a warning that goes on across an edge of the range is reported for the part inside it.
-seizurecheck decides whether a pattern draws a warning over every frame it read. A pattern that began in
-the margin can therefore draw a warning for its part inside the range.
+Under WCAG 2.3.1 and the four broadcast rule sets (ISO 9241-391, ITU-R BT.1702-3, Ofcom and
+NHK/JBA), seizurecheck analyses every frame from the start of the file up to the end of the range,
+and so does every check that includes one of them, the default among them. A transition in these
+rule sets can start at a turning point of any age, so a flash in the range is counted as it is in a
+check of the whole file only when the frames from the start are analysed. A check of a range late in
+a long file therefore takes about as long as decoding and analysing the file up to the end of that
+range.
 
-The verdict for a range is the verdict a video would get that holds only the frames seizurecheck read,
-from the start of the margin before to the end of the margin after. The margin before is long
-enough for a flash in the range to count as it does in a check of the whole file. A count looks
-back one second, and each change in that second looks back one more second, to see whether it
-continues a change in the same direction. seizurecheck forgets a pixel's last change after that
-second, so nothing older than the margin decides a flash. A flash failure in the range is then
-the one a check of the whole file reports on the same frames.
+Only the Trace Center 2024 proposal on its own can start later than the file's start: it reads a
+margin before the range, so that the flashes just before it count. Any check that includes the Trace
+Center proposal, as the default does, also reads up to 20 ms after the range. The margin before is
+the longest that the Trace Center proposal looks back. It looks back over the second in which it
+counts transitions, the second for which a pixel keeps the direction of its last transition, the
+time a transition at its start looks back over, the 15 ms within which fast flashes merge, and the
+20 ms within which changes must be in step. The JSON report gives both margins in its `time_range`,
+and the summary and the HTML report say where the reading began. When the reading began at the
+file's start, `margin_before` reaches back to the first frame. Nothing found before the range is
+reported. A failure or a warning that goes on across an edge of the range is reported for the part
+inside it. seizurecheck decides whether a pattern draws a warning over every frame it read. A
+pattern that began before the range can therefore draw a warning for its part inside the range.
+
+The verdict for a range is the verdict a video would get that holds only the frames seizurecheck
+read, from where the reading began to the end of the margin after. For the Trace Center proposal on
+its own, the margin before is long enough for a flash in the range to count as it does in a check
+of the whole file: a count looks back one second, and each change in that second looks back one
+more second to see whether it continues a change in the same direction. seizurecheck forgets a
+pixel's last change after that second, so nothing older than that margin decides a flash under that
+rule set.
 
 A check of the whole file can still give another result at an edge of the range. A failure that
 goes on across an edge is reported for the part inside, with its area taken over those frames. A
@@ -484,19 +491,18 @@ the range is not in the range's report. A
 pattern that appears less than 0.5 s before the end of the frames seizurecheck read can get a
 short-pattern warning in the range, where the whole file shows it for longer and fails it after
 the range. An uncounted pattern that appears there gets no warning in the range, where the whole
-file warns once it has lasted 0.5 s. The margin before is the widest any rule set you check needs,
-so seizurecheck reads more when you check other rule sets with it, and a pattern warning at the start
-of the range can change with that.
+file warns once it has lasted 0.5 s.
 
 On the real footage, each of 26 ranges reports the failures and warnings the whole file has on
 its frames, see `docs/reference-set/real-footage.md`. To know the file's verdict, check the whole
 file.
 
-The frames before the range are decoded and skipped, so a check of a range near the end of a long
-file still takes the time to decode the file up to there. Decoding stops after the margin and the
-few frames the decoder reads ahead, so seizurecheck does not see damage later in the file, and the
-JSON report gives no duration for the file. A range that ends where it starts or before, or that
-starts or ends after the end of the file, gets no verdict and exit code 2.
+Under the Trace Center proposal on its own, the frames before the margin are decoded and skipped, so
+a check of a range near the end of a long file still takes the time to decode the file up to there.
+Whatever the rule sets, decoding stops after the range, any margin after it and the few frames the
+decoder reads ahead, so seizurecheck does not see damage later in the file, and the JSON report
+gives no duration for the file. A range that ends where it starts or before, or that starts or ends
+after the end of the file, gets no verdict and exit code 2.
 
 ## How many threads the analysis takes
 

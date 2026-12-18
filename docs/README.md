@@ -78,6 +78,8 @@ UNVERIFIED marks.
   interpretation, analytic error bound and a standalone table-certificate generator
 - [Linear transfer](research/linear-transfer.md): why the linear tag alone does not establish a
   display-light model
+- [The colour tags issue 15 still refuses](research/remaining-colour-refusals.md): each remaining
+  primaries, transfer and matrix code with the clause that defines it and why it has no verdict
 - [Red flash definitions](research/red-flash-definitions.md): how standards and tools define a red
   flash
 - [Flash measurement details](research/flash-measurement-details.md): what the standards leave open
