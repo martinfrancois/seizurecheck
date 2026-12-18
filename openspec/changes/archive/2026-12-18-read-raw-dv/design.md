@@ -11,7 +11,9 @@
 **Goals:**
 
 - Read raw DV.
-- Show that the three common DV formats decode from each container they come in.
+- Show that DV25 PAL decodes from raw DV, MOV and AVI, and DVCPRO50 and DVCPRO HD 1080 from MOV
+  and AVI.
+- Note that a raw DV file states no length, as an elementary stream does.
 
 **Non-Goals:**
 
@@ -23,7 +25,12 @@
 - `dv` joins the list. In FFmpeg 9.0.3, `libavformat/dv.c` reads only from the file it was given:
   it calls neither `io_open` nor `avio_open`, and none of the project's FFmpeg patches touch it.
 - The fixtures scale the 64 by 32 test picture up to the sizes DV allows, because the DV encoder
-  takes no other size. Each holds one frame, because a DV frame is 144,000 bytes and more.
+  takes no other size. Each holds one frame, because a PAL DV25 frame is 144,000 bytes and the
+  others are larger.
+- `dv` joins `LENGTH_UNSTATED`. A raw DV file is a run of frames without a header that states how
+  many there are, so a file cut at a frame boundary reads as a complete, shorter video, as
+  [ADR 0217](../../../../docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md)
+  says of elementary streams.
 
 ## Risks / Trade-offs
 

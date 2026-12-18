@@ -87,6 +87,15 @@ fn a_stream_cut_where_the_order_shows_nothing_still_names_the_format() {
 }
 
 #[test]
+fn a_raw_dv_file_gets_the_note() {
+    // Raw DV is a run of frames without a header that states how many there are.
+    assert_eq!(
+        unstated_length("dv25-pal.dv"),
+        Some(UnstatedLength::default())
+    );
+}
+
+#[test]
 fn a_format_that_states_its_length_gets_no_note() {
     for name in ["h264-420-8-bt709.mp4", "h264-missing-frame.mkv"] {
         assert_eq!(unstated_length(name), None, "{name}");

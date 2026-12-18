@@ -101,10 +101,10 @@ pub(crate) const CONTAINERS: [&str; 24] = [
 const TIMED_BY_THE_FRAME_RATE: [&str; 3] = ["h264", "hevc", "obu"];
 
 /// FFmpeg's names for the readers of formats that state neither the length of the video nor its
-/// number of frames: elementary streams, and MPEG transport and program streams. A file of
-/// these cut at a frame boundary reads as a complete, shorter video. Why:
+/// number of frames: elementary streams, MPEG transport and program streams, and raw DV. A file
+/// of these cut at a frame boundary reads as a complete, shorter video. Why:
 /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`.
-const LENGTH_UNSTATED: [&str; 7] = [
+const LENGTH_UNSTATED: [&str; 8] = [
     "h264",
     "hevc",
     "obu",
@@ -112,6 +112,7 @@ const LENGTH_UNSTATED: [&str; 7] = [
     MPEG4_ELEMENTARY_STREAM,
     "mpegts",
     "mpeg",
+    "dv",
 ];
 
 /// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their

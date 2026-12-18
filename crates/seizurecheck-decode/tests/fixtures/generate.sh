@@ -368,7 +368,8 @@ encode wmv2.asf yuv420p 64x32 3 -c:v wmv2 -q:v 4 -f asf                        #
 encode mpeg2.mxf yuv420p 64x32 3 -c:v mpeg2video -q:v 2 -f mxf                 # mxf
 # DV holds only the picture sizes of its formats, so the test picture is scaled up to them: DV25
 # PAL is 720 by 576 in 4:2:0, DVCPRO50 the same size in 4:2:2, and DVCPRO HD 1080 is 1280 by 1080
-# in 4:2:2. A DV frame has a fixed size of 144,000 bytes and more, so each file holds one frame.
+# in 4:2:2. A PAL DV25 frame is 144,000 bytes and the others are larger, so each file holds one
+# frame.
 for dv in dv25-pal:720x576:yuv420p dvcpro50-pal:720x576:yuv422p dvcprohd-1080:1280x1080:yuv422p; do
   IFS=: read -r name dv_size dv_format <<<"$dv"
   for container in mov avi; do

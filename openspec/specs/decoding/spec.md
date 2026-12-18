@@ -802,10 +802,10 @@ undamaged. ADR 0080 and ADR 0202 in `docs/adr/` name the cases.
 ### Requirement: A hole in display order near the end of a stream that states no length
 
 The decoder SHALL note that a file states no length: an elementary stream, an MPEG transport or
-program stream, or an AVI, IVF, FLV or ASF file whose writer left it out. For an H.264, HEVC or
-MPEG video stream of such a file decoded to its end, it SHALL also note how many pictures a hole
-in display order near the end leaves out, where its steps are even everywhere else. ADR 0217
-and ADR 0222 in `docs/adr/` say why.
+program stream, a raw DV file, or an AVI, IVF, FLV or ASF file whose writer left it out. For an
+H.264, HEVC or MPEG video stream of such a file decoded to its end, it SHALL also note how many
+pictures a hole in display order near the end leaves out, where its steps are even everywhere
+else. ADR 0217 and ADR 0222 in `docs/adr/` say why.
 
 #### Scenario: A stream cut after a picture shown later
 
@@ -818,6 +818,11 @@ and ADR 0222 in `docs/adr/` say why.
 
 - **WHEN** the same streams are decoded whole
 - **THEN** the decoder notes that the file states no length, and no hole
+
+#### Scenario: A raw DV file
+
+- **WHEN** a raw DV file is decoded
+- **THEN** the decoder notes that the file states no length
 
 #### Scenario: A format that states its length
 

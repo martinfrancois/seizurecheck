@@ -152,7 +152,8 @@ pub struct EmptyFrameSlots {
 
 /// What the end of a file shows when the decoder has no verified total length or frame count
 /// for the selected video stream. The decoder notes it for elementary streams, MPEG transport
-/// or program streams, AVI, IVF, FLV and ASF written without a length, and fragmented MP4.
+/// or program streams, raw DV, AVI, IVF, FLV and ASF written without a length, and fragmented
+/// MP4.
 /// A cut at a frame boundary can leave a file that reads as a complete, shorter video. Why:
 /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,
 /// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,
