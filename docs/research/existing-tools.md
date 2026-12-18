@@ -314,7 +314,20 @@ Prices are those the pages state, without VAT.
   "formats your browser can play", MP4 with H.264 or WebM working best. EA IRIS's README names no
   format; its `vcpkg.json` builds OpenCV with FFmpeg, and its test videos are MP4 and AVI, so the
   README gives "None named; its tests use MP4, AVI". HardingTest.com's home page, FAQ and pricing
-  page name no format, only lengths from under 2 minutes to 4 hours, so the README gives "?".
+  page name no format, only lengths from under 2 minutes to 4 hours. The "Accepted Formats" panel
+  of its [sign-up page](https://hardingtest.com/sign-up) does (checked 2026-12-18): AVI, MOV, MPG,
+  MPEG, M2V, MP4, VOB, WMV, MXF, FLV, QT, PS, 3GP, MKV and M2TS, DPP MXF OP1a included, so the
+  README names five of them and links the page. The page is drawn by a script, so its
+  [archived copy](https://web.archive.org/web/20261218004144/https://hardingtest.com/sign-up)
+  keeps the page but not necessarily the panel; the text is in the site's script bundle
+  `8169-0b2596736416a787.js` of build `U2Jll-a-xW7NfS-BIzmbJ`. The panel also names:
+  - codecs: Apple ProRes, DNxHD, AVC-Intra, H.264, H.265 (HEVC), MPEG-1/2, DV, DVCPRO and MJPEG.
+    AV1 is rejected at upload, also inside an MP4 or MKV file;
+  - frame sizes from 320 by 240 to 8192 by 4320, portrait video rotated automatically, an aspect
+    ratio from 1:1 to 3:1 and an even analysis height. 4K and 8K need the matching analyser
+    licence;
+  - frame rates of 23.976, 24, 25, 29.97, 30, 59.94 and 60 interlaced, and 23.976, 24, 25, 29.97,
+    30, 50, 59.94, 60, 90 and 120 progressive. Rates are checked against these values.
 - **Pass certificates of PEAT and Flash Lint.** Neither PEAT's pages nor Flash Lint's README and
   live tool offer a certificate (checked 2026-12-09), so the README gives both "❌&nbsp;No".
 - **Video Audit.** Its [free tool](https://video-audit.com/free-tool) runs in the browser:

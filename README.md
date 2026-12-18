@@ -99,8 +99,7 @@ Before you rely on a result:
 ## Choosing a tool
 
 Each cell about another tool comes from that tool's own pages and repository, checked on
-2026-12-09, and "Open source" also from a search of GitHub and GitLab; "?" means the pages do not
-say. The [sources](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) give each
+2026-12-09, and "Open source" also from a search of GitHub and GitLab. The [sources](docs/research/existing-tools.md#what-a-user-gets-from-each-tool) give each
 tool's formats; please [report a cell](https://github.com/martinfrancois/seizurecheck/issues) that is wrong
 or out of date.
 
@@ -112,7 +111,7 @@ Bold marks every Yes, the widest platform coverage and the most rule sets.
 | [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
 | [PEAT 1.6](https://trace.umd.edu/peat/) | **✅&nbsp;Yes**&nbsp;¹ | ❌&nbsp;No | Installed: Windows | AVI, uncompressed or with a codec installed on the computer | 1: WCAG | ❌&nbsp;No |
 | [EA IRIS](https://github.com/electronicarts/IRIS) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: cross-platform | None named; its tests use MP4, AVI | 0: none named | ❌&nbsp;No |
-| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | ? | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
+| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | MP4, MOV, MXF, AVI, MKV, [10&nbsp;more, no&nbsp;AV1](https://hardingtest.com/sign-up) | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
 | [OnlineFlashTest.com](https://www.onlineflashtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | MXF, MOV, [others through FFmpeg or DirectShow](https://www.onlineflashtest.com/AcceptedFormats.aspx) | 1: Ofcom | **✅&nbsp;Yes** |
 | [Video Audit](https://video-audit.com/free-tool) | **✅&nbsp;Yes**&nbsp;² | ❌&nbsp;No | **In the browser, no upload**&nbsp;² | MP4, MOV, WebM, MKV, AVI, M4V | 4: WCAG, Trace 2024 proposal, Ofcom, NHK/JBA | ❌&nbsp;No&nbsp;² |
 | [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | **In the browser, no upload** | What your browser plays | 1: WCAG | ❌&nbsp;No |
