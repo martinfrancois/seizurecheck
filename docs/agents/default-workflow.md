@@ -173,13 +173,22 @@ or empty review is not approval. Fix justified findings and rerun the affected c
 the next round. Record the engine, rounds and outcomes in the pull request.
 
 When the review ends in agreement, the complete local `ci/run` passes on the pull request's own
-final commit and the three required checks of `ci.yml` pass on GitHub, the pull request's author
-merges. An outside contributor's pull request is merged by the maintainer or an agent working for
-him, under the rule in [Pull requests from outside
-contributors](#pull-requests-from-outside-contributors). A check of a branch that combines several
-pull requests counts for none of them. Rebase onto `main` first if it moved, and rerun `ci/run`; the
-ruleset on `main` refuses a branch that is behind it. Merge by rebase or squash. GitHub's auto-merge
-may be armed, because the ruleset holds the merge until the three checks pass
+final commit and the three required checks of `ci.yml` pass on GitHub, the pull request is ready.
+An agent merges it only when one of these holds, and otherwise reports it as ready and asks
+martinfrancois ([ADR 0416](../adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)):
+
+- he said to merge it in the current task;
+- it is a dependency update, which follows [Dependencies](dependencies.md);
+- it is part of a skill he invoked in the current task whose instructions say to merge, such as
+  full send, takeover or a GitHub sweep.
+
+An instruction from an earlier task, a memory or a note in a repository never counts as his go.
+An outside contributor's pull request follows the same rule, as [Pull requests from outside
+contributors](#pull-requests-from-outside-contributors) says. A check of a branch that combines
+several pull requests counts for none of them. Rebase onto `main` first if it moved, and rerun
+`ci/run`; the ruleset on `main` refuses a branch that is behind it. Merge by rebase or squash. An
+agent that may merge may arm GitHub's auto-merge, because the ruleset holds the merge until the
+three checks pass
 ([ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)).
 A review that ends without agreement leaves the pull request open, with a comment that states
 both sides.
@@ -243,10 +252,11 @@ separate work, record it in an issue.
 - When a draft is ready for review, mark it ready with `gh pr ready <n>` without asking the
   contributor first.
 - Once the review fixes are pushed and the checks of [Review, then merge](#8-review-then-merge)
-  pass on the final commit, merge it without waiting for the maintainer or the contributor, and
-  without asking the contributor to review the agent's changes again. Merge only when you are at
+  pass on the final commit, don't ask the contributor to review the agent's changes again. Merge
+  only when [Review, then merge](#8-review-then-merge) allows it, and then only when you are at
   least 80% sure of all of these, meaning you would expect the maintainer to merge it as it stands
-  after your fixes in at least four of five such cases:
+  after your fixes in at least four of five such cases. Otherwise the same bar decides whether you
+  recommend that martinfrancois merge it:
   - It breaks no existing behaviour.
   - It does what its linked issue needs, not only what its description promises. A small fix
     without an issue does what its description says, and that is worth doing.
@@ -258,9 +268,10 @@ separate work, record it in an issue.
     less secure or harder to maintain, without a benefit that outweighs it.
   - It contains nothing malicious, checked again on the final commit.
 
-  Before merging, comment with the confidence and the evidence for it: the review rounds, the
-  checks and the issue or problem it matches. Below 80%, leave it unmerged and ask the maintainer to look at the
-  code, naming what makes you unsure, in a pull request comment that mentions `@martinfrancois`.
+  Before merging or recommending a merge, comment with the confidence and the evidence for it: the
+  review rounds, the checks and the issue or problem it matches. Below 80%, leave it unmerged and
+  ask the maintainer to look at the code, naming what makes you unsure, in a pull request comment
+  that mentions `@martinfrancois`.
 - `I understand and reviewed the change` stays the contributor's, even though you may edit the
   rest of the description.
 
