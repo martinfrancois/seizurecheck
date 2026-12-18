@@ -585,6 +585,15 @@ the new table for `digests.txt`. Before you replace the table, read `git diff --
 A digest that changes without its file changing means the decoder changed, and that needs its
 own explanation in the pull request.
 
+## DV, DVCPRO50 and DVCPRO HD
+
+The seven `dv*` files hold one frame each of the test picture, scaled up to the sizes DV allows:
+DV25 PAL at 720 by 576 in 4:2:0 as raw DV and in MOV and AVI, DVCPRO50 at the same size in 4:2:2,
+and DVCPRO HD at 1280 by 1080 in 4:2:2, each in MOV and AVI. A DV frame has a fixed size, so they
+are 144 to 486 kB. FFmpeg 8.1.4 encoded them, because the Alpine repository no longer offers the
+8.1.3 that `generate.sh` pins. Run with 8.1.4, the script writes every other committed file byte
+for byte except the four MP4 files named under "Interlaced files measured as frames and as fields".
+
 ## Same-length FLV damage
 
 `damaged-flvmux-same-length-final-tag.flv` replaces the final frame tag tail with the

@@ -194,7 +194,7 @@ Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and
   editor or a screen recording.
 - An animation for a website or a game: GIF, animated WebP, APNG or AVIF.
 - Other video files: MKV, WebM, AVI, MXF, MPEG transport and program streams (TS, MPG), FLV, ASF,
-  Ogg, NUT and IVF.
+  Ogg, NUT, IVF and raw DV.
 - Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 and MPEG-4 Part 2 streams.
 
 A still PNG, JPEG or WebP image opens, but with one frame it has no flashes to count, so

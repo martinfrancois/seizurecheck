@@ -526,6 +526,39 @@ fn the_linked_ffmpeg_is_the_one_of_the_pinned_build() {
 }
 
 #[test]
+fn dv_dvcpro50_and_dvcpro_hd_are_read_from_raw_dv_mov_and_avi() {
+    let mov = "mov,mp4,m4a,3gp,3g2,mj2";
+    let cases = [
+        ("dv25-pal.dv", "dv", "yuv420p", (720, 576)),
+        ("dv25-pal.mov", mov, "yuv420p", (720, 576)),
+        ("dv25-pal.avi", "avi", "yuv420p", (720, 576)),
+        ("dvcpro50-pal.mov", mov, "yuv422p", (720, 576)),
+        ("dvcpro50-pal.avi", "avi", "yuv422p", (720, 576)),
+        ("dvcprohd-1080.mov", mov, "yuv422p", (1280, 1080)),
+        ("dvcprohd-1080.avi", "avi", "yuv422p", (1280, 1080)),
+    ];
+    for (name, container, pixel_format, size) in cases {
+        let mut video = open(name, &once());
+        let info = video.info();
+        assert_eq!(
+            (
+                info.container.as_str(),
+                info.codec.as_str(),
+                info.pixel_format.as_str()
+            ),
+            (container, "dvvideo", pixel_format),
+            "{name}"
+        );
+        assert_eq!((info.format.width, info.format.height), size, "{name}");
+        let decoded = video
+            .by_ref()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
+        assert_eq!(decoded.len(), 1, "{name}");
+    }
+}
+
+#[test]
 fn every_container_on_the_list_is_read() {
     // One fixture per reader on the list of containers the decoder opens, by FFmpeg's name
     // for the reader, with the number of frames the file holds.
@@ -545,6 +578,7 @@ fn every_container_on_the_list_is_read() {
         ("h264.flv", "flv", 3),
         ("wmv2.asf", "asf", 3),
         ("mpeg2.mxf", "mxf", 3),
+        ("dv25-pal.dv", "dv", 1),
         ("theora.ogv", "ogg", 3),
         ("gif-transparent.gif", "gif", 3),
         ("apng-rgb-8.apng", "apng", 3),

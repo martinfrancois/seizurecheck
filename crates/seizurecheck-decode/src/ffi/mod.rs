@@ -68,7 +68,7 @@ unsafe extern "C" {}
 /// concatenation script, numbered picture files. An untrusted file must not make seizurecheck open
 /// files nobody named, so the list holds only containers that carry their video themselves.
 /// Why: `docs/adr/0079-only-listed-containers-are-opened.md`.
-pub(crate) const CONTAINERS: [&str; 23] = [
+pub(crate) const CONTAINERS: [&str; 24] = [
     "mov",
     "matroska",
     "webm",
@@ -85,6 +85,7 @@ pub(crate) const CONTAINERS: [&str; 23] = [
     "flv",
     "asf",
     "mxf",
+    "dv",
     "ogg",
     "gif",
     "apng",

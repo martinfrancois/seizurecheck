@@ -36,7 +36,7 @@ does not.
 
 * The decoder passes FFmpeg a list of demuxers: MP4 and QuickTime, Matroska and WebM, AVI, MPEG
   transport and program streams, bare MPEG video, H.264, HEVC and AV1 streams, IVF, NUT, FLV, ASF,
-  MXF, Ogg, GIF, APNG, animated WebP, and single WebP, PNG and JPEG pictures.
+  MXF, raw DV, Ogg, GIF, APNG, animated WebP, and single WebP, PNG and JPEG pictures.
 * A single picture is on the list although seizurecheck analyses no still images
   ([ADR 0026](0026-version-1-scope-files-in-verdicts-out.md)). The decoder hands it out as one
   frame, so its caller can tell a still image from a file in an unknown container and say
@@ -54,7 +54,7 @@ does not.
 * Good, because a playlist or a concatenation script is refused as a file that is no video.
 * Good, because the demuxers seizurecheck runs on untrusted input are a known set, and the fixtures
   hold a file for each.
-* Bad, because a real video in a container outside the list is refused: RealMedia, raw DV, GXF,
+* Bad, because a real video in a container outside the list is refused: RealMedia, GXF,
   AV1 in its Annex B form, for which the FFmpeg that makes the fixtures has no writer, and
   others. An addition is a name in the constant, a fixture and a test row, after a look at
   whether the demuxer opens other files.
