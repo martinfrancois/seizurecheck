@@ -22,7 +22,8 @@ license = "Apache-2.0"
 repository = "https://github.com/martinfrancois/seizurecheck"
 keywords = ["seizure", "epilepsy", "photosensitivity", "accessibility", "video-analysis"]
 categories = ["accessibility", "multimedia::video"]
-# Nothing is published to a registry before the first release.
+# Nothing is published to a registry before 1.0.0: the library crates have no stability promise.
+# See docs/adr/0406-the-library-crates-are-not-published-before-1-0-0.md
 publish = false
 
 [workspace.lints.rust]

@@ -1,5 +1,7 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 cargo() {
   printf '%s\n' "$*" >>"$CARGO_CALLS"
 }
@@ -19,14 +21,18 @@ part() {
   [ "$status" -eq 0 ]
 }
 
-@test "Windows runs the complete generated-fixture package on its remainder runner" {
-  part remainder windows-2025
+@test "Windows runs the complete generated-fixture package in part 1" {
+  part 1 windows-2025
   grep -Fxq 'test --locked -p seizurecheck-testgen' "$CARGO_CALLS"
   part 0 windows-2025
   grep -Fxq 'xtask fetch-ffmpeg' "$CARGO_CALLS"
   grep -Fxq 'clippy --locked --workspace --all-targets' "$CARGO_CALLS"
   grep -Fxq 'test --locked --workspace --exclude seizurecheck-core --exclude seizurecheck-testgen' "$CARGO_CALLS"
   grep -Fxq 'xtask smoke-test' "$CARGO_CALLS"
+  for shard in 2 3 remainder; do
+    part "$shard" windows-2025
+    run -1 grep -q 'seizurecheck-testgen' "$CARGO_CALLS"
+  done
 }
 
 @test "the unpartitioned check and the other platforms keep the generator in the workspace tests" {
@@ -38,15 +44,66 @@ part() {
   grep -Fxq 'test --locked --workspace' "$CARGO_CALLS"
 }
 
-@test "the Linux remainder takes the frame rate and motion pattern tests from part 2" {
-  for shard in 2 remainder; do
-    part "$shard" ubuntu-24.04
-    filters=$(grep '^test --locked -p seizurecheck-core --test pattern --' "$CARGO_CALLS")
-    [[ "$filters" != *' frame_rates::'* && "$filters" != *' motion::'* ]]
+# The part that runs the rest of the core on <platform>.
+rest_part() {
+  if [ "$1" = ubuntu-24.04 ]; then echo 1; else echo 0; fi
+}
+
+@test "every platform runs the unit tests of the core alone in the remainder" {
+  for platform in ubuntu-24.04 macos-15 windows-2025; do
+    part remainder "$platform"
+    [ "$(cat "$CARGO_CALLS")" = 'test --locked -p seizurecheck-core --lib' ]
   done
-  for platform in macos-15 windows-2025; do
-    part 2 "$platform"
+}
+
+@test "the rest of the core runs in part 0, on Linux in part 1, and nowhere else" {
+  for platform in ubuntu-24.04 macos-15 windows-2025; do
+    for shard in 0 1 2 3 remainder; do
+      part "$shard" "$platform"
+      if [ "$shard" != remainder ]; then
+        run -1 grep -q -- '--lib' "$CARGO_CALLS"
+      fi
+      if [ "$shard" = "$(rest_part "$platform")" ]; then
+        grep -Fxq 'test --locked -p seizurecheck-core --doc' "$CARGO_CALLS"
+        grep -q '^test --locked -p seizurecheck-core --test chroma ' "$CARGO_CALLS"
+        grep -q '^test --locked -p seizurecheck-core --test flash -- --skip ' "$CARGO_CALLS"
+        grep -q '^test --locked -p seizurecheck-core --test pattern -- --skip ' "$CARGO_CALLS"
+      else
+        run -1 grep -q -- '--doc\|--test chroma\|--test flash -- --skip\|--test pattern -- --skip' \
+          "$CARGO_CALLS"
+      fi
+    done
+  done
+}
+
+@test "every platform runs the frame rate and motion pattern tests in part 3" {
+  for platform in ubuntu-24.04 macos-15 windows-2025; do
+    part 3 "$platform"
     filters=$(grep '^test --locked -p seizurecheck-core --test pattern --' "$CARGO_CALLS")
-    [[ "$filters" == *' frame_rates::'* && "$filters" == *' motion::'* ]]
+    [[ "$filters" == *' -- frame_rates:: motion:: --skip '* ]]
+    for shard in 0 1 2; do
+      part "$shard" "$platform"
+      if [ "$shard" != 0 ]; then
+        # A group of its own, besides any skips.
+        grep -q '^test --locked -p seizurecheck-core --test pattern -- [^-]' "$CARGO_CALLS"
+      fi
+      # Linux part 0 runs no pattern test.
+      filters=$(grep '^test --locked -p seizurecheck-core --test pattern --' "$CARGO_CALLS" || true)
+      # Only to skip them.
+      selected=$(sed -E 's/--skip [^ ]+//g' <<<"$filters")
+      [[ "$selected" != *'frame_rates::'* && "$selected" != *'motion::'* ]]
+    done
+    # The rest of the core takes every pattern test no group names, so it must skip these two.
+    part "$(rest_part "$platform")" "$platform"
+    filters=$(grep '^test --locked -p seizurecheck-core --test pattern -- --skip' "$CARGO_CALLS")
+    [[ "$filters" == *' --skip frame_rates:: '* && "$filters" == *' --skip motion::'* ]]
+  done
+}
+
+@test "every platform has the same parts, ending in the remainder" {
+  for platform in '' ubuntu-24.04 macos-15 windows-2025; do
+    run bash "$check" parts $platform
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '0\n1\n2\n3\nremainder')" ]
   done
 }

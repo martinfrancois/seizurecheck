@@ -13,6 +13,9 @@ conforming to WCAG 2.2 also conforms to 2.0 and 2.1.
 - Read on 2026-11-13 from the W3C pages. Quotes are short extracts from the W3C text.
 - seizurecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
   current red definition ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).
+- Success Criterion 2.3.1 is Level A. seizurecheck does not check 2.3.2 Three Flashes (Level AAA),
+  2.2.2 Pause, Stop, Hide (Level A) or 2.3.3 Animation from Interactions (Level AAA);
+  [issue 393](https://github.com/martinfrancois/seizurecheck/issues/393) would add 2.3.2 as a rule set.
 
 ## The criterion and its definitions (normative)
 

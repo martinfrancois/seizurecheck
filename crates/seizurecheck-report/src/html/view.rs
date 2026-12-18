@@ -450,6 +450,9 @@ fn notes(rule_set: &RuleSetResult) -> Vec<&'static str> {
     if !rule_set.pattern_rule {
         notes.push("The text has no pattern rule, so this verdict says nothing about patterns.");
     }
+    if rule_set.id == "wcag-2-3-1" {
+        notes.push("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.");
+    }
     notes.extend(verdict_under_lenient_readings(rule_set));
     notes
 }
@@ -704,9 +707,14 @@ pub(crate) fn time_range_note(range: TimeRange) -> String {
 pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
     [
         format!(
-            "Only part of the file was checked: from {} to {}.",
+            "Only part of the file was checked: from {} to {}{}.",
             format::time(range.from),
-            format::time(range.to)
+            format::time(range.to),
+            if range.ends_at_the_file_end {
+                ", where the file ends"
+            } else {
+                ""
+            }
         ),
         format!(
             "seizurecheck read from {}, so that the flashes and patterns just before the range \

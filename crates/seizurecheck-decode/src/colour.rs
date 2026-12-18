@@ -753,6 +753,124 @@ mod tests {
         );
     }
 
+    /// The tags [issue 15](https://github.com/martinfrancois/seizurecheck/issues/15) has
+    /// left. Each has no display or reconstruction model yet, see
+    /// `docs/research/remaining-colour-refusals.md`. Accepting one without its own decision
+    /// record and fixtures would make this test fail.
+    #[test]
+    fn the_tags_that_remain_refused_are_refused_by_name() {
+        let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
+        let unsupported = |property, tag: &str| DecodeError::UnsupportedColour {
+            property,
+            tag: tag.to_owned(),
+        };
+        for (tag, name) in [
+            (color::Primaries::Reserved0, "reserved"),
+            (color::Primaries::Reserved, "reserved"),
+            (color::Primaries::BT470M, "bt470m"),
+            (color::Primaries::Film, "film"),
+            (color::Primaries::SMPTE428, "smpte428"),
+            (color::Primaries::EBU3213, "ebu3213"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    primaries: Tag::Named(tag),
+                    ..UNTAGGED
+                }),
+                unsupported(ColourProperty::Primaries, name),
+                "{name}"
+            );
+        }
+        for (tag, name) in [
+            (color::TransferCharacteristic::Reserved0, "reserved"),
+            (color::TransferCharacteristic::Reserved, "reserved"),
+            (color::TransferCharacteristic::Linear, "linear"),
+            (color::TransferCharacteristic::Log, "log100"),
+            (color::TransferCharacteristic::LogSqrt, "log316"),
+            (color::TransferCharacteristic::IEC61966_2_4, "iec61966-2-4"),
+            (color::TransferCharacteristic::BT1361_ECG, "bt1361e"),
+            (color::TransferCharacteristic::SMPTE428, "smpte428"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    transfer: Tag::Named(tag),
+                    ..UNTAGGED
+                }),
+                unsupported(ColourProperty::TransferFunction, name),
+                "{name}"
+            );
+        }
+        for (tag, name) in [
+            (color::Space::RGB, "gbr"),
+            (color::Space::Reserved, "reserved"),
+            (color::Space::SMPTE240M, "smpte240m"),
+            (color::Space::SMPTE2085, "smpte2085"),
+            (color::Space::ChromaDerivedNCL, "chroma-derived-nc"),
+            (color::Space::ChromaDerivedCL, "chroma-derived-c"),
+            (color::Space::ICTCP, "ictcp"),
+            (color::Space::IPT_C2, "ipt-c2"),
+            (color::Space::YCGCO_RE, "ycgco-re"),
+            (color::Space::YCGCO_RO, "ycgco-ro"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    space: Tag::Named(tag),
+                    ..UNTAGGED
+                }),
+                unsupported(ColourProperty::Matrix, name),
+                "{name}"
+            );
+        }
+        assert_constant_luminance_transfers_refused();
+    }
+
+    /// Matrix 10 accepts only transfer codes 1, 6, 14 and 15 (ADR 0279). The decoder
+    /// checks this matrix before grouping any transfer, so transfers accepted with other
+    /// matrices, transfers refused on their own, and reserved ones are all named in a
+    /// constant-luminance refusal here instead.
+    fn assert_constant_luminance_transfers_refused() {
+        let refused = |tags| describe(Components::YCbCr, tags, 1080).unwrap_err();
+        for (tag, name) in [
+            (color::TransferCharacteristic::GAMMA22, "bt470m"),
+            (color::TransferCharacteristic::GAMMA28, "bt470bg"),
+            (color::TransferCharacteristic::SMPTE240M, "smpte240m"),
+            (color::TransferCharacteristic::IEC61966_2_1, "iec61966-2-1"),
+            (color::TransferCharacteristic::SMPTE2084, "smpte2084"),
+            (color::TransferCharacteristic::ARIB_STD_B67, "arib-std-b67"),
+            (color::TransferCharacteristic::Linear, "linear"),
+            (color::TransferCharacteristic::Log, "log100"),
+            (color::TransferCharacteristic::LogSqrt, "log316"),
+            (color::TransferCharacteristic::IEC61966_2_4, "iec61966-2-4"),
+            (color::TransferCharacteristic::BT1361_ECG, "bt1361e"),
+            (color::TransferCharacteristic::SMPTE428, "smpte428"),
+            (color::TransferCharacteristic::Reserved0, "reserved"),
+            (color::TransferCharacteristic::Reserved, "reserved"),
+        ] {
+            assert_eq!(
+                refused(Tags {
+                    transfer: Tag::Named(tag),
+                    space: Tag::Named(color::Space::BT2020CL),
+                    ..UNTAGGED
+                }),
+                DecodeError::UnsupportedConstantLuminanceTransfer {
+                    tag: name.to_owned(),
+                },
+                "{name}"
+            );
+        }
+        assert_eq!(
+            refused(Tags {
+                transfer: Tag::Number(19),
+                space: Tag::Named(color::Space::BT2020CL),
+                ..UNTAGGED
+            }),
+            DecodeError::UnsupportedConstantLuminanceTransfer {
+                tag: "number 19".to_owned(),
+            },
+            "number 19"
+        );
+    }
+
     #[test]
     fn tags_are_written_in_words() {
         let tags = Tags {

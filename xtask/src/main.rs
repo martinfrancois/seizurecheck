@@ -916,7 +916,13 @@ mod tests {
         let jobs = &workflow["jobs"];
         let part = &jobs["part"];
         let macos = &jobs["main-macos"];
-        assert_eq!(macos["needs"].as_str(), Some("part"));
+        let waits_for: Vec<_> = macos["needs"]
+            .as_vec()
+            .expect("the macOS jobs on main wait for other jobs")
+            .iter()
+            .filter_map(Yaml::as_str)
+            .collect();
+        assert_eq!(waits_for, ["passed-run", "part"]);
         assert_eq!(
             macos["strategy"]["matrix"]["part"],
             part["strategy"]["matrix"]["part"]
@@ -939,56 +945,93 @@ mod tests {
         // `Check on <os>` fails a run whose matrix leaves a part out, but only on GitHub. This
         // finds it in the complete check. See
         // docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
-        let output = std::process::Command::new("bash")
-            .arg(repository().join("ci/check.sh"))
-            .arg("parts")
-            .output()
-            .expect("bash starts");
-        assert!(output.status.success(), "{output:?}");
-        let listed: Vec<i64> = String::from_utf8(output.stdout)
-            .expect("the parts are text")
-            .lines()
-            .map(|line| line.parse().expect("each line is a number"))
-            .collect();
-        assert_ne!(
-            listed,
-            Vec::<i64>::new(),
-            "ci/check.sh parts printed no part"
-        );
+        let parts = |platform: &[&str]| {
+            let output = std::process::Command::new("bash")
+                .arg(repository().join("ci/check.sh"))
+                .arg("parts")
+                .args(platform)
+                .output()
+                .expect("bash starts");
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout)
+                .expect("the parts are text")
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let listed = parts(&[]);
+        assert_eq!(listed.first().map(String::as_str), Some("0"), "{listed:?}");
         let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
             .expect("the CI workflow is readable");
         let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
-        let matrix: Vec<i64> = workflow["jobs"]["part"]["strategy"]["matrix"]["part"]
+        let part = &workflow["jobs"]["part"]["strategy"]["matrix"];
+        let matrix: Vec<String> = part["part"]
             .as_vec()
             .expect("the part job has a matrix of parts")
             .iter()
-            .map(|part| part.as_i64().expect("each part of the matrix is a number"))
+            .map(|part| match part {
+                Yaml::Integer(number) => number.to_string(),
+                Yaml::String(name) => name.clone(),
+                other => panic!("a part is a number or a name, not {other:?}"),
+            })
             .collect();
         assert_eq!(matrix, listed);
-
-        let extra = workflow["jobs"]["part"]["strategy"]["matrix"]["include"]
-            .as_str()
-            .expect("the workflow includes the remaining Linux and Windows core tests");
-        for os in ["ubuntu-24.04", "windows-2025"] {
-            let platform_out = std::process::Command::new("bash")
-                .arg(repository().join("ci/check.sh"))
-                .args(["parts", os])
-                .output()
-                .expect("bash starts");
-            assert!(platform_out.status.success(), "{platform_out:?}");
-            let platform_parts =
-                String::from_utf8(platform_out.stdout).expect("the parts are text");
-            let expected = listed
-                .iter()
-                .map(ToString::to_string)
-                .chain(["remainder".to_owned()]);
-            assert!(
-                expected.eq(platform_parts.lines()),
-                "{os}: {platform_parts}"
-            );
-            let entry = format!(r#"{{"os":"{os}","part":"remainder"}}"#);
-            assert!(extra.contains(&entry), "{os}: {extra}");
+        // Every platform has the same parts, so no entry adds one for a single platform.
+        assert!(part["include"].is_badvalue(), "{:?}", part["include"]);
+        for os in ["ubuntu-24.04", "macos-15", "windows-2025"] {
+            assert_eq!(parts(&[os]), listed, "{os}");
         }
+    }
+
+    #[test]
+    fn a_push_to_main_runs_no_part_when_it_reuses_a_run_of_its_tree() {
+        // The parts of a reused run must have passed, and a run that checked its own parts records
+        // its tree under the name ci/passed-run.sh looks for. See
+        // docs/adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let jobs = &workflow["jobs"];
+        assert_eq!(
+            jobs["passed-run"]["if"].as_str(),
+            Some("github.event_name == 'push'")
+        );
+        for job in ["part", "main-macos"] {
+            let condition = jobs[job]["if"].as_str().expect("the job has a condition");
+            assert!(
+                condition.starts_with("${{ !cancelled() && !needs.passed-run.outputs.run "),
+                "{job}: {condition}"
+            );
+        }
+        let steps = jobs["check"]["steps"]
+            .as_vec()
+            .expect("the check has steps");
+        let named = |name: &str| {
+            steps
+                .iter()
+                .find(|step| {
+                    step["name"]
+                        .as_str()
+                        .is_some_and(|step| step.starts_with(name))
+                })
+                .unwrap_or_else(|| panic!("no step {name}"))
+        };
+        assert_eq!(
+            named("Check that every part passed")["env"]["RUN"].as_str(),
+            Some("${{ needs.passed-run.outputs.run || github.run_id }}")
+        );
+        let record = named("Record that the tree passed");
+        assert_eq!(
+            record["if"].as_str(),
+            Some("${{ !needs.passed-run.outputs.run }}")
+        );
+        assert_eq!(
+            record["with"]["name"].as_str(),
+            Some("passed-${{ matrix.os }}-${{ steps.tree.outputs.tree }}")
+        );
+        let script = fs::read_to_string(repository().join("ci/passed-run.sh"))
+            .expect("the script is readable");
+        assert!(script.contains("actions/artifacts?name=passed-$os-$tree&"));
     }
 
     #[test]

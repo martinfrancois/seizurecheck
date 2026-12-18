@@ -325,6 +325,12 @@ pub struct TimeRange {
     /// How long after `to` the analysis went on reading, for the rule sets that decide a frame
     /// only once the frames after it are known. Nothing found there is reported.
     pub margin_after: Time,
+    /// Whether `to` is where the file ends rather than a time the user stated, so that the
+    /// summary and the HTML report can say "where the file ends". The JSON report leaves it
+    /// out: its `to` already is the end of the file.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub ends_at_the_file_end: bool,
 }
 
 /// What was decoded from the file.

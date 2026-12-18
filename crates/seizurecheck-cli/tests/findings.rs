@@ -1054,6 +1054,70 @@ fn text_that_flashes_against_its_background_carries_the_note_in_every_report() {
     assert!(words.contains(MOTION_NOTE), "{summary}");
 }
 
+/// What the summary says after the values when no HTML report was written, so no stills exist.
+const MOTION_NOTE_WITHOUT_REPORT: &str = "100% of the transitions of this failure are balanced: \
+     it may be a false alarm if motion alone made them, real if an area flashes; they count as \
+     flashing either way; run again with --html PATH to write the report whose stills show which";
+
+/// The flashing video whose failure may come from motion, as the tests of the motion note use it.
+fn lights_in_turn(directory: &Path) -> PathBuf {
+    flashes(
+        directory,
+        "lights.apng",
+        (&lights(0), &lights(1)),
+        8,
+        11,
+        16,
+    )
+}
+
+#[test]
+fn the_motion_note_points_at_the_stills_of_the_automatic_report() {
+    let directory = scratch("the_motion_note_points_at_the_stills_of_the_automatic_report");
+    let video = lights_in_turn(&directory);
+    let json_path = directory.join("report.json");
+
+    // No --html and no --no-html: the run writes its automatic HTML report.
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "luminance flashes");
+    assert!(words.contains(MOTION_NOTE), "{summary}");
+    assert!(!summary.contains("--html PATH"), "{summary}");
+}
+
+#[test]
+fn without_an_html_report_the_motion_note_says_how_to_get_the_stills() {
+    let directory = scratch("without_an_html_report_the_motion_note_says_how_to_get_the_stills");
+    let video = lights_in_turn(&directory);
+    let json_path = directory.join("report.json");
+
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--no-html".as_ref(),
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "luminance flashes");
+    assert!(words.contains(MOTION_NOTE_WITHOUT_REPORT), "{summary}");
+    assert!(
+        !summary.contains("the report's stills show which"),
+        "{summary}"
+    );
+}
+
 #[test]
 fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
     let directory = scratch("a_flash_of_the_whole_frame_has_no_balanced_transition");

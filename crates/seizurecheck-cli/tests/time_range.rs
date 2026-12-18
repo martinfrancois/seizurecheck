@@ -266,6 +266,42 @@ fn a_time_range_that_ends_where_the_file_ends_gets_a_verdict() {
 }
 
 #[test]
+fn a_time_range_that_ends_after_the_file_checks_to_the_end() {
+    let directory = scratch("a_time_range_that_ends_after_the_file_checks_to_the_end");
+    let video = video(&directory);
+
+    let (to_end_code, to_end) = json_of(&video, &["--from", "4.7"]);
+    let (code, range) = json_of(&video, &["--from", "4.7", "--to", "20"]);
+
+    // The loop flashes again from 9 s, so the range to the end fails.
+    assert_eq!(code, Some(1));
+    assert_eq!(code, to_end_code);
+    assert_eq!(range["time_range"]["to"], range["video"]["duration"]);
+    assert_eq!(range["time_range"]["to"], to_end["time_range"]["to"]);
+    assert_eq!(range["time_range"]["to"]["seconds"], 11);
+    assert_eq!(
+        failures_by(&range, f64::MAX),
+        failures_by(&to_end, f64::MAX)
+    );
+
+    let output = seizurecheck([
+        OsStr::new("--from"),
+        OsStr::new("4.7"),
+        OsStr::new("--to"),
+        OsStr::new("20"),
+        video.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        labelled_values(&summary, "Checked")
+            .join(" ")
+            .contains("where the file ends"),
+        "{summary}"
+    );
+}
+
+#[test]
 fn a_time_range_without_an_end_runs_to_the_end_of_the_file() {
     let directory = scratch("a_time_range_without_an_end_runs_to_the_end_of_the_file");
     let video = video(&directory);
@@ -345,8 +381,8 @@ fn a_time_range_the_file_does_not_have_gets_no_verdict() {
     assert_refused(
         &directory,
         &video,
-        &["--from", "1", "--to", &after],
-        "the time range ends at",
+        &["--from", &format!("{end}")],
+        "the time range starts at",
     );
     // Frames start at 1.00 s and 1.05 s, so none starts in between.
     assert_refused(
@@ -354,6 +390,13 @@ fn a_time_range_the_file_does_not_have_gets_no_verdict() {
         &video,
         &["--from", "1.01", "--to", "1.04"],
         "no frame of the video starts inside the time range",
+    );
+    // --from and --to both past the end of the file gives no verdict.
+    assert_refused(
+        &directory,
+        &video,
+        &["--from", &after, "--to", &format!("{}", end + 2.0)],
+        "the time range starts at",
     );
 }
 

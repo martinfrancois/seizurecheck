@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The hosted jobs run the checks in parts side by side
 
+Narrowed by
+[ADR 0411](0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md), under
+which every platform runs the unit tests of the core alone in the part `remainder` and the other
+remaining core tests in part 0.
+
 ## Context and Problem Statement
 
 Since the repository is public, the ruleset on `main` holds every merge until `Check on

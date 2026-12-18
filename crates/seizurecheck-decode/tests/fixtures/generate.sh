@@ -385,6 +385,11 @@ encode still.jpg yuv420p 64x32 1 -vf format=yuvj420p -c:v mjpeg -q:v 4 \
   -f image2 -update 1                                                          # jpeg_pipe
 encode still.webp rgba 16x8 1 -c:v libwebp -lossless 1 -f image2 -update 1     # webp_pipe
 
+# The same still PNG written twice. FFmpeg's png_pipe reader takes the second as a second
+# frame; seizurecheck refuses it with the byte where the second PNG starts.
+log still-written-twice.png
+cat "$media/still.png" "$media/still.png" >"$media/still-written-twice.png"
+
 # --- Timing -----------------------------------------------------------------------------------
 # 30,000/1,001 frames per second in Matroska's millisecond time base: the stored times are
 # rounded, and the decoder must give the exact ones.

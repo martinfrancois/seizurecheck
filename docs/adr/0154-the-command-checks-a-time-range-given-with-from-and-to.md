@@ -14,6 +14,10 @@ Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-de
 the summary gives the time range right after its first line, which counts the verdicts, one
 sentence per line, and says "seizurecheck read from" in place of "as if the file began at".
 
+Narrowed by [ADR 0409](0409-a-range-that-ends-after-the-file-checks-to-the-end.md): a range that
+ends after the end of the file checks to the end instead of ending the run with code 2, and the
+report states the end of the file as the end of the range.
+
 ## Context and Problem Statement
 
 [ADR 0153](0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md) lets the core analyse

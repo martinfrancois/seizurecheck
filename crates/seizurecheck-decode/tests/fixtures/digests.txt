@@ -534,6 +534,7 @@ f42107351d82e07316258bcf565d8c90f82cc08116041766bb39d9837767f689  raw-yuyv422.nu
 refused  size-changes.h264
 refused  size-changes.m2v
 40e8d8df949c78eaffd486af613840cd0bfe61c864f35eea79f2be4fa6b3eb69  starts-with-an-open-group.m2v
+refused  still-written-twice.png
 200252ec10055fc2837f98123cd30edaf769885016fd1b7233b35fcbeb2a7750  still.jpg
 b366a53e591e358d2849362f6a3408a7a41159ab58316f2f8788954d7fb468a5  still.png
 09dcf787d8322bfc6821a6d07d0eaf626e1cb622996d12be105c2cd34013c157  still.webp

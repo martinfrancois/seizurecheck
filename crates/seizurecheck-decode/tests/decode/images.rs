@@ -183,6 +183,16 @@ fn an_animated_png_longer_than_ffmpeg_probes_before_its_first_frame_is_read_as_a
 }
 
 #[test]
+fn a_png_file_that_holds_a_second_png_after_the_first_is_refused() {
+    let (frames, error) = crate::error_of("still-written-twice.png");
+    assert_eq!(frames, 1);
+    let DecodeError::NotRead { reason, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(reason, "a second PNG starts at byte 134");
+}
+
+#[test]
 fn a_video_file_and_a_single_picture_do_not_loop() {
     assert_eq!(frames("h264-420-8-bt709.mp4", &Options::default()).len(), 9);
     let mut picture = open("gif-one-frame.gif", &Options::default());

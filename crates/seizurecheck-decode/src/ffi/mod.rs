@@ -966,6 +966,13 @@ enum PacketRule {
     /// The pictures of a PNG stream must have the same colour chunks, and at most one `gAMA`
     /// chunk, of four bytes, before their data.
     Png(ColourChunks),
+    /// A PNG stream read through FFmpeg's `png_pipe` reader. A second PNG after the first is
+    /// refused with the byte where its signature starts (ADR 0412 in `docs/adr/`; dropping this
+    /// variant would judge a file by a picture no viewer shows).
+    PngPipe {
+        chunks: ColourChunks,
+        next_byte: u64,
+    },
     /// An animated PNG must have at most one `gAMA` chunk, of four bytes, before the data of
     /// its first frame.
     Apng(AnimationGamma),
@@ -1109,6 +1116,10 @@ impl Source {
             codec::Id::HEVC => PacketRule::Hevc(hevc::ColourDescriptions::new(&configuration)),
             codec::Id::AV1 => PacketRule::Av1(av1::ColourDescriptions::new(&configuration)),
             codec::Id::MPEG4 => PacketRule::Mpeg4(mpeg4::ColourDescriptions::new(&configuration)),
+            codec::Id::PNG if facts.container == "png_pipe" => PacketRule::PngPipe {
+                chunks: ColourChunks::default(),
+                next_byte: 0,
+            },
             codec::Id::PNG => PacketRule::Png(ColourChunks::default()),
             codec::Id::APNG => PacketRule::Apng(AnimationGamma::new(&configuration)),
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
@@ -1938,6 +1949,19 @@ impl Source {
                 .packet(data)
                 .map_err(|mixed| mixed.to_string())
                 .and_then(|()| one_gamma(chunks.gamma())),
+            PacketRule::PngPipe { chunks, next_byte } => {
+                if chunks.saw_picture() && crate::png::starts_with_signature(data) {
+                    return Err(PacketFault::NotRead(format!(
+                        "a second PNG starts at byte {next_byte}"
+                    )));
+                }
+                let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
+                *next_byte = next_byte.saturating_add(size);
+                chunks
+                    .packet(data)
+                    .map_err(|mixed| mixed.to_string())
+                    .and_then(|()| one_gamma(chunks.gamma()))
+            }
             PacketRule::Apng(gamma) => one_gamma(gamma.packet(data)),
             PacketRule::Mjpeg(comments) => comments.packet(data).map_err(|mixed| mixed.to_string()),
             PacketRule::Theora => theora_frame_packet(data),
@@ -2057,7 +2081,7 @@ impl Source {
             return None;
         }
         let stated = match &self.packet_rule {
-            PacketRule::Png(chunks) => chunks.gamma(),
+            PacketRule::Png(chunks) | PacketRule::PngPipe { chunks, .. } => chunks.gamma(),
             PacketRule::Apng(gamma) => gamma.gamma(),
             _ => Ok(None),
         };

@@ -1260,3 +1260,13 @@ Refer to ADR 0370.
 - **THEN** `viewing_condition` is `{"source": "shown_at", "shown_width_css_px": 2560,
   "shown_height_css_px": 1440, "pattern_nearest_viewing_distance_css_px": 3456,
   "pattern_farthest_viewing_distance_css_px": 9720}`
+
+### Requirement: The WCAG verdict says its level and the criteria it does not check
+
+The HTML report SHALL say under the WCAG rule set's verdict that Success Criterion 2.3.1 is
+Level A and that 2.3.2 and 2.2.2 are not checked.
+
+#### Scenario: A report holds the WCAG rule set
+
+- **WHEN** the HTML report is written with the WCAG rule set
+- **THEN** it says "Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked."

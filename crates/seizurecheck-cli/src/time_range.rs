@@ -3,8 +3,9 @@
 //! A time is counted from the first frame, as the reports count it, and is kept exact: a time
 //! with a fraction of a second is a fraction, never a float, so `--to 1.1` holds the frame shown
 //! at 1.1 s. The analysis reads margins around the range that the rule sets set, and the run
-//! stops decoding once it has read the margin after. A range that starts or ends after the file
-//! ends gives no verdict. Why the options are spelt and checked this way:
+//! stops decoding once it has read the margin after. A range that starts after the file ends
+//! gives no verdict; a range that ends after it checks to the end. Why the options are spelt and
+//! checked this way:
 //! `docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md`.
 
 use std::num::NonZeroU64;
@@ -28,8 +29,8 @@ const SIXTY: u64 = 60;
 pub fn time(text: &str) -> Result<Seconds, String> {
     parse(text).ok_or_else(|| {
         format!(
-            "{text} is not a time: give seconds, such as 90 or 90.5, or minutes and seconds, \
-             such as 1:30.5"
+            "{text} is not a time: give seconds, such as 90 or 90.5, minutes and seconds, such \
+             as 1:30.5, or hours, minutes and seconds, such as 1:01:30"
         )
     })
 }
@@ -98,21 +99,14 @@ pub fn limit(
 }
 
 /// Why the run gives no verdict when it decoded the whole file, which ends at `end`, and the
-/// range starts or ends after that.
-pub fn beyond_the_file(range: TimeRange, end: Seconds) -> Option<String> {
-    let in_words = |time: Seconds| time_of(time).in_words();
-    if range.from() >= end {
-        return Some(format!(
-            "the time range starts at {}, but the file ends at {}",
-            in_words(range.from()),
-            in_words(end)
-        ));
-    }
-    range.to().filter(|&to| to > end).map(|to| {
+/// range starts at or after that. A range that ends after the file ends checks to the end
+/// instead: `docs/adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md`.
+pub fn starts_after_the_file(range: TimeRange, end: Seconds) -> Option<String> {
+    (range.from() >= end).then(|| {
         format!(
-            "the time range ends at {}, after the file ends at {}",
-            in_words(to),
-            in_words(end)
+            "the time range starts at {}, but the file ends at {}",
+            time_of(range.from()).in_words(),
+            time_of(end).in_words()
         )
     })
 }
@@ -125,13 +119,20 @@ pub fn stated(
     range: TimeRange,
     margins: Margins,
     read_from: Seconds,
-    end: Seconds,
+    end: Option<Seconds>,
 ) -> report::TimeRange {
+    let past_the_end = matches!((range.to(), end), (Some(to), Some(end)) if to > end);
+    let to = match (range.to(), end) {
+        (Some(to), Some(end)) => to.min(end),
+        (Some(to), None) => to,
+        (None, end) => end.unwrap_or(Seconds::ZERO),
+    };
     report::TimeRange {
         from: time_of(range.from()),
-        to: time_of(range.to().unwrap_or(end)),
+        to: time_of(to),
         margin_before: time_of(range.from().checked_sub(read_from).unwrap_or(Seconds::ZERO)),
         margin_after: time_of(margins.after),
+        ends_at_the_file_end: past_the_end,
     }
 }
 
@@ -143,9 +144,9 @@ fn time_of(seconds: Seconds) -> report::Time {
 mod tests {
     use std::num::NonZeroU64;
 
-    use seizurecheck_core::time_range::Seconds;
+    use seizurecheck_core::time_range::{Margins, Seconds};
 
-    use super::{beyond_the_file, range, time};
+    use super::{range, starts_after_the_file, time, time_of};
 
     fn seconds(numerator: u64, denominator: u64) -> Seconds {
         Seconds::new(numerator, NonZeroU64::new(denominator).expect("not 0"))
@@ -196,6 +197,7 @@ mod tests {
         ] {
             let refused = time(text).expect_err(text);
             assert!(refused.contains("is not a time"), "{text}: {refused}");
+            assert!(refused.contains("1:01:30"), "{text}: {refused}");
         }
     }
 
@@ -229,20 +231,42 @@ mod tests {
     }
 
     #[test]
-    fn a_range_must_start_and_end_within_the_file() {
+    fn a_range_must_start_within_the_file() {
         let end = seconds(10, 1);
         let within = range(Some(seconds(2, 1)), Some(end)).expect("a range");
         let late_start = range(Some(end), None).expect("a range");
         let late_end = range(Some(seconds(2, 1)), Some(seconds(1001, 100))).expect("a range");
 
-        assert_eq!(beyond_the_file(within.expect("a range"), end), None);
+        assert_eq!(starts_after_the_file(within.expect("a range"), end), None);
         assert_eq!(
-            beyond_the_file(late_start.expect("a range"), end).as_deref(),
+            starts_after_the_file(late_start.expect("a range"), end).as_deref(),
             Some("the time range starts at 0:10.00, but the file ends at 0:10.00")
         );
-        assert_eq!(
-            beyond_the_file(late_end.expect("a range"), end).as_deref(),
-            Some("the time range ends at 0:10.01, after the file ends at 0:10.00")
+        assert_eq!(starts_after_the_file(late_end.expect("a range"), end), None);
+    }
+
+    #[test]
+    fn a_range_that_ends_after_the_file_is_stated_as_ending_where_the_file_does() {
+        let end = seconds(10, 1);
+        let margins = Margins {
+            from_start: false,
+            before: seconds(1, 1),
+            after: seconds(1, 5),
+        };
+        let late_end = range(Some(seconds(2, 1)), Some(seconds(1001, 100))).expect("a range");
+        let within = range(Some(seconds(2, 1)), Some(seconds(5, 1))).expect("a range");
+
+        let stated = super::stated(
+            late_end.expect("a range"),
+            margins,
+            Seconds::ZERO,
+            Some(end),
         );
+        assert_eq!(stated.to, time_of(end));
+        assert!(stated.ends_at_the_file_end);
+
+        let stated = super::stated(within.expect("a range"), margins, Seconds::ZERO, None);
+        assert_eq!(stated.to, time_of(seconds(5, 1)));
+        assert!(!stated.ends_at_the_file_end);
     }
 }

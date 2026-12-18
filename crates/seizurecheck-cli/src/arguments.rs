@@ -149,15 +149,16 @@ struct Arguments {
 
     /// Check only the part of the file from TIME on, counted from the first frame: seconds,
     /// such as 90 or 90.5, minutes and seconds, such as 1:30.5, or hours, minutes and seconds,
-    /// such as 1:01:30. The part is checked as if the
-    /// file began a few seconds before it, far enough back that a flash in the part counts as
-    /// it does in a check of the whole file. Each verdict then covers that part only and is not
-    /// the file's verdict. A warning at an edge of the part can differ from the whole file's.
+    /// such as 1:01:30. Under most rule sets seizurecheck still analyses the file from its start,
+    /// so a flash in the part counts as it does in a check of the whole file. Only the Trace
+    /// Center 2024 proposal on its own reads a margin of a few seconds before the part. Each
+    /// verdict then covers that part only and is not the file's verdict. A warning at an edge
+    /// of the part can differ from the whole file's.
     #[arg(long, value_name = "TIME", value_parser = time_range::time)]
     from: Option<Seconds>,
 
     /// Check only the part of the file up to TIME, written as for --from. The frame shown at
-    /// TIME is checked.
+    /// TIME is checked. A TIME after the end of the file checks to the end.
     #[arg(long, value_name = "TIME", value_parser = time_range::time)]
     to: Option<Seconds>,
 
@@ -388,15 +389,18 @@ pub fn help(ffmpeg_version: &str) -> String {
     }
     let _ = write!(
         after,
-        "\nWithout --shown-at, --screen and --distance, the rule sets that limit flashes to a \
-         part of the field of view assume the video fills a display of {DEFAULT_DISPLAY_WIDTH} by \
-         {DEFAULT_DISPLAY_HEIGHT} CSS pixels. For web content, whose viewers' screens are unknown, \
-         measure in CSS pixels, where WCAG's window is WCAG's own estimate: keep this default, or \
-         give --shown-at for the size a page shows the file at, or for a full-screen viewport \
-         larger than the default, which makes the WCAG limit smaller. A stated screen can allow \
-         a larger WCAG flash area, for example 2.5 times as large for a 14-inch laptop at \
-         500 mm and 6.5 times for a phone at 300 mm. State a screen for a known \
-         display only, from the closest distance a viewer can be.\n\
+        "\nWithout --shown-at, --screen and --distance, every rule set assumes the video fills a \
+         display of {DEFAULT_DISPLAY_WIDTH} by {DEFAULT_DISPLAY_HEIGHT} CSS pixels: WCAG and \
+         the Trace proposal for their flash windows, and the four rule sets with a pattern rule \
+         for the band of stripe widths they count, seen from 3.2 to 9 picture heights. For web \
+         content, whose viewers' screens are unknown, measure in CSS pixels, where WCAG's \
+         window is WCAG's own estimate: keep this default, or give --shown-at for the size a \
+         page shows the file at, or for a full-screen viewport larger than the default, which \
+         makes the WCAG limit smaller. --shown-at, or a stated screen and distance, moves both \
+         the flash windows and the band of stripe widths the pattern rules count. A stated \
+         screen and distance can allow a larger WCAG flash area, for example 2.5 times as \
+         large for a 14-inch laptop at 500 mm and 6.5 times for a phone at 300 mm. State a \
+         screen for a known display only, from the closest distance a viewer can be.\n\
          \n\
          Exit codes: 0 when every checked rule set passes, 1 when at least one fails, and 2 when \
          there is no verdict, for example because the file could not be read in full or the time \

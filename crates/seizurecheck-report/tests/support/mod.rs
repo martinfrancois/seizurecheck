@@ -78,6 +78,7 @@ pub fn one_to_seven_seconds() -> TimeRange {
         to: time(7, 1),
         margin_before: time(1_066, 1_000),
         margin_after: time(0, 1),
+        ends_at_the_file_end: false,
     }
 }
 

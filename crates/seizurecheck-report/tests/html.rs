@@ -928,6 +928,18 @@ fn says_when_a_text_has_no_pattern_rule() {
 }
 
 #[test]
+fn says_that_wcag_2_3_1_is_level_a_and_which_criteria_are_not_checked() {
+    let html = html();
+
+    assert_eq!(
+        html.matches("Success Criterion 2.3.1, Level A. 2.3.2 and 2.2.2 are not checked.")
+            .count(),
+        2,
+        "once in the summary and once in the section of WCAG 2.3.1"
+    );
+}
+
+#[test]
 fn says_when_the_chart_shows_the_failures_only() {
     assert!(html().contains(
         "The chart shows the count during the failures only. Counts at or below the limit are \

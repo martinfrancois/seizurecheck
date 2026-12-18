@@ -43,6 +43,13 @@ const MOTION_OR_FLASHING: &str = "it may be a false alarm if motion alone made t
                                   an area flashes; they count as flashing either way, and the \
                                   report's stills show which";
 
+/// The same words when no HTML report was written, so there are no stills to look at: how to get
+/// them. `--no-html` leaves none, and neither does an automatic report no directory took.
+const MOTION_OR_FLASHING_WITHOUT_REPORT: &str = "it may be a false alarm if motion alone made \
+                                                 them, real if an area flashes; they count as \
+                                                 flashing either way; run again with --html PATH \
+                                                 to write the report whose stills show which";
+
 /// How many failures of a rule set the summary shows, the earliest first. A film can fail
 /// hundreds of times; the reports hold every failure, and the block counts the rest.
 const SHOWN_FAILURES: usize = 1;
@@ -61,6 +68,13 @@ pub enum FullReport {
     NotWritten(String),
     /// Nowhere, as `--no-html` asked.
     Off,
+}
+
+impl FullReport {
+    /// Whether an HTML report was written, which is where the stills are.
+    fn written(&self) -> bool {
+        matches!(self, Self::At(_))
+    }
 }
 
 /// What the summary says besides the entries.
@@ -83,7 +97,7 @@ pub struct Context<'a> {
 /// The summary, with its styles. The caller strips them where colour is off.
 pub fn text(entries: &[Entry], context: &Context<'_>) -> String {
     let results: Vec<&RuleSetResult> = entries.iter().map(|entry| &entry.result).collect();
-    let rows = rule_set_rows(&results);
+    let rows = rule_set_rows(&results, context.full_report.written());
     let mut text = verdict_line(&results, context.exit_code, &rows);
     // A verdict for a time range says nothing about the rest of the file, so this comes next.
     if let Some(range) = context.time_range {
@@ -200,8 +214,9 @@ struct Rows {
 
 /// One block per rule set: its symbol, short name and verdict word, then for a fail the time
 /// span of its first failure and what failed, and under that each warning, the spans and the
-/// words each in a column of their own.
-fn rule_set_rows(results: &[&RuleSetResult]) -> Rows {
+/// words each in a column of their own. `html_report` says whether a report was written to hold
+/// the stills the motion note points at.
+fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
     let names: Vec<&str> = results
         .iter()
         .map(|result| result.short_name.as_str())
@@ -267,7 +282,12 @@ fn rule_set_rows(results: &[&RuleSetResult]) -> Rows {
         for failure in shown_failures(result) {
             let mut paragraphs = vec![values(&failure.in_brief_words(), words_width)];
             if let Some(share) = failure.balanced_transitions_in_words() {
-                paragraphs.push(atoms(&format!("{share}: {MOTION_OR_FLASHING}")));
+                let note = if html_report {
+                    MOTION_OR_FLASHING
+                } else {
+                    MOTION_OR_FLASHING_WITHOUT_REPORT
+                };
+                paragraphs.push(atoms(&format!("{share}: {note}")));
             }
             if more > 0
                 && let Some(last) = paragraphs.last_mut()
