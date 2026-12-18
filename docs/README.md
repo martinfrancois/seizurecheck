@@ -888,6 +888,7 @@ How the work is run:
   contributors claim an issue with `/take` through martinfrancois's shared claim workflows, narrowed by ADR 0388, ADR 0399 and ADR 0400
 - [ADR 0400](adr/0400-count-only-issues-without-an-open-pr.md) explains which issues count toward the claim limit.
 - [ADR 0399](adr/0399-volunteering-during-triage.md) records when a maintainer assigns a volunteer during triage.
+- [ADR 0415](adr/0415-a-review-that-needs-the-contributor-to-act-requests-changes.md) records that a review needing the contributor to act requests changes.
 - [ADR 0301](adr/0301-an-issue-shows-its-state-through-its-status-field.md): an issue shows its
   state through GitHub's status field, and labels say its priority, its size and why it waits,
   narrowed by ADR 0372 and ADR 0388
