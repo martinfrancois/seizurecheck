@@ -36,9 +36,12 @@ FPA v3.5, v2.5 for SD tape
 - Modes, per [hardingtest.com's FAQ](https://www.hardingtest.com/#headingEight): "Ofcom/ITC",
   "Japan/NAB 2006 (Japan Only)" and "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)".
   The HD manual 3.6.0 treats Ofcom and ITU as one mode. "Japan NAB 2006" is the 2006 Japanese text,
-  without the 2020 HDR rules. Neither Harding page says what NAB stands for, so the README's
-  comparison gives the mode as their page names it, "Japan (NAB)", rather than as NHK/JBA (checked
-  2026-12-09).
+  without the 2020 HDR rules. Neither Harding page says what NAB stands for. NAB, the National
+  Association of Commercial Broadcasters in Japan, is the former English name of the JBA, which
+  publishes the guideline with NHK ([ABU member page,
+  archived](https://web.archive.org/web/20240527221510/https://www.abu.org.my/portfolio-item/the-japan-commercial-broadcasters-association/)).
+  The README's comparison keeps the name their page uses, "Japan (NAB)", and a footnote says that
+  it is the 2006 edition of the NHK/JBA guideline (checked 2026-12-09, name 2026-12-18).
 - Method, from its manuals and FAQ: per-pixel transitions of at least 20 cd/m2 "after compensation
   for motion and noise", then a search for the opposing transition; a per-pixel count of transitions
   in the most recent second; the verdict looks at "the most active 25% of the image frame"; all

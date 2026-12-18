@@ -109,10 +109,10 @@ Bold marks every Yes, the widest platform coverage and the most rule sets.
 | Tool | Free | Open source | Runs on | Reads | Rule sets | Pass certificate |
 | --- | --- | --- | --- | --- | --- | --- |
 | seizurecheck | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: Linux, macOS, Windows | MP4, MOV, MKV, WebM, AVI, MXF, GIF [and&nbsp;more](#what-it-reads) | **6: [WCAG, Trace 2024 proposal, ISO, BT.1702, Ofcom, NHK/JBA](#rule-sets)** | ❌&nbsp;No |
-| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB) | **✅&nbsp;Yes** |
+| [HardingFPA](https://www.hardingfpa.com/) | ❌&nbsp;No | ❌&nbsp;No | Installed: Windows, macOS | MP4, MOV, AVI, MXF | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
 | [PEAT 1.6](https://trace.umd.edu/peat/) | **✅&nbsp;Yes**&nbsp;¹ | ❌&nbsp;No | Installed: Windows | AVI, uncompressed or with a codec installed on the computer | 1: WCAG | ❌&nbsp;No |
 | [EA IRIS](https://github.com/electronicarts/IRIS) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | Installed: cross-platform | None named; its tests use MP4, AVI | 0: none named | ❌&nbsp;No |
-| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | ? | 3: BT.1702, Ofcom, Japan (NAB) | **✅&nbsp;Yes** |
+| [HardingTest.com](https://hardingtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | ? | 3: BT.1702, Ofcom, Japan (NAB)&nbsp;³ | **✅&nbsp;Yes** |
 | [OnlineFlashTest.com](https://www.onlineflashtest.com/) | ❌&nbsp;No | ❌&nbsp;No | **Website (upload)** | MXF, MOV, [others through FFmpeg or DirectShow](https://www.onlineflashtest.com/AcceptedFormats.aspx) | 1: Ofcom | **✅&nbsp;Yes** |
 | [Video Audit](https://video-audit.com/free-tool) | **✅&nbsp;Yes**&nbsp;² | ❌&nbsp;No | **In the browser, no upload**&nbsp;² | MP4, MOV, WebM, MKV, AVI, M4V | 4: WCAG, Trace 2024 proposal, Ofcom, NHK/JBA | ❌&nbsp;No&nbsp;² |
 | [Flash Lint](https://github.com/rajathtirumangalam/flashlint) | **✅&nbsp;Yes** | **✅&nbsp;Yes** | **In the browser, no upload** | What your browser plays | 1: WCAG | ❌&nbsp;No |
@@ -120,7 +120,11 @@ Bold marks every Yes, the widest platform coverage and the most rule sets.
 ¹ Not for material made commercially for television, film, home entertainment or games.<br>
 ² The free tool in the browser; its [pricing page](https://video-audit.com/pricing#plans) lists
 fewer rule sets for it: WCAG, Trace 2024 proposal and part of Ofcom. Its cloud tiers, from $29 a
-month as early access, upload the video, and the Pro tier adds a pass certificate.
+month as early access, upload the video, and the Pro tier adds a pass certificate.<br>
+³ Harding's "Japan (NAB)" is the 2006 edition of the NHK/JBA guideline. NAB was the
+[former English name](https://web.archive.org/web/20240527221510/https://www.abu.org.my/portfolio-item/the-japan-commercial-broadcasters-association/)
+of the Japan Commercial Broadcasters Association (JBA, 日本民間放送連盟), which publishes the
+guideline with NHK. seizurecheck checks the 2020 revision, which adds a reading for HDR video.
 
 ### Where seizurecheck works differently
 
