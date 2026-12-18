@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Main waits for Linux and Windows before requesting macOS runners
 
+Narrowed by
+[ADR 0410](0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md), under which a push
+to main runs its parts, and requests macOS runners, only when no earlier run passed its tree.
+
 ## Context and Problem Statement
 
 A pull request and the push that follows a merge each request four macOS jobs. The account

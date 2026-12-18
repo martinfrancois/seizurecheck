@@ -360,7 +360,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
-- [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners
+- [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners, narrowed by ADR 0410
+- [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree
 - [ADR 0377](adr/0377-optimise-development-builds-of-the-cli-and-its-dependencies.md) records why the CLI and its dependencies use optimisation level one during development
 - [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
@@ -851,7 +852,10 @@ How the work is run:
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
   the public repository requires the three platform jobs before a merge, narrowed by ADR 0373
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
-  run the checks in parts side by side, and `Check on <os>` passes when every part passed
+  run the checks in parts side by side, and `Check on <os>` passes when every part passed,
+  narrowed by ADR 0411
+- [ADR 0411](adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md):
+  the unit tests of the core run in a part of their own on every platform
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
 - [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files
