@@ -2068,9 +2068,7 @@ fn write_everything(
             if names_a_placed_report(&path, &placed).map_err(|error| cannot_write(&path, &error))? {
                 return Err(reports_in_one_file(&path));
             }
-            let report = file
-                .persist(&path)
-                .map_err(|error| cannot_write(&path, &error.error))?;
+            let report = persist(file, &path).map_err(|error| cannot_write(&path, &error.error))?;
             placed.push((path, report));
         }
         let automatic = automatic
@@ -2176,7 +2174,7 @@ fn place_one(
             }
         }
     };
-    match file.map_err(|error| reason(path, &error))?.persist(path) {
+    match persist(file.map_err(|error| reason(path, &error))?, path) {
         Ok(persisted) => Ok(persisted),
         Err(persist_err) => {
             let msg = reason(path, &persist_err.error);
@@ -2285,11 +2283,93 @@ fn side_file_stream(
     // Windows gives a new file the permissions of its directory.
     #[cfg(not(unix))]
     let _ = private;
-    let file = builder.tempfile_in(directory_of(path))?;
+    let file = builder.tempfile_in(verbatim(directory_of(path))?)?;
     let mut writer = BufWriter::with_capacity(8 << 20, file);
     write(&mut writer)?;
     writer.flush()?;
     writer.into_inner().map_err(io::IntoInnerError::into_error)
+}
+
+/// Moves the side file `file` onto `path`, replacing a file or link there, and gives the file
+/// now at `path`. On Windows the destination is the verbatim form of `path`: tempfile 3.27.0's
+/// `persist` clears the temporary attribute and calls `MoveFileExW` with the paths as given,
+/// without the `\\?\` prefix `std::fs::rename` adds, so a destination over 260 UTF-16 code
+/// units would fail there (`docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md`).
+fn persist(file: NamedTempFile, path: &Path) -> Result<File, tempfile::PersistError<File>> {
+    match verbatim(path) {
+        Ok(destination) => file.persist(destination),
+        Err(error) => Err(tempfile::PersistError { error, file }),
+    }
+}
+
+/// `path` in the form tempfile's paths need on Windows: absolute, with the `\\?\` verbatim
+/// prefix `std` adds before its own file operations, so `persist`'s `MoveFileExW` and its
+/// clearing of the temporary attribute reach past the 260-code-unit limit. The side file is
+/// created in the verbatim directory for the same reason, because `persist` names it too.
+/// Elsewhere `path` itself.
+#[cfg(windows)]
+fn verbatim(path: &Path) -> io::Result<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+
+    let absolute = std::path::absolute(path)?;
+    let wide: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(
+        &with_verbatim_prefix(&wide),
+    )))
+}
+
+#[cfg(not(windows))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "off Windows the path is its own verbatim form, and the signature matches the Windows one"
+)]
+fn verbatim(path: &Path) -> io::Result<PathBuf> {
+    Ok(path.to_path_buf())
+}
+
+/// The verbatim form of an absolute Windows path in UTF-16 code units, as `std` makes it for
+/// its file operations: `\\?\` before a drive path, `\\?\UNC\` before a UNC path, a device
+/// path `\\.\` with the `\\?\` prefix in its place, and a path that already has a verbatim
+/// prefix unchanged. A path with none of these prefixes is unchanged.
+#[cfg(any(windows, test))]
+fn with_verbatim_prefix(absolute: &[u16]) -> Vec<u16> {
+    const SEPARATOR: u16 = b'\\' as u16;
+    const QUERY: u16 = b'?' as u16;
+    const DOT: u16 = b'.' as u16;
+    const COLON: u16 = b':' as u16;
+    const VERBATIM: &[u16] = &[SEPARATOR, SEPARATOR, QUERY, SEPARATOR];
+    const NT: &[u16] = &[SEPARATOR, QUERY, QUERY, SEPARATOR];
+    const DEVICE: &[u16] = &[SEPARATOR, SEPARATOR, DOT, SEPARATOR];
+    const UNC: &[u16] = &[SEPARATOR, SEPARATOR];
+    const UNC_VERBATIM: &[u16] = &[
+        SEPARATOR,
+        SEPARATOR,
+        QUERY,
+        SEPARATOR,
+        b'U' as u16,
+        b'N' as u16,
+        b'C' as u16,
+        SEPARATOR,
+    ];
+    if absolute.starts_with(VERBATIM) || absolute.starts_with(NT) {
+        return absolute.to_vec();
+    }
+    if absolute.starts_with(DEVICE) {
+        let mut verbatim = VERBATIM.to_vec();
+        verbatim.extend_from_slice(&absolute[DEVICE.len()..]);
+        return verbatim;
+    }
+    if absolute.starts_with(UNC) {
+        let mut verbatim = UNC_VERBATIM.to_vec();
+        verbatim.extend_from_slice(&absolute[UNC.len()..]);
+        return verbatim;
+    }
+    if matches!(absolute, [_, COLON, SEPARATOR, ..]) {
+        let mut verbatim = VERBATIM.to_vec();
+        verbatim.extend_from_slice(absolute);
+        return verbatim;
+    }
+    absolute.to_vec()
 }
 
 fn cannot_write(path: &Path, error: &io::Error) -> NoVerdict {
@@ -2973,5 +3053,45 @@ mod tests {
         assert_eq!(super::replay_worker_count(24), Some(4));
         assert_eq!(super::replay_worker_count(12), Some(2));
         assert_eq!(super::replay_worker_count(4), None);
+    }
+
+    /// The `\\?\` form of a Windows absolute path, as wide units in and out, so the cases run on
+    /// every platform.
+    fn verbatim_of(absolute: &str) -> String {
+        let wide: Vec<u16> = absolute.encode_utf16().collect();
+        String::from_utf16(&super::with_verbatim_prefix(&wide)).expect("the path is text")
+    }
+
+    #[test]
+    fn a_windows_drive_path_gets_the_verbatim_prefix() {
+        assert_eq!(
+            verbatim_of(r"C:\some\report.json"),
+            r"\\?\C:\some\report.json"
+        );
+    }
+
+    #[test]
+    fn a_windows_unc_path_gets_the_unc_verbatim_prefix() {
+        assert_eq!(
+            verbatim_of(r"\\server\share\report.json"),
+            r"\\?\UNC\server\share\report.json"
+        );
+    }
+
+    #[test]
+    fn a_windows_device_path_gets_the_verbatim_prefix() {
+        assert_eq!(verbatim_of(r"\\.\C:\report.json"), r"\\?\C:\report.json");
+    }
+
+    #[test]
+    fn an_already_verbatim_windows_path_is_unchanged() {
+        assert_eq!(verbatim_of(r"\\?\C:\report.json"), r"\\?\C:\report.json");
+        assert_eq!(verbatim_of(r"\??\C:\report.json"), r"\??\C:\report.json");
+    }
+
+    #[test]
+    fn a_windows_path_without_a_recognised_prefix_is_unchanged() {
+        assert_eq!(verbatim_of(r"\report.json"), r"\report.json");
+        assert_eq!(verbatim_of("report.json"), "report.json");
     }
 }

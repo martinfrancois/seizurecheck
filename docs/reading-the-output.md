@@ -163,6 +163,9 @@ A failure of ISO 9241-391:2016 5.3 says in the reports that the clause is a reco
 seizurecheck reports a pattern over its limits there as a failure all the same. A pattern failure
 also gives in the reports the period of its stripes and when the pattern came on screen.
 
+What to change in the video so a failure or warning goes away is on
+[Fixing a failure](fixing-a-failure.md), with one section per kind.
+
 A warning never changes a verdict. It marks something a reader should look at: extended flashing
 under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
 five-second span), flashing under the NHK/JBA guideline that stays within the limits only under

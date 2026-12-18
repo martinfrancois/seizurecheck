@@ -219,6 +219,11 @@ rename it to the destination, never writing through a file or link already there
   system that allows names of that length
 - **THEN** the report is written there
 
+#### Scenario: A report path over the Windows path limit
+
+- **WHEN** a user on Windows gives `--json` a path longer than 260 UTF-16 code units
+- **THEN** the report is written there
+
 ### Requirement: Summary on standard output
 
 After a complete analysis, unless the JSON report goes to standard output, the command SHALL print

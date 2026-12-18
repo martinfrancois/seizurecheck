@@ -68,6 +68,7 @@ fn is_one_file_that_loads_nothing() {
                 || source.starts_with(
                     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/adr/"
                 )
+                || source.starts_with(FIXING_A_FAILURE)
                 || source == WHAT_A_PASS_DOES_NOT_COVER,
             "unexpected address {source}"
         );
@@ -765,6 +766,30 @@ fn says_how_each_verdict_measured_the_light() {
 /// Where a test build links the page of what a pass does not cover.
 const WHAT_A_PASS_DOES_NOT_COVER: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
+
+/// Where a test build links the page that says what to change.
+const FIXING_A_FAILURE: &str =
+    "https://github.com/martinfrancois/seizurecheck/blob/main/docs/fixing-a-failure.md";
+
+#[test]
+fn links_each_failure_and_warning_to_its_section_of_the_fixing_page() {
+    let html = html();
+
+    // The example has a luminance flash failure, a red flash failure, a relaxed-tier warning and
+    // a patterns-that-add-up warning.
+    for (anchor, label) in [
+        ("luminance-flashes", "luminance flashes"),
+        ("red-flashes", "red flashes"),
+        ("relaxed-tier", "the relaxed tier"),
+        ("patterns-that-add-up", "patterns that add up"),
+    ] {
+        let url = format!("{FIXING_A_FAILURE}#{anchor}");
+        assert!(
+            html.contains(&format!("<a href=\"{url}\">How to fix it: {label}</a>")),
+            "no link to {url}"
+        );
+    }
+}
 
 #[test]
 fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cover() {

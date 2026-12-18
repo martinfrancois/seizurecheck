@@ -53,6 +53,18 @@ pub fn reading_the_output_url() -> String {
     html::repository_url(READING_THE_OUTPUT)
 }
 
+/// The page that says what to change so each kind of failure or warning passes, as a path from
+/// the repository root.
+pub const FIXING_A_FAILURE: &str = "docs/fixing-a-failure.md";
+
+/// The address of the page that says what to change, at the same Git reference as
+/// [`what_a_pass_does_not_cover_url`]. The HTML report links each failure and warning to the
+/// section of its kind.
+#[must_use]
+pub fn fixing_a_failure_url() -> String {
+    html::repository_url(FIXING_A_FAILURE)
+}
+
 /// The JSON Schema of the JSON report, as the repository publishes it in
 /// `crates/seizurecheck-report/schema/report.schema.json`.
 #[must_use]

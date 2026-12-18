@@ -54,7 +54,13 @@ The side file is named `.`, six random characters and `.seizurecheck-partial`. T
 not contain the report's, so a report name of 255 bytes still fits. On Unix the builder asks for
 mode 0666, which the umask reduces, because tempfile's default of 0600 would make the report
 unreadable to others where it was readable before. `persist` renames the file onto the
-destination, as `std::fs::rename` did; on Windows it clears the temporary attribute first.
+destination; on Windows, tempfile 3.27.0 clears the side file's temporary attribute first and
+then calls `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`, with the source and destination
+paths as given. Unlike `std::fs::rename`, it adds no `\\?\` verbatim prefix and makes no path
+absolute, so a destination over 260 UTF-16 code units would fail there, where the rename used
+before this change worked. On Windows the command therefore gives `persist` verbatim absolute
+paths: the side file is created in the destination's verbatim directory, and the destination is
+the verbatim form of the report's path, as `std` makes it for its own file operations.
 
 With a side file of its own for each report, two report paths that differ only in case no longer
 collide at the side file, and both renames would succeed on a file system that ignores case. So
@@ -92,8 +98,9 @@ dates are those crates.io gives, all before 2026-11-30, seven days before this c
 ### Confirmation
 
 The tests `a_report_is_written_to_a_new_file_and_never_through_a_link`,
-`a_report_gets_the_permissions_of_any_new_file`, `a_report_with_the_longest_name_is_written` and
-`a_link_at_a_report_path_is_replaced_by_the_report` in `crates/seizurecheck-cli/tests/cli.rs`,
+`a_report_gets_the_permissions_of_any_new_file`, `a_report_with_the_longest_name_is_written`,
+`a_link_at_a_report_path_is_replaced_by_the_report` and, on Windows,
+`a_report_beyond_the_windows_path_limit_is_written` in `crates/seizurecheck-cli/tests/cli.rs`,
 `a_report_already_in_place_is_removed_when_a_later_one_fails` for the clean-up, and
 `a_report_whose_path_names_one_already_placed_gives_no_verdict` in
 `crates/seizurecheck-cli/src/run.rs` for the check before the second rename.

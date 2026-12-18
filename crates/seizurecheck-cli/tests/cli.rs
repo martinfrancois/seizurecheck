@@ -2263,6 +2263,50 @@ fn a_report_with_the_longest_name_is_written() {
     assert_eq!(partial_files(&directory), Vec::<String>::new());
 }
 
+/// A report path longer than 260 UTF-16 code units is written on Windows. `tempfile`'s `persist`
+/// passes the paths it is given to `MoveFileExW` as they are, so the command gives it the
+/// `\\?\` verbatim form that `std::fs::rename` gave the path before the side file was created
+/// with `tempfile`.
+#[cfg(windows)]
+#[test]
+fn a_report_beyond_the_windows_path_limit_is_written() {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    let directory = scratch("a_report_beyond_the_windows_path_limit_is_written");
+    let video = flashing_video();
+    let mut directory = directory;
+    while directory
+        .join("report.json")
+        .as_os_str()
+        .encode_wide()
+        .count()
+        <= 260
+    {
+        directory.push("n".repeat(40));
+    }
+    std::fs::create_dir_all(&directory).expect("the directory is created");
+    let report = directory.join("report.json");
+    assert!(
+        report.as_os_str().encode_wide().count() > 260,
+        "{}",
+        report.display()
+    );
+
+    let output = seizurecheck([
+        "--no-html".as_ref(),
+        "--json".as_ref(),
+        report.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        support::json_file(&report)["input"]["name"],
+        "flashing.apng"
+    );
+    assert_eq!(partial_files(&directory), Vec::<String>::new());
+}
+
 #[test]
 fn same_length_flv_damage_leaves_no_json_report() {
     let directory = scratch("same_length_flv_damage_leaves_no_json_report");
