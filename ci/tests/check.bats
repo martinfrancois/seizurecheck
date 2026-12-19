@@ -32,6 +32,12 @@ part() {
   done
 }
 
+@test "Windows rejects mixed-case recording variables before the first test" {
+  run -1 env OSTYPE=msys SeizureCheck_Write_Schema=private-value bash "$check" platform remainder
+  [[ "$output" == *"Unset SeizureCheck_Write_Schema "* && "$output" != *"private-value"* ]]
+  [ ! -e "$CARGO_CALLS" ]
+}
+
 @test "a focused test still receives the schema recording variable" {
   run -0 env SEIZURECHECK_WRITE_SCHEMA=1 "$BATS_TEST_DIRNAME/../run" cargo test -p seizurecheck-report --test schema
   [[ "$output" == *"--env SEIZURECHECK_WRITE_SCHEMA "* ]]
