@@ -864,9 +864,14 @@ const GAMMA_OF_1_8: &[u8] = &55_556_u32.to_be_bytes();
 /// The `gAMA` value of 1 / 2.2 as the data of its chunk.
 const GAMMA_OF_2_2_DATA: &[u8] = &GAMMA_OF_2_2.to_be_bytes();
 
-/// A zlib stream that holds the one byte 0: a stand-in for an ICC profile, which FFmpeg
-/// decompresses and does not parse.
-const PROFILE: &[u8] = &[
+// Every chunk names its profile "sRGB". Only the profile bytes tell the three apart.
+// Source and licence in tests/support/icc/README.md.
+const SRGB_PROFILE: &[u8] = include_bytes!("support/icc/sRGB-v4.iccp");
+const P3_PROFILE: &[u8] = include_bytes!("support/icc/DisplayP3-v4.iccp");
+const LINEAR_PROFILE: &[u8] = include_bytes!("support/icc/scRGB-v2.iccp");
+
+/// The profile named x decompresses to a single zero byte.
+const ONE_BYTE_PROFILE: &[u8] = &[
     b'x', 0, 0, 0x78, 0x01, 0x01, 0x01, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x01, 0x00, 0x01,
 ];
 
@@ -878,7 +883,7 @@ fn an_animated_png_keeps_its_header_colours_beside_gamma_2_2() {
     for colour in [
         ColourChunks::Chunks(&[(b"sRGB", &[0]), (b"gAMA", GAMMA_OF_2_2_DATA)]),
         ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 1]), (b"gAMA", GAMMA_OF_2_2_DATA)]),
-        ColourChunks::Chunks(&[(b"iCCP", PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+        ColourChunks::Chunks(&[(b"iCCP", SRGB_PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
     ] {
         let (_, report) = flash_between_greys(test, [0, 94], colour);
         assert_eq!(
@@ -891,9 +896,7 @@ fn an_animated_png_keeps_its_header_colours_beside_gamma_2_2() {
 }
 
 /// An `sRGB`, a `cICP` or an `iCCP` chunk comes before a `gAMA` chunk in the order of the PNG
-/// specification (Third Edition, 4.3), in FFmpeg and in the browsers. The first two give the
-/// frames a transfer tag. A profile is not read, so such a file is read as sRGB
-/// (<https://github.com/martinfrancois/seizurecheck/issues/435>, whose fix changes that row).
+/// specification (Third Edition, 4.3). All three here state the sRGB transfer function.
 /// Each of the files states 55,556 in its `gAMA` chunk and flashes between black and the grey
 /// 80, which passes as sRGB and would count at an exponent of 1.8.
 #[test]
@@ -910,7 +913,7 @@ fn a_chunk_that_comes_before_the_gama_chunk_decides_how_the_png_is_read() {
             &["cICP", "gAMA"][..],
         ),
         (
-            ColourChunks::Chunks(&[(b"iCCP", PROFILE), (b"gAMA", GAMMA_OF_1_8)]),
+            ColourChunks::Chunks(&[(b"iCCP", SRGB_PROFILE), (b"gAMA", GAMMA_OF_1_8)]),
             &["gAMA", "iCCP"][..],
         ),
     ] {
@@ -926,6 +929,89 @@ fn a_chunk_that_comes_before_the_gama_chunk_decides_how_the_png_is_read() {
             verdicts(&report, &BT1886_RULE_SETS),
             ["pass"; 4],
             "{written:?}"
+        );
+    }
+}
+
+#[test]
+fn the_png_icc_profile_supplies_the_colours_of_every_frame() {
+    let test = "the_png_icc_profile_supplies_the_colours_of_every_frame";
+    for (colour, primaries) in [
+        (ColourChunks::Chunks(&[(b"iCCP", SRGB_PROFILE)]), "bt709"),
+        (ColourChunks::Chunks(&[(b"iCCP", P3_PROFILE)]), "smpte432"),
+        (
+            ColourChunks::Chunks(&[(b"iCCP", P3_PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+            "smpte432",
+        ),
+        // A usable cICP chunk takes precedence even over an unsupported profile.
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 1]), (b"iCCP", LINEAR_PROFILE)]),
+            "bt709",
+        ),
+    ] {
+        let report = report_of_black_against_grey(test, 94, colour);
+        assert_eq!(
+            report["video"]["colour"],
+            serde_json::json!({
+                "primaries": primaries, "transfer": "iec61966-2-1", "matrix": "rgb", "range": "full"
+            })
+        );
+        for entry in report["rule_sets"].as_array().expect("a list of rule sets") {
+            assert!(
+                !interpretation_ids(entry)
+                    .iter()
+                    .any(|id| id == "colour-without-a-tag")
+            );
+        }
+    }
+}
+
+fn still_with_profile(test: &str, colour: ColourChunks) -> PathBuf {
+    let path = scratch(test).join("profile.png");
+    let mut still = Apng::create_stating(&path, 160, 96, 1, 10, 0, colour);
+    still.push(&Picture::filled(160, 96, GREY));
+    still.finish();
+    path
+}
+
+#[test]
+fn a_still_png_states_its_colours_with_an_icc_profile() {
+    use seizurecheck_core::colour::{Primaries, Transfer};
+    use seizurecheck_decode::VideoFile;
+
+    let test = "a_still_png_states_its_colours_with_an_icc_profile";
+    for (colour, primaries) in [
+        (
+            ColourChunks::Chunks(&[(b"iCCP", SRGB_PROFILE)]),
+            Primaries::Bt709,
+        ),
+        (
+            ColourChunks::Chunks(&[(b"iCCP", P3_PROFILE)]),
+            Primaries::P3D65,
+        ),
+    ] {
+        let video = VideoFile::open(still_with_profile(test, colour)).expect("a still PNG");
+        assert_eq!(video.info().tagged.primaries, Some(primaries));
+        assert_eq!(video.info().tagged.transfer, Some(Transfer::Srgb));
+    }
+}
+
+#[test]
+fn the_refusal_names_the_png_icc_profile_even_when_its_name_is_srgb() {
+    let test = "the_refusal_names_the_png_icc_profile_even_when_its_name_is_srgb";
+    for (colour, name) in [
+        (ColourChunks::Chunks(&[(b"iCCP", LINEAR_PROFILE)]), "sRGB"),
+        (
+            ColourChunks::Chunks(&[(b"iCCP", ONE_BYTE_PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+            "x",
+        ),
+    ] {
+        let reason = format!("the PNG has an unsupported ICC profile named \"{name}\"");
+        assert_no_verdict_because(&still_with_profile(test, colour), &reason, "still");
+        assert_no_verdict_because(
+            &video_between_greys(test, [0, 94], colour),
+            &reason,
+            "animated",
         );
     }
 }
