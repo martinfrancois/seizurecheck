@@ -497,6 +497,17 @@ mod tests {
     }
 
     #[test]
+    fn an_fdat_chunk_in_an_independent_picture_does_not_hide_the_profile() {
+        let mut chunks = ColourChunks::default();
+        let data = picture(&[chunk(*b"fdAT", &[0; 5]), chunk(*b"iCCP", b"P3\0\0")]);
+        assert_eq!(chunks.packet(&data), Ok(()));
+        assert!(matches!(
+            chunks.profile,
+            Ok(Some(Profile::Single { name, .. })) if name == "P3"
+        ));
+    }
+
+    #[test]
     fn pictures_with_the_same_colour_chunks_are_read() {
         let gamma = chunk(*b"gAMA", &45_455_u32.to_be_bytes());
         let mut chunks = ColourChunks::default();
