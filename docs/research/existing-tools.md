@@ -227,8 +227,9 @@ should be.
 - Published so far ([traceRERC on GitHub](https://github.com/traceRERC)): test media and proposed
   guidelines, no analysis code.
   - [pse-test-media](https://github.com/traceRERC/pse-test-media): a Python/OpenCV generator and
-    per-video definitions with expected results, BSD-3-Clause. seizurecheck reads it at commit
-    ef78542 of 2026-09-09; its last commit is 5ab24fe of 2026-12-08.
+    per-video definitions with expected results, BSD-3-Clause. seizurecheck uses the corrected masks
+    at [fad3a64](https://github.com/traceRERC/pse-test-media/commit/fad3a64250bc3f09df107e726fdf88dd121b0ff5)
+    of 2026-12-08.
     How seizurecheck uses it is described in [Trace test media](trace-test-media.md).
   - [pseGuidelines](https://github.com/traceRERC/pseGuidelines): the 2024 proposal
     (`pseGuidelines.md`, CC BY 4.0) and the original text from the paper (`guidelinesFromPaper.md`,
