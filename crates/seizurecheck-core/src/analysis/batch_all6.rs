@@ -12346,48 +12346,66 @@ mod tests {
         (expected, actual)
     }
 
-    #[test]
-    fn a_red_transition_expires_inside_a_batch_of_gentle_flashes() {
+    fn gentle_flashes_with_red(
+        format: FrameFormat,
+        time_base: TimeBase,
+        times: impl IntoIterator<Item = i64>,
+        first_change: usize,
+        red_frames: &[usize],
+        inside: bool,
+    ) -> Vec<Frame> {
+        let half = usize::try_from(format.width).expect("width") / 2;
+        times
+            .into_iter()
+            .enumerate()
+            .map(|(i, pts)| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let left = col < half;
+                    if red_frames.contains(&i) && row < 8 && col % half < 8 && left == inside {
+                        return (53, 108, 216);
+                    }
+                    let bright = left
+                        && i >= first_change
+                        && (i >= first_change + 12 || (i - first_change) % 4 < 2);
+                    (if bright { 146 } else { 110 }, 128, 130)
+                })
+            })
+            .collect()
+    }
+
+    fn red_denied_spans(analysis: &crate::analysis::Analysis) -> Vec<(u64, u64)> {
         use crate::analysis::Limit;
         use crate::rule_set::{FlashKind, RuleSetId};
 
+        analysis
+            .result(RuleSetId::NhkJba)
+            .expect("NHK/JBA")
+            .failures
+            .iter()
+            .filter(|failure| {
+                failure.kind == FlashKind::Luminance && failure.limit == Limit::Flashes
+            })
+            .map(|failure| (failure.start.frame, failure.end.frame))
+            .collect()
+    }
+
+    #[test]
+    fn a_red_transition_expires_inside_a_batch_of_gentle_flashes() {
         let time_base = TimeBase::new(1, 20).expect("20 fps");
         for (width, inside) in [(160, true), (160, false), (128, true), (128, false)] {
             let format = test_format(width, 64);
-            let half = width / 2;
-            // Seven changes in the left half at 12, 14, ..., 24. At 24 the window
-            // starts at 5. The red patch at 5 is gone by 27, before a second red
-            // patch at 36 advances the same pixels' packed history in this batch.
-            let frames: Vec<_> = (0..44)
-                .map(|i| {
-                    make_ycbcr_frame(format, i, time_base, |row, col| {
-                        let left = col < half;
-                        if matches!(i, 5 | 36) && row < 8 && col % half < 8 && left == inside {
-                            return (53, 108, 216);
-                        }
-                        let bright = left && i >= 12 && (i >= 24 || i % 4 < 2);
-                        (if bright { 146 } else { 110 }, 128, 130)
-                    })
-                })
-                .collect();
+            // The seventh change at 24 brings the left half over the limit. The
+            // return from red at 6 expires at 26, exactly one second later.
+            // The second patch at 36 advances the same pixels' history in this batch.
+            let frames = gentle_flashes_with_red(format, time_base, 0..44, 12, &[5, 36], inside);
             let mut direct =
                 Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct");
             for frame in &frames {
                 direct.push(frame).expect("direct push");
             }
             let expected = direct.finish().expect("direct finish");
-            let nhk = expected
-                .results
-                .iter()
-                .find(|result| result.rule_set.id == RuleSetId::NhkJba)
-                .expect("NHK/JBA");
-            assert_eq!(
-                nhk.failures.iter().any(|failure| {
-                    failure.kind == FlashKind::Luminance && failure.limit == Limit::Flashes
-                }),
-                inside,
-                "{nhk:?}"
-            );
+            let spans: &[(u64, u64)] = if inside { &[(24, 25)] } else { &[] };
+            assert_eq!(red_denied_spans(&expected), spans, "width = {width}");
 
             let mut parallel = ParallelAnalyzer::new(
                 &RULE_SETS,
@@ -12430,6 +12448,39 @@ mod tests {
             let actual = parallel.finish(None).expect("finish").expect("resolved");
             assert_eq!(actual, expected, "width = {width}, inside = {inside}");
         }
+    }
+
+    #[test]
+    fn red_overlap_expires_one_second_after_the_return_from_red() {
+        use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
+
+        // The return from red at 6 precedes the first gentle change at 16
+        // by more than 66 ms even at 120 fps. The seventh change is at 28.
+        let format = test_format(128, 64);
+        let check = |time_base, times: Vec<i64>, last| {
+            let frames = gentle_flashes_with_red(format, time_base, times, 16, &[5], true);
+            let (direct, parallel) = run_direct_and_parallel(format, &frames);
+            for analysis in [&direct, &parallel] {
+                assert_eq!(red_denied_spans(analysis), [(28, last)], "{time_base:?}");
+            }
+        };
+        for rate in FRAME_RATES {
+            let (numerator, denominator) = rate.pair();
+            let time_base = TimeBase::new(denominator, numerator).expect("frame duration");
+            let second = i64::try_from(rate.one_second).expect("frames in one second");
+            check(
+                time_base,
+                (0..second + 9).collect(),
+                u64::try_from(second + 5).expect("last frame"),
+            );
+        }
+        // Frame 6 is at 200 ms. Frame 36 at 1199 ms still counts it, and
+        // frame 37 at 1200 ms is the first to leave it out.
+        check(
+            TimeBase::new(1, 1000).expect("milliseconds"),
+            variable_frame_times(&[1199], 1300),
+            36,
+        );
     }
 
     #[test]
