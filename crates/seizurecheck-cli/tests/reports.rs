@@ -1004,6 +1004,85 @@ fn the_png_icc_profile_decides_whether_green_flashes_count() {
     }
 }
 
+#[test]
+fn an_animated_png_refuses_an_invalid_cicp_even_without_a_profile() {
+    let dir = scratch("an_animated_png_refuses_an_invalid_cicp_even_without_a_profile");
+    for (colour, reason) in [
+        (
+            ColourChunks::Chunks(&[
+                (b"cICP", &[1, 13, 0, 1]),
+                (b"cICP", &[12, 13, 0, 1]),
+                (b"gAMA", GAMMA_OF_2_2_DATA),
+            ]),
+            "the PNG has more than one cICP chunk before its picture data",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0])]),
+            "the cICP chunk of the PNG holds 3 bytes, where a colour description takes 4",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 1, 1])]),
+            "the cICP chunk of the PNG states matrix 1, where PNG requires the identity matrix (0)",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 2])]),
+            "the cICP chunk of the PNG states range 2, where PNG allows only 0 or 1",
+        ),
+    ] {
+        let video = alternating_png(dir.join("green.png"), BLACK, [0, 105, 0], colour);
+        assert_no_verdict_because(&video, reason, "cICP without a profile");
+    }
+}
+
+#[test]
+fn an_animated_png_refuses_an_invalid_srgb_chunk() {
+    const LINEAR: &[u8] = &100_000_u32.to_be_bytes();
+    let test = "an_animated_png_refuses_an_invalid_srgb_chunk";
+    for (colour, reason) in [
+        (
+            ColourChunks::Chunks(&[(b"sRGB", &[]), (b"gAMA", LINEAR)]),
+            "the sRGB chunk of the PNG holds 0 bytes, where a rendering intent takes 1",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"sRGB", &[4])]),
+            "the sRGB chunk of the PNG states rendering intent 4, where PNG allows 0 to 3",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"sRGB", &[0]), (b"sRGB", &[1])]),
+            "the PNG has more than one sRGB chunk before its picture data",
+        ),
+    ] {
+        assert_no_verdict_because(&video_between_greys(test, [0, 80], colour), reason, "sRGB");
+    }
+}
+
+#[test]
+fn an_animated_png_refuses_a_second_profile_after_the_default_image() {
+    let dir = scratch("an_animated_png_refuses_a_second_profile_after_the_default_image");
+    let video = |name, late| {
+        alternating_png(
+            dir.join(name),
+            BLACK,
+            [0, 105, 0],
+            ColourChunks::SeparateDefault {
+                profile: SRGB_PROFILE,
+                late,
+            },
+        )
+    };
+    let control = video("header.png", None);
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), control.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["fail"; 4]);
+    assert_eq!(verdicts(&report, &OFCOM_TABLE_RULE_SETS), ["fail"; 2]);
+    assert_no_verdict_because(
+        &video("late.png", Some(P3_PROFILE)),
+        "the animated PNG has an iCCP chunk after the default image and before the first animation frame",
+        "late Display P3 profile",
+    );
+}
+
 fn still_with_profile(test: &str, colour: ColourChunks) -> PathBuf {
     let path = scratch(test).join("profile.png");
     let mut still = Apng::create_stating(&path, 160, 96, 1, 10, 0, colour);

@@ -318,6 +318,11 @@ pub enum ColourChunks {
     /// These chunks, each as its type and its data, in this order after the chunks the encoder
     /// writes before the first frame.
     Chunks(&'static [(&'static [u8; 4], &'static [u8])]),
+    /// An ICC profile before a separate default image and an optional second profile after it.
+    SeparateDefault {
+        profile: &'static [u8],
+        late: Option<&'static [u8]>,
+    },
 }
 
 /// The `gAMA` value of 1 / 2.2, as PNG encoders write it.
@@ -420,7 +425,8 @@ impl Apng {
         // `fdeflate` compresses into tiny chunks for fast FFmpeg decoding.
         encoder.set_filter(png::Filter::Sub);
         match colour {
-            ColourChunks::None | ColourChunks::Chunks(_) => {}
+            ColourChunks::None | ColourChunks::Chunks(_) | ColourChunks::SeparateDefault { .. } => {
+            }
             ColourChunks::Srgb => encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual),
             ColourChunks::Gamma { scaled, bt709 } => {
                 encoder.set_source_gamma(png::ScaledFloat::from_scaled(scaled));
@@ -434,7 +440,25 @@ impl Apng {
                 .set_animated(frames, plays)
                 .expect("an animation of at least one frame");
         }
+        if matches!(colour, ColourChunks::SeparateDefault { .. }) {
+            encoder
+                .set_sep_def_img(true)
+                .expect("the default image precedes the animation");
+        }
         let mut writer = encoder.write_header().expect("the PNG header is written");
+        if let ColourChunks::SeparateDefault { profile, late } = colour {
+            writer
+                .write_chunk(png::chunk::iCCP, profile)
+                .expect("the header states its profile");
+            writer
+                .write_image_data(&Picture::filled(width, height, BLACK).rgb)
+                .expect("the separate default image is written");
+            if let Some(data) = late {
+                writer
+                    .write_chunk(png::chunk::iCCP, data)
+                    .expect("the second profile follows the default image");
+            }
+        }
         if let ColourChunks::Chunks(chunks) = colour {
             for &(kind, data) in chunks {
                 writer
