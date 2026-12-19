@@ -35,6 +35,18 @@ code 2, also when it is about the audio, because seizurecheck cannot tell which 
 
 A rule set you did not select with `--standard` never changes the exit code.
 
+A pass with [warnings](#failures-limits-and-warnings) still exits 0. To check for warnings in a
+shell script, use `&&` so [jq](https://jqlang.org/manual/#invoking-jq) reads the new report only
+when seizurecheck exits 0.
+
+```sh
+seizurecheck --no-html --json report.json video.mp4 &&
+  jq -e '[.rule_sets[].warnings[]] | length == 0' report.json
+```
+
+On a valid report, `jq` exits 0 if no rule set has a warning and 1 if any does. If seizurecheck
+exits 1 or 2, the shell skips `jq` and keeps that exit code.
+
 ## The summary
 
 The command prints a short summary and writes the details into the
