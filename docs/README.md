@@ -479,6 +479,8 @@ The program:
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393 and ADR 0397
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI retains for the HTML report.
+- [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
+  progress when it discovers more work during analysis.
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
   printed to a terminal replace control characters with their escapes, narrowed by ADR 0356 and
   ADR 0362
