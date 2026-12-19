@@ -1,0 +1,4 @@
+- [x] Reproduce premature completion on the last frame.
+- [x] Share progress across passes and show active work through output.
+- [x] Check known and unknown totals, retries, field analysis, ranges and output errors.
+- [x] Compare reports, exit codes and terminal and pipe output.

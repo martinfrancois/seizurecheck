@@ -107,9 +107,14 @@ enum AvailableMemory {
 
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
 fn check(check: &Check) -> Result<u8, NoVerdict> {
+    Progress::during(|progress| check_with_progress(check, progress))
+}
+
+fn check_with_progress(check: &Check, progress: &Progress) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
     refuse_unwritable_report_paths(check)?;
     // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
+    progress.step("opening input", 0);
     let input = input_file(&check.file)?;
     let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
         (check.threads.get() / 4).clamp(2, 5)
@@ -125,7 +130,32 @@ fn check(check: &Check) -> Result<u8, NoVerdict> {
         decode_threads,
         &mut warned_memory,
         &mut available_memory,
+        progress,
     )
+}
+
+// Decoding starts at the first frame, even for a late range. Stop after the trailing margin.
+fn expected_frames(info: &VideoInfo, limited: Option<(TimeRange, Margins)>) -> Option<u64> {
+    if info.animated_image {
+        return None;
+    }
+    let Some((to, margins)) =
+        limited.and_then(|(range, margins)| range.to().map(|to| (to, margins)))
+    else {
+        return info.frame_count;
+    };
+    let rate = info.frame_rate?;
+    let end = to.checked_add(margins.after)?;
+    let frames = (u128::from(end.numerator()) * u128::from(rate.numerator))
+        / (u128::from(end.denominator().get()) * u128::from(rate.denominator));
+    let count = u64::try_from(frames + 1).ok()?;
+    Some(info.frame_count.map_or(count, |total| total.min(count)))
+}
+
+fn replay_frames(stretches: &[(u64, u64)]) -> Option<u64> {
+    stretches.iter().try_fold(0_u64, |sum, &(first, last)| {
+        sum.checked_add(last.checked_sub(first)?)?.checked_add(1)
+    })
 }
 
 /// Chooses how many FFmpeg decoder threads a parallel replay worker opens with:
@@ -176,6 +206,7 @@ fn check_using(
     decode_threads: usize,
     warned_memory: &mut bool,
     available_memory: &mut AvailableMemory,
+    progress: &Progress,
 ) -> Result<u8, NoVerdict> {
     let path = &check.file;
     let mut options = decoder_options();
@@ -183,7 +214,16 @@ fn check_using(
     let mut video = match PresentedVideo::open_with(path, &options, Presentation::StoredPictures) {
         Ok(video) => video,
         Err(_) if decode_threads > 1 => {
-            return check_using(check, input, parallel, 1, warned_memory, available_memory);
+            progress.step("retrying with one decoder thread", 0);
+            return check_using(
+                check,
+                input,
+                parallel,
+                1,
+                warned_memory,
+                available_memory,
+                progress,
+            );
         }
         Err(error) => return Err(NoVerdict::file(path, error)),
     };
@@ -217,6 +257,7 @@ fn check_using(
         memory::Fit::Enough => {}
         memory::Fit::Perhaps(warning) => {
             if !*warned_memory {
+                progress.clear();
                 warn_of_memory(path, warning);
                 *warned_memory = true;
             }
@@ -227,16 +268,20 @@ fn check_using(
         Some(Ok(frame)) => frame,
         Some(Err(_)) | None if decode_threads > 1 => {
             drop(video);
-            return check_using(check, input, parallel, 1, warned_memory, available_memory);
+            progress.step("retrying with one decoder thread", 0);
+            return check_using(
+                check,
+                input,
+                parallel,
+                1,
+                warned_memory,
+                available_memory,
+                progress,
+            );
         }
         None => return Err(NoVerdict::file(path, "the file has no frames")),
         Some(Err(error)) => return Err(NoVerdict::file(path, error)),
     };
-    // An animated image is read as a loop, so its frame count is not the count analysed.
-    let mut progress = Progress::new(
-        &input.name,
-        info.frame_count.filter(|_| !info.animated_image),
-    );
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), &info, parallel, available)
             .map_err(|error| NoVerdict::file(path, error))?;
@@ -248,11 +293,17 @@ fn check_using(
         })
         .transpose()
         .map_err(NoVerdict::run)?;
+    let stage = if parallel {
+        "analysing"
+    } else {
+        "full analysis"
+    };
+    progress.pass(stage, expected_frames(&info, limited), 65);
     let read = match decode(
         video,
         first,
         &mut analyzer,
-        &mut progress,
+        progress,
         path,
         &mut pictures,
         frames_ahead,
@@ -261,13 +312,23 @@ fn check_using(
         Err(_) if decode_threads > 1 => {
             drop(analyzer);
             drop(pictures);
-            return check_using(check, input, parallel, 1, warned_memory, available_memory);
+            progress.step("retrying with one decoder thread", 0);
+            return check_using(
+                check,
+                input,
+                parallel,
+                1,
+                warned_memory,
+                available_memory,
+                progress,
+            );
         }
         Err(error) => return Err(error),
     };
     if !analyzer.resolved() {
         drop(analyzer);
         drop(pictures);
+        progress.step("restarting full analysis", 0);
         return check_using(
             check,
             input,
@@ -275,13 +336,23 @@ fn check_using(
             decode_threads,
             warned_memory,
             available_memory,
+            progress,
         );
     }
     if let Some(error) = read.refused {
         if decode_threads > 1 {
             drop(analyzer);
             drop(pictures);
-            return check_using(check, input, parallel, 1, warned_memory, available_memory);
+            progress.step("retrying with one decoder thread", 0);
+            return check_using(
+                check,
+                input,
+                parallel,
+                1,
+                warned_memory,
+                available_memory,
+                progress,
+            );
         }
         return Err(NoVerdict::file(path, error));
     }
@@ -295,6 +366,7 @@ fn check_using(
     {
         return Err(NoVerdict::file(path, reason));
     }
+    progress.step("checking recent frames", 65);
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);
     });
@@ -462,6 +534,7 @@ fn check_using(
                 live_readers: Arc::clone(&live_readers),
             }
         };
+        let replay_started = std::sync::Once::new();
         let read_stretch =
             |reader: &mut AsyncStretchReader,
              first: u64,
@@ -469,6 +542,9 @@ fn check_using(
              first_ts: Option<Timestamp>,
              need_frame: &dyn Fn(u64) -> bool,
              emit: &mut dyn FnMut(u64, Option<Frame>) -> bool| {
+                // Parallel workers choose retries as they go. No final count exists yet.
+                replay_started
+                    .call_once(|| progress.pass("parallel replay including retries", None, 80));
                 let Some(req_tx) = reader.req_tx.as_ref() else {
                     return;
                 };
@@ -486,6 +562,7 @@ fn check_using(
                     return;
                 }
                 for (pos, frame) in frame_rx {
+                    progress.frame();
                     if !emit(pos, frame) {
                         break;
                     }
@@ -513,25 +590,29 @@ fn check_using(
     };
     if !replay_handled_parallel {
         let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
-        if !stretches.is_empty()
-            && replay(
+        if !stretches.is_empty() && {
+            progress.pass("detailed replay", replay_frames(&stretches), 80);
+            replay(
                 path,
                 &options,
                 &stretches,
+                progress,
                 &mut analyzer,
                 &mut pictures,
                 frames_ahead,
             )
-        {
+        } {
             loop {
                 let retry = analyzer.retry_stretches();
                 if retry.is_empty() {
                     break;
                 }
+                progress.pass("retrying replay", replay_frames(&retry), 85);
                 if !replay(
                     path,
                     &options,
                     &retry,
+                    progress,
                     &mut analyzer,
                     &mut pictures,
                     frames_ahead,
@@ -541,11 +622,13 @@ fn check_using(
             }
         }
     }
+    progress.step("finishing analysis", 85);
     let Some(analysis) = file_read
         .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?
     else {
         drop(pictures);
+        progress.step("restarting full analysis", 0);
         return check_using(
             check,
             input,
@@ -553,6 +636,7 @@ fn check_using(
             decode_threads,
             warned_memory,
             available_memory,
+            progress,
         );
     };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
@@ -577,7 +661,7 @@ fn check_using(
             path,
             &options,
             &info,
-            &input.name,
+            progress,
             &frames_fit,
             available,
         )?
@@ -594,22 +678,22 @@ fn check_using(
             let mut pics = pictures.take().expect("pictures available once");
             if pics.finish_and_check_all(&wanted) {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
-                progress.step("reading the still frames");
+                progress.step("reading still frames", 93);
                 preloaded_stills = Some(stills::read_encoded_with_cache(
                     path,
                     &options,
-                    Presentation::StoredPictures,
+                    progress,
                     None,
                     &wanted,
                     pics,
                     check.threads,
                 )?);
             } else {
-                progress.step("reading the still frames");
+                progress.step("reading still frames", 93);
                 preloaded_stills = Some(stills::read_encoded_with_cache(
                     path,
                     &options,
-                    Presentation::StoredPictures,
+                    progress,
                     None,
                     &wanted,
                     pics,
@@ -622,6 +706,7 @@ fn check_using(
             early_unchanged = Some(PendingUnchanged::start(path, input));
         }
     }
+    progress.step("building report", 93);
     let field_entries = match &fields {
         FieldMeasurement::Measured(fields) => Some(
             mapping::entries(
@@ -701,13 +786,13 @@ fn check_using(
         let mut stills = if let Some(stills) = preloaded_stills {
             stills
         } else {
-            progress.step("reading the still frames");
+            progress.step("reading still frames", 93);
             let wanted =
                 wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
             stills::read_encoded_with_cache(
                 path,
                 &options,
-                Presentation::StoredPictures,
+                progress,
                 None,
                 &wanted,
                 pictures.take().expect("pictures available once"),
@@ -718,15 +803,17 @@ fn check_using(
         {
             let wanted = wanted_stills(field_entries, Some(&frame_entries), fields.decoded.clock)
                 .map_err(NoVerdict::run)?;
+            progress.step("reading field stills", 94);
             stills.extend(stills::read_encoded(
                 path,
                 &options,
-                Presentation::SpatialBobRepeat,
+                progress,
                 Some(fields.state),
                 &wanted,
                 check.threads,
             )?);
         }
+        progress.step("rendering and writing reports", 96);
         // All reads of the input file are complete; run (1) unchanged-file verification
         // (reusing the early verifier when already started), (2) JSON serialisation + side-file
         // write, and (3) HTML view construction + streaming concurrently across three threads.
@@ -827,6 +914,7 @@ fn check_using(
         }
     } else {
         drop(pictures.take());
+        progress.step("preparing output and verifying input", 96);
         match &check.json {
             Some(Destination::StandardOutput) => {
                 let pending_verify = early_unchanged.take();
@@ -883,7 +971,9 @@ fn check_using(
     if !verified_unchanged {
         unchanged(path, input)?;
     }
-    progress.clear();
+    if !outputs.is_empty() || automatic_html.is_some() {
+        progress.step("placing reports", 98);
+    }
     let exit_code = if entries
         .iter()
         .any(|entry| entry.result.verdict == Verdict::Fail)
@@ -895,35 +985,45 @@ fn check_using(
     write_everything(
         outputs,
         automatic_html,
-        |automatic| match json_to_standard_output {
-            Some(json) => json,
-            None => summary::text(
-                &entries,
-                &summary::Context {
-                    exit_code,
-                    viewing_condition: &viewing_condition,
-                    notices: notices(&info, empty_frame_slots, unstated_length)
-                        .into_iter()
-                        .chain(fields.notices())
-                        .collect(),
-                    not_checked: &unchecked,
-                    time_range: stated,
-                    full_report: match (&check.html, automatic) {
-                        (Html::At(html), _) => summary::FullReport::At(html.display().to_string()),
-                        (Html::Automatic, Some(Ok(placed))) => {
-                            summary::FullReport::At(placed.display().to_string())
-                        }
-                        (Html::Automatic, Some(Err(reason))) => {
-                            summary::FullReport::NotWritten(reason)
-                        }
-                        // A summary always has an automatic report to name unless --no-html is given.
-                        (Html::Off, _) | (Html::Automatic, None) => summary::FullReport::Off,
+        |automatic| {
+            if io::stdout().is_terminal() {
+                progress.clear();
+            } else {
+                progress.step("writing standard output", 99);
+            }
+            match json_to_standard_output {
+                Some(json) => json,
+                None => summary::text(
+                    &entries,
+                    &summary::Context {
+                        exit_code,
+                        viewing_condition: &viewing_condition,
+                        notices: notices(&info, empty_frame_slots, unstated_length)
+                            .into_iter()
+                            .chain(fields.notices())
+                            .collect(),
+                        not_checked: &unchecked,
+                        time_range: stated,
+                        full_report: match (&check.html, automatic) {
+                            (Html::At(html), _) => {
+                                summary::FullReport::At(html.display().to_string())
+                            }
+                            (Html::Automatic, Some(Ok(placed))) => {
+                                summary::FullReport::At(placed.display().to_string())
+                            }
+                            (Html::Automatic, Some(Err(reason))) => {
+                                summary::FullReport::NotWritten(reason)
+                            }
+                            // A summary always has an automatic report to name unless --no-html is given.
+                            (Html::Off, _) | (Html::Automatic, None) => summary::FullReport::Off,
+                        },
                     },
-                },
-            ),
+                ),
+            }
         },
         check.colour,
     )?;
+    progress.step("complete", 100);
     Ok(exit_code)
 }
 
@@ -1268,7 +1368,7 @@ fn measure_fields(
     path: &Path,
     options: &Options,
     info: &VideoInfo,
-    name: &str,
+    progress: &Progress,
     frames_fit: &memory::Fit,
     available_memory: Option<u64>,
 ) -> Result<FieldMeasurement, NoVerdict> {
@@ -1300,30 +1400,31 @@ fn measure_fields(
         return Ok(FieldMeasurement::NotMeasured(short));
     }
     if let Some(warning) = field_memory_warning(frames_fit, &fields_fit) {
+        progress.clear();
         warn_of_memory(path, warning);
     }
-    let mut progress = Progress::new(
-        &format!("the fields of {name}"),
-        info.frame_count
-            .filter(|_| !info.animated_image)
-            .map(|frames| frames.saturating_mul(2)),
-    );
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), info, false, available_memory)
             .map_err(|error| NoVerdict::file(path, error))?;
-    if let Some(range) = check.time_range {
-        time_range::limit(&mut analyzer, range, &check.rule_sets).map_err(NoVerdict::run)?;
-    }
+    let limited = check
+        .time_range
+        .map(|range| {
+            time_range::limit(&mut analyzer, range, &check.rule_sets)
+                .map(|margins| (range, margins))
+        })
+        .transpose()
+        .map_err(NoVerdict::run)?;
+    let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
+    progress.pass("analysing fields", fields, 93);
     let read = decode(
         video,
         first,
         &mut analyzer,
-        &mut progress,
+        progress,
         path,
         &mut pictures,
         frames_ahead,
     )?;
-    progress.clear();
     let Some(state) = read.presentation else {
         return Err(NoVerdict::run(
             "the field model measured the fields without saying how",
@@ -1441,6 +1542,7 @@ fn replay(
     path: &Path,
     options: &Options,
     stretches: &[(u64, u64)],
+    progress: &Progress,
     analyzer: &mut ParallelAnalyzer,
     pictures: &mut stills::Pictures,
     frames_ahead: usize,
@@ -1514,6 +1616,7 @@ fn replay(
         let mut reached_last = false;
         for (position, frame) in frames {
             analyzer.replay(position, &frame);
+            progress.frame();
             if analyzer.replay_needs_retry() {
                 stopped_for_retry = true;
                 break;
@@ -1577,7 +1680,7 @@ fn decode(
     mut video: PresentedVideo,
     first: Frame,
     analyzer: &mut ParallelAnalyzer,
-    progress: &mut Progress,
+    progress: &Progress,
     path: &Path,
     pictures: &mut stills::Pictures,
     frames_ahead: usize,
@@ -1696,7 +1799,7 @@ impl Offers {
 fn offer(
     frames: impl Iterator<Item = Result<Frame, PresentationDecodeError>>,
     worker: &mut dyn FnMut(Frame, Option<Timestamp>) -> Result<Offered, AnalysisError>,
-    progress: &mut Progress,
+    progress: &Progress,
     path: &Path,
 ) -> Result<Offers, NoVerdict> {
     let mut first = None;
@@ -1731,7 +1834,7 @@ fn offer(
         }
         last = Some(timestamp);
         frames_offered += 1;
-        progress.analysed(frames_offered);
+        progress.frame();
     }
     let (Some(first), Some(last)) = (first, last) else {
         return Err(NoVerdict::file(path, "the file has no frames"));
@@ -2915,6 +3018,26 @@ mod tests {
             denominator: 1,
         });
         (format, info)
+    }
+
+    #[test]
+    fn progress_counts_the_prefix_and_trailing_margin_but_stops_at_the_file_end() {
+        let (_, mut info) = fixture_1080p25_info();
+        info.animated_image = false;
+        info.frame_count = Some(1_000);
+        let seconds = |n| super::Seconds::new(n, std::num::NonZeroU64::MIN);
+        let range = super::TimeRange::new(seconds(10), Some(seconds(12))).unwrap();
+        let margins = super::Margins {
+            from_start: true,
+            before: seconds(0),
+            after: seconds(1),
+        };
+        let limited = Some((range, margins));
+        assert_eq!(super::expected_frames(&info, limited), Some(326));
+        info.frame_count = Some(300);
+        assert_eq!(super::expected_frames(&info, limited), Some(300));
+        info.animated_image = true;
+        assert_eq!(super::expected_frames(&info, limited), None);
     }
 
     struct ScheduleExpect {

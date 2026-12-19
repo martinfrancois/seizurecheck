@@ -21,6 +21,7 @@ use seizurecheck_decode::{Options, Presentation, PresentationState, PresentedVid
 use seizurecheck_report::{StillImage, Time, ValidatedPngDataUri, Window};
 
 use crate::no_verdict::NoVerdict;
+use crate::progress::Progress;
 
 /// The widest a still frame is.
 const MAX_WIDTH: u32 = 960;
@@ -63,7 +64,7 @@ pub(super) struct EncodedStill {
 pub(super) fn read_encoded(
     path: &Path,
     options: &Options,
-    presentation: Presentation,
+    progress: &Progress,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
     threads: NonZeroUsize,
@@ -71,7 +72,7 @@ pub(super) fn read_encoded(
     read_encoded_with_cache(
         path,
         options,
-        presentation,
+        progress,
         expected,
         wanted,
         Pictures::default(),
@@ -386,6 +387,7 @@ fn read_seek_chunk(
     options: &Options,
     presentation: Presentation,
     chunk: &[(u64, Timestamp)],
+    progress: &Progress,
 ) -> Result<Option<Vec<(u64, EncodedScaled)>>, NoVerdict> {
     const SEEK_THRESHOLD: u64 = 250;
     let mut video = PresentedVideo::open_with(path, options, presentation)
@@ -407,6 +409,7 @@ fn read_seek_chunk(
                     target_index,
                     encode_scaled(&scaled(&frame), &mut png_scratch),
                 ));
+                progress.frame();
                 position = target_index + 1;
                 continue;
             }
@@ -436,6 +439,7 @@ fn read_seek_chunk(
             target_index,
             encode_scaled(&scaled(&frame), &mut png_scratch),
         ));
+        progress.frame();
         position += 1;
     }
     Ok(Some(out))
@@ -495,13 +499,19 @@ fn encode_decoded_missing(
 pub(super) fn read_encoded_with_cache(
     path: &Path,
     options: &Options,
-    presentation: Presentation,
+    progress: &Progress,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
     saved: Pictures,
     threads: NonZeroUsize,
 ) -> Result<Vec<EncodedStill>, NoVerdict> {
     const SEEK_THRESHOLD: u64 = 250;
+    const SEQUENTIAL_ENCODE_BATCH: usize = 16;
+    let presentation = if expected.is_some() {
+        Presentation::SpatialBobRepeat
+    } else {
+        Presentation::StoredPictures
+    };
     let mut saved_images = saved.finish();
     let mut images: BTreeMap<u64, EncodedScaled> = BTreeMap::new();
     for still in wanted {
@@ -521,8 +531,12 @@ pub(super) fn read_encoded_with_cache(
         }
     }
     if let Some((&last, _)) = missing.last_key_value() {
-        let can_seek = presentation == Presentation::StoredPictures && expected.is_none();
-        if can_seek {
+        if expected.is_none() {
+            progress.pass(
+                "reading missing stills",
+                u64::try_from(missing.len()).ok(),
+                95,
+            );
             let missing_list: Vec<(u64, Timestamp)> =
                 missing.iter().map(|(&k, &v)| (k, v)).collect();
             let mut fell_back = false;
@@ -536,7 +550,9 @@ pub(super) fn read_encoded_with_cache(
                         .chunks(chunk_len)
                         .map(|chunk| {
                             let opts = &worker_options;
-                            scope.spawn(move || read_seek_chunk(path, opts, presentation, chunk))
+                            scope.spawn(move || {
+                                read_seek_chunk(path, opts, presentation, chunk, progress)
+                            })
                         })
                         .collect();
                     handles
@@ -561,7 +577,7 @@ pub(super) fn read_encoded_with_cache(
                     }
                 }
             } else {
-                match read_seek_chunk(path, options, presentation, &missing_list)? {
+                match read_seek_chunk(path, options, presentation, &missing_list, progress)? {
                     Some(entries) => {
                         for (pos, encoded) in entries {
                             images.entry(pos).or_insert(encoded);
@@ -573,7 +589,7 @@ pub(super) fn read_encoded_with_cache(
                 }
             }
             if fell_back {
-                const SEQUENTIAL_ENCODE_BATCH: usize = 16;
+                progress.pass("rereading for stills", last.checked_add(1), 95);
                 let mut video = PresentedVideo::open_with(path, options, presentation)
                     .map_err(|error| NoVerdict::file(path, error))?;
                 let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
@@ -582,6 +598,7 @@ pub(super) fn read_encoded_with_cache(
                         break;
                     };
                     let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                    progress.frame();
                     if let Some(&timestamp) = missing.get(&index) {
                         if frame.timestamp() != timestamp {
                             return Err(NoVerdict::file(
@@ -607,7 +624,7 @@ pub(super) fn read_encoded_with_cache(
                 }
             }
         } else {
-            const SEQUENTIAL_ENCODE_BATCH: usize = 16;
+            progress.pass("reading field stills", last.checked_add(1), 95);
             let mut video = PresentedVideo::open_with(path, options, presentation)
                 .map_err(|error| NoVerdict::file(path, error))?;
             let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
@@ -616,6 +633,7 @@ pub(super) fn read_encoded_with_cache(
                     break;
                 };
                 let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                progress.frame();
                 if let Some(&timestamp) = missing.get(&index) {
                     if frame.timestamp() != timestamp
                         || expected.and_then(|state| state.source_at(index))
@@ -936,7 +954,7 @@ mod tests {
         let cached = super::read_encoded_with_cache(
             &path,
             &options,
-            Presentation::StoredPictures,
+            &super::Progress::silent(),
             None,
             &wanted,
             pictures,
@@ -946,7 +964,7 @@ mod tests {
         let uncached = super::read_encoded(
             &path,
             &options,
-            Presentation::StoredPictures,
+            &super::Progress::silent(),
             None,
             &wanted,
             threads,
