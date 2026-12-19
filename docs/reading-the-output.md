@@ -631,6 +631,11 @@ frame, from the first to the last that the verdict names, the frame times can di
 player's by one frame, so a count that sits exactly on a limit there can come out on the other
 side in that player. Look there when a verdict is close.
 
+A cut made with stream copy (`ffmpeg -c copy`) often explains why seizurecheck cannot place
+a frame or tell which frame an MP4 or MOV edit shows. Check the [time range](#checking-a-time-range)
+in the original file with `--from` and `--to`. If you need a separate clip, cut it again from
+the original and re-encode the video.
+
 ## The reports
 
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the

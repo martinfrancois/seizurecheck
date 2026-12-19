@@ -1520,6 +1520,41 @@ fn the_controls_of_forbidden_macroblock_syntax_get_a_verdict() {
 }
 
 #[test]
+fn a_repeated_frame_time_that_cannot_be_placed_points_to_the_original_file() {
+    let file = fixture("time-repeats.mkv");
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    let message = stderr(&output);
+    for detail in [
+        "the frame's time of 1001 ticks is not after the 1001 ticks",
+        "when the frame is shown is unclear at frame 3",
+        "Frame times like these often come from a cut made with stream copy (`ffmpeg -c copy`). \
+         Check the original file with --from and --to, or cut it again and re-encode the video",
+    ] {
+        assert!(message.contains(detail), "{message}");
+    }
+}
+
+#[test]
+fn a_repeat_after_a_placed_frame_also_points_to_the_original_file() {
+    let file = fixture("times-early-frame-after-a-near-repeat-at-the-end.mp4");
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
+    assert_no_verdict(&output);
+    let message = stderr(&output);
+    for detail in [
+        "was placed at 28800 ticks",
+        "this frame's time of 28800 ticks",
+        "when the frames are shown is unclear at frame 10",
+        "stream copy (`ffmpeg -c copy`)",
+        "Check the original file with --from and --to",
+        "re-encode the video",
+    ] {
+        assert!(message.contains(detail), "{message}");
+    }
+}
+
+#[test]
 fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
     let output = seizurecheck([fixture("times-step-back-at-a-join.mkv").as_os_str()]);
 

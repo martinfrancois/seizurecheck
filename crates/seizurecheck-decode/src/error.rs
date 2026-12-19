@@ -241,6 +241,11 @@ pub(crate) const PUT_IT_IN_A_CONTAINER: &str = "Put the stream in a container th
      times, at the rate it was made at, and check that file: for example `mkvmerge -o checked.mkv \
      --default-duration 0:30fps <stream>` for 30 frames per second";
 
+/// A stream-copy cut is one possible source of ambiguous frame times.
+pub(crate) const STREAM_COPY_HINT: &str = "Frame times like these often come from a cut made with \
+    stream copy (`ffmpeg -c copy`). Check the original file with --from and --to, or cut it again \
+    and re-encode the video";
+
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -279,7 +284,15 @@ impl fmt::Display for DecodeError {
                 formatter,
                 "{property} changes from {from} to {to} {position}"
             ),
-            Self::Timestamp { position, problem } => write!(formatter, "{problem} {position}"),
+            Self::Timestamp { position, problem } => {
+                write!(formatter, "{problem} {position}")?;
+                if matches!(problem, TimestampProblem::NotIncreasing { .. })
+                    || matches!(problem, TimestampProblem::NotOneFrameAfterAPlacedFrame { placed, current } if current <= placed)
+                {
+                    write!(formatter, ". {STREAM_COPY_HINT}")?;
+                }
+                Ok(())
+            }
             Self::Frame { position, error } => write!(formatter, "{error} {position}"),
             Self::NoFrameRate => write!(
                 formatter,
