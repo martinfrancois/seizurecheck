@@ -204,6 +204,21 @@ fn a_failure_for_red_flashes_names_the_rule_on_red() {
     assert_eq!(red.end, frame_at(31));
     assert_eq!(red.transitions, 7);
     assert_eq!(red.area_pixels, 8);
+
+    let unevaluated = |failure: &Failure, id: &str| {
+        result
+            .not_evaluated_for_flash(failure)
+            .any(|reading| reading.id == id)
+    };
+    for id in [
+        "red-transitions-run-between-turning-points",
+        "red-on-linear-light-counted-apart",
+        "red-against-black-counts",
+    ] {
+        assert!(unevaluated(&denied, id), "{id}");
+        assert!(!unevaluated(&luminance, id), "{id}");
+    }
+    assert!(!unevaluated(&denied, "red-has-no-relaxed-tier"));
 }
 
 #[test]
