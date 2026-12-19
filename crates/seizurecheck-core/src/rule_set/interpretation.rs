@@ -711,7 +711,7 @@ pub(super) const HDR_READING_FOR_PQ_AND_HLG_CONTENT: Interpretation = Interpreta
 
 pub(super) const RELAXED_TIER_ABOVE_THREE_FLASHES: Interpretation = Interpretation {
     id: "relaxed-tier-above-three-flashes",
-    summary: "More than 3 flashes within one second on more than a quarter of the frame pass only while no more than a quarter of the frame has more than 5 flashes within one second, no more than a quarter has a run of transitions above 40 cd/m2 or, on HDR content with a darker state of 160 cd/m2 or more, above a quarter of the darker state, and the flashing lasts no more than 2 seconds from the first transition of its first second to its latest.",
+    summary: "The relaxed tier allows more than 3 luminance flashes within one second on more than a quarter of the frame. A single red transition under either red test at any pixel in that flash area during the same second rules out the relaxed tier (ADR 0407). The 3-flash limit then applies even if the red flashes alone stay within their limits. The tier limits the area with more than 5 flashes within one second to a quarter of the frame. The same area limit applies separately to runs of transitions above 40 cd/m2. On HDR content with a darker state of 160 cd/m2 or more, a quarter of the darker state replaces 40 cd/m2. The flashing must last no more than 2 seconds from the first transition of its first second to its latest.",
     applied_reading: "more than 3 flashes pass within the relaxed tier",
     record: "docs/adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md",
     relied_on: ReliedOn::RelaxedTier,

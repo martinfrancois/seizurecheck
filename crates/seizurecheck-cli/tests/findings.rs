@@ -243,6 +243,46 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
     );
 }
 
+#[test]
+fn the_report_explains_why_one_red_transition_rules_out_the_relaxed_tier() {
+    let directory = scratch("one_red_transition_rules_out_the_relaxed_tier");
+    let path = directory.join("red-in-tier.apng");
+    // The eighth gentle transition takes one pixel to red. Keep it red until the
+    // flashing has left the one-second window so only one red transition counts.
+    let red = whole(DIM).with_rectangle((0, 0, 1, 1), [255, 0, 0]);
+    let frames: Vec<Picture> = (0..8)
+        .map(|index| whole(if index % 2 == 1 { LESS_DIM } else { DIM }))
+        .chain(std::iter::repeat_n(red, 10))
+        .chain(std::iter::repeat_n(whole(DIM), 8))
+        .collect();
+    write_apng(&path, 8, frames.iter());
+
+    let (code, report, html, summary) = nhk_jba(&directory, &path);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "nhk-jba-2020");
+    let failures = entry["failures"].as_array().expect("a list");
+    assert!(!failures.is_empty());
+    assert!(failures.iter().all(|failure| {
+        failure["kind"] == "luminance_flash"
+            && failure["clause"] == "rule 1 (3)"
+            && failure["limit"]["type"] == "flash_limit"
+    }));
+    let tier = entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|item| item["id"] == "relaxed-tier-above-three-flashes")
+        .expect("the interpretation of the relaxed tier");
+    let reason = "A single red transition under either red test at any pixel in that flash area \
+                  during the same second rules out the relaxed tier (ADR 0407).";
+    assert!(
+        tier["title"].as_str().expect("a title").contains(reason),
+        "{tier}"
+    );
+    assert!(html.contains(reason));
+}
+
 /// What a relaxed-tier warning says about the flashing of its time span. The warning comes under
 /// a pass and under a fail alike, so it speaks of that flashing and never of the video.
 const WITHIN_THE_TIER: &str = "the flashing in this time span stays within the limits only under \
