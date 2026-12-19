@@ -307,8 +307,7 @@ impl CountingStage {
             }
             Admitter::FinePattern { filter, dropped } => {
                 if found.any
-                    && filter.balance_box == 6
-                    && filter.block == 4
+                    && filter.supports_word_filter()
                     && crate::bands::BAND_ROWS == 16
                     && found.dir_counts.is_some_and(|[r, f]| r > 0 && f > 0)
                     && let Some((plan, rings)) = self.counter.prepare_fused_record(
@@ -2067,10 +2066,7 @@ impl Analyzer {
                                 arrival,
                                 has_transitions: false,
                             });
-                        } else if filter.balance_box == 6
-                            && filter.block == 4
-                            && crate::bands::BAND_ROWS == 16
-                        {
+                        } else if filter.supports_word_filter() && crate::bands::BAND_ROWS == 16 {
                             let stage = &mut self.countings[ci];
                             stage.counter.ensure_allocated(&self.bands);
                             let (plan, rings) = stage
@@ -2197,8 +2193,7 @@ impl Analyzer {
                                 arrival,
                                 has_transitions: true,
                             });
-                        } else if filter.balance_box == 6
-                            && filter.block == 4
+                        } else if filter.supports_word_filter()
                             && crate::bands::BAND_ROWS == 16
                             && width.is_multiple_of(64)
                         {

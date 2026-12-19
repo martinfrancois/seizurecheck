@@ -45,7 +45,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Wcag2_3_1,
-        1,
+        2,
         "001354e956cd6c972e288e113a1d963cb94e15367f2bfc64af6dd2827e3e2067",
     ),
     (

@@ -5808,10 +5808,7 @@ impl Analyzer {
                 let super::counting::AdmissionRule::FinePattern(filter) = st.admission else {
                     return None;
                 };
-                if filter.balance_box == 0
-                    || filter.balance_box > 32
-                    || !(2..=8).contains(&filter.block)
-                {
+                if !filter.supports_word_filter() {
                     return None;
                 }
                 let mut win_area: Option<(Window, AreaLimit)> = None;
@@ -5898,10 +5895,7 @@ impl Analyzer {
                 let super::counting::AdmissionRule::FinePattern(filter) = st.admission else {
                     return None;
                 };
-                if filter.balance_box == 0
-                    || filter.balance_box > 32
-                    || !(2..=8).contains(&filter.block)
-                {
+                if !filter.supports_word_filter() {
                     return None;
                 }
                 let mut win_area: Option<(Window, AreaLimit)> = None;
