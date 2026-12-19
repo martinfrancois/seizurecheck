@@ -167,7 +167,8 @@ const DAMAGED_FILES: &[Refusal] = &[
 #[test]
 fn a_decoder_diagnostic_follows_the_reason_for_the_refusal() {
     for &(name, frame, byte, reason, message) in DAMAGED_FILES {
-        let error = error_of(name).1;
+        let (decoded, error) = error_of(name);
+        assert_eq!(u64::try_from(decoded), Ok(frame), "{name}");
         let position = Position { frame, byte };
         assert_eq!(
             error,

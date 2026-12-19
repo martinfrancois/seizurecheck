@@ -315,6 +315,9 @@ fn damage_reason(message: &str) -> Option<&'static str> {
         _ if message.starts_with("flv: AMF_DATA_TYPE_STRING parsing failed") => {
             Some("the reader cannot read a string in the FLV metadata")
         }
+        _ if message.starts_with("h264: error while decoding MB ") => {
+            Some("part of the H.264 picture is cut or damaged")
+        }
         _ if message.starts_with("h264: Invalid NAL unit size") => {
             Some("a block of H.264 video has an invalid length")
         }

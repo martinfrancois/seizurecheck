@@ -1373,6 +1373,23 @@ fn a_file_that_is_not_a_video_gets_no_verdict() {
 }
 
 #[test]
+fn a_cut_h264_picture_explains_the_macroblock_error() {
+    let clip = scratch("a_cut_h264_picture").join("cut.h264");
+    let video = std::fs::read(fixture("h264-at-30.h264")).expect("read the H.264 stream");
+    std::fs::write(&clip, &video[..766]).expect("cut the first picture short");
+    let output = seizurecheck([clip.as_os_str()]);
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the file is damaged at frame 1: part of the H.264 picture is \
+             cut or damaged. h264: error while decoding MB 0 0, bytestream -19. There is no verdict.\n",
+            clip.display()
+        )
+    );
+}
+
+#[test]
 fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
     let output = seizurecheck([fixture("damaged-truncated-in-last-frame.mp4").as_os_str()]);
 
