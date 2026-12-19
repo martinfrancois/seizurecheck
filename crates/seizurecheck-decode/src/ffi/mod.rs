@@ -3984,6 +3984,27 @@ mod tests {
     }
 
     #[test]
+    fn a_dolby_vision_header_at_the_end_of_the_side_data_is_unreadable() {
+        let mut frame = Video::empty();
+        let end = size_of::<usize>() + size_of::<DolbyVisionHeader>();
+        let mut side = frame
+            .new_side_data(frame::side_data::Type::DOVI_METADATA, end)
+            .expect("allocate the metadata");
+        // SAFETY: this fresh buffer holds at least one size_t. Only its offset
+        // is read, since there are no bytes at the position it names.
+        unsafe {
+            (*side.as_mut_ptr())
+                .data
+                .cast::<usize>()
+                .write_unaligned(end)
+        };
+        assert_eq!(
+            dolby_vision::frame_refusal(dolby_vision_header(&side)),
+            Some("the Dolby Vision metadata of this HEVC frame has no readable header")
+        );
+    }
+
+    #[test]
     fn the_bare_dolby_vision_fixtures_carry_metadata_only_on_the_third_picture() {
         for (name, expected) in [
             ("unproven-dolby-vision-profile-5.hevc", (0, 1)),
