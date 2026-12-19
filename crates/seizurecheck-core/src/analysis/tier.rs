@@ -96,28 +96,18 @@ impl RedOverlap {
     }
 }
 
-/// The most recent qualifying red date at each pixel, shared by the two
-/// luminance readings. One transition suffices, even in a band that never
-/// contributes a large enough group of pixels to a red flash.
+/// Tiers share dates only when they read the same red detection stages.
 #[derive(Debug, Default)]
-pub(super) struct RedBand {
-    newest: FrameNumber,
-    dates: Vec<FrameNumber>,
+pub(super) struct RedHistory {
+    pub(super) detections: Vec<usize>,
+    pub(super) bands: Vec<RedBand>,
 }
 
-impl RedBand {
-    pub(super) fn record(&mut self, pixel: usize, date: FrameNumber, len: usize) {
-        if self.dates.is_empty() {
-            self.dates.resize(len, 0);
-        }
-        self.dates[pixel] = self.dates[pixel].max(date);
-        self.newest = self.newest.max(date);
-    }
-
+impl RedHistory {
     /// The first frame of a gradual change must still be in the window.
     /// Sampled changes are dated by the frame on which they are detected.
     pub(super) fn record_frame(
-        bands: &mut Vec<Self>,
+        &mut self,
         detections: &[super::stages::RedDetectionStage],
         width: usize,
         number: FrameNumber,
@@ -126,11 +116,13 @@ impl RedBand {
         use crate::flash::red::ExcursionSource as _;
 
         let size = width * crate::bands::BAND_ROWS;
-        for stage in detections
-            .iter()
-            .filter(|stage| stage.for_tier && stage.any_transition)
-        {
-            bands.resize_with(stage.transitions.len().div_ceil(size), Self::default);
+        for &index in &self.detections {
+            let stage = &detections[index];
+            if !stage.any_transition {
+                continue;
+            }
+            self.bands
+                .resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
             for (band, events) in stage.transitions.chunks(size).enumerate() {
                 if stage.band_any_slice().is_some_and(|active| !active[band]) {
                     continue;
@@ -145,11 +137,30 @@ impl RedBand {
                             }
                             Some(GradualRed::RedShare { states, .. }) => states.origin_frame(pixel),
                         };
-                        bands[band].record(offset, date, events.len());
+                        self.bands[band].record(offset, date, events.len());
                     }
                 }
             }
         }
+    }
+}
+
+/// The most recent qualifying red date at each pixel. One transition
+/// suffices, even in a band that never contributes a large enough group
+/// of pixels to a red flash.
+#[derive(Debug, Default)]
+pub(super) struct RedBand {
+    newest: FrameNumber,
+    dates: Vec<FrameNumber>,
+}
+
+impl RedBand {
+    pub(super) fn record(&mut self, pixel: usize, date: FrameNumber, len: usize) {
+        if self.dates.is_empty() {
+            self.dates.resize(len, 0);
+        }
+        self.dates[pixel] = self.dates[pixel].max(date);
+        self.newest = self.newest.max(date);
     }
 
     pub(super) fn overlap(
@@ -189,6 +200,7 @@ struct TierBreaks {
 #[derive(Debug)]
 pub(super) struct TierState {
     tier: RelaxedTier,
+    red_history: usize,
     pub(super) strengths: RunStrengths,
     /// Frame number whose strengths were already recorded inside `measure_and_detect_fused`.
     pub(super) fused_strength_frame: Option<FrameNumber>,
@@ -236,9 +248,11 @@ impl TierState {
         strength: StrengthLimit,
         pixels: usize,
         evaluated: Vec<LenientReading>,
+        red_history: usize,
     ) -> Self {
         Self {
             tier,
+            red_history,
             strengths: RunStrengths::new(pixels, strength),
             fused_strength_frame: None,
             open: None,
@@ -487,7 +501,8 @@ impl TierState {
         if over {
             let place = runs_over(frame.stage.transition_limit) - 1;
             let size = frame.bands.width() * crate::bands::BAND_ROWS;
-            for (band, red) in frame.tier_red.iter().enumerate() {
+            let history = &frame.tier_red[self.red_history];
+            for (band, red) in history.bands.iter().enumerate() {
                 let overlap = red.overlap(arrival.window_from, 0..red.dates.len(), |offset| {
                     frame.stage.counter.tier_pixel(
                         band * size + offset,

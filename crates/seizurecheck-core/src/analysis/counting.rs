@@ -637,7 +637,7 @@ pub(super) struct CountedFrame<'a> {
     packed_balance: Option<PackedBalanceBands<'a>>,
     balanced_cache: BalancedCache,
     pub(super) bands: &'a Bands,
-    pub(super) tier_red: &'a [super::tier::RedBand],
+    pub(super) tier_red: &'a [super::tier::RedHistory],
     measurements: Measurements,
 }
 
@@ -1622,12 +1622,9 @@ impl Analyzer {
     )]
     pub(super) fn admit_and_count(&mut self, number: FrameNumber, at: FrameTime) {
         self.part_from_stand_ins(number);
-        super::tier::RedBand::record_frame(
-            &mut self.tier_red,
-            &self.red_detections,
-            self.frame.width,
-            number,
-        );
+        for history in &mut self.tier_red {
+            history.record_frame(&self.red_detections, self.frame.width, number);
+        }
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         self.sync_twins_for_queries(number, window_from);
         let clock = &self.clock;

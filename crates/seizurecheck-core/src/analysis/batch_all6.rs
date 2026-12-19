@@ -199,7 +199,7 @@ use super::red_cohorts::SparseRedEvent;
 use super::rule_state::runs_over;
 use super::spans::OverTheLimit;
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
-use super::tier::{RedBand, RedOverlap};
+use super::tier::{RedBand, RedHistory, RedOverlap};
 use super::{Analyzer, FrameTime, MeasurementPass, frame_pixels};
 use crate::bands::BAND_ROWS;
 use crate::flash::admission::PackedBandBits;
@@ -726,6 +726,8 @@ impl Analyzer {
         offered_end: Option<Timestamp>,
     ) -> Option<All6BatchPlan> {
         if batch.is_empty()
+            // Each batch job updates a single red history for its band.
+            || self.tier_red.len() > 1
             || self.limits.is_some()
             || self.before_sdr_numbers.is_some()
             || self.pass != MeasurementPass::FlashAndBounds
@@ -1503,7 +1505,7 @@ fn run_all6_p1_parts(
     photometries: &mut [super::stages::PhotometryStage],
     detections: &mut [super::stages::DetectionStage],
     red_detections: &mut [super::stages::RedDetectionStage],
-    tier_red: &mut Vec<RedBand>,
+    tier_red: &mut [RedHistory],
     p1_countings: &mut [&mut super::counting::CountingStage],
     rules: &mut [super::rule_state::RuleState],
     packed_u64_pool: &mut Vec<Vec<Vec<u64>>>,
@@ -1715,7 +1717,13 @@ fn run_all6_p1_parts(
     ];
 
     // Red metadata & single-channel stand-in state.
-    let red_for_tier: Vec<bool> = red_detections.iter().map(|r| r.for_tier).collect();
+    let mut no_tier = RedHistory::default();
+    let history = tier_red.first_mut().unwrap_or(&mut no_tier);
+    let mut red_for_tier = vec![false; red_detections.len()];
+    for &index in &history.detections {
+        red_for_tier[index] = true;
+    }
+    let tier_red = &mut history.bands;
     let red_photos: Vec<usize> = red_detections.iter().map(|r| r.photometry).collect();
     let red_distances: Vec<_> = red_detections.iter().map(|r| r.distance).collect();
     let red_sc_stand_in: Vec<Option<usize>> = red_detections
