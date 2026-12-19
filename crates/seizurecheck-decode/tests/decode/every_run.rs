@@ -42,7 +42,7 @@ fn damage_is_found_at_the_frame_it_is_in() {
                 2,
                 Some(
                     "the file is damaged at frame 3, at or shortly before the packet at byte \
-                     771: ffv1: slice CRC mismatch E54A2011!; ffv1: at 0.080000 seconds"
+                     771: part of the picture fails its checksum. ffv1: slice CRC mismatch E54A2011!; ffv1: at 0.080000 seconds"
                         .to_owned()
                 )
             )

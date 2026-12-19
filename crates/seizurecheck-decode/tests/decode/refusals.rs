@@ -26,6 +26,99 @@ fn damage(name: &str) -> String {
 }
 
 #[test]
+fn a_decoder_diagnostic_follows_the_reason_for_the_refusal() {
+    for (name, reason) in [
+        ("damaged-truncated.mkv", "the file ends inside a packet"),
+        (
+            "damaged-block-header.mkv",
+            "a packet names a track the file does not have",
+        ),
+        (
+            "damaged-lost-packet.ts",
+            "part of a packet is missing or damaged",
+        ),
+        (
+            "damaged-data-gif.gif",
+            "the compressed GIF picture is cut or damaged",
+        ),
+        (
+            "damaged-data-webp.webp",
+            "the compressed WebP picture is damaged",
+        ),
+        (
+            "damaged-data-ffv1.mkv",
+            "part of the picture fails its checksum",
+        ),
+        (
+            "damaged-data-apng.apng",
+            "a block of PNG data fails its checksum",
+        ),
+        (
+            "damaged-flvmux-cut-at-a-frame-boundary.flv",
+            "the reader cannot read a string in the FLV metadata",
+        ),
+        (
+            "damaged-frame-length.mp4",
+            "a block of H.264 video has an invalid length",
+        ),
+        (
+            "damaged-missing-frame-after-a-data-partition.mp4",
+            "the decoder does not support the way this H.264 picture is split",
+        ),
+        (
+            "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v",
+            "the coded MPEG picture is cut or damaged",
+        ),
+        (
+            "damaged-data-av1.ivf",
+            "the decoder cannot read the data for this frame",
+        ),
+        (
+            "damaged-profile-that-is-no-zlib-stream.apng",
+            "the decoder cannot read the data for this frame",
+        ),
+    ] {
+        let error = error_of(name).1;
+        let DecodeError::Damaged {
+            position,
+            ref message,
+        } = error
+        else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("the file is damaged {position}: {reason}. {message}"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn opening_explains_missing_mp4_headers_and_an_unsupported_playlist() {
+    for (name, reason) in [
+        (
+            "damaged-empty.mp4",
+            "the reader found no MP4 header describing the tracks",
+        ),
+        (
+            "playlist.ffconcat",
+            "seizurecheck does not read this file format",
+        ),
+    ] {
+        let error = VideoFile::open(fixture(name)).err().expect("opening fails");
+        let DecodeError::Open { ref message, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("cannot open the file: {reason}. {message}"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_file_cut_off_at_or_inside_a_frame_is_damaged() {
     // The index of an MP4 file knows where every frame is. A cut right before the last frame
     // leaves a file that reads to its end without any other sign.

@@ -1364,7 +1364,8 @@ fn a_file_that_is_not_a_video_gets_no_verdict() {
     assert_eq!(
         stderr(&output),
         format!(
-            "seizurecheck: {}: cannot open the file: Invalid data found when processing input. \
+            "seizurecheck: {}: cannot open the file: no readable video header. Check that this is \
+             a complete video in a supported format. Invalid data found when processing input. \
              There is no verdict.\n",
             text.display()
         )
