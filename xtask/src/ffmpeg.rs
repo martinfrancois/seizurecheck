@@ -540,6 +540,74 @@ mod tests {
         assert_eq!(bindings_output(&target, "release"), Vec::<String>::new());
     }
 
+    /// The second workspace links a stand-in for the bindings. Its build
+    /// script reads the pin when it runs, but Cargo only watches the path.
+    #[test]
+    fn a_native_release_of_the_second_workspace_links_the_new_pin() {
+        let scratch = Scratch::new("native-bindings");
+        let root = &scratch.0;
+        let fuzz = root.join("crates/seizurecheck-decode/fuzz");
+        fs::create_dir_all(root.join("src")).expect("create the bindings crate");
+        fs::create_dir_all(fuzz.join("src")).expect("create the second workspace");
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname = \"{BINDINGS_CRATE}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n"),
+        )
+        .expect("write the test input");
+        fs::write(
+            root.join("build.rs"),
+            r#"fn main() {
+    println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    let dir = std::path::PathBuf::from(std::env::var_os("FFMPEG_DIR").expect("the test supplies the pin"));
+    let pin = std::fs::read_to_string(dir.join("pin")).expect("write the test input");
+    println!("cargo:rustc-env=PIN={pin}");
+}"#,
+        )
+        .expect("write the test input");
+        fs::write(
+            root.join("src/lib.rs"),
+            r#"pub const PIN: &str = env!("PIN");"#,
+        )
+        .expect("write the test input");
+        fs::write(
+            fuzz.join("Cargo.toml"),
+            format!("[package]\nname = \"consumer\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\n{BINDINGS_CRATE} = {{ path = \"../../..\" }}\n"),
+        )
+        .expect("write the test input");
+        fs::write(
+            fuzz.join("src/main.rs"),
+            r#"fn main() { print!("{}", ffmpeg_sys_next::PIN); }"#,
+        )
+        .expect("write the test input");
+
+        let cargo_here = || {
+            let mut command = cargo();
+            command
+                .env_remove("CARGO_TARGET_DIR")
+                .env("CARGO_NET_OFFLINE", "true")
+                .env(DIRECTORY_VARIABLE, root);
+            command
+        };
+        let linked = || {
+            let output = cargo_here()
+                .args(["run", "--release", "--target", &host_target()])
+                .current_dir(&fuzz)
+                .output()
+                .expect("run the consumer");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        fs::write(root.join("pin"), "first").expect("write the test input");
+        assert_eq!(linked(), b"first");
+        fs::write(root.join("pin"), "second").expect("write the test input");
+        forget_bindings_with(root, &cargo_here).expect("cargo clean runs");
+        assert_eq!(linked(), b"second");
+    }
+
     #[test]
     fn builds_the_address_of_an_archive_from_release_and_target() {
         let pin = Pin::parse(&sample()).expect("the sample is valid");
