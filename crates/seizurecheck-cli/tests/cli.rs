@@ -254,7 +254,10 @@ fn an_unknown_option_checks_nothing() {
 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(stdout(&output), "");
-    assert!(stderr(&output).contains("--strict"), "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("--strict"), "{message}");
+    // The error, tip and usage each have a line, with a blank line between them.
+    assert!(message.lines().count() >= 5, "{message}");
 }
 
 #[test]
@@ -1916,6 +1919,37 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
             stderr(&output)
         );
     }
+}
+
+#[test]
+fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
+    let directory = scratch("the_stated_frame_rate_rounds_up_in_the_memory_estimate");
+    let path = directory.join("grey.apng");
+    let picture = Picture::filled(42, 25, GREY);
+    let run = |delay| {
+        let mut video = support::Apng::create(&path, 42, 25, 4, 60);
+        for _ in 0..4 {
+            video.push_for(&picture, delay);
+        }
+        video.finish();
+        seizurecheck([
+            "--no-html",
+            "--memory-mb",
+            "161",
+            path.to_str().expect("a UTF-8 path"),
+        ])
+    };
+
+    // At 60 frames per second the 1,050 pixels add 997,500 bytes to 160 MB.
+    let fits = run((1, 60));
+    assert_eq!(fits.status.code(), Some(0), "{}", stderr(&fits));
+
+    // A delay of 41/2500 seconds gives just over 60 frames per second.
+    // The estimate rounds up to 61, so the same pixels add 1,001,700 bytes.
+    let refused = run((41, 2500));
+    assert_no_verdict(&refused);
+    let reason = stderr(&refused);
+    assert!(reason.contains("--memory-mb allows 0.1 GB"), "{reason}");
 }
 
 #[test]

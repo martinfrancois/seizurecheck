@@ -2593,6 +2593,39 @@ mod tests {
         assert_eq!(options.backdrop, Backdrop::White);
     }
 
+    #[test]
+    fn the_available_memory_limits_a_run_without_memory_mb() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let args = [
+            "--threads".into(),
+            "1".into(),
+            "--no-html".into(),
+            path.into_os_string(),
+        ];
+        let super::Request::Check(check) = super::arguments::parse(&args) else {
+            panic!("the command accepts the video without --memory-mb");
+        };
+        let input = input_file(&check.file).expect("the fixture opens");
+        // Supply the reading so the test needs no limit on the machine running it.
+        let available = Some(100 * crate::memory::MEGABYTE);
+        let refusal = super::check_using(
+            &check,
+            &input,
+            false,
+            1,
+            &mut false,
+            available,
+            &super::Progress::silent(),
+        )
+        .expect_err("even the fixed 160 MB exceeds the available 100 MB");
+
+        assert!(
+            refusal.to_string().contains("0.1 GB are available"),
+            "{refusal}"
+        );
+    }
+
     /// Two warnings print once only when the user would read the same words twice; a field
     /// warning with other figures prints, though the frames warned too.
     #[test]
