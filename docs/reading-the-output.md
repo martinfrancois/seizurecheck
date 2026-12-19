@@ -28,6 +28,12 @@ and an internal error of the program. Standard error says what was wrong. Standa
 empty, and no report of that run is left on disk. A report an earlier run wrote to the same path
 stays, so read the exit code rather than checking whether the report file exists.
 
+seizurecheck reads regular files only. It reads the video several times to take its fingerprint,
+analyse the pictures and check that the file has not changed. If your video comes from a pipe
+or a device, save it to a file and check that file. On Linux, `seizurecheck /dev/stdin < video.mp4`
+works when `video.mp4` is a regular file. `cat video.mp4 | seizurecheck /dev/stdin` supplies a pipe
+and exits with code 2.
+
 An error that FFmpeg's decoder for the audio or the subtitles of a file reports gives no code 2,
 for example audio that starts in the middle of an audio frame in a recording cut out of a
 broadcast. seizurecheck analyses the pictures alone. An error the container reports still gives

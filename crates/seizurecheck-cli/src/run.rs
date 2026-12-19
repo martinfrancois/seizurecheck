@@ -2064,6 +2064,18 @@ impl Drop for PendingUnchanged {
 }
 
 fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
+    // Opening a named pipe waits for a writer. Follow links here so /dev/stdin
+    // still works when the shell redirected a regular file.
+    let metadata = path
+        .metadata()
+        .map_err(|error| NoVerdict::file(path, error))?;
+    if !metadata.is_file() {
+        return Err(NoVerdict::file(
+            path,
+            "expected a regular file. seizurecheck reads the video several times and cannot \
+             use a pipe or device. Save the video to a file and check that file",
+        ));
+    }
     let name = path
         .file_name()
         .ok_or_else(|| NoVerdict::file(path, "the path names no file"))?

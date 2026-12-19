@@ -1263,6 +1263,94 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
     );
 }
 
+fn assert_regular_file_required(output: &std::process::Output, path: &Path) {
+    assert_no_verdict(output);
+    let reason = stderr(output);
+    assert!(reason.contains(&path.display().to_string()), "{reason}");
+    for part in [
+        "regular file",
+        "several times",
+        "pipe",
+        "Save the video to a file",
+    ] {
+        assert!(reason.contains(part), "{reason}");
+    }
+}
+
+#[test]
+fn a_directory_is_not_a_regular_video_file() {
+    let directory = scratch("a_directory_is_not_a_regular_video_file");
+    assert_regular_file_required(&seizurecheck([&directory]), &directory);
+}
+
+#[cfg(target_os = "linux")]
+fn check_standard_input(input: impl Into<std::process::Stdio>) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_seizurecheck"))
+        .args(["--threads", "1", "--no-html", "/dev/stdin"])
+        .stdin(input)
+        .output()
+        .expect("the seizurecheck binary starts")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pipe_on_standard_input_keeps_all_its_bytes() {
+    use std::io::{Read as _, Write as _};
+
+    let (mut reader, mut writer) = std::io::pipe().expect("a pipe");
+    writer.write_all(b"video").expect("bytes in the pipe");
+    drop(writer);
+    let output = check_standard_input(reader.try_clone().expect("a second handle to the pipe"));
+
+    let mut unread = Vec::new();
+    reader
+        .read_to_end(&mut unread)
+        .expect("the remaining bytes");
+    assert_eq!(unread, b"video");
+    assert_regular_file_required(&output, Path::new("/dev/stdin"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_named_pipe_is_refused_without_waiting_for_a_writer() {
+    use std::process::Command;
+
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a pipe directory");
+    let path = directory.path().join("video");
+    let created = Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .expect("mkfifo starts");
+    assert!(created.success());
+
+    // Opening the pipe for reading would wait forever, so bound the wait.
+    let output = Command::new("timeout")
+        .args([
+            "10",
+            env!("CARGO_BIN_EXE_seizurecheck"),
+            "--threads",
+            "1",
+            "--no-html",
+        ])
+        .arg(&path)
+        .output()
+        .expect("timeout starts");
+    assert_regular_file_required(&output, &path);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_regular_file_on_standard_input_gets_its_verdicts() {
+    let file = std::fs::File::open(still_video()).expect("the video opens");
+    let output = check_standard_input(file);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        summary_verdicts(&stdout(&output)),
+        SHORT_NAMES.map(|name| (name.to_owned(), "pass".to_owned()))
+    );
+}
+
 #[test]
 fn a_file_that_is_not_a_video_gets_no_verdict() {
     let directory = scratch("a_file_that_is_not_a_video_gets_no_verdict");
