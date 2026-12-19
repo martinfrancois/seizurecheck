@@ -112,8 +112,12 @@ lto = "thin"
 # docs/adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md
 [profile.release.package.seizurecheck-decode]
 codegen-units = 1
+# A wrapped file offset would let decoding continue with the wrong bytes.
+# docs/adr/0422-release-builds-check-integer-overflow-in-the-decode-crate.md
+overflow-checks = true
 
 # With one unit, where code sits in the crate does not decide what the compiler inlines. Why:
 # docs/adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md
+# Keep overflow checks off here. Workspace checks cost 15% to 27% in the core examples (ADR 0422).
 [profile.release.package.seizurecheck-core]
 codegen-units = 1
