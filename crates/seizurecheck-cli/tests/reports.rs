@@ -997,20 +997,31 @@ fn a_still_png_states_its_colours_with_an_icc_profile() {
 }
 
 #[test]
-fn the_refusal_names_the_png_icc_profile_even_when_its_name_is_srgb() {
-    let test = "the_refusal_names_the_png_icc_profile_even_when_its_name_is_srgb";
-    for (colour, name) in [
-        (ColourChunks::Chunks(&[(b"iCCP", LINEAR_PROFILE)]), "sRGB"),
+fn the_refusal_explains_why_the_png_icc_profile_cannot_be_used() {
+    let test = "the_refusal_explains_why_the_png_icc_profile_cannot_be_used";
+    for (colour, reason) in [
+        (
+            ColourChunks::Chunks(&[(b"iCCP", LINEAR_PROFILE)]),
+            "the PNG has an unsupported ICC profile named \"sRGB\"",
+        ),
         (
             ColourChunks::Chunks(&[(b"iCCP", ONE_BYTE_PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
-            "x",
+            "the PNG has an unsupported ICC profile named \"x\"",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"iCCP", LINEAR_PROFILE), (b"iCCP", SRGB_PROFILE)]),
+            "the PNG has more than one iCCP chunk before its picture data",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 2, 0, 1]), (b"iCCP", SRGB_PROFILE)]),
+            "the cICP chunk leaves the colour description incomplete and FFmpeg withholds the \
+             ICC profile named \"sRGB\"",
         ),
     ] {
-        let reason = format!("the PNG has an unsupported ICC profile named \"{name}\"");
-        assert_no_verdict_because(&still_with_profile(test, colour), &reason, "still");
+        assert_no_verdict_because(&still_with_profile(test, colour), reason, "still");
         assert_no_verdict_because(
             &video_between_greys(test, [0, 94], colour),
-            &reason,
+            reason,
             "animated",
         );
     }
