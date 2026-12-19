@@ -207,6 +207,22 @@ fn a_failure_for_red_flashes_names_the_rule_on_red() {
 }
 
 #[test]
+fn the_flash_limit_precedes_strength_without_joining_the_luminance_readings() {
+    let video = eight_of_thirty_pixels((BLACK, RED), &[2, 3, 4, 5, 6, 7, 8]);
+    let rule = crate::support::within_the_lookback_alone(NHK_JBA_2020);
+    let analysis = crate::support::analyse(&video.definition(), &[rule]);
+    let [denied, strength, red] = analysis.results[0].failures.as_slice() else {
+        panic!("three failures expected");
+    };
+    assert_eq!(
+        (denied.kind, denied.limit),
+        (FlashKind::Luminance, Limit::Flashes)
+    );
+    assert_eq!(strength.limit, Limit::RelaxedStrength);
+    assert_eq!(red.kind, FlashKind::Red);
+}
+
+#[test]
 fn the_other_rule_sets_break_the_flash_limit_and_have_no_warning() {
     let video = eight_of_thirty_pixels((BLACK, WHITE), &[2, 3, 4, 5, 6, 7, 8]);
     for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391] {

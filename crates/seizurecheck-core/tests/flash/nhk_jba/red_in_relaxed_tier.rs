@@ -217,5 +217,22 @@ fn red_under_the_bt709_test_alone_denies_the_tier() {
         let result =
             super::result_with(|sets| analyse_as(ViewingCondition::Default, &video, colour, sets));
         assert_eq!(found_in(&result), expected, "red code {code}");
+        if code == 140 {
+            let [failure] = result.failures.as_slice() else {
+                panic!("one luminance failure expected");
+            };
+            let share = "red-share-in-bt709-primaries";
+            assert!(
+                result
+                    .rests_on(failure.lenient)
+                    .any(|reading| reading.id == share)
+            );
+            assert!(
+                result
+                    .evaluated_for_flash(failure)
+                    .any(|reading| reading.id == share)
+            );
+            assert_eq!(result.verdict_under_lenient_readings, super::Verdict::Pass);
+        }
     }
 }
