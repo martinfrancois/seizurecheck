@@ -12951,11 +12951,7 @@ mod tests {
             .collect();
         let mut sampled = rule;
         sampled.red_flash.red_share_extrema = false;
-        assert!(
-            run_eager(&[sampled], &frames).results[0]
-                .failures
-                .is_empty()
-        );
+        assert_eq!(run_eager(&[sampled], &frames).results[0].failures, []);
         let expected = run_eager(&[rule], &frames);
         assert_eq!(expected.results[0].failures[0].limit, Limit::Flashes);
         let (parallel, _, _) = run_parallel_seq_retry(&[rule], &frames, 4);

@@ -262,7 +262,7 @@ fn the_report_explains_why_one_red_transition_rules_out_the_relaxed_tier() {
     assert_eq!(code, Some(1), "{summary}");
     let entry = rule_set(&report, "nhk-jba-2020");
     let failures = entry["failures"].as_array().expect("a list");
-    assert!(!failures.is_empty());
+    assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures.iter().all(|failure| {
         failure["kind"] == "luminance_flash"
             && failure["clause"] == "rule 1 (3)"
