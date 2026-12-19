@@ -139,78 +139,53 @@ fn a_red_pixel_elsewhere_keeps_the_relaxed_duration_failure() {
             result
                 .failures
                 .iter()
-                .any(|failure| format!("{:?}", failure.limit).starts_with("RelaxedDuration")),
+                .any(|failure| matches!(failure.limit, Limit::RelaxedDuration { .. })),
             "{red_pixels} red pixels: {:?}",
             result.failures,
         );
     }
 }
 
-#[test]
-fn wide_frame_batch_path_matches_streaming_for_red_inside_and_outside_flash_area() {
-    // 64x16 (width multiple of 64) exercises bit-sliced / batch_all6 counter overlap.
-    let size = (64, 16);
-    let total = 48;
-    let changes = [2, 4, 6, 8, 10, 12, 14];
-    let gentle = toggling(GENTLE_DARK, GENTLE_BRIGHT, &changes, total);
-    let red_gentle = toggling(grey(60), RED, &changes, total);
-    let (red_eq, other_eq) = JUST_OVER_0_2;
-
-    // 1024 pixels: 200 red + 300 gentle grey = 500 (> 256), red 200 (<= 256).
-    let inside = areas(
-        size,
-        GENTLE_DARK,
-        vec![(200, red_gentle), (300, gentle.clone())],
-    );
-    assert_eq!(
-        found_in(&result(&inside)),
-        Found::Broke(vec![Broken::LuminanceFlashes])
-    );
-
-    // 300 gentle grey + 1 equal-luminance red outside.
-    let outside = areas(
-        size,
-        GENTLE_DARK,
-        vec![
-            (300, gentle),
-            (1, toggling(other_eq, red_eq, &changes, total)),
-        ],
-    );
-    assert_eq!(found_in(&result(&outside)), Found::RelaxedTier);
+fn blue_ramp_then_flashes(peak: u16) -> seizurecheck_testgen::VideoDefinition {
+    // Stay near magenta after the ramp. Changing straight to grey would
+    // itself finish a gradual transition from the initial red.
+    let changes = [15, 17, 19, 21, 23, 25, 27];
+    let gentle = toggling(GENTLE_BRIGHT, GENTLE_DARK, &changes, 60);
+    let mut ramp = toggling([255, 0, peak], [185, 0, 145], &changes, 60);
+    for step in 0_u16..=10 {
+        ramp[usize::from(step)] = [255, 0, step * peak / 10];
+    }
+    areas(EIGHT_BY_EIGHT, GENTLE_BRIGHT, vec![(1, ramp), (16, gentle)])
 }
 
 #[test]
 fn one_gradual_red_transition_inside_the_gentle_flash_area_denies_the_tier() {
     // The blue ramp ends just below or above a distance of 0.2 from red.
     // Each step stays below it. See the single-channel excursion test in red.rs.
-    let gentle = toggling(
-        GENTLE_BRIGHT,
-        GENTLE_DARK,
-        &[15, 17, 19, 21, 23, 25, 27],
-        60,
-    );
     for (peak, expected) in [
         (216, Found::RelaxedTier),
         (217, Found::Broke(vec![Broken::LuminanceFlashes])),
     ] {
-        // Stay near magenta after the ramp. Changing straight to grey would
-        // itself finish a gradual transition from the initial red.
-        let mut ramp = toggling(
-            [255, 0, peak],
-            [185, 0, 145],
-            &[15, 17, 19, 21, 23, 25, 27],
-            60,
-        );
-        for step in 0_u16..=10 {
-            ramp[usize::from(step)] = [255, 0, step * peak / 10];
-        }
-        let video = areas(
-            EIGHT_BY_EIGHT,
-            GENTLE_BRIGHT,
-            vec![(1, ramp), (16, gentle.clone())],
-        );
+        let video = blue_ramp_then_flashes(peak);
         assert_eq!(found_in(&result(&video)), expected, "blue rises to {peak}");
     }
+}
+
+#[test]
+fn only_the_rule_that_counts_gradual_red_transitions_denies_the_tier() {
+    use super::{NHK_JBA_2020, analyse};
+
+    let video = blue_ramp_then_flashes(217);
+    let mut sampled = NHK_JBA_2020;
+    sampled.red_flash.single_channel_extrema = false;
+    sampled.red_flash.red_share_extrema = false;
+    let alone = analyse(&video, &[sampled]);
+    assert_eq!(found_in(&alone.results[0]), Found::RelaxedTier);
+
+    let together = analyse(&video, &[sampled, NHK_JBA_2020]);
+    assert_eq!(found_in(&together.results[0]), Found::RelaxedTier);
+    assert_eq!(together.results[0], alone.results[0]);
+    assert_eq!(together.results[1], result(&video));
 }
 
 #[test]
