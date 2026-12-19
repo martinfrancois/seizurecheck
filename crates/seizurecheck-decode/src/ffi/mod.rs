@@ -1247,7 +1247,7 @@ impl Source {
     /// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
     fn check_the_opening(&mut self) -> Result<(), Fault> {
         let from_reading_ahead = self.sink.holds_only_reading_ahead();
-        let Err(logged) = self.check() else {
+        let Err(mut logged) = self.check() else {
             return Ok(());
         };
         let read = self.hold_next();
@@ -1256,6 +1256,16 @@ impl Source {
         }
         // The file is refused either way, so an error of this read changes nothing.
         self.sink.take();
+        // On opening, FFmpeg's NUT reader looks for the last timestamp when
+        // find_and_decode_index cannot find the final index. A later seek
+        // uses the same timestamp reader and says nothing about the index.
+        if logged.message == "nut: read_timestamp failed." {
+            logged.message.insert_str(
+                0,
+                "the final NUT index is missing or unreadable. This happens both when a recording \
+                 ends early and when it was written without an index. FFmpeg reported: ",
+            );
+        }
         let outside = self.held.first_outside();
         Err(outside.map_or(logged, |outside| self.outside(outside)))
     }

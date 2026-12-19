@@ -25,7 +25,9 @@ fn a_file_that_cannot_be_shown_whole_stays_damaged() {
         // Without the index, the file ends as a file cut at a packet boundary does.
         (
             "written-without-an-index.nut",
-            "nut: read_timestamp failed.",
+            "the final NUT index is missing or unreadable. This happens both when a recording \
+             ends early and when it was written without an index. FFmpeg reported: nut: \
+             read_timestamp failed.",
         ),
     ] {
         let (frames, error) = error_of(name);
