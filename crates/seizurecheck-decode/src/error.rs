@@ -275,10 +275,17 @@ impl fmt::Display for DecodeError {
                 property,
                 from,
                 to,
-            } => write!(
-                formatter,
-                "{property} changes from {from} to {to} {position}"
-            ),
+            } => {
+                let verb = if *property == "the colour tags" {
+                    "change"
+                } else {
+                    "changes"
+                };
+                write!(
+                    formatter,
+                    "{property} {verb} from {from} to {to} {position}"
+                )
+            }
             Self::Timestamp { position, problem } => write!(formatter, "{problem} {position}"),
             Self::Frame { position, error } => write!(formatter, "{error} {position}"),
             Self::NoFrameRate => write!(

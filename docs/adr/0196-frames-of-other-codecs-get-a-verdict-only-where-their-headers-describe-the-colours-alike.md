@@ -71,8 +71,14 @@ headers describe the colours alike.
   as it is where a picture has none (`populate_avctx_color_fields` in `libavcodec/pngdec.c`). A
   picture whose chunks run past its end is passed over: FFmpeg reports it at error level, which
   ends the decoding as damage
-  ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)). An animated PNG, which FFmpeg
-  reads with another decoder, states its colours once for all pictures.
+  ([ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md)).
+* Animated PNG has one colour description for the whole animation. FFmpeg 9.0.3 reads
+  the header on the first frame. Before each frame, `clear_frame_metadata` in
+  `libavcodec/pngdec.c` clears the profile and the `sRGB`, `cICP` and `cHRM` flags but
+  keeps `gAMA`. With `sRGB` and a gamma of 45,455, `populate_avctx_color_fields` gives
+  the first frame the sRGB curve and the next one gamma 2.2. The decoder keeps the
+  first frame's four colour tags for every frame of that animation
+  ([#424](https://github.com/martinfrancois/seizurecheck/issues/424)).
 * Motion JPEG: the decoder looks for the comment `CS=ITU601` in every picture. FFmpeg's encoder
   writes it in narrow-range pictures, and FFmpeg's decoder takes it as the narrow range for that
   picture and every later one (`mjpeg_decode_com` in `libavcodec/mjpegdec.c`), so a full-range
@@ -99,7 +105,8 @@ This record checks the other codecs seizurecheck has fixtures or real footage of
 | ProRes | every frame header, before the frame's buffer is taken (`decode_frame_header` in `libavcodec/proresdec.c`) | no |
 | Theora | the identification header in the configuration (`theora_decode_header` in `libavcodec/vp3.c`). FFmpeg refuses a header in the packets at error level when it runs frame threads, which it does on a computer with more than one processor. On one processor it reads an identification header there, and reports the comment header that must follow it at error level, so the decoding ends as damage before a frame of the new header | no, but for a stream that leaves the comment header out, on one processor: [issue 178](https://github.com/martinfrancois/seizurecheck/issues/178) |
 | VC-1 | the sequence header of the configuration, once; FFmpeg takes no colours from a sequence header in the packets (`vc1_decode_init` in `libavcodec/vc1dec.c`) | no |
-| FFV1, GIF, lossless WebP, animated PNG, raw video, WMV2, H.263 | no colours from the stream, or a fixed value | no |
+| Animated PNG | the header for the first frame, then the gamma if it has one | yes, see above |
+| FFV1, GIF, lossless WebP, raw video, WMV2, H.263 | no colours from the stream, or a fixed value | no |
 
 With frame threads, FFmpeg gives its own context the context of the thread that decoded the
 frame it hands out (`update_context_from_thread` in `ff_thread_receive_frame`,
