@@ -12919,6 +12919,49 @@ mod tests {
     }
 
     #[test]
+    fn a_tier_needs_the_gradual_red_transition_before_replay() {
+        use crate::analysis::Limit;
+        use crate::photometry::SdrVideoDisplay;
+        use crate::rule_set::NHK_JBA_2020;
+
+        let mut rule = NHK_JBA_2020;
+        rule.sdr_video_display = SdrVideoDisplay::OfcomTable;
+        rule.red_flash.single_channel_extrema = false;
+        // One pixel changes gradually from red to magenta, then joins
+        // the gentle luminance flashes. Only the red-share test sees it.
+        let frames: Vec<_> = (0..60)
+            .map(|i| {
+                make_rgb_frame(64, 32, i, 30, |row, col| {
+                    let dark = i >= 15 && ((i - 15) / 2).min(6) % 2 == 0;
+                    if row == 0 && col == 0 {
+                        if dark {
+                            [185, 0, 180]
+                        } else {
+                            [255, 0, u8::try_from(i.min(10) * 255 / 10).expect("blue")]
+                        }
+                    } else if dark {
+                        [108; 3]
+                    } else {
+                        [142; 3]
+                    }
+                })
+            })
+            .collect();
+        let mut sampled = rule;
+        sampled.red_flash.red_share_extrema = false;
+        assert!(
+            run_eager(&[sampled], &frames).results[0]
+                .failures
+                .is_empty()
+        );
+        let expected = run_eager(&[rule], &frames);
+        assert_eq!(expected.results[0].failures[0].limit, Limit::Flashes);
+        let (parallel, _, _) = run_parallel_seq_retry(&[rule], &frames, 4);
+        assert_eq!(parallel.results[0].failures, expected.results[0].failures);
+        assert_eq!(parallel, expected);
+    }
+
+    #[test]
     fn lazy_ofcom_red_share_skips_pass1_allocation_and_unpairs_bt1886() {
         let frames: Vec<Frame> = (0..16_i64)
             .map(|pts| {
