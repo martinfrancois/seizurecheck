@@ -198,8 +198,10 @@ the first release the tag does not exist.
    filled in `README.txt`. For Windows it also writes a `.zip` with the same base name and
    contents. The command prints the SHA3-256 digest of each output.
 
-`cargo xtask smoke-test --archive <archive>` unpacks the archive, runs its program on a video it
-generates and compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
+`cargo xtask smoke-test --archive <archive>` unpacks the archive and checks that `README.txt`
+and `--help` link the guide to reading the output at the release tag. It also checks the README's
+link to what a pass does not cover. It then runs the program on a video it generates and
+compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
 On Windows the release workflow also uses `Expand-Archive` to extract the ZIP and passes its
 `seizurecheck.exe` to `cargo xtask smoke-test --program`. The ZIP timestamps use UTC with the
 two-second resolution of the format ([ADR 0379](adr/0379-the-windows-release-also-ships-a-zip.md)).

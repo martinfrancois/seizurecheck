@@ -419,6 +419,7 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
             rule_set.short_name,
         );
     }
+    let guide = seizurecheck_report::reading_the_output_url();
     let _ = write!(
         after,
         "\nWithout --shown-at, --screen and --distance, every rule set assumes the video fills a \
@@ -438,6 +439,9 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
          there is no verdict, for example because the file could not be read in full or the time \
          range lies outside it. With --from or --to, the codes speak of the time range only, not of \
          the file.\n\
+         \n\
+         Reading the output\n\
+         {guide}\n\
          \n\
          Decoding uses FFmpeg {ffmpeg_version}, built into this program. FFmpeg is free software \
          under the GNU Lesser General Public License (LGPL), version 2.1 or later: \

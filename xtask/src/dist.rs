@@ -1052,6 +1052,12 @@ PKG_CONFIG_LIBDIR=$WORK/deps/lib/pkgconfig ./configure --disable-programs --enab
             "{text}"
         );
         assert!(text.contains("build seizurecheck v1.2.3 from"), "{text}");
+        for guide in [
+            "https://github.com/martinfrancois/seizurecheck/blob/v1.2.3/docs/reading-the-output.md",
+            "https://github.com/martinfrancois/seizurecheck/blob/v1.2.3/docs/what-a-pass-does-not-cover.md",
+        ] {
+            assert!(text.lines().any(|line| line.trim() == guide), "{text}");
+        }
         assert!(!text.contains(TAG_PLACEHOLDER) && !text.contains(SOURCES_PLACEHOLDER));
     }
 

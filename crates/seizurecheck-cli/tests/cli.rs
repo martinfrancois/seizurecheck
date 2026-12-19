@@ -215,6 +215,10 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
     );
     assert!(help.contains("FFmpeg"), "{help}");
     assert!(help.contains("LGPL"), "{help}");
+    assert!(
+        help.lines().any(|line| line == READING_THE_OUTPUT),
+        "{help}"
+    );
 }
 
 #[test]
@@ -540,7 +544,7 @@ fn the_html_report_says_how_each_verdict_measured_the_light() {
 /// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
 const WHAT_A_PASS_DOES_NOT_COVER: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
-/// Where the summary of a test build points for how to read it.
+/// Where the summary and help of a test build point for how to read the output.
 const READING_THE_OUTPUT: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md";
 
