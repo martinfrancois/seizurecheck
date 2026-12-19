@@ -17,7 +17,7 @@ seizurecheck-core = { version = "=0.2.1", path = "../crates/seizurecheck-core" }
 # The checked expectations of the pattern tests and documented-case rebuilds.
 seizurecheck-testgen = { version = "=0.2.1", path = "../crates/seizurecheck-testgen" } # x-release-please-version
 pulldown-cmark = { version = "=0.13.6", default-features = false }
-regex = "=1.13.1"
+regex = "=1.13.2"
 serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # The SHA-256 lines of the release's checksum file, beside the SHA3-256 ones.
