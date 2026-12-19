@@ -55,6 +55,11 @@ Refuse more than one `iCCP` chunk before the picture data. FFmpeg's
 `decode_iccp_chunk` replaces the previous profile each time. Checking only the
 last profile would leave the first unchecked.
 
+Raise the analysis version of all six rule sets under
+[ADR 0032](0032-tool-version-and-analysis-version-per-standard.md). A Display P3 PNG
+without other colour tags previously got BT.709 primaries. The change to P3 alters
+the measured luminance and can change a verdict.
+
 ### Consequences
 
 * Good, because the report identifies stated colours and does not claim it filled them in.
@@ -67,6 +72,10 @@ In `crates/seizurecheck-cli/tests/reports.rs`, the tests with `icc_profile` in t
 names cover a still PNG and an animation. All three real profiles have the same
 PNG name. The linear scRGB profile and a one-byte placeholder get no verdict.
 The tests beside them cover an sRGB profile with `gAMA` values 45,455 and 55,556.
+
+The green flash test alternates black and RGB (0, 105, 0) ten times a second.
+At a white level of 200 cd/m², the green measures about 20.2 cd/m² in sRGB and
+19.5 cd/m² in Display P3. All six rule sets fail the sRGB file and pass the P3 file.
 
 ## Pros and Cons of the Options
 
