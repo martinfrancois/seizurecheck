@@ -39,6 +39,8 @@ const DOWNLOAD_FILE: &str = ".download.tar.xz";
 /// change, so its output is removed after every fetch.
 const BINDINGS_CRATE: &str = "ffmpeg-sys-next";
 
+const FUZZ_MANIFEST: &str = "crates/seizurecheck-decode/fuzz/Cargo.toml";
+
 const RELEASE_PLACEHOLDER: &str = "{release}";
 const TARGET_PLACEHOLDER: &str = "{target}";
 const DIGEST_HEX_DIGITS: usize = 64;
@@ -400,20 +402,33 @@ pub fn forget_bindings(repository: &Path) -> Result<(), String> {
 /// [`forget_bindings`] with the Cargo commands `cargo` makes, which a test points at a target
 /// directory of its own.
 fn forget_bindings_with(repository: &Path, cargo: &dyn Fn() -> Command) -> Result<(), String> {
-    // The archive is already in place, so the next fetch does not clean again.
-    let by_hand = |error: String| {
-        format!(
-            "{error}. Run `cargo clean --package {BINDINGS_CRATE}` and `cargo clean --release --package {BINDINGS_CRATE}` by hand: the next `cargo xtask fetch-ffmpeg` finds the archive in place and does not clean again."
-        )
+    let target = host_target();
+    let clean = |options: &[&str]| {
+        let mut args = vec!["clean", "--package", BINDINGS_CRATE];
+        args.extend_from_slice(options);
+        run(cargo().args(&args).current_dir(repository)).map_err(|error| {
+            let args = args.join(" ");
+            format!(
+                "{error}. Run `cargo {args}` and the remaining \
+                 clean commands in ADR 0072. The archive is already in place, so the next fetch \
+                 skips this step."
+            )
+        })
     };
-    run(cargo()
-        .args(["clean", "--package", BINDINGS_CRATE])
-        .current_dir(repository))
-    .map_err(by_hand)?;
-    run(cargo()
-        .args(["clean", "--release", "--package", BINDINGS_CRATE])
-        .current_dir(repository))
-    .map_err(by_hand)
+    clean(&[])?;
+    clean(&["--release"])?;
+    // cargo-fuzz builds a separate workspace with an explicit host target.
+    if repository.join(FUZZ_MANIFEST).is_file() {
+        clean(&[
+            "--release",
+            "--target",
+            &target,
+            "--manifest-path",
+            FUZZ_MANIFEST,
+            "--locked",
+        ])?;
+    }
+    Ok(())
 }
 
 /// [`forget_bindings`] for the release build of `target`, which Cargo keeps apart from the build

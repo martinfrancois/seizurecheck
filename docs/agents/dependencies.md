@@ -138,6 +138,13 @@ newest versions, and check that each was published at least seven days ago, as f
 crate the root lockfile moves only as a dependency of another does not fail the step; the same
 refresh brings it along.
 
+When `cargo xtask fetch-ffmpeg` installs a new pin, it also removes the release build of
+`ffmpeg-sys-next` for the host triple in this workspace. The next build links the new
+libraries. Cargo uses the workspace's own target directory unless `CARGO_TARGET_DIR` names
+another. Use the same setting for the fetch and the build. A matching pin leaves both
+builds alone. [ADR 0072](../adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md)
+lists the commands to repeat if a clean fails.
+
 ## The FFmpeg libraries
 
 `seizurecheck-decode` links a decode-only static build of FFmpeg. The build is a release of

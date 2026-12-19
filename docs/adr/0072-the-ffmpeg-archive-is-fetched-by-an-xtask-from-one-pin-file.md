@@ -59,6 +59,10 @@ platform, runs only when asked, and keeps the release and the digests in a singl
 * After a fetch the task runs `cargo clean --package ffmpeg-sys-next`, for the dev profile and
   again with `--release`, because Cargo does not see that the libraries changed and would reuse
   the old bindings. `cargo xtask real-footage` builds the program in the release profile.
+  For the separate decoder workspace the task then runs
+  `cargo clean --package ffmpeg-sys-next --release --target <host> --manifest-path crates/seizurecheck-decode/fuzz/Cargo.toml --locked`.
+  Use the host triple from `rustc -vV`. The two earlier commands leave this workspace's
+  own target directory untouched ([#486](https://github.com/martinfrancois/seizurecheck/issues/486)).
 * `ci/check.sh` runs the task before Clippy and the tests, so `ci/run` and the hosted jobs need no
   step of their own.
 * A custom manager in `renovate.json` reads the tag from the pin file. Its updates are never
