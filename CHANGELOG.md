@@ -31,6 +31,19 @@
 
 ## 0.1.0 (2026-12-09)
 
+The first release. What this version can do:
+
+| Topic | In 0.1.0 |
+| --- | --- |
+| Reads | Video files such as MP4 and MOV from a phone, a video editor or a screen recording, and WebM, MKV and AVI. Animated images: GIF, animated WebP, APNG or AVIF. SDR, PQ and HLG. seizurecheck measures interlaced video as decoded frames and, where the field model admits the file, also field by field. |
+| Checks | Luminance flashes and red flashes under six rule sets: WCAG 2.0, 2.1 and 2.2 Success Criterion 2.3.1, the Trace Center 2024 proposal (not a standard), ISO 9241-391:2016, ITU-R BT.1702-3, Ofcom Annex 1 (2017) and NHK/JBA (2020). The last four also check regular patterns. |
+| Verdicts | A pass or a fail for each rule set. Each failure names its time span, what failed and the measured value against the limit. Exit code 0 when every checked rule set passes, 1 when at least one fails, 2 for no verdict, for example a damaged file. |
+| Reports | A summary in the terminal, an HTML report with a still frame of each failure, and a JSON report with `--json`. |
+| Options | `--standard` picks the rule sets. `--from` and `--to` check a time range. `--screen` and `--distance` give the screen size and the viewing distance. In place of those two, `--shown-at` gives the size in CSS pixels at which a web page shows the picture. |
+| Runs on | Linux on x86-64 and ARM64 (linked statically, any distribution), macOS 11 or newer on Intel and Apple silicon, Windows 10 or newer on x86-64. |
+| Install | Download the `.tar.gz` for your system from [the release](https://github.com/martinfrancois/seizurecheck/releases/tag/v0.1.0), check it against `checksums.txt` and extract it. The program is one file with FFmpeg built in. Copy it into a directory on your PATH. It is not signed, so macOS refuses it at first and Windows may block it; the `README.txt` in the archive gives the command for each. |
+| Limits | Not checked: flashes on an object that moves across the picture. Files only: no live sources, still images or audio. A camera pan or scrolling credits can fail a rule set, because motion counts as flashing. [What a pass does not cover](https://github.com/martinfrancois/seizurecheck/blob/v0.1.0/docs/what-a-pass-does-not-cover.md) lists the known gaps. |
+
 
 ### Features
 
