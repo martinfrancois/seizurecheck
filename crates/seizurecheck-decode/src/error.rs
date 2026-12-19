@@ -47,6 +47,21 @@ pub enum ColourProperty {
     Range,
 }
 
+impl ColourProperty {
+    /// The tags read by the matching functions in colour.rs.
+    fn choices(self) -> &'static str {
+        match self {
+            Self::Primaries => "bt709, smpte170m, smpte240m, bt470bg, bt2020, smpte431 or smpte432",
+            Self::TransferFunction => {
+                "bt709, smpte170m, smpte240m, bt470bg, bt2020-10, bt2020-12, \
+                bt470m, iec61966-2-1, smpte2084 or arib-std-b67"
+            }
+            Self::Matrix => "fcc, ycgco, bt709, bt470bg, smpte170m, bt2020nc or bt2020c",
+            Self::Range => "limited or full range",
+        }
+    }
+}
+
 impl fmt::Display for ColourProperty {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -335,7 +350,21 @@ impl fmt::Display for DecodeError {
                 "cannot decode constant-luminance transfer \"{tag}\": expected bt709, smpte170m, bt2020-10 or bt2020-12"
             ),
             Self::UnsupportedColour { property, tag } => {
-                write!(formatter, "unsupported {property} {tag}")
+                if *property == ColourProperty::Primaries
+                    && let Some(matrix) = tag.strip_prefix("not stated for the ")
+                {
+                    return write!(
+                        formatter,
+                        "the {matrix} does not identify the colour primaries. \
+                        Export the video with its actual primaries stated"
+                    );
+                }
+                write!(
+                    formatter,
+                    "unsupported {property} {tag}. Export the video with a matching \
+                    colour conversion and tag. For this property seizurecheck reads {}",
+                    property.choices()
+                )
             }
             Self::Damaged { position, message } => {
                 write!(formatter, "the file is damaged {position}: ")?;

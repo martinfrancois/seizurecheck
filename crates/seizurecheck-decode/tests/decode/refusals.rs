@@ -239,10 +239,17 @@ fn colour_tags_without_a_description_are_refused_by_name() {
             ColourProperty::TransferFunction,
             "linear",
             "transfer function",
+            "bt709, smpte170m, smpte240m, bt470bg, bt2020-10, bt2020-12, bt470m, iec61966-2-1, smpte2084 or arib-std-b67",
         ),
-        ("ictcp", ColourProperty::Matrix, "ictcp", "matrix"),
+        (
+            "ictcp",
+            ColourProperty::Matrix,
+            "ictcp",
+            "matrix",
+            "fcc, ycgco, bt709, bt470bg, smpte170m, bt2020nc or bt2020c",
+        ),
     ];
-    for (file, property, tag, words) in cases {
+    for (file, property, tag, words, choices) in cases {
         let error = VideoFile::open(fixture(&format!("ffv1-unsupported-{file}.mkv"))).err();
         assert_eq!(
             error,
@@ -253,7 +260,9 @@ fn colour_tags_without_a_description_are_refused_by_name() {
         );
         assert_eq!(
             error.expect("refused").to_string(),
-            format!("unsupported {words} {tag}")
+            format!(
+                "unsupported {words} {tag}. Export the video with a matching colour conversion and tag. For this property seizurecheck reads {choices}"
+            )
         );
     }
 }
@@ -328,12 +337,19 @@ fn a_colour_chunk_ffmpeg_does_not_take_beside_a_stated_gamma_is_damage() {
 
 #[test]
 fn a_colour_tag_number_without_a_name_is_refused_as_that_number() {
+    let error = VideoFile::open(fixture("mpeg2-primaries-number-200.m2v")).err();
     assert_eq!(
-        VideoFile::open(fixture("mpeg2-primaries-number-200.m2v")).err(),
+        error,
         Some(DecodeError::UnsupportedColour {
             property: ColourProperty::Primaries,
             tag: "number 200".to_owned(),
         })
+    );
+    assert!(
+        error
+            .expect("refused")
+            .to_string()
+            .ends_with("bt709, smpte170m, smpte240m, bt470bg, bt2020, smpte431 or smpte432")
     );
 }
 
@@ -584,6 +600,6 @@ fn ycgco_without_primaries_is_refused() {
     );
     assert_eq!(
         error.to_string(),
-        "unsupported primaries not stated for the YCgCo matrix"
+        "the YCgCo matrix does not identify the colour primaries. Export the video with its actual primaries stated"
     );
 }

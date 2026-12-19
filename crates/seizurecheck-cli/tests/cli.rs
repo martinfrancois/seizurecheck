@@ -2509,7 +2509,7 @@ fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
 fn fcc_without_primaries_gets_no_verdict() {
     let output = seizurecheck([fixture("ffv1-fcc-no-primaries.mkv").as_os_str()]);
     assert_no_verdict(&output);
-    assert!(stderr(&output).contains("unsupported primaries not stated for the FCC matrix"));
+    assert!(stderr(&output).contains("the FCC matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
 fn assert_interlaced_file_fails_a_flash_between_its_fields(name: &str, origin: &str) {
@@ -3000,7 +3000,7 @@ fn ycgco_reports_its_matrix_without_substituting_other_colour_tags() {
 fn ycgco_without_primaries_gets_no_verdict() {
     let output = seizurecheck([fixture("ffv1-ycgco-no-primaries.mkv").as_os_str()]);
     assert_no_verdict(&output);
-    assert!(stderr(&output).contains("unsupported primaries not stated for the YCgCo matrix"));
+    assert!(stderr(&output).contains("the YCgCo matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
 #[test]
