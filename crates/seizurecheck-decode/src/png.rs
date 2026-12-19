@@ -182,18 +182,23 @@ fn chunks(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> + Clone {
 }
 
 /// The name in a PNG's `iCCP` chunk labels the profile in diagnostics. It says nothing
-/// about the primaries or curve. FFmpeg puts the decompressed bytes on the frame.
+/// about the primaries or curve. FFmpeg puts the decompressed bytes on the frame
+/// unless a `cICP` chunk supplies the tags.
 #[derive(Debug)]
-pub(crate) struct Profile {
-    name: String,
-    cicp: bool,
-    rgb: bool,
+pub(crate) enum Profile {
+    Single { name: String, rgb: bool },
+    WithCicp(String),
+    Several,
 }
 
 impl Profile {
     fn of<'a>(chunks: impl Iterator<Item = ([u8; 4], &'a [u8])> + Clone) -> Option<Self> {
         let header = chunks.take_while(|(kind, _)| !matches!(kind, b"IDAT" | b"IEND"));
-        let (_, data) = header.clone().find(|(kind, _)| kind == b"iCCP")?;
+        let mut profiles = header.clone().filter(|(kind, _)| kind == b"iCCP");
+        let (_, data) = profiles.next()?;
+        if profiles.next().is_some() {
+            return Some(Self::Several);
+        }
         // PNG 3, 11.3.2.3 gives the name up to 79 Latin-1 bytes. It need not be UTF-8.
         let name = data
             .iter()
@@ -202,30 +207,43 @@ impl Profile {
             .take_while(|&b| b != 0)
             .map(char::from)
             .collect();
-        let cicp = header.clone().any(|(kind, _)| &kind == b"cICP");
+        if header.clone().any(|(kind, _)| &kind == b"cICP") {
+            return Some(Self::WithCicp(name));
+        }
         let rgb = header
             .filter(|(kind, _)| kind == b"IHDR")
             .any(|(_, body)| matches!(body.get(9), Some(2 | 3 | 6)));
-        Some(Self { name, cicp, rgb })
+        Some(Self::Single { name, rgb })
     }
 
     /// The two profiles use the sRGB curve. Any other curve needs its own evidence.
     /// See `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`.
     pub(crate) fn tags(&self, tags: Tags, bytes: Option<&[u8]>) -> Result<Tags, String> {
-        // FFmpeg supplies cICP tags in place of the profile. Never fill missing ones
-        // from the rule for an untagged file when the file also states a profile.
-        if self.cicp
-            && tags.primaries != Tag::Named(color::Primaries::Unspecified)
-            && tags.transfer != Tag::Named(color::TransferCharacteristic::Unspecified)
-            && tags.range != Tag::Named(color::Range::Unspecified)
-        {
-            return Ok(tags);
-        }
-        let Some(primaries) = bytes.filter(|_| self.rgb).and_then(profile_primaries) else {
+        let (name, rgb) = match self {
+            Self::Several => {
+                return Err(
+                    "the PNG has more than one iCCP chunk before its picture data".to_owned(),
+                );
+            }
+            Self::WithCicp(name) => {
+                if tags.primaries == Tag::Named(color::Primaries::Unspecified)
+                    || tags.transfer == Tag::Named(color::TransferCharacteristic::Unspecified)
+                    || tags.range == Tag::Named(color::Range::Unspecified)
+                {
+                    return Err(format!(
+                        "the cICP chunk leaves the colour description incomplete and FFmpeg \
+                         withholds the ICC profile named {name:?}. Export the image with a \
+                         complete cICP chunk or with the profile alone"
+                    ));
+                }
+                return Ok(tags);
+            }
+            Self::Single { name, rgb } => (name, *rgb),
+        };
+        let Some(primaries) = bytes.filter(|_| rgb).and_then(profile_primaries) else {
             return Err(format!(
-                "the PNG has an unsupported ICC profile named {:?}. Convert the image to sRGB \
-                 and export it with an sRGB chunk",
-                self.name
+                "the PNG has an unsupported ICC profile named {name:?}. Convert the image to \
+                 sRGB and export it with an sRGB chunk"
             ));
         };
         Ok(Tags {

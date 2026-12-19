@@ -47,6 +47,14 @@ primaries and `DisplayP3-v4.icc` uses P3-D65. Both use the sRGB curve and full r
 Keep those tags for every frame of an animated PNG. A usable `cICP` chunk still
 comes first, as in FFmpeg's `populate_avctx_color_fields` in `libavcodec/pngdec.c`.
 
+When a `cICP` chunk leaves the primaries, transfer function or range unspecified,
+FFmpeg still omits the ICC profile from the frame. Refuse the file and explain
+why the decoder cannot read the named profile.
+
+Refuse more than one `iCCP` chunk before the picture data. FFmpeg's
+`decode_iccp_chunk` replaces the previous profile each time. Checking only the
+last profile would leave the first unchecked.
+
 ### Consequences
 
 * Good, because the report identifies stated colours and does not claim it filled them in.
