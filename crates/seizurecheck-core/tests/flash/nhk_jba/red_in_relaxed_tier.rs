@@ -193,7 +193,14 @@ fn one_gradual_red_transition_inside_the_gentle_flash_area_denies_the_tier() {
         (216, Found::RelaxedTier),
         (217, Found::Broke(vec![Broken::LuminanceFlashes])),
     ] {
-        let mut ramp = gentle.clone();
+        // Stay near magenta after the ramp. Changing straight to grey would
+        // itself finish a gradual transition from the initial red.
+        let mut ramp = toggling(
+            [255, 0, peak],
+            [185, 0, 145],
+            &[15, 17, 19, 21, 23, 25, 27],
+            60,
+        );
         for step in 0_u16..=10 {
             ramp[usize::from(step)] = [255, 0, step * peak / 10];
         }
