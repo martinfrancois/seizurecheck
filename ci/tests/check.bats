@@ -107,3 +107,9 @@ rest_part() {
     [ "$output" = "$(printf '0\n1\n2\n3\nremainder')" ]
   done
 }
+
+@test "the complete check requires every selected clip from the offline cache" {
+  export SEIZURECHECK_FOOTAGE="$BATS_TEST_TMPDIR"
+  part
+  grep -Fxq 'xtask real-footage --offline --require-all harmless' "$CARGO_CALLS"
+}

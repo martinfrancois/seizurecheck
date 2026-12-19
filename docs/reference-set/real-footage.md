@@ -62,8 +62,10 @@ that differs from its whole file, or `finding` for a difference from the expecta
 finding explains. It ends with a count of the results, the skipped clips and the errors, and
 fails when anything changed, failed or is unexplained.
 
-`ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
-checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine
+`ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline --require-all harmless`.
+It downloads nothing and fails if the directory lacks the manifest or a selected clip. An offline
+run by hand without `--require-all` still skips missing files. With the pattern check the harmless
+clips took 31 minutes on a 24-core machine
 shared with other work, at a load average of 15 to 20, one clip at a time. Checking all 29 files
 whole and the one range with a run of its own took 4,225 s of analysis, one run at a time on 4
 processors of that machine

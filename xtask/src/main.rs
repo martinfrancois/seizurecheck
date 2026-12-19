@@ -83,12 +83,12 @@ fn main() -> ExitCode {
 }
 
 const REAL_FOOTAGE_USAGE: &str = "
-cargo xtask real-footage [--offline] [--record] [--jobs N] [--program PATH]
+cargo xtask real-footage [--offline] [--require-all] [--record] [--jobs N] [--program PATH]
                          [harmless|flashing|CLIP...]
 
   The directory named by SEIZURECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
-  checked by digest; with --offline they are skipped. --record writes what seizurecheck said into
-  the results file instead of comparing. Without a selection every clip is checked.
+  checked by digest. --offline skips missing files unless --require-all makes their absence an
+  error. --record writes the results instead of comparing them. Without a selection every clip is checked.
   Every clip is checked whole. A time range in the list gets its verdicts from the report of
   its whole file; a range marked own_run is also checked by a run of its own, which must agree
   with the whole file. --jobs N checks up to N files side by side (default
@@ -334,6 +334,7 @@ fn fetch_pinned_ffmpeg() -> Result<String, String> {
 #[derive(Debug)]
 struct FootageRun {
     offline: bool,
+    require_all: bool,
     record: bool,
     /// The files side by side, when the run names a number.
     jobs: Option<NonZeroUsize>,
@@ -342,9 +343,24 @@ struct FootageRun {
     selection: Vec<String>,
 }
 
+impl FootageRun {
+    fn ensure(&self, clip: &footage::Clip, cache: &Path) -> Result<footage::Present, String> {
+        let present = footage::ensure(clip, cache, self.offline, ffmpeg::download)?;
+        if self.require_all && present == footage::Present::Skipped {
+            return Err(format!(
+                "missing {} in {}. Run without --offline to fetch it.",
+                clip.name,
+                cache.display()
+            ));
+        }
+        Ok(present)
+    }
+}
+
 fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
     let mut run = FootageRun {
         offline: false,
+        require_all: false,
         record: false,
         jobs: None,
         program: None,
@@ -354,6 +370,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--offline" => run.offline = true,
+            "--require-all" => run.require_all = true,
             "--record" => run.record = true,
             "--jobs" => {
                 let count = arguments.next().unwrap_or_default();
@@ -413,9 +430,7 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
     let list = footage::List::parse(&footage::read(&repository().join(footage::LIST_FILE))?)
         .map_err(|problem| format!("{}: {problem}", footage::LIST_FILE))?;
     let manifest = list.manifest();
-    let footage::Present::At(manifest_path) =
-        footage::ensure(&manifest, &cache, run.offline, ffmpeg::download)?
-    else {
+    let footage::Present::At(manifest_path) = run.ensure(&manifest, &cache)? else {
         println!(
             "skipped every clip: the media manifest {} is not in {} and the run is offline",
             manifest.name,
@@ -499,7 +514,8 @@ fn observe(
     };
     let mut present = Vec::new();
     for clip in selected {
-        match footage::ensure(clip, cache, run.offline, ffmpeg::download) {
+        match run.ensure(clip, cache) {
+            Err(problem) if run.require_all => return Err(problem),
             Err(problem) => observed.problems.push(format!("{}: {problem}", clip.name)),
             Ok(footage::Present::Skipped) => {
                 observed.skipped += 1;

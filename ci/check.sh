@@ -104,7 +104,7 @@ portable_checks() {
 # can use: the footage checks its largest files one at a time, and the last tests of a program
 # run on fewer threads than there are processors. Its output follows the smoke test. See
 # docs/adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md
-real_footage=(cargo xtask real-footage --offline harmless)
+real_footage=(cargo xtask real-footage --offline --require-all harmless)
 footage_group=
 footage_output=
 
