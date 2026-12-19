@@ -1044,6 +1044,30 @@ fn the_refusal_explains_why_the_png_icc_profile_cannot_be_used() {
             "the PNG has more than one iCCP chunk before its picture data",
         ),
         (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0]), (b"iCCP", SRGB_PROFILE)]),
+            "the cICP chunk of the PNG holds 3 bytes, where a colour description takes 4",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 1, 0]), (b"iCCP", SRGB_PROFILE)]),
+            "the cICP chunk of the PNG holds 5 bytes, where a colour description takes 4",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 1, 1]), (b"iCCP", SRGB_PROFILE)]),
+            "the cICP chunk of the PNG states matrix 1, where PNG requires the identity matrix (0)",
+        ),
+        (
+            ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 2]), (b"iCCP", SRGB_PROFILE)]),
+            "the cICP chunk of the PNG states range 2, where PNG allows only 0 or 1",
+        ),
+        (
+            ColourChunks::Chunks(&[
+                (b"cICP", &[12, 13, 0, 1]),
+                (b"iCCP", SRGB_PROFILE),
+                (b"cICP", &[1, 13, 0, 1]),
+            ]),
+            "the PNG has more than one cICP chunk before its picture data",
+        ),
+        (
             ColourChunks::Chunks(&[(b"cICP", &[1, 2, 0, 1]), (b"iCCP", SRGB_PROFILE)]),
             "the cICP chunk leaves the colour description incomplete and FFmpeg withholds the \
              ICC profile named \"sRGB\"",
