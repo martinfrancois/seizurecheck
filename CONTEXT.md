@@ -168,12 +168,14 @@ neither part alone is 80% of the pixels. An inversion counts every time, where s
 one direction less than a second apart count once.
 
 **Relaxed tier**:
-The limits of rule 1 (3) of the NHK/JBA guideline, which take the place of the flash limit for
-luminance flashes. Where more than a quarter of the frame has more than 3 flashes within one
-second, that flashing stays within the limits while it has 5 flashes or fewer within one second,
-changes luminance by 40 cd/m2 or less, and lasts 2 seconds or less. Under the numbers for HDR
-content, with a darker state of 160 cd/m2 or more, a quarter of the darker state takes the place of
-the 40 cd/m2.
+The limits of rule 1 (3) of the NHK/JBA guideline for luminance flashes. Where more than a
+quarter of the frame has more than 3 flashes within one second, the tier applies unless a
+pixel in the luminance flash area has a red transition in that second. In that case the
+three-flash limit applies and that use of the tier draws no warning. A red transition outside
+the area leaves the tier unchanged.
+The tier allows up to 5 flashes within one second, changes of 40 cd/m2 or less and a duration
+of 2 seconds or less. For HDR content with a darker state of 160 cd/m2 or more, a quarter of
+the darker state takes the place of the 40 cd/m2.
 Flashing that stays within the limits only under the relaxed tier draws a warning, also when other
 flashing fails the video. Red flashes have no relaxed tier.
 _Avoid_: Second tier, soft limit, tolerance

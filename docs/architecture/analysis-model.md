@@ -679,7 +679,8 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   gradual one, runs once per test, with the flags and shares of that test and counts of its own.
   A frame fails when it fails under either test, joined as the two readings of luminance
   transitions are (ADR 0325). So every transition and every count of the own test stays as it
-  was. The second test adds red findings alone. A red failure that both tests find reports the
+  was. Under NHK/JBA, a red transition under either test can also rule out the relaxed tier
+  (ADR 0407). A red failure that both tests find reports the
   larger of the two areas, on a tie the first window in row order, and under the Trace proposal
   the focus of the test that fails first, or of the one that holds more pixels where both begin
   at one frame. The count timelines of such content come luminance, red, scene changes. The two
@@ -823,6 +824,7 @@ limit.
 | Critical difference | 20 cd/m2 or more | darker below 160: 20 cd/m2 or more; else more than 1/8 of the darker state: `8 * (hi - lo) > lo` | rule 1 (2) |
 | Count | more than 6 transitions (3 flashes) in one second | same | rule 1 |
 | Area | more than one quarter of the frame | same | rule 1 (2) |
+| Relaxed tier: eligibility | no red transition on a pixel in the luminance flash area in the same second | same | rule 1 (1) and (3), ADR 0407 |
 | Relaxed tier: count | up to 10 transitions (5 flashes) in one second | same | rule 1 (3) |
 | Relaxed tier: strength | no more than a quarter of the frame with transitions above 40 cd/m2 | same area, with 40 cd/m2 when the darker state is below 160 and 1/4 of the darker state otherwise | rule 1 (3) |
 | Relaxed tier: duration | at most 2 s | same | rule 1 (3) |
@@ -846,23 +848,35 @@ limit.
   luminance transitions in the last second:
 
   ```text
-  fail when the red flash area > 1/4   red has no relaxed tier
-  if A(7) <= 1/4:                      no finding for luminance
-  else fail when any of:
-      A(11) > 1/4                      more than 5 flashes in a second
-      strong area > 1/4                pixels in A(7) with a run above the relaxed strength
-      the state A(7) > 1/4 has lasted, from the first transition of its first second to the
-        latest transition, more than 2 s
-  else pass, and the report says the relaxed tier of rule 1 (3) was used
+  if the red flash area > 1/4: fail for red flashes under rule 1 (1)
+  if A(7) > 1/4: check each limit of rule 1 (3) for luminance
+      if a pixel in A(7) has a red transition in this second: fail at the three-flash limit
+      if A(11) > 1/4: fail for more than 5 flashes in a second
+      if strong area > 1/4: fail for strength
+      if the use of the tier lasts more than 2 s: fail for duration
+  when the use ends: warn once if no frame of that use failed rule 1 (3)
   ```
 
+  A use lasts while `A(7)` stays above a quarter. A single red transition on a pixel in
+  `A(7)` suffices, even if the red flash area is empty. Check each frame's own second for
+  sampled and gradual red transitions under either red test. A transition outside `A(7)`
+  leaves the tier unchanged. Neither case resets the duration
+  ([ADR 0407](../adr/0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md)).
+
+  For this check, keep the latest red transition date at each pixel separately from the
+  flash counts. Use the detection frame for a sampled transition and the first frame of the
+  change for a gradual one. Streaming analysis checks for overlap only when `A(7)` exceeds
+  a quarter. Batched analysis checks for overlap while a tile still holds that frame's
+  runs, then uses the result only if the whole frame's `A(7)` exceeds a quarter.
+
+  The strong area counts pixels in `A(7)` with a run above the relaxed strength limit.
   A run's strength is the largest difference between the luminance before its first member and
   any member of the run. The luminance before the first member is the earlier sample that the
   member is measured against. A strong run counts while its first member is
   inside the second. The first transition of the first second is the oldest run inside it that
   the rings of the flash area hold, and the first frame of that second where a ring is full of
   its runs. The latest transition is the latest frame at which a pixel of the flash area started
-  a run (ADR 0086).
+  a run. The duration runs between those first and latest transitions (ADR 0086).
 - Rule 2, scene changes. A scene change is a frame where at least 80% of the pixels have a
   transition above the scene-change strength, in either direction. It has a direction when the
   pixels that go that way are at least 80% of the frame by themselves. Otherwise it is an

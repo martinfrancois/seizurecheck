@@ -882,11 +882,11 @@ scene changes SHALL have failures for the flash limit only. This is recorded in 
 
 ### Requirement: A relaxed tier decides in place of the flash limit
 
-Where a rule set has a relaxed tier, a luminance flash area over the area limit SHALL be no
-failure by itself. The rule set SHALL fail at a frame when the flash area is over the area limit
-and one of the tier's limits is broken there, each limit with unbroken spans of frames of its
-own. Red flashes SHALL be held against the flash limit as under every other rule set. This is
-recorded in ADR 0050 and ADR 0086.
+Where a rule set has a relaxed tier, exceeding the luminance flash area limit alone SHALL NOT
+cause a failure. For an area over the limit, each broken limit of the tier SHALL have its own
+unbroken spans of failing frames. When a red transition refuses the NHK/JBA relaxed tier, the
+rule set SHALL report the flash limit for luminance under rule 1 (3). Red flashes SHALL
+keep their own flash limit. See ADR 0050, ADR 0086 and ADR 0407.
 
 #### Scenario: Two limits of the tier broken at once
 
@@ -895,16 +895,17 @@ recorded in ADR 0050 and ADR 0086.
 
 #### Scenario: A red flash under a rule set with a tier
 
-- **WHEN** a frame has seven red transitions within one second under the NHK/JBA guideline
+- **WHEN** more than a quarter of the frame has seven red transitions within one second under
+  the NHK/JBA guideline
 - **THEN** the rule set fails for the flash limit of its red rule
 
 ### Requirement: A pass through a relaxed tier draws a warning
 
-A result SHALL list its warnings in the order they began. A warning never changes the verdict. An
-unbroken span of frames at which the flash area is over the area limit of a rule set with a
-relaxed tier SHALL draw one warning when no frame of the span breaks a limit of the tier, and
-none when any does. A result SHALL list the interpretation `relaxed-tier-above-three-flashes`
-exactly when the flash area was over the area limit at some frame. This is recorded in ADR 0087.
+A result SHALL list warnings in start order. A warning never changes the verdict. Each unbroken
+span above the luminance area limit SHALL draw one warning if the relaxed tier applies and all
+its limits hold throughout, and none if any frame breaks a limit or a red transition refuses
+the tier. A rule set with a tier SHALL list `relaxed-tier-above-three-flashes` exactly when
+that area limit was exceeded. See ADR 0087 and ADR 0407.
 
 #### Scenario: Flashing that breaks the tier
 
@@ -1488,13 +1489,13 @@ interpretation, recorded in ADR 0334.
   which are saturated reds in BT.709 primaries only and 0.2047 apart
 - **THEN** every rule set passes
 
-### Requirement: The second red test adds red findings alone
+### Requirement: The second red test also determines eligibility for the NHK/JBA relaxed tier
 
-The second red test SHALL add no finding but red flashes. Luminance flashes, warnings, scene
-changes and patterns SHALL be those of the own test's reading of the content. On content with
-two red tests the count timelines of a result SHALL come in the order luminance, red, scene
-changes, and on other content their order SHALL stay that of ADR 0325. This is recorded in
-ADR 0334.
+The second red test SHALL affect only red flashes and, under NHK/JBA rule 1 (3), refusal of the
+relaxed tier and its effect on the warning. When the luminance flash area exceeds a quarter of
+the frame, a red transition under either test on a pixel in that area in the same second rules
+out the tier (ADR 0407). With two red tests the count timelines SHALL come in the order
+luminance, red, scene changes. Other content SHALL keep the order of ADR 0325. See ADR 0334.
 
 #### Scenario: Greys in any primaries
 
@@ -1517,6 +1518,14 @@ ADR 0334.
   reports the video from 1.8 s on
 - **THEN** its count timelines come red, then luminance, the order the two readings of
   luminance transitions give them
+
+#### Scenario: Only the BT.709 red test refuses the relaxed tier
+
+- **WHEN** gentle luminance flashing would pass through the NHK/JBA relaxed tier and the only
+  red transition inside the flash area is one that the BT.709 test alone counts
+- **THEN** the rule set fails at the luminance flash limit under rule 1 (3)
+- **AND** a control clip with the same gentle flashing and no red transition under either test
+  passes with a relaxed-tier warning
 
 ### Requirement: A red failure of both red tests is one failure
 

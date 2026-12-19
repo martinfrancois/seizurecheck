@@ -274,7 +274,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   a saturated red has a red share of 0.8 or more in the content's own primaries or in BT.709
   primaries, and the red rule is read under each of the two tests apart, so that a red that
   counts in a BT.709 file counts as the same light in a wide-gamut one, apart from rounding at
-  the limits, and no file that failed before passes
+  the limits, and no file that failed before passes, narrowed by ADR 0407
 - [ADR 0067](adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md):
   red detection keeps code values and measures chromaticity only where it needs it, narrowed by
   ADR 0323
@@ -337,7 +337,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
 - [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed
   by ADR 0165
-- [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning
+- [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning, narrowed by ADR 0407
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
 - [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
