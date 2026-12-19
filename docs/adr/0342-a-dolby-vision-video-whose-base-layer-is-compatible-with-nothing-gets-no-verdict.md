@@ -10,6 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0343](0343-the-stream-ffmpeg-takes-for-the-enhancement-layer-of-a-dolby-vision-pair-gets-no-verdict.md): the stream FFmpeg takes for the enhancement layer of a video in two tracks gets no verdict, whatever its configuration says about a base layer.
 
+Narrowed by [ADR 0423](0423-hevc-frame-metadata-can-identify-dolby-vision-profile-5.md): HEVC without a configuration gets no verdict when frame metadata indicates Dolby Vision profile 5.
+
 ## Context and Problem Statement
 
 A Dolby Vision file carries coded pictures, the base layer, and metadata for each frame that
