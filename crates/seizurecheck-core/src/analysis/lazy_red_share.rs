@@ -2179,7 +2179,9 @@ impl LazyRedShare {
                         let uses_red = r.kinds[1].cohorts.contains(&c_idx);
                         !uses_lum
                             && (!uses_red
-                                || (r.kinds[1].kind == FlashKind::Red
+                                // A tier decides on this frame, before red replay.
+                                || (r.rule_set.relaxed_tier.is_none()
+                                    && r.kinds[1].kind == FlashKind::Red
                                     && r.rule_set.id != RuleSetId::Trace2024
                                     && r.kinds[1].cohorts.last() == Some(&c_idx)
                                     && r.window.map_or(fpx, Window::pixels)
