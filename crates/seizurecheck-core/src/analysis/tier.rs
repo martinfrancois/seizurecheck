@@ -80,6 +80,26 @@ impl TierReadings {
     }
 }
 
+/// Whether any pixel in the luminance flash area had a red transition in the
+/// current counting window, separated by red test so lenient readings that drop
+/// the BT.709 primaries test can be evaluated accurately.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RedOverlap {
+    pub(super) own: bool,
+    pub(super) bt709: bool,
+}
+
+impl RedOverlap {
+    pub(super) const NONE: Self = Self {
+        own: false,
+        bt709: false,
+    };
+
+    pub(super) const fn any(self) -> bool {
+        self.own || self.bt709
+    }
+}
+
 /// Which limits of a relaxed tier one frame breaks under one combination of
 /// readings.
 #[derive(Clone, Copy, Debug, Default)]
@@ -107,6 +127,7 @@ pub(super) struct TierState {
     flashes: Spans,
     strength: Spans,
     duration: Spans,
+    denied_by_red: Spans,
     warnings: Vec<Warning>,
     /// The frames of each use of the tier that broke one of its limits, as
     /// its warning would have named them.
@@ -124,9 +145,14 @@ impl TierState {
     }
 
     pub(super) fn recent_starts(&self) -> impl Iterator<Item = super::FrameTime> + '_ {
-        [&self.flashes, &self.strength, &self.duration]
-            .into_iter()
-            .flat_map(Spans::recent_starts)
+        [
+            &self.flashes,
+            &self.strength,
+            &self.duration,
+            &self.denied_by_red,
+        ]
+        .into_iter()
+        .flat_map(Spans::recent_starts)
     }
 
     pub(super) fn new(
@@ -145,6 +171,7 @@ impl TierState {
             flashes: Spans::default(),
             strength: Spans::default(),
             duration: Spans::default(),
+            denied_by_red: Spans::default(),
             warnings: Vec::new(),
             broken_uses: Vec::new(),
             lenient: [None; TierReadings::LENIENT.len()],
@@ -156,7 +183,12 @@ impl TierState {
     /// not to exceed the entry flash area limit.
     pub(super) fn take_not_over(&mut self) {
         self.close();
-        for spans in [&mut self.flashes, &mut self.strength, &mut self.duration] {
+        for spans in [
+            &mut self.flashes,
+            &mut self.strength,
+            &mut self.duration,
+            &mut self.denied_by_red,
+        ] {
             spans.track(None);
         }
         self.lenient = [None; TierReadings::LENIENT.len()];
@@ -182,6 +214,7 @@ impl TierState {
         rule: &FlashRule,
         snap: &BatchOverSnap,
         balanced: Option<BalancedTransitions>,
+        red_overlap: RedOverlap,
         frame_pixels: u64,
         number: FrameNumber,
         at: FrameTime,
@@ -266,9 +299,18 @@ impl TierState {
                     LenientOutcome::REMAINS,
                 )
             });
-        tier_use.broke_a_limit |= too_fast.is_some() || too_strong.is_some() || too_long.is_some();
+        let denied = red_overlap.any().then(|| {
+            newest.failure(
+                found(Limit::Flashes, entry_transitions),
+                area.pixels,
+                bounds,
+                LenientOutcome::REMAINS,
+            )
+        });
+        tier_use.broke_a_limit |=
+            too_fast.is_some() || too_strong.is_some() || too_long.is_some() || denied.is_some();
 
-        let mut breaks = [TierBreaks::default(); TierReadings::LENIENT.len()];
+        let mut breaks = [None; TierReadings::LENIENT.len()];
         for (index, readings) in TierReadings::LENIENT.into_iter().enumerate() {
             let pixels = readings.pixels();
             let is_over = |a: FlashArea| {
@@ -299,19 +341,21 @@ impl TierState {
             if started {
                 l_use.until = newest.at.timestamp;
             }
-            breaks[index] = TierBreaks {
+            breaks[index] = Some(TierBreaks {
                 flashes: is_over(fast),
                 strength: is_over(flashing.strong),
                 duration: clock.is_longer_apart(l_use.since, l_use.until, self.tier.longest),
-            };
+            });
         }
 
         let too_fast = self.with_lenient(too_fast, &breaks, |b| b.flashes);
         let too_strong = self.with_lenient(too_strong, &breaks, |b| b.strength);
         let too_long = self.with_lenient(too_long, &breaks, |b| b.duration);
+        let denied = self.with_lenient_denied(denied, &breaks);
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
+        self.denied_by_red.track(gate.pass(denied));
     }
 
     /// Ends the use of the tier that the frame before was in. It draws a
@@ -397,6 +441,7 @@ impl TierState {
             rule,
             &frame.stage.counter,
             area,
+            frame.tier_red_overlap,
             frame.clock,
             newest,
             frame.gate,
@@ -426,6 +471,7 @@ impl TierState {
         rule: &FlashRule,
         counter: &Counter,
         area: FlashArea,
+        red_overlap: RedOverlap,
         clock: &Clock,
         newest: Judged,
         gate: Gate,
@@ -433,12 +479,7 @@ impl TierState {
     ) {
         let entry_runs = runs_over(rule.transition_limit());
         let Some(bounds) = newest.over(area, rule.area) else {
-            self.close();
-            for spans in [&mut self.flashes, &mut self.strength, &mut self.duration] {
-                spans.track(None);
-            }
-            // A lenient reading has no more pixels over the limit.
-            self.lenient = [None; TierReadings::LENIENT.len()];
+            self.take_not_over();
             return;
         };
         self.decided = true;
@@ -521,7 +562,16 @@ impl TierState {
                     LenientOutcome::REMAINS,
                 )
             });
-        tier_use.broke_a_limit |= too_fast.is_some() || too_strong.is_some() || too_long.is_some();
+        let denied = red_overlap.any().then(|| {
+            newest.failure(
+                found(Limit::Flashes, entry_transitions),
+                area.pixels,
+                bounds,
+                LenientOutcome::REMAINS,
+            )
+        });
+        tier_use.broke_a_limit |=
+            too_fast.is_some() || too_strong.is_some() || too_long.is_some() || denied.is_some();
         let breaks = self.track_lenient(
             &LenientInputs {
                 rule,
@@ -540,9 +590,11 @@ impl TierState {
         let too_fast = self.with_lenient(too_fast, &breaks, |breaks| breaks.flashes);
         let too_strong = self.with_lenient(too_strong, &breaks, |breaks| breaks.strength);
         let too_long = self.with_lenient(too_long, &breaks, |breaks| breaks.duration);
+        let denied = self.with_lenient_denied(denied, &breaks);
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
+        self.denied_by_red.track(gate.pass(denied));
     }
 
     /// The spans of the tier's failures, in the order of its limits, its
@@ -573,6 +625,7 @@ impl TierState {
                     .contains(LenientReading::DirectionNeverExpires);
             }
         }
+        spans.push(self.denied_by_red);
         (spans, self.warnings, self.broken_uses)
     }
 
@@ -584,7 +637,7 @@ impl TierState {
         inputs: &LenientInputs<'_>,
         entry_runs: usize,
         bands: &Bands,
-    ) -> [TierBreaks; TierReadings::LENIENT.len()] {
+    ) -> [Option<TierBreaks>; TierReadings::LENIENT.len()] {
         let &LenientInputs {
             rule,
             counter,
@@ -596,7 +649,7 @@ impl TierState {
             clock,
             newest,
         } = inputs;
-        let mut breaks = [TierBreaks::default(); TierReadings::LENIENT.len()];
+        let mut breaks = [None; TierReadings::LENIENT.len()];
         for (index, readings) in TierReadings::LENIENT.into_iter().enumerate() {
             let pixels = readings.pixels();
             let is_over = |area: FlashArea| {
@@ -633,11 +686,11 @@ impl TierState {
             if started {
                 tier_use.until = newest.at.timestamp;
             }
-            breaks[index] = TierBreaks {
+            breaks[index] = Some(TierBreaks {
                 flashes: is_over(fast),
                 strength: is_over(strong),
                 duration: clock.is_longer_apart(tier_use.since, tier_use.until, self.tier.longest),
-            };
+            });
         }
         breaks
     }
@@ -649,7 +702,7 @@ impl TierState {
     fn with_lenient(
         &self,
         failure: Option<Failure>,
-        breaks: &[TierBreaks; TierReadings::LENIENT.len()],
+        breaks: &[Option<TierBreaks>; TierReadings::LENIENT.len()],
         limit: fn(TierBreaks) -> bool,
     ) -> Option<Failure> {
         let still_breaks = |readings: Readings| {
@@ -661,7 +714,29 @@ impl TierState {
                 .iter()
                 .position(|&lenient| lenient == combination)
                 .expect("every combination of the tier's readings");
-            limit(breaks[index])
+            breaks[index].is_some_and(limit)
+        };
+        failure.map(|failure| Failure {
+            lenient: LenientOutcome::of_frame(&self.evaluated, still_breaks),
+            ..failure
+        })
+    }
+
+    fn with_lenient_denied(
+        &self,
+        failure: Option<Failure>,
+        breaks: &[Option<TierBreaks>; TierReadings::LENIENT.len()],
+    ) -> Option<Failure> {
+        let still_breaks = |readings: Readings| {
+            let combination = TierReadings::of(readings);
+            if combination == TierReadings::of(Readings::NONE) {
+                return true;
+            }
+            let index = TierReadings::LENIENT
+                .iter()
+                .position(|&lenient| lenient == combination)
+                .expect("every combination of the tier's readings");
+            breaks[index].is_some()
         };
         failure.map(|failure| Failure {
             lenient: LenientOutcome::of_frame(&self.evaluated, still_breaks),

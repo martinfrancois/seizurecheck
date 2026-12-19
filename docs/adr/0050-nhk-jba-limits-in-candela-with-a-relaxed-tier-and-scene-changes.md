@@ -17,6 +17,11 @@ a scene change has a direction only when at least 80% of the frame goes that way
 the direction of its larger part with the tie that went to rising, and is an inversion
 otherwise, which continues no scene change and which none continues.
 
+Narrowed by [ADR 0407](0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md):
+the relaxed tier of rule 1 (3) is also refused on any frame where a pixel in the luminance flash
+area has a vivid red transition within the current counting window, failing rule 1 (3) at the
+three-flash limit.
+
 ## Context and Problem Statement
 
 The NHK/JBA guideline, revised on 1 April 2020, is short. Rule 1 asks to avoid more than 3 flashes

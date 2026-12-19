@@ -428,18 +428,28 @@ impl Mapping<'_> {
         Ok((self.pattern_failure(rule, found)?, still))
     }
 
+    fn check_flash_limit_allowed(&self, failure: &Failure) -> Result<(), MappingError> {
+        if failure.kind == FlashKind::Luminance
+            && self
+                .rule_set
+                .relaxed_tier
+                .is_some_and(|tier| failure.clause != tier.clause)
+        {
+            return Err(error(format!(
+                "a luminance flash of {} fails the flash limit, which its relaxed tier \
+                 takes the place of",
+                self.standard()
+            )));
+        }
+        Ok(())
+    }
+
     fn failure(&self, failure: &Failure) -> Result<report::Failure, MappingError> {
         let flash = &self.rule_set.luminance_flash;
         let transitions = |limit: u32| self.transitions(failure.transitions, limit);
         let (kind, limit, measurements, area) = match (failure.kind, failure.limit) {
             (FlashKind::Luminance | FlashKind::Red, Limit::Flashes) => {
-                if failure.kind == FlashKind::Luminance && self.rule_set.relaxed_tier.is_some() {
-                    return Err(error(format!(
-                        "a luminance flash of {} fails the flash limit, which its relaxed tier \
-                         takes the place of",
-                        self.standard()
-                    )));
-                }
+                self.check_flash_limit_allowed(failure)?;
                 (
                     flash_kind(failure.kind),
                     report::Limit::FlashLimit,

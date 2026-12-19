@@ -572,6 +572,7 @@ struct PrecomputedAll6Count {
     near_area: Option<FlashArea>,
     over_snap: Option<BatchOverSnap>,
     balanced: Option<crate::flash::balance::BalancedTransitions>,
+    red_overlap: super::tier::RedOverlap,
 }
 
 struct FusedSnapTask {
@@ -6629,6 +6630,7 @@ impl Analyzer {
                         }
                     }
                 }
+                let mut red_overlap = super::tier::RedOverlap::NONE;
                 if let Some(ft_idx) = bpos_to_tier[bpos] {
                     let rule = &self.rules[tier_metas[ft_idx].rule_idx];
                     let fail_runs = rule.runs_over_the_flash_limit();
@@ -6637,7 +6639,16 @@ impl Analyzer {
                         .luminance_flash
                         .area
                         .is_exceeded(hist_totals[fail_runs - 1], frame_px);
-                    if !over_limit {
+                    if over_limit {
+                        red_overlap = self.red_overlap_in_flash_area(
+                            &counting_for,
+                            rule.rule_set.id,
+                            ci,
+                            fail_runs - 1,
+                            fp.number,
+                            fp.window_from,
+                        );
+                    } else {
                         sim_tier_needs_since[ft_idx] = true;
                     }
                 }
@@ -6654,6 +6665,7 @@ impl Analyzer {
                     near_area,
                     over_snap,
                     balanced,
+                    red_overlap,
                 });
             }
 
@@ -11322,6 +11334,7 @@ impl Analyzer {
                         pre.near_area,
                         pre.over_snap.as_ref(),
                         pre.balanced,
+                        pre.red_overlap,
                         &self.red_cohorts,
                         Some(&self.clock),
                         self.gate,

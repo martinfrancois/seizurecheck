@@ -21,7 +21,7 @@ use super::counting::{Counted, CountedFrame};
 use super::result::{CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit};
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans};
 use super::stages::{PhotometryStage, detection_for};
-use super::tier::TierState;
+use super::tier::{RedOverlap, TierState};
 
 /// One kind of flash under one rule set, with the failures found so far.
 #[derive(Debug)]
@@ -372,6 +372,7 @@ impl RuleState {
         near_area: Option<FlashArea>,
         over_snap: Option<&BatchOverSnap>,
         balanced: Option<BalancedTransitions>,
+        red_overlap: RedOverlap,
         red_cohorts: &[super::red_cohorts::Cohorts],
         clock: Option<&Clock>,
         gate: super::Gate,
@@ -389,6 +390,7 @@ impl RuleState {
             near_area,
             over_snap,
             balanced,
+            red_overlap,
             red_cohorts,
             clock,
             gate,
@@ -412,6 +414,7 @@ impl RuleState {
         near_area: Option<FlashArea>,
         over_snap: Option<&BatchOverSnap>,
         balanced: Option<BalancedTransitions>,
+        red_overlap: RedOverlap,
         red_cohorts: &[super::red_cohorts::Cohorts],
         clock: Option<&Clock>,
         gate: super::Gate,
@@ -499,6 +502,7 @@ impl RuleState {
                         &self.rule_set.luminance_flash,
                         snap,
                         balanced,
+                        red_overlap,
                         frame_pixels,
                         number,
                         at,
@@ -793,6 +797,7 @@ impl RuleState {
             near_area,
             None,
             None,
+            RedOverlap::NONE,
             red_cohorts,
             None,
             gate,

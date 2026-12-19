@@ -184,13 +184,17 @@ fn a_failure_for_scene_changes_says_when_and_how_much_of_the_frame() {
 #[test]
 fn a_failure_for_red_flashes_names_the_rule_on_red() {
     // The red primary against black: a red transition and a luminance
-    // change of 42.52 cd/m2. Rule 1 (1) fails at frame 8, and so does the
-    // relaxed tier, for the strength.
+    // change of 42.52 cd/m2. Rule 1 (1) fails at frame 8, the relaxed tier
+    // fails for the strength, and vivid red inside the flash area also refuses
+    // the relaxed tier under rule 1 (3).
     let video = eight_of_thirty_pixels((BLACK, RED), &[2, 3, 4, 5, 6, 7, 8]);
     let result = result(&video.definition());
-    let [luminance, red] = result.failures[..] else {
-        panic!("two failures expected, found {:?}", result.failures);
+    let [denied, luminance, red] = result.failures[..] else {
+        panic!("three failures expected, found {:?}", result.failures);
     };
+    assert_eq!(denied.kind, FlashKind::Luminance);
+    assert_eq!(denied.clause, "rule 1 (3)");
+    assert_eq!(denied.limit, Limit::Flashes);
     assert_eq!(luminance.kind, FlashKind::Luminance);
     assert_eq!(luminance.limit, Limit::RelaxedStrength);
     assert_eq!(red.kind, FlashKind::Red);

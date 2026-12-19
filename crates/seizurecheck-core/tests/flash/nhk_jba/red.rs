@@ -63,9 +63,12 @@ fn red_flashes_that_the_relaxed_tier_would_allow_as_luminance_flashes_still_fail
     // the two are 0.259 apart on the u'v' diagram.
     let colours = toggling(grey(60), RED, &[2, 4, 6, 8, 10, 12, 14], 72);
     let result = result(&video(THIRTY, EIGHT_BY_EIGHT, 32, colours).definition());
-    assert_eq!(found_in(&result), Found::Broke(vec![Broken::RedFlashes]));
-    // The luminance flashes of the same pixels pass through the tier.
-    assert_eq!(result.warnings.len(), 1);
+    assert_eq!(
+        found_in(&result),
+        Found::Broke(vec![Broken::LuminanceFlashes, Broken::RedFlashes])
+    );
+    // Vivid red inside the flash area denies the relaxed tier, so no relaxed-tier warning is issued.
+    assert_eq!(result.warnings, []);
 }
 
 #[test]

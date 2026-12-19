@@ -15925,6 +15925,282 @@ mod tests {
 }
 
 impl Counter {
+    /// Whether any pixel has at least `self_place + 1` runs in `[target_wf..=target_frame]`
+    /// in `self` (or `self_parent`) and at least one run in `[target_wf..=target_frame]` in
+    /// `other` (or `other_parent`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles bit-sliced, packed heads+spill, and unpacked direct counters cleanly in one place"
+    )]
+    pub(crate) fn has_overlap_in_window_at(
+        &self,
+        self_parent: Option<(&Self, &[Vec<u64>])>,
+        other: &Self,
+        other_parent: Option<(&Self, &[Vec<u64>])>,
+        self_place: usize,
+        target_frame: FrameNumber,
+        target_wf: FrameNumber,
+    ) -> bool {
+        if self.pixels == 0 || self.width == 0 || target_wf > target_frame {
+            return false;
+        }
+        let band_newest_at = |c: &Self, band_idx: usize, place: usize| -> FrameNumber {
+            c.band_newest
+                .get(band_idx)
+                .and_then(|b| b.get(place))
+                .copied()
+                .unwrap_or(0)
+        };
+        let num_bands = self
+            .band_newest
+            .len()
+            .max(self_parent.map_or(0, |(p, _)| p.band_newest.len()));
+        let other_bands = other
+            .band_newest
+            .len()
+            .max(other_parent.map_or(0, |(p, _)| p.band_newest.len()));
+        if num_bands == 0 || other_bands == 0 {
+            return false;
+        }
+        let width = self.width as usize;
+        let band_pixels = width * crate::bands::BAND_ROWS;
+
+        for band_idx in 0..num_bands.min(other_bands) {
+            let lum_bn = match self_parent {
+                Some((p, _)) => band_newest_at(self, band_idx, self_place)
+                    .max(band_newest_at(p, band_idx, self_place)),
+                None => band_newest_at(self, band_idx, self_place),
+            };
+            let red_bn = match other_parent {
+                Some((p, _)) => {
+                    band_newest_at(other, band_idx, 0).max(band_newest_at(p, band_idx, 0))
+                }
+                None => band_newest_at(other, band_idx, 0),
+            };
+            if lum_bn < target_wf || red_bn < target_wf {
+                continue;
+            }
+            if !self.bs.is_empty() && !other.bs.is_empty() {
+                let sp = self_parent.and_then(|(p, det)| {
+                    p.bs.get(band_idx)
+                        .zip(det.get(band_idx))
+                        .map(|(b, d)| (b, d.as_slice()))
+                });
+                let op = other_parent.and_then(|(p, det)| {
+                    p.bs.get(band_idx)
+                        .zip(det.get(band_idx))
+                        .map(|(b, d)| (b, d.as_slice()))
+                });
+                if self.bs[band_idx].has_overlap_in_window_at(
+                    sp,
+                    &other.bs[band_idx],
+                    op,
+                    self_place,
+                    target_frame,
+                    target_wf,
+                ) {
+                    return true;
+                }
+                continue;
+            }
+            let b_px0 = band_idx * band_pixels;
+            let b_px1 = (b_px0 + band_pixels).min(self.pixels);
+            let band_len = b_px1.saturating_sub(b_px0);
+            let num_blocks = self.uniform.get(band_idx).map_or(0, Vec::len).max(
+                self_parent
+                    .and_then(|(p, _)| p.uniform.get(band_idx))
+                    .map_or(0, Vec::len),
+            );
+            for block_idx in 0..num_blocks {
+                let lum_src = match self_parent {
+                    Some((p, det))
+                        if det
+                            .get(band_idx)
+                            .and_then(|d| d.get(block_idx >> 6))
+                            .is_some_and(|&w| (w >> (block_idx & 63)) & 1 == 0) =>
+                    {
+                        p
+                    }
+                    _ => self,
+                };
+                let red_src = match other_parent {
+                    Some((p, det))
+                        if det
+                            .get(band_idx)
+                            .and_then(|d| d.get(block_idx >> 6))
+                            .is_some_and(|&w| (w >> (block_idx & 63)) & 1 == 0) =>
+                    {
+                        p
+                    }
+                    _ => other,
+                };
+                let lum_blk_bn = lum_src
+                    .block_newest
+                    .get(band_idx)
+                    .and_then(|b| b.get(self_place * num_blocks + block_idx))
+                    .copied()
+                    .unwrap_or(0);
+                let red_blk_bn = red_src
+                    .block_newest
+                    .get(band_idx)
+                    .and_then(|b| b.get(block_idx))
+                    .copied()
+                    .unwrap_or(0);
+                if lum_blk_bn < target_wf || red_blk_bn < target_wf {
+                    continue;
+                }
+                let blk_px0 = block_idx * RING_BLOCK;
+                let blk_len = RING_BLOCK.min(band_len.saturating_sub(blk_px0));
+                if blk_len == 0 {
+                    continue;
+                }
+                let lum_uni = lum_src.uniform[band_idx][block_idx];
+                let red_uni = red_src.uniform[band_idx][block_idx];
+                let lum_direct = lum_src.is_direct(self_place);
+                let red_direct = red_src.direct == 0;
+                let lum_has_sp =
+                    !lum_src.spill.is_empty() && lum_src.spill_active[band_idx][block_idx] != 0;
+                let red_has_sp =
+                    !red_src.spill.is_empty() && red_src.spill_active[band_idx][block_idx] != 0;
+
+                if !red_src.bs.is_empty() {
+                    let red_band = &red_src.bs[band_idx];
+                    let r_tile = block_idx / red_band.tile_blocks;
+                    let r_tblk = block_idx - r_tile * red_band.tile_blocks;
+                    let r_bmp_word = r_tblk >> 6;
+                    let r_bmp_bit = 1_u64 << (r_tblk & 63);
+                    let mut red_mask = 0_u64;
+                    for t in target_wf..=target_frame {
+                        let slot = (t as usize) & super::counting_bs::BS_RING_MASK;
+                        if red_band.slot_frame[slot] != t {
+                            continue;
+                        }
+                        let base_idx = r_tile * super::counting_bs::BS_RING_W + slot;
+                        if (red_band.tile_has_start
+                            [base_idx * red_band.tile_bmp_words + r_bmp_word]
+                            & r_bmp_bit)
+                            == 0
+                        {
+                            continue;
+                        }
+                        red_mask |= red_band.start_ring[base_idx * red_band.tile_blocks + r_tblk];
+                    }
+                    if red_mask == 0 {
+                        continue;
+                    }
+                    for k in 0..blk_len {
+                        if (red_mask >> k) & 1 == 0 {
+                            continue;
+                        }
+                        let l_px = b_px0 + blk_px0 + if lum_uni { 0 } else { k };
+                        let lum_ok = if lum_direct {
+                            if self_place == 0 {
+                                !lum_src.heads.is_empty()
+                                    && lum_src.heads[l_px].head.frame() >= target_wf
+                            } else {
+                                !lum_src.places[self_place].is_empty()
+                                    && lum_src.places[self_place][l_px].frame() >= target_wf
+                            }
+                        } else if !lum_src.heads.is_empty() {
+                            let sp = if lum_has_sp { lum_src.spill[l_px] } else { 0 };
+                            let (in_win, _) = starts_in_win_at_frame(
+                                lum_src.heads[l_px],
+                                sp,
+                                target_frame,
+                                target_wf,
+                            );
+                            in_win.count_ones() as usize > self_place
+                        } else {
+                            false
+                        };
+                        if lum_ok {
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+
+                if red_src.heads.is_empty() {
+                    continue;
+                }
+
+                for k in 0..blk_len {
+                    let r_px = b_px0 + blk_px0 + if red_uni { 0 } else { k };
+                    let red_ok = if red_direct {
+                        red_src.heads[r_px].head.frame() >= target_wf
+                    } else {
+                        let sp = if red_has_sp { red_src.spill[r_px] } else { 0 };
+                        starts_in_win_at_frame(red_src.heads[r_px], sp, target_frame, target_wf).0
+                            != 0
+                    };
+                    if !red_ok {
+                        if red_uni {
+                            break;
+                        }
+                        continue;
+                    }
+                    let l_px = b_px0 + blk_px0 + if lum_uni { 0 } else { k };
+                    let lum_ok = if !lum_src.bs.is_empty() {
+                        let lum_band = &lum_src.bs[band_idx];
+                        let l_tile = block_idx / lum_band.tile_blocks;
+                        let l_tblk = block_idx - l_tile * lum_band.tile_blocks;
+                        let l_bmp_word = l_tblk >> 6;
+                        let l_bmp_bit = 1_u64 << (l_tblk & 63);
+                        let mut cnt = 0usize;
+                        for t in target_wf..=target_frame {
+                            let slot = (t as usize) & super::counting_bs::BS_RING_MASK;
+                            if lum_band.slot_frame[slot] != t {
+                                continue;
+                            }
+                            let base_idx = l_tile * super::counting_bs::BS_RING_W + slot;
+                            if (lum_band.tile_has_start
+                                [base_idx * lum_band.tile_bmp_words + l_bmp_word]
+                                & l_bmp_bit)
+                                == 0
+                            {
+                                continue;
+                            }
+                            if ((lum_band.start_ring[base_idx * lum_band.tile_blocks + l_tblk]
+                                >> k)
+                                & 1)
+                                != 0
+                            {
+                                cnt += 1;
+                                if cnt > self_place {
+                                    break;
+                                }
+                            }
+                        }
+                        cnt > self_place
+                    } else if lum_direct {
+                        if self_place == 0 {
+                            !lum_src.heads.is_empty()
+                                && lum_src.heads[l_px].head.frame() >= target_wf
+                        } else {
+                            !lum_src.places[self_place].is_empty()
+                                && lum_src.places[self_place][l_px].frame() >= target_wf
+                        }
+                    } else if !lum_src.heads.is_empty() {
+                        let sp = if lum_has_sp { lum_src.spill[l_px] } else { 0 };
+                        let (in_win, _) = starts_in_win_at_frame(
+                            lum_src.heads[l_px],
+                            sp,
+                            target_frame,
+                            target_wf,
+                        );
+                        in_win.count_ones() as usize > self_place
+                    } else {
+                        false
+                    };
+                    if lum_ok {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     #[expect(
         clippy::too_many_lines,
         clippy::needless_bitwise_bool,

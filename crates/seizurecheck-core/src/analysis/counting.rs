@@ -637,6 +637,7 @@ pub(super) struct CountedFrame<'a> {
     packed_balance: Option<PackedBalanceBands<'a>>,
     balanced_cache: BalancedCache,
     pub(super) bands: &'a Bands,
+    pub(super) tier_red_overlap: super::tier::RedOverlap,
     measurements: Measurements,
 }
 
@@ -1646,7 +1647,8 @@ impl Analyzer {
         for rule in &mut self.rules {
             let kind = &rule.kinds[0];
             let index = counting_for[kind.counting];
-            blocked[index] |= rule.small_bursts.is_some() || !kind.cohorts.is_empty();
+            blocked[index] |=
+                rule.small_bursts.is_some() || !kind.cohorts.is_empty() || rule.tier.is_some();
             early[index].push(rule);
         }
         let deferred_ri = self.lazy_red_share.as_ref().map(|l| l.red_detection);
@@ -1762,6 +1764,7 @@ impl Analyzer {
                         packed_balance: None,
                         balanced_cache: BalancedCache::Unmeasured,
                         bands: &self.bands,
+                        tier_red_overlap: super::tier::RedOverlap::NONE,
                         measurements,
                     };
                     for rule in &mut targets {
@@ -2495,6 +2498,7 @@ impl Analyzer {
                     packed_balance: packed_bal,
                     balanced_cache: BalancedCache::Unmeasured,
                     bands: &self.bands,
+                    tier_red_overlap: super::tier::RedOverlap::NONE,
                     measurements,
                 };
                 for rule in &mut self.rules {
@@ -2519,11 +2523,103 @@ impl Analyzer {
     /// own rings and buffers, and the rule sets that read one stage's frames
     /// touch no other stage, so the first frames could be counted at the
     /// same time.
+    /// Whether any pixel in the luminance flash area of a tiered rule reading
+    /// `lum_ci` has a red transition in `[window_from..=number]` in any red
+    /// counting stage of that rule set.
+    pub(super) fn red_overlap_in_flash_area(
+        &self,
+        counting_for: &[usize],
+        rule_set_id: crate::rule_set::RuleSetId,
+        lum_ci: usize,
+        self_place: usize,
+        number: FrameNumber,
+        window_from: FrameNumber,
+    ) -> super::tier::RedOverlap {
+        let mut out = super::tier::RedOverlap::NONE;
+        let lum_stage = &self.countings[lum_ci];
+        let lum_parent = lum_stage.twin_parent.map(|pi| {
+            (
+                &self.countings[pi].counter,
+                lum_stage.twin_detached.as_slice(),
+            )
+        });
+        for rule in &self.rules {
+            if rule.rule_set.id != rule_set_id {
+                continue;
+            }
+            for kind_state in &rule.kinds {
+                if kind_state.kind != FlashKind::Red {
+                    continue;
+                }
+                let already = match rule.red_test {
+                    crate::photometry::RedTest::Own => out.own,
+                    crate::photometry::RedTest::Bt709 => out.bt709,
+                };
+                if already {
+                    continue;
+                }
+                let red_ci = counting_for[kind_state.counting];
+                let red_stage = &self.countings[red_ci];
+                let red_parent = red_stage.twin_parent.map(|pi| {
+                    (
+                        &self.countings[pi].counter,
+                        red_stage.twin_detached.as_slice(),
+                    )
+                });
+                if lum_stage.counter.has_overlap_in_window_at(
+                    lum_parent,
+                    &red_stage.counter,
+                    red_parent,
+                    self_place,
+                    number,
+                    window_from,
+                ) {
+                    match rule.red_test {
+                        crate::photometry::RedTest::Own => out.own = true,
+                        crate::photometry::RedTest::Bt709 => out.bt709 = true,
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn take_counted(&mut self, first: Vec<Option<Counted>>, ended: bool) {
         let counting_for = self.countings_for();
-        for ((index, stage), first) in self.countings.iter_mut().enumerate().zip(first) {
+        let frame_pixels = super::frame_pixels(self.frame);
+        for (index, first) in first.into_iter().enumerate() {
             let mut next = first;
             while let Some(counted) = next {
+                let mut tier_red_overlap = super::tier::RedOverlap::NONE;
+                if counted.area.bounds.is_some() {
+                    let tiered_rule = self.rules.iter().find(|rule| {
+                        rule.tier.is_some()
+                            && rule.judges(FlashKind::Luminance)
+                            && rule.kinds.iter().any(|state| {
+                                state.kind == FlashKind::Luminance
+                                    && counting_for[state.counting] == index
+                            })
+                            && rule
+                                .rule_set
+                                .luminance_flash
+                                .area
+                                .is_exceeded(counted.area.pixels, frame_pixels)
+                    });
+                    if let Some(rule) = tiered_rule {
+                        let self_place = super::rule_state::runs_over(
+                            rule.rule_set.luminance_flash.transition_limit(),
+                        ) - 1;
+                        tier_red_overlap = self.red_overlap_in_flash_area(
+                            &counting_for,
+                            rule.rule_set.id,
+                            index,
+                            self_place,
+                            counted.number,
+                            counted.arrival.window_from,
+                        );
+                    }
+                }
+                let stage = &mut self.countings[index];
                 let measurements = core::mem::take(&mut stage.measurements);
                 let mut frame = CountedFrame {
                     counted,
@@ -2540,13 +2636,15 @@ impl Analyzer {
                     packed_balance: None,
                     balanced_cache: BalancedCache::Unmeasured,
                     bands: &self.bands,
+                    tier_red_overlap,
                     measurements,
                 };
                 for rule in &mut self.rules {
                     rule.take_counted(&mut frame, |state| counting_for[state.counting] == index);
                 }
-                stage.measurements = frame.measurements;
-                next = stage.count_next(
+                let measurements = frame.measurements;
+                self.countings[index].measurements = measurements;
+                next = self.countings[index].count_next(
                     ended,
                     self.frame,
                     &self.detections,
