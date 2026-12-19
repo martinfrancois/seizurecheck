@@ -196,6 +196,30 @@ both sides.
 After the merge, or when you stop before the issue is done, bring the issue up to date as
 [Issues](issue-triage.md#keep-the-status-true-while-you-work) says, and run `ci/issue.sh audit`.
 
+### Land several ready pull requests together
+
+`main` has no merge queue
+([ADR 0417](../adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md)).
+When several pull requests are ready as above, each reviewed and passing its own `ci/run` and three
+required checks, they can land with one run of the checks:
+
+1. On a new local branch from the current `main`, stack them, each rebased onto the one before it.
+   The original branches stay as they are. Squash in the stack a pull request that should be
+   squashed, with its title and `(#<number>)` as the subject, keeping its author and a
+   `Co-authored-by` line for each other author.
+2. Copy each pull request's `Closes #<issue>` line, if it has one, into the footer of its last
+   commit, open one integration pull request from the branch and list the same lines in its
+   description. It passes the merge rule above like any pull request, and it is the one exception
+   to one cohesive change per pull request: each change keeps commits of its own.
+3. Merge it by rebase, so each change keeps its commits and author and `main` stays linear.
+4. Close each original pull request with a comment saying the change landed through the
+   integration pull request on `main` in its commit, with the commit linked, and crediting its
+   authors. GitHub's rebase merge gives the commits new SHAs, so the original shows as closed.
+
+Merging the integration pull request merges each pull request in it, so one of the conditions of
+ADR 0416 above must hold for each. If the combined run fails, which is unlikely when each passed
+alone, bisect the stack to find the culprit.
+
 ## Pull requests from outside contributors
 
 An outside contributor's pull request is one whose author is neither martinfrancois nor a bot.
