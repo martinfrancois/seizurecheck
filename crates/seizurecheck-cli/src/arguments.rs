@@ -7,6 +7,7 @@
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
+use std::io::{self, IsTerminal as _};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -96,8 +97,7 @@ pub enum Destination {
 #[command(
     name = "seizurecheck",
     disable_help_flag = true,
-    disable_version_flag = true,
-    max_term_width = 100
+    disable_version_flag = true
 )]
 struct Arguments {
     /// The video file or animated image to check.
@@ -180,33 +180,39 @@ struct Arguments {
     color: clap::ColorChoice,
 
     /// Print this help. Takes no other argument.
-    #[arg(long)]
+    #[arg(short = 'h', long, exclusive = true)]
     help: bool,
 
     /// Print the name and version. Takes no other argument.
-    #[arg(long)]
+    #[arg(short = 'V', long, exclusive = true)]
     version: bool,
 }
 
 /// Reads the arguments that follow the program name.
 pub fn parse(arguments: &[OsString]) -> Request {
-    match arguments {
-        [only] if only == "--help" => return Request::Help,
-        [only] if only == "--version" => return Request::Version,
-        _ => {}
+    // Refuse a mixed request before clap asks for a file that the flag forbids.
+    // After the separator even a flag is a file name.
+    let mut options = arguments.iter().take_while(|arg| *arg != "--");
+    if options.clone().any(|arg| arg == "--version" || arg == "-V") {
+        return if arguments.len() == 1 {
+            Request::Version
+        } else {
+            refused("--version takes no other argument, so nothing was checked")
+        };
+    }
+    if options.any(|arg| arg == "--help" || arg == "-h") {
+        return if arguments.len() == 1 {
+            Request::Help
+        } else {
+            refused("--help takes no other argument, so nothing was checked")
+        };
     }
     let parsed = match Arguments::try_parse_from(
         std::iter::once(OsString::from("seizurecheck")).chain(arguments.iter().cloned()),
     ) {
         Ok(parsed) => parsed,
-        Err(error) => return Request::Refused(clap_refusal(arguments, &error)),
+        Err(error) => return Request::Refused(clap_refusal(arguments, error)),
     };
-    if parsed.help {
-        return refused("--help takes no other argument, so nothing was checked");
-    }
-    if parsed.version {
-        return refused("--version takes no other argument, so nothing was checked");
-    }
     let rule_sets = match selected(&parsed.standard) {
         Ok(rule_sets) => rule_sets,
         Err(message) => return refused(&message),
@@ -263,26 +269,41 @@ pub fn parse(arguments: &[OsString]) -> Request {
     }))
 }
 
+const HELP_HINT: &str = "Run seizurecheck --help for the options.";
+
 /// The refusal `message`, which can quote an argument, on one line.
 fn refused(message: &str) -> Request {
-    Request::Refused(format!("seizurecheck: {}\n", terminal::line(message)))
+    Request::Refused(format!(
+        "seizurecheck: {}. {HELP_HINT}\n",
+        terminal::line(message)
+    ))
 }
 
 /// clap's refusal of `arguments`. clap quotes an argument in text of several lines, where a line
 /// feed of the argument could not be told from clap's own. When an argument holds a control
 /// character, the whole refusal is printed on one line with every control character escaped.
-fn clap_refusal(arguments: &[OsString], error: &clap::Error) -> String {
+fn clap_refusal(arguments: &[OsString], mut error: clap::Error) -> String {
+    use clap::error::{ContextKind, ContextValue};
+
+    // clap builds usage from the options seen so far, even when they conflict
+    // with the suggestion or omit a required companion such as --distance.
+    if let Some(ContextValue::String(flag)) = error.get(ContextKind::SuggestedArg) {
+        let usage = match flag.as_str() {
+            "--help" | "--version" => format!("Usage: seizurecheck {flag}").into(),
+            _ => Arguments::command().render_usage(),
+        };
+        error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
+    }
     let text = error.render().to_string();
+    let message = text.strip_prefix("error: ").unwrap_or(&text);
+    let message = message.strip_suffix('\n').unwrap_or(message);
     if arguments
         .iter()
         .any(|argument| argument.to_string_lossy().chars().any(char::is_control))
     {
-        format!(
-            "{}\n",
-            terminal::line(text.strip_suffix('\n').unwrap_or(&text))
-        )
+        format!("seizurecheck: {}. {HELP_HINT}\n", terminal::line(message))
     } else {
-        text
+        format!("seizurecheck: {message}\n\n{HELP_HINT}\n")
     }
 }
 
@@ -366,6 +387,17 @@ fn megabytes(text: &str) -> Result<u64, String> {
 
 /// The usage, with the rule sets the command knows and the FFmpeg it decodes with.
 pub fn help(ffmpeg_version: &str) -> String {
+    // Probe stdout alone. clap also considers stderr when stdout is a pipe.
+    let columns = if io::stdout().is_terminal() {
+        terminal_size::terminal_size_of(io::stdout())
+            .map_or(100, |(width, _)| usize::from(width.0).min(100))
+    } else {
+        0
+    };
+    help_at_width(ffmpeg_version, columns)
+}
+
+fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
     let mut after = String::from("Rule sets, each checked unless --standard selects some:\n");
     let offered = mapping::offered_rule_sets();
     let width = offered
@@ -411,8 +443,39 @@ pub fn help(ffmpeg_version: &str) -> String {
          under the GNU Lesser General Public License (LGPL), version 2.1 or later: \
          https://ffmpeg.org/legal.html\n"
     );
-    Arguments::command()
-        .after_help(after)
-        .render_help()
-        .to_string()
+    let mut command = Arguments::command().after_help(after).term_width(columns);
+    // When the option column itself exceeds the width, clap has no space
+    // left for descriptions. It also leaves usage and option labels unwrapped.
+    if columns != 0 && columns < "Usage: seizurecheck [OPTIONS] <FILE>".len() {
+        let help = command.next_line_help(true).render_help().to_string();
+        let mut narrow = String::new();
+        for line in help.lines() {
+            if line.chars().count() > columns {
+                narrow.push_str(&crate::summary::wrap_line(line, columns));
+            } else {
+                narrow.push_str(line);
+            }
+            narrow.push('\n');
+        }
+        narrow
+    } else {
+        command.render_help().to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn narrow_help_keeps_the_usage_and_descriptions_inside_the_terminal() {
+        for columns in [24, 30, 36, 80] {
+            let help = super::help_at_width("8.1.4", columns);
+            assert!(help.contains("--memory-mb"));
+            for line in help.lines() {
+                assert!(
+                    line.chars().count() <= columns || line.trim().starts_with("https://"),
+                    "{columns} columns: {line:?}"
+                );
+            }
+        }
+    }
 }

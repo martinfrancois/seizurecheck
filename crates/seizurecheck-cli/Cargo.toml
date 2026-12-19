@@ -26,7 +26,7 @@ anstyle = { version = "=1.0.14", default-features = false, features = ["std"] }
 anstream = { version = "=1.0.0", default-features = false, features = ["auto", "wincon"] }
 # Parses the options. Its own --help and --version are switched off, see
 # docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md
-clap = { version = "=4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+clap = { version = "=4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage", "wrap_help"] }
 # The fingerprint of the input file.
 sha3 = { version = "=0.12.0", default-features = false }
 # The memory the system has available, and the limit of a container, before an analysis starts.
@@ -35,6 +35,8 @@ sysinfo = { version = "=0.40.4", default-features = false, features = ["system"]
 # feature it names the file from fastrand and needs no getrandom. See
 # docs/adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md
 tempfile = { version = "=3.27.0", default-features = false }
+# Read the width of stdout for narrow help. clap uses this crate too.
+terminal_size = { version = "=0.4.4", default-features = false }
 
 [dev-dependencies]
 # Reads the still frames out of the HTML report.

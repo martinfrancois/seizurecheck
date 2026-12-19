@@ -1,0 +1,4 @@
+- [x] Reproduce the rejected shortcuts and missing guidance.
+- [x] Add short flags and consistent refusal messages.
+- [x] Check terminal and redirected help and update the options table.
+- [x] Verify dependency dates, licence text and CLI tests.
