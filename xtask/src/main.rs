@@ -84,11 +84,12 @@ fn main() -> ExitCode {
 
 const REAL_FOOTAGE_USAGE: &str = "
 cargo xtask real-footage [--offline] [--require-all] [--record] [--jobs N] [--program PATH]
-                         [harmless|flashing|CLIP...]
+                         [check|harmless|flashing|CLIP...]
 
   The directory named by SEIZURECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
   checked by digest. --offline skips missing files unless --require-all makes their absence an
   error. --record writes the results instead of comparing them. Without a selection every clip is checked.
+  check selects the harmless clips and the four flashing files other than Tears of Steel.
   Every clip is checked whole. A time range in the list gets its verdicts from the report of
   its whole file; a range marked own_run is also checked by a run of its own, which must agree
   with the whole file. --jobs N checks up to N files side by side (default

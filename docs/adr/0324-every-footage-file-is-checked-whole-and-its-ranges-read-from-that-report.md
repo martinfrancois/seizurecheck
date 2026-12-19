@@ -93,7 +93,7 @@ the analysis.
   time-range tests, which use generated video.
 * Bad, because a range's verdicts no longer come from a run of that range alone. They agree
   with one where the core's time-range tests hold. The run of 0:08 to 0:17 checks that on real
-  footage on every check, for one range.
+  footage whenever the run includes Tears of Steel, for one range.
 * Neutral, because a run of the footage that flashes now analyses the three long files whole:
   about 42 minutes on 4 processors, 30 of them for Tears of Steel. Their ranges took longer.
 * Neutral, because `release-reference-results` still copies each range's recorded verdict under

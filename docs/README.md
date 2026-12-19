@@ -808,7 +808,7 @@ Evidence and publication:
 - [ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md): privately
   held recordings are pinned beside the files, not in the list
 - [ADR 0130](adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md): real
-  footage is downloaded by its digest, and its verdicts are pinned, narrowed by ADR 0290
+  footage is downloaded by its digest, and its verdicts are pinned, narrowed by ADR 0290 and ADR 0419
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
   check reads time ranges of the long files, several files side by side, narrowed by ADR 0157 and
   ADR 0324
@@ -823,6 +823,8 @@ Evidence and publication:
 - [ADR 0324](adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md):
   every real-footage file is checked whole once, its time ranges take their verdicts from that
   report, and one short range keeps a run of its own
+- [ADR 0419](adr/0419-require-four-flashing-files-in-the-complete-check.md): require four flashing
+  files in the complete check when it names a footage cache
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test

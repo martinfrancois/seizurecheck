@@ -37,15 +37,15 @@ broadcasts read-only, for the test that checks them; see
 [the reference set](../reference-set/README.md).
 
 `SEIZURECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
-and adds `cargo xtask real-footage --offline --require-all harmless`. The check compares the
-verdicts and report digests with the pinned ones. A missing manifest or selected clip fails the
-check. Where the free memory holds the tests, their memory limit but at least
+and adds `cargo xtask real-footage --offline --require-all check`. It compares the verdicts and report
+digests of the 24 harmless clips and four flashing files with the pinned ones. A missing manifest
+or selected clip fails the check. Where the free memory holds the tests, their memory limit but at least
 3,000 MB, and 8,600 MB more, it starts before the tests and runs beside them, its output follows
 the smoke test, and a step that fails before its end stops it; elsewhere it runs after the smoke
 test ([ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)).
 [Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the
 directory once with
-`SEIZURECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage harmless`; see
+`SEIZURECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage check`; see
 [Real footage](../reference-set/real-footage.md).
 
 `ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads, the build output
@@ -87,10 +87,10 @@ The checks, in the order `ci/check.sh` runs them:
 | The issue script's corrections and audit | `bats ci/tests`, against a stand-in for `gh` that answers from the issues each test writes |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
-| Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline --require-all harmless` |
+| Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline --require-all check` |
 | Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `SEIZURECHECK_TEST_MEMORY_MB` is unset |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |
-| Real footage, only where `SEIZURECHECK_FOOTAGE` is set, where it did not run beside the tests | `cargo xtask real-footage --offline --require-all harmless` |
+| Real footage, only where `SEIZURECHECK_FOOTAGE` is set, where it did not run beside the tests | `cargo xtask real-footage --offline --require-all check` |
 | The README's demo text, not in `ci/check.sh platform` | `docs/demo/record.sh check`: what the program prints for the demo's two sessions equals `docs/demo/pass.txt` and `docs/demo/fail.txt` |
 | The fuzz target is formatted, its lockfile is current, and it builds | `cargo fmt --check`, `cargo fetch --locked` and `cargo fuzz build -s none` on `crates/seizurecheck-decode/fuzz`, not in `ci/check.sh platform`; see [Testing](testing.md#fuzzing-the-decoder) |
 
