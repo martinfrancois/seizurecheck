@@ -1274,16 +1274,7 @@ impl Source {
         }
         // The file is refused either way, so an error of this read changes nothing.
         self.sink.take();
-        // On opening, FFmpeg's NUT reader looks for the last timestamp when
-        // find_and_decode_index cannot find the final index. A later seek
-        // uses the same timestamp reader and says nothing about the index.
-        if logged.message == "nut: read_timestamp failed." {
-            logged.message.insert_str(
-                0,
-                "the final NUT index is missing or unreadable. This happens both when a recording \
-                 ends early and when it was written without an index. FFmpeg reported: ",
-            );
-        }
+        explain_missing_index(&mut logged.message);
         let outside = self.held.first_outside();
         Err(outside.map_or(logged, |outside| self.outside(outside)))
     }
@@ -2445,6 +2436,23 @@ fn discard_all_but(input: &mut format::context::Input, kept: usize) {
     discard(input, &others);
 }
 
+/// Explain the NUT reader's search for the last timestamp once, even if it retried.
+fn explain_missing_index(message: &mut String) {
+    // On opening, FFmpeg's NUT reader looks for the last timestamp when
+    // find_and_decode_index cannot find the final index. A later seek
+    // uses the same timestamp reader and says nothing about the index.
+    if message
+        .split("; ")
+        .any(|line| line == "nut: read_timestamp failed.")
+    {
+        message.insert_str(
+            0,
+            "the final NUT index is missing or unreadable. This happens both when a recording \
+                 ends early and when it was written without an index. FFmpeg reported: ",
+        );
+    }
+}
+
 /// What went wrong in a failed call: the messages FFmpeg logged for the file, or the text of
 /// its error code when it logged none.
 fn what_failed(sink: &Sink, error: ffmpeg::Error) -> String {
@@ -3355,6 +3363,22 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_keep_every_timestamp_error_after_one_explanation() {
+        // A 64 by 64, three-frame raw NUT recording written with -write_index 0.
+        let diagnostics = ["nut: read_timestamp failed."; 5].join("; ");
+        let mut message = diagnostics.clone();
+        explain_missing_index(&mut message);
+        assert_eq!(
+            message,
+            format!(
+                "the final NUT index is missing or unreadable. This happens both when a \
+                     recording ends early and when it was written without an index. \
+                     FFmpeg reported: {diagnostics}"
+            )
+        );
+    }
 
     #[test]
     fn an_opening_error_names_the_step_that_failed_before_the_diagnostic() {

@@ -3059,7 +3059,7 @@ fn coefficient_refusals_get_no_verdict_or_report_with_the_right_kind() {
         );
         if !damaged {
             assert!(
-                stderr(&output).contains("seizurecheck does not read"),
+                stderr(&output).contains("the video uses a feature the decoder does not support"),
                 "{}",
                 stderr(&output)
             );
