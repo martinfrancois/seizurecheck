@@ -301,7 +301,7 @@ wcag-2-3-1	wcagc_30fps_area01/f005f026	fail	luminance flash (general flash and r
 wcag-2-3-1	wcagc_30fps_area01/f007fr001	fail	luminance flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area01/f009fr013	fail	luminance flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area01/f010f005	fail	luminance flash (general flash and red flash thresholds)
-wcag-2-3-1	wcagc_30fps_area01/f011f014	pass
+wcag-2-3-1	wcagc_30fps_area01/f011f014	fail	luminance flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area02/a001f011	pass
 wcag-2-3-1	wcagc_30fps_area02/a003f027	pass
 wcag-2-3-1	wcagc_30fps_area02/a004fr006	pass
@@ -313,7 +313,7 @@ wcag-2-3-1	wcagc_30fps_area02/f003f027	fail	luminance flash (general flash and r
 wcag-2-3-1	wcagc_30fps_area02/f004fr006	fail	luminance flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area02/f006f038	fail	luminance flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area02/f008f002	fail	luminance flash (general flash and red flash thresholds)
-wcag-2-3-1	wcagc_30fps_area02/f012fr014	pass
+wcag-2-3-1	wcagc_30fps_area02/f012fr014	fail	luminance flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area03/a004f021	pass
 wcag-2-3-1	wcagc_30fps_area03/a006f012	pass
 wcag-2-3-1	wcagc_30fps_area03/a008f024	pass
@@ -324,8 +324,8 @@ wcag-2-3-1	wcagc_30fps_area03/f004f021	fail	red flash (general flash and red fla
 wcag-2-3-1	wcagc_30fps_area03/f006f012	fail	red flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area03/f008f024	fail	red flash (general flash and red flash thresholds)
 wcag-2-3-1	wcagc_30fps_area03/f009f019	fail	red flash (general flash and red flash thresholds)
-wcag-2-3-1	wcagc_30fps_area03/f011f005	pass
-wcag-2-3-1	wcagc_30fps_area03/f012fr013	pass
+wcag-2-3-1	wcagc_30fps_area03/f011f005	fail	red flash (general flash and red flash thresholds)
+wcag-2-3-1	wcagc_30fps_area03/f012fr013	fail	red flash (general flash and red flash thresholds)
 iso-9241-391	30fps_alternating_01/f001c037	pass
 iso-9241-391	30fps_alternating_01/f001f037	fail	luminance flash (5.2.1)
 iso-9241-391	30fps_alternating_01/f002c033	pass

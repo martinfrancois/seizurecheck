@@ -215,7 +215,7 @@ fn the_scene_set_keeps_its_listed_result_without_a_rule_set() {
     }
 }
 
-/// Every disagreement at commit `ef78542`: in set, test and rule set order, the value the
+/// Every disagreement at the vendored revision: in set, test and rule set order, the value the
 /// definition's `expected_result` holds, and the list's verdict.
 const CONTRADICTIONS: &[(&str, &str, RuleSet, &str, Verdict)] = &[
     (

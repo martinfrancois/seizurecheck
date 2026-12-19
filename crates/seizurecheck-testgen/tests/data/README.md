@@ -21,8 +21,11 @@ pixel, with no padding and no alpha.
 
 ### How the digests were made
 
-The digests come from Trace's generator logic, not from seizurecheck's renderer, with Python 3.13.16,
-Pillow 13.0.0 and NumPy 2.5.4, on 2026-11-13:
+Both runs followed Trace's generator logic independently of seizurecheck's renderer.
+The first used Python 3.13.16, Pillow 13.0.0 and NumPy 2.5.4 on 2026-11-13.
+After Trace [corrected four area masks](https://github.com/traceRERC/pse-test-media/pull/43),
+we recomputed the eight affected video digests and 40 frame digests on 2026-12-19 with
+Python 3.15.0, Pillow 13.0.0 and NumPy 2.5.5.
 
 1. For each definition, read the generator settings from `video_config.json` (`padding: 10`), the
    background, and per layer the mask and the pattern.
