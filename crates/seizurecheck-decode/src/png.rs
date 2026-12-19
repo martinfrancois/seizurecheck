@@ -188,7 +188,7 @@ fn chunks(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> + Clone {
 pub(crate) enum Profile {
     Single { name: String, rgb: bool },
     WithCicp(String),
-    Several,
+    Refused(String),
 }
 
 impl Profile {
@@ -197,7 +197,9 @@ impl Profile {
         let mut profiles = header.clone().filter(|(kind, _)| kind == b"iCCP");
         let (_, data) = profiles.next()?;
         if profiles.next().is_some() {
-            return Some(Self::Several);
+            return Some(Self::Refused(
+                "the PNG has more than one iCCP chunk before its picture data".to_owned(),
+            ));
         }
         // PNG 3, 11.3.2.3 gives the name up to 79 Latin-1 bytes. It need not be UTF-8.
         let name = data
@@ -207,8 +209,14 @@ impl Profile {
             .take_while(|&b| b != 0)
             .map(char::from)
             .collect();
-        if header.clone().any(|(kind, _)| &kind == b"cICP") {
-            return Some(Self::WithCicp(name));
+        let mut descriptions = header.clone().filter(|(kind, _)| kind == b"cICP");
+        if let Some((_, data)) = descriptions.next() {
+            if descriptions.next().is_some() {
+                return Some(Self::Refused(
+                    "the PNG has more than one cICP chunk before its picture data".to_owned(),
+                ));
+            }
+            return Some(Self::with_cicp(name, data));
         }
         let rgb = header
             .filter(|(kind, _)| kind == b"IHDR")
@@ -216,15 +224,29 @@ impl Profile {
         Some(Self::Single { name, rgb })
     }
 
+    /// FFmpeg reads a missing byte as zero and reports RGB even for a nonzero matrix.
+    fn with_cicp(name: String, data: &[u8]) -> Self {
+        match data {
+            [_, _, 0, 0 | 1] => Self::WithCicp(name),
+            [_, _, 0, range] => Self::Refused(format!(
+                "the cICP chunk of the PNG states range {range}, where PNG allows only 0 or 1"
+            )),
+            [_, _, matrix, _] => Self::Refused(format!(
+                "the cICP chunk of the PNG states matrix {matrix}, where PNG requires the identity matrix (0)"
+            )),
+            _ => Self::Refused(format!(
+                "the cICP chunk of the PNG holds {} {}, where a colour description takes 4",
+                data.len(),
+                if data.len() == 1 { "byte" } else { "bytes" }
+            )),
+        }
+    }
+
     /// The two profiles use the sRGB curve. Any other curve needs its own evidence.
     /// See `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`.
     pub(crate) fn tags(&self, tags: Tags, bytes: Option<&[u8]>) -> Result<Tags, String> {
         let (name, rgb) = match self {
-            Self::Several => {
-                return Err(
-                    "the PNG has more than one iCCP chunk before its picture data".to_owned(),
-                );
-            }
+            Self::Refused(reason) => return Err(reason.clone()),
             Self::WithCicp(name) => {
                 if tags.primaries == Tag::Named(color::Primaries::Unspecified)
                     || tags.transfer == Tag::Named(color::TransferCharacteristic::Unspecified)

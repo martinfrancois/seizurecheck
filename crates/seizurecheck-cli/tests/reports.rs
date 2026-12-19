@@ -975,6 +975,13 @@ fn the_png_icc_profile_supplies_the_colours_of_every_frame() {
     }
 }
 
+#[test]
+fn a_cicp_chunk_can_state_narrow_range_beside_an_icc_profile() {
+    let colour = ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 0]), (b"iCCP", SRGB_PROFILE)]);
+    let report = report_of_black_against_grey("narrow_range_beside_an_icc_profile", 94, colour);
+    assert_eq!(report["video"]["colour"]["range"], "limited");
+}
+
 /// Green at code 105 is just above the flash threshold in sRGB and just below it in P3.
 #[test]
 fn the_png_icc_profile_decides_whether_green_flashes_count() {
