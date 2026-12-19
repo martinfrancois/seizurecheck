@@ -1,0 +1,57 @@
+name: Measure input page cache
+on:
+  push:
+    branches: [measure/hash-page-cache]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the command
+        run: |
+          SEIZURECHECK_CONTAINER_ENGINE=docker ci/run sh -ec '
+            cargo xtask fetch-ffmpeg
+            cargo build --locked -p seizurecheck-cli
+            cp /var/cache/seizurecheck/target/debug/seizurecheck /work/seizurecheck
+          '
+
+      - name: Compare the same pictures with and without padding
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          clip = Path("crates/seizurecheck-decode/tests/fixtures/media/av1-420-8.mp4")
+          with open("padded.mp4", "wb") as video:
+              video.write(clip.read_bytes())
+              size = 192 * 1024 * 1024
+              video.write(size.to_bytes(4, "big") + b"free" + bytes(size - 8))
+              video.flush()
+              os.fsync(video.fileno())
+              os.posix_fadvise(video.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+          PY
+          docker run --rm --memory 256m --memory-swap 256m --network none \
+            -v "$PWD:/work:ro" -w /work seizurecheck-ci sh -ec '
+              sample() {
+                cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current
+                grep -E "^(anon|file|inactive_file|active_file) " /sys/fs/cgroup/memory.stat
+              }
+              check() {
+                code=0
+                ./seizurecheck --threads 1 --no-html "$@" || code=$?
+                echo "Exit $code for $*"
+                sample
+              }
+              sample
+              check crates/seizurecheck-decode/tests/fixtures/media/av1-420-8.mp4
+              check padded.mp4
+              check --memory-mb 256 padded.mp4
+              cat /sys/fs/cgroup/memory.events
+            '
