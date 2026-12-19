@@ -1149,16 +1149,38 @@ pub struct BalancedTransitions {
     pub(crate) balanced: u64,
     /// `balanced` divided by `transitions`.
     pub(crate) share: Number,
+    /// The share of them that looks like motion over content that does not
+    /// repeat within five steps along it, and the reading that says so. This
+    /// informs a reader and changes no verdict, failure or area.
+    pub(crate) motion: Option<MotionShare>,
+}
+
+/// The share of a failure's transitions that a shift of the frame before
+/// explains, over content that does not repeat within five steps along the
+/// shift. It is the sixth attempt of issue 37, read as a note only: it lets
+/// every harmless clip of the reference set pass but misses a blurred laser
+/// grid, so it may not decide a verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct MotionShare {
+    /// Those transitions that the shift explains over non-repeating content. At most the
+    /// transitions of the balanced transitions that hold this.
+    pub(crate) transitions: u64,
+    /// `transitions` divided by the transitions of the failure.
+    pub(crate) share: Number,
 }
 
 impl BalancedTransitions {
     /// `balanced` of `transitions` transitions, or `None` when more are balanced than there are.
     #[must_use]
-    pub fn new(transitions: NonZeroU64, balanced: u64) -> Option<Self> {
-        (balanced <= transitions.get()).then(|| Self {
+    pub fn new(transitions: NonZeroU64, balanced: u64, motion: u64) -> Option<Self> {
+        (balanced <= transitions.get() && motion <= transitions.get()).then(|| Self {
             transitions,
             balanced,
             share: Number::ratio(balanced, transitions.get()),
+            motion: (motion > 0).then(|| MotionShare {
+                transitions: motion,
+                share: Number::ratio(motion, transitions.get()),
+            }),
         })
     }
 }

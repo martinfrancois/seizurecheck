@@ -898,6 +898,24 @@ impl Photometer {
         }
     }
 
+    /// Exact luminance of one row of 8-bit R'G'B' pixels with `weighted8` hoisted out of the loop.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the three luminance weights sum to 65,536, so the rounded mean fits u32"
+    )]
+    pub(crate) fn luminance_row_u8(&self, rgb: &[[u8; 3]], out: &mut [u32]) {
+        if let Some([wr, wg, wb]) = self.weighted8.as_deref() {
+            for (&[r, g, b], val) in rgb.iter().zip(out.iter_mut()) {
+                *val = ((wr[usize::from(r)] + wg[usize::from(g)] + wb[usize::from(b)])
+                    >> FRACTION_BITS) as u32;
+            }
+        } else {
+            for (&[r, g, b], val) in rgb.iter().zip(out.iter_mut()) {
+                *val = self.luminance([u16::from(r), u16::from(g), u16::from(b)]);
+            }
+        }
+    }
+
     /// Whether this photometer supports the fast 8-bit own-primaries band path.
     pub(crate) fn has_fast_own_8(&self) -> bool {
         self.weighted8.is_some() && self.table.len() == 256

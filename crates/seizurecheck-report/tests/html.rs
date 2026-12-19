@@ -2,12 +2,12 @@
 
 mod support;
 
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
-    UnstatedLength, Verdict, ViewingCondition,
+    BalancedTransitions, CountStretch, Curve, FailureKind, Number, PhotometricModel, Report,
+    ReportError, Still, UnstatedLength, Verdict, ViewingCondition,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -285,6 +285,34 @@ fn says_how_many_transitions_are_balanced_under_a_failure_that_names_the_interpr
             .count(),
         1
     );
+}
+
+#[test]
+fn the_motion_share_is_a_share_of_transitions_not_of_the_failing_area() {
+    // 100 pixels that change in nine frames and 100 that change in one give 900 motion
+    // transitions of 1,000: 90% of the transitions, but only half of the 200 pixels. The words
+    // must say transitions, never the failing area, or a reader would take 90% for an area.
+    let mut itu = itu();
+    itu.failures[0].balanced_transitions = BalancedTransitions::new(
+        NonZeroU64::new(1_000).expect("a failure with transitions"),
+        610,
+        900,
+    );
+    let words = itu.failures[0]
+        .balanced_transitions_in_words()
+        .expect("the failure names the interpretation");
+    assert_eq!(
+        words,
+        "61% of the transitions of this failure are balanced, and 90% of the transitions of \
+         this failure look like motion over content that does not repeat within five steps \
+         along it (motion-over-non-repeating-content)"
+    );
+    assert!(!words.contains("failing area"));
+    // The JSON holds the same counted transitions and their share of them.
+    let motion = serde_json::to_value(itu.failures[0].balanced_transitions.unwrap())
+        .expect("the balanced transitions are JSON");
+    assert_eq!(motion["motion"]["transitions"], 900);
+    assert_eq!(motion["motion"]["share"], 0.9);
 }
 
 #[test]

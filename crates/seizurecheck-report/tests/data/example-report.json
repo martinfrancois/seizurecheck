@@ -97,7 +97,8 @@
           "balanced_transitions": {
             "transitions": 390000,
             "balanced": 7800,
-            "share": 0.02
+            "share": 0.02,
+            "motion": null
           }
         }
       ],
@@ -211,7 +212,8 @@
           "balanced_transitions": {
             "transitions": 2400000,
             "balanced": 1464000,
-            "share": 0.61
+            "share": 0.61,
+            "motion": null
           }
         },
         {

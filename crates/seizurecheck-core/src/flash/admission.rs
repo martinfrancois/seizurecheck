@@ -2440,6 +2440,11 @@ impl<T: Copy> SynchronyGate<T> {
         self.frames.iter().any(|f| !f.decided)
     }
 
+    /// The oldest frame pushed into the gate that is still undecided.
+    pub(crate) fn oldest_undecided(&self) -> Option<FrameNumber> {
+        self.frames.iter().find(|f| !f.decided).map(|f| f.number)
+    }
+
     /// Takes the transitions of the frame `number`. `synchronised_from` is
     /// the oldest frame within the synchrony interval before it.
     #[expect(

@@ -282,6 +282,7 @@ pub(super) struct PhotometryStage {
     /// Shared precomputed grey-code plane (`u8` for SDR, `u16` for HDR) for the newest replay frame.
     pub(super) replay_grey_codes: Option<Arc<crate::pattern::GreyCodePlane>>,
     pub(super) luminance: History<u32>,
+    pub(super) motion_cache: crate::flash::balance::MotionCache,
     /// Reusable pre-quantized `i16` (`lum >> 8`) plane buffers for the All-6 SDR fast path.
     pub(super) lum_q_spares: Vec<Vec<i16>>,
     /// Reusable per-16×16 block `(min, max)` luminance buffers for the All-6 SDR fast path.
@@ -2461,6 +2462,7 @@ impl Analyzer {
             grey_codes: OnceLock::new(),
             grey_code_pool: Arc::new(crate::pattern::GreyCodePool::default()),
             replay_grey_codes: None,
+            motion_cache: crate::flash::balance::MotionCache::default(),
             luminance: History::new(pixels),
             lum_q_spares: Vec::new(),
             block_range_spares: Vec::new(),

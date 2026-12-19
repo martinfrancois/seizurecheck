@@ -665,6 +665,262 @@ pub(super) struct All6PreparedP1b {
     pub(super) offered_end_after: Option<Timestamp>,
     pre_prev_band_red_after: [Vec<bool>; 2],
     pre_older_band_red_after: [Vec<bool>; 2],
+    pre_lum: [Vec<(FrameNumber, Arc<Vec<u32>>)>; 2],
+    motion_batch_frames: Vec<Arc<Frame>>,
+    lum_cache: All6LumCache,
+    motion_caches: [crate::flash::balance::MotionCache; 2],
+}
+
+type LumPlaneArc = Arc<Vec<u32>>;
+type TileBoundsArc = Arc<crate::flash::balance::TileBounds>;
+type LumPlaneEntry = (LumPlaneArc, TileBoundsArc);
+type PreLumHistory = [Vec<(FrameNumber, LumPlaneArc)>; 2];
+type LumTailHistory = [Vec<(FrameNumber, LumPlaneArc, TileBoundsArc)>; 2];
+type LumTripleEntries = (LumPlaneEntry, LumPlaneEntry, LumPlaneEntry);
+type LumPlaneMap = std::collections::HashMap<(usize, FrameNumber), LumPlaneEntry>;
+
+/// Read-only sources for lazy exact `u32` luminance reconstruction on failing All-6 frames.
+struct All6LumSources<'a> {
+    pre_lum: &'a PreLumHistory,
+    prev_lum_tail: LumTailHistory,
+    prev_tail_frames: Vec<(FrameNumber, Arc<Frame>)>,
+    batch_frames: &'a [Arc<Frame>],
+    first_num: FrameNumber,
+    photometers: [Arc<crate::photometry::Photometer>; 2],
+    width: usize,
+    height: usize,
+    tile_side: usize,
+    cache: All6LumCache,
+    motion_caches: [crate::flash::balance::MotionCache; 2],
+}
+
+impl All6LumSources<'_> {
+    fn triple(
+        &self,
+        pi: usize,
+        number: FrameNumber,
+        bands: &crate::bands::Bands,
+    ) -> Option<LumTripleEntries> {
+        self.cache.triple(self, pi, number, bands)
+    }
+
+    fn shift_cache(
+        &self,
+        pi: usize,
+        number: FrameNumber,
+        residual: u32,
+        boxes: crate::flash::balance::Boxes,
+    ) -> Arc<crate::flash::balance::FrameShiftCache> {
+        self.motion_caches[pi].get_or_init(number, residual, boxes)
+    }
+}
+
+#[derive(Default)]
+struct All6LumCache {
+    planes: std::sync::Mutex<LumPlaneMap>,
+    pool: std::sync::Mutex<Vec<Vec<u32>>>,
+}
+
+impl All6LumCache {
+    fn with_pool(pool: Vec<Vec<u32>>) -> Self {
+        Self {
+            planes: std::sync::Mutex::new(std::collections::HashMap::new()),
+            pool: std::sync::Mutex::new(pool),
+        }
+    }
+
+    fn take_buf(&self, pixels: usize) -> Vec<u32> {
+        if let Some(mut buf) = self.pool.lock().expect("lum pool lock").pop() {
+            if buf.len() == pixels {
+                return buf;
+            }
+            buf.resize(pixels, 0);
+            return buf;
+        }
+        vec![0_u32; pixels]
+    }
+
+    fn drain_into_tail_and_pool(self, tail: &mut LumTailHistory, pool_out: &mut Vec<Vec<u32>>) {
+        const KEEP_TAIL: usize = 2;
+        const POOL_CAP: usize = 8;
+        let mut planes = self.planes.into_inner().expect("lum cache lock");
+        let mut pool = self.pool.into_inner().expect("lum pool lock");
+        let mut by_pi: [Vec<(FrameNumber, LumPlaneArc, TileBoundsArc)>; 2] =
+            [Vec::new(), Vec::new()];
+        for ((pi, num), (plane, bounds)) in planes.drain() {
+            if pi < 2 {
+                by_pi[pi].push((num, plane, bounds));
+            }
+        }
+        for (pi, entries) in by_pi.into_iter().enumerate() {
+            if entries.is_empty() {
+                continue;
+            }
+            let mut merged = std::mem::take(&mut tail[pi]);
+            merged.extend(entries);
+            merged.sort_unstable_by_key(|(n, _, _)| *n);
+            merged.dedup_by_key(|(n, _, _)| *n);
+            let split = merged.len().saturating_sub(KEEP_TAIL);
+            let kept = merged.split_off(split);
+            for (_, plane, _) in merged {
+                if pool.len() < POOL_CAP
+                    && let Ok(v) = Arc::try_unwrap(plane)
+                {
+                    pool.push(v);
+                }
+            }
+            tail[pi] = kept;
+        }
+        for buf in pool {
+            if pool_out.len() < POOL_CAP {
+                pool_out.push(buf);
+            }
+        }
+    }
+
+    fn decode_dual_plane(
+        &self,
+        src: &All6LumSources<'_>,
+        frame: &Frame,
+        bands: &crate::bands::Bands,
+    ) -> (LumPlaneEntry, LumPlaneEntry) {
+        let width = src.width;
+        let height = src.height;
+        let tile_side = src.tile_side;
+        let tile_cols = width.div_ceil(tile_side);
+        let tile_rows = height.div_ceil(tile_side);
+        let pixels = width * height;
+        let p0 = &src.photometers[0];
+        let p1 = &src.photometers[1];
+        let mut lum0 = self.take_buf(pixels);
+        let mut lum1 = self.take_buf(pixels);
+        let band_bounds = bands.map_two(&mut lum0, &mut lum1, |first, b0, b1| {
+            let first_row = first / width;
+            let end_row = first_row + b0.len() / width;
+            let first_ty = first_row / tile_side;
+            let span_tys = end_row.div_ceil(tile_side) - first_ty;
+            let mut tb0 = vec![(u32::MAX, 0_u32); span_tys * tile_cols];
+            let mut tb1 = vec![(u32::MAX, 0_u32); span_tys * tile_cols];
+            let mut rgb = vec![[0_u8; 3]; width];
+            for ((row, r0), r1) in (first_row..)
+                .zip(b0.chunks_exact_mut(width))
+                .zip(b1.chunks_exact_mut(width))
+            {
+                crate::conversion::rgb_row_into(frame, row, &mut rgb);
+                p0.luminance_row_u8(&rgb, r0);
+                p1.luminance_row_u8(&rgb, r1);
+                let off = (row / tile_side - first_ty) * tile_cols;
+                crate::flash::balance::fold_row_into_tile_bounds(
+                    r0,
+                    tile_side,
+                    &mut tb0[off..off + tile_cols],
+                );
+                crate::flash::balance::fold_row_into_tile_bounds(
+                    r1,
+                    tile_side,
+                    &mut tb1[off..off + tile_cols],
+                );
+            }
+            (first_ty, span_tys, tb0, tb1)
+        });
+        let mut bounds0 = crate::flash::balance::TileBounds::empty(tile_cols, tile_rows);
+        let mut bounds1 = crate::flash::balance::TileBounds::empty(tile_cols, tile_rows);
+        for (first_ty, span_tys, tb0, tb1) in band_bounds {
+            for rel in 0..span_tys {
+                let off = rel * tile_cols;
+                for (dst, &(lo, hi)) in bounds0
+                    .row_mut(first_ty + rel)
+                    .iter_mut()
+                    .zip(&tb0[off..off + tile_cols])
+                {
+                    dst.0 = dst.0.min(lo);
+                    dst.1 = dst.1.max(hi);
+                }
+                for (dst, &(lo, hi)) in bounds1
+                    .row_mut(first_ty + rel)
+                    .iter_mut()
+                    .zip(&tb1[off..off + tile_cols])
+                {
+                    dst.0 = dst.0.min(lo);
+                    dst.1 = dst.1.max(hi);
+                }
+            }
+        }
+        (
+            (Arc::new(lum0), Arc::new(bounds0)),
+            (Arc::new(lum1), Arc::new(bounds1)),
+        )
+    }
+
+    fn get_entry(
+        &self,
+        src: &All6LumSources<'_>,
+        pi: usize,
+        num: FrameNumber,
+        bands: &crate::bands::Bands,
+    ) -> Option<LumPlaneEntry> {
+        if let Some(entry) = self
+            .planes
+            .lock()
+            .expect("lum cache lock")
+            .get(&(pi, num))
+            .cloned()
+        {
+            return Some(entry);
+        }
+        if let Some((_, plane, bounds)) = src.prev_lum_tail[pi].iter().find(|(n, _, _)| *n == num) {
+            return Some((Arc::clone(plane), Arc::clone(bounds)));
+        }
+        if let Some((_, plane)) = src.pre_lum[pi].iter().find(|(n, _)| *n == num) {
+            let bounds = Arc::new(crate::flash::balance::TileBounds::from_plane(
+                plane,
+                src.width,
+                src.height,
+                src.tile_side,
+                bands,
+            ));
+            let entry = (Arc::clone(plane), bounds);
+            self.planes
+                .lock()
+                .expect("lum cache lock")
+                .insert((pi, num), entry.clone());
+            return Some(entry);
+        }
+        let frame: &Frame = if num >= src.first_num {
+            src.batch_frames
+                .get((num - src.first_num) as usize)?
+                .as_ref()
+        } else {
+            src.prev_tail_frames
+                .iter()
+                .find(|(n, _)| *n == num)
+                .map(|(_, f)| f.as_ref())?
+        };
+        let (e0, e1) = self.decode_dual_plane(src, frame, bands);
+        let mut guard = self.planes.lock().expect("lum cache lock");
+        let ret0 = guard.entry((0, num)).or_insert_with(|| e0.clone()).clone();
+        let ret1 = guard.entry((1, num)).or_insert_with(|| e1.clone()).clone();
+        drop(guard);
+        Some(if pi == 0 { ret0 } else { ret1 })
+    }
+
+    fn triple(
+        &self,
+        src: &All6LumSources<'_>,
+        pi: usize,
+        number: FrameNumber,
+        bands: &crate::bands::Bands,
+    ) -> Option<LumTripleEntries> {
+        let prev_num = number.checked_sub(1)?;
+        let before_num = number.checked_sub(2)?;
+        if before_num == 0 {
+            return None;
+        }
+        let cur = self.get_entry(src, pi, number, bands)?;
+        let prev = self.get_entry(src, pi, prev_num, bands)?;
+        let before = self.get_entry(src, pi, before_num, bands)?;
+        Some((cur, prev, before))
+    }
 }
 
 type WcagP1bOut = (
@@ -5502,7 +5758,20 @@ impl Analyzer {
             lum_q_outs[0].drain(..).map(Arc::new).collect(),
             lum_q_outs[1].drain(..).map(Arc::new).collect(),
         ];
+        let motion_batch_frames: Vec<Arc<Frame>> = batch_frames.clone();
         let mut remaining_frames: VecDeque<Arc<Frame>> = batch_frames.into();
+        let first_num_for_motion = plan.frames[0].number;
+        let pre_lum: [Vec<(FrameNumber, Arc<Vec<u32>>)>; 2] = core::array::from_fn(|pi| {
+            let mut out = Vec::new();
+            for back in 1..=2_u32 {
+                if let Some(n) = first_num_for_motion.checked_sub(back)
+                    && let Some(arc) = self.photometries[pi].luminance.frame_arc(n)
+                {
+                    out.push((n, arc));
+                }
+            }
+            out
+        });
         let block_arcs: [Vec<BlockRangeArc>; 2] = [
             block_outs[0].drain(..).map(Arc::new).collect(),
             block_outs[1].drain(..).map(Arc::new).collect(),
@@ -6316,6 +6585,22 @@ impl Analyzer {
         let mut bounds_aliases: Vec<(usize, usize, bool, usize)> = Vec::new();
         let mut reuse_bounds_from_task: Vec<(usize, usize, bool, usize)> = Vec::new();
         let mut reuse_balance_pairs: Vec<(usize, usize, usize)> = Vec::new();
+        let prep_lum_sources = All6LumSources {
+            pre_lum: &pre_lum,
+            prev_lum_tail: self.all6_lum_tail.clone(),
+            prev_tail_frames: self.all6_prev_tail_frames.clone(),
+            batch_frames: &motion_batch_frames,
+            first_num: first_num_for_motion,
+            photometers: [
+                Arc::clone(&self.photometries[0].photometer),
+                Arc::clone(&self.photometries[1].photometer),
+            ],
+            width: self.frame.width,
+            height: self.frame.height,
+            tile_side: self.boxes.tile_side_for(),
+            cache: All6LumCache::with_pool(std::mem::take(&mut self.all6_lum_pool)),
+            motion_caches: Default::default(),
+        };
         let mut precomputed_all6: Vec<Vec<PrecomputedAll6Count>> = Vec::with_capacity(k);
         for f in 0..k {
             let fp = &plan.frames[f];
@@ -6470,6 +6755,7 @@ impl Analyzer {
                                     },
                                     first_box_row: 0,
                                     box_counts: Vec::new(),
+                                    motion_bands: Vec::new(),
                                     tier: None,
                                 });
                                 if let Some(ppos) = reuse_ppos {
@@ -6624,6 +6910,70 @@ impl Analyzer {
                                         )
                                     }
                                 };
+                                if reused.is_none()
+                                    && let Some(ref mut bal) = balanced
+                                {
+                                    let det = &self.detections
+                                        [super::stages::detection_for(&self.detections, di)];
+                                    if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                                        prep_lum_sources.triple(det.photometry, number, &self.bands)
+                                    {
+                                        let packed_src: &[Option<PackedBandBits>] =
+                                            if di == plan.turns[0] {
+                                                wcag_packed_all_frames[f].as_slice()
+                                            } else {
+                                                reduced_frames[f].packed_last_lum_all[di].as_slice()
+                                            };
+                                        let residual = crate::flash::balance::motion_residual(
+                                            det.critical_difference.least_change_cd_m2,
+                                        );
+                                        let shift_cache = prep_lum_sources.shift_cache(
+                                            det.photometry,
+                                            number,
+                                            residual,
+                                            self.boxes,
+                                        );
+                                        let motion_ctx = crate::flash::balance::MotionContext {
+                                            current: &cur,
+                                            previous: &prev,
+                                            before_previous: &before,
+                                            residual,
+                                            shift_cache: Some(&shift_cache),
+                                            cur_bounds: Some(&cur_b),
+                                            prev_bounds: Some(&prev_b),
+                                        };
+                                        bal.motion = if let Some(pi_ci) = raw_parent_ci {
+                                            let child_stage = &self.countings[ci];
+                                            let parent_stage = &self.countings[pi_ci];
+                                            self.boxes.measure_motion_packed_at_frame(
+                                                &child_stage.counter,
+                                                Some((
+                                                    &parent_stage.counter,
+                                                    &child_stage.twin_detached,
+                                                )),
+                                                fp_place,
+                                                number,
+                                                fp.window_from,
+                                                packed_src,
+                                                None,
+                                                motion_ctx,
+                                                &self.bands,
+                                            )
+                                        } else {
+                                            self.boxes.measure_motion_packed_at_frame(
+                                                &self.countings[ci].counter,
+                                                None,
+                                                fp_place,
+                                                number,
+                                                fp.window_from,
+                                                packed_src,
+                                                None,
+                                                motion_ctx,
+                                                &self.bands,
+                                            )
+                                        };
+                                    }
+                                }
                                 saved_balanced[bpos] = Some(balanced);
                             }
                         }
@@ -6647,6 +6997,73 @@ impl Analyzer {
                     && !snap.box_counts.is_empty()
                 {
                     balanced = self.boxes.finalize(&snap.box_counts);
+                    if let Some(ref mut bal) = balanced
+                        && let Detection::Luminance(di) = batch_count_dets[bpos]
+                    {
+                        let fp_place = plan.fail_place[bpos];
+                        let det =
+                            &self.detections[super::stages::detection_for(&self.detections, di)];
+                        if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                            prep_lum_sources.triple(det.photometry, number, &self.bands)
+                        {
+                            let packed_src: &[Option<PackedBandBits>] = if di == plan.turns[0] {
+                                wcag_packed_all_frames[f].as_slice()
+                            } else {
+                                reduced_frames[f].packed_last_lum_all[di].as_slice()
+                            };
+                            let residual = crate::flash::balance::motion_residual(
+                                det.critical_difference.least_change_cd_m2,
+                            );
+                            let shift_cache = prep_lum_sources.shift_cache(
+                                det.photometry,
+                                number,
+                                residual,
+                                self.boxes,
+                            );
+                            let motion_ctx = crate::flash::balance::MotionContext {
+                                current: &cur,
+                                previous: &prev,
+                                before_previous: &before,
+                                residual,
+                                shift_cache: Some(&shift_cache),
+                                cur_bounds: Some(&cur_b),
+                                prev_bounds: Some(&prev_b),
+                            };
+                            bal.motion = if !snap.motion_bands.is_empty() {
+                                self.boxes.measure_motion_from_bands(
+                                    &snap.motion_bands,
+                                    motion_ctx,
+                                    &self.bands,
+                                )
+                            } else if let Some(pi_ci) = raw_parent_ci {
+                                let child_stage = &self.countings[ci];
+                                let parent_stage = &self.countings[pi_ci];
+                                self.boxes.measure_motion_packed_at_frame(
+                                    &child_stage.counter,
+                                    Some((&parent_stage.counter, &child_stage.twin_detached)),
+                                    fp_place,
+                                    number,
+                                    fp.window_from,
+                                    packed_src,
+                                    None,
+                                    motion_ctx,
+                                    &self.bands,
+                                )
+                            } else {
+                                self.boxes.measure_motion_packed_at_frame(
+                                    &self.countings[ci].counter,
+                                    None,
+                                    fp_place,
+                                    number,
+                                    fp.window_from,
+                                    packed_src,
+                                    None,
+                                    motion_ctx,
+                                    &self.bands,
+                                )
+                            };
+                        }
+                    }
                 }
                 let over_snap = lazy_snap.or_else(|| over_from_p1.take());
                 frame_pre.push(PrecomputedAll6Count {
@@ -6749,6 +7166,12 @@ impl Analyzer {
             precomputed_all6.push(frame_pre);
         }
 
+        let All6LumSources {
+            cache: prep_lum_cache,
+            motion_caches: prep_motion_caches,
+            ..
+        } = prep_lum_sources;
+
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
@@ -6824,6 +7247,10 @@ impl Analyzer {
             offered_end_after,
             pre_prev_band_red_after,
             pre_older_band_red_after,
+            pre_lum,
+            motion_batch_frames,
+            lum_cache: prep_lum_cache,
+            motion_caches: prep_motion_caches,
         }
     }
 
@@ -6867,6 +7294,48 @@ impl Analyzer {
             Vec::new()
         };
         let frames_committed = self.frames;
+        let motion_lum_sources = All6LumSources {
+            pre_lum: &prep.pre_lum,
+            prev_lum_tail: self.all6_lum_tail.clone(),
+            prev_tail_frames: self.all6_prev_tail_frames.clone(),
+            batch_frames: &prep.motion_batch_frames,
+            first_num: prep.plan.frames[0].number,
+            photometers: [
+                Arc::clone(&self.photometries[0].photometer),
+                Arc::clone(&self.photometries[1].photometer),
+            ],
+            width: self.frame.width,
+            height: self.frame.height,
+            tile_side: self.boxes.tile_side_for(),
+            cache: std::mem::take(&mut prep.lum_cache),
+            motion_caches: std::mem::take(&mut prep.motion_caches),
+        };
+        let wcag_motion_cfg: Option<(usize, u32)> = wcag_p1b_ci.and_then(|wci| {
+            if let Detection::Luminance(di) = self.countings[wci].detection {
+                let det = &self.detections[super::stages::detection_for(&self.detections, di)];
+                Some((
+                    det.photometry,
+                    crate::flash::balance::motion_residual(
+                        det.critical_difference.least_change_cd_m2,
+                    ),
+                ))
+            } else {
+                None
+            }
+        });
+        let trace_motion_cfg: Option<(usize, u32)> = trace_p1b_ci.and_then(|tci| {
+            if let Detection::Luminance(di) = self.countings[tci].detection {
+                let det = &self.detections[super::stages::detection_for(&self.detections, di)];
+                Some((
+                    det.photometry,
+                    crate::flash::balance::motion_residual(
+                        det.critical_difference.least_change_cd_m2,
+                    ),
+                ))
+            } else {
+                None
+            }
+        });
         let next_static_tables = next
             .as_ref()
             .map(|(_, next_plan)| self.get_or_init_all6_static(&next_plan.share_pairs));
@@ -7059,6 +7528,9 @@ impl Analyzer {
                                 trace_red_sync_ref,
                                 trace_red_rej_ref,
                                 trace_red_span_open_init,
+                                &motion_lum_sources,
+                                wcag_motion_cfg,
+                                trace_motion_cfg,
                             );
                             ((Vec::new(), None), out)
                         } else {
@@ -7133,6 +7605,9 @@ impl Analyzer {
                                         trace_red_sync_ref,
                                         trace_red_rej_ref,
                                         trace_red_span_open_init,
+                                        &motion_lum_sources,
+                                        wcag_motion_cfg,
+                                        trace_motion_cfg,
                                     )
                                 },
                             )
@@ -7228,6 +7703,9 @@ impl Analyzer {
                                 &prep.trace_red_sync_froms,
                                 &prep.trace_red_single_reject,
                                 prep.trace_red_span_open_init,
+                                &motion_lum_sources,
+                                wcag_motion_cfg,
+                                trace_motion_cfg,
                             );
                             (out, Vec::new())
                         } else {
@@ -7272,6 +7750,9 @@ impl Analyzer {
                                         &prep.trace_red_sync_froms,
                                         &prep.trace_red_single_reject,
                                         prep.trace_red_span_open_init,
+                                        &motion_lum_sources,
+                                        wcag_motion_cfg,
+                                        trace_motion_cfg,
                                     )
                                 },
                                 || {
@@ -7347,15 +7828,87 @@ impl Analyzer {
                     snap.area.bounds = bounds;
                 }
             }
+            let mut fs_motion_dedup: Vec<(
+                usize,
+                FrameNumber,
+                u32,
+                Vec<crate::flash::counting::MotionBandMask>,
+                u64,
+            )> = Vec::new();
             for (t_idx, task) in fs.tasks.into_iter().enumerate() {
                 if let Some(mut snap) = merged_tasks[t_idx].take() {
-                    let bal = if snap.box_counts.is_empty() {
+                    let mut bal = if snap.box_counts.is_empty() {
                         None
                     } else {
                         let b = self.boxes.finalize(&snap.box_counts);
                         snap.box_counts.clear();
                         b
                     };
+                    let motion_bands = std::mem::take(&mut snap.motion_bands);
+                    if let Some(ref mut b) = bal
+                        && let Some(di) = task.balance_di
+                        && !motion_bands.is_empty()
+                    {
+                        let det =
+                            &self.detections[super::stages::detection_for(&self.detections, di)];
+                        let residual = crate::flash::balance::motion_residual(
+                            det.critical_difference.least_change_cd_m2,
+                        );
+                        if let Some(&(_, _, _, _, cached_m)) =
+                            fs_motion_dedup
+                                .iter()
+                                .find(|(pi, fnum, res, prev_bands, _)| {
+                                    *pi == det.photometry
+                                        && *fnum == task.target_frame
+                                        && *res == residual
+                                        && prev_bands.len() == motion_bands.len()
+                                        && prev_bands.iter().zip(&motion_bands).all(
+                                            |((r0, a0), (r1, a1))| {
+                                                r0 == r1
+                                                    && (Arc::ptr_eq(a0, a1)
+                                                        || crate::bands::same(a0, a1))
+                                            },
+                                        )
+                                })
+                        {
+                            b.motion = cached_m;
+                        } else if let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                            motion_lum_sources.triple(
+                                det.photometry,
+                                task.target_frame,
+                                &self.bands,
+                            )
+                        {
+                            let shift_cache = motion_lum_sources.shift_cache(
+                                det.photometry,
+                                task.target_frame,
+                                residual,
+                                self.boxes,
+                            );
+                            let motion_ctx = crate::flash::balance::MotionContext {
+                                current: &cur,
+                                previous: &prev,
+                                before_previous: &before,
+                                residual,
+                                shift_cache: Some(&shift_cache),
+                                cur_bounds: Some(&cur_b),
+                                prev_bounds: Some(&prev_b),
+                            };
+                            let m = self.boxes.measure_motion_from_bands(
+                                &motion_bands,
+                                motion_ctx,
+                                &self.bands,
+                            );
+                            b.motion = m;
+                            fs_motion_dedup.push((
+                                det.photometry,
+                                task.target_frame,
+                                residual,
+                                motion_bands,
+                                m,
+                            ));
+                        }
+                    }
                     let slot = &mut prep.precomputed_all6[task.f][task.bpos];
                     if task.balance_only {
                         slot.balanced = bal;
@@ -7372,6 +7925,9 @@ impl Analyzer {
                 }
             }
         }
+        let finished_lum_cache = motion_lum_sources.cache;
+        finished_lum_cache
+            .drain_into_tail_and_pool(&mut self.all6_lum_tail, &mut self.all6_lum_pool);
         let mut win_captures = Vec::new();
         let had_recycled = !recycled_planes.is_empty();
         if had_recycled {
@@ -7609,6 +8165,7 @@ fn run_wcag_stage_p1b(
     both_ref: &[bool],
     any_ref: &[bool],
     rec_plans_ref: &[BandRecordPlan],
+    motion_lum: Option<(&All6LumSources<'_>, usize, u32)>,
 ) -> WcagP1bOut {
     let k = plan_frames.len();
     let width = frame_size.width;
@@ -8102,7 +8659,7 @@ fn run_wcag_stage_p1b(
             let evals = counter_ref.batch_failing_band_eval(6, boxes_val, &queries, bands);
             let mut wo_set: Option<PooledIntegral> = None;
             let mut wo_ct = crate::flash::window::CoarseTiles::default();
-            for (&(f, densest_px, win_bounds), ev) in wcag_failing.iter().zip(evals) {
+            for (&(f, densest_px, win_bounds), mut ev) in wcag_failing.iter().zip(evals) {
                 let fp = &plan_frames[f];
                 let without_paused_exceeds = if pause_ref[f] < fp.window_from
                     || exceeds(ev.window_without_pause)
@@ -8170,6 +8727,32 @@ fn run_wcag_stage_p1b(
                         false
                     }
                 };
+                if let Some(ref mut bal) = ev.balanced
+                    && let Some((src, pi, residual)) = motion_lum
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, fp.number, bands)
+                {
+                    let shift_cache = src.shift_cache(pi, fp.number, residual, boxes_val);
+                    bal.motion = boxes_val.measure_motion_packed_at_frame(
+                        counter_ref,
+                        None,
+                        6,
+                        fp.number,
+                        fp.window_from,
+                        &packed_ref[f],
+                        filt_ref[f].as_deref(),
+                        crate::flash::balance::MotionContext {
+                            current: &cur,
+                            previous: &prev,
+                            before_previous: &before,
+                            residual,
+                            shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
+                        },
+                        bands,
+                    );
+                }
                 resolved_f[f] = (
                     7,
                     Some((
@@ -8270,7 +8853,7 @@ fn run_wcag_stage_p1b(
                     };
                     (area.bounds, wo)
                 };
-                let balanced = if !is_red && adm_any_ref[f] {
+                let mut balanced = if !is_red && adm_any_ref[f] {
                     boxes_val.measure_packed_at_frame(
                         counter_ref,
                         None,
@@ -8284,6 +8867,32 @@ fn run_wcag_stage_p1b(
                 } else {
                     None
                 };
+                if let Some(ref mut bal) = balanced
+                    && let Some((src, pi, residual)) = motion_lum
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, fp.number, bands)
+                {
+                    let shift_cache = src.shift_cache(pi, fp.number, residual, boxes_val);
+                    bal.motion = boxes_val.measure_motion_packed_at_frame(
+                        counter_ref,
+                        None,
+                        6,
+                        fp.number,
+                        fp.window_from,
+                        &packed_ref[f],
+                        filt_ref[f].as_deref(),
+                        crate::flash::balance::MotionContext {
+                            current: &cur,
+                            previous: &prev,
+                            before_previous: &before,
+                            residual,
+                            shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
+                        },
+                        bands,
+                    );
+                }
                 resolved_f[f] = (
                     7,
                     Some((
@@ -8696,6 +9305,7 @@ fn run_trace_stage_p1b(
     trace_counts_ref: &[[usize; 2]],
     trace_packed_mut: Vec<Vec<Option<PackedBandBits>>>,
     trace_span_open_init: bool,
+    motion_lum: Option<(&All6LumSources<'_>, usize, u32)>,
 ) -> (
     Vec<Vec<TracePhase1bDecided>>,
     Vec<Vec<Option<PackedBandBits>>>,
@@ -8926,7 +9536,7 @@ fn run_trace_stage_p1b(
                 .collect();
             let evals = counter_ref.batch_failing_band_eval(6, boxes_val, &queries, bands);
             let mut focus_set: Option<PooledIntegral> = None;
-            for (&d, ev) in failing_ds.iter().zip(evals) {
+            for (&d, mut ev) in failing_ds.iter().zip(evals) {
                 let (_, dec) = &decided_list[d];
                 let active7 = active7_d[d];
                 let wf = dec.payload.window_from;
@@ -8978,6 +9588,32 @@ fn run_trace_stage_p1b(
                 } else {
                     None
                 };
+                if let Some(ref mut bal) = ev.balanced
+                    && let Some((src, pi, residual)) = motion_lum
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, dec.number, bands)
+                {
+                    let shift_cache = src.shift_cache(pi, dec.number, residual, boxes_val);
+                    bal.motion = boxes_val.measure_motion_packed_at_frame(
+                        counter_ref,
+                        None,
+                        6,
+                        dec.number,
+                        wf,
+                        &dec.admitted,
+                        None,
+                        crate::flash::balance::MotionContext {
+                            current: &cur,
+                            previous: &prev,
+                            before_previous: &before,
+                            residual,
+                            shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
+                        },
+                        bands,
+                    );
+                }
                 failures_by_d[d] = Some((
                     OverTheLimit {
                         area_pixels: active7,
@@ -9009,7 +9645,7 @@ fn run_trace_stage_p1b(
                     (b, wo)
                 };
                 let bounds = area_bounds.expect("active7 > 0 has bounds");
-                let balanced = if !is_red && dec.any_admitted {
+                let mut balanced = if !is_red && dec.any_admitted {
                     boxes_val.measure_packed_at_frame(
                         counter_ref,
                         None,
@@ -9023,6 +9659,32 @@ fn run_trace_stage_p1b(
                 } else {
                     None
                 };
+                if let Some(ref mut bal) = balanced
+                    && let Some((src, pi, residual)) = motion_lum
+                    && let Some(((cur, cur_b), (prev, prev_b), (before, _))) =
+                        src.triple(pi, dec.number, inner_bands)
+                {
+                    let shift_cache = src.shift_cache(pi, dec.number, residual, boxes_val);
+                    bal.motion = boxes_val.measure_motion_packed_at_frame(
+                        counter_ref,
+                        None,
+                        6,
+                        dec.number,
+                        wf,
+                        &dec.admitted,
+                        None,
+                        crate::flash::balance::MotionContext {
+                            current: &cur,
+                            previous: &prev,
+                            before_previous: &before,
+                            residual,
+                            shift_cache: Some(&shift_cache),
+                            cur_bounds: Some(&cur_b),
+                            prev_bounds: Some(&prev_b),
+                        },
+                        inner_bands,
+                    );
+                }
                 let focus = if need_focus_ref[d] {
                     let bw = bounds.right - bounds.left;
                     let bh = bounds.bottom - bounds.top;
@@ -9343,6 +10005,7 @@ fn run_all6_fused_snaps(
                                             area: FlashArea::default(),
                                             first_box_row: prev_snap.first_box_row,
                                             box_counts: prev_snap.box_counts.clone(),
+                                            motion_bands: prev_snap.motion_bands.clone(),
                                             tier: None,
                                         });
                                     }
@@ -9363,15 +10026,21 @@ fn run_all6_fused_snaps(
                                         area.under[2] = area.under[0];
                                         area.under[3] = area.under[1];
                                     }
-                                    let (first_box_row, box_counts) = if task.balance_di.is_some() {
-                                        (prev_snap.first_box_row, prev_snap.box_counts.clone())
-                                    } else {
-                                        (0, Vec::new())
-                                    };
+                                    let (first_box_row, box_counts, motion_bands) =
+                                        if task.balance_di.is_some() {
+                                            (
+                                                prev_snap.first_box_row,
+                                                prev_snap.box_counts.clone(),
+                                                prev_snap.motion_bands.clone(),
+                                            )
+                                        } else {
+                                            (0, Vec::new(), Vec::new())
+                                        };
                                     out[t_idx] = Some(BatchOverSnap {
                                         area,
                                         first_box_row,
                                         box_counts,
+                                        motion_bands,
                                         tier: None,
                                     });
                                     reused = true;
@@ -9411,6 +10080,7 @@ fn run_all6_fused_snaps(
                         let b_rows = (first_row + rows).div_ceil(box_side) - fbr;
                         let b_len = box_cols * b_rows;
                         let mut b_counts: Vec<[u32; 2]> = Vec::new();
+                        let mut b_motion_words: Vec<u64> = Vec::new();
                         if width_mul64 {
                             let blocks_per_row = width / 64;
                             let thresh = task.place + 1;
@@ -9458,7 +10128,9 @@ fn run_all6_fused_snaps(
                                         }
                                         if b_counts.is_empty() {
                                             b_counts.resize(b_len, [0_u32; 2]);
+                                            b_motion_words.resize(rows * words_per_row, 0_u64);
                                         }
+                                        b_motion_words[w_idx] |= active;
                                         let box_row = (first_row + row) / box_side - fbr;
                                         let of_row =
                                             &mut b_counts[box_row * box_cols..][..box_cols];
@@ -9532,7 +10204,9 @@ fn run_all6_fused_snaps(
                                         }
                                         if b_counts.is_empty() {
                                             b_counts.resize(b_len, [0_u32; 2]);
+                                            b_motion_words.resize(rows * words_per_row, 0_u64);
                                         }
+                                        b_motion_words[w_base + bx] |= active;
                                         let of_row =
                                             &mut b_counts[box_row * box_cols..][..box_cols];
                                         if box_aligned {
@@ -9622,6 +10296,7 @@ fn run_all6_fused_snaps(
                                 area: FlashArea::default(),
                                 first_box_row: fbr,
                                 box_counts: b_counts,
+                                motion_bands: vec![(first_row, Arc::new(b_motion_words))],
                                 tier: None,
                             });
                         }
@@ -10146,6 +10821,7 @@ fn run_fused_snaps_on_band(
                                     area: FlashArea::default(),
                                     first_box_row: prev_snap.first_box_row,
                                     box_counts: prev_snap.box_counts.clone(),
+                                    motion_bands: prev_snap.motion_bands.clone(),
                                     tier: None,
                                 });
                             }
@@ -10166,15 +10842,21 @@ fn run_fused_snaps_on_band(
                                 area.under[2] = area.under[0];
                                 area.under[3] = area.under[1];
                             }
-                            let (first_box_row, box_counts) = if task.balance_di.is_some() {
-                                (prev_snap.first_box_row, prev_snap.box_counts.clone())
-                            } else {
-                                (0, Vec::new())
-                            };
+                            let (first_box_row, box_counts, motion_bands) =
+                                if task.balance_di.is_some() {
+                                    (
+                                        prev_snap.first_box_row,
+                                        prev_snap.box_counts.clone(),
+                                        prev_snap.motion_bands.clone(),
+                                    )
+                                } else {
+                                    (0, Vec::new(), Vec::new())
+                                };
                             out[t_idx] = Some(BatchOverSnap {
                                 area,
                                 first_box_row,
                                 box_counts,
+                                motion_bands,
                                 tier: None,
                             });
                             reused = true;
@@ -10219,6 +10901,7 @@ fn run_fused_snaps_on_band(
                 let b_rows = (first_row + rows).div_ceil(box_side) - fbr;
                 let b_len = box_cols * b_rows;
                 let mut b_counts: Vec<[u32; 2]> = Vec::new();
+                let mut b_motion_words: Vec<u64> = Vec::new();
                 let thresh = task.place + 1;
                 let use_fast_cnt = self_cnt.is_some() && (p_bs.is_none() || parent_cnt.is_some());
                 let self_ge4 = if p_bs.is_none() && thresh >= 4 {
@@ -10261,7 +10944,9 @@ fn run_fused_snaps_on_band(
                             }
                             if b_counts.is_empty() {
                                 b_counts.resize(b_len, [0_u32; 2]);
+                                b_motion_words.resize(rows * words_per_row, 0_u64);
                             }
+                            b_motion_words[w_idx] |= active;
                             let box_row = (first_row + row) / box_side - fbr;
                             let of_row = &mut b_counts[box_row * box_cols..][..box_cols];
                             if box_aligned {
@@ -10333,7 +11018,9 @@ fn run_fused_snaps_on_band(
                             }
                             if b_counts.is_empty() {
                                 b_counts.resize(b_len, [0_u32; 2]);
+                                b_motion_words.resize(rows * words_per_row, 0_u64);
                             }
+                            b_motion_words[w_base + bx] |= active;
                             let of_row = &mut b_counts[box_row * box_cols..][..box_cols];
                             if box_aligned {
                                 let of_box = &mut of_row[(bx * 64) / box_side];
@@ -10362,6 +11049,7 @@ fn run_fused_snaps_on_band(
                         area: FlashArea::default(),
                         first_box_row: fbr,
                         box_counts: b_counts,
+                        motion_bands: vec![(first_row, Arc::new(b_motion_words))],
                         tier: None,
                     });
                 }
@@ -10576,6 +11264,9 @@ fn run_all6_p1b_parts(
     trace_red_sync_ref: &[FrameNumber],
     trace_red_rej_ref: &[bool],
     trace_red_span_open_init: bool,
+    motion_lum_sources: &All6LumSources<'_>,
+    wcag_motion_cfg: Option<(usize, u32)>,
+    trace_motion_cfg: Option<(usize, u32)>,
 ) -> All6P1bOut {
     const RED_P1B_PAR_THRESHOLD: usize = 65_536;
     const COHORT_P1B_PAR_THRESHOLD: usize = 262_144;
@@ -10703,6 +11394,7 @@ fn run_all6_p1b_parts(
             both_ref,
             any_ref,
             rec_plans_ref,
+            wcag_motion_cfg.map(|(pi, res)| (motion_lum_sources, pi, res)),
         );
         Some(out)
     };
@@ -10738,6 +11430,7 @@ fn run_all6_p1b_parts(
             &red_both,
             &red_any,
             rec_plans_ref,
+            None,
         );
         Some(out)
     };
@@ -10758,6 +11451,7 @@ fn run_all6_p1b_parts(
             trace_counts_ref,
             trace_packed_mut,
             trace_span_open_init,
+            trace_motion_cfg.map(|(pi, res)| (motion_lum_sources, pi, res)),
         );
         Some(out)
     };
@@ -10791,6 +11485,7 @@ fn run_all6_p1b_parts(
             &red_counts,
             red_packed,
             trace_red_span_open_init,
+            None,
         );
         Some(out)
     };
@@ -10948,6 +11643,7 @@ impl Analyzer {
             trace_p1b_ready,
             trace_red_p1b_ready,
             precomputed_all6,
+            motion_batch_frames,
             ..
         } = prep;
         let All6P1bOut {
@@ -11379,6 +12075,20 @@ impl Analyzer {
             if !self.pattern_bounds_resolved() {
                 break;
             }
+        }
+        let keep_tail = 6_usize;
+        let start_tail = k.saturating_sub(keep_tail);
+        if k >= keep_tail {
+            self.all6_prev_tail_frames.clear();
+        } else {
+            let total = self.all6_prev_tail_frames.len() + k;
+            if total > keep_tail {
+                self.all6_prev_tail_frames.drain(..total - keep_tail);
+            }
+        }
+        for (idx, frame) in motion_batch_frames.into_iter().enumerate().skip(start_tail) {
+            self.all6_prev_tail_frames
+                .push((plan.frames[idx].number, frame));
         }
         let mut overflow: Vec<Vec<u64>> = Vec::new();
         for bands in recycled_last_lum {
@@ -12792,6 +13502,7 @@ mod tests {
                                         },
                                         first_box_row: b / 4,
                                         box_counts: vec![[seed % 7, (seed + 1) % 5]; box_cols],
+                                        motion_bands: Vec::new(),
                                         tier: None,
                                     },
                                 ));

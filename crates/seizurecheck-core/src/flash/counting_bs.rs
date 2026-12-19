@@ -4451,6 +4451,7 @@ impl BitSlicedBand {
                 (0, 0, 1, 0, false)
             };
         let mut box_counts: Vec<[u32; 2]> = Vec::new();
+        let mut motion_words: Vec<u64> = Vec::new();
         let words_per_row = width.div_ceil(64);
         let fast_thresh = tier.map_or(usize::MAX, |(fp, _, _)| fp + 1);
 
@@ -4551,6 +4552,10 @@ impl BitSlicedBand {
                             if box_counts.is_empty() {
                                 box_counts.resize(box_len, [0_u32; 2]);
                             }
+                            if motion_words.is_empty() {
+                                motion_words.resize(rows * words_per_row, 0_u64);
+                            }
+                            motion_words[w_idx] |= rm | fm;
                             let box_row_off =
                                 ((first_row + row) / box_side - first_box_row) * box_cols;
                             if box_aligned {
@@ -4649,6 +4654,11 @@ impl BitSlicedBand {
                 area,
                 first_box_row,
                 box_counts,
+                motion_bands: if motion_words.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![(first_row, std::sync::Arc::new(motion_words))]
+                },
                 tier: tier.map(|_| BatchTierSnap {
                     fast_area: tier_fast,
                     flashing: Flashing {
@@ -4771,6 +4781,10 @@ impl BitSlicedBand {
                             if box_counts.is_empty() {
                                 box_counts.resize(box_len, [0_u32; 2]);
                             }
+                            if motion_words.is_empty() {
+                                motion_words.resize(rows * words_per_row, 0_u64);
+                            }
+                            motion_words[w_idx] |= rm | fm;
                             if box_aligned {
                                 let of_box = &mut box_counts[box_row_off + (bx * 64) / box_side];
                                 of_box[0] += rm.count_ones();
@@ -4980,6 +4994,10 @@ impl BitSlicedBand {
                                     if box_counts.is_empty() {
                                         box_counts.resize(box_len, [0_u32; 2]);
                                     }
+                                    if motion_words.is_empty() {
+                                        motion_words.resize(rows * words_per_row, 0_u64);
+                                    }
+                                    motion_words[w_idx] |= b;
                                     let slot = &mut box_counts[box_row_off + c / box_side];
                                     slot[0] += u32::from(r_hit);
                                     slot[1] += u32::from(f_hit);
@@ -5081,6 +5099,11 @@ impl BitSlicedBand {
             area,
             first_box_row,
             box_counts,
+            motion_bands: if motion_words.is_empty() {
+                Vec::new()
+            } else {
+                vec![(first_row, std::sync::Arc::new(motion_words))]
+            },
             tier: tier.map(|_| BatchTierSnap {
                 fast_area: tier_fast,
                 flashing: Flashing {
@@ -5147,6 +5170,7 @@ impl BitSlicedBand {
                 (0, 0, 1, 0, false)
             };
         let mut box_counts: Vec<[u32; 2]> = Vec::new();
+        let mut motion_words: Vec<u64> = Vec::new();
         let words_per_row = width.div_ceil(64);
         let tile_blocks = blk1 - blk0;
         let mut any_hit = false;
@@ -5288,6 +5312,10 @@ impl BitSlicedBand {
                         if box_counts.is_empty() {
                             box_counts.resize(box_len, [0, 0]);
                         }
+                        if motion_words.is_empty() {
+                            motion_words.resize(rows * words_per_row, 0_u64);
+                        }
+                        motion_words[w_idx] |= rm | fm;
                         if box_aligned {
                             let of_box = &mut box_counts[box_row_off + (bx * 64) / box_side];
                             of_box[0] += rm.count_ones();
@@ -5397,6 +5425,11 @@ impl BitSlicedBand {
             area,
             first_box_row,
             box_counts,
+            motion_bands: if motion_words.is_empty() {
+                Vec::new()
+            } else {
+                vec![(first_row, std::sync::Arc::new(motion_words))]
+            },
             tier: tier.map(|_| BatchTierSnap {
                 fast_area: tier_fast,
                 flashing: Flashing {

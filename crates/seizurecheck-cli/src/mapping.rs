@@ -539,7 +539,7 @@ impl Mapping<'_> {
     ) -> Result<report::BalancedTransitions, MappingError> {
         NonZeroU64::new(balanced.transitions)
             .and_then(|transitions| {
-                report::BalancedTransitions::new(transitions, balanced.balanced)
+                report::BalancedTransitions::new(transitions, balanced.balanced, balanced.motion)
             })
             .ok_or_else(|| {
                 error(format!(
@@ -1149,8 +1149,6 @@ mod tests {
     use seizurecheck_core::frame::{
         BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
     };
-    use std::num::NonZeroU64;
-
     use seizurecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, RULE_SETS, RuleSet};
     use seizurecheck_core::viewing_condition::ViewingCondition;
     use seizurecheck_report as report;
@@ -1283,6 +1281,11 @@ mod tests {
             "BalancedTransitions",
             "balanced",
             "the balanced ones of them",
+        ),
+        (
+            "BalancedTransitions",
+            "motion",
+            "the share that looks like motion over content that does not repeat",
         ),
         ("Warning", "kind", "the warning's kind"),
         ("Warning", "clause", "the clause"),
@@ -2166,10 +2169,14 @@ mod tests {
             panic!("one failure expected, found {:?}", result.failures);
         };
 
-        assert_eq!(
-            failure.balanced_transitions,
-            report::BalancedTransitions::new(NonZeroU64::new(9_216).expect("non-zero"), 9_216)
-        );
+        let balanced = serde_json::to_value(
+            failure
+                .balanced_transitions
+                .expect("balanced transitions of a luminance failure"),
+        )
+        .expect("a serialized measurement");
+        assert_eq!(balanced["transitions"], 9_216);
+        assert_eq!(balanced["balanced"], 9_216);
         assert_eq!(failure.interpretations, ["motion-counts-as-flashing"]);
         assert!(!failure.rests_on_interpretation);
         assert!(
@@ -2200,10 +2207,14 @@ mod tests {
             .find(|failure| failure.kind == report::FailureKind::RedFlash)
             .expect("a failure for red flashes");
 
-        assert_eq!(
-            luminance.balanced_transitions,
-            report::BalancedTransitions::new(NonZeroU64::new(29_952).expect("non-zero"), 0)
-        );
+        let balanced = serde_json::to_value(
+            luminance
+                .balanced_transitions
+                .expect("balanced transitions of a luminance failure"),
+        )
+        .expect("a serialized measurement");
+        assert_eq!(balanced["transitions"], 29_952);
+        assert_eq!(balanced["balanced"], 0);
         assert_eq!(red.balanced_transitions, None);
         for failure in &result.failures {
             assert_eq!(failure.interpretations, Vec::<String>::new());

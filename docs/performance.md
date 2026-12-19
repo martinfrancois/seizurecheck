@@ -1616,6 +1616,30 @@ c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --fr
 c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```
 
+### The motion note on a failing file
+
+The motion share runs only on the frames of a failure for luminance flashes, across tile rows on
+the analysis threads, so a passing analysis pays nothing for it. At 1920 by 1080, each 32 by 32
+pixel tile searches every whole-pixel shift up to 16 pixels each way starting from `(0, 0)` and
+expanding outward, with exact row-level early exit against the residual and the best match so far.
+A non-zero shift is accepted only when the frame before that matches under the same shift (backward
+check) and the picture does not repeat within five steps along or against the shift.
+
+Measured with the release build of `analysis_speed` (`cargo build --locked --release -p seizurecheck-core --example analysis_speed`),
+`--threads 4`, 3 interleaved repeats against `origin/main` (`8891a56`) on a 2-vCPU Intel Xeon Linux
+host using `/usr/bin/time -f 'user=%U sys=%S wall=%e rss_kib=%M'` (median of 3 runs):
+
+| Workload (60 frames, all six rule sets, 4 threads) | `main` CPU (user+sys) | Branch CPU (user+sys) | `main` wall | Branch wall | Peak RSS (`main` / branch) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Passing (`--content sRGB --picture still`, 0 failed) | 1.94 s | 1.96 s (+1.0%) | 1.93 s | 1.95 s (+1.0%) | 137 / 137 MiB |
+| Failing pan (`--content "SDR video" --picture pan`, 4 failed) | 33.26 s | 33.83 s (+1.7%) | 22.76 s | 23.06 s (+1.3%) | 1,266 / 1,292 MiB |
+| Failing strobe (`--content sRGB --picture flashing`, 6 failed) | 10.13 s | 24.15 s (+138%) | 6.15 s | 13.18 s (+114%) | 732 / 749 MiB |
+
+On passing content the step never runs and CPU and wall time stay within run-to-run noise. On a
+panning clip the outward search finds the shift quickly and adds under 2% CPU and wall time. On a
+worst-case strobe where all six rule sets fail and no shift matches, every active tile searches up
+to its reach before rejecting.
+
 ## Unsuccessful and rejected optimizations
 
 During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps

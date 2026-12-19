@@ -322,6 +322,12 @@ impl PatternStage {
     }
 }
 
+type All6LumTailEntry = (
+    FrameNumber,
+    Arc<Vec<u32>>,
+    Arc<crate::flash::balance::TileBounds>,
+);
+
 /// Checks the frames of one video against the selected rule sets.
 #[expect(
     clippy::struct_excessive_bools,
@@ -374,6 +380,12 @@ pub struct Analyzer {
     pattern_staging: Staging,
     /// Shared pool of reusable `MapPixel` buffers across Phase-1 precompute and Phase-2 replay.
     map_pool: Arc<MapBufferPool>,
+    /// Last frames of the previous All-6 batch, retained for lazy exact luminance lookup on failing frames.
+    all6_prev_tail_frames: Vec<(FrameNumber, Arc<Frame>)>,
+    /// Last decoded `(FrameNumber, u32 luminance, TileBounds)` entries per photometry carried across All-6 batches.
+    all6_lum_tail: [Vec<All6LumTailEntry>; 2],
+    /// Recycled full-frame `u32` luminance buffers reused across failing All-6 frames to avoid OS page faults.
+    all6_lum_pool: Vec<Vec<u32>>,
     /// Optional frame-parallel worker pool for pattern-bound pre-scans.
     async_pattern: Option<AsyncPatternBounds>,
     /// Timestamp of the last full (unsampled) pattern checkpoint submitted, so sampled frames
@@ -1925,7 +1937,17 @@ impl Analyzer {
                 ClockError::TooManyFrames => AnalysisError::TooManyFrames,
             })?;
 
-        let keep_from = self.oldest_frame_reached();
+        let mut keep_from = self
+            .oldest_frame_reached()
+            .min(number.saturating_sub(2).max(1));
+        for stage in &self.countings {
+            if let Some(oldest) = stage
+                .sync_gate()
+                .and_then(crate::flash::admission::SynchronyGate::oldest_undecided)
+            {
+                keep_from = keep_from.min(oldest.saturating_sub(2).max(1));
+            }
+        }
         if self.countings.iter().any(|s| s.counter.is_bitsliced()) {
             self.materialize_all_twins();
         }

@@ -362,6 +362,7 @@ mod tests {
             balanced_transitions: Some(BalancedTransitions {
                 transitions,
                 balanced,
+                motion: 0,
             }),
             lenient: LenientOutcome::REMAINS,
         }

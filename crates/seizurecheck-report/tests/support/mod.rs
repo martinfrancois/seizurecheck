@@ -156,6 +156,7 @@ fn balanced(transitions: u64, balanced: u64) -> Option<BalancedTransitions> {
     BalancedTransitions::new(
         NonZeroU64::new(transitions).expect("a failure with transitions"),
         balanced,
+        0,
     )
 }
 

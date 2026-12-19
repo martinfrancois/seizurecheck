@@ -92,6 +92,7 @@ fn reported(analysis: &Analysis) -> Reported {
     let BalancedTransitions {
         transitions,
         balanced,
+        ..
     } = failure
         .balanced_transitions
         .expect("a failure with transitions");
@@ -550,7 +551,65 @@ fn a_failure_with_fewer_transitions_than_a_box_has_pixels_has_no_balanced_transi
         Some(BalancedTransitions {
             transitions: 16_384,
             balanced: 0,
+            motion: 0,
         })
     );
     assert_eq!(trace_patch(16_383), None);
+}
+
+#[test]
+fn motion_share_distinguishes_a_panned_texture_from_lights_lit_in_turn() {
+    // Random 4-pixel blocks panned 4 pixels per frame never repeat within five steps,
+    // so almost every transition in the flash area is explained by motion.
+    let pan = analysis_on_threads(
+        SMALL,
+        40,
+        |frame, column, row| noise(0, (row / 4) * 4096 + (column + 4 * frame) / 4),
+        &[ITU_R_BT1702_3],
+        1,
+    );
+    let [pan_failure] = pan.results[0].failures[..] else {
+        panic!("one failure expected, found {:?}", pan.results[0].failures);
+    };
+    let pan_bt = pan_failure
+        .balanced_transitions
+        .expect("pan failure has balanced transitions");
+    assert!(
+        pan_bt.motion * 100 >= pan_bt.transitions * 90,
+        "expected panned texture motion share near 100%, got {pan_bt:?}"
+    );
+    // The same video analysed on 4 threads produces the exact same counts.
+    let pan_par = analysis_on_threads(
+        SMALL,
+        40,
+        |frame, column, row| noise(0, (row / 4) * 4096 + (column + 4 * frame) / 4),
+        &[ITU_R_BT1702_3],
+        4,
+    );
+    assert_eq!(
+        pan_par.results[0].failures[0].balanced_transitions,
+        Some(pan_bt),
+    );
+
+    // Lights in two groups lit in turn fail with balanced transitions, but none are motion.
+    let lights = analysis_on_threads(
+        SMALL,
+        40,
+        |frame, column, row| in_lit_group(column, row, 4, 2, (frame / 2) % 2),
+        &[ITU_R_BT1702_3],
+        1,
+    );
+    let [lights_failure] = lights.results[0].failures[..] else {
+        panic!(
+            "one failure expected, found {:?}",
+            lights.results[0].failures
+        );
+    };
+    let lights_bt = lights_failure
+        .balanced_transitions
+        .expect("lights failure has balanced transitions");
+    assert_eq!(
+        lights_bt.motion, 0,
+        "lights lit in turn are not motion: {lights_bt:?}"
+    );
 }

@@ -9180,6 +9180,8 @@ impl BandRing<'_> {
             (first_row + rows).div_ceil(b.side()) - first_box_row
         });
         let mut box_counts: Vec<[u32; 2]> = Vec::new();
+        let words_per_row = width.div_ceil(64);
+        let mut motion_words: Vec<u64> = Vec::new();
 
         let mut tier_fast = FlashArea::default();
         let mut tier_strong = FlashArea::default();
@@ -9366,12 +9368,17 @@ impl BandRing<'_> {
                                         && side.is_multiple_of(64)
                                         && span == RING_BLOCK
                                     {
-                                        let r_cnt = tr_rise[block_idx].count_ones();
-                                        let f_cnt = tr_fall[block_idx].count_ones();
-                                        if (r_cnt | f_cnt) != 0 {
+                                        let m_word = tr_rise[block_idx] | tr_fall[block_idx];
+                                        if m_word != 0 {
+                                            let r_cnt = tr_rise[block_idx].count_ones();
+                                            let f_cnt = tr_fall[block_idx].count_ones();
                                             if box_counts.is_empty() {
                                                 box_counts.resize(box_cols * box_rows, [0, 0]);
                                             }
+                                            if motion_words.is_empty() {
+                                                motion_words.resize(rows * words_per_row, 0_u64);
+                                            }
+                                            motion_words[block_idx] |= m_word;
                                             let slot =
                                                 &mut box_counts[box_row * box_cols + col / side];
                                             slot[0] += r_cnt;
@@ -9388,8 +9395,15 @@ impl BandRing<'_> {
                                                 if box_counts.is_empty() {
                                                     box_counts.resize(box_cols * box_rows, [0, 0]);
                                                 }
-                                                box_counts
-                                                    [box_row * box_cols + (col + k) / side]
+                                                if motion_words.is_empty() {
+                                                    motion_words
+                                                        .resize(rows * words_per_row, 0_u64);
+                                                }
+                                                let x = col + k;
+                                                motion_words[(row_y - first_row)
+                                                    * words_per_row
+                                                    + (x >> 6)] |= 1_u64 << (x & 63);
+                                                box_counts[box_row * box_cols + x / side]
                                                     [usize::from(is_f)] += 1;
                                             }
                                         }
@@ -9678,12 +9692,18 @@ impl BandRing<'_> {
                                 let side = b.side();
                                 let box_row = row_y / side - first_box_row;
                                 if width.is_multiple_of(64) && side.is_multiple_of(64) {
-                                    let r_cnt = (tr_rise[block_idx] & active_mask).count_ones();
-                                    let f_cnt = (tr_fall[block_idx] & active_mask).count_ones();
-                                    if (r_cnt | f_cnt) != 0 {
+                                    let m_word =
+                                        (tr_rise[block_idx] | tr_fall[block_idx]) & active_mask;
+                                    if m_word != 0 {
+                                        let r_cnt = (tr_rise[block_idx] & active_mask).count_ones();
+                                        let f_cnt = (tr_fall[block_idx] & active_mask).count_ones();
                                         if box_counts.is_empty() {
                                             box_counts.resize(box_cols * box_rows, [0, 0]);
                                         }
+                                        if motion_words.is_empty() {
+                                            motion_words.resize(rows * words_per_row, 0_u64);
+                                        }
+                                        motion_words[block_idx] |= m_word;
                                         let slot = &mut box_counts[box_row * box_cols + col / side];
                                         slot[0] += r_cnt;
                                         slot[1] += f_cnt;
@@ -9702,7 +9722,14 @@ impl BandRing<'_> {
                                             if box_counts.is_empty() {
                                                 box_counts.resize(box_cols * box_rows, [0, 0]);
                                             }
-                                            box_counts[box_row * box_cols + (col + k) / side]
+                                            if motion_words.is_empty() {
+                                                motion_words.resize(rows * words_per_row, 0_u64);
+                                            }
+                                            let x = col + k;
+                                            motion_words
+                                                [(row_y - first_row) * words_per_row + (x >> 6)] |=
+                                                1_u64 << (x & 63);
+                                            box_counts[box_row * box_cols + x / side]
                                                 [usize::from(is_f)] += 1;
                                         }
                                     }
@@ -9817,7 +9844,14 @@ impl BandRing<'_> {
                                         if box_counts.is_empty() {
                                             box_counts.resize(box_cols * box_rows, [0, 0]);
                                         }
-                                        box_counts[box_row * box_cols + (col + k) / side]
+                                        if motion_words.is_empty() {
+                                            motion_words.resize(rows * words_per_row, 0_u64);
+                                        }
+                                        let x = col + k;
+                                        motion_words
+                                            [(row_y - first_row) * words_per_row + (x >> 6)] |=
+                                            1_u64 << (x & 63);
+                                        box_counts[box_row * box_cols + x / side]
                                             [usize::from(is_f)] += 1;
                                     }
                                 }
@@ -9861,6 +9895,11 @@ impl BandRing<'_> {
             area,
             first_box_row,
             box_counts,
+            motion_bands: if motion_words.is_empty() {
+                Vec::new()
+            } else {
+                vec![(first_row, std::sync::Arc::new(motion_words))]
+            },
             tier: tier_snap,
         })
     }
@@ -10959,6 +10998,7 @@ impl Counter {
         let mut tier_since: [Option<Since>; 4] = [None; 4];
         let mut since_saturated = !tier.is_some_and(|(_, _, need_since)| need_since);
 
+        let mut motion_words: Vec<u64> = Vec::new();
         let (first_box_row, mut box_counts, box_side, box_cols, box_aligned) =
             if let Some((b_cfg, _, _)) = boxes_arg {
                 let side = b_cfg.side();
@@ -11076,11 +11116,26 @@ impl Counter {
                                 if let Some((_, rise_b, fall_b)) = boxes_arg {
                                     if box_aligned {
                                         let wi = row * words_per_row + (col >> 6);
-                                        let of_box = &mut box_counts[box_row_off + col / box_side];
-                                        of_box[0] += rise_b[wi].count_ones();
-                                        of_box[1] += fall_b[wi].count_ones();
+                                        let mw = rise_b[wi] | fall_b[wi];
+                                        if mw != 0 {
+                                            if motion_words.is_empty() {
+                                                motion_words.resize(rows * words_per_row, 0_u64);
+                                            }
+                                            motion_words[wi] |= mw;
+                                            let of_box =
+                                                &mut box_counts[box_row_off + col / box_side];
+                                            of_box[0] += rise_b[wi].count_ones();
+                                            of_box[1] += fall_b[wi].count_ones();
+                                        }
                                     } else if width_mul64 {
                                         let wi = row * words_per_row + (col >> 6);
+                                        let mw = rise_b[wi] | fall_b[wi];
+                                        if mw != 0 {
+                                            if motion_words.is_empty() {
+                                                motion_words.resize(rows * words_per_row, 0_u64);
+                                            }
+                                            motion_words[wi] |= mw;
+                                        }
                                         let mut rm = rise_b[wi];
                                         while rm != 0 {
                                             let b = rm.trailing_zeros() as usize;
@@ -11098,10 +11153,19 @@ impl Counter {
                                             let x = col + k;
                                             let wi = row * words_per_row + (x >> 6);
                                             let bit = 1_u64 << (x & 63);
-                                            if (rise_b[wi] & bit) != 0 {
+                                            let is_r = (rise_b[wi] & bit) != 0;
+                                            let is_f = (fall_b[wi] & bit) != 0;
+                                            if is_r || is_f {
+                                                if motion_words.is_empty() {
+                                                    motion_words
+                                                        .resize(rows * words_per_row, 0_u64);
+                                                }
+                                                motion_words[wi] |= bit;
+                                            }
+                                            if is_r {
                                                 box_counts[box_row_off + x / box_side][0] += 1;
                                             }
-                                            if (fall_b[wi] & bit) != 0 {
+                                            if is_f {
                                                 box_counts[box_row_off + x / box_side][1] += 1;
                                             }
                                         }
@@ -11288,12 +11352,23 @@ impl Counter {
                                     let r_act = rise_b[wi] & active_mask;
                                     let f_act = fall_b[wi] & active_mask;
                                     if (r_act | f_act) != 0 {
+                                        if motion_words.is_empty() {
+                                            motion_words.resize(rows * words_per_row, 0_u64);
+                                        }
+                                        motion_words[wi] |= r_act | f_act;
                                         let of_box = &mut box_counts[box_row_off + col / box_side];
                                         of_box[0] += r_act.count_ones();
                                         of_box[1] += f_act.count_ones();
                                     }
                                 } else if width_mul64 {
                                     let wi = row * words_per_row + (col >> 6);
+                                    let mw = (rise_b[wi] | fall_b[wi]) & active_mask;
+                                    if mw != 0 {
+                                        if motion_words.is_empty() {
+                                            motion_words.resize(rows * words_per_row, 0_u64);
+                                        }
+                                        motion_words[wi] |= mw;
+                                    }
                                     let mut rm = rise_b[wi] & active_mask;
                                     while rm != 0 {
                                         let b = rm.trailing_zeros() as usize;
@@ -11314,10 +11389,18 @@ impl Counter {
                                         let x = col + k;
                                         let wi = row * words_per_row + (x >> 6);
                                         let bit = 1_u64 << (x & 63);
-                                        if (rise_b[wi] & bit) != 0 {
+                                        let is_r = (rise_b[wi] & bit) != 0;
+                                        let is_f = (fall_b[wi] & bit) != 0;
+                                        if is_r || is_f {
+                                            if motion_words.is_empty() {
+                                                motion_words.resize(rows * words_per_row, 0_u64);
+                                            }
+                                            motion_words[wi] |= bit;
+                                        }
+                                        if is_r {
                                             box_counts[box_row_off + x / box_side][0] += 1;
                                         }
-                                        if (fall_b[wi] & bit) != 0 {
+                                        if is_f {
                                             box_counts[box_row_off + x / box_side][1] += 1;
                                         }
                                     }
@@ -11389,6 +11472,11 @@ impl Counter {
             area,
             first_box_row,
             box_counts,
+            motion_bands: if motion_words.is_empty() {
+                Vec::new()
+            } else {
+                vec![(first_row, std::sync::Arc::new(motion_words))]
+            },
             tier: tier_snap,
         })
     }
@@ -13098,6 +13186,8 @@ pub(crate) struct BatchFailingEval {
     pub(crate) total_active: u64,
 }
 
+pub(crate) type MotionBandMask = (usize, std::sync::Arc<Vec<u64>>);
+
 /// Tile/band-local flash-over-limit snapshot captured in Phase 1 while rings
 /// are L2-hot, eliminating Phase-2 `Counter`/`Bands` queries on failing frames.
 #[derive(Clone, Debug, Default)]
@@ -13105,6 +13195,7 @@ pub(crate) struct BatchOverSnap {
     pub(crate) area: FlashArea,
     pub(crate) first_box_row: usize,
     pub(crate) box_counts: Vec<[u32; 2]>,
+    pub(crate) motion_bands: Vec<MotionBandMask>,
     pub(crate) tier: Option<BatchTierSnap>,
 }
 
@@ -13112,6 +13203,9 @@ impl BatchOverSnap {
     /// Merges another disjoint tile/band's snapshot into `self`.
     pub(crate) fn merge_from(&mut self, other: Self, box_cols: usize) {
         self.area = self.area.join(other.area);
+        if !other.motion_bands.is_empty() {
+            self.motion_bands.extend(other.motion_bands);
+        }
         if !other.box_counts.is_empty() {
             if self.box_counts.is_empty() {
                 self.first_box_row = other.first_box_row;

@@ -130,6 +130,16 @@ says how many of the transitions of a failure for luminance flashes are balanced
 depends on it.
 _Avoid_: Motion share, motion score, motion transition
 
+**Motion over non-repeating content**:
+A transition of a failing area whose change a shift of the frame before explains, where the
+picture does not repeat within five steps along that shift, in space or because the tile's path
+comes back in time. Attempt 6 of issue 37 measured it per tile and frame. A report states the
+share of a failure's transitions that look like it, under the reading
+`motion-over-non-repeating-content`. It changes no verdict, failure or area: it lets every
+harmless clip of the reference set pass but misses a blurred laser grid, so it may not decide a
+verdict.
+_Avoid_: Camera motion (the note cannot tell it from moving content), motion score
+
 **False alarm**:
 A failure for luminance flashes in whose time span nothing flashes, because motion alone made the
 transitions seizurecheck counted. seizurecheck cannot tell which failures are false alarms, so a report

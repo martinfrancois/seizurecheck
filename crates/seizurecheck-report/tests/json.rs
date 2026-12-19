@@ -1243,7 +1243,7 @@ fn a_failure_for_luminance_flashes_says_how_many_of_its_transitions_are_balanced
 
     assert_eq!(
         failures[0]["balanced_transitions"],
-        serde_json::json!({ "transitions": 2_400_000, "balanced": 1_464_000, "share": 0.61 })
+        serde_json::json!({ "transitions": 2_400_000, "balanced": 1_464_000, "share": 0.61, "motion": null })
     );
     // With 61% balanced the failure names the interpretation, and it does not rest on it.
     assert_eq!(
@@ -1257,7 +1257,7 @@ fn a_failure_for_luminance_flashes_says_how_many_of_its_transitions_are_balanced
     let under_wcag = &value["rule_sets"][0]["failures"][0];
     assert_eq!(
         under_wcag["balanced_transitions"],
-        serde_json::json!({ "transitions": 390_000, "balanced": 7_800, "share": 0.02 })
+        serde_json::json!({ "transitions": 390_000, "balanced": 7_800, "share": 0.02, "motion": null })
     );
     assert_eq!(under_wcag["interpretations"], serde_json::json!([]));
 }
@@ -1266,9 +1266,10 @@ fn a_failure_for_luminance_flashes_says_how_many_of_its_transitions_are_balanced
 fn no_more_transitions_are_balanced_than_there_are() {
     let ten = NonZeroU64::new(10).expect("non-zero");
 
-    assert!(BalancedTransitions::new(ten, 0).is_some());
-    assert!(BalancedTransitions::new(ten, 10).is_some());
-    assert!(BalancedTransitions::new(ten, 11).is_none());
+    assert!(BalancedTransitions::new(ten, 0, 0).is_some());
+    assert!(BalancedTransitions::new(ten, 10, 10).is_some());
+    assert!(BalancedTransitions::new(ten, 11, 0).is_none());
+    assert!(BalancedTransitions::new(ten, 0, 11).is_none());
 }
 
 #[test]

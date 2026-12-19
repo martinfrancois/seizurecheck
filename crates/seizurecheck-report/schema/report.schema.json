@@ -133,6 +133,17 @@
           "format": "uint64",
           "minimum": 0
         },
+        "motion": {
+          "description": "The share of them that looks like motion over content that does not\nrepeat within five steps along it, and the reading that says so. This\ninforms a reader and changes no verdict, failure or area.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MotionShare"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "share": {
           "description": "`balanced` divided by `transitions`.",
           "type": "number"
@@ -867,6 +878,26 @@
         "lower_bound",
         "limit",
         "comparison"
+      ]
+    },
+    "MotionShare": {
+      "description": "The share of a failure's transitions that a shift of the frame before\nexplains, over content that does not repeat within five steps along the\nshift. It is the sixth attempt of issue 37, read as a note only: it lets\nevery harmless clip of the reference set pass but misses a blurred laser\ngrid, so it may not decide a verdict.",
+      "type": "object",
+      "properties": {
+        "share": {
+          "description": "`transitions` divided by the transitions of the failure.",
+          "type": "number"
+        },
+        "transitions": {
+          "description": "Those transitions that the shift explains over non-repeating content. At most the\ntransitions of the balanced transitions that hold this.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "transitions",
+        "share"
       ]
     },
     "PatternFound": {

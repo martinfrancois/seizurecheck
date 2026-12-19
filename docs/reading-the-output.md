@@ -237,6 +237,11 @@ failure, for example:
 > a false alarm. Where an area lights up and goes dark in place, the flashing is real. The still
 > frames of this report show which it is.
 
+The same note gives, when the motion step found any, the share of the transitions of the failure
+that look like motion over content that does not repeat within five steps along it, under the reading
+`motion-over-non-repeating-content`. It is a note only: it changes no verdict, failure or area,
+and it may say nothing where the content repeats, as a blurred laser grid does.
+
 The JSON report ends the note with "The still frames of the HTML report show which it is."
 
 The summary gives the share in one sentence under the failure:
