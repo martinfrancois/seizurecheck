@@ -862,13 +862,16 @@ How the work is run:
   when martinfrancois says so, apart from dependency updates and skills he explicitly invokes that
   say to merge
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
-  the public repository requires the three platform jobs before a merge, narrowed by ADR 0373 and
-  ADR 0416
+  the public repository requires the three platform jobs before a merge, narrowed by ADR 0373,
+  ADR 0416 and ADR 0417
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
   run the checks in parts side by side, and `Check on <os>` passes when every part passed,
   narrowed by ADR 0411
 - [ADR 0411](adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md):
   the unit tests of the core run in a part of their own on every platform
+- [ADR 0417](adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md):
+  `main` has no merge queue, because GitHub offers none to a repository a personal account owns,
+  and several ready pull requests can land together through one integration pull request
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
 - [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files
