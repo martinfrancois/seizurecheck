@@ -298,7 +298,7 @@ fn damage_reason(message: &str) -> Option<&'static str> {
             Some("the file ends inside a packet")
         }
         _ if message.starts_with("matroska,webm: Invalid track number ") => {
-            Some("a packet names a track the file does not have")
+            Some("the file refers to a track it does not contain")
         }
         _ if message.starts_with("gif: LZW decode failed") => {
             Some("the compressed GIF picture is cut or damaged")

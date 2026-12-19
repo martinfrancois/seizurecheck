@@ -60,7 +60,7 @@ fn a_decoder_diagnostic_follows_the_reason_for_the_refusal() {
         ("damaged-truncated.mkv", "the file ends inside a packet"),
         (
             "damaged-block-header.mkv",
-            "a packet names a track the file does not have",
+            "the file refers to a track it does not contain",
         ),
         (
             "damaged-lost-packet.ts",
