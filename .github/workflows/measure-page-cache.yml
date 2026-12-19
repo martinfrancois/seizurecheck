@@ -55,3 +55,14 @@ jobs:
               check --memory-mb 256 padded.mp4
               cat /sys/fs/cgroup/memory.events
             '
+
+      - name: Refuse the same clip when the analysis exceeds the limit
+        run: |
+          docker run --rm --memory 128m --memory-swap 128m --network none \
+            -v "$PWD:/work:ro" -w /work seizurecheck-ci sh -ec '
+              code=0
+              ./seizurecheck --threads 1 --no-html padded.mp4 || code=$?
+              echo "Exit $code with 128 MiB"
+              cat /sys/fs/cgroup/memory.events
+              test "$code" = 2
+            '
