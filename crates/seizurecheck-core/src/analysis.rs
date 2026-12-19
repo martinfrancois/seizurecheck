@@ -351,6 +351,7 @@ pub struct Analyzer {
     detections: Vec<DetectionStage>,
     red_detections: Vec<RedDetectionStage>,
     red_cohorts: Vec<red_cohorts::Cohorts>,
+    tier_red: Vec<tier::RedBand>,
     countings: Vec<CountingStage>,
     /// Cached `counting_for` map (`index -> stand_in.unwrap_or(index)`), rebuilt whenever
     /// `countings` changes length or a stand-in detaches.
@@ -2369,6 +2370,7 @@ impl Analyzer {
         reason = "parallelizes deallocation of every independent Pass-1 subsystem before replay"
     )]
     pub(super) fn release_pass1_buffers(&mut self) {
+        self.tier_red = Vec::new();
         let mut keep_counting = vec![false; self.countings.len()];
         for (ci, stage) in self.countings.iter().enumerate() {
             if stage.is_pending_for_end() {

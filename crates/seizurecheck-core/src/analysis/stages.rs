@@ -924,6 +924,7 @@ pub(super) enum GradualRed {
 /// The red transitions of the newest frame for one chromaticity distance.
 #[derive(Debug)]
 pub(super) struct RedDetectionStage {
+    pub(super) for_tier: bool,
     /// The red test the stage goes by.
     pub(super) test: RedTest,
     /// The reading the stage applies in place of the sampled comparison.
@@ -2633,6 +2634,7 @@ impl Analyzer {
             return index;
         }
         self.red_detections.push(RedDetectionStage {
+            for_tier: false,
             photometry,
             test,
             gradual,

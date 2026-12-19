@@ -797,7 +797,7 @@ impl RuleState {
             near_area,
             None,
             None,
-            RedOverlap::NONE,
+            RedOverlap::None,
             red_cohorts,
             None,
             gate,

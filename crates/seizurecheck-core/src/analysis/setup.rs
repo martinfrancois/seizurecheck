@@ -116,6 +116,7 @@ impl Analyzer {
             detections: Vec::new(),
             red_detections: Vec::new(),
             red_cohorts: Vec::new(),
+            tier_red: Vec::new(),
             countings: Vec::new(),
             countings_for_cache: Arc::from([]),
             rules: Vec::new(),
@@ -220,6 +221,7 @@ impl Analyzer {
             detections: Vec::new(),
             red_detections: Vec::new(),
             red_cohorts: Vec::new(),
+            tier_red: Vec::new(),
             countings: Vec::new(),
             countings_for_cache: Arc::from([]),
             rules: Vec::new(),
@@ -412,6 +414,13 @@ impl Analyzer {
         {
             kinds[1].cohorts =
                 self.gradual_red_cohorts(photometry, rule_set, cohort_admission, reading.red_test);
+        }
+        if rule_set.relaxed_tier.is_some() {
+            self.red_detections[red_detection].for_tier = true;
+            for &index in &kinds[1].cohorts {
+                let detection = self.red_cohorts[index].settings.detection;
+                self.red_detections[detection].for_tier = true;
+            }
         }
         let scene = rule_set
             .scene_change
