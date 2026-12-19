@@ -483,9 +483,18 @@ fn flash_between_greys(test: &str, levels: [u8; 2], colour: ColourChunks) -> (Pa
 fn video_between_greys(test: &str, levels: [u8; 2], colour: ColourChunks) -> PathBuf {
     let [dark, bright] = levels;
     let video = scratch(test).join(format!("{dark}-against-{bright}.png"));
+    alternating_png(video, [dark; 3], [bright; 3], colour)
+}
+
+fn alternating_png(
+    video: PathBuf,
+    dark: [u8; 3],
+    bright: [u8; 3],
+    colour: ColourChunks,
+) -> PathBuf {
     let pictures = alternating(
-        &Picture::filled(160, 96, [dark; 3]),
-        &Picture::filled(160, 96, [bright; 3]),
+        &Picture::filled(160, 96, dark),
+        &Picture::filled(160, 96, bright),
         30,
     );
     let mut animation = Apng::create_stating(&video, 160, 96, 30, 10, 0, colour);
@@ -963,6 +972,28 @@ fn the_png_icc_profile_supplies_the_colours_of_every_frame() {
                     .any(|id| id == "colour-without-a-tag")
             );
         }
+    }
+}
+
+/// Green at code 105 is just above the flash threshold in sRGB and just below it in P3.
+#[test]
+fn the_png_icc_profile_decides_whether_green_flashes_count() {
+    let dir = scratch("the_png_icc_profile_decides_whether_green_flashes_count");
+    for (colour, expected, code) in [
+        (ColourChunks::Chunks(&[(b"iCCP", SRGB_PROFILE)]), "fail", 1),
+        (ColourChunks::Chunks(&[(b"iCCP", P3_PROFILE)]), "pass", 0),
+    ] {
+        let video = alternating_png(
+            dir.join(format!("{expected}.png")),
+            BLACK,
+            [0, 105, 0],
+            colour,
+        );
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+        assert_eq!(output.status.code(), Some(code), "{}", stderr(&output));
+        let report = json(&output);
+        assert_eq!(verdicts(&report, &BT1886_RULE_SETS), [expected; 4]);
+        assert_eq!(verdicts(&report, &OFCOM_TABLE_RULE_SETS), [expected; 2]);
     }
 }
 
