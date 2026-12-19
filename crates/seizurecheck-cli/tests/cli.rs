@@ -1142,8 +1142,8 @@ fn control_characters_in_a_file_name_print_as_escapes() {
     assert_eq!(
         stderr(&output),
         format!(
-            "seizurecheck: {CONTROLS_ESCAPED}: No such file or directory (os error 2). There is no \
-             verdict.\n"
+            "seizurecheck: {CONTROLS_ESCAPED}: cannot check the file type: No such file or \
+             directory (os error 2). There is no verdict.\n"
         )
     );
 }

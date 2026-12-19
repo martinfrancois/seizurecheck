@@ -1425,28 +1425,16 @@ fn measure_fields(
         &mut pictures,
         frames_ahead,
     )?;
-    let Some(state) = read.presentation else {
-        return Err(NoVerdict::run(
-            "the field model measured the fields without saying how",
-        ));
-    };
+    let state = field_state(read.presentation)?;
     if read.offers_one_frame {
         return Ok(FieldMeasurement::NotMeasured(
             "the field model gave one picture only".to_owned(),
         ));
     }
-    let stopped = match (read.refused, read.decoded.end) {
-        (None, _) => None,
-        (Some(error), _) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
-        (Some(error), Some(end)) => Some(report::FieldsStopped {
-            at: report::Time::new(end.numerator(), end.denominator()),
-            reason: refusal_words(&error),
-        }),
-        (Some(_), None) => {
-            return Err(NoVerdict::run(
-                "the field model stopped without an end to its fields",
-            ));
-        }
+    let stopped = match read.refused {
+        None => None,
+        Some(error) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
+        Some(error) => Some(field_stop(read.decoded.end, refusal_words(&error))?),
     };
     let finished = read.decoded.finish(analyzer).map(|analysis| {
         analysis.expect("an analysis of the fields measures patterns in full detail")
@@ -1472,6 +1460,20 @@ fn measure_fields(
     })))
 }
 
+fn field_state(state: Option<PresentationState>) -> Result<PresentationState, NoVerdict> {
+    state.ok_or_else(|| {
+        NoVerdict::run("the field check did not record how it reconstructed the pictures")
+    })
+}
+
+fn field_stop(end: Option<Seconds>, reason: String) -> Result<report::FieldsStopped, NoVerdict> {
+    let end = end.ok_or_else(|| NoVerdict::run("the field check has no recorded end time"))?;
+    Ok(report::FieldsStopped {
+        at: report::Time::new(end.numerator(), end.denominator()),
+        reason,
+    })
+}
+
 /// Whether `error` is the field model refusing a picture it cannot prove, which leaves the
 /// fields unmeasured from there on, rather than a file the decoder cannot read, which gives no
 /// verdict as it does for the frames.
@@ -1495,9 +1497,11 @@ fn refusal_words(error: &PresentationDecodeError) -> String {
 /// failures of the frames, then those of the fields, with their still frames in the same order.
 fn both_ways(frames: &[Entry], fields: &[Entry]) -> Result<Vec<Entry>, NoVerdict> {
     if frames.len() != fields.len() {
-        return Err(NoVerdict::run(
-            "the frames and the fields were measured against other rule sets",
-        ));
+        return Err(NoVerdict::run(format!(
+            "the frame and field checks used different numbers of rule sets, {} for frames and {} for fields",
+            frames.len(),
+            fields.len()
+        )));
     }
     frames
         .iter()
@@ -1944,7 +1948,11 @@ fn report_reason(path: &Path, error: &io::Error) -> String {
                 directory.display()
             )
         }
-        _ => error_words(error),
+        _ => format!(
+            "cannot save the report in {}: {}",
+            directory.display(),
+            error_words(error)
+        ),
     }
 }
 
@@ -2068,7 +2076,7 @@ fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
     // still works when the shell redirected a regular file.
     let metadata = path
         .metadata()
-        .map_err(|error| NoVerdict::file(path, error))?;
+        .map_err(|error| NoVerdict::file(path, format!("cannot check the file type: {error}")))?;
     if !metadata.is_file() {
         return Err(NoVerdict::file(
             path,
@@ -2081,8 +2089,12 @@ fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
         .ok_or_else(|| NoVerdict::file(path, "the path names no file"))?
         .to_string_lossy()
         .into_owned();
-    let file = File::open(path).map_err(|error| NoVerdict::file(path, error))?;
-    Ok((name, file))
+    Ok((name, open_video(path)?))
+}
+
+fn open_video(path: &Path) -> Result<File, NoVerdict> {
+    File::open(path)
+        .map_err(|error| NoVerdict::file(path, format!("cannot open the video: {error}")))
 }
 
 fn hash_open_file(path: &Path, name: String, file: File) -> Result<InputFile, NoVerdict> {
@@ -2106,7 +2118,12 @@ fn hash_open_file_cancellable(
             Ok(0) => break,
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(NoVerdict::file(path, error)),
+            Err(error) => {
+                return Err(NoVerdict::file(
+                    path,
+                    format!("cannot read the video: {error}"),
+                ));
+            }
         };
         hasher.update(&buffer[..read]);
         size += u64::try_from(read).expect("a read fits in 64 bits");
@@ -2622,6 +2639,31 @@ mod tests {
         assert_eq!(options.backdrop, Backdrop::White);
     }
 
+    #[test]
+    fn a_field_measurement_needs_its_method_and_stopping_time() {
+        let missing_state = super::field_state(None).expect_err("no field model");
+        let missing_time = super::field_stop(None, "the field order changed".to_owned())
+            .expect_err("no stopping time");
+        assert_eq!(
+            missing_state.to_string(),
+            "seizurecheck: the field check did not record how it reconstructed the pictures. There is no verdict, and no report was written."
+        );
+        assert_eq!(
+            missing_time.to_string(),
+            "seizurecheck: the field check has no recorded end time. There is no verdict, and no report was written."
+        );
+    }
+
+    #[test]
+    fn the_frame_and_field_checks_need_the_same_number_of_rule_sets() {
+        let (_, _, frames) = crate::mapping::tests::flash_entries();
+        let error = super::both_ways(&frames, &[]).expect_err("missing field results");
+        assert_eq!(
+            error.to_string(),
+            "seizurecheck: the frame and field checks used different numbers of rule sets, 1 for frames and 0 for fields. There is no verdict, and no report was written."
+        );
+    }
+
     /// Two warnings print once only when the user would read the same words twice; a field
     /// warning with other figures prints, though the frames warned too.
     #[test]
@@ -2713,6 +2755,44 @@ mod tests {
             .expect_err("a file is not a directory");
 
         assert_eq!(error.kind(), std::io::ErrorKind::NotADirectory);
+    }
+
+    #[test]
+    fn a_report_error_names_the_directory_and_keeps_the_system_reason() {
+        let path = PathBuf::from("reports").join("index.html");
+        let error = std::io::Error::other(r#"disk full at path "reports/temporary""#);
+        assert_eq!(
+            report_reason(&path, &error),
+            "cannot save the report in reports: disk full"
+        );
+    }
+
+    #[test]
+    fn opening_a_file_removed_after_the_type_check_names_the_failed_operation() {
+        let path = scratch("removed_after_the_type_check").join("missing.mp4");
+        let reason = std::fs::File::open(&path).expect_err("no such video");
+        assert_eq!(
+            super::open_video(&path)
+                .expect_err("opening fails")
+                .to_string(),
+            format!(
+                "seizurecheck: {}: cannot open the video: {reason}. There is no verdict.",
+                path.display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_read_failure_names_the_video_and_keeps_the_system_reason() {
+        let path = scratch("a_read_failure_names_the_video").join("write-only");
+        let file = std::fs::File::create(&path).expect("create a write-only file");
+        let error = super::hash_open_file(&path, "write-only".to_owned(), file)
+            .err()
+            .expect("reading a write-only file fails");
+        assert!(error.to_string().starts_with(&format!(
+            "seizurecheck: {}: cannot read the video: ",
+            path.display()
+        )));
     }
 
     /// A path under a regular file takes no file, and the words say so: Windows reports that

@@ -29,7 +29,10 @@ pub fn report(
 ) -> Result<PresentationReport, String> {
     let locate = |frame: FrameTime| -> Result<SourceSample, String> {
         let origin = state.source_at(frame.frame).ok_or_else(|| {
-            "cannot map presentation sample: expected an emitted source identity".to_owned()
+            format!(
+                "the field check cannot find the source picture and field for sample {}",
+                frame.frame
+            )
         })?;
         Ok(SourceSample {
             sample: origin.sample,
@@ -51,14 +54,20 @@ pub fn report(
             .filter(|frames| frames.result.id == entry.result.id)
             .map(|frames| frames.result.failures.len())
             .ok_or_else(|| {
-                "cannot map presentation failures: expected the same rule sets on the frames"
-                    .to_owned()
+                format!(
+                    "the frame check has no matching result for {} at position {}",
+                    entry.result.id,
+                    position + 1
+                )
             })?;
         if entry.result.failures.len() != entry.stills.len() {
-            return Err(
-                "cannot map presentation failures: expected one still identity per failure"
-                    .to_owned(),
-            );
+            return Err(format!(
+                "the field check for {} needs one still frame per failure. \
+                 The still frame count was {} instead of {}",
+                entry.result.id,
+                entry.stills.len(),
+                entry.result.failures.len()
+            ));
         }
         for (index, (failure, still)) in entry.result.failures.iter().zip(&entry.stills).enumerate()
         {
@@ -96,4 +105,48 @@ pub fn report(
         },
         failures,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FieldOrder, IntervalOrigin, Notes, PresentationState, report};
+
+    #[test]
+    fn missing_field_details_name_what_the_report_needs() {
+        let (format, clock, mut fields) = crate::mapping::tests::flash_entries();
+        let state = PresentationState {
+            source_format: seizurecheck_core::frame::FrameFormat {
+                field_order: FieldOrder::TopFieldFirst,
+                ..format
+            },
+            analysis_format: format,
+            field_order: FieldOrder::TopFieldFirst,
+            interval_origin: IntervalOrigin::CallerDeclared,
+            samples: 6,
+            source_pictures: 3,
+        };
+        let frames = fields.clone();
+        let problem = |entries: &[crate::mapping::Entry], frames: &[crate::mapping::Entry]| {
+            report(state, None, entries, frames, clock, &Notes::default())
+                .expect_err("the field results are incomplete")
+        };
+        assert_eq!(
+            problem(&fields, &[]),
+            "the frame check has no matching result for wcag-2-3-1 at position 1"
+        );
+        fields[0].stills[0].frame.frame = 7;
+        assert_eq!(
+            problem(&fields, &frames),
+            "the field check cannot find the source picture and field for sample 7"
+        );
+        let failures = fields[0].result.failures.len();
+        fields[0].stills.clear();
+        assert_eq!(
+            problem(&fields, &frames),
+            format!(
+                "the field check for wcag-2-3-1 needs one still frame per failure. \
+                 The still frame count was 0 instead of {failures}"
+            )
+        );
+    }
 }
