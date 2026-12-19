@@ -97,20 +97,24 @@ fn decoder_options() -> Options {
     Options::default()
 }
 
-fn system_allowance(check: &Check) -> Option<u64> {
+fn system_allowance(check: &Check, probe: fn() -> Option<u64>) -> Option<u64> {
     if check.memory.is_some() {
         None
     } else {
-        memory::available()
+        probe()
     }
 }
 
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
 fn check(check: &Check) -> Result<u8, NoVerdict> {
-    Progress::during(|progress| check_with_progress(check, progress))
+    Progress::during(|progress| check_with_progress(check, progress, memory::available))
 }
 
-fn check_with_progress(check: &Check, progress: &Progress) -> Result<u8, NoVerdict> {
+fn check_with_progress(
+    check: &Check,
+    progress: &Progress,
+    probe: fn() -> Option<u64>,
+) -> Result<u8, NoVerdict> {
     refuse_clashing_report_paths(check)?;
     refuse_unwritable_report_paths(check)?;
     // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
@@ -118,7 +122,7 @@ fn check_with_progress(check: &Check, progress: &Progress) -> Result<u8, NoVerdi
     // Linux charges cached input pages to the control group. Read the allowance
     // before the hash fills that cache and reuse it on retries.
     // docs/adr/0421-read-the-memory-allowance-before-hashing-the-video.md
-    let available = system_allowance(check);
+    let available = system_allowance(check, probe);
     let input = input_file(&check.file)?;
     let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
         (check.threads.get() / 4).clamp(2, 5)
@@ -1072,7 +1076,7 @@ fn analyzer_for(
     info: &VideoInfo,
     parallel: bool,
 ) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
-    let available = system_allowance(check);
+    let available = system_allowance(check, memory::available);
     analyzer_for_with(check, format, info, parallel, available)
         .map(|(analyzer, pictures, _)| (analyzer, pictures))
 }
@@ -1250,7 +1254,7 @@ fn parallel_buffer_bytes(pixels: u64, rules: usize, threads: usize) -> u64 {
 
 #[cfg(test)]
 fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
-    let available = system_allowance(check);
+    let available = system_allowance(check, memory::available);
     memory_fit_with(check, info, rate_factor, available)
 }
 
@@ -2606,18 +2610,9 @@ mod tests {
         let super::Request::Check(check) = super::arguments::parse(&args) else {
             panic!("the command accepts the video without --memory-mb");
         };
-        let input = input_file(&check.file).expect("the fixture opens");
-        // Supply the reading so the test needs no limit on the machine running it.
-        let available = Some(100 * crate::memory::MEGABYTE);
-        let refusal = super::check_using(
-            &check,
-            &input,
-            false,
-            1,
-            &mut false,
-            available,
-            &super::Progress::silent(),
-        )
+        let refusal = super::check_with_progress(&check, &super::Progress::silent(), || {
+            Some(100 * crate::memory::MEGABYTE)
+        })
         .expect_err("even the fixed 160 MB exceeds the available 100 MB");
 
         assert!(
