@@ -39,7 +39,7 @@ const DOWNLOAD_FILE: &str = ".download.tar.xz";
 /// change, so its output is removed after every fetch.
 const BINDINGS_CRATE: &str = "ffmpeg-sys-next";
 
-const FUZZ_MANIFEST: &str = "crates/seizurecheck-decode/fuzz/Cargo.toml";
+const FUZZ_WORKSPACE: &str = "crates/seizurecheck-decode/fuzz";
 
 const RELEASE_PLACEHOLDER: &str = "{release}";
 const TARGET_PLACEHOLDER: &str = "{target}";
@@ -403,30 +403,26 @@ pub fn forget_bindings(repository: &Path) -> Result<(), String> {
 /// directory of its own.
 fn forget_bindings_with(repository: &Path, cargo: &dyn Fn() -> Command) -> Result<(), String> {
     let target = host_target();
-    let clean = |options: &[&str]| {
+    let clean = |directory: &Path, options: &[&str]| {
         let mut args = vec!["clean", "--package", BINDINGS_CRATE];
         args.extend_from_slice(options);
-        run(cargo().args(&args).current_dir(repository)).map_err(|error| {
+        run(cargo().args(&args).current_dir(directory)).map_err(|error| {
             let args = args.join(" ");
             format!(
-                "{error}. Run `cargo {args}` and the remaining \
+                "{error}. Run `cargo {args}` in {} and the remaining \
                  clean commands in ADR 0072. The archive is already in place, so the next fetch \
-                 skips this step."
+                 skips this step.",
+                directory.display()
             )
         })
     };
-    clean(&[])?;
-    clean(&["--release"])?;
-    // cargo-fuzz builds a separate workspace with an explicit host target.
-    if repository.join(FUZZ_MANIFEST).is_file() {
-        clean(&[
-            "--release",
-            "--target",
-            &target,
-            "--manifest-path",
-            FUZZ_MANIFEST,
-            "--locked",
-        ])?;
+    clean(repository, &[])?;
+    clean(repository, &["--release"])?;
+    // Use the same working directory as the decoder workspace, so even a
+    // relative CARGO_TARGET_DIR points at its own build of the bindings.
+    let fuzz = repository.join(FUZZ_WORKSPACE);
+    if fuzz.join("Cargo.toml").is_file() {
+        clean(&fuzz, &["--release", "--target", &target, "--locked"])?;
     }
     Ok(())
 }
@@ -561,7 +557,7 @@ mod tests {
     fn a_native_release_of_the_second_workspace_links_the_new_pin() {
         let scratch = Scratch::new("native-bindings");
         let root = &scratch.0;
-        let fuzz = root.join("crates/seizurecheck-decode/fuzz");
+        let fuzz = root.join(FUZZ_WORKSPACE);
         fs::create_dir_all(root.join("src")).expect("create the bindings crate");
         fs::create_dir_all(fuzz.join("src")).expect("create the second workspace");
         fs::write(
@@ -598,7 +594,9 @@ mod tests {
         let cargo_here = || {
             let mut command = cargo();
             command
-                .env_remove("CARGO_TARGET_DIR")
+                .env("CARGO_TARGET_DIR", "target")
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env("CARGO_HOME", root.join("cargo-home"))
                 .env("CARGO_NET_OFFLINE", "true")
                 .env(DIRECTORY_VARIABLE, root);
             command
