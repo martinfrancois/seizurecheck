@@ -3036,14 +3036,14 @@ struct DolbyVisionHeader {
 
 /// The profile and full-range flag of FFmpeg's decoded Dolby Vision metadata.
 fn dolby_vision_header(side: &frame::SideData) -> Option<(u8, u8)> {
-    let (data, size) = raw_bytes(side);
-    if data.is_null() || size < size_of::<usize>() {
+    let (data, length) = raw_bytes(side);
+    if data.is_null() || length < size_of::<usize>() {
         return None;
     }
     // SAFETY: FFmpeg puts the header offset first in AVDOVIMetadata, as a native size_t.
-    // The size check above covers this field and the frame owns the side data.
+    // The length check above covers this field and the frame owns the side data.
     let offset = unsafe { data.cast::<usize>().read_unaligned() };
-    if offset < size_of::<usize>() || size.checked_sub(offset)? < size_of::<DolbyVisionHeader>() {
+    if offset < size_of::<usize>() || length.checked_sub(offset)? < size_of::<DolbyVisionHeader>() {
         return None;
     }
     // SAFETY: the prefix fits within the side data. FFmpeg fills these integer fields when
@@ -3996,7 +3996,7 @@ mod tests {
             (*side.as_mut_ptr())
                 .data
                 .cast::<usize>()
-                .write_unaligned(end)
+                .write_unaligned(end);
         };
         assert_eq!(
             dolby_vision::frame_refusal(dolby_vision_header(&side)),
