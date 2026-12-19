@@ -157,7 +157,7 @@ time_ranges = [
   { from = "1:23", to = "1:33", what = "flashes at 86.7 and 88.6 s that fail WCAG" },
   { from = "2:37", to = "2:47", what = "flashes at 160.2 and 162.2 s that fail WCAG, the second the Trace proposal too" },
   { from = "2:51", to = "3:01", what = "a flash at 175.0 s that fails WCAG" },
-  { from = "3:25", to = "3:35", what = "a grid of laser beams that crosses the frame from 210.0 s and fails every rule set but NHK/JBA; the cut before it at 208.7 s fails WCAG" },
+  { from = "3:25", to = "3:35", what = "a grid of laser beams that crosses the frame from 210.0 s and fails every rule set. The cut before it at 208.7 s fails WCAG" },
   { from = "3:43", to = "4:07", what = "three people talk and gesture close to the camera; 226.0, 232.2 and 243.6 s fail WCAG" },
   { from = "4:18", to = "5:00", what = "the tracking shot from 271.6 to 283.5 s, which fails every rule set; a walker in front of a building at 261.3 and 269.8 s fails WCAG, and a hand on a console at 295.8 and 296.5 s fails WCAG and the Trace proposal" },
   { from = "5:05", to = "5:13", what = "the blue hologram at 308.4 s, which fails every rule set" },

@@ -395,10 +395,30 @@ numbers: 151,056 pixels for the hologram, and the WCAG failure at 187.05 to 187.
 pixels. Both are 212,181 and 7,315 pixels since a change over two frames counts, in the ranges and
 in the whole files.
 
-The NHK/JBA verdict of each range is the ITU-R BT.1702-3 verdict, except in two ranges.
-NHK/JBA fails Lightningstorm 2:00 to 2:10 on scene changes from 2:04.98 to 2:05.75 over 96.2% of
-the frame, a limit ITU-R BT.1702-3 doesn't have, and the whole file fails NHK/JBA in the same span.
-NHK/JBA passes Tears of Steel 3:25 to 3:35, where ITU-R BT.1702-3 fails the grid of laser beams.
+NHK/JBA and ITU-R BT.1702-3 agree on every range except Lightningstorm 2:00 to 2:10.
+NHK/JBA fails it on scene changes from 2:04.98 to 2:05.75 over 96.2% of the frame. ITU-R
+BT.1702-3 has no scene-change limit. The whole file fails NHK/JBA in the same span.
+
+### Vivid red in the luminance flash area
+
+In *Tears of Steel* from 3:25 to 3:35, the grid of orange laser beams now fails NHK/JBA.
+Version 1 gave a relaxed-tier warning. Version 2 reports a luminance flash failure under
+rule 1 (3) from 210.46 to 211.25 s over 39.4% of the frame. A red transition inside the
+flashing area rules out the relaxed tier
+([ADR 0407](../adr/0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md)).
+This is the only change of verdict in the 26 ranges. All 29 whole-file verdicts stay the same.
+
+Six whole files have new NHK/JBA failures under rule 1 (3). The other 23 reports change
+only in the NHK/JBA analysis version. All 29 report digests include that version.
+
+| File | Failures before | Failures now | Warnings before | Warnings now |
+|---|---:|---:|---:|---:|
+| `Arm-Stroboscope_RaumZeitPiraten.mp4` | 3 | 6 | 1 | 0 |
+| `Lightningblackout1.webm` | 2 | 3 | 0 | 0 |
+| `Lightningstorm01.webm` | 4 | 6 | 0 | 0 |
+| `tears-of-steel-credits-crawl.mov` | 2 | 3 | 0 | 0 |
+| `tears-of-steel-street-pan.mov` | 1 | 2 | 0 | 0 |
+| `tears_of_steel_720p.mov` | 25 | 38 | 2 | 0 |
 
 ### Changes over two frames
 
