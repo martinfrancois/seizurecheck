@@ -238,6 +238,7 @@ c4c72d1bffaecba48df103d6d0dacb5b16f08af03055ec92e9ad2976c76d0396  dnxhr-lb.mov
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  dolby-vision-profile-7-base-layer-track-first.mkv
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  dolby-vision-profile-7-in-one-track.mkv
 3cec83ea8b308c44a9ad09af5a836661702e54bd3937bb80c7848e9b70ee94ae  dolby-vision-profile-7-in-two-tracks.mp4
+5e1b5785434d8fabd45584d8c6ba4cb13f332cd9710eaf05ba2a78ceb3ca1d46  dolby-vision-profile-8-hdr10.hevc
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  dolby-vision-profile-8-hdr10.mkv
 3cec83ea8b308c44a9ad09af5a836661702e54bd3937bb80c7848e9b70ee94ae  dolby-vision-profile-8-hdr10.mp4
 b45d9383e3e293ebf76b379430516c56c795a581c051a19b0e39b5d3520e0531  dv25-pal.avi
@@ -589,6 +590,7 @@ refused  unproven-cut-recording-without-an-i-picture.m2v
 refused  unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer.mkv
 refused  unproven-dolby-vision-enhancement-layer-track-first.mkv
 refused  unproven-dolby-vision-profile-5-with-hdr10.mp4
+refused  unproven-dolby-vision-profile-5.hevc
 refused  unproven-dolby-vision-profile-5.mkv
 refused  unproven-dolby-vision-profile-5.mp4
 refused  unproven-dolby-vision-profile-8-compatible-with-nothing.mp4

@@ -2757,6 +2757,20 @@ encode "$scratch/dolby-vision-profile-8.mp4" yuv420p10le 64x32 3 \
   -vf "$(tags tv bt2020 smpte2084 bt2020nc)" "${dolby_vision[@]}"
 with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-8.mp4" \
   "$(dolby_vision_box "64 76 76 43" "10 0d" 10)" dolby-vision-profile-8-hdr10.mp4
+# The same pictures in bare HEVC. Only the third carries Dolby Vision metadata so checking
+# the first alone misses it. Append a synthetic type 62 unit with three linear mappings from
+# 0 to 1023, no residual and no display metadata. The profile and full-range bits distinguish
+# the headers, and each ends with its own CRC and a stop bit.
+bare_five=unproven-dolby-vision-profile-5.hevc
+bare_eight=dolby-vision-profile-8-hdr10.hevc
+log "$bare_five"
+ff -i "$media/unproven-dolby-vision-profile-5.mp4" -c copy \
+  -bsf:v hevc_mp4toannexb,hevc_metadata=video_full_range_flag=1 "$media/$bare_five"
+log "$bare_eight"
+ff -i "$media/dolby-vision-profile-8-hdr10.mp4" -c copy -bsf:v hevc_mp4toannexb "$media/$bare_eight"
+mapping="d9 41 3c 00 ff e0 07 ff 00 3f ff 40 00 80 01 a0 00 40 00 d0 00 20 00 00"
+bytes_of_hex_pairs "00 00 00 01 7c 01 19 08 09 00 40 e6 $mapping 63 24 5d 47 80" >>"$media/$bare_five"
+bytes_of_hex_pairs "00 00 00 01 7c 01 19 08 09 08 40 e4 $mapping 56 28 c7 e0 80" >>"$media/$bare_eight"
 # Three configurations that are refused each for another reason: profile 8 with a base layer
 # compatible with nothing, profile 5 with a base layer that is HDR10, which profile 5 never has,
 # and profile 8 without a base layer in the stream.

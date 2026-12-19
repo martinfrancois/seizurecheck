@@ -1,4 +1,4 @@
-//! Dolby Vision configurations in MP4 and in Matroska.
+//! Dolby Vision in MP4, Matroska and bare HEVC.
 //!
 //! A video whose configuration states a base layer that is compatible with nothing, as profile 5
 //! does, is not read, and neither is profile 5 with another compatibility or a stream without a
@@ -71,10 +71,25 @@ fn a_stream_without_a_base_layer_is_not_read() {
 }
 
 #[test]
+fn bare_hevc_stops_at_the_first_picture_with_profile_5_metadata() {
+    let (decoded, error) = crate::error_of("unproven-dolby-vision-profile-5.hevc");
+    let DecodeError::NotRead { position, reason } = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(decoded, 2);
+    assert_eq!(position.frame, 2);
+    assert_eq!(
+        reason,
+        "the metadata of this HEVC frame indicates Dolby Vision profile 5. A player reshapes \
+         the picture before showing it, and seizurecheck cannot measure that picture"
+    );
+}
+
+#[test]
 fn a_base_layer_that_is_hdr10_is_read_with_the_colours_the_stream_states() {
-    // The third and the fourth file have two video tracks, and the one that is read is the
-    // base layer. The last states both layers on its one track.
+    // Of the two-track files, the selected stream holds the base layer.
     for name in [
+        "dolby-vision-profile-8-hdr10.hevc",
         "dolby-vision-profile-8-hdr10.mp4",
         "dolby-vision-profile-8-hdr10.mkv",
         "dolby-vision-profile-7-in-two-tracks.mp4",
