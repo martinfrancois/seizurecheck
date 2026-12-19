@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use seizurecheck_decode::{ColourProperty, DecodeError, TimestampProblem, VideoFile};
+use seizurecheck_decode::{ColourProperty, DecodeError, Position, TimestampProblem, VideoFile};
 
 use crate::{error_of, fixture, frames, not_read, once};
 
@@ -23,6 +23,35 @@ fn damage(name: &str) -> String {
         }
         other => panic!("{name} gives {other:?}"),
     }
+}
+
+#[test]
+fn a_timestamp_error_alone_does_not_identify_a_missing_index() {
+    let error = DecodeError::Damaged {
+        position: Position {
+            frame: 4,
+            byte: None,
+        },
+        message: "nut: read_timestamp failed.".to_owned(),
+    };
+    assert_eq!(
+        error.to_string(),
+        "the file is damaged at frame 5: the reader cannot find the time of a NUT packet. \
+         nut: read_timestamp failed."
+    );
+}
+
+#[test]
+fn an_unknown_video_range_lists_the_supported_ranges() {
+    let error = DecodeError::UnsupportedColour {
+        property: ColourProperty::Range,
+        tag: "3".to_owned(),
+    };
+    assert_eq!(
+        error.to_string(),
+        "unsupported range 3. Export the video with a matching colour conversion and tag. \
+         For this property seizurecheck reads limited or full range"
+    );
 }
 
 #[test]
@@ -68,6 +97,14 @@ fn a_decoder_diagnostic_follows_the_reason_for_the_refusal() {
         (
             "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v",
             "the coded MPEG picture is cut or damaged",
+        ),
+        (
+            "damaged-second-field-picture-with-a-slice-cut-short.m2v",
+            "the decoder cannot read the MPEG picture",
+        ),
+        (
+            "damaged-coefficient-escape.m2v",
+            "the decoder cannot read the data for this frame",
         ),
         (
             "damaged-data-av1.ivf",

@@ -287,6 +287,7 @@ fn opening_reason(message: &str) -> Option<&'static str> {
 
 fn damage_reason(message: &str) -> Option<&'static str> {
     match message {
+        "nut: read_timestamp failed." => Some("the reader cannot find the time of a NUT packet"),
         "the container marks the packet as corrupt" => {
             Some("part of a packet is missing or damaged")
         }
@@ -321,7 +322,11 @@ fn damage_reason(message: &str) -> Option<&'static str> {
             Some("the decoder does not support the way this H.264 picture is split")
         }
         _ if message.starts_with("mpeg1video: ") || message.starts_with("mpeg2video: ") => {
-            Some("the coded MPEG picture is cut or damaged")
+            if message.contains(": ac-tex damaged ") || message.contains(": invalid cbp ") {
+                Some("the coded MPEG picture is cut or damaged")
+            } else {
+                Some("the decoder cannot read the MPEG picture")
+            }
         }
         _ => None,
     }
@@ -369,6 +374,15 @@ impl fmt::Display for DecodeError {
             Self::Damaged { position, message } => {
                 write!(formatter, "the file is damaged {position}: ")?;
                 explain(formatter, damage_reason(message), message)
+            }
+            Self::NotRead { position, reason }
+                if reason == "Not yet implemented in FFmpeg, patches welcome" =>
+            {
+                write!(
+                    formatter,
+                    "the video uses a feature the decoder does not support {position}. \
+                     Export the video with a different codec. {reason}"
+                )
             }
             Self::NotRead { position, reason } => write!(
                 formatter,

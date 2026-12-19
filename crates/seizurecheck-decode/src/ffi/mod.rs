@@ -506,6 +506,24 @@ pub(crate) enum OpenFault {
     Stopped(Fault),
 }
 
+/// The stage at which FFmpeg stopped opening a video.
+enum Opening {
+    Streams,
+    Settings(codec::Id),
+    Decoder(codec::Id),
+}
+
+impl Opening {
+    fn failed(self, message: &str) -> OpenFault {
+        let operation = match self {
+            Self::Streams => "read the stream details".to_owned(),
+            Self::Settings(id) => format!("read the codec settings for {}", id.name()),
+            Self::Decoder(id) => format!("start the decoder for {}", id.name()),
+        };
+        OpenFault::Unreadable(format!("cannot {operation}. {message}"))
+    }
+}
+
 fn initialise() {
     static INITIALISED: Once = Once::new();
     INITIALISED.call_once(|| {
@@ -2314,7 +2332,7 @@ fn open_input(
         };
         let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
         if found < 0 {
-            return Err(unreadable(found));
+            return Err(Opening::Streams.failed(&what_failed(sink, ffmpeg::Error::from(found))));
         }
         // Why: `docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md`.
         if input.format().name() == flv_metadata::NAME {
@@ -2679,9 +2697,8 @@ unsafe fn open_decoder(
     let codec_id = parameters.id();
     let codec =
         decoder::find(codec_id).ok_or_else(|| OpenFault::NoDecoder(codec_id.name().to_owned()))?;
-    let unreadable = |error: ffmpeg::Error| OpenFault::Unreadable(what_failed(sink, error));
     let mut context = codec::context::Context::from_parameters(parameters)
-        .map_err(unreadable)?
+        .map_err(|error| Opening::Settings(codec_id).failed(&what_failed(sink, error)))?
         .decoder();
     context.set_packet_time_base(stream.time_base());
     let multi_threaded = decode_threads > 1
@@ -2742,7 +2759,7 @@ unsafe fn open_decoder(
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
         .map(|opened| (opened, multi_threaded))
-        .map_err(unreadable)
+        .map_err(|error| Opening::Decoder(codec_id).failed(&what_failed(sink, error)))
 }
 
 /// A B picture sent to FFmpeg that it decodes with a grey frame in place of the picture before
@@ -3338,6 +3355,26 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opening_error_names_the_step_that_failed_before_the_diagnostic() {
+        for (step, reason) in [
+            (Opening::Streams, "cannot read the stream details"),
+            (
+                Opening::Settings(codec::Id::H264),
+                "cannot read the codec settings for h264",
+            ),
+            (
+                Opening::Decoder(codec::Id::H264),
+                "cannot start the decoder for h264",
+            ),
+        ] {
+            assert_eq!(
+                step.failed("Invalid argument"),
+                OpenFault::Unreadable(format!("{reason}. Invalid argument"))
+            );
+        }
+    }
 
     /// The side data of motion vectors whose `source` fields hold `sources`, all else zero.
     fn motion_vectors(sources: &[i32]) -> Vec<u8> {
