@@ -12303,6 +12303,83 @@ mod tests {
     }
 
     #[test]
+    fn a_red_transition_expires_inside_a_batch_of_gentle_flashes() {
+        use crate::analysis::Limit;
+        use crate::rule_set::{FlashKind, RuleSetId};
+
+        let format = test_format(160, 64);
+        let time_base = TimeBase::new(1, 20).expect("20 fps");
+        for inside in [true, false] {
+            // Seven changes in the left half at 12, 14, ..., 24. At 24 the window
+            // starts at 5. The red patch at 5 is gone by 27, before a second red
+            // patch at 36 advances the same pixels' packed history in this batch.
+            let frames: Vec<_> = (0..44)
+                .map(|i| {
+                    make_ycbcr_frame(format, i, time_base, |row, col| {
+                        let left = col < 80;
+                        if matches!(i, 5 | 36) && row < 8 && col % 80 < 8 && left == inside {
+                            return (53, 108, 216);
+                        }
+                        let bright = left && i >= 12 && (i >= 24 || i % 4 < 2);
+                        (if bright { 146 } else { 110 }, 128, 130)
+                    })
+                })
+                .collect();
+            let mut direct =
+                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct");
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
+            }
+            let expected = direct.finish().expect("direct finish");
+            let nhk = expected
+                .results
+                .iter()
+                .find(|result| result.rule_set.id == RuleSetId::NhkJba)
+                .expect("NHK/JBA");
+            assert_eq!(
+                nhk.failures.iter().any(|failure| {
+                    failure.kind == FlashKind::Luminance && failure.limit == Limit::Flashes
+                }),
+                inside,
+                "{nhk:?}"
+            );
+
+            let mut parallel = ParallelAnalyzer::new(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                1 << 22,
+            )
+            .expect("parallel");
+            parallel.set_queue_capacity(64);
+            for range in [0..23, 23..43, 43..44] {
+                parallel.primary_mut().max_committed_all6_batch = 0;
+                parallel
+                    .feed(|offer| {
+                        for i in range.clone() {
+                            let next = frames.get(i + 1).map(Frame::timestamp);
+                            offer(frames[i].clone(), next).expect("frame accepted");
+                        }
+                    })
+                    .expect("feed");
+                if range.start == 23 {
+                    assert_eq!(parallel.primary_mut().max_committed_all6_batch, 20);
+                }
+            }
+            parallel.replay_recent(None, |_, _| {});
+            for (first, last) in parallel.replay_stretches(None) {
+                for pos in first..=last {
+                    parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
+                }
+            }
+            let actual = parallel.finish(None).expect("finish").expect("resolved");
+            assert_eq!(actual, expected, "inside = {inside}");
+        }
+    }
+
+    #[test]
     fn p5_sc_pairs_fires_after_black_frame1_and_matches_direct_bit_exact() {
         let width = 384_usize;
         let height = 256_usize;

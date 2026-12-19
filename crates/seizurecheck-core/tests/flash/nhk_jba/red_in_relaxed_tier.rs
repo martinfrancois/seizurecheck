@@ -178,3 +178,62 @@ fn wide_frame_batch_path_matches_streaming_for_red_inside_and_outside_flash_area
     );
     assert_eq!(found_in(&result(&outside)), Found::RelaxedTier);
 }
+
+#[test]
+fn one_gradual_red_transition_inside_the_gentle_flash_area_denies_the_tier() {
+    // The blue ramp ends just below or above a distance of 0.2 from red.
+    // Each step stays below it. See the single-channel excursion test in red.rs.
+    let gentle = toggling(
+        GENTLE_BRIGHT,
+        GENTLE_DARK,
+        &[15, 17, 19, 21, 23, 25, 27],
+        60,
+    );
+    for (peak, expected) in [
+        (216, Found::RelaxedTier),
+        (217, Found::Broke(vec![Broken::LuminanceFlashes])),
+    ] {
+        let mut ramp = gentle.clone();
+        for step in 0_u16..=10 {
+            ramp[usize::from(step)] = [255, 0, step * peak / 10];
+        }
+        let video = areas(
+            EIGHT_BY_EIGHT,
+            GENTLE_BRIGHT,
+            vec![(1, ramp), (16, gentle.clone())],
+        );
+        assert_eq!(found_in(&result(&video)), expected, "blue rises to {peak}");
+    }
+}
+
+#[test]
+fn red_under_the_bt709_test_alone_denies_the_tier() {
+    use seizurecheck_core::colour::{ColourDescription, Primaries};
+    use seizurecheck_core::viewing_condition::ViewingCondition;
+
+    use crate::support::{BLACK, analyse_as, colour_of};
+
+    // The adjacent Display P3 reds in red_primaries.rs straddle a BT.709
+    // red share of 0.8. Both own shares are below 0.8.
+    let gentle = toggling(GENTLE_DARK, GENTLE_BRIGHT, &[8, 10, 12, 14, 16, 18, 20], 60);
+    for (code, expected) in [
+        (139, Found::RelaxedTier),
+        (140, Found::Broke(vec![Broken::LuminanceFlashes])),
+    ] {
+        let mut red = gentle.clone();
+        red[..2].fill(BLACK);
+        red[2] = [code, 60, 60];
+        let video = areas(
+            EIGHT_BY_EIGHT,
+            GENTLE_DARK,
+            vec![(1, red), (16, gentle.clone())],
+        );
+        let colour = ColourDescription {
+            primaries: Primaries::P3D65,
+            ..colour_of(video.colour_encoding)
+        };
+        let result =
+            super::result_with(|sets| analyse_as(ViewingCondition::Default, &video, colour, sets));
+        assert_eq!(found_in(&result), expected, "red code {code}");
+    }
+}
