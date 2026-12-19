@@ -2373,6 +2373,7 @@ impl Analyzer {
     pub(super) fn release_pass1_buffers(&mut self) {
         for history in &mut self.tier_red {
             history.bands = Vec::new();
+            history.bt709 = Vec::new();
         }
         let mut keep_counting = vec![false; self.countings.len()];
         for (ci, stage) in self.countings.iter().enumerate() {

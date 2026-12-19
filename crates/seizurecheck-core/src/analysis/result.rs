@@ -468,7 +468,21 @@ impl RuleSetResult {
     /// red has its own entry for the unevaluated leading-edge allowance.
     pub fn evaluated_for_flash(&self, failure: &Failure) -> impl Iterator<Item = &Interpretation> {
         let synchronized = failure.synchronized_red;
-        self.evaluated_for(failure.findings())
+        // Only a red transition inside the area denies the relaxed tier
+        // and restores the ordinary luminance flash limit (ADR 0407).
+        let denied = self.rule_set.relaxed_tier.is_some()
+            && failure.kind == FlashKind::Luminance
+            && failure.limit == Limit::Flashes;
+        let kind = failure.findings();
+        self.interpretations
+            .iter()
+            .filter(move |reading| {
+                let Lenient::Evaluated(choice) = self.rule_set.lenient_of(reading) else {
+                    return false;
+                };
+                reading.applies_to.contains(kind)
+                    || (denied && choice == LenientReading::RedShareInOwnPrimariesAlone)
+            })
             .filter(move |reading| {
                 !synchronized
                     || !matches!(

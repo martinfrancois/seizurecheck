@@ -96,11 +96,30 @@ impl RedOverlap {
     }
 }
 
+/// Each test keeps its own dates. A newer BT.709 transition at a pixel
+/// must not extend the life of an older transition in the original primaries.
+#[derive(Clone, Copy, Default)]
+struct TierOverlap {
+    own: RedOverlap,
+    bt709: RedOverlap,
+}
+
+impl TierOverlap {
+    fn under(self, readings: Readings) -> RedOverlap {
+        if readings.contains(LenientReading::RedShareInOwnPrimariesAlone) {
+            self.own
+        } else {
+            self.own.max(self.bt709)
+        }
+    }
+}
+
 /// Tiers share dates only when they read the same red detection stages.
 #[derive(Debug, Default)]
 pub(super) struct RedHistory {
     pub(super) detections: Vec<usize>,
     pub(super) bands: Vec<RedBand>,
+    pub(super) bt709: Vec<RedBand>,
 }
 
 impl RedHistory {
@@ -121,8 +140,11 @@ impl RedHistory {
             if !stage.any_transition {
                 continue;
             }
-            self.bands
-                .resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
+            let bands = match stage.test {
+                crate::photometry::RedTest::Own => &mut self.bands,
+                crate::photometry::RedTest::Bt709 => &mut self.bt709,
+            };
+            bands.resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
             for (band, events) in stage.transitions.chunks(size).enumerate() {
                 if stage.band_any_slice().is_some_and(|active| !active[band]) {
                     continue;
@@ -137,7 +159,7 @@ impl RedHistory {
                             }
                             Some(GradualRed::RedShare { states, .. }) => states.origin_frame(pixel),
                         };
-                        self.bands[band].record(offset, date, events.len());
+                        bands[band].record(offset, date, events.len());
                     }
                 }
             }
@@ -441,7 +463,15 @@ impl TierState {
         let too_fast = self.with_lenient(too_fast, &breaks, |b| b.flashes);
         let too_strong = self.with_lenient(too_strong, &breaks, |b| b.strength);
         let too_long = self.with_lenient(too_long, &breaks, |b| b.duration);
-        let denied = self.with_lenient_denied(denied, &breaks, red_overlap);
+        // The batch path only runs for content with a single red test.
+        let denied = self.with_lenient_denied(
+            denied,
+            &breaks,
+            TierOverlap {
+                own: red_overlap,
+                bt709: RedOverlap::None,
+            },
+        );
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
@@ -497,26 +527,35 @@ impl TierState {
         }
         let over = area.bounds.is_some() && rule.area.is_exceeded(area.pixels, frame_pixels);
         let balanced = if over { frame.balanced() } else { None };
-        let mut red_overlap = RedOverlap::None;
-        if over {
+        let red_overlap = if over {
             let place = runs_over(frame.stage.transition_limit) - 1;
             let size = frame.bands.width() * crate::bands::BAND_ROWS;
             let history = &frame.tier_red[self.red_history];
-            for (band, red) in history.bands.iter().enumerate() {
-                let overlap = red.overlap(arrival.window_from, 0..red.dates.len(), |offset| {
-                    frame.stage.counter.tier_pixel(
-                        band * size + offset,
-                        place,
-                        number,
-                        arrival.window_from,
-                    )
-                });
-                red_overlap = red_overlap.max(overlap);
-                if red_overlap == RedOverlap::InBoth {
-                    break;
+            let in_bands = |bands: &[RedBand]| {
+                let mut found = RedOverlap::None;
+                for (band, red) in bands.iter().enumerate() {
+                    let overlap = red.overlap(arrival.window_from, 0..red.dates.len(), |offset| {
+                        frame.stage.counter.tier_pixel(
+                            band * size + offset,
+                            place,
+                            number,
+                            arrival.window_from,
+                        )
+                    });
+                    found = found.max(overlap);
+                    if found == RedOverlap::InBoth {
+                        break;
+                    }
                 }
+                found
+            };
+            TierOverlap {
+                own: in_bands(&history.bands),
+                bt709: in_bands(&history.bt709),
             }
-        }
+        } else {
+            TierOverlap::default()
+        };
         // The counted area holds its pixels under the reading applied only, and the lenient
         // readings of the tier need each count of its own.
         let together = if over {
@@ -581,7 +620,7 @@ impl TierState {
         rule: &FlashRule,
         counter: &Counter,
         area: FlashArea,
-        red_overlap: RedOverlap,
+        red_overlap: TierOverlap,
         clock: &Clock,
         newest: Judged,
         gate: Gate,
@@ -672,7 +711,7 @@ impl TierState {
                     LenientOutcome::REMAINS,
                 )
             });
-        let denied = red_overlap.any().then(|| {
+        let denied = red_overlap.under(Readings::NONE).any().then(|| {
             newest.failure(
                 found(Limit::Flashes, entry_transitions),
                 area.pixels,
@@ -735,7 +774,9 @@ impl TierState {
                     .contains(LenientReading::DirectionNeverExpires);
             }
         }
-        spans.push(self.denied_by_red);
+        // Flash-limit failures precede tier limits on a tie. Their lenient
+        // outcome also depends on red, so keep it out of the duration adjustment.
+        spans.insert(0, self.denied_by_red);
         (spans, self.warnings, self.broken_uses)
     }
 
@@ -836,9 +877,13 @@ impl TierState {
         &self,
         failure: Option<Failure>,
         breaks: &[Option<TierBreaks>; TierReadings::LENIENT.len()],
-        overlap: RedOverlap,
+        overlap: TierOverlap,
     ) -> Option<Failure> {
         let still_breaks = |readings: Readings| {
+            let overlap = overlap.under(readings);
+            if !overlap.any() {
+                return false;
+            }
             let combination = TierReadings::of(readings);
             if combination == TierReadings::of(Readings::NONE) {
                 return true;

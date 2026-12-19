@@ -389,7 +389,7 @@ impl Analyzer {
         let index = self.tier_red.len();
         self.tier_red.push(RedHistory {
             detections,
-            bands: Vec::new(),
+            ..RedHistory::default()
         });
         index
     }
