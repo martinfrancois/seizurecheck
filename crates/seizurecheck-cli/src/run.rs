@@ -2787,8 +2787,7 @@ mod tests {
         let path = scratch("a_read_failure_names_the_video").join("write-only");
         let file = std::fs::File::create(&path).expect("create a write-only file");
         let error = super::hash_open_file(&path, "write-only".to_owned(), file)
-            .err()
-            .expect("reading a write-only file fails");
+            .expect_err("reading a write-only file fails");
         assert!(error.to_string().starts_with(&format!(
             "seizurecheck: {}: cannot read the video: ",
             path.display()

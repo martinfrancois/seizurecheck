@@ -54,115 +54,119 @@ fn an_unknown_video_range_lists_the_supported_ranges() {
     );
 }
 
+/// Fixture name, decoded frames, packet offset, explanation and original diagnostic.
+type Refusal = (&'static str, u64, Option<u64>, &'static str, &'static str);
+const DAMAGED_FILES: &[Refusal] = &[
+    (
+        "damaged-truncated.mkv",
+        9,
+        Some(3187),
+        "the file ends inside a packet",
+        "Truncating packet of size 23 to 13",
+    ),
+    (
+        "damaged-block-header.mkv",
+        0,
+        None,
+        "the file refers to a track it does not contain",
+        "matroska,webm: Invalid track number 15872",
+    ),
+    (
+        "damaged-lost-packet.ts",
+        1,
+        Some(1316),
+        "part of a packet is missing or damaged",
+        "the container marks the packet as corrupt",
+    ),
+    (
+        "damaged-data-gif.gif",
+        2,
+        Some(979),
+        "the compressed GIF picture is cut or damaged",
+        "gif: LZW decode failed",
+    ),
+    (
+        "damaged-data-webp.webp",
+        1,
+        Some(158),
+        "the compressed WebP picture is damaged",
+        "webp_anim: invalid symbol 253 + repeat 5 > alphabet size 256",
+    ),
+    (
+        "damaged-data-ffv1.mkv",
+        2,
+        Some(771),
+        "part of the picture fails its checksum",
+        "ffv1: slice CRC mismatch E54A2011!; ffv1: at 0.080000 seconds",
+    ),
+    (
+        "damaged-data-apng.apng",
+        2,
+        Some(267),
+        "a block of PNG data fails its checksum",
+        "apng: CRC mismatch in chunk; apng: , skipping",
+    ),
+    (
+        "damaged-flvmux-cut-at-a-frame-boundary.flv",
+        0,
+        None,
+        "the reader cannot read a string in the FLV metadata",
+        "flv: AMF_DATA_TYPE_STRING parsing failed",
+    ),
+    (
+        "damaged-frame-length.mp4",
+        4,
+        Some(2153),
+        "a block of H.264 video has an invalid length",
+        "h264: Invalid NAL unit size (-16776968 > 248).; h264: missing picture in access unit with size 252",
+    ),
+    (
+        "damaged-missing-frame-after-a-data-partition.mp4",
+        4,
+        Some(2076),
+        "the decoder does not support the way this H.264 picture is split",
+        "h264: data partitioning is not implemented",
+    ),
+    (
+        "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v",
+        7,
+        Some(2140),
+        "the coded MPEG picture is cut or damaged",
+        "mpeg2video: ac-tex damaged at 3 1",
+    ),
+    (
+        "damaged-second-field-picture-with-a-slice-cut-short.m2v",
+        0,
+        Some(197),
+        "the decoder cannot read the MPEG picture",
+        "mpeg2video: overread 8",
+    ),
+    (
+        "damaged-coefficient-escape.m2v",
+        0,
+        Some(0),
+        "the decoder cannot read the data for this frame",
+        "Invalid data found when processing input",
+    ),
+    (
+        "damaged-data-av1.ivf",
+        1,
+        Some(108),
+        "the decoder cannot read the data for this frame",
+        "Invalid data found when processing input",
+    ),
+    (
+        "damaged-profile-that-is-no-zlib-stream.apng",
+        0,
+        Some(107),
+        "the decoder cannot read the data for this frame",
+        "Generic error in an external library",
+    ),
+];
+
 #[test]
 fn a_decoder_diagnostic_follows_the_reason_for_the_refusal() {
-    for (name, frame, byte, reason, message) in [
-        (
-            "damaged-truncated.mkv",
-            9,
-            Some(3187),
-            "the file ends inside a packet",
-            "Truncating packet of size 23 to 13",
-        ),
-        (
-            "damaged-block-header.mkv",
-            0,
-            None,
-            "the file refers to a track it does not contain",
-            "matroska,webm: Invalid track number 15872",
-        ),
-        (
-            "damaged-lost-packet.ts",
-            1,
-            Some(1316),
-            "part of a packet is missing or damaged",
-            "the container marks the packet as corrupt",
-        ),
-        (
-            "damaged-data-gif.gif",
-            2,
-            Some(979),
-            "the compressed GIF picture is cut or damaged",
-            "gif: LZW decode failed",
-        ),
-        (
-            "damaged-data-webp.webp",
-            1,
-            Some(158),
-            "the compressed WebP picture is damaged",
-            "webp_anim: invalid symbol 253 + repeat 5 > alphabet size 256",
-        ),
-        (
-            "damaged-data-ffv1.mkv",
-            2,
-            Some(771),
-            "part of the picture fails its checksum",
-            "ffv1: slice CRC mismatch E54A2011!; ffv1: at 0.080000 seconds",
-        ),
-        (
-            "damaged-data-apng.apng",
-            2,
-            Some(267),
-            "a block of PNG data fails its checksum",
-            "apng: CRC mismatch in chunk; apng: , skipping",
-        ),
-        (
-            "damaged-flvmux-cut-at-a-frame-boundary.flv",
-            0,
-            None,
-            "the reader cannot read a string in the FLV metadata",
-            "flv: AMF_DATA_TYPE_STRING parsing failed",
-        ),
-        (
-            "damaged-frame-length.mp4",
-            4,
-            Some(2153),
-            "a block of H.264 video has an invalid length",
-            "h264: Invalid NAL unit size (-16776968 > 248).; h264: missing picture in access unit with size 252",
-        ),
-        (
-            "damaged-missing-frame-after-a-data-partition.mp4",
-            4,
-            Some(2076),
-            "the decoder does not support the way this H.264 picture is split",
-            "h264: data partitioning is not implemented",
-        ),
-        (
-            "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v",
-            7,
-            Some(2140),
-            "the coded MPEG picture is cut or damaged",
-            "mpeg2video: ac-tex damaged at 3 1",
-        ),
-        (
-            "damaged-second-field-picture-with-a-slice-cut-short.m2v",
-            0,
-            Some(197),
-            "the decoder cannot read the MPEG picture",
-            "mpeg2video: overread 8",
-        ),
-        (
-            "damaged-coefficient-escape.m2v",
-            0,
-            Some(0),
-            "the decoder cannot read the data for this frame",
-            "Invalid data found when processing input",
-        ),
-        (
-            "damaged-data-av1.ivf",
-            1,
-            Some(108),
-            "the decoder cannot read the data for this frame",
-            "Invalid data found when processing input",
-        ),
-        (
-            "damaged-profile-that-is-no-zlib-stream.apng",
-            0,
-            Some(107),
-            "the decoder cannot read the data for this frame",
-            "Generic error in an external library",
-        ),
-    ] {
+    for &(name, frame, byte, reason, message) in DAMAGED_FILES {
         let error = error_of(name).1;
         let position = Position { frame, byte };
         assert_eq!(
