@@ -91,9 +91,9 @@ Before you rely on a result:
 - **A pass is no promise.** A pass means the video meets that standard's limits as seizurecheck
   measures them. Some people react to video that passes every standard.
   [What a pass does not cover](docs/what-a-pass-does-not-cover.md) lists the known gaps.
-- **A failure comes with advice.** [Fixing a failure](docs/fixing-a-failure.md) says what to change
-  for each kind of failure and warning, and the HTML report links each one to its section. Check
-  the changed file again: it needs a new check.
+- **Check the edited video.** A filter designed to reduce flashing
+  [can leave the same flash failures in place](https://github.com/martinfrancois/seizurecheck/issues/470).
+  The HTML report links each failure and warning to [what to change](docs/fixing-a-failure.md).
 
 [Choosing a tool](#choosing-a-tool) · [Get started](#get-started) · [Usage](#usage) ·
 [What it checks](#what-it-checks) · [Status](#status) · [Licence](#licence) ·
