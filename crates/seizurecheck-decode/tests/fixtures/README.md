@@ -839,6 +839,15 @@ samples. Why a frame of two field pictures
 is read, and what stays refused:
 `docs/adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md`.
 
+The streams that a container gives a source time to, the transport stream and MXF and MOV, are
+also measured on their fields by the field model: the order is the order of the first coded
+field picture, both field pictures must be centered, and the timing, raster and chroma rows
+are checked as for stored pictures. `mpeg2-field-pictures-field-patch-tff.{m2v,ts}` and
+`mpeg2-field-pictures-field-patch-bff.{m2v,ts}` carry a 40%-width white patch in the top field
+on a black frame at 160x64 and 25 frames per second (25 frames, 50 fields) to pair with the
+frame-coded `mpeg2-field-patch-{tff,bff}.ts` fixtures in both field orders.
+`docs/adr/0414-the-field-model-admits-mpeg-2-field-pictures.md`.
+
 ## Lengths and names that contradict the file
 
 The five AVI files are copies of `unstated-length-written-to-a-pipe.avi`, three Motion JPEG

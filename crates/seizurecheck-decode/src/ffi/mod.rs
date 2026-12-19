@@ -679,7 +679,7 @@ fn note_mpeg_headers(
 /// `mpeg_video::Block::presentation`.
 const MPEG2_UNREAD: &str = "the MPEG-2 headers of a picture state no frame rate seizurecheck \
                             reads, a display size other than the coded size or 4:2:0 chroma not \
-                            laid out by field, or the picture is coded as two field pictures";
+                            laid out by field";
 
 /// Joins source declarations to decoded pictures by unfilled PES-derived PTS.
 #[derive(Default)]

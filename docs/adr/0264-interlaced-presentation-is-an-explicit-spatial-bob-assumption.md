@@ -13,7 +13,10 @@ command measures the fields of every interlaced file the model admits, next to t
 pictures, and `--presentation` is gone. Narrowed by
 [ADR 0368](0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the model also
 admits MXF, MP4 and MOV files, and takes the field order there from the decoder's flag on each
-picture.
+picture. Narrowed by
+[ADR 0414](0414-the-field-model-admits-mpeg-2-field-pictures.md): the model also admits MPEG-2
+frames coded as pairs of field pictures in timed containers, taking the field order from the first
+coded field picture and checking both field pictures' picture display extensions.
 
 ## Context and Problem Statement
 

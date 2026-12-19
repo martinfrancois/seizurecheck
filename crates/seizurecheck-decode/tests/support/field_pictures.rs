@@ -70,7 +70,7 @@ pub enum Damage {
 #[derive(Clone, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four switches of a test stream that do not depend on each other"
+    reason = "five switches of a test stream that do not depend on each other"
 )]
 pub struct Stream {
     /// The width in pixels, a multiple of 16.
@@ -93,6 +93,8 @@ pub struct Stream {
     pub closed: bool,
     /// Whether P field pictures skip macroblocks.
     pub skips: bool,
+    /// Whether the top field holds a 40%-width white patch on black while the bottom field is black.
+    pub field_patch: bool,
     /// The group of pictures the stream starts with, from 0: the groups before it are left
     /// out, as in a recording cut out of a longer stream.
     pub first_group: usize,
@@ -114,6 +116,7 @@ impl Stream {
             second_field_of_i: Kind::P,
             closed: false,
             skips: false,
+            field_patch: false,
             first_group: 0,
             damage: None,
         }
@@ -235,7 +238,15 @@ impl Stream {
             for column in 0..columns {
                 let choice = (index * 7 + parity * 3 + row * 5 + column) % 4;
                 let value = if kind == Kind::I || choice == 0 {
-                    let values = [0, 1, 2].map(|plane| content(index, parity, row, column, plane));
+                    let values = if self.field_patch {
+                        if parity == 0 && (3..7).contains(&column) {
+                            [235, 128, 128]
+                        } else {
+                            [16, 128, 128]
+                        }
+                    } else {
+                        [0, 1, 2].map(|plane| content(index, parity, row, column, plane))
+                    };
                     slice.intra(values);
                     values
                 } else if kind == Kind::P {
@@ -500,6 +511,31 @@ fn whole_streams() -> Vec<(&'static str, Stream)> {
             Stream {
                 first_group: 1,
                 frames: 14,
+                ..sound.clone()
+            },
+        ),
+        (
+            "mpeg2-field-pictures-field-patch-tff",
+            Stream {
+                width: 160,
+                height: 64,
+                frames: 25,
+                pattern: &[Kind::I],
+                second_field_of_i: Kind::I,
+                field_patch: true,
+                ..sound.clone()
+            },
+        ),
+        (
+            "mpeg2-field-pictures-field-patch-bff",
+            Stream {
+                width: 160,
+                height: 64,
+                frames: 25,
+                bottom_first: true,
+                pattern: &[Kind::I],
+                second_field_of_i: Kind::I,
+                field_patch: true,
                 ..sound
             },
         ),
