@@ -97,8 +97,9 @@ under rule 1 (3) without closing or resetting the open tier use.
 * Good, because it checks exact per-pixel overlap over the one-second window across both streaming
   and `batch_all6` paths.
 * Good, because unrelated red pixels elsewhere in the frame cannot reset an ongoing tier use.
-* Bad, because storing the latest red transition date separately costs four bytes per pixel
-  in each band that has had a red transition. Both luminance readings share those dates.
+* Bad, because each red test stores four bytes per pixel in a band once it detects a
+  transition there. A band with transitions under both tests takes eight bytes per pixel.
+  Both luminance readings share those dates.
 
 ### Leave the relaxed tier unchanged and rely solely on rule 1 (1)
 

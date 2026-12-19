@@ -408,8 +408,11 @@ flashing area rules out the relaxed tier
 ([ADR 0407](../adr/0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md)).
 This is the only change of verdict in the 26 ranges. All 29 whole-file verdicts stay the same.
 
-Six whole files have new NHK/JBA failures under rule 1 (3). The other 23 reports change
-only in the NHK/JBA analysis version. All 29 report digests include that version.
+Six whole files have new NHK/JBA failures under rule 1 (3). Those six reports and the report
+for `DOD_100849516-720x406-800k.mp4` also explain how vivid red rules out the relaxed tier.
+The two lightning reports now list the BT.709 red test among the readings evaluated
+for three luminance failures. In the other 22 reports, only the NHK/JBA analysis version changes.
+All 29 report digests include that version.
 
 | File | Failures before | Failures now | Warnings before | Warnings now |
 |---|---:|---:|---:|---:|
