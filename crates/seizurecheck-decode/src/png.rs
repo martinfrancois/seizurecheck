@@ -197,7 +197,7 @@ impl Profile {
         let mut rgb = false;
         for (kind, data) in chunks {
             let (slot, name) = match &kind {
-                b"IDAT" | b"fdAT" | b"IEND" => break,
+                b"IDAT" | b"IEND" => break,
                 b"IHDR" => {
                     rgb = matches!(data.get(9), Some(2 | 3 | 6));
                     continue;
@@ -424,7 +424,13 @@ fn animation_profile(configuration: &[u8], packet: &[u8]) -> Result<Option<Profi
             ));
         }
     }
-    Profile::of(chunks(configuration).chain(chunks(packet)))
+    // Only the animation decoder reads fdAT as picture data. In an independent
+    // PNG picture FFmpeg still reads colour chunks up to IDAT.
+    Profile::of(
+        chunks(configuration)
+            .chain(chunks(packet))
+            .take_while(|(kind, _)| kind != b"fdAT"),
+    )
 }
 
 /// The gamma an animated PNG states before the data of its first frame. FFmpeg's reader of
