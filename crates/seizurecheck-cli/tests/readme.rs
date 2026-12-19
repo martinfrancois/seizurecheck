@@ -36,16 +36,18 @@ fn first_column(readme: &str, heading: &str) -> BTreeSet<String> {
         .skip_while(|line| !line.starts_with('|'))
         .take_while(|line| line.starts_with('|'))
         .skip(2)
-        .map(|row| {
+        .flat_map(|row| {
             let cell = row
                 .split('|')
                 .nth(1)
                 .expect("a row has a first cell")
                 .trim();
-            let cell = cell.trim_matches('`');
-            cell.split_once(" <")
-                .map_or(cell, |(name, _)| name)
-                .to_owned()
+            cell.split(", ").map(|item| {
+                let name = item.trim_matches('`');
+                name.split_once(" <")
+                    .map_or(name, |(flag, _)| flag)
+                    .to_owned()
+            })
         })
         .collect()
 }
@@ -59,8 +61,15 @@ fn the_option_table_names_every_option_of_the_help_and_no_other() {
         .1
         .lines()
         .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.trim_start().strip_prefix("--"))
-        .map(|rest| format!("--{}", rest.split([' ', '<']).next().unwrap_or_default()))
+        .flat_map(|line| {
+            assert!(
+                line.trim_start().starts_with('-'),
+                "piped help wrapped at {line:?}"
+            );
+            line.split_whitespace()
+                .take_while(|word| word.starts_with('-'))
+        })
+        .map(|word| word.trim_end_matches(',').to_owned())
         .collect();
     assert!(options.contains("--standard"), "{help}");
 
