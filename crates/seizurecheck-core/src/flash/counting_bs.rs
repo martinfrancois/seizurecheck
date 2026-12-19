@@ -6277,6 +6277,89 @@ impl BitSlicedBand {
             }
         }
     }
+
+    /// Whether any pixel in this band has at least `self_place + 1` runs in
+    /// `[target_wf..=target_frame]` in `self` (or `self_parent`) and at least one run in
+    /// `[target_wf..=target_frame]` in `other` (or `other_parent`).
+    pub(crate) fn has_overlap_in_window_at(
+        &self,
+        self_parent: Option<(&Self, &[u64])>,
+        other: &Self,
+        other_parent: Option<(&Self, &[u64])>,
+        self_place: usize,
+        target_frame: FrameNumber,
+        target_wf: FrameNumber,
+    ) -> bool {
+        if target_wf > target_frame {
+            return false;
+        }
+        let num_blocks = self.num_blocks;
+        let needed = u8::try_from(self_place + 1).expect("place + 1 fits u8");
+        for blk in 0..num_blocks {
+            let red_band = match other_parent {
+                Some((parent, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => parent,
+                _ => other,
+            };
+            let r_tile = red_band.div_tile_blocks(blk);
+            let r_tblk = blk - r_tile * red_band.tile_blocks;
+            let r_bmp_word = r_tblk >> 6;
+            let r_bmp_bit = 1_u64 << (r_tblk & 63);
+            let mut red_mask = 0_u64;
+            for t in target_wf..=target_frame {
+                let slot = (t as usize) & BS_RING_MASK;
+                if red_band.slot_frame[slot] != t {
+                    continue;
+                }
+                let base_idx = r_tile * BS_RING_W + slot;
+                if (red_band.tile_has_start[base_idx * red_band.tile_bmp_words + r_bmp_word]
+                    & r_bmp_bit)
+                    == 0
+                {
+                    continue;
+                }
+                red_mask |= red_band.start_ring[base_idx * red_band.tile_blocks + r_tblk];
+                if red_mask == u64::MAX {
+                    break;
+                }
+            }
+            if red_mask == 0 {
+                continue;
+            }
+            let lum_band = match self_parent {
+                Some((parent, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => parent,
+                _ => self,
+            };
+            let l_tile = lum_band.div_tile_blocks(blk);
+            let l_tblk = blk - l_tile * lum_band.tile_blocks;
+            let l_bmp_word = l_tblk >> 6;
+            let l_bmp_bit = 1_u64 << (l_tblk & 63);
+            let mut counts = [0_u8; 64];
+            for t in target_wf..=target_frame {
+                let slot = (t as usize) & BS_RING_MASK;
+                if lum_band.slot_frame[slot] != t {
+                    continue;
+                }
+                let base_idx = l_tile * BS_RING_W + slot;
+                if (lum_band.tile_has_start[base_idx * lum_band.tile_bmp_words + l_bmp_word]
+                    & l_bmp_bit)
+                    == 0
+                {
+                    continue;
+                }
+                let mut m =
+                    lum_band.start_ring[base_idx * lum_band.tile_blocks + l_tblk] & red_mask;
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    counts[bit] = counts[bit].saturating_add(1);
+                    if counts[bit] >= needed {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 #[cfg(test)]

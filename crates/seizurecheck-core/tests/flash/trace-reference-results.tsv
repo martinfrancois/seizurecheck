@@ -702,14 +702,14 @@ nhk-jba-2020	broadcast_30fps_combo01/a007_001fb	pass
 nhk-jba-2020	broadcast_30fps_combo01/a008_002fr	pass
 nhk-jba-2020	broadcast_30fps_combo01/f001_001p	fail	red flash (rule 1 (1))
 nhk-jba-2020	broadcast_30fps_combo01/f002_002p	pass
-nhk-jba-2020	broadcast_30fps_combo01/f003_001fb	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f003_001fb	fail	luminance flash (rule 1 (3))	red flash (rule 1 (1))
 nhk-jba-2020	broadcast_30fps_combo01/f004_001fr	fail	red flash (rule 1 (1))
 nhk-jba-2020	broadcast_30fps_combo01/f004_002p	pass
-nhk-jba-2020	broadcast_30fps_combo01/f005_002fb	fail	red flash (rule 1 (1))
-nhk-jba-2020	broadcast_30fps_combo01/f006_001fl	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f005_002fb	fail	luminance flash (rule 1 (3))	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f006_001fl	fail	luminance flash (rule 1 (3))	red flash (rule 1 (1))
 nhk-jba-2020	broadcast_30fps_combo01/f006_002fr	fail	red flash (rule 1 (1))
 nhk-jba-2020	broadcast_30fps_combo01/f007_001p	fail	red flash (rule 1 (1))
-nhk-jba-2020	broadcast_30fps_combo01/f008_002fl	fail	red flash (rule 1 (1))
+nhk-jba-2020	broadcast_30fps_combo01/f008_002fl	fail	luminance flash (rule 1 (3))	red flash (rule 1 (1))
 nhk-jba-2020	broadcast_30fps_inf01/a006f026_f003co023	pass
 nhk-jba-2020	broadcast_30fps_inf01/a008f014_f005cs015	pass
 nhk-jba-2020	broadcast_30fps_inf01/f001c024_f002cs027	pass
