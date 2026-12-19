@@ -78,7 +78,7 @@ headers describe the colours alike.
   keeps `gAMA`. With `sRGB` and a gamma of 45,455, `populate_avctx_color_fields` gives
   the first frame the sRGB curve and the next one gamma 2.2. The decoder keeps the
   first frame's four colour tags for every frame of that animation
-  ([#424](https://github.com/martinfrancois/seizurecheck/issues/424)).
+  ([issue 424, changing colour tags in an animated PNG](https://github.com/martinfrancois/seizurecheck/issues/424)).
 * Motion JPEG: the decoder looks for the comment `CS=ITU601` in every picture. FFmpeg's encoder
   writes it in narrow-range pictures, and FFmpeg's decoder takes it as the narrow range for that
   picture and every later one (`mjpeg_decode_com` in `libavcodec/mjpegdec.c`), so a full-range
