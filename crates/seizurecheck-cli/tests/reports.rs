@@ -870,6 +870,26 @@ const PROFILE: &[u8] = &[
     b'x', 0, 0, 0x78, 0x01, 0x01, 0x01, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x01, 0x00, 0x01,
 ];
 
+/// FFmpeg gives the second picture a transfer of bt470m for this gamma, even
+/// though the header's colour description applies to the whole animation.
+#[test]
+fn an_animated_png_keeps_its_header_colours_beside_gamma_2_2() {
+    let test = "an_animated_png_keeps_its_header_colours_beside_gamma_2_2";
+    for colour in [
+        ColourChunks::Chunks(&[(b"sRGB", &[0]), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+        ColourChunks::Chunks(&[(b"cICP", &[1, 13, 0, 1]), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+        ColourChunks::Chunks(&[(b"iCCP", PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
+    ] {
+        let (_, report) = flash_between_greys(test, [0, 94], colour);
+        assert_eq!(
+            report["video"]["colour"]["transfer"], "iec61966-2-1",
+            "{colour:?}"
+        );
+        assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["fail"; 4]);
+        assert_eq!(verdicts(&report, &OFCOM_TABLE_RULE_SETS), ["fail"; 2]);
+    }
+}
+
 /// An `sRGB`, a `cICP` or an `iCCP` chunk comes before a `gAMA` chunk in the order of the PNG
 /// specification (Third Edition, 4.3), in FFmpeg and in the browsers. The first two give the
 /// frames a transfer tag. A profile is not read, so such a file is read as sRGB
