@@ -55,11 +55,15 @@ between the two engines, and `CARGO_BUILD_JOBS` to limit parallel compiler jobs 
 machine. `SEIZURECHECK_TEST_MEMORY_MB` sets the memory the flash and pattern tests of the core
 analyse within. Unset, a single test command uses 1.8 GB, and the complete check takes a limit
 from the processors and the free memory of the machine and prints it;
-[Testing](testing.md#tests-give-the-same-result-everywhere) says what the limit does. `SEIZURECHECK_WRITE_SCHEMA`, `SEIZURECHECK_WRITE_EXAMPLE_JSON` and
-`SEIZURECHECK_WRITE_EXAMPLE_HTML` make the report crate's tests write their pinned files again;
-[Testing](testing.md#pinned-outputs-of-the-report-crate) says when. `ci/run` passes each of these
-variables into the container, and a test of `xtask` fails when a test program under
-`crates/*/tests` names a `SEIZURECHECK_` variable that `ci/run` does not pass.
+[Testing](testing.md#tests-give-the-same-result-everywhere) says what the limit does.
+
+The complete check refuses to run if any `SEIZURECHECK_WRITE_*` variable is set, even to an
+empty value. Recording during the check would overwrite the files the tests compare against.
+Set `SEIZURECHECK_WRITE_SCHEMA`, `SEIZURECHECK_WRITE_EXAMPLE_JSON` or
+`SEIZURECHECK_WRITE_EXAMPLE_HTML` only for the
+[test command that records the file](testing.md#pinned-outputs-of-the-report-crate).
+`ci/run` passes these variables into the container. A test of `xtask` fails when a test program
+under `crates/*/tests` names a `SEIZURECHECK_` variable that `ci/run` does not pass.
 
 The downloads go to `seizurecheck-ci-cargo`, which all checkouts share. The build output goes to a
 volume per checkout, `seizurecheck-ci-target-<checksum of the checkout's path>`, because two checkouts
@@ -83,8 +87,8 @@ The checks, in the order `ci/check.sh` runs them:
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh` and its tests, the script that generates the decoder fixtures, the Trace vendoring script and the three scripts of the README's demo |
-| The issue script's corrections and audit | `bats ci/tests`, against a stand-in for `gh` that answers from the issues each test writes |
+| Shell script lint | `shellcheck` on the scripts in `ci/` and their tests, the script that generates the decoder fixtures, the Trace vendoring script and the three scripts of the README's demo |
+| CI scripts | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline --require-all check` |

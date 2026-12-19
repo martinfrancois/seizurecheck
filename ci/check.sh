@@ -90,8 +90,8 @@ portable_checks() {
   step cargo deny --locked check
   step third_party_is_current
   step actionlint
-  step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh ci/passed-run.sh \
-    ci/tests/gh ci/tests/*.bats \
+  step shellcheck ci/check.sh ci/check-environment.sh ci/run ci/in-container.sh ci/issue.sh \
+    ci/passed-run.sh ci/tests/gh ci/tests/*.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
     crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh
@@ -346,6 +346,7 @@ if [ "${1:-}" = parts ]; then
   exit 0
 fi
 
+ci/check-environment.sh
 part="${2:-}"
 # At most two digits, so that the comparison cannot overflow.
 if [ -n "$part" ] &&

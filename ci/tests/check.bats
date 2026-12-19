@@ -11,6 +11,7 @@ setup() {
   export -f cargo
   export CARGO_CALLS="$BATS_TEST_TMPDIR/cargo-calls"
   export CARGO_TARGET_DIR="$BATS_TEST_TMPDIR/target"
+  export SEIZURECHECK_CONTAINER_ENGINE=echo
   export SEIZURECHECK_TEST_MEMORY_MB=1800
   unset SEIZURECHECK_FOOTAGE
 }
@@ -19,6 +20,22 @@ part() {
   : >"$CARGO_CALLS"
   run bash "$check" platform "$@"
   [ "$status" -eq 0 ]
+}
+
+@test "the complete check refuses recording before the image build or the first test" {
+  for setting in SEIZURECHECK_WRITE_SCHEMA=1 SEIZURECHECK_WRITE_NEW=; do
+    run -1 env "$setting" "$BATS_TEST_DIRNAME/../run"
+    [[ "$output" == *"${setting%=*}"* && "$output" != *"build "* ]]
+    run -1 env "$setting" bash "$check" platform remainder
+    [[ "$output" == *"${setting%=*}"* ]]
+    [ ! -e "$CARGO_CALLS" ]
+  done
+}
+
+@test "a focused test still receives the schema recording variable" {
+  run -0 env SEIZURECHECK_WRITE_SCHEMA=1 "$BATS_TEST_DIRNAME/../run" cargo test -p seizurecheck-report --test schema
+  [[ "$output" == *"--env SEIZURECHECK_WRITE_SCHEMA "* ]]
+  [[ "$output" == *"ci/in-container.sh cargo test -p seizurecheck-report --test schema" ]]
 }
 
 @test "Windows runs the complete generated-fixture package in part 1" {
