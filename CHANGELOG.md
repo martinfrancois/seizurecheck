@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.3.0](https://github.com/martinfrancois/seizurecheck/compare/v0.2.1...v0.3.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** check to the end of the file when --to is after it ([#711](https://github.com/martinfrancois/seizurecheck/issues/711))
+
+### Features
+
+* **cli:** check to the end of the file when --to is after it ([#711](https://github.com/martinfrancois/seizurecheck/issues/711)) ([4dc94c4](https://github.com/martinfrancois/seizurecheck/commit/4dc94c4a76a06671fe1366c413cd942f7cb2f266))
+* **decode:** read raw DV files ([#739](https://github.com/martinfrancois/seizurecheck/issues/739)) ([2f9025b](https://github.com/martinfrancois/seizurecheck/commit/2f9025bdeb7c9869be68f62f837428e9eb70863d))
+* **report:** say how to change a video so each kind of failure passes ([#712](https://github.com/martinfrancois/seizurecheck/issues/712)) ([a2fdf25](https://github.com/martinfrancois/seizurecheck/commit/a2fdf258743a29397a108969321dade0b676ecab))
+* **report:** say that a WCAG 2.3.1 pass is Level A only and that 2.3.2 and 2.2.2 are not checked ([#708](https://github.com/martinfrancois/seizurecheck/issues/708)) ([4b0e1d6](https://github.com/martinfrancois/seizurecheck/commit/4b0e1d6cf2e1ac0ea7eaf81bbaa88a94c7037a33))
+
+
+### Bug Fixes
+
+* **cli:** refuse a report path that takes no file before reading the video ([#710](https://github.com/martinfrancois/seizurecheck/issues/710)) ([2142135](https://github.com/martinfrancois/seizurecheck/commit/21421359b6dcf93679c7edd78f04e921876b12d8))
+* **cli:** say how to get the stills when the motion note has no HTML report to point at ([#725](https://github.com/martinfrancois/seizurecheck/issues/725)) ([ea2cda7](https://github.com/martinfrancois/seizurecheck/commit/ea2cda7aa907a7bce57f2f00d07e6a2f847edb25))
+* **cli:** show overall progress through replay and report writing ([#754](https://github.com/martinfrancois/seizurecheck/issues/754)) ([82337e6](https://github.com/martinfrancois/seizurecheck/commit/82337e69d8cc7f860a058c9a0bd3be6fb0e86e73)), closes [#704](https://github.com/martinfrancois/seizurecheck/issues/704)
+* **cli:** write a report whose path is over 260 characters on Windows ([#737](https://github.com/martinfrancois/seizurecheck/issues/737)) ([291d60f](https://github.com/martinfrancois/seizurecheck/commit/291d60f3fe21a35caa8999ce8c652e4437da52e5))
+* **core:** check replay end times and release the picture window on handoff ([31f3709](https://github.com/martinfrancois/seizurecheck/commit/31f3709cf95c54d9793ba8b5109009d69a83e02e))
+* **core:** preserve time base errors and active external replay ([a97a46e](https://github.com/martinfrancois/seizurecheck/commit/a97a46edff1ac2515e58b14780e12a60c18239c9))
+* **core:** verify replay samples and honor retention across feed calls ([311c577](https://github.com/martinfrancois/seizurecheck/commit/311c577496433be77c1291f83967303dac23a512))
+* **decode:** keep missing H.264 frames classified as damage ([d1d8408](https://github.com/martinfrancois/seizurecheck/commit/d1d8408064fb6b8fae942da2de390cc32451ef4d))
+* **decode:** refuse a PNG file that holds a second PNG after the first ([#706](https://github.com/martinfrancois/seizurecheck/issues/706)) ([033bf5b](https://github.com/martinfrancois/seizurecheck/commit/033bf5b0fab47b9da48c5d57216eb48f63bc2ce8))
+* **pattern:** return scan buffers before reusing a worker slot ([51200e1](https://github.com/martinfrancois/seizurecheck/commit/51200e1c7d0827308d4e2167a9c08fc43177b06e))
+* **report:** name the count that starts the NHK/JBA relaxed tier ([#726](https://github.com/martinfrancois/seizurecheck/issues/726)) ([cbe554d](https://github.com/martinfrancois/seizurecheck/commit/cbe554d320e69a155919db855123c28cf0343a98))
+
+
+### Performance Improvements
+
+* cut 1080p all-six feature-film runtime to under 15 minutes ([#732](https://github.com/martinfrancois/seizurecheck/issues/732)) ([6643b6b](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b))
+* cut 1080p Ofcom feature-film runtime by &gt;3x to under 15 minutes ([#723](https://github.com/martinfrancois/seizurecheck/issues/723)) ([9ff8f27](https://github.com/martinfrancois/seizurecheck/commit/9ff8f27a1414ef927988f7f92dde9b4ab7919e56))
+* **flash:** check groups of synchrony windows before individual positions ([e158b43](https://github.com/martinfrancois/seizurecheck/commit/e158b43f5588c79acabd4dbd6f89752206e08e2c))
+* share flash measurements and limit pattern replay on long videos ([89c1fcc](https://github.com/martinfrancois/seizurecheck/commit/89c1fcc9741e765b0cfc27950b3d0e4fad9e6b97))
+
 ## [0.2.1](https://github.com/martinfrancois/seizurecheck/compare/v0.2.0...v0.2.1) (2026-12-11)
 
 
