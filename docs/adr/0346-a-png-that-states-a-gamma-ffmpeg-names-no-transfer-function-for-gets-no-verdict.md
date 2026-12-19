@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A PNG that states a gamma FFmpeg names no transfer function for gets no verdict
 
+Narrowed by [ADR 0424](0424-png-icc-profiles-are-recognised-by-their-contents.md)
+for PNG files whose embedded ICC profile determines the colours.
+
 ## Context and Problem Statement
 
 A `gAMA` chunk holds a gamma times 100,000. FFmpeg 9.0.3 names a transfer function for four

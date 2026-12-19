@@ -230,7 +230,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0346](adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
   a PNG whose `gAMA` chunk states a gamma FFmpeg names no transfer function for, such as
   1 / 1.8, gets no verdict instead of the sRGB reading, and so does one with two `gAMA` chunks
-  or with one that is not four bytes long
+  or with one that is not four bytes long, narrowed by ADR 0424
+- [ADR 0424](adr/0424-png-icc-profiles-are-recognised-by-their-contents.md):
+  recognise the embedded sRGB and Display P3 profiles of Compact ICC Profiles v4 by their
+  contents and refuse other profiles by name when they determine the colours
 - [ADR 0278](adr/0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 keeps independent colour tags,
   native-white SDR/PQ measurements and an explicit HLG analysis refusal
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR

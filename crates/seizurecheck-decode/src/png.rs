@@ -14,6 +14,11 @@
 
 use std::fmt;
 
+use ffmpeg_next::color;
+use sha3::{Digest as _, Sha3_256};
+
+use crate::colour::{Tag, Tags};
+
 /// The chunks that state colours or that keep FFmpeg from reading a `gAMA` chunk.
 const COLOUR_CHUNKS: [&[u8; 4]; 5] = [b"cICP", b"iCCP", b"sRGB", b"cHRM", b"gAMA"];
 
@@ -35,6 +40,8 @@ pub(crate) struct ColourChunks {
     /// The gamma the first picture states, see [`stated_gamma`]. The pictures of a stream that
     /// is read have the same colour chunks on the same side of their data.
     gamma: StatedGamma,
+    /// The embedded profile of the first picture, if any.
+    pub(crate) profile: Option<Profile>,
 }
 
 impl Default for ColourChunks {
@@ -43,6 +50,7 @@ impl Default for ColourChunks {
             first: None,
             mixed: None,
             gamma: Ok(None),
+            profile: None,
         }
     }
 }
@@ -87,9 +95,12 @@ impl ColourChunks {
         let Some(chunks) = colour_chunks(data) else {
             return self.check();
         };
-        if self.first.is_none() {
-            self.gamma =
-                after_the_signature(data).map_or(Ok(None), |rest| stated_gamma(self::chunks(rest)));
+        if self.first.is_none()
+            && let Some(rest) = after_the_signature(data)
+        {
+            let header = self::chunks(rest);
+            self.profile = Profile::of(header.clone());
+            self.gamma = stated_gamma(header);
         }
         let first = self.first.get_or_insert_with(|| chunks.clone());
         if *first != chunks && self.mixed.is_none() {
@@ -168,6 +179,86 @@ fn chunks(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> + Clone {
         rest = after.get(4..).unwrap_or_default();
         Some((*kind, body))
     })
+}
+
+/// The name in a PNG's `iCCP` chunk labels the profile in diagnostics. It says nothing
+/// about the primaries or curve. FFmpeg puts the decompressed bytes on the frame.
+#[derive(Debug)]
+pub(crate) struct Profile {
+    name: String,
+    cicp: bool,
+    rgb: bool,
+}
+
+impl Profile {
+    fn of<'a>(chunks: impl Iterator<Item = ([u8; 4], &'a [u8])> + Clone) -> Option<Self> {
+        let header = chunks.take_while(|(kind, _)| !matches!(kind, b"IDAT" | b"IEND"));
+        let (_, data) = header.clone().find(|(kind, _)| kind == b"iCCP")?;
+        // PNG 3, 11.3.2.3 gives the name up to 79 Latin-1 bytes. It need not be UTF-8.
+        let name = data
+            .iter()
+            .copied()
+            .take(79)
+            .take_while(|&b| b != 0)
+            .map(char::from)
+            .collect();
+        let cicp = header.clone().any(|(kind, _)| &kind == b"cICP");
+        let rgb = header
+            .filter(|(kind, _)| kind == b"IHDR")
+            .any(|(_, body)| matches!(body.get(9), Some(2 | 3 | 6)));
+        Some(Self { name, cicp, rgb })
+    }
+
+    /// The two profiles use the sRGB curve. Any other curve needs its own evidence.
+    /// See `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`.
+    pub(crate) fn tags(&self, tags: Tags, bytes: Option<&[u8]>) -> Result<Tags, String> {
+        // FFmpeg supplies cICP tags in place of the profile. Never fill missing ones
+        // from the rule for an untagged file when the file also states a profile.
+        if self.cicp
+            && tags.primaries != Tag::Named(color::Primaries::Unspecified)
+            && tags.transfer != Tag::Named(color::TransferCharacteristic::Unspecified)
+            && tags.range != Tag::Named(color::Range::Unspecified)
+        {
+            return Ok(tags);
+        }
+        let Some(primaries) = bytes.filter(|_| self.rgb).and_then(profile_primaries) else {
+            return Err(format!(
+                "the PNG has an unsupported ICC profile named {:?}. Convert the image to sRGB \
+                 and export it with an sRGB chunk",
+                self.name
+            ));
+        };
+        Ok(Tags {
+            primaries: Tag::Named(primaries),
+            transfer: Tag::Named(color::TransferCharacteristic::IEC61966_2_1),
+            space: Tag::Named(color::Space::RGB),
+            range: Tag::Named(color::Range::JPEG),
+        })
+    }
+}
+
+/// SHA3-256 over the entire decompressed Compact ICC Profiles v4 file. Both files
+/// have 480 bytes. Skip hashing anything larger.
+fn profile_primaries(bytes: &[u8]) -> Option<color::Primaries> {
+    const SRGB: [u8; 32] = [
+        0x2b, 0xd3, 0x57, 0xe1, 0x8c, 0x4a, 0xfc, 0xe5, 0xfd, 0x84, 0x7e, 0x61, 0x04, 0x14, 0x40,
+        0xf9, 0x08, 0xcb, 0xe3, 0x7c, 0xe5, 0x74, 0xce, 0x52, 0xb0, 0x32, 0x42, 0x75, 0x6a, 0x42,
+        0x47, 0xc7,
+    ];
+    const DISPLAY_P3: [u8; 32] = [
+        0x92, 0xcf, 0x43, 0xcc, 0x54, 0x39, 0xde, 0xef, 0x73, 0x54, 0x2b, 0xb2, 0xe4, 0x32, 0xac,
+        0x02, 0x41, 0x76, 0x6c, 0x58, 0x4d, 0xc9, 0xee, 0x12, 0xda, 0x3a, 0x11, 0xd4, 0x9d, 0x8d,
+        0xe6, 0xdb,
+    ];
+    if bytes.len() != 480 {
+        return None;
+    }
+    let digest: [u8; 32] = Sha3_256::digest(bytes).into();
+    match digest {
+        SRGB => Some(color::Primaries::BT709),
+        DISPLAY_P3 => Some(color::Primaries::SMPTE432),
+        _ => None,
+    }
 }
 
 /// A gamma as a `gAMA` chunk stores it: the gamma times 100,000, so 45,455 for 1 / 2.2.
@@ -255,25 +346,30 @@ pub(crate) fn stated_gamma<'a>(
 /// (`apng_read_header` and `apng_read_packet` in `libavformat/apngdec.c`). A `gAMA` chunk counts
 /// in either place, for FFmpeg's decoder as for libpng. No frame comes before the first packet.
 #[derive(Debug)]
-pub(crate) struct AnimationGamma {
+pub(crate) struct AnimationHeader {
     /// The chunks of the configuration, until the first packet has come.
     configuration: Option<Vec<u8>>,
     stated: StatedGamma,
+    /// The profile before the first frame's picture data.
+    pub(crate) profile: Option<Profile>,
 }
 
-impl AnimationGamma {
+impl AnimationHeader {
     /// `configuration` is the chunks before the first frame.
     pub(crate) fn new(configuration: &[u8]) -> Self {
         Self {
             configuration: Some(configuration.to_vec()),
             stated: Ok(None),
+            profile: None,
         }
     }
 
     /// Reads a packet, which holds one frame, and gives the gamma stated up to it.
     pub(crate) fn packet(&mut self, data: &[u8]) -> StatedGamma {
         if let Some(configuration) = self.configuration.take() {
-            self.stated = stated_gamma(chunks(&configuration).chain(chunks(data)));
+            let header = chunks(&configuration).chain(chunks(data));
+            self.profile = Profile::of(header.clone());
+            self.stated = stated_gamma(header);
         }
         self.stated
     }
@@ -612,38 +708,38 @@ mod tests {
 
     #[test]
     fn an_animated_png_states_its_gamma_before_or_after_the_first_fctl_chunk() {
-        let mut before = AnimationGamma::new(&header(&[gamma(55_556)]));
+        let mut before = AnimationHeader::new(&header(&[gamma(55_556)]));
         assert_eq!(before.packet(&first_packet(&[])), Ok(Some(Gamma(55_556))));
         assert_eq!(before.gamma(), Ok(Some(Gamma(55_556))));
 
-        let mut after = AnimationGamma::new(&header(&[]));
+        let mut after = AnimationHeader::new(&header(&[]));
         assert_eq!(
             after.packet(&first_packet(&[gamma(55_556)])),
             Ok(Some(Gamma(55_556)))
         );
         assert_eq!(after.gamma(), Ok(Some(Gamma(55_556))));
 
-        let mut both = AnimationGamma::new(&header(&[gamma(45_455)]));
+        let mut both = AnimationHeader::new(&header(&[gamma(45_455)]));
         assert_eq!(
             both.packet(&first_packet(&[gamma(55_556)])),
             Err(UnreadGamma::Several)
         );
         assert_eq!(both.gamma(), Err(UnreadGamma::Several));
 
-        let mut profile = AnimationGamma::new(&header(&[chunk(*b"iCCP", b"x\0\0")]));
+        let mut profile = AnimationHeader::new(&header(&[chunk(*b"iCCP", b"x\0\0")]));
         assert_eq!(profile.packet(&first_packet(&[gamma(55_556)])), Ok(None));
         assert_eq!(profile.gamma(), Ok(None));
     }
 
     #[test]
     fn a_gama_chunk_of_a_later_frame_of_an_animated_png_states_nothing() {
-        let mut animation = AnimationGamma::new(&header(&[]));
+        let mut animation = AnimationHeader::new(&header(&[]));
         assert_eq!(animation.packet(&first_packet(&[])), Ok(None));
         assert_eq!(animation.packet(&first_packet(&[gamma(55_556)])), Ok(None));
         assert_eq!(animation.gamma(), Ok(None));
 
         let mut data_in_the_configuration =
-            AnimationGamma::new(&[header(&[]), chunk(*b"IDAT", &[1])].concat());
+            AnimationHeader::new(&[header(&[]), chunk(*b"IDAT", &[1])].concat());
         assert_eq!(
             data_in_the_configuration.packet(&first_packet(&[gamma(55_556)])),
             Ok(None)
