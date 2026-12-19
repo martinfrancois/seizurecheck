@@ -39,14 +39,18 @@ broadcasts read-only, for the test that checks them; see
 `SEIZURECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds `cargo xtask real-footage --offline --require-all check`. It compares the verdicts and report
 digests of the 24 harmless clips and four flashing files with the pinned ones. A missing manifest
-or selected clip fails the check. Where the free memory holds the tests, their memory limit but at least
-3,000 MB, and 8,600 MB more, it starts before the tests and runs beside them, its output follows
-the smoke test, and a step that fails before its end stops it; elsewhere it runs after the smoke
-test ([ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)).
-[Real footage](../reference-set/real-footage.md#running-it) says how long it took. Fill the
-directory once with
-`SEIZURECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage check`; see
-[Real footage](../reference-set/real-footage.md).
+or selected clip fails the check. If free memory covers the test budget (at least 3,000 MB)
+plus 8,600 MB, the footage check runs alongside the tests and prints its output after the smoke
+test. A failure in an earlier step stops it. Otherwise it runs after the smoke test.
+[ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)
+
+On a fresh checkout, fetch FFmpeg before filling the footage directory. See
+[Real footage](../reference-set/real-footage.md#running-it) for the downloads and run times.
+
+```sh
+ci/run cargo xtask fetch-ffmpeg
+SEIZURECHECK_FOOTAGE=/path/to/directory ci/run cargo xtask real-footage check
+```
 
 `ci/run` needs `podman` or `docker` and nothing else. It keeps Cargo's downloads, the build output
 and the FFmpeg libraries in named volumes, so the checkout stays clean, a second run is fast, and
