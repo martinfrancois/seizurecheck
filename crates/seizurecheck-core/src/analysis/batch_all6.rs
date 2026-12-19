@@ -12349,17 +12349,18 @@ mod tests {
         use crate::analysis::Limit;
         use crate::rule_set::{FlashKind, RuleSetId};
 
-        let format = test_format(160, 64);
         let time_base = TimeBase::new(1, 20).expect("20 fps");
-        for inside in [true, false] {
+        for (width, inside) in [(160, true), (160, false), (128, true), (128, false)] {
+            let format = test_format(width, 64);
+            let half = width / 2;
             // Seven changes in the left half at 12, 14, ..., 24. At 24 the window
             // starts at 5. The red patch at 5 is gone by 27, before a second red
             // patch at 36 advances the same pixels' packed history in this batch.
             let frames: Vec<_> = (0..44)
                 .map(|i| {
                     make_ycbcr_frame(format, i, time_base, |row, col| {
-                        let left = col < 80;
-                        if matches!(i, 5 | 36) && row < 8 && col % 80 < 8 && left == inside {
+                        let left = col < half;
+                        if matches!(i, 5 | 36) && row < 8 && col % half < 8 && left == inside {
                             return (53, 108, 216);
                         }
                         let bright = left && i >= 12 && (i >= 24 || i % 4 < 2);
@@ -12407,7 +12408,15 @@ mod tests {
                     })
                     .expect("feed");
                 if range.start == 23 {
-                    assert_eq!(parallel.primary_mut().max_committed_all6_batch, 20);
+                    let primary = parallel.primary_mut();
+                    assert_eq!(primary.max_committed_all6_batch, 20);
+                    assert_eq!(
+                        primary
+                            .countings
+                            .iter()
+                            .any(|stage| stage.counter.is_bitsliced()),
+                        width == 128
+                    );
                 }
             }
             parallel.replay_recent(None, |_, _| {});
@@ -12417,7 +12426,7 @@ mod tests {
                 }
             }
             let actual = parallel.finish(None).expect("finish").expect("resolved");
-            assert_eq!(actual, expected, "inside = {inside}");
+            assert_eq!(actual, expected, "width = {width}, inside = {inside}");
         }
     }
 
