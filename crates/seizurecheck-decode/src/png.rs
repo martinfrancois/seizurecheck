@@ -40,8 +40,8 @@ pub(crate) struct ColourChunks {
     /// The gamma the first picture states, see [`stated_gamma`]. The pictures of a stream that
     /// is read have the same colour chunks on the same side of their data.
     gamma: StatedGamma,
-    /// The embedded profile of the first picture, if any.
-    pub(crate) profile: Option<Profile>,
+    /// The first picture's profile, if any, or the reason its colour chunks are invalid.
+    pub(crate) profile: Result<Option<Profile>, String>,
 }
 
 impl Default for ColourChunks {
@@ -50,7 +50,7 @@ impl Default for ColourChunks {
             first: None,
             mixed: None,
             gamma: Ok(None),
-            profile: None,
+            profile: Ok(None),
         }
     }
 }
@@ -188,19 +188,40 @@ fn chunks(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> + Clone {
 pub(crate) enum Profile {
     Single { name: String, rgb: bool },
     WithCicp(String),
-    Refused(String),
 }
 
 impl Profile {
-    fn of<'a>(chunks: impl Iterator<Item = ([u8; 4], &'a [u8])> + Clone) -> Option<Self> {
-        let header = chunks.take_while(|(kind, _)| !matches!(kind, b"IDAT" | b"IEND"));
-        let mut profiles = header.clone().filter(|(kind, _)| kind == b"iCCP");
-        let (_, data) = profiles.next()?;
-        if profiles.next().is_some() {
-            return Some(Self::Refused(
-                "the PNG has more than one iCCP chunk before its picture data".to_owned(),
-            ));
+    /// Check the chunks that override gamma even when there is no profile.
+    fn of<'a>(chunks: impl Iterator<Item = ([u8; 4], &'a [u8])>) -> Result<Option<Self>, String> {
+        let (mut profile, mut cicp, mut intent) = (None, None, None);
+        let mut rgb = false;
+        for (kind, data) in chunks {
+            let (slot, name) = match &kind {
+                b"IDAT" | b"fdAT" | b"IEND" => break,
+                b"IHDR" => {
+                    rgb = matches!(data.get(9), Some(2 | 3 | 6));
+                    continue;
+                }
+                b"iCCP" => (&mut profile, "iCCP"),
+                b"cICP" => (&mut cicp, "cICP"),
+                b"sRGB" => (&mut intent, "sRGB"),
+                _ => continue,
+            };
+            if slot.replace(data).is_some() {
+                return Err(format!(
+                    "the PNG has more than one {name} chunk before its picture data"
+                ));
+            }
         }
+        if let Some(data) = cicp {
+            check_cicp(data)?;
+        }
+        if let Some(data) = intent {
+            check_srgb(data)?;
+        }
+        let Some(data) = profile else {
+            return Ok(None);
+        };
         // PNG 3, 11.3.2.3 gives the name up to 79 Latin-1 bytes. It need not be UTF-8.
         let name = data
             .iter()
@@ -209,44 +230,17 @@ impl Profile {
             .take_while(|&b| b != 0)
             .map(char::from)
             .collect();
-        let mut descriptions = header.clone().filter(|(kind, _)| kind == b"cICP");
-        if let Some((_, data)) = descriptions.next() {
-            if descriptions.next().is_some() {
-                return Some(Self::Refused(
-                    "the PNG has more than one cICP chunk before its picture data".to_owned(),
-                ));
-            }
-            return Some(Self::with_cicp(name, data));
-        }
-        let rgb = header
-            .filter(|(kind, _)| kind == b"IHDR")
-            .any(|(_, body)| matches!(body.get(9), Some(2 | 3 | 6)));
-        Some(Self::Single { name, rgb })
-    }
-
-    /// FFmpeg reads a missing byte as zero and reports RGB even for a nonzero matrix.
-    fn with_cicp(name: String, data: &[u8]) -> Self {
-        match data {
-            [_, _, 0, 0 | 1] => Self::WithCicp(name),
-            [_, _, 0, range] => Self::Refused(format!(
-                "the cICP chunk of the PNG states range {range}, where PNG allows only 0 or 1"
-            )),
-            [_, _, matrix, _] => Self::Refused(format!(
-                "the cICP chunk of the PNG states matrix {matrix}, where PNG requires the identity matrix (0)"
-            )),
-            _ => Self::Refused(format!(
-                "the cICP chunk of the PNG holds {} {}, where a colour description takes 4",
-                data.len(),
-                if data.len() == 1 { "byte" } else { "bytes" }
-            )),
-        }
+        Ok(Some(if cicp.is_some() {
+            Self::WithCicp(name)
+        } else {
+            Self::Single { name, rgb }
+        }))
     }
 
     /// The two profiles use the sRGB curve. Any other curve needs its own evidence.
     /// See `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`.
     pub(crate) fn tags(&self, tags: Tags, bytes: Option<&[u8]>) -> Result<Tags, String> {
         let (name, rgb) = match self {
-            Self::Refused(reason) => return Err(reason.clone()),
             Self::WithCicp(name) => {
                 if tags.primaries == Tag::Named(color::Primaries::Unspecified)
                     || tags.transfer == Tag::Named(color::TransferCharacteristic::Unspecified)
@@ -274,6 +268,38 @@ impl Profile {
             space: Tag::Named(color::Space::RGB),
             range: Tag::Named(color::Range::JPEG),
         })
+    }
+}
+
+/// FFmpeg reads a missing byte as zero and reports RGB even for a nonzero matrix.
+fn check_cicp(data: &[u8]) -> Result<(), String> {
+    match data {
+        [_, _, 0, 0 | 1] => Ok(()),
+        [_, _, 0, range] => Err(format!(
+            "the cICP chunk of the PNG states range {range}, where PNG allows only 0 or 1"
+        )),
+        [_, _, matrix, _] => Err(format!(
+            "the cICP chunk of the PNG states matrix {matrix}, where PNG requires the identity matrix (0)"
+        )),
+        _ => Err(format!(
+            "the cICP chunk of the PNG holds {} {}, where a colour description takes 4",
+            data.len(),
+            if data.len() == 1 { "byte" } else { "bytes" }
+        )),
+    }
+}
+
+/// FFmpeg sets its sRGB flag even when the rendering intent is absent.
+fn check_srgb(data: &[u8]) -> Result<(), String> {
+    match data {
+        [0..=3] => Ok(()),
+        [intent] => Err(format!(
+            "the sRGB chunk of the PNG states rendering intent {intent}, where PNG allows 0 to 3"
+        )),
+        _ => Err(format!(
+            "the sRGB chunk of the PNG holds {} bytes, where a rendering intent takes 1",
+            data.len()
+        )),
     }
 }
 
@@ -380,6 +406,27 @@ pub(crate) fn stated_gamma<'a>(
     Ok((scaled != 0 && !profile).then_some(Gamma(scaled)))
 }
 
+/// A separate default image puts `IDAT` in the configuration. FFmpeg continues
+/// reading colour chunks up to the first `fdAT`, on either side of the first `fcTL`.
+fn animation_profile(configuration: &[u8], packet: &[u8]) -> Result<Option<Profile>, String> {
+    let mut rest = chunks(configuration);
+    if rest.any(|(kind, _)| &kind == b"IDAT") {
+        for (kind, _) in rest.chain(chunks(packet)) {
+            let name = match &kind {
+                b"fdAT" | b"IEND" => break,
+                b"iCCP" => "an iCCP",
+                b"cICP" => "a cICP",
+                b"sRGB" => "an sRGB",
+                _ => continue,
+            };
+            return Err(format!(
+                "the animated PNG has {name} chunk after the default image and before the first animation frame"
+            ));
+        }
+    }
+    Profile::of(chunks(configuration).chain(chunks(packet)))
+}
+
 /// The gamma an animated PNG states before the data of its first frame. FFmpeg's reader of
 /// animated PNG hands on the chunks before the first `fcTL` chunk as the configuration of the
 /// stream, and the chunks from there to the picture data at the start of the first packet
@@ -390,8 +437,8 @@ pub(crate) struct AnimationHeader {
     /// The chunks of the configuration, until the first packet has come.
     configuration: Option<Vec<u8>>,
     stated: StatedGamma,
-    /// The profile before the first frame's picture data.
-    pub(crate) profile: Option<Profile>,
+    /// The animation's profile, if any, or the reason its colour chunks are invalid.
+    pub(crate) profile: Result<Option<Profile>, String>,
 }
 
 impl AnimationHeader {
@@ -400,16 +447,15 @@ impl AnimationHeader {
         Self {
             configuration: Some(configuration.to_vec()),
             stated: Ok(None),
-            profile: None,
+            profile: Ok(None),
         }
     }
 
     /// Reads a packet, which holds one frame, and gives the gamma stated up to it.
     pub(crate) fn packet(&mut self, data: &[u8]) -> StatedGamma {
         if let Some(configuration) = self.configuration.take() {
-            let header = chunks(&configuration).chain(chunks(data));
-            self.profile = Profile::of(header.clone());
-            self.stated = stated_gamma(header);
+            self.profile = animation_profile(&configuration, data);
+            self.stated = stated_gamma(chunks(&configuration).chain(chunks(data)));
         }
         self.stated
     }
@@ -744,6 +790,39 @@ mod tests {
             chunk(*b"IDAT", &[1]),
         ]
         .concat()
+    }
+
+    #[test]
+    fn no_colour_chunk_can_replace_the_description_after_a_separate_default_image() {
+        let configuration = [header(&[]), chunk(*b"IDAT", &[1])].concat();
+        let control = chunk(*b"fcTL", &[0; 26]);
+        let frame = chunk(*b"fdAT", &[0; 5]);
+        for (kind, name) in [
+            (*b"iCCP", "an iCCP"),
+            (*b"cICP", "a cICP"),
+            (*b"sRGB", "an sRGB"),
+        ] {
+            let late = chunk(kind, &[0]);
+            for (header, packet) in [
+                (
+                    [&configuration[..], &late].concat(),
+                    [&control[..], &frame].concat(),
+                ),
+                (
+                    configuration.clone(),
+                    [&control[..], &late, &frame].concat(),
+                ),
+            ] {
+                let mut animation = AnimationHeader::new(&header);
+                assert_eq!(animation.packet(&packet), Ok(None));
+                assert_eq!(
+                    animation.profile.unwrap_err(),
+                    format!(
+                        "the animated PNG has {name} chunk after the default image and before the first animation frame"
+                    )
+                );
+            }
+        }
     }
 
     #[test]

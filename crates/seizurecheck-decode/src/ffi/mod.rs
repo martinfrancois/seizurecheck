@@ -2109,6 +2109,9 @@ impl Source {
             PacketRule::Apng { header, .. } => &header.profile,
             _ => return Ok(tags),
         };
+        let profile = profile
+            .as_ref()
+            .map_err(|reason| self.not_read(reason.clone()))?;
         let tags = if let Some(profile) = profile {
             let data = frame.side_data(frame::side_data::Type::IccProfile);
             profile

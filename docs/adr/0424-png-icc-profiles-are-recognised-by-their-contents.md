@@ -47,12 +47,21 @@ primaries and `DisplayP3-v4.icc` uses P3-D65. Both use the sRGB curve and full r
 Keep those tags for every frame of an animated PNG. A usable `cICP` chunk still
 comes first, as in FFmpeg's `populate_avctx_color_fields` in `libavcodec/pngdec.c`.
 
-Before accepting `cICP` over an embedded profile, check the chunks before the
-picture data. Refuse a second `cICP` chunk. FFmpeg keeps the last one. Require
+Check the colour chunks before the picture data even when the PNG has no
+embedded profile. Refuse a second `cICP` chunk. FFmpeg keeps the last one. Require
 exactly four bytes, matrix 0 and range 0 or 1. FFmpeg reads a missing byte as
 zero, ignores extra bytes and warns about a nonzero matrix while returning RGB.
 A three-byte description would give every frame a narrow range the file never
 stated.
+
+Check that the PNG states at most one `sRGB` chunk with one rendering intent
+byte from 0 to 3. FFmpeg uses the sRGB curve even for an empty chunk, which
+would override the gamma that the file states.
+
+An animation can supply a separate default picture before its first frame.
+FFmpeg still reads colour chunks between them. A later profile can replace the
+bytes that go with the name in the header. Refuse an `iCCP`, `cICP` or `sRGB`
+chunk there before applying the first frame's tags to the animation.
 
 When a `cICP` chunk leaves the primaries, transfer function or range unspecified,
 FFmpeg still omits the ICC profile from the frame. Refuse the file and explain
