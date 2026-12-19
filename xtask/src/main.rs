@@ -641,7 +641,7 @@ mod tests {
     use regex::Regex;
     use yaml_rust2::{Yaml, YamlLoader};
 
-    use super::{BTreeMap, Observed, ffmpeg, footage, footage_run, repository, take_run};
+    use super::{BTreeMap, Observed, ffmpeg, footage, footage_run, observe, repository, take_run};
 
     /// The Rust files under `directory`, at any depth.
     fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -694,15 +694,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_whole_file_gives_its_ranges_their_verdicts_and_a_range_run_must_agree_with_it() {
+    fn storm_with_ranges() -> footage::Clip {
         let range = |from: &str, to: &str, own_run| footage::TimeRange {
             from: from.to_owned(),
             to: to.to_owned(),
             what: String::new(),
             own_run,
         };
-        let storm = footage::Clip {
+        footage::Clip {
             name: "storm.webm".to_owned(),
             kind: footage::Kind::Flashing,
             urls: Vec::new(),
@@ -710,7 +709,35 @@ mod tests {
             pixels: Some(1280 * 720),
             frames: None,
             time_ranges: vec![range("1", "3", true), range("40", "45", false)],
+        }
+    }
+
+    #[test]
+    fn only_a_manual_offline_run_skips_a_missing_selected_clip() {
+        let cache = tempfile::tempdir().expect("an empty cache");
+        let storm = storm_with_ranges();
+        let mut run = footage_run(vec!["--offline".to_owned()]).expect("valid options");
+        run.program = Some(cache.path().join("seizurecheck"));
+
+        let manual = observe(&[&storm], cache.path(), &run).expect("manual runs allow skips");
+        assert_eq!(manual.skipped, 1);
+        assert!(manual.problems.is_empty());
+        assert!(manual.results.clips.is_empty());
+
+        run.require_all = true;
+        let Err(problem) = observe(&[&storm], cache.path(), &run) else {
+            panic!("the complete check requires every selected clip");
         };
+        assert!(problem.contains(&storm.name), "{problem}");
+        assert!(
+            problem.contains(&cache.path().display().to_string()),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_whole_file_gives_its_ranges_their_verdicts_and_a_range_run_must_agree_with_it() {
+        let storm = storm_with_ranges();
         let parts = storm.parts();
         let mut observed = Observed {
             results: footage::Results::default(),
