@@ -531,7 +531,9 @@ The program:
   analysis takes its memory's share of the processors, narrowed by ADR 0187 and ADR 0157
 - [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md):
   the command estimates the memory an analysis needs and gives no verdict before it starts when
-  the machine has less; narrows ADR 0316
+  the machine has less; narrows ADR 0316, narrowed by ADR 0421
+- [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
+  command reads available memory before hashing the input.
 
 Platform, language and decoding:
 
