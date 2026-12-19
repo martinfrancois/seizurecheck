@@ -444,6 +444,11 @@ fn limit_end(pieces: &[&str], start: usize) -> usize {
     start
 }
 
+/// Wrap a line of terminal text without splitting a word or URL.
+pub(crate) fn wrap_line(text: &str, columns: usize) -> String {
+    wrap(&atoms(text), columns).join("\n")
+}
+
 /// `atoms` in lines of at most `width` characters where each atom allows: an atom that starts a
 /// line drops the spaces before it, and an atom wider than `width` gets a line of its own.
 fn wrap(atoms: &[String], width_limit: usize) -> Vec<String> {

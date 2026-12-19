@@ -273,8 +273,8 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | `--threads <N>` | Analyse on N threads; one per processor by default ([ADR 0125](docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md)). Same verdicts for every N. |
 | `--memory-mb <MEGABYTES>` | The memory the analysis may take. By default, what the system has available. |
 | `--color <WHEN>` | `auto` colours the summary when standard output is a terminal and `NO_COLOR` is unset or empty; `always` or `never` decide it. A verdict is a symbol and a word either way. |
-| `--help` | Print the help. Takes no other argument, so `--help` given with a file is an error, not a pass ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
-| `--version` | Print the name and version. Takes no other argument. |
+| `-h`, `--help` | Print help. With a file, exit with code 2 ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
+| `-V`, `--version` | Print the name and version. Use alone. |
 
 ### Exit codes
 

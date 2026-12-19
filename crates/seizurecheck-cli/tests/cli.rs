@@ -194,8 +194,8 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         assert!(help.contains(option), "{option} is missing from:\n{help}");
     }
     // Both effects of the viewing condition: the flash windows of WCAG and the Trace proposal,
-    // and the band of stripe widths of the four rule sets with a pattern rule. The help wraps
-    // at 100 columns, so compare it with its whitespace folded to one space.
+    // and the band of stripe widths of the four rule sets with a pattern rule. Compare the
+    // wording with whitespace folded to one space.
     let folded = help.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         folded.contains(
@@ -215,6 +215,136 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
     );
     assert!(help.contains("FFmpeg"), "{help}");
     assert!(help.contains("LGPL"), "{help}");
+    assert!(
+        help.lines().any(|line| line == READING_THE_OUTPUT),
+        "{help}"
+    );
+}
+
+#[test]
+fn short_help_and_version_match_the_long_forms_and_refuse_a_file() {
+    for (short, long) in [("-h", "--help"), ("-V", "--version")] {
+        let alone = seizurecheck_as_given([short]);
+        assert_eq!(alone.status.code(), Some(0), "{}", stderr(&alone));
+        assert_eq!(stdout(&alone), stdout(&seizurecheck_as_given([long])));
+        assert_eq!(stderr(&alone), "");
+        for extra in ["video.mp4", "--no-html"] {
+            let mixed = seizurecheck_as_given([short, extra]);
+            assert_eq!(mixed.status.code(), Some(2));
+            assert_eq!(stdout(&mixed), "");
+            let message = stderr(&mixed);
+            assert!(
+                message.contains(&format!("{long} takes no other argument")),
+                "{message}"
+            );
+            assert_eq!(message, stderr(&seizurecheck_as_given([long, extra])));
+        }
+        let file = seizurecheck_as_given(["--", short]);
+        assert_eq!(file.status.code(), Some(2));
+        assert!(
+            stderr(&file).contains(&format!("{short}:")),
+            "{}",
+            stderr(&file)
+        );
+    }
+}
+
+/// Linux CI provides util-linux's script, which gives the command a real terminal.
+#[cfg(target_os = "linux")]
+#[test]
+fn help_wraps_at_the_terminal_width_up_to_a_hundred_columns() {
+    for (columns, expected) in [(99, 99), (100, 100), (101, 100)] {
+        let output = std::process::Command::new("script")
+            .env("SHELL", "/bin/sh")
+            .env("PROGRAM", env!("CARGO_BIN_EXE_seizurecheck"))
+            .args([
+                "-qec",
+                &format!(r#"stty cols {columns} rows 24 && exec "$PROGRAM" --help"#),
+                "/dev/null",
+            ])
+            .output()
+            .expect("script starts");
+        assert!(output.status.success(), "{}", stderr(&output));
+        let help = stdout(&output);
+        let longest = help.lines().map(|line| line.chars().count()).max();
+        assert_eq!(longest, Some(expected), "{columns} columns: {help}");
+        assert!(
+            help.lines().any(|line| line == READING_THE_OUTPUT),
+            "{help}"
+        );
+    }
+}
+
+#[test]
+fn argument_errors_point_to_help_and_suggest_a_close_option() {
+    for args in [
+        &[][..],
+        &["--jsn", "x.json", "clip.mp4"],
+        &["--standard", "unknown", "clip.mp4"],
+    ] {
+        let output = seizurecheck_as_given(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(stdout(&output), "");
+        let message = stderr(&output);
+        assert!(message.starts_with("seizurecheck: "), "{message}");
+        assert!(
+            message.ends_with("Run seizurecheck --help for the options.\n"),
+            "{message}"
+        );
+        if args.first() == Some(&"--jsn") {
+            assert!(
+                message.contains("a similar argument exists: '--json'"),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_suggestion_does_not_show_incomplete_or_conflicting_options() {
+    for (args, flag) in [
+        (
+            vec!["--scren", "27in", "--distance", "70cm", "film.mp4"],
+            "--screen",
+        ),
+        (
+            vec!["--no-html", "--htm", "report.html", "film.mp4"],
+            "--html",
+        ),
+    ] {
+        let output = seizurecheck_as_given(args);
+        assert_eq!(output.status.code(), Some(2));
+        let message = stderr(&output);
+        assert!(
+            message.contains(&format!("a similar argument exists: '{flag}'")),
+            "{message}"
+        );
+        assert!(
+            message
+                .lines()
+                .any(|line| line == "Usage: seizurecheck [OPTIONS] <FILE>"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_suggestion_for_a_standalone_flag_takes_no_file() {
+    for (typo, flag) in [("--hel", "--help"), ("--versio", "--version")] {
+        let output = seizurecheck_as_given([typo]);
+        assert_eq!(output.status.code(), Some(2));
+        let message = stderr(&output);
+        assert!(
+            message.contains(&format!("a similar argument exists: '{flag}'")),
+            "{message}"
+        );
+        assert!(
+            message
+                .lines()
+                .any(|line| line == format!("Usage: seizurecheck {flag}")),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -414,7 +544,7 @@ fn the_html_report_says_how_each_verdict_measured_the_light() {
 /// `docs/adr/0161-a-release-links-the-decision-records-at-its-tag.md`.
 const WHAT_A_PASS_DOES_NOT_COVER: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md";
-/// Where the summary of a test build points for how to read it.
+/// Where the summary and help of a test build point for how to read the output.
 const READING_THE_OUTPUT: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md";
 
@@ -771,7 +901,7 @@ fn a_screen_or_a_distance_without_a_unit_it_reads_is_refused() {
         };
         assert!(
             stderr(&output).starts_with(&format!(
-                "error: invalid value '{value}' for '{option} <{value_name}>': {reason}\n"
+                "seizurecheck: invalid value '{value}' for '{option} <{value_name}>': {reason}\n"
             )),
             "{value}: {}",
             stderr(&output)
@@ -789,12 +919,12 @@ fn a_screen_needs_a_distance_and_a_distance_a_screen() {
         (
             ["--screen", "27in"],
             "seizurecheck: --screen needs --distance, the distance from the viewer's eyes to the \
-             screen, such as --distance 70cm\n",
+             screen, such as --distance 70cm. Run seizurecheck --help for the options.\n",
         ),
         (
             ["--distance", "70cm"],
             "seizurecheck: --distance needs --screen, the screen's diagonal or its picture's \
-             width and height, such as --screen 27in\n",
+             width and height, such as --screen 27in. Run seizurecheck --help for the options.\n",
         ),
     ] {
         let output = seizurecheck([arguments[0], arguments[1], video]);
@@ -980,7 +1110,7 @@ fn a_size_shown_at_that_is_not_whole_css_pixels_is_refused() {
         assert_eq!(stdout(&output), "", "{value}");
         assert!(
             stderr(&output).starts_with(&format!(
-                "error: invalid value '{value}' for '--shown-at <SIZE>': {reason}\n"
+                "seizurecheck: invalid value '{value}' for '--shown-at <SIZE>': {reason}\n"
             )),
             "{value}: {}",
             stderr(&output)
@@ -1029,7 +1159,7 @@ fn a_size_shown_at_takes_no_screen_or_distance() {
         assert_eq!(
             stderr(&output),
             "seizurecheck: --shown-at is the size a web page shows the file at, and --screen \
-             and --distance describe a screen seen from a distance: give one or the other\n",
+             and --distance describe a screen seen from a distance: give one or the other. Run seizurecheck --help for the options.\n",
             "{given:?}"
         );
     }
@@ -1098,7 +1228,7 @@ fn the_number_of_threads_is_a_whole_number_above_zero() {
         assert_eq!(output.status.code(), Some(2), "{threads}");
         assert_eq!(stdout(&output), "", "{threads}");
         assert!(
-            stderr(&output).starts_with("error: ") && stderr(&output).contains(reason),
+            stderr(&output).starts_with("seizurecheck: ") && stderr(&output).contains(reason),
             "{threads}: {}",
             stderr(&output)
         );
@@ -1158,7 +1288,7 @@ fn control_characters_in_a_refused_rule_set_print_as_escapes() {
         stderr(&output),
         format!(
             "seizurecheck: --standard {CONTROLS_ESCAPED}: the command offers no rule set with this \
-             identifier. The identifiers are: {}\n",
+             identifier. The identifiers are: {}. Run seizurecheck --help for the options.\n",
             IDENTIFIERS.join(", ")
         )
     );
@@ -1176,17 +1306,17 @@ fn control_characters_in_an_unknown_option_print_as_escapes() {
     assert_eq!(
         stderr(&long),
         format!(
-            "error: unexpected argument '--{CONTROLS_ESCAPED}' found\\n\\n  tip: to pass \
+            "seizurecheck: unexpected argument '--{CONTROLS_ESCAPED}' found\\n\\n  tip: to pass \
              '--{CONTROLS_ESCAPED}' as a value, use '-- --{CONTROLS_ESCAPED}'\\n\\nUsage: \
-             seizurecheck [OPTIONS] <FILE>\n"
+             seizurecheck [OPTIONS] <FILE>. Run seizurecheck --help for the options.\n"
         )
     );
     assert_eq!(short.status.code(), Some(2));
     assert_eq!(stdout(&short), "");
     assert_eq!(
         stderr(&short),
-        "error: unexpected argument '-\\t' found\\n\\n  tip: to pass '-\\t' as a value, use '-- \
-         -\\t'\\n\\nUsage: seizurecheck [OPTIONS] <FILE>\n"
+        "seizurecheck: unexpected argument '-\\t' found\\n\\n  tip: to pass '-\\t' as a value, use '-- \
+         -\\t'\\n\\nUsage: seizurecheck [OPTIONS] <FILE>. Run seizurecheck --help for the options.\n"
     );
 }
 
