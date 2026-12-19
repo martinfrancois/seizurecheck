@@ -2,14 +2,11 @@
 
 [ADR 0256](../adr/0256-evidence-backed-reference-acceptance.md) accepts demonstrated source
 conflicts without changing original expectations. It does not accept an unresolved interpretation
-merely because a test lists it. This page records the case decisions for the vendored Trace media
-at upstream commit `ef78542aad496827f25064f57aaf13d6a741ba75` and the recorded results on
-seizurecheck `bcf49975`. The source audit was made against `e81cd87852f6770064ed07aff471891492ae9729`;
-the vendor inputs, flash ledger and recorded Trace outcomes are unchanged between those revisions.
-The later timing audit in [ADR 0266](../adr/0266-resolve-six-trace-timing-disagreements-from-source-evidence.md)
-and the broadcast audit in [ADR 0287](../adr/0287-the-eight-broadcast-trace-videos-keep-their-measured-failures.md)
-use the same unchanged inputs and outcomes. These are project dispositions, not externally
-adjudicated errata.
+merely because a test lists it. This page compares the vendored Trace media at
+[fad3a64](https://github.com/traceRERC/pse-test-media/commit/fad3a64250bc3f09df107e726fdf88dd121b0ff5)
+with the [recorded results](../../crates/seizurecheck-core/tests/flash/trace-reference-results.tsv).
+Trace's [mask correction](#corrected-wcag-masks) resolves the four WCAG cases formerly listed
+as D2. The inputs and outcomes of the remaining disagreements are unchanged.
 
 ## Counts and acceptance status
 
@@ -19,25 +16,25 @@ sets with applicable published expectations. Counts below concern flashes, as th
 | Quantity | Count | Release disposition |
 | --- | ---: | --- |
 | Applicable videos | 334 | Original set unchanged |
-| Videos agreeing under every applicable rule | 313 | Literal overall agreement only |
+| Videos agreeing under every applicable rule | 317 | Literal overall agreement only |
 | Published video/rule-set expectations | 642 | Original answers unchanged |
-| Matching published expectations | 607 | Literal agreement only |
-| Overall disagreements | 35 across 21 videos | All listed below |
-| Demonstrable source conflicts | 11 expectations across 9 videos | Accepted under ADR 0256, D1 through D4 |
+| Matching published expectations | 611 | Literal agreement only |
+| Overall disagreements | 31 across 17 videos | All listed below |
+| Demonstrable source conflicts | 7 expectations across 5 videos | Accepted under ADR 0256, D1, D3 and D4 |
 | Trace two-frame timing disagreements | 6 expectations across 6 videos | Accepted under ADR 0266, Trace members of T-L and T-R |
 | Broadcast two-frame timing disagreements | 18 expectations across 6 videos | Accepted under ADR 0287, broadcast members of T-L and T-R |
 | Additional Trace kind-only disagreements | 2 pairs across 2 videos | Accepted under ADR 0268 |
 | Additional broadcast kind-only disagreements | 6 pairs across 2 videos | Accepted under ADR 0287 |
 
-Per-rule agreement is ITU-R 131/138, Ofcom 131/138, ISO 131/138, WCAG 48/52 and
+Per-rule agreement is ITU-R 131/138, Ofcom 131/138, ISO 131/138, WCAG 52/52 and
 Trace Center 2024 proposal 166/176. The 792 pinned outcomes also include NHK/JBA results for
 which these lists state no expectation; they are not 792 published expectations.
 
-The union of overall and kind disagreements is 25 videos and 43 video/rule-set pairs.
+The union of overall and kind disagreements is 21 videos and 39 video/rule-set pairs.
 `RED_NOT_AS_LISTED` contains eight videos and sixteen red-kind expectations: the four T-R videos
 already included in the overall count plus the four kind-only videos. Every disagreement has a
 decision record. ADR 0287 was decided by the implementing agent under martinfrancois's delegation,
-and martinfrancois accepted its eight dispositions on 2026-12-01. Accepting D1 through D4, the six
+and martinfrancois accepted its eight dispositions on 2026-12-01. Accepting D1, D3 and D4, the six
 Trace timing dispositions and the eight broadcast dispositions adds nothing to the literal agreement
 totals. ADR0268 separately accepts two Trace kind-only cases without changing those totals.
 
@@ -62,7 +59,7 @@ areas and luminances of the four, and what published research says about each.
 ## Exact overall disagreements
 
 B means each of ITU-R BT.1702-3, Ofcom Annex 1 and ISO 9241-391. T means the
-Trace Center 2024 proposal; W means WCAG 2.3.1. The direction is original CSV expectation to
+Trace Center 2024 proposal. The direction is original CSV expectation to
 recorded flash verdict. All source paths below are relative to
 `crates/seizurecheck-testgen/vendor/pse-test-media/`. Each row's definition is
 `video_creation/<set>/<video>.json`, and its list is `video_creation/<set>/<set>.csv`.
@@ -86,14 +83,28 @@ recorded flash verdict. All source paths below are relative to
 | `trace24_30fps_inf01/f011cr013a_f007cr013` | T | pass → fail | D3 |
 | `trace24_30fps_sync01/05m70f007_05n30ff007` | T | fail → pass | D4 |
 | `trace24_30fps_sync01/05m90f033_05n10f033` | T | pass → fail | D4 |
-| `wcagc_30fps_area01/f011f014` | W | fail → pass | D2 |
-| `wcagc_30fps_area02/f012fr014` | W | fail → pass | D2 |
-| `wcagc_30fps_area03/f011f005` | W | fail → pass | D2 |
-| `wcagc_30fps_area03/f012fr013` | W | fail → pass | D2 |
+
+## Corrected WCAG masks
+
+[Trace corrected four masks](https://github.com/traceRERC/pse-test-media/pull/43) in
+`area_patterns/25pct_341x256/`. The CSV expectations and seizurecheck's analysis rules stayed
+the same. All three sets now match their lists on 12 of 12 videos each.
+
+| Set | Controls that still pass | Cases that now fail as listed |
+| --- | --- | --- |
+| `wcagc_30fps_area01` | `a011f014` | `f011f014` |
+| `wcagc_30fps_area02` | `a012fr014` | `f012fr014` |
+| `wcagc_30fps_area03` | `a011f005`, `a012fr013` | `f011f005`, `f012fr013` |
+
+Count the nonzero-alpha pixels in each 341 by 256 window and take the largest count.
+Under [WCAG's general and red flash thresholds](https://www.w3.org/TR/WCAG22/#dfn-general-flash-and-red-flash-thresholds),
+a quarter of this window is 21,824 pixels. The maximum rose from 21,282 to 22,963 for
+`f011` and from 21,402 to 23,083 for `f012`. The corrected controls `a011` and `a012` stay
+below the limit at 21,282 and 21,402 pixels.
 
 ## Accepted source conflicts
 
-D1 through D4 are independent contradictions between the original source data and its listed
+D1, D3 and D4 are independent contradictions between the original source data and its listed
 answer under the stated rule. Acceptance preserves each listed answer, records the actual
 result separately, and retains the regression checks described below. Choosing which upstream
 artifact to correct remains the publisher's decision.
@@ -115,17 +126,6 @@ states are neutral. The recorded pass contradicts the listed fail for all three 
 changing the count cannot supply a missing transition. A background of grey 1 would cross the
 threshold; that is a different definition and is not substituted into this reference set.
 
-### D2: the whole mask is smaller than the allowed area
-
-Count nonzero-alpha pixels in `area_patterns/25pct_341x256/f011_on_341x256_fhd.png` and
-`f012_on_341x256_fhd.png`. The counts are 21,282 and 21,402, each within bounds of 338 by 252.
-A quarter of the configured 341 by 256 window is 21,824. Every translated window contains at
-most the whole mask. Even counting each nonzero-alpha pixel at full weight, as the generator
-does, leaves both below the permitted quarter in
-[WCAG's general and red flash thresholds](https://www.w3.org/TR/WCAG22/#dfn-general-flash-and-red-flash-thresholds).
-The four D2 definitions therefore pass on area despite their listed fail. Anti-aliasing does
-not supply the missing area.
-
 ### D3: the shifted first pulse puts seven transitions inside one second
 
 Read `lum_flash_patterns/30fps_interference/cr013alt_srgba.csv` in row order. Changes occur on
@@ -146,7 +146,7 @@ every pixel the second layer could cover. Both recorded failures follow from the
 ### D4: the synchrony list reverses its own source descriptions
 
 The pinned upstream
-[synchrony-set README](https://github.com/traceRERC/pse-test-media/blob/ef78542aad496827f25064f57aaf13d6a741ba75/video_creation/trace24_30fps_sync01/README.md?plain=1#L15-L24)
+[synchrony-set README](https://github.com/traceRERC/pse-test-media/blob/fad3a64250bc3f09df107e726fdf88dd121b0ff5/video_creation/trace24_30fps_sync01/README.md?plain=1#L15-L24)
 places `05m70f007_05n30ff007` in its out-of-sync group and `05m90f033_05n10f033` in its failing
 group. Their JSON metadata agrees; the CSV states the reverse.
 
@@ -235,9 +235,8 @@ for all four gates in [release acceptance issue 245](https://github.com/martinfr
 
 Use the vendored JSON, CSV and PNG inputs at the commit above. Follow the generator's compositing
 and padding rules in [Trace research](../research/trace-test-media.md#how-a-definition-becomes-frames).
-The D1 formula, D2 mask count, D3 row/window procedure and D4 layer comparison are independent
-source checks; none needs the analyzer's verdict as its premise. This page records their measured
-results, not a new rendering of the whole catalog.
+The D1 formula, D3 row/window procedure, D4 layer comparison and WCAG mask counts check the
+sources independently of the analyzer's verdicts.
 
 `crates/seizurecheck-core/tests/flash/trace.rs` analyses each original definition through the public
 analysis API. `every_trace_expectation_is_met_or_listed_as_not_met` requires exact equality
