@@ -1,16 +1,23 @@
 # WCAG Success Criterion 2.3.1
 
 Web Content Accessibility Guidelines, Success Criterion 2.3.1 "Three Flashes or Below Threshold"
-(Level A). The normative wording of the criterion is the same in WCAG 2.0, 2.1 and 2.2. WCAG 2.2
-changed the informative note that says how to measure a red flash. W3C states that content
-conforming to WCAG 2.2 also conforms to 2.0 and 2.1.
+(Level A). The normative wording of the criterion is the same in WCAG 2.0, 2.1 and 2.2. The
+informative note that says how to measure a red flash changed between editions. WCAG 2.0 and the
+first edition of WCAG 2.1, of 5 June 2018, give the (R − G − B) x 320 formula. WCAG 2.2 and the
+WCAG 2.1 editions of 21 September 2023 and 6 May 2025 give a distance on the CIE 1976 u′v′
+diagram. W3C states that content conforming to WCAG 2.2 also conforms to 2.0 and 2.1.
 
 - Where to get it: free from W3C:
   [WCAG 2.2 normative text](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold) and the
   [Understanding page for 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html)
-  (informative). [WCAG 2.0](https://www.w3.org/TR/WCAG20/#general-thresholddef) has the old red
-  formula.
-- Read on 2026-11-13 from the W3C pages. Quotes are short extracts from the W3C text.
+  (informative). The [WCAG 2.1 edition of 6 May
+  2025](https://www.w3.org/TR/2025/REC-WCAG21-20250506/#dfn-general-flash-and-red-flash-thresholds)
+  has the same red note as 2.2. [WCAG 2.0](https://www.w3.org/TR/WCAG20/#general-thresholddef) and
+  the [WCAG 2.1 edition of 5 June
+  2018](https://www.w3.org/TR/2018/REC-WCAG21-20180605/#dfn-general-flash-and-red-flash-thresholds)
+  have the old red formula.
+- Read on 2026-11-13 from the W3C pages, and the three WCAG 2.1 editions on 2026-12-20. Quotes are
+  short extracts from the W3C text.
 - seizurecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
   current red definition ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).
 - Success Criterion 2.3.1 is Level A. seizurecheck does not check 2.3.2 Three Flashes (Level AAA),
@@ -48,15 +55,21 @@ one-second period, and the concurrent flashing area is more than 25% of some 10�
   "lower, and thus more conservative than the nominal CSS pixel resolution of 96 ppi".
 - Note 2: "A transition is the change in relative luminance (or relative luminance/color for red
   flashing) between adjacent peaks and valleys in a plot of relative luminance … against time."
-- Note 3 (new in WCAG 2.2): the working definition of a red flash is a pair of opposing transitions
-  where one transition is to or from a state with R/(R + G + B) "greater than or equal to 0.8", and
-  "the difference between states is more than 0.2 (unitless) in the CIE 1976 UCS chromaticity
-  diagram", citing ISO 9241-391. The Understanding page gives the u′v′ and XYZ formulas, with R, G
-  and B "as specified in 'relative luminance' definition" (linear values).
+- Note 3 (in WCAG 2.2 and in the WCAG 2.1 editions of 21 September 2023 and 6 May 2025): the
+  working definition of a red flash is a pair of opposing transitions where one transition is to or
+  from a state with R/(R + G + B) "greater than or equal to 0.8", and "the difference between
+  states is more than 0.2 (unitless) in the CIE 1976 UCS chromaticity diagram", citing ISO
+  9241-391. The Understanding page gives the u′v′ and XYZ formulas, with R, G and B "as specified
+  in 'relative luminance' definition" (linear values).
 - Note 4: no tool is needed when flashing is three flashes or fewer in any one second.
-- WCAG 2.0 and 2.1 red formula, replaced in 2.2: a red flash is a change of more than 20 in (R − G −
-  B) x 320, counted only when positive. Under it two saturated reds such as #FF0000 and #FF3636
-  count as a red flash ([red flash definitions](../research/red-flash-definitions.md)).
+- The red formula of WCAG 2.0 and of the WCAG 2.1 edition of 5 June 2018, which the later editions
+  replaced: in each of the two opposing transitions, one or both states have a red share of 0.8 or
+  more, and (R − G − B) x 320 on linear values, with a negative value taken as 0, changes by more
+  than 20. Under it two saturated reds such as #FF0000 and #FF3636 count as a red flash ([red
+  flash definitions](../research/red-flash-definitions.md)). A WCAG pass from seizurecheck can be a
+  red fail under this formula. [What a pass does not
+  cover](../what-a-pass-does-not-cover.md#red-flashes-under-the-wcag-2-0-formula) gives two pairs
+  of colours.
 
 ## Points from the Understanding page (informative)
 
