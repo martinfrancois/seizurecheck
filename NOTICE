@@ -23,3 +23,7 @@ This repository includes material from other projects:
   pse-test-media: https://github.com/traceRERC/pse-test-media
   Copyright (c) 2025, TRACE RERC, BSD 3-Clause License. The licence text is in
   crates/seizurecheck-testgen/vendor/pse-test-media/LICENSE.
+
+- The PNG tests under crates/seizurecheck-cli/tests/support/icc/ use three
+  profiles from Compact ICC Profiles under CC0-1.0.
+  The source revision and licence are in the README next to the test data.

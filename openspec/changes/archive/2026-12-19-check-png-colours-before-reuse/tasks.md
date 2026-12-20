@@ -1,0 +1,3 @@
+- [x] Exercise duplicate and malformed chunks without an embedded profile.
+- [x] Check a second profile after a separate default image.
+- [x] Verify the decoder and CLI and validate the specification.

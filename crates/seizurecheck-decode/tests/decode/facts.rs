@@ -208,6 +208,24 @@ fn a_gama_chunk_of_1_over_2_2_alone_states_a_display_gamma_of_2_2() {
     assert_eq!(frames("apng-gama-of-1-over-2.2.apng", &once()).len(), 3);
 }
 
+/// Both headers state the sRGB curve before a gamma of 2.2. FFmpeg keeps the gamma
+/// after the first frame and drops the chunks that took precedence over it.
+#[test]
+fn every_frame_of_an_animated_png_keeps_the_header_colours() {
+    for (name, primaries) in [
+        ("apng-cicp-and-gama.apng", Primaries::Bt709),
+        ("apng-display-p3-and-gama.apng", Primaries::P3D65),
+    ] {
+        let expected = colour(primaries, Transfer::Srgb, Matrix::Identity, Range::Full);
+        assert_eq!(info(name).tagged, all_stated(expected), "{name}");
+        let pictures = frames(name, &once());
+        assert_eq!(pictures.len(), 3, "{name}");
+        for frame in pictures {
+            assert_eq!(frame.format().colour, expected, "{name}");
+        }
+    }
+}
+
 /// A `gAMA` chunk of 0 states no gamma, so the file is read as `apng-rgb-8.apng`, the same
 /// file without the chunk.
 #[test]

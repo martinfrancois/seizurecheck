@@ -2,11 +2,13 @@ d07469427f36a1d9f4fb69c2447983a2a7e935ab84cfbb39c1d54cb2ff53fc51  accepted-zeros
 561a2c1d54ab1d2e7f142afb055b392a62b6029e5bfcd8c7024563857884ace7  accepted-zeros-for-a-joined-clip.m1v
 561a2c1d54ab1d2e7f142afb055b392a62b6029e5bfcd8c7024563857884ace7  accepted-zeros-for-a-sequence-end-code.m1v
 fe1c8d957dbd1b606a0c31fd42e29010c5cc8be5a69750cd573c7c2a5a219a65  accepted-zeros-for-the-last-picture.m1v
+23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-cicp-and-gama.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-delays-of-10-ms.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-delays-of-10.5-ms.apng
 d90bafa8b6dbf9b2527a736c1c3d35017fa956d3a5a5ee5986a023e49b97e075  apng-delays-of-11-ms.apng
 fd7f25c56d6c31ba9d956c9ad3a188920bf2a83313f5398b67e9cee8a0179727  apng-delays-of-20-ms.apng
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
+591cf23ffa809903a13245598a00caee86e5e6a6cf26d96a06a53c437285b566  apng-display-p3-and-gama.apng
 dbc987e4e3ff88d6e9cd72dd5ac7a9f598a49b7fd895cd41c76fe8a85a4bcc2a  apng-frames-of-two-chunks.apng
 354da16f1a8657311cd793402b1004763385821919a43463cf31cce34dcc5621  apng-gama-of-1-over-2.2.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-gama-of-zero.apng
@@ -625,6 +627,7 @@ refused  unproven-p-field-picture-after-a-sequence-end-code.m2v
 refused  unproven-picture-cut-before-its-first-slice.mkv
 refused  unproven-range-comment-after-none.avi
 refused  unproven-reserved-start-code.m2v
+refused  unproven-scrgb-and-gama.apng
 refused  unproven-sequence-end-code-after-a-low-delay-sequence.m2v
 refused  unproven-sequence-end-code-after-a-sequence-error-code.m2v
 refused  unproven-sequence-end-code-after-user-data.m2v
@@ -637,6 +640,7 @@ refused  unproven-sequence-end-code-before-an-open-group.m2v
 refused  unproven-sequence-end-code-before-interlaced-frames.m2v
 refused  unproven-sequence-end-code-between-two-field-pictures.m2v
 refused  unproven-sequence-extension-after-a-group-header.m2v
+refused  unproven-short-cicp-and-profile.apng
 refused  unproven-slice-written-twice.m2v
 refused  unproven-start-code-cut-between-two-packets.mkv
 refused  unproven-start-code-in-the-data-of-a-slice.m2v
