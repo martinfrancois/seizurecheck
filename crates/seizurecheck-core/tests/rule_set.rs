@@ -123,7 +123,7 @@ fn the_wcag_rule_set_is_one_choice_for_wcag_2_0_to_2_2() {
     );
     assert_eq!(
         WCAG_2_3_1.edition,
-        "text of WCAG 2.2, measured with the current red definition"
+        "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula"
     );
 }
 
