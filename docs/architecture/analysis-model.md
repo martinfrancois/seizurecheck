@@ -950,7 +950,8 @@ the squared chromaticity distance as an exact fraction.
 ## Extended flashing
 
 Decision records: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) for the warning,
-[ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)
+[ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) and
+[ADR 0448](../adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md)
 for the measure, and
 [ADR 0149](../adr/0149-extended-flashing-is-timed-on-whole-frames.md) for its timing.
 
@@ -959,10 +960,14 @@ meets the limits, and give no rule. seizurecheck reports it as a warning under t
 A warning never changes a verdict.
 
 Harding FPA and PEAT publish the span: activity near the limit in at least 80% of five seconds.
-Only IRIS publishes a level in transitions: 4 to 6 in the last second (step 1c). With `W(f)` the
-largest `n` such that the pixels with `n` or more runs in the last second exceed the rule set's
-area limit at frame `f`, seizurecheck warns when `W >= 4` holds for at least 80% of the time of any
-five-second span. Four runs are two flashes in a second, two thirds of the limit.
+Only IRIS publishes a level in transitions: 4 to 6 in the last second (step 1c). Each kind of
+flash, luminance and red, is near the limit on its own at frame `f` when `W(f) >= 4`, with `W(f)`
+the largest `n` such that the pixels with `n` or more runs of that kind in the last second exceed
+the rule set's area limit. Four runs are two flashes in a second, two thirds of the limit.
+
+seizurecheck warns when the frames near the limit of one kind fill at least 80% of the time of any
+five-second span. The warnings of the two kinds whose frames overlap or touch are one warning, and
+its area is the largest count of pixels with four or more runs among its frames.
 
 A frame near the limit lasts until the next frame begins, and the last frame until the end the
 file states, or as long as the time between the last two where it states none, or after a time
@@ -1315,7 +1320,7 @@ one stage or one number.
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
 | Chromaticity of very dark pixels in a red transition | a luminance floor in the red test | no floor; only pixels with no light at all count as black |
 | Balance limit of the WCAG fine-pattern exemption | one constant | 1/4 |
-| Extended-flashing warning levels | one rule per rule set | `W >= 4` for 80% of 5 s |
+| Extended-flashing warning levels | one rule per rule set | `W >= 4` for 80% of 5 s, per kind of flash |
 
 ## Tests seizurecheck must generate
 
@@ -1351,7 +1356,8 @@ The test generator needs definitions for each, on both sides of the limit:
     areas.
 11. WCAG: checkerboards of 1, 2, 3, 4 and 5 pixel squares, bars 2, 3 and 4 pixels wide that
     alternate in direction, and white noise.
-12. Extended flashing: two flashes a second for 4 s and for 6 s. Possible flashes on moving objects:
+12. Extended flashing: two flashes a second for 4 s and for 6 s, in luminance and in red.
+    Possible flashes on moving objects:
     a patch that flashes while it moves, on both sides of the area and of the count, and movement
     without a flash.
 13. Corrected copies of the Trace definitions that contradict their own lists, see
@@ -1384,7 +1390,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 | step 1a, W3C's method for a known display | [ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |
-| The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
+| The extended-flashing warning needs 4 runs a second over the area limit for 80% of five seconds, for luminance or for red flashes | step 1c (IRIS for the level; Harding FPA and PEAT for the span and for the two kinds of flash); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md), [ADR 0448](../adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md) |
 | A possible flash on a moving object: more than 6 swings of the lit area in a second, by more than a tenth of the frame where the rule set measures a window | step 1a for the count and the whole-frame areas; measured on the reference footage for the tenth | [ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) |
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |

@@ -1,8 +1,9 @@
 //! Extended flashing: frames near the limit that fill at least 80% of a five-second span, which
-//! draw a warning and never change a verdict.
+//! draw a warning and never change a verdict. One state follows one kind of flash.
 //!
 //! The measure is decided in
-//! `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`, and
+//! `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md` and
+//! `docs/adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md`, and
 //! how this code times it in
 //! `docs/adr/0149-extended-flashing-is-timed-on-whole-frames.md`.
 
