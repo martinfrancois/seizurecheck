@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0448](0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md):
 red flashes count toward the warning too, timed apart from luminance flashes.
 
+Narrowed by [ADR 0472](0472-extended-flashing-counts-small-areas-over-the-count-limit.md):
+flashing over the count limit on more than 1.5% of the frame puts a frame near the limit too.
+
 ## Context and Problem Statement
 
 [ADR 0035](0035-extended-flashing-is-a-warning.md) made flashing that lasts more than five seconds

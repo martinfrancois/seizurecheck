@@ -323,8 +323,15 @@ concerns.
 
 Under ITU-R BT.1702-3, Ofcom and ISO 9241-391, seizurecheck warns of extended flashing when
 frames near the limit fill at least 80% of a five-second span. It times luminance flashes and
-red flashes separately. For either kind a frame counts when pixels with four or more runs in the
-last second cover more than a quarter of the frame.
+red flashes separately. For either kind a frame counts when, in the last second,
+
+- pixels with four or more runs cover more than a quarter of the frame, or
+- pixels with more than six runs cover more than 1.5% of the frame.
+
+The 1.5% share is a provisional choice for the warning
+([ADR 0472](adr/0472-extended-flashing-counts-small-areas-over-the-count-limit.md)).
+For example, a box covering 5% of the frame that flashes five times a second for ten seconds
+can draw a warning while the video passes.
 
 Other warnings cover flashing within NHK/JBA's limits only under its relaxed tier, a
 [possible flash on a moving object](#a-possible-flash-on-a-moving-object), patterns that together

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The command offers every rule set, and a failure names its limit
 
+Narrowed by [ADR 0472](0472-extended-flashing-counts-small-areas-over-the-count-limit.md): the area
+of an extended-flashing warning can be within the area limit it is given against.
+
 ## Context and Problem Statement
 
 [ADR 0088](0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md) kept the
