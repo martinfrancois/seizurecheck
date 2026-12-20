@@ -967,10 +967,19 @@ fn photometric_model(model: PhotometricModel) -> report::PhotometricModel {
         PhotometricModel::OfcomTable => (report::Curve::OfcomTable, SDR_WHITE_CD_M2),
         PhotometricModel::Gamma22 => (report::Curve::Gamma22, SDR_WHITE_CD_M2),
         PhotometricModel::Gamma28 => (report::Curve::Gamma28, SDR_WHITE_CD_M2),
+        PhotometricModel::PngGamma(_) => (report::Curve::PngGamma, SDR_WHITE_CD_M2),
         PhotometricModel::Pq => (report::Curve::Pq, PQ_PEAK_CD_M2),
         PhotometricModel::Hlg => (report::Curve::Hlg, HLG_PEAK_CD_M2),
     };
-    report::PhotometricModel { curve, peak_cd_m2 }
+    let stated_gamma = match model {
+        PhotometricModel::PngGamma(gamma) => Some(gamma.scaled()),
+        _ => None,
+    };
+    report::PhotometricModel {
+        curve,
+        peak_cd_m2,
+        stated_gamma,
+    }
 }
 
 fn comparison(comparison: Comparison) -> report::Comparison {
@@ -1073,7 +1082,8 @@ fn empty_frame_slots(
     })
 }
 
-/// The colour description by the names FFmpeg gives the tags.
+/// The colour description by the names FFmpeg gives the tags. A PNG gamma, which FFmpeg has no
+/// name for, is `png-gamma-` and the gamma, such as `png-gamma-0.55556`.
 fn colour(colour: ColourDescription) -> report::ColourDescription {
     report::ColourDescription {
         primaries: match colour.primaries {
@@ -1086,14 +1096,14 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
         }
         .to_owned(),
         transfer: match colour.transfer {
-            Transfer::Srgb => "iec61966-2-1",
-            Transfer::SdrVideo => "bt709",
-            Transfer::Gamma22 => "bt470m",
-            Transfer::Gamma28 => "bt470bg",
-            Transfer::Pq => "smpte2084",
-            Transfer::Hlg => "arib-std-b67",
-        }
-        .to_owned(),
+            Transfer::Srgb => "iec61966-2-1".to_owned(),
+            Transfer::SdrVideo => "bt709".to_owned(),
+            Transfer::Gamma22 => "bt470m".to_owned(),
+            Transfer::Gamma28 => "bt470bg".to_owned(),
+            Transfer::PngGamma(gamma) => format!("png-gamma-{gamma}"),
+            Transfer::Pq => "smpte2084".to_owned(),
+            Transfer::Hlg => "arib-std-b67".to_owned(),
+        },
         matrix: match colour.matrix {
             Matrix::Identity => "rgb",
             Matrix::Fcc => "fcc",
@@ -2357,6 +2367,7 @@ pub(crate) mod tests {
                 "OfcomTable",
                 "Gamma22",
                 "Gamma28",
+                "PngGamma",
                 "Pq",
                 "Hlg",
             ],
@@ -2381,7 +2392,11 @@ pub(crate) mod tests {
         use seizurecheck_report::{Curve, PhotometricModel as Model};
 
         let mapped = super::photometric_model;
-        let model = |curve, peak_cd_m2| Model { curve, peak_cd_m2 };
+        let model = |curve, peak_cd_m2| Model {
+            curve,
+            peak_cd_m2,
+            stated_gamma: None,
+        };
         assert_eq!(mapped(PhotometricModel::Srgb), model(Curve::Srgb, 200));
         assert_eq!(mapped(PhotometricModel::Bt1886), model(Curve::Bt1886, 200));
         assert_eq!(
@@ -2395,6 +2410,14 @@ pub(crate) mod tests {
         assert_eq!(
             mapped(PhotometricModel::Gamma28),
             model(Curve::Gamma28, 200)
+        );
+        let gamma = seizurecheck_core::colour::PngGamma::new(55_556).expect("a gamma");
+        assert_eq!(
+            mapped(PhotometricModel::PngGamma(gamma)),
+            Model {
+                stated_gamma: Some(55_556),
+                ..model(Curve::PngGamma, 200)
+            }
         );
         assert_eq!(mapped(PhotometricModel::Pq), model(Curve::Pq, 10_000));
         assert_eq!(mapped(PhotometricModel::Hlg), model(Curve::Hlg, 1_000));

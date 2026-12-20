@@ -643,16 +643,30 @@ fn check_using(
     let stated_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
         .map_err(NoVerdict::run)?;
     // Why a file that states a display gamma is measured on a television too:
-    // docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md.
+    // docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md, and
+    // why a PNG that states a gamma is measured on the sRGB curve too:
+    // docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
     let stated_transfer = analysis.format.colour.transfer;
-    let frame_entries = match displays::television_for(stated_transfer) {
-        Some(television) => {
-            let on_television = measure_on_another_display(
-                check, path, &options, &info, progress, available, television,
-            )?;
-            displays::combined(&stated_entries, &on_television).map_err(NoVerdict::run)?
-        }
-        None => stated_entries,
+    let other_displays = displays::other_displays(stated_transfer, info.png_gamma_tag);
+    let frame_entries = if other_displays.is_empty() {
+        stated_entries
+    } else {
+        let others = other_displays
+            .iter()
+            .enumerate()
+            .map(|(at, &display)| {
+                measure_on_another_display(
+                    check,
+                    path,
+                    &options,
+                    &info,
+                    progress,
+                    available,
+                    (&other_displays[..at], display),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        displays::combined(&stated_entries, &others).map_err(NoVerdict::run)?
     };
     // The automatic report comes with the summary, whose last line says where it is. A run whose
     // standard output is the JSON report writes no file it was not asked for.
@@ -1020,7 +1034,11 @@ fn check_using(
                         viewing_condition: &viewing_condition,
                         notices: notices(&info, empty_frame_slots, unstated_length)
                             .into_iter()
-                            .chain(displays::notice(stated_transfer, &check.rule_sets))
+                            .chain(displays::notice(
+                                stated_transfer,
+                                info.png_gamma_tag,
+                                &check.rule_sets,
+                            ))
                             .chain(fields.notices())
                             .collect(),
                         not_checked: &unchecked,
@@ -1373,10 +1391,9 @@ impl FieldMeasurement {
     }
 }
 
-/// Measures the frames of `path` again on the display of content with the transfer function
-/// `display`, under the rule sets of `check` whose model of that display differs from their
-/// model of the one the file states, over the time range of `check`. The entries hold those rule
-/// sets alone.
+/// Measures the frames of `path` again with the transfer function `display`, under the rule sets
+/// of `check` whose model of it differs from their model of the file's own transfer function and
+/// of each display measured before it, `earlier`, over the time range of `check`. The entries hold those rule sets alone.
 fn measure_on_another_display(
     check: &Check,
     path: &Path,
@@ -1384,10 +1401,14 @@ fn measure_on_another_display(
     info: &VideoInfo,
     progress: &Progress,
     available_memory: Option<u64>,
-    display: Transfer,
+    (earlier, display): (&[Transfer], Transfer),
 ) -> Result<Vec<Entry>, NoVerdict> {
-    let rule_sets =
-        displays::measured_again(&check.rule_sets, info.format.colour.transfer, display);
+    let rule_sets = displays::measured_again(
+        &check.rule_sets,
+        info.format.colour.transfer,
+        earlier,
+        display,
+    );
     if rule_sets.is_empty() {
         return Ok(Vec::new());
     }
@@ -1418,7 +1439,7 @@ fn measure_on_another_display(
         .transpose()
         .map_err(NoVerdict::run)?;
     progress.pass(
-        "analysing on a television",
+        displays::pass_label(display),
         expected_frames(info, limited),
         90,
     );

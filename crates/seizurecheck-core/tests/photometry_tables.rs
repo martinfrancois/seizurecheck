@@ -8,7 +8,7 @@
 
 use std::fmt::Write;
 
-use seizurecheck_core::colour::{Primaries, Range};
+use seizurecheck_core::colour::{PngGamma, Primaries, Range};
 use seizurecheck_core::frame::BitDepth;
 use seizurecheck_core::photometry::{MAX_LIGHT, Photometer, PhotometricModel};
 use sha3::{Digest, Sha3_256};
@@ -908,6 +908,76 @@ fn no_table_exceeds_the_light_photometry_can_hold() {
 /// It is the same for every bit depth and range.
 const SYSTEM_GAMMA_DIGEST: &str =
     "6ffe7a84319ea39b291bcd57c10e0ef00cdc5962629b27dee7e444a46579efbf";
+
+/// A PNG states the exponent of its table, so the table is built when the file is read and has
+/// no row in [`TABLE_DIGESTS`]. These three values pin the formula: 55,556 (1 / 1.8), the 50,994
+/// that FFmpeg 4 and 5 wrote and the 45,554 at the end of FFmpeg's code-4 range, each full range.
+/// The digests were computed outside this code base with 60-digit decimal arithmetic from the
+/// exponent as one IEEE 754 division gives it. No entry lies closer than 4.5e-6 to a rounding
+/// boundary.
+#[test]
+fn png_gamma_tables_are_pinned() {
+    for (scaled, bits, expected) in [
+        (
+            55_556,
+            8,
+            "e6ef482c91c8ee4ae48d3bfe9ecc43ef3ba282777618e111fce5bd0aca2ae384",
+        ),
+        (
+            55_556,
+            16,
+            "3e2109c970bd3d4f2e9397a4782d0abe762f4f028900992176a822a381e5fa7f",
+        ),
+        (
+            50_994,
+            8,
+            "32d36694111e834c1553fab245e095beecbd92df0daa037f9470fc003801a814",
+        ),
+        (
+            50_994,
+            16,
+            "6d65926a8417c874b469ce83aa558a09bcb93a1be7ff6a1943beb217cf399c2d",
+        ),
+        (
+            45_554,
+            8,
+            "8adda2c0b647e19dc22ac3f90de56b5d7889a847758ceab46e503c455b6bd815",
+        ),
+        (
+            45_554,
+            16,
+            "284037e034633bca7019e7e06b41ce32d35fceeedb2558686e147ab35a08d731",
+        ),
+    ] {
+        let gamma = PngGamma::new(scaled).expect("a gamma");
+        let model = PhotometricModel::PngGamma(gamma);
+        assert_eq!(
+            digest(photometer(model, Range::Full, bits).table()),
+            expected,
+            "{scaled} at {bits} bits"
+        );
+    }
+}
+
+/// An exponent the file states can carry a level above white past [`MAX_LIGHT`]. Such an entry
+/// is held there.
+#[test]
+fn a_png_gamma_table_stays_within_the_light_photometry_can_hold() {
+    for scaled in [1, 1_000, 2_000, u32::MAX] {
+        let model = PhotometricModel::PngGamma(PngGamma::new(scaled).expect("a gamma"));
+        for range in [Range::Full, Range::Narrow] {
+            let table = photometer(model, range, 16).table().to_vec();
+            assert!(
+                table.iter().all(|&entry| entry <= MAX_LIGHT),
+                "{scaled} {range:?}"
+            );
+            assert!(
+                table.windows(2).all(|pair| pair[0] <= pair[1]),
+                "{scaled} {range:?}"
+            );
+        }
+    }
+}
 
 #[test]
 fn the_hlg_system_gamma_table_has_its_pinned_digest() {

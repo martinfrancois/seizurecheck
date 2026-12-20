@@ -80,9 +80,9 @@ field order does not change this rule. ADR 0246 extends the interpretation of AD
 
 The analysis core SHALL use sRGB for sRGB content, BT.1886 or the Ofcom table for SDR video
 according to the rule set's assumed display, and PQ for PQ content. Content that states a
-display gamma of 2.2 or 2.8 uses that power in place of BT.1886. HLG uses the HLG model except
-that analysis setup MUST refuse cinema-white P3 before detector allocation. These
-interpretations follow ADRs 0042, 0278, 0332 and 0433; the decoder preserves the stated tags.
+display gamma of 2.2 or 2.8 uses that power in place of BT.1886. A PNG that states a gamma uses
+its power under every display. HLG uses the HLG model, and analysis setup MUST refuse cinema-white
+P3 with HLG. ADRs 0042, 0278, 0332, 0433 and 0441 record these interpretations.
 
 #### Scenario: sRGB content
 
@@ -120,6 +120,11 @@ interpretations follow ADRs 0042, 0278, 0332 and 0433; the decoder preserves the
 - **WHEN** the content states a display gamma of 2.8 and the display for SDR video is the Ofcom
   table
 - **THEN** the model is the Ofcom table model
+
+#### Scenario: A PNG that states a gamma
+
+- **WHEN** the content is a PNG that states the gamma 0.55556, under either display
+- **THEN** the model is the PNG gamma model of 0.55556
 
 #### Scenario: PQ and HLG content
 
@@ -674,3 +679,34 @@ is an interpretation, recorded in ADR 0433.
   HLG content is measured under the 2.8 power model, or a frame that states a display gamma of
   2.8 under any model but its own and the Ofcom table model
 - **THEN** the measurement is refused and the planes are left as they were
+
+### Requirement: Luminance of a PNG that states a gamma
+
+Under the PNG gamma model the analysis core SHALL give each pixel its luminance from the signal
+level `V` of each component raised to the power 100,000 over the value of the `gAMA` chunk, with
+white at 200 cd/m2 and black at 0. The exponent SHALL be one IEEE 754 division. An entry above
+the largest light a table holds SHALL be held there. ADR 0441 records this interpretation.
+
+#### Scenario: A gamma of 1 / 1.8 on both sides of 20 cd/m2
+
+- **WHEN** the 8-bit full-range greys 70, 71 and 80 of a PNG that states 55,556 are measured
+- **THEN** their luminances are 1,279,152, 1,312,232 and 1,626,698 units, which is 19.52, 20.02
+  and 24.82 cd/m2
+
+#### Scenario: The gamma FFmpeg 4 and 5 wrote
+
+- **WHEN** the 8-bit full-range greys 78, 79 and 80 of a PNG that states 50,994 are measured
+- **THEN** their luminances are 1,284,323, 1,316,812 and 1,349,698 units, which is 19.60, 20.09
+  and 20.59 cd/m2
+
+#### Scenario: Nominal white and black
+
+- **WHEN** the 8-bit full-range greys 255 and 0 are measured under either gamma
+- **THEN** their luminances are 13,107,200 units, which is 200 cd/m2, and 0 units
+
+#### Scenario: Another gamma or another transfer function
+
+- **WHEN** a frame of a PNG that states 55,556 is measured under the PNG gamma model of 50,994, the
+  sRGB model, the Ofcom table model or the 2.2 power model, or an sRGB frame under the PNG gamma
+  model
+- **THEN** the measurement is refused as a format mismatch

@@ -10,7 +10,7 @@ use super::{
     HLG_PEAK_CD_M2, HLG_SCENE_FRACTION_BITS, LUMINANCE_UNITS_PER_CD_M2, MAX_LIGHT, PQ_PEAK_CD_M2,
     PhotometricModel, SDR_WHITE_CD_M2, SYSTEM_GAMMA_STEP_BITS,
 };
-use crate::colour::Range;
+use crate::colour::{PngGamma, Range};
 use crate::frame::BitDepth;
 
 /// IEC 61966-2-1: signal levels up to this one are on the linear part.
@@ -100,9 +100,15 @@ fn light(model: PhotometricModel, level: f64) -> u32 {
         | PhotometricModel::Bt1886
         | PhotometricModel::OfcomTable
         | PhotometricModel::Gamma22
-        | PhotometricModel::Gamma28 => SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
+        | PhotometricModel::Gamma28
+        | PhotometricModel::PngGamma(_) => SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
     };
-    rounded(f64::from(full_scale), relative_light(model, level))
+    // A level above white raised to an exponent above about 48, which a PNG can state, would
+    // pass MAX_LIGHT. It is held there, as no other model comes near it.
+    u32::min(
+        rounded(f64::from(full_scale), relative_light(model, level)),
+        MAX_LIGHT,
+    )
 }
 
 /// `scale * share`, rounded half up.
@@ -167,6 +173,16 @@ pub(super) fn build_system_gamma() -> Vec<u32> {
         .collect()
 }
 
+/// The exponent of the display a PNG states with `gamma`: 100,000 over the value of its `gAMA`
+/// chunk (PNG specification, Third Edition, 11.3.2.2 and 13.13). One IEEE 754 division.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "table building; one IEEE 754 division, the same on every platform"
+)]
+fn png_exponent(gamma: PngGamma) -> f64 {
+    f64::from(PngGamma::SCALE) / f64::from(gamma.scaled())
+}
+
 /// The light of a signal level as a share of the light of nominal white, or
 /// of nominal peak under PQ and HLG.
 #[expect(
@@ -182,6 +198,7 @@ fn relative_light(model: PhotometricModel, level: f64) -> f64 {
         PhotometricModel::Bt1886 => libm::pow(level, BT1886_EXPONENT),
         PhotometricModel::Gamma22 => libm::pow(level, GAMMA22_EXPONENT),
         PhotometricModel::Gamma28 => libm::pow(level, GAMMA28_EXPONENT),
+        PhotometricModel::PngGamma(gamma) => libm::pow(level, png_exponent(gamma)),
         PhotometricModel::OfcomTable => libm::pow(
             (OFCOM_WHITE_MILLIVOLTS * level + OFCOM_OFFSET_MILLIVOLTS)
                 / (OFCOM_WHITE_MILLIVOLTS + OFCOM_OFFSET_MILLIVOLTS),

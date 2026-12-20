@@ -101,6 +101,35 @@ pub(crate) fn percent_rounded_down(part: u64, whole: NonZeroU64) -> String {
     }
 }
 
+/// The power a PNG states with the gamma `stated`, its `gAMA` value: "a power of 1.8, for the
+/// gamma 0.55556 the PNG states". The exponent, 100,000 over the value, has at most four decimal
+/// places, rounded half up, and stays a fraction where it would round to 0.
+pub(crate) fn png_power(stated: Option<u32>) -> String {
+    let Some(scaled) = stated.filter(|&scaled| scaled != 0) else {
+        return "the power the PNG states".to_owned();
+    };
+    let scaled = u64::from(scaled);
+    let ten_thousandths = (100_000 * 10_000 + scaled / 2) / scaled;
+    if ten_thousandths == 0 {
+        return format!(
+            "a power of 100,000 / {scaled}, for the gamma {}.{:05} the PNG states",
+            scaled / 100_000,
+            scaled % 100_000
+        );
+    }
+    let exponent = format!(
+        "{}.{:04}",
+        ten_thousandths / 10_000,
+        ten_thousandths % 10_000
+    );
+    let exponent = exponent.trim_end_matches('0').trim_end_matches('.');
+    format!(
+        "a power of {exponent}, for the gamma {}.{:05} the PNG states",
+        scaled / 100_000,
+        scaled % 100_000
+    )
+}
+
 /// An integer with a comma between groups of three digits, for example `1,048,576`.
 pub(crate) fn grouped(value: u64) -> String {
     let digits = value.to_string();
@@ -152,8 +181,35 @@ pub(crate) fn failing(comparison: Comparison, limit: &str) -> String {
 mod tests {
     use std::num::NonZeroU64;
 
-    use super::{against, grouped, indefinite_article, number, percent_rounded_down, time};
+    use super::{
+        against, grouped, indefinite_article, number, percent_rounded_down, png_power, time,
+    };
     use crate::model::{Number, Time};
+
+    #[test]
+    fn a_png_power_names_the_exponent_and_the_stated_gamma() {
+        for (stated, words) in [
+            (
+                Some(55_556),
+                "a power of 1.8, for the gamma 0.55556 the PNG states",
+            ),
+            (
+                Some(50_994),
+                "a power of 1.961, for the gamma 0.50994 the PNG states",
+            ),
+            (
+                Some(45_554),
+                "a power of 2.1952, for the gamma 0.45554 the PNG states",
+            ),
+            (
+                Some(100_000),
+                "a power of 1, for the gamma 1.00000 the PNG states",
+            ),
+            (None, "the power the PNG states"),
+        ] {
+            assert_eq!(png_power(stated), words, "{stated:?}");
+        }
+    }
 
     fn at(numerator: u64, denominator: u64) -> Time {
         Time::new(numerator, NonZeroU64::new(denominator).expect("non-zero"))

@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.1"
+      "const": "1.2"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -310,6 +310,11 @@
           "description": "A display with a gamma of 2.8 and black at 0, for content that states that display.",
           "type": "string",
           "const": "gamma28"
+        },
+        {
+          "description": "A power of 1 / gamma with black at 0, for a PNG that states the gamma in its `gAMA`\nchunk, which `stated_gamma` holds.",
+          "type": "string",
+          "const": "png_gamma"
         },
         {
           "description": "The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.",
@@ -926,6 +931,15 @@
         "peak_cd_m2": {
           "description": "The white of an SDR curve, or the peak of an HDR one, in cd/m2.",
           "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "stated_gamma": {
+          "description": "For the curve `png_gamma`: the value of the PNG's `gAMA` chunk, the gamma times 100,000.\nThe curve raises each sample to the power 100,000 over it. Left out for every other\ncurve.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint32",
           "minimum": 0
         }

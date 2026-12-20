@@ -6,7 +6,7 @@
 //! `docs/architecture/analysis-model.md`, evaluated outside this code base
 //! with 60-digit decimal arithmetic and exact integers.
 
-use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use seizurecheck_core::colour::{ColourDescription, Matrix, PngGamma, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
 };
@@ -108,6 +108,87 @@ fn gamma_2_8_content_keeps_its_display_except_under_the_ofcom_table() {
         PhotometricModel::for_content(Transfer::Gamma28, SdrVideoDisplay::OfcomTable),
         PhotometricModel::OfcomTable
     );
+}
+
+/// The display a PNG states with its gamma. A PNG keeps it under every rule set, as sRGB
+/// content keeps the sRGB curve.
+fn png_gamma(scaled: u32) -> PngGamma {
+    PngGamma::new(scaled).expect("a gamma")
+}
+
+#[test]
+fn a_png_gamma_keeps_its_power_under_every_display() {
+    let gamma = png_gamma(55_556);
+    for display in [SdrVideoDisplay::Bt1886, SdrVideoDisplay::OfcomTable] {
+        assert_eq!(
+            PhotometricModel::for_content(Transfer::PngGamma(gamma), display),
+            PhotometricModel::PngGamma(gamma),
+            "{display:?}"
+        );
+    }
+}
+
+/// `200 * V ^ (100,000 / gamma)`: with 55,556 the full-range greys 70 and 71 are 19.52 and
+/// 20.02 cd/m2 and 80 is 24.82 cd/m2; with 50,994 the greys 78 and 79 are 19.60 and 20.09 cd/m2
+/// and 80 is 20.59 cd/m2. The entries were computed outside this code base with 60-digit decimal
+/// arithmetic.
+#[test]
+fn png_gamma_greys_on_both_sides_of_20_cd_m2() {
+    let macintosh = full_range(PhotometricModel::PngGamma(png_gamma(55_556)));
+    let old_ffmpeg = full_range(PhotometricModel::PngGamma(png_gamma(50_994)));
+
+    assert_eq!(grey(&macintosh, 70), 1_279_152);
+    assert_eq!(grey(&macintosh, 71), 1_312_232);
+    assert!(grey(&macintosh, 70) < CD_M2_20);
+    assert!(grey(&macintosh, 71) >= CD_M2_20);
+    assert_eq!(grey(&macintosh, 80), 1_626_698);
+    assert_eq!(grey(&old_ffmpeg, 78), 1_284_323);
+    assert_eq!(grey(&old_ffmpeg, 79), 1_316_812);
+    assert!(grey(&old_ffmpeg, 78) < CD_M2_20);
+    assert!(grey(&old_ffmpeg, 79) >= CD_M2_20);
+    assert_eq!(grey(&old_ffmpeg, 80), 1_349_698);
+    for model in [macintosh, old_ffmpeg] {
+        assert_eq!(grey(&model, 0), 0);
+        assert_eq!(grey(&model, 255), 13_107_200);
+    }
+}
+
+/// A PNG gamma model measures content of that gamma alone.
+#[test]
+fn a_png_gamma_model_measures_its_own_gamma_alone() {
+    let mut planes = PhotometryPlanes::default();
+    let content = rgb_frame(
+        Transfer::PngGamma(png_gamma(55_556)),
+        8,
+        1,
+        vec![80, 80, 80],
+    );
+    full_range(PhotometricModel::PngGamma(png_gamma(55_556)))
+        .measure_frame(&content, &mut planes)
+        .expect("the frame has the photometer's format");
+    assert_eq!(planes.luminance(), [1_626_698]);
+    let measured = planes.clone();
+
+    for model in [
+        PhotometricModel::PngGamma(png_gamma(50_994)),
+        PhotometricModel::Srgb,
+        PhotometricModel::OfcomTable,
+        PhotometricModel::Gamma22,
+    ] {
+        assert_eq!(
+            full_range(model).measure_frame(&content, &mut planes),
+            Err(PhotometryError::FormatMismatch),
+            "a PNG gamma of 0.55556 under {model:?}"
+        );
+    }
+    assert_eq!(
+        full_range(PhotometricModel::PngGamma(png_gamma(55_556))).measure_frame(
+            &rgb_frame(Transfer::Srgb, 8, 1, vec![80, 80, 80]),
+            &mut planes
+        ),
+        Err(PhotometryError::FormatMismatch)
+    );
+    assert_eq!(planes, measured);
 }
 
 #[test]

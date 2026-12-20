@@ -17,8 +17,8 @@ mod table;
 use core::fmt;
 
 use crate::colour::{
-    BT709_LUMA_WEIGHTS, BT2020_LUMA_WEIGHTS, LUMA_WEIGHT_DENOMINATOR, LumaWeights, Primaries,
-    Range, Transfer,
+    BT709_LUMA_WEIGHTS, BT2020_LUMA_WEIGHTS, LUMA_WEIGHT_DENOMINATOR, LumaWeights, PngGamma,
+    Primaries, Range, Transfer,
 };
 use crate::conversion::rgb_row;
 use crate::frame::{BitDepth, Frame};
@@ -124,6 +124,11 @@ pub enum PhotometricModel {
     /// display that ITU-T H.273 transfer code 5 states. See
     /// `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
     Gamma28,
+    /// A power of 1 / gamma with black at 0, white at [`SDR_WHITE_CD_M2`]: the
+    /// display a PNG states with this gamma in its `gAMA` chunk. Its table is
+    /// built from the value of the file, so no pinned digest covers it, see
+    /// `docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md`.
+    PngGamma(PngGamma),
     /// The PQ curve of ITU-R BT.2100 at the absolute luminance it codes, up to
     /// [`PQ_PEAK_CD_M2`].
     Pq,
@@ -154,6 +159,10 @@ impl PhotometricModel {
             // display. The television is measured as well, see
             // docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md
             (Transfer::Gamma28, SdrVideoDisplay::Bt1886) => Self::Gamma28,
+            // A PNG states a display of its own, as sRGB content does, and keeps it under every
+            // rule set. See
+            // docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md
+            (Transfer::PngGamma(gamma), _) => Self::PngGamma(gamma),
             (Transfer::Pq, _) => Self::Pq,
             (Transfer::Hlg, _) => Self::Hlg,
         }
@@ -170,6 +179,9 @@ impl PhotometricModel {
             ),
             Self::Gamma22 => matches!(transfer, Transfer::Gamma22),
             Self::Gamma28 => matches!(transfer, Transfer::Gamma28),
+            Self::PngGamma(gamma) => {
+                matches!(transfer, Transfer::PngGamma(stated) if stated.scaled() == gamma.scaled())
+            }
             Self::Pq => matches!(transfer, Transfer::Pq),
             Self::Hlg => matches!(transfer, Transfer::Hlg),
         }
@@ -2653,6 +2665,7 @@ mod tests {
             PhotometricModel::OfcomTable,
             PhotometricModel::Gamma22,
             PhotometricModel::Gamma28,
+            PhotometricModel::PngGamma(PngGamma::new(55_556).expect("a gamma")),
             PhotometricModel::Pq,
         ] {
             for range in [Range::Narrow, Range::Full] {
