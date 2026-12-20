@@ -262,13 +262,14 @@ _Avoid_: Moving pattern, dynamic pattern
 **Pulse**:
 A step of the level of a stripe of a regular pattern, the mean luminance across it, by the
 critical difference one way and back within half a second, while the stripe stays in place or
-drifts. A tile whose pulses within half a second, with the pixels that return, reach half of its
-pattern pixels is changing.
+drifts. A pulse on screen counts even when a pan over stripes of different levels produces it.
+A tile whose pulses within half a second, with the pixels that return, reach half of its pattern
+pixels is changing.
 _Avoid_: Throb, breathing
 
 **Flowing pattern**:
 A regular pattern whose stripes move smoothly in one direction, across, into or out of the
-screen. It is neither stationary nor changing, and the pattern rules exempt it.
+screen without pulsing or reversing contrast. The pattern rules exempt it.
 _Avoid_: Scrolling pattern, panning pattern, drifting pattern
 
 **Uncounted pattern**:
