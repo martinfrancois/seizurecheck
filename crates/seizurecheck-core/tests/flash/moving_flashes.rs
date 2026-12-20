@@ -13,7 +13,7 @@
 
 use core::num::NonZeroUsize;
 
-use seizurecheck_core::analysis::{Failure, Limit, RuleSetResult, Verdict};
+use seizurecheck_core::analysis::{Failure, Limit, RuleSetResult, Verdict, WarningKind};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -160,6 +160,40 @@ fn patch_at(
 }
 
 const VANISHING: [[u16; 3]; 3] = [WHITE, BLACK, BLACK];
+
+/// The count of a flash that moves merges fast changes under ISO 9241-391, and its plain count
+/// sees each pixel alone. So a fast burst that leaves each pixel within the limit passes with a
+/// warning, see `docs/adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md`.
+#[test]
+fn a_fast_burst_that_moves_draws_the_warning_of_iso() {
+    // 72 flashes a second. The patch lies over each pixel for five of the twelve frames.
+    let burst = |step| {
+        video((1000, 4), (144, 1), 12, move |frame, column, _| {
+            let left = frame * step;
+            if (left..left + 300).contains(&column) && frame % 2 == 0 {
+                WHITE
+            } else {
+                BLACK
+            }
+        })
+    };
+    assert_eq!(
+        verdicts(&burst(60), &[ITU_R_BT1702_3, ISO_9241_391]),
+        [Fail, Pass]
+    );
+    let warnings = |step| {
+        let analysis = analyse(&burst(step), &[ISO_9241_391]);
+        let kinds = analysis.results[0]
+            .warnings
+            .iter()
+            .map(|warning| warning.kind);
+        kinds.collect::<Vec<_>>()
+    };
+    assert_eq!(warnings(60), [WarningKind::MovingFlash]);
+    // Where it stands still, each pixel sees eleven changes.
+    assert_eq!(verdicts(&burst(0), &[ISO_9241_391]), [Fail]);
+    assert_eq!(warnings(0), []);
+}
 
 #[test]
 fn a_patch_that_flashes_fails_where_it_stands_still() {

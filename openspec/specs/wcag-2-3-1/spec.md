@@ -78,8 +78,8 @@ within any one second. The text has no upper limit on the flash rate, so every t
 #### Scenario: Alternating frames at 240 frames per second
 
 - **WHEN** the whole frame alternates between black and white at 240 frames per second
-- **THEN** the rule set fails, where ISO 9241-391 and the Trace Center 2024 proposal merge the
-  flashes and pass
+- **THEN** the rule set fails and ISO 9241-391 fails at onset
+- **AND** the Trace Center 2024 proposal merges the flashes and passes
 
 ### Requirement: The flash area may cover no more than 25% of any window of 341 by 256 CSS pixels
 
@@ -226,8 +226,8 @@ transitions. This is an interpretation, recorded in ADR 0048.
 
 - **WHEN** the whole frame alternates between grey 127 and the red primary at 144 frames per
   second
-- **THEN** the rule set fails, where ISO 9241-391 and the Trace Center 2024 proposal merge the
-  red flashes and pass
+- **THEN** the rule set fails and ISO 9241-391 fails at onset
+- **AND** the Trace Center 2024 proposal merges the red flashes and passes
 
 ### Requirement: The red flash area may cover no more than 25% of any window of 341 by 256 CSS pixels
 

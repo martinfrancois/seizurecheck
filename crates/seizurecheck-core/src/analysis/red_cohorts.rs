@@ -15,12 +15,13 @@ use super::stages::{GradualRed, RedDetectionStage};
 use crate::bands::Bands;
 use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, solid_block_cover_sparse};
 use crate::flash::clock::FrameNumber;
-use crate::flash::counting::Bounds;
+use crate::flash::counting::{Bounds, FlashArea};
 use crate::flash::detection::Direction;
 use crate::flash::red::ExcursionSource;
-use crate::rule_set::{AreaLimit, Interval, Region};
+use crate::pattern::mark_bit_range;
+use crate::rule_set::{AreaLimit, ISO_9241_391, ISO_UNCOUNTED_RUNS, Interval, Region};
 use crate::viewing_condition::Window;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 /// One gradual red transition captured sparsely during multi-frame batched execution.
@@ -43,6 +44,133 @@ struct Certificate {
     count: usize,
     origin: FrameNumber,
     area: OverTheLimit,
+}
+
+/// ISO also counts the synchronized legs without a merge. A pixel can reach
+/// the upper bound even when the last seven legs have common origins.
+/// Keep one bit per pixel and crossing date rather than 130 pairs of dates.
+/// See ADR 0456.
+#[derive(Debug, Default)]
+struct Iso {
+    crossings: VecDeque<(FrameNumber, Vec<u64>)>,
+    counts: Vec<u32>,
+    excluded: Vec<u64>,
+    plain: Option<Box<Cohorts>>,
+}
+
+impl Iso {
+    fn advance(
+        &mut self,
+        from: FrameNumber,
+        number: FrameNumber,
+        pixels: usize,
+        changes: impl Iterator<Item = usize>,
+    ) {
+        while self.crossings.front().is_some_and(|(date, _)| *date < from) {
+            let (_, mask) = self.crossings.pop_front().expect("expired date");
+            for (block, mut bits) in mask.into_iter().enumerate() {
+                while bits != 0 {
+                    let pixel = block * 64 + bits.trailing_zeros() as usize;
+                    self.counts[pixel] -= 1;
+                    if self.counts[pixel] < ISO_UNCOUNTED_RUNS {
+                        self.excluded[block] &= !(1 << (pixel % 64));
+                    }
+                    bits &= bits - 1;
+                }
+            }
+        }
+        let mut mask = Vec::new();
+        for pixel in changes {
+            if mask.is_empty() {
+                mask.resize(pixels.div_ceil(64), 0_u64);
+                self.counts.resize(pixels, 0);
+                self.excluded.resize(mask.len(), 0);
+            }
+            let bit = 1 << (pixel % 64);
+            mask[pixel / 64] |= bit;
+            self.counts[pixel] += 1;
+            if self.counts[pixel] >= ISO_UNCOUNTED_RUNS {
+                self.excluded[pixel / 64] |= bit;
+            }
+        }
+        if !mask.is_empty() {
+            self.crossings.push_back((number, mask));
+        }
+    }
+}
+
+/// A group keeps its own membership until the first origin expires. A pixel
+/// temporarily over the upper bound can qualify again on a held frame.
+/// Identical groups share the latest expiry for each length of history.
+#[derive(Debug)]
+struct PlainGroup {
+    members: Vec<u64>,
+    origins: Vec<FrameNumber>,
+}
+
+impl PlainGroup {
+    fn remember(
+        groups: &mut Vec<Self>,
+        spans: &[Range<usize>],
+        count: usize,
+        origin: FrameNumber,
+        pixels: usize,
+        cap: usize,
+    ) {
+        let mut members = vec![0_u64; pixels.div_ceil(64)];
+        for span in spans {
+            mark_bit_range(&mut members, span.start, span.end);
+        }
+        if let Some(group) = groups.iter_mut().find(|group| group.members == members) {
+            group.origins[count - 1] = group.origins[count - 1].max(origin);
+        } else {
+            let mut origins = vec![0; cap];
+            origins[count - 1] = origin;
+            groups.push(Self { members, origins });
+        }
+    }
+
+    /// The members left after `excluded`, 64 to a word.
+    fn remaining<'a>(&'a self, excluded: &'a [u64]) -> impl Iterator<Item = u64> + 'a {
+        self.members
+            .iter()
+            .zip(excluded)
+            .map(|(&members, &over)| members & !over)
+    }
+
+    /// How many members are left.
+    fn count(&self, excluded: &[u64]) -> u64 {
+        self.remaining(excluded)
+            .map(|word| u64::from(word.count_ones()))
+            .sum()
+    }
+
+    /// The area of the members left, or `None` without one.
+    fn area(&self, excluded: &[u64], width: usize) -> Option<OverTheLimit> {
+        let mut area = FlashArea::default();
+        for (block, mut bits) in self.remaining(excluded).enumerate() {
+            // The pixels of a word on one row lie between its first and its last.
+            while bits != 0 {
+                let first = block * 64 + bits.trailing_zeros() as usize;
+                let row = first / width;
+                let row_end = ((row + 1) * width - block * 64).min(64);
+                let on_row = bits & (u64::MAX >> (64 - row_end));
+                let last = block * 64 + on_row.ilog2() as usize;
+                area.include_row(
+                    row,
+                    first % width,
+                    last % width + 1,
+                    on_row.count_ones() as usize,
+                );
+                bits &= !on_row;
+            }
+        }
+        Some(OverTheLimit {
+            area_pixels: area.pixels,
+            bounds: area.bounds?,
+            window: None,
+        })
+    }
 }
 
 /// Which pixels with a gradual red transition a count reads.
@@ -134,6 +262,8 @@ pub(super) struct Cohorts {
     inline_stretches: Vec<(Range<usize>, [Event; 7])>,
     selected: Vec<bool>,
     live: Vec<Certificate>,
+    iso: Option<Box<Iso>>,
+    plain_groups: Option<Vec<PlainGroup>>,
     /// The buffers this count measures in, its own so that the counts
     /// advance at the same time.
     scratch: Scratch,
@@ -161,11 +291,106 @@ impl Cohorts {
             inline_stretches: Vec::new(),
             selected: Vec::new(),
             live: Vec::new(),
+            iso: None,
+            plain_groups: None,
             scratch: Scratch::default(),
             scratch1: Scratch::default(),
             merged: false,
             count: 0,
             area: None,
+        }
+    }
+
+    /// Fork the seven-leg history just before a return can merge. Until
+    /// then both readings are identical. Keep earlier crossing dates for
+    /// variable-rate sequences that accelerate late in the second.
+    fn prepare_iso(
+        &mut self,
+        number: FrameNumber,
+        arrival: Arrival,
+        pixels: usize,
+        total: usize,
+        changes: impl Iterator<Item = usize>,
+    ) -> Option<&mut Self> {
+        if self.settings.merge_interval != ISO_9241_391.luminance_flash.merge_interval
+            || self.settings.admission != CohortAdmission::EveryPixel
+            || self.settings.limit.region != Region::WholeFrame
+        {
+            return None;
+        }
+        let iso = self.iso.get_or_insert_with(Box::default);
+        iso.advance(arrival.window_from, number, pixels, changes);
+        if self.newest < arrival.window_from {
+            iso.plain = None;
+        } else if iso.plain.is_none()
+            && self.settings.exceeds(total)
+            && arrival
+                .merge_from
+                .is_some_and(|first| number.saturating_sub(first) >= 2)
+        {
+            let mut plain = Self::new(Settings {
+                merge_interval: None,
+                ..self.settings
+            });
+            plain.history.clone_from(&self.history);
+            plain.history_live_blk.clone_from(&self.history_live_blk);
+            plain.history_stale_max_date = self.history_stale_max_date;
+            plain.newest = self.newest;
+            plain.plain_groups = Some(Vec::new());
+            iso.plain = Some(Box::new(plain));
+        }
+        iso.plain.as_deref_mut()
+    }
+
+    fn finish_frame(&mut self, from: FrameNumber, width: usize) {
+        self.count = 0;
+        self.area = None;
+        for record in &self.live {
+            self.count = self
+                .count
+                .max(u32::try_from(record.count).expect("a rule count fits in u32"));
+            if record.count == self.settings.cap {
+                self.area = Some(
+                    self.area
+                        .map_or(record.area, |old| old.combine(record.area)),
+                );
+            }
+        }
+
+        let Some(iso) = &mut self.iso else { return };
+        let Some(groups) = iso
+            .plain
+            .as_mut()
+            .and_then(|plain| plain.plain_groups.as_mut())
+        else {
+            return;
+        };
+        groups.retain(|group| group.origins.iter().any(|&date| date >= from));
+        let mut largest: Option<(u64, &PlainGroup)> = None;
+        for group in &*groups {
+            let count = group
+                .origins
+                .iter()
+                .rposition(|&date| date >= from)
+                .expect("live group")
+                + 1;
+            let pixels = group.count(&iso.excluded);
+            if !self
+                .settings
+                .limit
+                .is_exceeded(pixels, self.settings.window.field_pixels())
+            {
+                continue;
+            }
+            self.count = self.count.max(u32::try_from(count).expect("rule count"));
+            if count == self.settings.cap && largest.is_none_or(|(most, _)| most < pixels) {
+                largest = Some((pixels, group));
+            }
+        }
+        if let Some((pixels, group)) = largest
+            && self.area.is_none_or(|old| old.area_pixels < pixels)
+        {
+            self.area = group.area(&iso.excluded, width);
         }
     }
 
@@ -183,6 +408,8 @@ impl Cohorts {
         self.inline_stretches = Vec::new();
         self.selected = Vec::new();
         self.live = Vec::new();
+        self.iso = None;
+        self.plain_groups = None;
         self.scratch = Scratch::default();
         self.scratch1 = Scratch::default();
     }
@@ -262,6 +489,28 @@ impl Cohorts {
         frame: FrameSize,
         bands: &Bands,
     ) {
+        if let Some(plain) = self.prepare_iso(
+            number,
+            arrival,
+            pixels,
+            total_events,
+            slices
+                .iter()
+                .flat_map(|slice| slice.as_ref().iter().map(|ev| ev.pixel)),
+        ) {
+            plain.advance_sparse_slices(
+                slices,
+                total_events,
+                pixels,
+                number,
+                Arrival {
+                    merge_from: None,
+                    ..arrival
+                },
+                frame,
+                bands,
+            );
+        }
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
         if self.newest > 0 && self.newest < from {
@@ -739,19 +988,7 @@ impl Cohorts {
                 }
             }
         }
-        self.count = 0;
-        self.area = None;
-        for record in &self.live {
-            self.count = self
-                .count
-                .max(u32::try_from(record.count).expect("a rule count fits in u32"));
-            if record.count == self.settings.cap {
-                self.area = Some(
-                    self.area
-                        .map_or(record.area, |old| old.combine(record.area)),
-                );
-            }
-        }
+        self.finish_frame(from, frame.width);
     }
 
     pub(super) fn advance(
@@ -762,6 +999,34 @@ impl Cohorts {
         frame: FrameSize,
         bands: &Bands,
     ) {
+        let changes = stage
+            .transitions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| d.map(|_| i));
+        let total = if stage.any_transition {
+            stage.transition_count
+        } else {
+            0
+        };
+        if let Some(plain) = self.prepare_iso(
+            number,
+            arrival,
+            frame.width * frame.height,
+            total,
+            changes.take(total),
+        ) {
+            plain.advance(
+                stage,
+                number,
+                Arrival {
+                    merge_from: None,
+                    ..arrival
+                },
+                frame,
+                bands,
+            );
+        }
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
         if self.newest > 0 && self.newest < from {
@@ -828,19 +1093,7 @@ impl Cohorts {
                 }
             }
         }
-        self.count = 0;
-        self.area = None;
-        for record in &self.live {
-            self.count = self
-                .count
-                .max(u32::try_from(record.count).expect("a rule count fits in u32"));
-            if record.count == self.settings.cap {
-                self.area = Some(
-                    self.area
-                        .map_or(record.area, |old| old.combine(record.area)),
-                );
-            }
-        }
+        self.finish_frame(from, frame.width);
     }
 
     fn record(
@@ -935,6 +1188,17 @@ impl Cohorts {
                     });
                 if let Some(area) = area {
                     qualified = true;
+                    if let Some(groups) = &mut self.plain_groups {
+                        PlainGroup::remember(
+                            groups,
+                            spans,
+                            count,
+                            origin,
+                            frame.width * frame.height,
+                            cap,
+                        );
+                        continue;
+                    }
                     // Identical measurements have the same participation count
                     // and window. Only their latest expiry can affect a report.
                     if !need_area {
@@ -1204,6 +1468,59 @@ mod tests {
             },
             window_from,
             merge_from,
+        }
+    }
+
+    #[test]
+    fn iso_excludes_only_pixels_with_130_crossings_from_a_synchronized_area() {
+        // The first row changes 130 times. On the second row only the last seven
+        // changes occur. They qualify together while their crossing dates match.
+        let rule = ISO_9241_391.luminance_flash;
+        let settings = Settings {
+            detection: 0,
+            admission: CohortAdmission::EveryPixel,
+            limit: rule.area,
+            window: Window::whole(4, 2),
+            cap: 7,
+            merge_interval: rule.merge_interval,
+        };
+        let frame = FrameSize {
+            width: 4,
+            height: 2,
+        };
+        let bands = Bands::new(4);
+        for (participating, expected) in [(6, None), (7, Some(3))] {
+            let mut cohorts = Cohorts::new(settings);
+            for number in 2..=131_u32 {
+                let count = if number >= 125 { participating } else { 4 };
+                let events: Vec<_> = (0..count)
+                    .map(|pixel| SparseRedEvent {
+                        pixel,
+                        direction: if number.is_multiple_of(2) {
+                            Direction::Rising
+                        } else {
+                            Direction::Falling
+                        },
+                        origin_frame: number - 1,
+                        continuous_from: 1,
+                    })
+                    .collect();
+                let arrival =
+                    make_arrival(u64::from(number), 1, Some(number.saturating_sub(2).max(1)));
+                cohorts.advance_sparse(&events, 8, number, arrival, frame, &bands);
+                if number == 130 {
+                    assert_eq!(cohorts.area.unwrap().area_pixels, 4);
+                }
+            }
+            // Two remaining pixels cover exactly one quarter. Three exceed it.
+            assert_eq!(cohorts.area.map(|area| area.area_pixels), expected);
+            if let Some(area) = cohorts.area {
+                assert_eq!((area.bounds.top, area.bounds.bottom), (1, 2));
+            }
+            // Once the first crossing expires, the seven common legs qualify again.
+            let held = make_arrival(146, 3, Some(144));
+            cohorts.advance_sparse(&[], 8, 146, held, frame, &bands);
+            assert_eq!(cohorts.area.unwrap().area_pixels, participating as u64);
         }
     }
 

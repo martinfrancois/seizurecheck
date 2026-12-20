@@ -1073,7 +1073,7 @@ fn write_strided(
 }
 
 /// Marks bits `[from..to)` in `bits`.
-pub(super) fn mark_bit_range(bits: &mut [u64], from: usize, to: usize) {
+pub(crate) fn mark_bit_range(bits: &mut [u64], from: usize, to: usize) {
     if from >= to {
         return;
     }
