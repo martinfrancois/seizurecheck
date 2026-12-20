@@ -99,30 +99,80 @@ const REGULARITY_TOLERANCE: (usize, usize) = (3, 8);
 const EVEN_TOLERANCE: (usize, usize) = (1, 8);
 
 /// The distance to an end of a stripe that is this many samples away or farther: a distance
-/// takes one byte, so a sample that far from an end does not know where the end is. The motion
-/// stage counts a pixel with both ends out of reach as changing, an interpretation that
+/// takes two bytes, so a sample that far from an end does not know where the end is. On a line
+/// shorter than 65,536 samples every end of a stripe is in reach. With one byte a still stripe
+/// more than 510 pixels wide read as changing, see
+/// `docs/adr/0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md`. The motion stage
+/// counts a pixel with both ends out of reach as changing, an interpretation that
 /// `docs/adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md` records.
-pub(crate) const OUT_OF_REACH: u8 = u8::MAX;
+pub(crate) const OUT_OF_REACH: u16 = u16::MAX;
+
+/// `distance` samples along a line as a signed count of steps.
+pub(crate) fn steps(distance: u16) -> isize {
+    isize::try_from(distance).expect("a distance along a line fits isize")
+}
+
+/// The longest mean period a chain holds, in 1/16 pixel: 20 bits, just under 65,536 pixels, the
+/// reach of [`OUT_OF_REACH`]. A sample keeps the low 16 bits in a field of their own and the
+/// high 4 in the top of its flags, so that it stays 8 bytes, see
+/// `docs/adr/0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md`.
+pub(crate) const LONGEST_CHAIN_PERIOD: u32 = (1 << 20) - 1;
+
+/// The bits of a sample's flags that hold bits 16 to 19 of its chain's period.
+pub(crate) const PERIOD_HIGH_BITS: u8 = 0b1111_0000;
+
+/// `period`, at most [`LONGEST_CHAIN_PERIOD`], as its low 16 bits and its high 4 bits in the
+/// place of [`PERIOD_HIGH_BITS`].
+pub(crate) fn split_period(period: u32) -> (u16, u8) {
+    let period = period.min(LONGEST_CHAIN_PERIOD);
+    let low = u16::try_from(period & 0xffff).expect("16 bits");
+    let high = u8::try_from((period >> 16) << 4).expect("4 bits in the top of a byte");
+    (low, high)
+}
+
+/// The period that [`split_period`] split into `low` and the [`PERIOD_HIGH_BITS`] of `flags`.
+pub(crate) fn joined_period(low: u16, flags: u8) -> u32 {
+    (u32::from(flags & PERIOD_HIGH_BITS) << 12) | u32::from(low)
+}
 
 /// What a chain writes to one sample of its line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ChainSample {
     /// The stripe pairs of the chain, at most 255. 0 where no chain was kept.
     pub(crate) pairs: u8,
-    /// Bit 0: the sample's stripe is light. Bit 1: the chain is even.
+    /// Bit 0: the sample's stripe is light. Bit 1: the chain is even. Bits 4 to 7: bits 16 to
+    /// 19 of the chain's period.
     flags: u8,
     /// The distance to the first sample of the sample's stripe, at most [`OUT_OF_REACH`].
-    pub(crate) to_start: u8,
+    pub(crate) to_start: u16,
     /// The distance to the last sample of the sample's stripe, at most [`OUT_OF_REACH`].
-    pub(crate) to_end: u8,
-    /// The chain's mean period in 1/16 pixel, rounded down, at most 65,535.
-    pub(crate) period: u16,
+    pub(crate) to_end: u16,
+    /// The low 16 bits of the chain's mean period, see [`Self::period`].
+    period_low: u16,
 }
 
 const LIGHT: u8 = 1;
 const EVEN: u8 = 2;
 
 impl ChainSample {
+    /// A sample of a chain of `pairs` pairs with a mean period of `period`, `to_start` and
+    /// `to_end` from the ends of its stripe, with the light and even bits of `flags`.
+    pub(crate) fn new(pairs: u8, flags: u8, to_start: u16, to_end: u16, period: u32) -> Self {
+        let (period_low, high) = split_period(period);
+        Self {
+            pairs,
+            flags: (flags & !PERIOD_HIGH_BITS) | high,
+            to_start,
+            to_end,
+            period_low,
+        }
+    }
+
+    /// The chain's mean period in 1/16 pixel, rounded down, at most [`LONGEST_CHAIN_PERIOD`].
+    pub(crate) fn period(self) -> u32 {
+        joined_period(self.period_low, self.flags)
+    }
+
     /// Whether the sample's stripe is light.
     pub(crate) fn light(self) -> bool {
         self.flags & LIGHT != 0
@@ -137,13 +187,13 @@ impl ChainSample {
     /// a light or a dark stripe one sample wide.
     #[cfg(test)]
     pub(crate) fn striped(pairs: u8, period: u16, light: bool) -> Self {
-        Self {
+        Self::new(
             pairs,
-            flags: if light { LIGHT } else { 0 },
-            to_start: 0,
-            to_end: 0,
-            period,
-        }
+            if light { LIGHT } else { 0 },
+            0,
+            0,
+            u32::from(period),
+        )
     }
 }
 
@@ -847,7 +897,7 @@ pub(super) struct Chain {
     pub(super) first: usize,
     pub(super) last: usize,
     pub(super) pairs: u8,
-    pub(super) period: u16,
+    pub(super) period: u32,
 }
 
 pub(super) fn in_band(
@@ -872,8 +922,10 @@ pub(super) fn in_band(
         return None;
     }
     let period =
-        u16::try_from(twice_span / ((PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * intervals))
-            .unwrap_or(u16::MAX);
+        u32::try_from(twice_span / ((PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * intervals))
+            .map_or(LONGEST_CHAIN_PERIOD, |period| {
+                period.min(LONGEST_CHAIN_PERIOD)
+            });
     Some(Chain {
         first,
         last,
@@ -944,13 +996,13 @@ fn write_chains_span(
             let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
             let flags = if edges[stripe].rising { LIGHT } else { 0 } | if even { EVEN } else { 0 };
             for offset in 0..to - from {
-                out[from + offset] = ChainSample {
+                out[from + offset] = ChainSample::new(
                     pairs,
                     flags,
-                    to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
-                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
+                    u16::try_from(offset).unwrap_or(OUT_OF_REACH),
+                    u16::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
                     period,
-                };
+                );
             }
         }
         span_hi = span_hi.max(run_hi);
@@ -1007,13 +1059,13 @@ fn write_strided(
             let (from, to) = (edges[stripe].at, edges[stripe + 1].at);
             let flags = if edges[stripe].rising { LIGHT } else { 0 } | if even { EVEN } else { 0 };
             for offset in 0..to - from {
-                out[base + (from + offset) * stride] = ChainSample {
+                out[base + (from + offset) * stride] = ChainSample::new(
                     pairs,
                     flags,
-                    to_start: u8::try_from(offset).unwrap_or(OUT_OF_REACH),
-                    to_end: u8::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
+                    u16::try_from(offset).unwrap_or(OUT_OF_REACH),
+                    u16::try_from(to - 1 - from - offset).unwrap_or(OUT_OF_REACH),
                     period,
-                };
+                );
             }
         }
     });
@@ -2675,6 +2727,12 @@ pub(super) fn short_periods(band: &Band) -> bool {
     band.coarsest_along_a_line / (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) < 1 << 14
 }
 
+/// `period` in the 14 bits that a compact plane keeps for it. The compact planes serve only a
+/// band whose [`short_periods`] holds, where every period of a chain fits.
+pub(super) fn compact_period(period: u32) -> u16 {
+    u16::try_from(period.min((1 << 14) - 1)).expect("14 bits")
+}
+
 fn write_compact_chains(
     edges: &[Edge],
     limits: ChainLimits,
@@ -2697,14 +2755,15 @@ fn write_compact_chains(
         previous_end = end;
         previous_pairs = chain.pairs;
         let mut p = base + edges[start].at * step;
+        let period = compact_period(chain.period);
         if chain.pairs < least {
             for _ in edges[start].at..edges[end].at {
-                target[p] = chain.period;
+                target[p] = period;
                 p += step;
             }
         } else {
             for stripe in start..end {
-                let value = chain.period | 32768 | (u16::from(edges[stripe].rising) << 14);
+                let value = period | 32768 | (u16::from(edges[stripe].rising) << 14);
                 for _ in edges[stripe].at..edges[stripe + 1].at {
                     target[p] = value;
                     p += step;
@@ -9316,8 +9375,12 @@ pub(super) fn covered_union<const N: usize>(
     let mut edges = Vec::new();
     let mut gathered = Vec::new();
 
-    let lane_params = if view.plane_q.is_some()
-        || block_ranges.is_some_and(|r| r.iter().all(|&(_, max)| i32::try_from(max).is_ok()))
+    // The fast lanes keep a chain's period in 16 bits of 1/16 pixel, so they serve only a band
+    // whose fine end lies below 4,096 pixels. Past it the lines are read in full.
+    let fine_end_fits = u16::try_from(band.finest / fine_unit).is_ok();
+    let lane_params = if fine_end_fits
+        && (view.plane_q.is_some()
+            || block_ranges.is_some_and(|r| r.iter().all(|&(_, max)| i32::try_from(max).is_ok())))
     {
         absolute_only(rules[0])
             .zip(absolute_only(rules[N - 1]))
@@ -15853,7 +15916,7 @@ impl EdgeCache {
                         ranges.push((
                             edges[i].at,
                             edges[i + 1].at,
-                            c.period | (u16::from(edges[i].rising) << 14) | 32768,
+                            compact_period(c.period) | (u16::from(edges[i].rising) << 14) | 32768,
                         ));
                     }
                 }
@@ -15963,12 +16026,13 @@ impl EdgeCache {
                         prev_end = end;
                         for at in start..end {
                             for k in from.max(edges[at].at)..(from + count).min(edges[at + 1].at) {
-                                samples[k - from] = ChainSample {
-                                    pairs: c.pairs,
-                                    period: c.period,
-                                    flags: u8::from(edges[at].rising),
-                                    ..ChainSample::default()
-                                };
+                                samples[k - from] = ChainSample::new(
+                                    c.pairs,
+                                    u8::from(edges[at].rising),
+                                    0,
+                                    0,
+                                    c.period,
+                                );
                             }
                         }
                     });
@@ -16566,7 +16630,7 @@ pub(crate) mod tests {
     fn six_light_stripes_on_a_dark_ground_are_six_pairs_and_five_are_five() {
         let six = chains(&stripes(40, 10, 10, 6));
         assert_eq!(six[40].pairs, 6);
-        assert_eq!(six[40].period, 20 * 16);
+        assert_eq!(six[40].period(), 20 * 16);
         assert!(six[40].light() && six[40].even());
         assert_eq!((six[40].to_start, six[40].to_end), (0, 9));
         // The dark ground after the last stripe is its partner and holds no sample of the
@@ -16607,7 +16671,7 @@ pub(crate) mod tests {
         // 15 samples make periods of 75 and 120, within three eighths, so the stripe counts
         // toward the pairs; 1 sample does not, and the stripe joins without adding to them.
         // Nor does it count toward the period: the chain keeps that of whole stripes.
-        let whole = chains(&line(60, 60))[400].period;
+        let whole = chains(&line(60, 60))[400].period();
         for (first, last, pairs) in [(15, 15, 8), (14, 14, 7), (1, 1, 7), (1, 60, 7), (15, 1, 7)] {
             let chains = chains(&line(first, last));
             let end = 100 + first + 6 * 120 + 60 + last;
@@ -16616,7 +16680,7 @@ pub(crate) mod tests {
             assert_eq!(chains[end - 1].pairs, pairs, "first {first}, last {last}");
             assert_eq!(chains[end - 1].to_end, 0, "first {first}, last {last}");
             if first == 1 {
-                assert_eq!(chains[100].period, whole, "last {last}");
+                assert_eq!(chains[100].period(), whole, "last {last}");
                 assert_ne!(chains[100].flags & EVEN, 0, "last {last}");
             }
             assert_eq!(chains[99].pairs, 0);
@@ -19806,7 +19870,7 @@ pub(crate) mod tests {
             for dir in super::DIRECTIONS {
                 chains_ref.scan(dir, &plane, crit_wide, &band, &bands_ref, &mut samples_ref);
                 for (px_idx, s) in chains_ref.samples.iter().enumerate() {
-                    if s.pairs >= 5 && fine_unit * (u64::from(s.period) + 1) > band.finest {
+                    if s.pairs >= 5 && fine_unit * (u64::from(s.period()) + 1) > band.finest {
                         exact_union[px_idx] = true;
                     }
                 }

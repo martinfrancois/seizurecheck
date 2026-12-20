@@ -413,7 +413,10 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0167](adr/0167-a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn.md): a tile
   is changing when the edges of its neighbourhood turn, and flows only with edges that agree,
   so slow oscillations, zooms and stripes that change width are changing, narrowed by ADR 0207,
-  ADR 0218, ADR 0220, ADR 0226, ADR 0269, ADR 0274 and ADR 0292
+  ADR 0218, ADR 0220, ADR 0226, ADR 0269, ADR 0274, ADR 0292 and ADR 0434
+- [ADR 0434](adr/0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md): the frame
+  map holds the distances to the ends of a stripe in 16 bits and a chain's period in 20, so a
+  still grating of stripes wider than 510 pixels is stationary
 - [ADR 0269](adr/0269-retain-observed-turns-only-while-their-support-corresponds.md): retain
   observed turns only while their support corresponds, with a separate finite range lookback,
   narrowed by ADR 0274

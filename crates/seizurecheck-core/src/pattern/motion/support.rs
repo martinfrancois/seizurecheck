@@ -6,8 +6,8 @@ use crate::pattern::frame_map::{BandTiles, MapPixel, TileRole, Tiles};
 use crate::pattern::scan::{Direction, OUT_OF_REACH};
 
 #[inline]
-const fn is_fast_same(map: MapPixel) -> bool {
-    map.period > 0
+fn is_fast_same(map: MapPixel) -> bool {
+    map.period() > 0
         && map.to_start != OUT_OF_REACH
         && map.to_end != OUT_OF_REACH
         && (map.to_start | map.to_end) != 0
@@ -364,9 +364,9 @@ mod tests {
         let mut before = vec![MapPixel::default(); 32 * 35];
         let mut now = before.clone();
         let sample = |direction| {
-            let mut map = MapPixel::on_stripe(true, 0, 1).along(direction);
-            map.period = 320;
-            map
+            MapPixel::on_stripe(true, 0, 1)
+                .along(direction)
+                .with_period(320)
         };
         before[20] = sample(Direction::Rows);
         now[20] = before[20];
@@ -392,8 +392,7 @@ mod tests {
     #[test]
     fn equal_adjacent_rows_vote_in_each_tile_they_reach() {
         let (mut before, mut now) = maps();
-        let mut sample = MapPixel::on_stripe(true, 0, 1);
-        sample.period = 320;
+        let sample = MapPixel::on_stripe(true, 0, 1).with_period(320);
         for (left, right) in before.chunks_mut(32).zip(now.chunks_mut(32)) {
             for x in [3, 23] {
                 left[x] = sample;
@@ -525,9 +524,9 @@ mod tests {
         let mut before = vec![MapPixel::default(); 32 * 35];
         let mut now = before.clone();
         for offset in 0_u8..2 {
-            let mut sample =
-                MapPixel::on_stripe(true, offset, 1 - offset).along(Direction::Columns);
-            sample.period = 320;
+            let sample = MapPixel::on_stripe(true, offset, 1 - offset)
+                .along(Direction::Columns)
+                .with_period(320);
             before[(14 + usize::from(offset)) * 32] = sample;
             now[(15 + usize::from(offset)) * 32] = sample;
         }
@@ -569,10 +568,11 @@ mod tests {
         let mut band_scratch = Vec::new();
         let mut out_masks = Vec::new();
 
-        let mk = |dir: Direction, light: bool, to_start: u8, to_end: u8, period: u16| {
-            let mut m = MapPixel::on_stripe(light, to_start, to_end).along(dir);
-            m.period = period;
-            m
+        let mk = |dir: Direction, light: bool, to_start: u16, to_end: u16, period: u32| {
+            MapPixel::on_stripe(light, 0, 0)
+                .reaching(to_start, to_end)
+                .along(dir)
+                .with_period(period)
         };
 
         // Case 1: identical before == now containing edge cases:
@@ -651,10 +651,11 @@ mod tests {
         let tiles = Tiles::new(20, width, height);
         let tile_of = TileOf::new(tiles, width, height);
         let bands = Bands::with_threads(width, NonZeroUsize::new(2).unwrap()).unwrap();
-        let mk = |dir: Direction, light: bool, to_start: u8, to_end: u8, period: u16| {
-            let mut m = MapPixel::on_stripe(light, to_start, to_end).along(dir);
-            m.period = period;
-            m
+        let mk = |dir: Direction, light: bool, to_start: u16, to_end: u16, period: u32| {
+            MapPixel::on_stripe(light, 0, 0)
+                .reaching(to_start, to_end)
+                .along(dir)
+                .with_period(period)
         };
         let mut before = vec![MapPixel::default(); width * height];
         let mut now = vec![MapPixel::default(); width * height];
@@ -663,8 +664,8 @@ mod tests {
             before[2 * width + x] = mk(
                 Direction::Rows,
                 true,
-                u8::try_from(x - 4).unwrap(),
-                u8::try_from(7 - x).unwrap(),
+                u16::try_from(x - 4).unwrap(),
+                u16::try_from(7 - x).unwrap(),
                 320,
             );
             now[2 * width + x] = before[2 * width + x];

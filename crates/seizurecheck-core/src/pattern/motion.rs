@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::frame_map::{BandTiles, MapPixel, TileRole, Tiles};
 use super::level::{Levels, NO_LEVEL};
-use super::scan::{DIRECTIONS, OUT_OF_REACH};
+use super::scan::{DIRECTIONS, OUT_OF_REACH, steps};
 use super::still::Still;
 use crate::bands::Bands;
 use crate::rule_set::{CriticalDifference, Interval};
@@ -340,9 +340,9 @@ fn stripe_move(
         } else {
             StripeMove::Resized
         })
-    } else if start == 0 && end != 0 && outside(-isize::from(now.to_start) - 1) {
+    } else if start == 0 && end != 0 && outside(-steps(now.to_start) - 1) {
         Some(StripeMove::OneEnd { back: end > 0 })
-    } else if end == 0 && start != 0 && outside(isize::from(now.to_end) + 1) {
+    } else if end == 0 && start != 0 && outside(steps(now.to_end) + 1) {
         Some(StripeMove::OneEnd { back: start > 0 })
     } else {
         None
@@ -429,7 +429,7 @@ fn carried_from(
         return None;
     }
     let direction = DIRECTIONS[map.primary()];
-    let period = u64::from(map.period) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
+    let period = u64::from(map.period()) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
     if period <= 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step() {
         return None;
     }
@@ -530,7 +530,7 @@ fn pulse_weight(map: MapPixel) -> u32 {
     if map.stripe_width() != 0 {
         return 1;
     }
-    let period = u64::from(map.period) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
+    let period = u64::from(map.period()) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
     u32::try_from(period / (2 * DIRECTIONS[map.primary()].step()))
         .expect("a stripe period fits in u32")
         .max(1)
@@ -926,8 +926,8 @@ fn count_band(
                         if *pending == UNKNOWN_PENDING {
                             if before.to_start != map.to_start
                                 || before.to_end != map.to_end
-                                || outside(-isize::from(map.to_start) - 1)
-                                || outside(isize::from(map.to_end) + 1)
+                                || outside(-steps(map.to_start) - 1)
+                                || outside(steps(map.to_end) + 1)
                             {
                                 tile[MOVED_FORWARD + direction] += 1;
                             }
@@ -1069,8 +1069,8 @@ fn count_band(
 
                     if before.to_start != map.to_start
                         || before.to_end != map.to_end
-                        || outside(-isize::from(map.to_start) - 1)
-                        || outside(isize::from(map.to_end) + 1)
+                        || outside(-steps(map.to_start) - 1)
+                        || outside(steps(map.to_end) + 1)
                     {
                         tile[MOVED_FORWARD + direction] += 1;
                     }
@@ -1123,14 +1123,12 @@ fn see_moves(
     let direction = map.primary();
     if before.to_start == 0 && map.to_start != 0 {
         seen.moves[edge_move(direction, map.light(), false)] += 1;
-    } else if arrived(before.to_start, map.to_start)
-        && left_behind(-isize::from(before.to_start) - 1)
-    {
+    } else if arrived(before.to_start, map.to_start) && left_behind(-steps(before.to_start) - 1) {
         seen.moves[edge_move(direction, map.light(), true)] += 1;
     }
     if before.to_end == 0 && map.to_end != 0 {
         seen.moves[edge_move(direction, !map.light(), true)] += 1;
-    } else if arrived(before.to_end, map.to_end) && left_behind(isize::from(before.to_end) + 1) {
+    } else if arrived(before.to_end, map.to_end) && left_behind(steps(before.to_end) + 1) {
         seen.moves[edge_move(direction, !map.light(), false)] += 1;
     }
 }
@@ -1156,8 +1154,8 @@ fn endpoint_marks(map: MapPixel, marks: Marks<'_>, tile_at: impl Fn(isize) -> Op
     if marks.any == 0 {
         return 0;
     }
-    let start = (map.to_start != OUT_OF_REACH).then(|| -isize::from(map.to_start));
-    let end = (map.to_end != OUT_OF_REACH).then(|| isize::from(map.to_end));
+    let start = (map.to_start != OUT_OF_REACH).then(|| -steps(map.to_start));
+    let end = (map.to_end != OUT_OF_REACH).then(|| steps(map.to_end));
     [
         start,
         start.map(|start| start - 1),
@@ -1211,7 +1209,7 @@ impl RowEndpointMarks {
 
 /// Whether an end of a stripe moved onto a pixel that kept its polarity: it was `before` samples
 /// away, in reach, and is `now` 0.
-fn arrived(before: u8, now: u8) -> bool {
+fn arrived(before: u16, now: u16) -> bool {
     before != 0 && before != OUT_OF_REACH && now == 0
 }
 
@@ -1308,11 +1306,11 @@ struct RetainedTurn {
 /// Whether the candidate stripe's two endpoints match, expressed relative to the
 /// source stripe's endpoints in scan-line samples.
 #[inline]
-fn matching_ends(source: MapPixel, candidate: MapPixel, start: i16, end: i16) -> bool {
+fn matching_ends(source: MapPixel, candidate: MapPixel, start: i32, end: i32) -> bool {
     (start.abs() <= 1 && end.abs() <= 1)
         || (start == end
-            && start.abs() == PULSE_SHIFT
-            && u64::from(source.period.min(candidate.period))
+            && start.abs() == i32::from(PULSE_SHIFT)
+            && u64::from(source.period().min(candidate.period()))
                 * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS))
                 > 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * DIRECTIONS[source.primary()].step())
 }
@@ -1329,7 +1327,7 @@ fn counterpart(
     height: usize,
 ) -> Option<(usize, usize, usize)> {
     if map.pairs == 0
-        || map.period == 0
+        || map.period() == 0
         || map.to_start == OUT_OF_REACH
         || map.to_end == OUT_OF_REACH
     {
@@ -1337,7 +1335,7 @@ fn counterpart(
     }
     let direction = DIRECTIONS[map.primary()];
     let (across, down) = direction.along();
-    let mut found: Option<(i16, i16, usize, usize, usize)> = None;
+    let mut found: Option<(i32, i32, usize, usize, usize)> = None;
     for shift in -PULSE_SHIFT..=PULSE_SHIFT {
         let steps = isize::from(shift);
         let Some(x) = point
@@ -1357,17 +1355,17 @@ fn counterpart(
         let idx = y * width + x;
         let next = other[idx];
         if !comparable(map, next)
-            || next.period == 0
+            || next.period() == 0
             || next.light() != map.light()
             || next.to_start == OUT_OF_REACH
             || next.to_end == OUT_OF_REACH
         {
             continue;
         }
-        let start = shift - i16::from(next.to_start);
-        let end = shift + i16::from(next.to_end);
-        let d0 = start + i16::from(map.to_start);
-        let d1 = end - i16::from(map.to_end);
+        let start = i32::from(shift) - i32::from(next.to_start);
+        let end = i32::from(shift) + i32::from(next.to_end);
+        let d0 = start + i32::from(map.to_start);
+        let d1 = end - i32::from(map.to_end);
         if !matching_ends(map, next, d0, d1) {
             continue;
         }
@@ -1399,7 +1397,7 @@ fn corresponds(
     let now = other[point.1 * width + point.0];
     if map == now
         && map.pairs > 0
-        && map.period > 0
+        && map.period() > 0
         && map.to_start != OUT_OF_REACH
         && map.to_end != OUT_OF_REACH
         && (map.to_start | map.to_end) != 0
@@ -1407,20 +1405,20 @@ fn corresponds(
         return true;
     }
     if comparable(map, now)
-        && map.period > 0
-        && now.period > 0
+        && map.period() > 0
+        && now.period() > 0
         && map.to_start != OUT_OF_REACH
         && map.to_end != OUT_OF_REACH
         && now.to_start != OUT_OF_REACH
         && now.to_end != OUT_OF_REACH
     {
         let same_polarity = map.light() == now.light();
-        let start = i16::from(map.to_start) - i16::from(now.to_start);
-        let end = i16::from(now.to_end) - i16::from(map.to_end);
+        let start = i32::from(map.to_start) - i32::from(now.to_start);
+        let end = i32::from(now.to_end) - i32::from(map.to_end);
         let matches = same_polarity && matching_ends(map, now, start, end);
         // Every reachable position lies on this candidate's stripe. Its width also
         // makes the reverse match unique whenever this candidate matches.
-        if i16::from(now.to_start.min(now.to_end)) >= PULSE_SHIFT {
+        if i32::from(now.to_start.min(now.to_end)) >= i32::from(PULSE_SHIFT) {
             return matches;
         }
         if matches {
@@ -1451,15 +1449,8 @@ fn corresponds(
     }
     let direction = DIRECTIONS[map.primary()];
     let along = direction.along();
-    let start = step(
-        point.0,
-        point.1,
-        along,
-        -isize::from(map.to_start),
-        width,
-        height,
-    );
-    let back_start = step(bx, by, along, -isize::from(source.to_start), width, height);
+    let start = step(point.0, point.1, along, -steps(map.to_start), width, height);
+    let back_start = step(bx, by, along, -steps(source.to_start), width, height);
     start.is_some() && start == back_start
 }
 
@@ -3800,8 +3791,16 @@ mod tests {
             assert_eq!(endpoints.read(8, 48, map, || 2), 2);
         }
         for (column, width, map) in [
-            (8, 48, MapPixel::on_stripe(true, super::OUT_OF_REACH, 1)),
-            (8, 48, MapPixel::on_stripe(true, 0, super::OUT_OF_REACH)),
+            (
+                8,
+                48,
+                MapPixel::on_stripe(true, 0, 1).reaching(super::OUT_OF_REACH, 1),
+            ),
+            (
+                8,
+                48,
+                MapPixel::on_stripe(true, 0, 1).reaching(0, super::OUT_OF_REACH),
+            ),
             (0, 48, MapPixel::on_stripe(true, 1, 1)),
             (47, 48, MapPixel::on_stripe(true, 0, 1)),
             (usize::MAX, usize::MAX, MapPixel::on_stripe(true, 0, 1)),
@@ -4159,8 +4158,8 @@ mod tests {
     fn a_pixel_whose_stripe_has_no_end_in_reach_reads_no_end() {
         // A frame of pixels that are all `to_start` and `to_end` samples from the ends of their
         // stripe: what the tile in the middle read, and the classes.
-        let read = |to_start: u8, to_end: u8| {
-            let map = vec![MapPixel::on_stripe(true, to_start, to_end); SIDE * SIDE];
+        let read = |to_start: u16, to_end: u16| {
+            let map = vec![MapPixel::on_stripe(true, 0, 0).reaching(to_start, to_end); SIDE * SIDE];
             let luminance = vec![0; SIDE * SIDE];
             let mut window = MotionWindow::new(Tiles::new(16, SIDE, SIDE), SIDE, SIDE * SIDE);
             let planes = Planes {
@@ -4174,10 +4173,20 @@ mod tests {
             window.push(1, planes, 0, &Bands::new(SIDE));
             (window.seen[4].read[ENDLESS], classes(&window))
         };
-        // 255 samples from either end is out of reach, 254 from one of them is not.
-        assert_eq!(read(255, 255), (256, vec![Class::Changing; 9]));
-        assert_eq!(read(254, 255), (0, vec![Class::Stationary; 9]));
-        assert_eq!(read(255, 254), (0, vec![Class::Stationary; 9]));
+        // `OUT_OF_REACH` from either end is out of reach, a sample less from one of them is not.
+        let near = super::OUT_OF_REACH - 1;
+        assert_eq!(
+            read(super::OUT_OF_REACH, super::OUT_OF_REACH),
+            (256, vec![Class::Changing; 9])
+        );
+        assert_eq!(
+            read(near, super::OUT_OF_REACH),
+            (0, vec![Class::Stationary; 9])
+        );
+        assert_eq!(
+            read(super::OUT_OF_REACH, near),
+            (0, vec![Class::Stationary; 9])
+        );
     }
 
     #[test]
@@ -4586,7 +4595,7 @@ mod tests {
         let initial = maps[0][sample];
         let replacement = maps[3][sample];
         assert!(initial.pairs > 0 && replacement.pairs > 0);
-        assert!(initial.period > 0 && replacement.period > 0);
+        assert!(initial.period() > 0 && replacement.period() > 0);
         assert_eq!((initial.primary(), replacement.primary()), (ROWS, ROWS));
         assert_eq!((initial.to_start, initial.to_end), (0, 9));
         assert_eq!((replacement.to_start, replacement.to_end), (8, 3));
@@ -4807,7 +4816,7 @@ mod tests {
         );
         assert_eq!(sample.light(), alternative.light());
         assert!(
-            sample.period > 64 && alternative.period > 64,
+            sample.period() > 64 && alternative.period() > 64,
             "the actual chain mean admits a two-sample carry despite the narrow local stripes"
         );
         assert!(
@@ -4821,7 +4830,7 @@ mod tests {
                 let point = (x, 16);
                 let pixel = point.1 * width + point.0;
                 let sample = map[pixel];
-                assert!(sample.pairs > 0 && sample.period > 0);
+                assert!(sample.pairs > 0 && sample.period() > 0);
                 assert_eq!(sample.primary(), ROWS);
                 assert!(sample.stripe_width() >= 1);
                 let ok = |s, a, b| super::corresponds(s, point, a, b, width, height);
@@ -4925,10 +4934,9 @@ mod probe_tests {
                         MapPixel::default()
                     } else {
                         let edge = u8::try_from(pos % 4).unwrap();
-                        let mut m = MapPixel::on_stripe(bright, edge, 3 - edge)
-                            .along(DIRECTIONS[(trial % 2) as usize]);
-                        m.period = 128;
-                        m
+                        MapPixel::on_stripe(bright, edge, 3 - edge)
+                            .along(DIRECTIONS[(trial % 2) as usize])
+                            .with_period(128)
                     };
                     map.push(p);
                 }
@@ -5056,10 +5064,9 @@ mod probe_tests {
                                     let v = if light { 90 } else { 5 };
                                     lum[idx] = v * LUMINANCE_UNITS_PER_CD_M2;
                                     let edge = u8::try_from(pos % 2).unwrap();
-                                    let mut m = MapPixel::on_stripe(light, edge, 1 - edge)
-                                        .along(DIRECTIONS[0]);
-                                    m.period = 64;
-                                    map[idx] = m;
+                                    map[idx] = MapPixel::on_stripe(light, edge, 1 - edge)
+                                        .along(DIRECTIONS[0])
+                                        .with_period(64);
                                 }
                             }
                         }
@@ -5244,10 +5251,9 @@ mod probe_tests {
                                 let light = pos < 3;
                                 let to_start = u8::try_from(pos % 3).unwrap();
                                 let to_end = 2 - to_start;
-                                let mut m = MapPixel::on_stripe(light, to_start, to_end)
-                                    .along(DIRECTIONS[0]);
-                                m.period = 96;
-                                map[idx] = m;
+                                map[idx] = MapPixel::on_stripe(light, to_start, to_end)
+                                    .along(DIRECTIONS[0])
+                                    .with_period(96);
                                 lum[idx] = (if light { bright_cd } else { dark_cd })
                                     * LUMINANCE_UNITS_PER_CD_M2;
                             }
@@ -5826,7 +5832,9 @@ mod probe_tests {
                             5 => (4, 5),
                             _ => (1, 2),
                         };
-                        map[idx] = MapPixel::on_stripe((x + y) % 2 == 0, ts, te).along(dir);
+                        map[idx] = MapPixel::on_stripe((x + y) % 2 == 0, 0, 0)
+                            .reaching(ts, te)
+                            .along(dir);
                     }
                 }
             }

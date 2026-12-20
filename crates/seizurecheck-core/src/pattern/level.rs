@@ -4,7 +4,7 @@
 //! See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
 
 use super::frame_map::MapPixel;
-use super::scan::{DIRECTIONS, OUT_OF_REACH};
+use super::scan::{DIRECTIONS, OUT_OF_REACH, steps};
 use crate::rule_set::CriticalDifference;
 
 /// No level where an end is out of reach or a narrow stripe fails its sample agreement.
@@ -217,10 +217,8 @@ impl Levels {
             let at_row = row.checked_add_signed(down * steps)?;
             (at_column < width && at_row < height).then_some(at_row * width + at_column)
         };
-        let (Some(first), Some(last)) = (
-            end(-isize::from(here.to_start)),
-            end(isize::from(here.to_end)),
-        ) else {
+        let (Some(first), Some(last)) = (end(-steps(here.to_start)), end(steps(here.to_end)))
+        else {
             return NO_LEVEL;
         };
         // Reject a single-sample level while a drifting slope makes its neighbours critically
@@ -262,7 +260,7 @@ impl Levels {
         }
         let stride = isize::try_from(width).expect("a frame width") * down + across;
         let trim = isize::from(TRIM);
-        let to = isize::from(here.to_start) + isize::from(here.to_end) - trim;
+        let to = steps(here.to_start) + steps(here.to_end) - trim;
         let sum: u64 = (trim..=to)
             .map(|steps| u64::from(luminance[sample_at(first, stride, steps)]))
             .sum();
