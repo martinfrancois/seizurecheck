@@ -1,0 +1,1 @@
+[ADR 0414](../../../../docs/adr/0414-the-field-model-admits-mpeg-2-field-pictures.md) records that the field model admits MPEG-2 frames coded as pairs of field pictures in timed containers, taking the field order from the first coded field picture and requiring both field pictures to be centered. It narrows ADR 0264 and ADR 0307.

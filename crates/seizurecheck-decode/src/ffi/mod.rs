@@ -707,7 +707,7 @@ fn note_mpeg_headers(
 /// `mpeg_video::Block::presentation`.
 const MPEG2_UNREAD: &str = "the MPEG-2 headers of a picture state no frame rate seizurecheck \
                             reads, a display size other than the coded size or 4:2:0 chroma not \
-                            laid out by field, or the picture is coded as two field pictures";
+                            laid out by field";
 
 const H264_UNREAD: &str = "the H.264 packet does not describe one frame with interlaced timing, \
                             a known first row and a rate in its sequence parameter set";

@@ -280,8 +280,9 @@ fn the_example_reports_name_what_the_command_does_not_check_in_a_video_without_f
 
 #[test]
 fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
-    // MPEG-2 field pictures are outside the field model, so only the frames are measured.
-    let video = fixture("mpeg2-field-pictures-bottom-first.ts");
+    // A raw MPEG-2 file has no source time for the field model, so only the frames
+    // are measured.
+    let video = fixture("mpeg2-field-pictures-top-first.m2v");
     let report = json(&seizurecheck([
         "--standard".as_ref(),
         "ofcom-annex-1".as_ref(),
