@@ -11,6 +11,7 @@
 // The times of the frames decide the verdicts.
 #![deny(clippy::float_arithmetic)]
 
+use crate::error::STREAM_COPY_HINT;
 use crate::info::Rational;
 use crate::mp4::StoredEditList;
 
@@ -19,9 +20,13 @@ const LATER_EDIT_INSIDE_A_FRAME: &str = "an edit of the video track's edit list 
     starts inside the time a frame is shown for, and players show such an edit in different ways";
 
 /// Why frames out of the order of their times at the border of an edit are not read.
-const OUT_OF_ORDER_AT_AN_EDIT: &str = "FFmpeg returns frames of the video track out of the order \
-    of their times where an edit of its edit list starts or ends, so seizurecheck cannot tell which \
-    frame the edit shows";
+fn out_of_order_at_an_edit() -> String {
+    format!(
+        "FFmpeg returns frames of the video track out of the order of their times where an edit \
+         of its edit list starts or ends, so seizurecheck cannot tell which frame the edit \
+         shows. {STREAM_COPY_HINT}"
+    )
+}
 
 /// The edits of a video track that seizurecheck applies, in ticks of the track's media.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -430,7 +435,7 @@ impl<T> EditedFrames<T> {
                     && edit == latest.edit
                     && self.part_ended_at.is_none_or(|end| time.pts >= end);
                 if !inside_one_edit && !self.edits.after_the_last(time.pts) {
-                    return Err(OUT_OF_ORDER_AT_AN_EDIT.to_owned());
+                    return Err(out_of_order_at_an_edit());
                 }
                 return Ok(false);
             }
@@ -460,7 +465,7 @@ impl<T> EditedFrames<T> {
             && next_edit != Some(held.edit)
         {
             if !held.latest {
-                return Err(OUT_OF_ORDER_AT_AN_EDIT.to_owned());
+                return Err(out_of_order_at_an_edit());
             }
             held.shown.time.duration = held.shown.time.duration.max(to - held.start);
         }
@@ -533,6 +538,12 @@ impl<T> EditedFrames<T> {
 mod tests {
     use super::*;
     use crate::mp4::StoredEdit;
+
+    const EXPECTED_OUT_OF_ORDER: &str = "FFmpeg returns frames of the video track out of the order \
+        of their times where an edit of its edit list starts or ends, so seizurecheck cannot tell \
+        which frame the edit shows. Frame times like these often come from a cut made with stream \
+        copy (`ffmpeg -c copy`). Check the original file with --from and --to, or cut it again and \
+        re-encode the video";
 
     /// An edit list in milliseconds for the movie and the media.
     fn stored(edits: &[(u64, i64, i16)]) -> StoredEditList {
@@ -700,7 +711,7 @@ mod tests {
         let frames = [(300, 100), (210, 100), (400, 100)];
         assert_eq!(
             shown(&[(300, 350, 1)], &frames),
-            Err(OUT_OF_ORDER_AT_AN_EDIT.to_owned())
+            Err(EXPECTED_OUT_OF_ORDER.to_owned())
         );
         // Inside one edit they are left to the clock.
         assert_eq!(
@@ -719,7 +730,7 @@ mod tests {
         let frames = [(0, 100), (200, 100), (100, 100)];
         assert_eq!(
             shown(&[(200, 100, 1)], &frames),
-            Err(OUT_OF_ORDER_AT_AN_EDIT.to_owned())
+            Err(EXPECTED_OUT_OF_ORDER.to_owned())
         );
         // The second edit starts inside frame 2, which came before frame 3 and lasts until 400 ms.
         let frames = [(0, 100), (100, 100), (300, 100), (200, 100)];
@@ -738,7 +749,7 @@ mod tests {
         let frames = [(0, 20), (0, 20), (100, 100)];
         assert_eq!(
             shown(&[(80, 0, 1)], &frames),
-            Err(OUT_OF_ORDER_AT_AN_EDIT.to_owned())
+            Err(EXPECTED_OUT_OF_ORDER.to_owned())
         );
         // A repeated time whose frame lasts into the second edit.
         let frames = [(0, 20), (0, 110)];
