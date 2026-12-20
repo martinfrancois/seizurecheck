@@ -2734,11 +2734,145 @@ fn assert_interlaced_file_fails_a_flash_between_its_fields(name: &str, origin: &
         .map(|failure| &failure["found_in"])
         .collect();
     assert_eq!(found_in, [&serde_json::json!("fields")], "{name}");
+    let mut unchecked = vec!["flashes on an object that moves across the picture"];
+    match name {
+        "prores-field-patch-tff.mov" => unchecked.push(BOTTOM_FIRST),
+        "prores-field-patch-bff.mov" => unchecked.push(TOP_FIRST),
+        _ => {}
+    }
     assert_eq!(
         report["not_checked"],
-        serde_json::json!(["flashes on an object that moves across the picture"]),
+        serde_json::json!(unchecked),
         "{name}"
     );
+}
+
+const BOTTOM_FIRST: &str = "flashes when a player shows the bottom field first as the container \
+    states (the fields were measured top field first)";
+const TOP_FIRST: &str = "flashes when a player shows the top field first as the container \
+    states (the fields were measured bottom field first)";
+
+/// A copy of a fixture with the bytes right after each marker replaced.
+fn with_bytes_after(name: &str, changes: &[(&[u8], &[u8])], copy: &Path) -> PathBuf {
+    let mut bytes = std::fs::read(fixture(name)).unwrap();
+    for (marker, value) in changes {
+        let at = bytes
+            .windows(marker.len())
+            .position(|window| window == *marker)
+            .unwrap_or_else(|| panic!("{name} holds {marker:?}"))
+            + marker.len();
+        bytes[at..at + value.len()].copy_from_slice(value);
+    }
+    std::fs::write(copy, bytes).unwrap();
+    copy.to_owned()
+}
+
+/// The video line map of an MXF descriptor: tag 320D, length 16, two entries of 4 bytes.
+const LINE_MAP: &[u8] = b"\x32\x0d\x00\x10\x00\x00\x00\x02\x00\x00\x00\x04";
+/// The lines where the two fields of a 1080-line picture start, as FFmpeg's MXF writer states them.
+const LINES_21_AND_584: &[u8] = b"\x00\x00\x00\x15\x00\x00\x02\x48";
+/// The field dominance of an MXF descriptor: tag 3212, length 1.
+const DOMINANCE: &[u8] = b"\x32\x12\x00\x01";
+
+#[test]
+fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
+    let directory = scratch("container_field_order");
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+    // The MOV `fiel` atom: 2 fields, then 1 for TT, 6 for BB, 9 for TB and 14 for BT. In MXF,
+    // FFmpeg 9.0.2 reads an order only from a descriptor whose video line map is not zero: lines
+    // 21 and 584 put the top field first in the file, and a field dominance of 1 shows it first
+    // (TT) while 2 shows it last (TB). FFmpeg's ProRes and MPEG-2 decoders flag each picture.
+    let cases = [
+        // FFmpeg wrote 9, bottom shown first, for pictures flagged top field first.
+        (
+            fixture("prores-field-patch-tff.mov"),
+            "top-field-first",
+            Some(BOTTOM_FIRST),
+        ),
+        // FFmpeg wrote 14, top shown first, for pictures flagged bottom field first.
+        (
+            fixture("prores-field-patch-bff.mov"),
+            "bottom-field-first",
+            Some(TOP_FIRST),
+        ),
+        (
+            with_bytes_after(
+                "prores-field-patch-tff.mov",
+                &[(b"fiel\x02", &[1])],
+                &directory.join("tt.mov"),
+            ),
+            "top-field-first",
+            None,
+        ),
+        (
+            with_bytes_after(
+                "prores-field-patch-bff.mov",
+                &[(b"fiel\x02", &[6])],
+                &directory.join("bb.mov"),
+            ),
+            "bottom-field-first",
+            None,
+        ),
+        // FFmpeg's MXF writer gives no line map for a picture 64 rows high, so this file states no
+        // order.
+        (
+            fixture("mpeg2-field-patch-tff.mxf"),
+            "top-field-first",
+            None,
+        ),
+        (
+            with_bytes_after(
+                "mpeg2-field-patch-tff.mxf",
+                &[(LINE_MAP, LINES_21_AND_584), (DOMINANCE, &[1])],
+                &directory.join("tt.mxf"),
+            ),
+            "top-field-first",
+            None,
+        ),
+        (
+            with_bytes_after(
+                "mpeg2-field-patch-tff.mxf",
+                &[(LINE_MAP, LINES_21_AND_584), (DOMINANCE, &[2])],
+                &directory.join("tb.mxf"),
+            ),
+            "top-field-first",
+            Some(BOTTOM_FIRST),
+        ),
+    ];
+    for (path, measured, other) in cases {
+        let output = seizurecheck([
+            path.as_os_str(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            json.as_os_str(),
+            "--html".as_ref(),
+            html.as_os_str(),
+        ]);
+        let name = path.display();
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let report = support::json_file(&json);
+        assert_eq!(
+            report["presentation"]["source_field_order"], measured,
+            "{name}"
+        );
+        let expected: Vec<&str> = ["flashes on an object that moves across the picture"]
+            .into_iter()
+            .chain(other)
+            .collect();
+        assert_eq!(report["not_checked"], serde_json::json!(expected), "{name}");
+        let summary = stdout(&output)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let page = std::fs::read_to_string(&html).unwrap();
+        for limit in [BOTTOM_FIRST, TOP_FIRST] {
+            let named = other == Some(limit);
+            assert_eq!(summary.contains(limit), named, "{name}: {summary}");
+            assert_eq!(page.contains(limit), named, "{name}");
+        }
+    }
 }
 
 #[test]
