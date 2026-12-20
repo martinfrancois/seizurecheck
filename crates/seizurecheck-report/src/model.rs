@@ -1078,7 +1078,11 @@ pub struct Failure {
     pub recommendation: bool,
     /// The limit of the clause that the video broke.
     pub limit: Limit,
-    /// When the failure starts.
+    /// When the failure starts: the first frame checked at which the video breaks the limit. For
+    /// flashes and scene changes, the transitions or scene changes counted towards it began up to
+    /// one second earlier. A duration failure starts once the flashing has gone on for too long,
+    /// and `limit.since` gives when the flashing began. With a time range, a time before the
+    /// range is given as the range's first frame.
     pub start: Time,
     /// When the failure ends.
     pub end: Time,

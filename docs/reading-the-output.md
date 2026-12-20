@@ -10,23 +10,21 @@ What `seizurecheck <file>` tells you, and what it does not.
 | 1 | The file was analysed in full, and at least one rule set you checked fails. With `--from` or `--to`, at least one fails in that time range. |
 | 2 | No verdict. The file could not be analysed in full, or the command could not finish what you asked for. |
 
-Code 2 covers every case without a verdict: a file that does not exist or can't be read, a file
-that is not a video, a file damaged at any frame, a recording in Matroska, AVI, MXF, NUT or
-fragmented MP4 that [stops inside a packet](#a-recording-that-stops-inside-a-packet),
-a codec, pixel format or colour description seizurecheck has no reading for, an MPEG-1 or MPEG-2
-video written in a layout seizurecheck does not read,
-an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
-way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
-comment of the narrow range in some pictures but not all,
-an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with
-every coded video sequence,
-a still image or a file with fewer than two frames, an analysis that seizurecheck estimates to
-need more memory than the system has available, a report you asked for or standard output that
-can't be written, a file that changed while seizurecheck read it, a mistake in the arguments, a
-time range the file does not have,
-and an internal error of the program. Standard error says what was wrong. Standard output is
-empty, and no report of that run is left on disk. A report an earlier run wrote to the same path
-stays, so read the exit code rather than checking whether the report file exists.
+When the code is 2, standard error says what was wrong, and the run leaves no report of its own on
+disk. Standard output is empty, unless writing to it failed partway. A report an
+earlier run wrote to the same path usually stays, but not when the failure came after the new
+report had replaced it. So read the exit code rather than checking whether the report file exists.
+
+Code 2 covers every case without a verdict. The causes, by where they lie:
+
+| Cause | Examples |
+| --- | --- |
+| The input | A file that does not exist or can't be read; a pipe or a device in place of a regular file; a file that changed while seizurecheck read it; a still image or a file with fewer than two frames; a file damaged at any frame, such as a Matroska, AVI, MXF, NUT or fragmented MP4 recording that [stops inside a packet](#a-recording-that-stops-inside-a-packet) |
+| The format | A file that is not a video; a codec, pixel format or colour description seizurecheck has no reading for; an MPEG-1 or MPEG-2 video written in a layout seizurecheck does not read; an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one way; a PNG stream whose pictures carry different colour chunks; a Motion JPEG stream with the comment of the narrow range in some pictures but not all; an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with every coded video sequence |
+| The command | A mistake in the arguments; a time range the file does not have |
+| Resources | An analysis that seizurecheck estimates to need more memory than the system has available |
+| The output | A report you asked for, or standard output, that can't be written |
+| The program | An internal error |
 
 seizurecheck reads regular files only. It reads the video several times to take its fingerprint,
 analyse the pictures and check that the file has not changed. If your video comes from a pipe
@@ -56,7 +54,7 @@ exits 1 or 2, the shell skips `jq` and keeps that exit code.
 ## The summary
 
 The command prints a short summary and writes the details into the
-[HTML report](#the-reports). For a video that passes, it reads:
+[HTML report](#the-reports). For `intro.mp4`, a video that passes, it reads:
 
 ```text
 ✔ Passes 6 of 6 rule sets  exit code 0
@@ -72,7 +70,7 @@ Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen h
              set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
-Report       slow.apng.seizurecheck.html
+Report       intro.mp4.seizurecheck.html
 Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
 ```
 
@@ -83,12 +81,33 @@ one row, in this order: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.
 both.
 
 A rule set that fails shows its first failure in time on its row: the time span, what failed,
-and each measured value with its limit in parentheses. For example:
+and each measured value with its limit in parentheses. For example, for the demo's `teaser.mp4`:
 
 ```text
 ✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
-                                              56.2% of the frame (max 25%)  +1 more failure
+                                              56.2% of the frame (max 25%)
 ```
+
+The words of such a row mean this, and the glossary in [CONTEXT.md](../CONTEXT.md) has each in
+full:
+
+- A transition is a change at one pixel in one direction, brighter or darker, that reaches the
+  rule set's critical difference. The red flash rules count changes to or from saturated red as
+  well. Changes of one pixel in the same direction, each less than a second after the one before,
+  count as one transition.
+- The critical difference is the least change a rule set counts, such as 20 cd/m2 where the
+  darker state is below 160 cd/m2 under ITU-R BT.1702-3.
+- cd/m2, candelas per square metre, is the unit of luminance, how bright a screen is.
+  seizurecheck turns each stored colour value into cd/m2 on the screen the rule set assumes, its
+  [photometric model](#what-a-verdict-means).
+- A flash is a pair of opposite transitions: brighter, then darker, or darker, then brighter.
+  "7+ transitions a second (max 6)" is more than three flashes in one second.
+- The time span runs from the first frame checked at which the video breaks the limit to the last
+  frame that still breaks it. The flashing counted towards that first frame began up to one
+  second before it, as [Failures, limits and warnings](#failures-limits-and-warnings) says.
+- The share is the flash area at its largest during the failure: the pixels that each saw more
+  transitions in the last second than the rule set allows, as a share of the frame or of a
+  [window](#the-viewing-condition).
 
 The parentheses give what the rule set allows: "max 6" means 6 passes and more than 6 fails, and
 "below 6", as for the stripe pairs of a pattern, means 6 or more fails. "7+" means at least 7;
@@ -121,12 +140,17 @@ a word, so nothing depends on the colour. The summary has no colour when standar
 terminal or the environment variable `NO_COLOR` is set and not empty. `--color always` and
 `--color never` decide it for any output.
 
-The HTML and the JSON report hold what the summary leaves out: the full name and edition of each
-rule set, its analysis version and the clause of each failure, each interpretation with its
-decision record and what its lenient reading does to each failure, the
-readings seizurecheck does not evaluate, the evidence notes behind the limits, and the
-photometric model of each verdict. The HTML report also says what a flash is and how many
-interpretations the verdicts rest on. Why:
+The summary gives what was measured against which limit. It names no interpretation: the
+choices seizurecheck made where a standard does not say how to measure, which the reports list
+under each rule set, as [What a verdict means](#what-a-verdict-means) says. The HTML and the
+JSON report hold what the summary leaves out: the full name and edition of each rule set, its
+analysis version and the clause of each failure, each interpretation with its decision record and
+what its lenient reading does to each failure, the readings seizurecheck does not evaluate, the
+evidence notes behind the limits, and the photometric model of each verdict. The analysis version
+is a number per rule set that goes up with every change to seizurecheck that could alter a
+verdict under it, so a file checked again with the same options and the same analysis version
+gets the same verdict.
+The HTML report also says what a flash is and how many interpretations the verdicts rest on. Why:
 [ADR 0355](adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)
 and [ADR 0362](adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md).
 
@@ -169,6 +193,85 @@ colour values into light, such as "a BT.1886 display, white at 200 cd/m2" for SD
 same file can get a different model under another rule set, because each standard assumes its own
 screen ([ADR 0042](adr/0042-photometric-model-per-standard-and-content-type.md)).
 
+ITU-R BT.1702-3, Ofcom, ISO 9241-391 and NHK/JBA set their limits for SDR content in cd/m2, and
+seizurecheck measures such content on a screen with white at 200 cd/m2. ISO 9241-391:2016 bases its
+limits on data from screens of at most 200 cd/m2 (5.1, note 2), and says in its informative Annex
+D (D.3) that a darker screen can lower the risk. A brighter screen shows the same file with more
+light. With white at 500 cd/m2, 2.5 times as bright, a flash that seizurecheck measures between 8
+and 20 cd/m2, too small a change for those limits to count, is a flash between 20 and 50 cd/m2,
+which they count. seizurecheck has no setting for the screen's brightness. WCAG 2.3.1 and the
+Trace Center 2024 proposal set their limits relative to the screen's white, so a brighter screen
+does not change their verdicts. [Risks the rules leave](research/risks-the-rules-leave.md) has the
+studies on screens brighter than 200 cd/m2.
+
+## The reports
+
+`--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
+summary. Its schema is `crates/seizurecheck-report/schema/report.schema.json` in the seizurecheck
+repository, and `schema_version` says which version a report follows.
+
+The HTML report is one file that loads nothing, never plays the video and never animates. Each
+failure shows a still frame, the first frame of the failure, with the flash area, the window or
+the pattern outlined.
+
+A run writes the HTML report without being asked, as `<file name>.seizurecheck.html`, such as
+`intro.mp4.seizurecheck.html`, in the folder you run seizurecheck from. A report of an earlier run
+of the same name there is replaced. When that folder takes no file, the run writes it to the
+temporary folder instead (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows), where on Unix only
+you can read it. The summary's line labelled "Report"
+gives the path. When neither folder takes it, that line says why, and the verdict and the
+exit code stay what they are. `--html PATH` writes the report to that path instead; a report
+there that can't be written then gives exit code 2, like any report you ask for. `--no-html`
+writes no HTML report. With `--json -` the run writes no HTML report unless you give `--html`.
+Why: [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md).
+
+To get a PDF, open the HTML report in a browser, choose Print, and pick "Save as PDF" as the printer
+or destination: in Chrome under Destination, in Edge under Printer, in Firefox under Destination as
+"Save to PDF", and in Safari with File, then Export as PDF. A PDF that seizurecheck writes itself is
+[issue 559](https://github.com/martinfrancois/seizurecheck/issues/559).
+
+Both reports identify the input file by its name, its size and the SHA3-256 fingerprint of its
+bytes, never by its folder.
+
+### The transition-count chart
+
+Under each rule set the HTML report draws a chart of its count over the whole video, or over the
+time range you checked, passing frames included. The JSON report gives the same counts in
+`transition_counts`. A frame's count is the most transitions in the second up to that frame that
+enough pixels each reach to break the rule set's area limit, in the whole frame or in one window.
+Under the Trace Center proposal one pixel is enough, since a transition counts only once it has
+passed the proposal's test of its area. For the NHK/JBA guideline the chart counts scene changes
+as well.
+
+The chart takes each count at the start of its frame and holds it until the next frame starts.
+Stretches where the count is 0 are left out of the JSON report and drawn at 0. Where the file
+states no end, the chart stops at the start of the last frame.
+
+seizurecheck keeps no more transitions for a pixel than one above the highest count limit it
+checks: 7 where 6 are allowed, and 11 for luminance flashes under the NHK/JBA guideline, whose
+relaxed tier allows up to 10. Scene changes are counted up to 4, one above the 3 a second the
+guideline allows. A count at that value means that many or more. The JSON report marks
+such a count with `lower_bound`, and the HTML report says "at least" before the highest count and
+calls this value the retained-history limit. Lower counts are exact.
+
+A count alone does not predict a failure: the relaxed tier, its strength and duration limits and
+the pacing rules decide the verdict too. Lines across the chart mark the count limits, and the
+NHK/JBA chart has one more for the count above which the relaxed tier applies.
+
+### Trace display focus
+
+A failure under the Trace Center proposal has a display focus, a rectangle that shows the reader
+where to look. It is the proposal's window, scaled to the file, that holds the most pixels over
+the count at the first frame the failure reports. Of equal windows, the topmost and then the
+leftmost is taken. The HTML report outlines it on that frame's still, and the JSON report gives
+it in `focus` as `x`, `y`, `width` and `height` in pixels of the frame.
+
+The focus only guides the eye. Other pixels over the count can lie outside it, it stays where it
+is while the failure goes on, and the area the failure gives does not depend on it. For a
+[time range](#checking-a-time-range), the focus is taken at the first frame of the failure inside
+the range, never at a frame of the margin before it. Under every other rule set `focus` is
+`null`, and the still keeps its outline of the flash area, the window or the pattern.
+
 ## Failures, limits and warnings
 
 Under each rule set the reports list every failure, and the summary its first one: what failed
@@ -181,6 +284,20 @@ A failure of ISO 9241-391:2016 5.3 says in the reports that the clause is a reco
 seizurecheck reports a pattern over its limits there as a failure all the same. A pattern failure
 also gives in the reports the period of its stripes and when the pattern came on screen.
 
+A failure starts at the first frame at which the video breaks the limit, and ends at the last
+frame of the unbroken stretch that breaks it. For flashes, the first frame is the one at which
+enough pixels to break the area limit, or under the Trace Center proposal one pixel, each hold
+more transitions in the last second than the rule set allows, such as a seventh where 6 are allowed; for scene changes, the one at which the last
+second holds more scene changes than the NHK/JBA guideline allows. The flashing or the scene
+changes counted towards it began up to one second earlier. To see the whole passage, look from
+one second before the failure's start, or from the start of the video when the failure starts
+within its first second. A duration failure under the relaxed tier of the NHK/JBA guideline is
+the exception: it starts once the flashing has gone on for too long, and gives the time the
+flashing began. With a [time range](#checking-a-time-range), a failure that began before the range
+starts at the range's first frame, and so does the time a duration failure gives for its flashing.
+[ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md) says why a
+failure starts where the limit breaks and not at the oldest transition it counts.
+
 What to change in the video so a failure or warning goes away is on
 [Fixing a failure](fixing-a-failure.md), with one section per kind.
 
@@ -192,38 +309,6 @@ are each within the limit but together over it, stripes seizurecheck did not cou
 the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
 its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
 time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
-
-## Which interpretations a failure rests on
-
-An interpretation has a lenient reading: the reading of the text under which the fewest videos
-fail. The verdict is always the one of the readings seizurecheck applies. For some interpretations
-seizurecheck also works out, exactly, what their lenient readings would do to each failure, such as
-`nine-frames-are-360-ms`: seizurecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
-is nine frames of the video. Under each failure the HTML report says one of these things:
-
-- The failure rests on an interpretation alone: under its lenient reading seizurecheck would not
-  report it. For example, "This failure rests on one interpretation alone, and under its lenient
-  reading seizurecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
-  (nine-frames-are-360-ms)." When several readings each remove it alone, the report names them
-  all.
-- No lenient reading alone removes the failure, but all those seizurecheck evaluates for it remove it
-  together.
-- The failure remains under every lenient reading seizurecheck evaluates for it, or seizurecheck evaluates
-  no lenient reading for that kind of failure. The report then names the interpretations whose
-  lenient readings seizurecheck does not evaluate, because they would need a stage of the analysis to
-  run a second time or the file decoded again, and the failure can still rest on one of them.
-
-Each of these sentences names an interpretation by the reading seizurecheck applies, with its
-identifier in parentheses, so that a reader can look it up in the list of interpretations under the
-rule set or in the JSON report. The JSON report gives that reading in `applied_reading`.
-
-For a rule set the video fails, the HTML report says whether it "would pass under the lenient readings
-seizurecheck evaluates", or would still fail. That covers the evaluated readings only, never every
-reading of the text. Each interpretation in the JSON report says in `lenient_reading` whether
-seizurecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
-whether it does not evaluate it, or whether there is no other reading to test.
-[ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) lists every
-interpretation with its lenient reading and its class.
 
 ## When a failure may come from motion
 
@@ -286,6 +371,38 @@ A failure whose flash area has fewer transitions than one box holds gets no numb
 the share of a handful of pixels says nothing. The box is 128 pixels a side at 1920 by 1080.
 [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
 the measurements behind the box, the share of one eighth and the floor.
+
+## Which interpretations a failure rests on
+
+An interpretation has a lenient reading: the reading of the text under which the fewest videos
+fail. The verdict is always the one of the readings seizurecheck applies. For some interpretations
+seizurecheck also works out, exactly, what their lenient readings would do to each failure, such as
+`nine-frames-are-360-ms`: seizurecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
+is nine frames of the video. Under each failure the HTML report says one of these things:
+
+- The failure rests on an interpretation alone: under its lenient reading seizurecheck would not
+  report it. For example, "This failure rests on one interpretation alone, and under its lenient
+  reading seizurecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
+  (nine-frames-are-360-ms)." When several readings each remove it alone, the report names them
+  all.
+- No lenient reading alone removes the failure, but all those seizurecheck evaluates for it remove it
+  together.
+- The failure remains under every lenient reading seizurecheck evaluates for it, or seizurecheck evaluates
+  no lenient reading for that kind of failure. The report then names the interpretations whose
+  lenient readings seizurecheck does not evaluate, because they would need a stage of the analysis to
+  run a second time or the file decoded again, and the failure can still rest on one of them.
+
+Each of these sentences names an interpretation by the reading seizurecheck applies, with its
+identifier in parentheses, so that a reader can look it up in the list of interpretations under the
+rule set or in the JSON report. The JSON report gives that reading in `applied_reading`.
+
+For a rule set the video fails, the HTML report says whether it "would pass under the lenient readings
+seizurecheck evaluates", or would still fail. That covers the evaluated readings only, never every
+reading of the text. Each interpretation in the JSON report says in `lenient_reading` whether
+seizurecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
+whether it does not evaluate it, or whether there is no other reading to test.
+[ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) lists every
+interpretation with its lenient reading and its class.
 
 ## Proposals
 
@@ -647,56 +764,3 @@ A cut made with stream copy (`ffmpeg -c copy`) often explains why seizurecheck c
 a frame or tell which frame an MP4 or MOV edit shows. Check the [time range](#checking-a-time-range)
 in the original file with `--from` and `--to`. If you need a separate clip, cut it again from
 the original and re-encode the video.
-
-## The reports
-
-`--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
-summary. Its schema is `crates/seizurecheck-report/schema/report.schema.json` in the seizurecheck
-repository, and `schema_version` says which version a report follows.
-
-The HTML report is one file that loads nothing, never plays the video and never animates. Each
-failure shows a still frame, the first frame of the failure, with the flash area, the window or
-the pattern outlined.
-
-A run writes the HTML report without being asked, as `<file name>.seizurecheck.html`, such as
-`intro.mp4.seizurecheck.html`, in the folder you run seizurecheck from. A report of an earlier run
-of the same name there is replaced. When that folder takes no file, the run writes it to the
-temporary folder instead (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows), where on Unix only
-you can read it. The summary's line labelled "Report"
-gives the path. When neither folder takes it, that line says why, and the verdict and the
-exit code stay what they are. `--html PATH` writes the report to that path instead; a report
-there that can't be written then gives exit code 2, like any report you ask for. `--no-html`
-writes no HTML report. With `--json -` the run writes no HTML report unless you give `--html`.
-Why: [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md).
-
-To get a PDF, open the HTML report in a browser, choose Print, and pick "Save as PDF" as the printer
-or destination: in Chrome under Destination, in Edge under Printer, in Firefox under Destination as
-"Save to PDF", and in Safari with File, then Export as PDF. A PDF that seizurecheck writes itself is
-[issue 559](https://github.com/martinfrancois/seizurecheck/issues/559).
-
-Both reports identify the input file by its name, its size and the SHA3-256 fingerprint of its
-bytes, never by its folder.
-
-### The transition-count chart
-
-The transition-count chart covers all reported frames, including passing frames. A flash count
-requires enough pixels in the rule's area or viewing window. Trace counts only transitions
-that passed its area-admission check. Counts are sampled at frame starts. The chart omits zero
-stretches and holds each count until the next frame. Without a stated video end it stops at the
-last frame's start. Counts at retained-history capacity are lower bounds, marked by
-`lower_bound` in JSON and "at least" for the highest count in HTML. Tiers and pacing rules
-also affect verdicts, so a count alone does not predict a failure. The
-NHK/JBA chart has a line for the count above which the relaxed tier applies, next to the limits
-that fail.
-
-## Trace display focus
-
-A Trace failure's JSON `focus` names a rectangle in source-frame pixels, with `x`, `y`,
-`width` and `height`. It is the scaled Trace window holding the most pixels over the count
-limit at the first reported failing frame. Equal counts choose the topmost, then leftmost
-position. The HTML still shows that frame and outlines this display focus.
-
-The focus is a viewing aid. Other failing pixels can lie outside it, and it stays fixed
-when the failure continues. The measured area and its whole-frame region remain unchanged.
-Other rule sets have `focus: null` and keep their existing outlines. For a time-range
-report, focus belongs to the first reported failing frame, not an earlier context frame.
