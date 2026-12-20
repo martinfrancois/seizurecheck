@@ -29,6 +29,9 @@ const BT1886_EXPONENT: f64 = 2.4;
 /// ITU-T H.273 V4 (07/2024), Table 3, transfer code 4: an assumed display gamma of 2.2.
 const GAMMA22_EXPONENT: f64 = 2.2;
 
+/// ITU-T H.273 V4 (07/2024), Table 3, transfer code 5: an assumed display gamma of 2.8.
+const GAMMA28_EXPONENT: f64 = 2.8;
+
 /// Ofcom Guidance Notes, Section 2, Annex 1, footnote 1: a gamma of 2.2.
 const OFCOM_EXPONENT: f64 = 2.2;
 /// The signal voltage of nominal white in millivolts, the last row of the
@@ -96,7 +99,8 @@ fn light(model: PhotometricModel, level: f64) -> u32 {
         PhotometricModel::Srgb
         | PhotometricModel::Bt1886
         | PhotometricModel::OfcomTable
-        | PhotometricModel::Gamma22 => SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
+        | PhotometricModel::Gamma22
+        | PhotometricModel::Gamma28 => SDR_WHITE_CD_M2 * LUMINANCE_UNITS_PER_CD_M2,
     };
     rounded(f64::from(full_scale), relative_light(model, level))
 }
@@ -177,6 +181,7 @@ fn relative_light(model: PhotometricModel, level: f64) -> f64 {
         }
         PhotometricModel::Bt1886 => libm::pow(level, BT1886_EXPONENT),
         PhotometricModel::Gamma22 => libm::pow(level, GAMMA22_EXPONENT),
+        PhotometricModel::Gamma28 => libm::pow(level, GAMMA28_EXPONENT),
         PhotometricModel::OfcomTable => libm::pow(
             (OFCOM_WHITE_MILLIVOLTS * level + OFCOM_OFFSET_MILLIVOLTS)
                 / (OFCOM_WHITE_MILLIVOLTS + OFCOM_OFFSET_MILLIVOLTS),

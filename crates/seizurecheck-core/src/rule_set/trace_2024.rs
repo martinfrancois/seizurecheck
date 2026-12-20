@@ -9,8 +9,9 @@
 
 use super::interpretation::{
     FAST_FLASHES_WITHIN_15_MS_MERGE, GAMMA_2_2_CONTENT_ON_A_GAMMA_2_2_DISPLAY,
-    HLG_ON_A_1000_CD_M2_DISPLAY, MOTION_COUNTS_AS_FLASHING, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
-    RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
+    GAMMA_2_8_CONTENT_ON_A_GAMMA_2_8_DISPLAY, HLG_ON_A_1000_CD_M2_DISPLAY,
+    MOTION_COUNTS_AS_FLASHING, PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS,
+    RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
     RED_SHARE_IN_BT709_PRIMARIES, RUNS_IN_A_HALF_OPEN_SECOND, TEN_DEGREE_FIELD_AS_A_SQUARE,
     TRANSITION_WITHIN_66_MS, TRANSITIONS_PASS_A_SYNCHRONY_GATE, WINDOW_SCALES_WITH_THE_FRAME,
     WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
@@ -95,7 +96,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
     standard: "Trace Center 2024 proposal",
     short_name: "Trace 2024 proposal",
     edition: "proposal of 17 December 2024, not a standard",
-    analysis_version: 2,
+    analysis_version: 3,
     // "Reference luminance": SDR television is measured with the BT.1886
     // EOTF, with white at 200 cd/m2 and black at 0.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -144,6 +145,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
     extended_flashing: None,
     interpretations: &[
         GAMMA_2_2_CONTENT_ON_A_GAMMA_2_2_DISPLAY,
+        GAMMA_2_8_CONTENT_ON_A_GAMMA_2_8_DISPLAY,
         PQ_AT_ITS_ABSOLUTE_LUMINANCE,
         HLG_ON_A_1000_CD_M2_DISPLAY,
         TRANSITION_WITHIN_66_MS,

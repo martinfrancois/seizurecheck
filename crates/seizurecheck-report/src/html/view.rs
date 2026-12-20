@@ -148,6 +148,8 @@ struct FailureView {
     clause: String,
     /// Which measurement of an interlaced file found the failure, when both were made.
     found_in: Option<&'static str>,
+    /// The display the failure was measured on, for a file measured on several.
+    measured_with: Option<String>,
     recommendation: Option<&'static str>,
     limit: Option<String>,
     measurements: Vec<String>,
@@ -433,6 +435,7 @@ pub(crate) fn photometric_model(model: PhotometricModel) -> String {
         Curve::Bt1886 => format!("a BT.1886 display, white at {peak} cd/m2"),
         Curve::OfcomTable => format!("Ofcom's voltage table, white at {peak} cd/m2"),
         Curve::Gamma22 => format!("a display with a gamma of 2.2, white at {peak} cd/m2"),
+        Curve::Gamma28 => format!("a display with a gamma of 2.8, white at {peak} cd/m2"),
         Curve::Pq => format!("the PQ curve at the luminance it codes, up to {peak} cd/m2"),
         Curve::Hlg => format!("an HLG reference display with its peak at {peak} cd/m2"),
     }
@@ -901,10 +904,7 @@ fn rule_set_view(
                 window.width, window.height
             )
         }),
-        photometric_model: format!(
-            "Light measured with {}.",
-            photometric_model(rule_set.photometric_model)
-        ),
+        photometric_model: displays_in_words(rule_set),
         timeline: timeline(rule_set, drawn),
         chart: chart(rule_set, drawn),
     }
@@ -974,10 +974,38 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
              from 0.5 s on. Clause: {clause}."
         ),
     };
-    match warning.found_in {
-        Some(measurement) => format!("{text} {over} {}", found_in(measurement)),
-        None => format!("{text} {over}"),
+    let found = warning
+        .found_in
+        .map(|measurement| format!(" {}", found_in(measurement)))
+        .unwrap_or_default();
+    let measured = warning
+        .measured_with
+        .map(|model| format!(" {}", measured_with(model)))
+        .unwrap_or_default();
+    format!("{text} {over}{found}{measured}")
+}
+
+/// The display a failure or a warning was measured on, for a file measured on several.
+pub(crate) fn measured_with(model: PhotometricModel) -> String {
+    format!("Measured on {}.", photometric_model(model))
+}
+
+/// The photometric model of a rule set and, for a file measured on several displays, the others.
+fn displays_in_words(rule_set: &RuleSetResult) -> String {
+    let stated = photometric_model(rule_set.photometric_model);
+    if rule_set.also_measured_with.is_empty() {
+        return format!("Light measured with {stated}.");
     }
+    let others: Vec<String> = rule_set
+        .also_measured_with
+        .iter()
+        .map(|&model| photometric_model(model))
+        .collect();
+    format!(
+        "Light measured with {stated}, the display the file states, and again with {}; the rule \
+         set fails when either fails, and each failure names its display.",
+        others.join(" and with ")
+    )
 }
 
 /// Which of the two measurements of an interlaced file found a failure or a warning.
@@ -1015,6 +1043,7 @@ fn failure_view(
         fixing: failure_fixing(failure.kind),
         clause: format!("Clause: {}", failure.clause),
         found_in: failure.found_in.map(found_in),
+        measured_with: failure.measured_with.map(measured_with),
         recommendation: failure.recommendation_in_words(),
         limit: limit(failure),
         measurements: failure

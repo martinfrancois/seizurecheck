@@ -12,6 +12,10 @@ Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-f
 a PNG whose `gAMA` chunk states a value FFmpeg names no transfer function for is no longer read
 as sRGB and gets no verdict.
 
+Narrowed by [ADR 0433](0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md):
+a file tagged code 4 or code 5 is measured on the display it states and on the BT.1886 display
+of a television, and code 5 gets a 2.8 power of its own.
+
 ## Context and Problem Statement
 
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md) counted seven transfer

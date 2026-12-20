@@ -96,6 +96,20 @@ fn gamma_2_2_content_keeps_its_display_except_under_the_ofcom_table() {
     );
 }
 
+/// Content that states a display gamma of 2.8 keeps that display where SDR video gets the
+/// BT.1886 display, and shares Ofcom's curve with SDR video like gamma 2.2 content.
+#[test]
+fn gamma_2_8_content_keeps_its_display_except_under_the_ofcom_table() {
+    assert_eq!(
+        PhotometricModel::for_content(Transfer::Gamma28, SdrVideoDisplay::Bt1886),
+        PhotometricModel::Gamma28
+    );
+    assert_eq!(
+        PhotometricModel::for_content(Transfer::Gamma28, SdrVideoDisplay::OfcomTable),
+        PhotometricModel::OfcomTable
+    );
+}
+
 #[test]
 fn srgb_greys_on_both_sides_of_20_cd_m2() {
     let photometer = srgb();
@@ -244,6 +258,45 @@ fn gamma_2_2_has_black_at_0_white_at_200_cd_m2_and_keeps_a_level_above_white() {
     assert_eq!(grey(&narrow, 16), 0);
     assert_eq!(grey(&narrow, 235), 13_107_200);
     assert_eq!(grey(&narrow, 255), 15_885_769);
+}
+
+/// `200 * V ^ 2.8`: the full-range greys 112 and 113 are 19.98 and 20.48 cd/m2, and 235 and
+/// 236 are 159.11 and 161.02 cd/m2. The entries were computed outside this code base with
+/// 60-digit decimal arithmetic.
+#[test]
+fn gamma_2_8_codes_on_both_sides_of_20_and_160_cd_m2() {
+    let full = full_range(PhotometricModel::Gamma28);
+    let narrow = video(PhotometricModel::Gamma28, 8);
+    let ten_bit = video(PhotometricModel::Gamma28, 10);
+
+    assert_eq!(grey(&full, 112), 1_309_206);
+    assert_eq!(grey(&full, 113), 1_342_199);
+    assert!(grey(&full, 112) < CD_M2_20);
+    assert!(grey(&full, 113) >= CD_M2_20);
+    assert_eq!(grey(&full, 235), 10_427_674);
+    assert_eq!(grey(&full, 236), 10_552_395);
+    assert!(grey(&full, 235) < CD_M2_160);
+    assert!(grey(&full, 236) >= CD_M2_160);
+    assert_eq!(grey(&narrow, 112), 1_302_045);
+    assert_eq!(grey(&narrow, 113), 1_340_378);
+    assert_eq!(grey(&narrow, 218), 10_453_224);
+    assert_eq!(grey(&narrow, 219), 10_598_766);
+    assert_eq!(grey(&ten_bit, 448), 1_302_045);
+    assert_eq!(grey(&ten_bit, 449), 1_311_561);
+    assert_eq!(grey(&ten_bit, 872), 10_453_224);
+    assert_eq!(grey(&ten_bit, 873), 10_489_488);
+}
+
+#[test]
+fn gamma_2_8_has_black_at_0_white_at_200_cd_m2_and_keeps_a_level_above_white() {
+    let full = full_range(PhotometricModel::Gamma28);
+    let narrow = video(PhotometricModel::Gamma28, 8);
+
+    assert_eq!(grey(&full, 0), 0);
+    assert_eq!(grey(&full, 255), 13_107_200);
+    assert_eq!(grey(&narrow, 16), 0);
+    assert_eq!(grey(&narrow, 235), 13_107_200);
+    assert_eq!(grey(&narrow, 255), 16_740_967);
 }
 
 /// Ofcom's table lists 20.1 cd/m2 at 234 mV and 160.2 cd/m2 at 631 mV. The
@@ -868,6 +921,7 @@ fn gamma_2_2_content_and_its_model_are_refused_everywhere_else() {
     for model in [
         PhotometricModel::Srgb,
         PhotometricModel::Bt1886,
+        PhotometricModel::Gamma28,
         PhotometricModel::Pq,
         PhotometricModel::Hlg,
     ] {
@@ -880,6 +934,7 @@ fn gamma_2_2_content_and_its_model_are_refused_everywhere_else() {
     for transfer in [
         Transfer::Srgb,
         Transfer::SdrVideo,
+        Transfer::Gamma28,
         Transfer::Pq,
         Transfer::Hlg,
     ] {
@@ -888,6 +943,52 @@ fn gamma_2_2_content_and_its_model_are_refused_everywhere_else() {
                 .measure_frame(&rgb_frame(transfer, 8, 1, vec![90, 90, 90]), &mut planes),
             Err(PhotometryError::FormatMismatch),
             "{transfer} content under the gamma 2.2 model"
+        );
+    }
+    assert_eq!(planes, measured);
+}
+
+/// Content that states a display gamma of 2.8 is measured by its own model and by Ofcom's
+/// curve only, and its model measures no other content.
+#[test]
+fn gamma_2_8_content_and_its_model_are_refused_everywhere_else() {
+    let mut planes = PhotometryPlanes::default();
+    let gamma_2_8_content = rgb_frame(Transfer::Gamma28, 8, 1, vec![90, 90, 90]);
+    full_range(PhotometricModel::Gamma28)
+        .measure_frame(&gamma_2_8_content, &mut planes)
+        .expect("the frame has the photometer's format");
+    assert_eq!(planes.luminance(), [709_703]);
+    full_range(PhotometricModel::OfcomTable)
+        .measure_frame(&gamma_2_8_content, &mut planes)
+        .expect("Ofcom's curve measures gamma 2.8 content");
+    assert_eq!(planes.luminance(), [1_471_151]);
+    let measured = planes.clone();
+
+    for model in [
+        PhotometricModel::Srgb,
+        PhotometricModel::Bt1886,
+        PhotometricModel::Gamma22,
+        PhotometricModel::Pq,
+        PhotometricModel::Hlg,
+    ] {
+        assert_eq!(
+            full_range(model).measure_frame(&gamma_2_8_content, &mut planes),
+            Err(PhotometryError::FormatMismatch),
+            "gamma 2.8 content under {model:?}"
+        );
+    }
+    for transfer in [
+        Transfer::Srgb,
+        Transfer::SdrVideo,
+        Transfer::Gamma22,
+        Transfer::Pq,
+        Transfer::Hlg,
+    ] {
+        assert_eq!(
+            full_range(PhotometricModel::Gamma28)
+                .measure_frame(&rgb_frame(transfer, 8, 1, vec![90, 90, 90]), &mut planes),
+            Err(PhotometryError::FormatMismatch),
+            "{transfer} content under the gamma 2.8 model"
         );
     }
     assert_eq!(planes, measured);
@@ -906,6 +1007,7 @@ fn an_hdr_frame_is_refused_by_every_sdr_model() {
             PhotometricModel::Bt1886,
             PhotometricModel::OfcomTable,
             PhotometricModel::Gamma22,
+            PhotometricModel::Gamma28,
         ] {
             assert_eq!(
                 full_range(model).measure_frame(&frame, &mut planes),

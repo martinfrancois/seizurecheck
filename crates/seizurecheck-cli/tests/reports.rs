@@ -17,6 +17,7 @@ use support::{
     Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_no_verdict,
     chunks, fixture, interpretation_ids, json, json_file, labelled_values, row_of, rows_of,
     rule_set, rule_set_ids, scratch, seizurecheck, seizurecheck_in, stderr, stdout, write_apng,
+    write_ycbcr_greys,
 };
 
 /// Where the summary of a test build points for what a pass does not cover.
@@ -178,7 +179,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "1.0");
+    assert_eq!(report["schema_version"], "1.1");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -546,12 +547,14 @@ fn colour_chunks(path: &Path) -> (Vec<String>, Option<u32>) {
 }
 
 /// Every interpretation that names the display one kind of content is measured on.
-const DISPLAY_INTERPRETATIONS: [&str; 7] = [
+const DISPLAY_INTERPRETATIONS: [&str; 9] = [
     "srgb-content-on-a-200-cd-m2-screen",
     "sdr-video-on-a-bt1886-display",
     "sdr-video-on-the-ofcom-table",
     "gamma-2-2-content-on-a-gamma-2-2-display",
     "gamma-2-2-content-on-the-ofcom-table",
+    "gamma-2-8-content-on-a-gamma-2-8-display",
+    "gamma-2-8-content-on-the-ofcom-table",
     "pq-at-its-absolute-luminance",
     "hlg-on-a-1000-cd-m2-display",
 ];
@@ -636,16 +639,22 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
         );
         // A verdict lists the display of its own kind of content and of no other. WCAG and
         // the Trace proposal name the sRGB curve themselves, so they list none for it.
+        // A file that states a gamma of 2.2 is measured on a television too, so the rule sets that
+        // name no display of their own for SDR video list the BT.1886 display after it.
         let srgb_screen: &[&str] = &["srgb-content-on-a-200-cd-m2-screen"];
         let gamma_display: &[&str] = &["gamma-2-2-content-on-a-gamma-2-2-display"];
+        let and_television: &[&str] = &[
+            "gamma-2-2-content-on-a-gamma-2-2-display",
+            "sdr-video-on-a-bt1886-display",
+        ];
         let ofcom_table: &[&str] = &["gamma-2-2-content-on-the-ofcom-table"];
         for (id, srgb, gamma_2_2) in [
-            ("itu-r-bt1702-3", srgb_screen, gamma_display),
+            ("itu-r-bt1702-3", srgb_screen, and_television),
             ("ofcom-annex-1", srgb_screen, ofcom_table),
-            ("wcag-2-3-1", no_chunks, gamma_display),
+            ("wcag-2-3-1", no_chunks, and_television),
             ("iso-9241-391", srgb_screen, ofcom_table),
             ("trace-2024", no_chunks, gamma_display),
-            ("nhk-jba-2020", srgb_screen, gamma_display),
+            ("nhk-jba-2020", srgb_screen, and_television),
         ] {
             let expected = if transfer == "bt470m" {
                 gamma_2_2
@@ -662,24 +671,25 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
 }
 
 /// A known limit: FFmpeg gives transfer code 4 to every `gAMA` value from 45,356 to 45,554,
-/// and seizurecheck measures all of them with a power of exactly 2.2. With the value 45,370
-/// the file states an exponent of 2.2041, where the greys 225 and 238 are 20.004 cd/m2 apart.
-/// At 2.2 they are 19.975 cd/m2 apart, so the flash is not counted. See
-/// <https://github.com/martinfrancois/seizurecheck/issues/505>, whose fix changes this test.
+/// and seizurecheck measures all of them with a power of exactly 2.2, and on a television. With
+/// the value 45,554 the file states an exponent of 2.1952, where the greys 12 and 90 are 20.09
+/// cd/m2 apart. At 2.2 they are 19.99 cd/m2 apart and on the television 16.29, so neither
+/// display counts the flash. See <https://github.com/martinfrancois/seizurecheck/issues/505>,
+/// whose fix changes this test.
 #[test]
 fn a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2() {
     let (video, report) = flash_between_greys(
         "a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2",
-        [225, 238],
+        [12, 90],
         ColourChunks::Gamma {
-            scaled: 45_370,
+            scaled: 45_554,
             bt709: false,
         },
     );
 
     assert_eq!(
         colour_chunks(&video),
-        (vec!["gAMA".to_owned()], Some(45_370))
+        (vec!["gAMA".to_owned()], Some(45_554))
     );
     assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
     assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["pass"; 4]);
@@ -827,8 +837,8 @@ fn a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict() {
         (45_554, Read::As("bt470m")),
         (45_555, Read::NoTag("0.45555")),
         (35_614, Read::NoTag("0.35614")),
-        (35_615, Read::As("bt709")),
-        (35_813, Read::As("bt709")),
+        (35_615, Read::As("bt470bg")),
+        (35_813, Read::As("bt470bg")),
         (35_814, Read::NoTag("0.35814")),
         (38_362, Read::NoTag("0.38362")),
         (38_363, Read::Not(smpte428)),
@@ -1302,7 +1312,8 @@ fn a_stated_gamma_of_2_2_counts_a_flash_from_black_at_the_grey_90_and_ofcom_s_cu
 
 /// The report of a file that states a display gamma of 2.2 names that transfer function by
 /// FFmpeg's name for code 4, the model each verdict was measured with, and the interpretation
-/// behind the model.
+/// behind the model. The rule sets that measure SDR video on the BT.1886 display measure the file
+/// on that display of a television as well, and list its interpretation after the stated one's.
 #[test]
 fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
     let report = report_of_black_against_grey(
@@ -1322,11 +1333,16 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
             serde_json::json!({ "curve": "gamma22", "peak_cd_m2": 200 }),
             "{id}"
         );
-        assert_eq!(
-            display_interpretations(entry),
-            ["gamma-2-2-content-on-a-gamma-2-2-display"],
-            "{id}"
-        );
+        // The Trace proposal names the BT.1886 display itself and lists no interpretation of it.
+        let expected: &[&str] = if id == "trace-2024" {
+            &["gamma-2-2-content-on-a-gamma-2-2-display"]
+        } else {
+            &[
+                "gamma-2-2-content-on-a-gamma-2-2-display",
+                "sdr-video-on-a-bt1886-display",
+            ]
+        };
+        assert_eq!(display_interpretations(entry), expected, "{id}");
     }
     for id in OFCOM_TABLE_RULE_SETS {
         let entry = rule_set(&report, id);
@@ -1340,6 +1356,218 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
             ["gamma-2-2-content-on-the-ofcom-table"],
             "{id}"
         );
+    }
+}
+
+/// The data of a `cICP` chunk that states BT.709 primaries, ITU-T H.273 transfer code 4, an
+/// assumed display gamma of 2.2, R'G'B' and full range. FFmpeg tags the frames with code 4.
+const CICP_GAMMA_2_2: &[u8] = &[1, 4, 0, 1];
+
+/// The same with transfer code 5, an assumed display gamma of 2.8.
+const CICP_GAMMA_2_8: &[u8] = &[1, 5, 0, 1];
+
+/// The rule sets whose texts count a change only while its darker state is below 160 cd/m2.
+const BELOW_160_RULE_SETS: [&str; 2] = ["itu-r-bt1702-3", "wcag-2-3-1"];
+
+/// The photometric model with `curve` and white at 200 cd/m2, as the JSON report writes it.
+fn sdr_model(curve: &str) -> Value {
+    serde_json::json!({ "curve": curve, "peak_cd_m2": 200 })
+}
+
+/// The `measured_with` of each failure of the entry `id` of `report`, in the report's order.
+fn failures_measured_with(report: &Value, id: &str) -> Vec<Value> {
+    rule_set(report, id)["failures"]
+        .as_array()
+        .expect("a list of failures")
+        .iter()
+        .map(|failure| failure["measured_with"].clone())
+        .collect()
+}
+
+/// A file that states a display gamma of 2.2 reaches a viewer on two displays: one that follows
+/// the tag, and a television, which shows every SDR signal through the BT.1886 display, a 2.4
+/// power. On the television the grey 232 is 159.41 cd/m2 and the grey 233 is 161.06 cd/m2; at
+/// the 2.2 power the file states they are 162.45 and 163.99 cd/m2. ITU-R and WCAG count a
+/// change from white (200 cd/m2) only while the darker state is below 160 cd/m2, so a flash
+/// between 232 and white is a transition on the television alone, and a flash between 233 and
+/// white on neither display. See <https://github.com/martinfrancois/seizurecheck/issues/494>.
+#[test]
+fn a_stated_display_gamma_of_2_2_is_also_measured_on_a_television() {
+    let test = "a_stated_display_gamma_of_2_2_is_also_measured_on_a_television";
+    let colour = ColourChunks::Chunks(&[(b"cICP", CICP_GAMMA_2_2)]);
+    let (_, fails) = flash_between_greys(test, [232, 255], colour);
+    let (_, passes) = flash_between_greys(test, [233, 255], colour);
+
+    assert_eq!(fails["video"]["colour"]["transfer"], "bt470m");
+    assert_eq!(verdicts(&fails, &BELOW_160_RULE_SETS), ["fail"; 2]);
+    assert_eq!(verdicts(&passes, &BELOW_160_RULE_SETS), ["pass"; 2]);
+    for id in BT1886_RULE_SETS {
+        let entry = rule_set(&fails, id);
+        assert_eq!(entry["photometric_model"], sdr_model("gamma22"), "{id}");
+        assert_eq!(
+            entry["also_measured_with"],
+            serde_json::json!([sdr_model("bt1886")]),
+            "{id}"
+        );
+        assert!(
+            interpretation_ids(entry)
+                .contains(&"stated-display-gamma-also-on-a-television".to_owned()),
+            "{id}"
+        );
+    }
+    for id in BELOW_160_RULE_SETS {
+        let measured_with = failures_measured_with(&fails, id);
+        assert!(!measured_with.is_empty(), "{id}");
+        assert!(
+            measured_with
+                .iter()
+                .all(|model| *model == sdr_model("bt1886")),
+            "{id}: {measured_with:?}"
+        );
+    }
+    // The Trace proposal and NHK/JBA also count a contrast from 160 cd/m2 on, so the flash fails
+    // them on both displays, and each failure names its own.
+    for id in ["trace-2024", "nhk-jba-2020"] {
+        let measured_with = failures_measured_with(&fails, id);
+        assert!(measured_with.contains(&sdr_model("gamma22")), "{id}");
+        assert!(measured_with.contains(&sdr_model("bt1886")), "{id}");
+    }
+    // Ofcom's curve stands for both displays, so these rule sets measure the file once.
+    for id in OFCOM_TABLE_RULE_SETS {
+        let entry = rule_set(&fails, id);
+        assert_eq!(entry["photometric_model"], sdr_model("ofcom_table"), "{id}");
+        assert_eq!(entry["also_measured_with"], Value::Null, "{id}");
+        assert!(
+            failures_measured_with(&fails, id)
+                .iter()
+                .all(Value::is_null),
+            "{id}"
+        );
+    }
+}
+
+/// A file that states a display gamma of 2.8 reaches a viewer that follows the tag, such as
+/// Chromium, and a television. At the 2.8 power the grey 235 is 159.11 cd/m2 and the grey 236
+/// 161.02 cd/m2; on the television's 2.4 power they are 164.40 and 166.08 cd/m2. So a flash
+/// between 235 and white fails ITU-R and WCAG on the display the file states alone, and a flash
+/// between 236 and white passes both.
+#[test]
+fn a_stated_display_gamma_of_2_8_is_measured_with_that_power_and_on_a_television() {
+    let test = "a_stated_display_gamma_of_2_8_is_measured_with_that_power_and_on_a_television";
+    let colour = ColourChunks::Chunks(&[(b"cICP", CICP_GAMMA_2_8)]);
+    let (_, fails) = flash_between_greys(test, [235, 255], colour);
+    let (_, passes) = flash_between_greys(test, [236, 255], colour);
+
+    assert_eq!(fails["video"]["colour"]["transfer"], "bt470bg");
+    assert_eq!(verdicts(&fails, &BELOW_160_RULE_SETS), ["fail"; 2]);
+    assert_eq!(verdicts(&passes, &BELOW_160_RULE_SETS), ["pass"; 2]);
+    for id in BT1886_RULE_SETS {
+        let entry = rule_set(&fails, id);
+        assert_eq!(entry["photometric_model"], sdr_model("gamma28"), "{id}");
+        assert_eq!(
+            entry["also_measured_with"],
+            serde_json::json!([sdr_model("bt1886")]),
+            "{id}"
+        );
+        assert!(
+            display_interpretations(entry)
+                .contains(&"gamma-2-8-content-on-a-gamma-2-8-display".to_owned()),
+            "{id}"
+        );
+    }
+    for id in BELOW_160_RULE_SETS {
+        let measured_with = failures_measured_with(&fails, id);
+        assert!(!measured_with.is_empty(), "{id}");
+        assert!(
+            measured_with
+                .iter()
+                .all(|model| *model == sdr_model("gamma28")),
+            "{id}: {measured_with:?}"
+        );
+    }
+    for id in OFCOM_TABLE_RULE_SETS {
+        let entry = rule_set(&fails, id);
+        assert_eq!(entry["photometric_model"], sdr_model("ofcom_table"), "{id}");
+        assert_eq!(entry["also_measured_with"], Value::Null, "{id}");
+        assert_eq!(
+            display_interpretations(entry),
+            ["gamma-2-8-content-on-the-ofcom-table"],
+            "{id}"
+        );
+    }
+}
+
+/// A flash that fails today on the display the file states still fails, and the summary names
+/// the display each failure was measured on. Black against the grey 94 is 22.3 cd/m2 at the
+/// 2.2 power the file states and 18.2 cd/m2 on a television, so it fails on the first alone.
+#[test]
+fn the_summary_names_the_display_of_each_failure_of_a_file_measured_on_two() {
+    let video = video_between_greys(
+        "the_summary_names_the_display_of_each_failure_of_a_file_measured_on_two",
+        [0, 94],
+        ColourChunks::Chunks(&[(b"cICP", CICP_GAMMA_2_2)]),
+    );
+
+    let output = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        labelled_values(&summary, "Note").contains(
+            &"Measured on the display the file states, a gamma of 2.2, and on the BT.1886 \
+              display of a television; a rule set fails when either fails."
+                .to_owned()
+        ),
+        "{summary}"
+    );
+    let (_, words) = row_of(&summary, "WCAG 2.3.1", "luminance flashes");
+    assert!(
+        words.starts_with("luminance flashes on a display with a gamma of 2.2:"),
+        "{summary}"
+    );
+    assert!(!summary.contains("on a BT.1886 display"), "{summary}");
+}
+
+/// The case of <https://github.com/martinfrancois/seizurecheck/issues/494> as a television
+/// signal: full-range Y'CbCr greys that flash five times a second for three seconds. Tagged
+/// with code 4, the greys 232 and 255 fail ITU-R and WCAG on the television alone; tagged with
+/// code 5, the greys 235 and 255 fail them at the 2.8 power alone, 159.11 against 164.40 cd/m2
+/// on the television.
+#[test]
+fn a_ycbcr_file_that_states_a_display_gamma_fails_on_the_display_that_counts_its_flash() {
+    let directory = scratch(
+        "a_ycbcr_file_that_states_a_display_gamma_fails_on_the_display_that_counts_its_flash",
+    );
+    for (transfer, dark, counted_on) in [(4, 232, "bt1886"), (5, 235, "gamma28")] {
+        let video = directory.join(format!("code-{transfer}.mkv"));
+        let lumas: Vec<u8> = (0..30)
+            .map(|index| if index % 2 == 0 { dark } else { 255 })
+            .collect();
+        write_ycbcr_greys(&video, (160, 96), 10, &lumas, transfer);
+
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = json(&output);
+        assert_eq!(
+            report["video"]["colour"]["range"], "full",
+            "code {transfer}"
+        );
+        assert_eq!(
+            verdicts(&report, &BELOW_160_RULE_SETS),
+            ["fail"; 2],
+            "code {transfer}"
+        );
+        for id in BELOW_160_RULE_SETS {
+            let measured_with = failures_measured_with(&report, id);
+            assert!(!measured_with.is_empty(), "code {transfer} {id}");
+            assert!(
+                measured_with
+                    .iter()
+                    .all(|model| *model == sdr_model(counted_on)),
+                "code {transfer} {id}: {measured_with:?}"
+            );
+        }
     }
 }
 

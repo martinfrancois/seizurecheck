@@ -818,7 +818,8 @@ correction. Incomplete analysis SHALL NOT count as a complete pass.
 
 Each rule set SHALL hold one critical difference for SDR content and one for PQ and HLG content.
 The analysis core SHALL detect the luminance transitions of PQ and HLG content with the second
-one, and of sRGB content, SDR video and content that states a display gamma of 2.2 with the first.
+one, and of sRGB content, SDR video and content that states a display gamma of 2.2 or 2.8 with the
+first.
 
 #### Scenario: The same luminances as SDR and as HDR content
 

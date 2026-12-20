@@ -235,6 +235,7 @@ pub fn itu() -> RuleSetResult {
                 pattern: None,
                 balanced_transitions: balanced(2_400_000, 1_464_000),
                 found_in: None,
+                measured_with: None,
             },
             Failure {
                 focus: None,
@@ -260,6 +261,7 @@ pub fn itu() -> RuleSetResult {
                 pattern: None,
                 balanced_transitions: None,
                 found_in: None,
+                measured_with: None,
             },
         ],
         warnings: vec![],
@@ -283,6 +285,7 @@ pub fn itu() -> RuleSetResult {
         count_limits: broadcast_limits(),
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
+        also_measured_with: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Bt1886,
             peak_cd_m2: 200,
@@ -332,6 +335,7 @@ pub fn wcag() -> RuleSetResult {
             // Under an eighth, so the failure names no interpretation.
             balanced_transitions: balanced(390_000, 7_800),
             found_in: None,
+            measured_with: None,
         }],
         warnings: vec![],
         interpretations: vec![],
@@ -348,6 +352,7 @@ pub fn wcag() -> RuleSetResult {
             width: NonZeroU32::new(341).expect("non-zero"),
             height: NonZeroU32::new(256).expect("non-zero"),
         }),
+        also_measured_with: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Srgb,
             peak_cd_m2: 200,
@@ -377,6 +382,7 @@ pub fn nhk() -> RuleSetResult {
             interpretations: vec![],
             uncounted: None,
             found_in: None,
+            measured_with: None,
         }],
         interpretations: vec![],
         transition_counts: vec![CountStretch {
@@ -389,6 +395,7 @@ pub fn nhk() -> RuleSetResult {
         count_limits: nhk_limits(),
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
+        also_measured_with: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Pq,
             peak_cd_m2: 10_000,
@@ -438,6 +445,7 @@ fn nhk_failure(limit: Limit, start: u64, end: u64, measurements: Vec<Measurement
         pattern: None,
         balanced_transitions: None,
         found_in: None,
+        measured_with: None,
     }
 }
 
@@ -537,6 +545,7 @@ pub fn iso() -> RuleSetResult {
             interpretations: vec![],
             uncounted: None,
             found_in: None,
+            measured_with: None,
         }],
         interpretations: vec![],
         transition_counts: vec![CountStretch {
@@ -549,6 +558,7 @@ pub fn iso() -> RuleSetResult {
         count_limits: broadcast_limits(),
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
+        also_measured_with: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::OfcomTable,
             peak_cd_m2: 200,
@@ -603,6 +613,7 @@ pub fn itu_pattern() -> RuleSetResult {
             checkerboard_pixels: 207_360,
         }),
         found_in: None,
+        measured_with: None,
     };
     RuleSetResult {
         failures: vec![Failure {
@@ -643,6 +654,7 @@ pub fn itu_pattern() -> RuleSetResult {
             }),
             balanced_transitions: None,
             found_in: None,
+            measured_with: None,
         }],
         warnings: vec![
             warning(WarningKind::PatternsAddUp, 63, 75),

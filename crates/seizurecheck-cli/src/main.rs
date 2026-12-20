@@ -8,6 +8,7 @@
 
 mod arguments;
 mod decoder;
+mod displays;
 mod mapping;
 mod memory;
 mod no_verdict;

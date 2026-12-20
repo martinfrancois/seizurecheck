@@ -146,6 +146,7 @@ fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
         crate::colour::Transfer::Gamma22 => 3,
         crate::colour::Transfer::Pq => 4,
         crate::colour::Transfer::Hlg => 5,
+        crate::colour::Transfer::Gamma28 => 6,
     };
     let matrix_tag = match matrix {
         crate::colour::Matrix::Identity => 1_u64,

@@ -431,6 +431,7 @@ impl ReliedOn {
             Self::SrgbContent => seen.transfer == Transfer::Srgb,
             Self::SdrVideoContent => seen.transfer == Transfer::SdrVideo,
             Self::Gamma22Content => seen.transfer == Transfer::Gamma22,
+            Self::Gamma28Content => seen.transfer == Transfer::Gamma28,
             Self::SdrContent => Numbers::of(seen.transfer) == Numbers::Sdr,
             Self::PqContent => seen.transfer == Transfer::Pq,
             Self::HlgContent => seen.transfer == Transfer::Hlg,

@@ -505,6 +505,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         interpretations: vec![],
         uncounted: None,
         found_in: None,
+        measured_with: None,
     }];
     rule_set.transition_counts = vec![CountStretch {
         kind: FailureKind::LuminanceFlash,
@@ -940,7 +941,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "1.0");
+    assert_eq!(value["schema_version"], "1.1");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
