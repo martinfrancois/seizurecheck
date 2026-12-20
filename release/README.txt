@@ -43,6 +43,12 @@ Run it
 Exit code 0: every checked rule set passes. 1: at least one fails. 2: no
 verdict, for example because the file is damaged.
 
+Reading the output
+  https://github.com/martinfrancois/seizurecheck/blob/{tag}/docs/reading-the-output.md
+
+What a pass does not cover
+  https://github.com/martinfrancois/seizurecheck/blob/{tag}/docs/what-a-pass-does-not-cover.md
+
 To use these commands from any folder, put the program on your PATH. Homebrew
 does this at installation. To run the downloaded copy directly, open a terminal
 in the extracted folder and pass the path to your video.
