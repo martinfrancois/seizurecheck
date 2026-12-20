@@ -466,7 +466,7 @@ not state: colour properties without a tag, frames without a stored time, frames
 decoding time with their count and where they are, transparent pixels put on a backdrop, an
 animated image repeated as a loop, frames whose field order differs from the first, packets
 without data, the choice of one of several video streams, a turn the file asks for, and a pixel
-shape not applied.
+shape made square.
 
 #### Scenario: An animated image
 
@@ -478,7 +478,7 @@ shape not applied.
 - **WHEN** a user checks an MP4 file that asks for a turn of 90 degrees and states a pixel shape
   of 4:3
 - **THEN** every verdict lists the interpretations `picture-turned-as-the-file-asks` and
-  `pixel-shape-not-applied`
+  `picture-stretched-to-square-pixels`
 
 #### Scenario: Frames placed by their decoding time
 
@@ -1555,3 +1555,47 @@ message SHALL name both turns. This is an interpretation, recorded in ADR 0432.
   file asks in two ways how to show the picture, turned by 90 degrees clockwise and turned by 90
   degrees counter-clockwise, and that there is no verdict
 - **AND** the exit code is 2
+
+### Requirement: Pixels that are not square are measured as shown
+
+A file whose pixels are not square SHALL get the verdicts of its picture stretched to square
+pixels, under every rule set and viewing condition. A file whose pixel shape stretches the
+picture more than 4 times, or whose shape only the header of a picture format states, SHALL get
+no verdict and exit with code 2. This is an interpretation, recorded in ADR 0436.
+
+#### Scenario: Fine stripes of HDV
+
+- **WHEN** a user checks 1440 by 1080 pictures of 4:3 pixels with vertical stripes of two light
+  columns and one dark one
+- **THEN** ITU-R BT.1702-3 fails with a stationary pattern whose shortest period is 4 pixels,
+  15.08 cycles per degree
+- **AND** the same pictures with square pixels pass ITU-R BT.1702-3
+
+#### Scenario: Coarse stripes of pixels narrower than square
+
+- **WHEN** a user checks 720 by 480 pictures of 10:11 pixels with vertical stripes 88 pixels a
+  pair on a screen of 480 by 270 mm viewed from 1000 mm
+- **THEN** ITU-R BT.1702-3 fails with a stationary pattern whose shortest period lies inside the
+  band of the picture as shown and outside the band of the picture as stored
+- **AND** the same pictures with square pixels pass ITU-R BT.1702-3
+
+#### Scenario: A pixel shape of 5:1
+
+- **WHEN** a user checks a file whose pixel shape is 5:1
+- **THEN** the command prints that the file states a pixel shape of 5:1 that stretches the
+  picture more than 4 times, and that there is no verdict
+- **AND** the exit code is 2
+
+#### Scenario: Pixels that only a PNG header states as not square
+
+- **WHEN** a user checks an APNG file whose pHYs chunk states pixels that are not square
+- **THEN** the command prints that web browsers show square pixels while the `ffmpeg` program
+  stretches the picture, and that there is no verdict
+- **AND** the exit code is 2
+
+#### Scenario: An interlaced file of pixels wider than square
+
+- **WHEN** a user checks an interlaced MPEG-2 file of 100 by 64 pixels of 256:225 with a flash
+  between its fields
+- **THEN** WCAG 2.3.1 fails in the fields, and the report gives the video and the source pictures
+  of the field model as 114 by 64

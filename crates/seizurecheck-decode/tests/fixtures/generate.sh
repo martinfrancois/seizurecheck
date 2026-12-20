@@ -192,6 +192,11 @@ for order in tff bff; do
     -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 0 \
     "$media/mpeg2-field-patch-$order.ts"
 done
+# The same stream with a sequence header that states a picture of 16:9, so its pixels are
+# 256:225, wider than square: the fields are stretched to 114 columns (ADR 0436).
+log mpeg2-field-patch-tff-with-wide-pixels.ts
+ff -i "$media/mpeg2-field-patch-tff.ts" -c copy -bsf:v mpeg2_metadata=display_aspect_ratio=16/9 \
+  -map_metadata -1 -fflags +bitexact "$media/mpeg2-field-patch-tff-with-wide-pixels.ts"
 # Fields more than 60 times a second, for an analysis of the fields that needs more memory than
 # the frames.
 log mpeg2-field-patch-at-50-frames.ts
@@ -537,6 +542,30 @@ encode "$scratch/sar.mp4" yuv420p 16x8 3 -vf "setsar=4/3,$bt709" "${x264[@]}"
 log h264-rotated-90-sar-4-3.mp4
 ff -display_rotation 90 -i "$scratch/sar.mp4" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/h264-rotated-90-sar-4-3.mp4"
+# Stripes for the pattern rules in pixels that are not square, each next to the same stripes in
+# square pixels: fine stripes of HDV, 1440 by 1080 pixels of 4:3 with two columns light and one
+# dark, and coarse stripes of 720 by 480 pixels of 10:11, 44 columns light and 44 dark. FFV1 in
+# NUT, which states the pixel shape exactly. Then grey pixels of 5:1, which stretch the picture
+# more than seizurecheck does, and an animated PNG whose pHYs chunk states pixels that are not
+# square (ADR 0436).
+shaped() {
+  local name=$1 size=$2 shape=$3 luma=$4
+  shift 4
+  log "$name"
+  ff -f lavfi -i "color=s=$size:r=4:d=1.25,format=yuv420p,geq=lum='$luma':cb=128:cr=128" \
+    -frames:v 5 -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+    -vf "setsar=$shape" "$@" "$media/$name"
+}
+for shape in 4:3 1:1; do
+  shaped "fine-stripes-of-pixels-${shape/:/-}.nut" 1440x1080 "${shape/:/\/}" \
+    'if(eq(mod(X\,3)\,2)\,16\,235)' "${ffv1[@]}" -f nut
+done
+for shape in 10:11 1:1; do
+  shaped "coarse-stripes-of-pixels-${shape/:/-}.nut" 720x480 "${shape/:/\/}" \
+    'if(lt(mod(X\,88)\,44)\,235\,16)' "${ffv1[@]}" -f nut
+done
+shaped grey-pixels-5-1.nut 16x16 5/1 128 "${ffv1[@]}" -f nut
+shaped apng-pixels-not-square.apng 16x16 2/1 128 -pix_fmt rgb24 -f apng -plays 0
 # A display matrix for each of the seven ways to turn or mirror a picture, on the test picture in
 # 4:4:4, and next to each the picture as the ffmpeg program shows it: it turns and mirrors a
 # picture as the matrix asks. A turn by 45 degrees, which no player shows without resampling,

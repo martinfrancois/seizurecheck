@@ -245,6 +245,12 @@ fn check_using(
     if let Some(refusal) = decoder::turn_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
     }
+    // Without this, a header that states a far pixel shape could make the analysis hold a
+    // picture many times the stored one. Why:
+    // docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md.
+    if let Some(refusal) = decoder::pixel_shape_refusal(&info) {
+        return Err(NoVerdict::file(path, refusal));
+    }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
     let frames_fit = memory_fit_with(check, &info, 1, available);
@@ -1271,9 +1277,11 @@ fn memory_fit_with(
     else {
         return memory::Fit::Enough;
     };
+    // The frames the analysis holds are those as shown, stretched to square pixels.
+    let (width, height) = info.shown_size();
     memory::fit(
-        info.format.width,
-        info.format.height,
+        width,
+        height,
         info.frame_rate.map(|rate| {
             (u64::from(rate.numerator) * rate_factor).div_ceil(u64::from(rate.denominator))
         }),

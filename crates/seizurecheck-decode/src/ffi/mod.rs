@@ -320,8 +320,8 @@ pub(crate) struct FrameFacts {
     pub(crate) top_field_first: bool,
     /// Extra field periods reported by `AVFrame.repeat_pict`.
     pub(crate) repeated_fields: i32,
-    /// The width of a pixel over its height, when the file states it.
-    pub(crate) sample_aspect_ratio: Option<Rational>,
+    /// The shape of a pixel as the file states it.
+    pub(crate) pixel_shape: PixelShape,
     /// Whether the colour components are already multiplied by the opacity.
     pub(crate) premultiplied: bool,
 }
@@ -2158,6 +2158,32 @@ impl Source {
         Ok(tags)
     }
 
+    /// The shape a player stretches `frame` to, or the mark that only a picture header states it.
+    fn pixel_shape(&mut self, frame: &Video) -> PixelShape {
+        // The shape the container states, such as an MP4 `pasp` box, a Matroska display size or
+        // a NUT stream header, or else the one of the frame, which the stream states.
+        // SAFETY: the format context owns the stream at `self.stream` for this call, and `frame`
+        // holds a frame the decoder just filled; FFmpeg only reads all three.
+        let (shape, by_the_container) = unsafe {
+            let input = self.input.as_mut_ptr();
+            let stream = *(*input).streams.add(self.stream);
+            let stated = (*stream).sample_aspect_ratio;
+            (
+                sys::av_guess_sample_aspect_ratio(input, stream, frame.as_ptr().cast_mut()),
+                stated.num > 0 && stated.den > 0,
+            )
+        };
+        let shape = Rational::new((shape.num, shape.den));
+        if !by_the_container
+            && is_picture_format(self.decoder.id())
+            && shape.is_some_and(|shape| shape.numerator != shape.denominator)
+        {
+            PixelShape::InAPictureHeader
+        } else {
+            PixelShape::Stated(shape)
+        }
+    }
+
     /// Checks a decoded frame and wraps it for reading.
     fn picture(&mut self, frame: Video) -> Result<Picture, Fault> {
         // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid.
@@ -2236,6 +2262,7 @@ impl Source {
                 layout
             }
         };
+        let pixel_shape = self.pixel_shape(&frame);
         let facts = FrameFacts {
             width: frame.width(),
             height: frame.height(),
@@ -2246,10 +2273,7 @@ impl Source {
             interlaced: frame.is_interlaced(),
             top_field_first: frame.is_top_first(),
             repeated_fields,
-            sample_aspect_ratio: Rational::new((
-                frame.aspect_ratio().numerator(),
-                frame.aspect_ratio().denominator(),
-            )),
+            pixel_shape,
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
         };
         if let Some(timestamps) = &mut self.mpeg_timestamps {
@@ -2895,6 +2919,28 @@ fn marked_damaged(frame: &Video) -> bool {
     // SAFETY: the frame is valid, and `decode_error_flags` is a plain integer.
     let error_flags = unsafe { (*frame.as_ptr()).decode_error_flags };
     frame.is_corrupt() || error_flags != 0
+}
+
+/// The shape of a pixel as a file states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PixelShape {
+    /// The width of a pixel over its height, as FFmpeg's player reads it: the shape the
+    /// container states, or else the one of the frame. `None` where the file states none.
+    Stated(Option<Rational>),
+    /// Only the header of a picture format states pixels that are not square, see
+    /// [`is_picture_format`].
+    InAPictureHeader,
+}
+
+/// Whether `codec` is a picture format whose header can state the size of its pixels, which web
+/// browsers ignore: the pHYs chunk of a PNG, which FFmpeg reads the other way round from the PNG
+/// specification, the density of a JPEG, read the same way, and the aspect byte of a GIF. Why:
+/// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
+fn is_picture_format(codec: codec::Id) -> bool {
+    matches!(
+        codec,
+        codec::Id::PNG | codec::Id::APNG | codec::Id::MJPEG | codec::Id::GIF
+    )
 }
 
 /// Whether the codec is MPEG-1 or MPEG-2 video. FFmpeg decodes both with one decoder, which

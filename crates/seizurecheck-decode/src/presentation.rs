@@ -3,11 +3,21 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::{DecodeError, DisplayMatrix, Notes, Orientation, Unproved, VideoFile, VideoInfo};
+use crate::pixel_shape;
+use crate::{
+    DecodeError, DisplayMatrix, Notes, Orientation, Rational, Unproved, VideoFile, VideoInfo,
+};
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, PlanePool, Timestamp};
 use seizurecheck_core::presentation::{
     IntervalOrigin, PresentationError, PresentationSample, SampleOrigin, SourceField,
     SourcePicture, SpatialBobRepeat,
+};
+
+/// The orientation of a picture shown as stored.
+const AS_STORED: Orientation = Orientation {
+    transposed: false,
+    columns_reversed: false,
+    rows_reversed: false,
 };
 
 /// Which sequence the caller explicitly chooses to measure.
@@ -23,9 +33,9 @@ pub enum Presentation {
 /// A bounded snapshot describing the samples already handed to the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PresentationState {
-    /// Format of the stored source pictures.
+    /// Format of the source pictures, at the size a player shows them.
     pub source_format: FrameFormat,
-    /// Format of the prepared analysis samples.
+    /// Format of the prepared analysis samples, at the size a player shows them.
     pub analysis_format: FrameFormat,
     /// The fixed decoder-reported field order used by the assumption.
     pub field_order: FieldOrder,
@@ -111,7 +121,8 @@ impl std::error::Error for PresentationDecodeError {
 }
 
 /// Decoding followed by the explicitly selected presentation model, with every frame then
-/// turned and mirrored as the file's display matrix asks.
+/// stretched to square pixels as the file's pixel shape asks and turned and mirrored as its
+/// display matrix asks.
 ///
 /// This iterator is also used for still replay. It retains at most one prepared source picture.
 pub struct PresentedVideo {
@@ -119,9 +130,14 @@ pub struct PresentedVideo {
     /// How a player turns or mirrors the picture, when the file asks for a multiple of 90
     /// degrees. A turn by another angle leaves the frames as stored.
     orientation: Option<Orientation>,
+    /// The width of a pixel over its height, which a player makes square, when the file states
+    /// it. A shape further from square than [`pixel_shape::MOST_STRETCH`] leaves the frames as
+    /// stored.
+    shape: Option<Rational>,
     presentation: Presentation,
     adapter: SpatialBobRepeat,
     pending: VecDeque<PresentationSample>,
+    /// The snapshot with the formats of the stored pictures, before [`Self::shown`].
     state: Option<PresentationState>,
     end: Option<Timestamp>,
     failed: bool,
@@ -159,9 +175,11 @@ impl PresentedVideo {
             Some(DisplayMatrix::Orientation(orientation)) => Some(orientation),
             Some(DisplayMatrix::Angle(_) | DisplayMatrix::Distortion) | None => None,
         };
+        let shape = video.info().sample_aspect_ratio;
         Self {
             video,
             orientation,
+            shape,
             presentation,
             adapter: SpatialBobRepeat::default(),
             pending: VecDeque::new(),
@@ -189,10 +207,16 @@ impl PresentedVideo {
         self.video.notes()
     }
 
-    /// Snapshot through the last emitted sample, absent for stored-picture measurement.
+    /// Snapshot through the last emitted sample, absent for stored-picture measurement. Its
+    /// formats have the size of the frames this iterator gives, stretched to square pixels and
+    /// turned, so a report compares the source pictures and the fields at one size.
     #[must_use]
     pub fn state(&self) -> Option<PresentationState> {
-        self.state
+        self.state.map(|state| PresentationState {
+            source_format: self.shown_format(state.source_format),
+            analysis_format: self.shown_format(state.analysis_format),
+            ..state
+        })
     }
 
     /// End of the last emitted sample, from independently established source duration.
@@ -265,13 +289,7 @@ impl Iterator for PresentedVideo {
 
     fn next(&mut self) -> Option<Self::Item> {
         let frame = self.next_as_stored()?;
-        // Without the turn, the windows and the pattern band of a phone video stored on its side
-        // would be those of another shape. Why:
-        // docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md.
-        Some(frame.map(|frame| match self.orientation {
-            Some(orientation) => orientation.show(&frame),
-            None => frame,
-        }))
+        Some(frame.map(|frame| self.shown(frame)))
     }
 }
 
@@ -297,10 +315,32 @@ impl PresentedVideo {
         }
         self.video
             .seek_replay_to(target)
-            .map(|frame| match self.orientation {
-                Some(orientation) => orientation.show(&frame),
-                None => frame,
-            })
+            .map(|frame| self.shown(frame))
+    }
+
+    /// `frame` as a player shows it: stretched to square pixels and then turned and mirrored.
+    /// Without either, the windows and the pattern band of a phone video stored on its side or
+    /// of a picture of wide pixels would be those of another shape. Why:
+    /// docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md and
+    /// docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md.
+    /// The format of a frame of `format` once [`Self::shown`] has stretched and turned it.
+    fn shown_format(&self, format: FrameFormat) -> FrameFormat {
+        let square = pixel_shape::square_size(self.shape, format.width, format.height);
+        self.orientation
+            .unwrap_or(AS_STORED)
+            .shown_format(format, square)
+    }
+
+    fn shown(&self, frame: Frame) -> Frame {
+        let format = *frame.format();
+        let square = pixel_shape::square_size(self.shape, format.width, format.height);
+        match self.orientation {
+            Some(orientation) => orientation.show_square(&frame, square),
+            None if square != (format.width, format.height) => {
+                AS_STORED.show_square(&frame, square)
+            }
+            None => frame,
+        }
     }
 
     /// The next frame of the selected presentation, before the turn.

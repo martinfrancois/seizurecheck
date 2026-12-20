@@ -651,7 +651,10 @@ pattern failures, independently of the field-flash control.
 `mpeg2-field-patch-tff.ts` and `mpeg2-field-patch-bff.ts` encode the same field patch as
 MPEG-2 frame pictures in transport streams. `mpeg2-field-patch-b-pictures.ts` adds reordered
 B pictures. Explicit PES timestamps and the sequence frame rate establish 25 consecutive
-picture intervals; each interval produces two field samples. The two missing-PTS variants
+picture intervals; each interval produces two field samples.
+`mpeg2-field-patch-tff-with-wide-pixels.ts` is `mpeg2-field-patch-tff.ts` with a sequence
+header that states a picture of 16:9, so its pixels are 256:225 and each field is stretched to
+114 columns. The two missing-PTS variants
 remove the timestamp flags of one video PES and fill the existing timestamp bytes with
 stuffing, without changing its payload or length: `mpeg2-field-patch-missing-pts.ts` those of
 the second PES, `mpeg2-field-patch-missing-a-late-pts.ts` those of the twentieth, which hold
@@ -913,6 +916,18 @@ source, so it decodes to the frames of `vp9-420-8.webm` as well.
 `vp9-alpha-after-opaque-frames.mkv` is the three frames of `vp9-420-8.webm` and then the three
 of `vp9-alpha.webm`, joined by FFmpeg in a Matroska file that is no WebM. Its first three frames
 decode, and the packet of the fourth frame, at byte 848, is refused.
+
+## Pixels that are not square
+
+`fine-stripes-of-pixels-4-3.nut` and `fine-stripes-of-pixels-1-1.nut` hold 5 frames of 1440 by
+1080 at 4 frames per second, vertical stripes of two light columns and one dark one, in FFV1. NUT
+states the pixel shape exactly: 4:3 in the first, as HDV stores it, and square in the second.
+`coarse-stripes-of-pixels-10-11.nut` and `coarse-stripes-of-pixels-1-1.nut` hold 720 by 480
+pictures with stripes 88 pixels a pair, of pixels 10:11 and square. `grey-pixels-5-1.nut` is a
+grey picture of 16 by 16 pixels of 5:1, which stretches the picture more than seizurecheck does.
+`apng-pixels-not-square.apng` is a grey animated PNG of 16 by 16 whose pHYs chunk states 2 pixels
+per unit across and 1 down, which FFmpeg reads as pixels of 2:1 and the PNG specification as 1:2
+([ADR 0436](../../../../docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md)).
 
 ## Turned and mirrored pictures
 

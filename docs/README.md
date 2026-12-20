@@ -606,7 +606,8 @@ Platform, language and decoding:
   damaged file, the existing ones stay, and crafting that only a large effort could detect is a
   documented limit
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
-  pixel shape and container cropping are not applied; narrowed by ADR 0204, ADR 0212 and ADR 0365
+  pixel shape and container cropping are not applied; narrowed by ADR 0204, ADR 0212, ADR 0365
+  and ADR 0436
 - [ADR 0082](adr/0082-the-video-stream-is-the-one-ffmpeg-picks.md): which video stream is decoded
 - [ADR 0083](adr/0083-decoders-run-bit-exact-with-frame-threads.md): bit-exact decoding with frame
   threads, and the measured speed; narrowed by ADR 0200
@@ -800,6 +801,10 @@ Platform, language and decoding:
   H.264 or HEVC stream states in its pictures is applied as the `ffmpeg` program applies it, and a
   video whose pictures ask for two turns, or that the container and the pictures turn two ways,
   gets no verdict; narrows ADR 0365
+- [ADR 0436](adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md):
+  the picture is stretched to square pixels as FFmpeg's player reads the pixel shape, by
+  repeating whole stored columns or rows before the turn; a shape that stretches it more than 4
+  times, or that only the header of a PNG, JPEG or GIF states, gets no verdict; narrows ADR 0081
 
 Evidence and publication:
 

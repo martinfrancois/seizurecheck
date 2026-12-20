@@ -14,6 +14,7 @@ dbc987e4e3ff88d6e9cd72dd5ac7a9f598a49b7fd895cd41c76fe8a85a4bcc2a  apng-frames-of
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-gama-of-zero.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
+c3817b2db29147da77419982dcd07cea30b153cc78a2f9ed6350dbbc295ff5b2  apng-pixels-not-square.apng
 24652c5a1c5af940cf414b43e48a07cb8892907d134663124687e2ae3b4d3a75  apng-rgb-16.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-rgb-8.apng
 9661be89e3aebae1b7ce22f72422474f518f05fad52b6dff5920ed4c7ef3d8e4  apng-rgba-8.apng
@@ -59,6 +60,8 @@ bc8b3cca6758c11176bc3a618c5329ff1bb1edbe8e698ff591ad78372b8f15ca  avif-delays-of
 d0dfc05324aaf47a1ccb68cc69cc96289453b693d4c1c78fd2d111f330aa0ac9  chroma-yuv410p-odd.nut
 fc2748cef5a91cdf870796dadbe0e710009d2a28439abd1107962886ef07495e  chroma-yuv411p-odd.nut
 060f28fc8a6d4efb6e5ae058c4c90355fd4211977c0a1b57fb3ecd2cd7a9405b  chroma-yuv440p-odd.nut
+50126fcbda7e470c1cf5f91d62bf5c30a15de9dca6e1a693faea4c1afecdaa18  coarse-stripes-of-pixels-1-1.nut
+50126fcbda7e470c1cf5f91d62bf5c30a15de9dca6e1a693faea4c1afecdaa18  coarse-stripes-of-pixels-10-11.nut
 refused  colour-changes.h264
 refused  colour-changes.m2v
 refused  colour-changes.mov
@@ -302,6 +305,8 @@ d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-
 refused  ffv1-ycgco-no-primaries.mkv
 f2a39998693d0f85bccf18d0f3e0b98fe80733f0cd001e4ee7c5560882e2bc43  ffv1-ycgco-video.mkv
 7b226df211905b86340110e0e7d67c0b0f8f055f7aca7fba500ae9a397fcc612  field-order-changes.m2v
+f6d2618db5757f801bbb2a1c33f3d8c6bb31bccdfca50ff2ab4dfae140ee1f59  fine-stripes-of-pixels-1-1.nut
+f6d2618db5757f801bbb2a1c33f3d8c6bb31bccdfca50ff2ab4dfae140ee1f59  fine-stripes-of-pixels-4-3.nut
 30be21fcd5a3fd4b3cd3e9af4cea3bb8ff514872d300f0f5921266c392f7b679  flashing-border.mkv
 e539b40b790d4e3c6e8f2ca3b1cb38010bd1138a2fe5eb20f484588c66931474  flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv
 b7486cf2116d21165278fda02ac6522b37aec663a29f72e6d8639c019697c5b4  fragmented-mdat-to-eof.mp4
@@ -318,6 +323,7 @@ df0a5c751cd602acadd5bafb05a855d504f1c4f519af167967a1034837c2423c  gif-delays-of-
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-plays-three-times.gif
 265832a98abcd154c3cc0e2474f42b667f3ba26059657dca182a6be89c701b26  gif-transparent.gif
 1201209ee0148a408e309fe97953b3faf3434df607f0c5d39ad369169d04b06f  gif-without-a-graphic-control-extension-before-the-second-image.gif
+63802366ffff841c239e7837c635263ed4b293c6ac82228a0fd3fef7bbb1e354  grey-pixels-5-1.nut
 266ed6eb3be398f6318d5a891bce055bce0696bd23f1a2fcf4aa4af0dde50666  h264-420-10.mkv
 8622a27e507424721178e8f963ba8ee091fb492f41ed21e7bfc4d795e7b91241  h264-420-8-bt709.mp4
 475ae62e4cd1e4e8584abf0eb690029031c82700b367e15b140a45ef5a155460  h264-420-8-full-range.mp4
@@ -412,6 +418,7 @@ c4d17dd92727b5aff48e10d5e615da774f86df121d9c2b4539fe9b716b344e06  mpeg2-field-pa
 3583897e93ef051f6a4086cc5a6d333d28f193490cdfc203cde4565faffec8d1  mpeg2-field-patch-edit-rate-30.mxf
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-a-late-pts.ts
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-missing-pts.ts
+8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-tff-with-wide-pixels.ts
 70ff77d5fbc35abd6aa62fe7d0ecd8c05152ca9a473fd71b835ff8f7945fcc4c  mpeg2-field-patch-tff.mxf
 8fa35b2535ab41423c7be5f7d3878b0182486a80b30656d0fe1adec4ba3ecdbb  mpeg2-field-patch-tff.ts
 13cab8c1b190a23220f326d05b85ba9d57fdb239fd9d9e9c73a8f6a811e21369  mpeg2-field-pictures-422.m2v

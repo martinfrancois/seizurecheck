@@ -26,7 +26,7 @@ use crate::ffmpeg::{self, cannot, hex};
 /// gains a field or changes its words. When `cargo xtask smoke-test` reports another digest, find
 /// out which of these happened and why (the run prints the report), then put the new digest here
 /// in the same change.
-const REPORT_DIGEST: &str = "586d3570660fdd5be31c6dddd84767532db8b10621d2a1a96a4170de8b162d69";
+const REPORT_DIGEST: &str = "a5e1a98d32f2ea92abda1d03ff9dd82e56f3f82312f96107c49c31d1b04adbb9";
 
 /// The exit code `seizurecheck` gives when a rule set fails, which the video makes every rule set
 /// do.
