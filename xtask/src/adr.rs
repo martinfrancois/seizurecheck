@@ -182,8 +182,7 @@ pub fn index_violations(records: &[RecordFile], index: &str) -> Vec<String> {
         entries
             .iter()
             .find(|(name, _)| *name == record.name)
-            .map(|(_, entry)| entry_disagreements(record, entry))
-            .unwrap_or_default()
+            .map_or_default(|(_, entry)| entry_disagreements(record, entry))
     });
     unlinked.chain(dangling).chain(disagreeing).collect()
 }
@@ -235,15 +234,12 @@ fn entry_disagreements(record: &RecordFile, entry: &str) -> Vec<String> {
         (None, None) => {}
     }
     let narrowed_by = narrowing_numbers(&document);
-    let listed: Vec<String> = INDEX_NARROWED
-        .captures(entry)
-        .map(|captures| {
-            ADR_NUMBER
-                .captures_iter(&captures[1])
-                .map(|number| number[1].to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    let listed: Vec<String> = INDEX_NARROWED.captures(entry).map_or_default(|captures| {
+        ADR_NUMBER
+            .captures_iter(&captures[1])
+            .map(|number| number[1].to_owned())
+            .collect()
+    });
     for number in narrowed_by.iter().filter(|number| !listed.contains(number)) {
         problems.push(format!(
             "{name}: a note under the title says ADR {number} narrows it, but its entry in \

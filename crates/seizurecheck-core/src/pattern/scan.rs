@@ -19588,8 +19588,8 @@ pub(crate) mod tests {
         let brows = h_irreg.div_ceil(BAND_ROWS);
         let last_bw = (w_irreg - (bcols - 1) * BAND_ROWS) as u64;
         let bl = BoundLines::new(w_irreg, h_irreg);
-        for di in 0..4 {
-            for (li, &ln) in bl.all[di].iter().enumerate().step_by(3) {
+        for (di, lines) in bl.all.iter().enumerate() {
+            for (li, &ln) in lines.iter().enumerate().step_by(3) {
                 for &(from, to) in &[
                     (0, ln.length),
                     (ln.length / 5, (ln.length * 4) / 5),
@@ -20622,8 +20622,8 @@ pub(crate) mod tests {
             let bl = super::BoundLines::new(width, height);
             let mut fast = vec![0_u16; n_tiles];
             let mut general = vec![0_u16; n_tiles];
-            for di in 0..4 {
-                for (slot, &ln) in bl.all[di].iter().enumerate() {
+            for (di, lines) in bl.all.iter().enumerate() {
+                for (slot, &ln) in lines.iter().enumerate() {
                     if ln.length == 0 {
                         continue;
                     }

@@ -356,8 +356,7 @@ fn zero_stuffing(notes: &Notes) -> Option<Interpretation> {
     };
     let place = stuffing
         .first_byte
-        .map(|byte| format!(", {which} the packet that starts at byte {byte}"))
-        .unwrap_or_default();
+        .map_or_default(|byte| format!(", {which} the packet that starts at byte {byte}"));
     Some(interpretation(
         "zero-bytes-read-as-stuffing",
         "zero bytes after the last slice of an MPEG picture read as stuffing",

@@ -1,9 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
-    "The intent the rules below answer to: every version pinned in this repository is tracked, a new release waits seven days before it is proposed, a security fix is proposed at once, a minor or patch update merges on its own once checks have run and passed, and a major update is always a maintainer's decision. docs/adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md gives the reasons, and docs/agents/dependencies.md says how to handle the pull requests.",
+    "The intent the rules below answer to: every version pinned in this repository is tracked, a new release waits seven days before it is proposed, a security fix is proposed at once, a routine minor or patch update merges on its own once checks have run and passed, and a major update is always a maintainer's decision. docs/adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md gives the reasons, and docs/agents/dependencies.md says how to handle the pull requests.",
     "Absent is not passing. Renovate merges an update itself, and only once the CI jobs ran and passed: automergeType pr, platformAutomerge false and ignoreTests false make it wait for checks that ran, and statusCheckWhen stops Renovate's own age check from being the one green status that lets a merge through. This holds with or without the ruleset on main.",
-    "This repository is public: no schedule and no bundles, one pull request per update, stale branches rebased, and a pull request of its own for each major version of a dependency, not only for the newest."
+    "Renovate proposes each direct update and each major version separately without a schedule, rebases stale branches and opens a separate weekly pull request for lockfile maintenance."
   ],
   "extends": [
     "config:recommended",
@@ -48,7 +48,15 @@
   "separateMajorMinor": true,
   "separateMultipleMajor": true,
   "separateMinorPatch": false,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false
+  },
+  "toolSettings": {
+    "minimumReleaseAgeExcludeSecurityUpdates": true
+  },
   "vulnerabilityAlerts": {
+    "automerge": false,
     "enabled": true,
     "labels": [
       "security"
@@ -80,10 +88,7 @@
       "semanticCommitScope": "deps"
     },
     {
-      "description": [
-        "A new compiler can change generated code, and seizurecheck promises the same verdict on every platform. The checks compare results on one platform per run, so a person reads the release notes and, once the reference set exists, compares its results before and after.",
-        "From Rust 1.100 on, Cargo can refuse registry versions younger than a set age. The note below asks whoever handles that update to turn it on."
-      ],
+      "description": "A compiler update can change a verdict. Compare the reference results across the two toolchains.",
       "matchDepNames": [
         "rust"
       ],
@@ -91,7 +96,7 @@
       "semanticCommitType": "chore",
       "semanticCommitScope": "rust",
       "prBodyNotes": [
-        "Read the Rust release notes for changes to floating-point code generation and to lints. If this update reaches Rust 1.100 or newer, follow the section \"When the toolchain reaches Rust 1.100\" in docs/agents/dependencies.md in the same pull request."
+        "Check floating-point code generation and lints in the Rust release notes. Verify the musl version, compare the pinned results and run cargo update --dry-run to check the seven-day wait."
       ]
     },
     {

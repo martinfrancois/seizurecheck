@@ -107,7 +107,7 @@ fn threads_per_test() -> NonZeroUsize {
         .ok()
         .and_then(|threads| threads.parse::<NonZeroUsize>().ok())
         .unwrap_or(processors);
-    NonZeroUsize::new(processors.get() / tests_at_once.get()).unwrap_or(NonZeroUsize::MIN)
+    NonZeroUsize::new(processors.get() / tests_at_once).unwrap_or(NonZeroUsize::MIN)
 }
 
 /// The rule sets of a summary with their verdict words, in the order the summary gives them, from

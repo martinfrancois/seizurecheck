@@ -83,7 +83,7 @@ pub fn default_jobs(processors: NonZeroUsize) -> NonZeroUsize {
 /// `docs/adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md`.
 #[must_use]
 pub fn threads_per_job(processors: NonZeroUsize, jobs: NonZeroUsize) -> NonZeroUsize {
-    NonZeroUsize::new(processors.get() / jobs.get()).unwrap_or(NonZeroUsize::MIN)
+    NonZeroUsize::new(processors.get() / jobs).unwrap_or(NonZeroUsize::MIN)
 }
 
 /// A file with more pixels in a frame than 1080p is checked alone: an analysis of 2160p frames

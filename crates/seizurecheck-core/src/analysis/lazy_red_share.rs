@@ -4037,8 +4037,8 @@ impl LazyRedShare {
                 let mut flags = 0_u8;
                 let mut mn = [255_u8; 3];
                 let mut mx = [0_u8; 3];
-                for idx in ts_start..self.tile_summaries.len() {
-                    let s = self.tile_summaries[idx].1[t];
+                for (_, summaries) in self.tile_summaries.iter().skip(ts_start) {
+                    let s = summaries[t];
                     flags |= s.flags;
                     if (s.flags & TILE_FLAG_ACTIVE) != 0 {
                         mn[0] = mn[0].min(s.active_min[0]);
@@ -5347,7 +5347,6 @@ impl LazyRedShare {
             }
         }
 
-        let n = self.timestamps.len();
         for ar in &self.affected_rules {
             let p2_entries = &results[ar.deferred_slot];
             let any_count = p2_entries.iter().any(|&(_, c, _)| c > 0);
@@ -5363,9 +5362,8 @@ impl LazyRedShare {
                 let old_counts = core::mem::take(&mut rule.kinds[1].counts);
                 let mut new_counts = Counts::default();
                 let mut p2_cur = 0_usize;
-                for t_idx in 0..n {
+                for (t_idx, &ts) in self.timestamps.iter().enumerate() {
                     let num = u32::try_from(t_idx + 1).expect("frame fits u32");
-                    let ts = self.timestamps[t_idx];
                     let at = FrameTime {
                         frame: gate.skipped + t_idx as u64,
                         timestamp: ts,
@@ -5398,9 +5396,8 @@ impl LazyRedShare {
                 });
                 let mut p1_cur = 0_usize;
                 let mut p2_cur = 0_usize;
-                for t_idx in 0..n {
+                for (t_idx, &ts) in self.timestamps.iter().enumerate() {
                     let num = u32::try_from(t_idx + 1).expect("frame fits u32");
-                    let ts = self.timestamps[t_idx];
                     let at = FrameTime {
                         frame: gate.skipped + t_idx as u64,
                         timestamp: ts,

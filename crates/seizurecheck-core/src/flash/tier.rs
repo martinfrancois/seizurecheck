@@ -107,12 +107,12 @@ impl BitSlicedStrengthBand {
         }
         let bw0 = blk0 >> 6;
         let bw1 = (blk1 - 1) >> 6;
-        for bw in bw0..=bw1 {
-            let mut m = self.run_strong_nz[bw];
+        for (offset, &word) in self.run_strong_nz[bw0..=bw1].iter().enumerate() {
+            let mut m = word;
             if m == 0 {
                 continue;
             }
-            let word_start = bw * 64;
+            let word_start = (bw0 + offset) * 64;
             if blk0 > word_start {
                 m &= !0_u64 << (blk0 - word_start);
             }

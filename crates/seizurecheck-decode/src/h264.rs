@@ -1128,10 +1128,7 @@ mod tests {
 
     /// The message of the error a check gives, or an empty text when it gives none.
     fn message(check: Result<(), Mixed>) -> String {
-        check
-            .err()
-            .map(|mixed| mixed.to_string())
-            .unwrap_or_default()
+        check.err().map_or_default(|mixed| mixed.to_string())
     }
 
     /// What a slice header needs from a sequence parameter set, without the colours.

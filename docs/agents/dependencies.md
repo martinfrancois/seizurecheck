@@ -117,7 +117,9 @@ Renovate opens one pull request per update, once the release is seven days old
   OpenSpec, rustup, cargo-about and the FFmpeg libraries. Each comes with a note in the pull
   request that says what to do by hand. Do that, then run `ci/run`.
 
-Security fixes arrive in their own pull requests at once, without the wait.
+Security fixes arrive in their own pull requests at once. Review them before merging,
+including minor and patch releases. Check the [lockfiles](#updates-to-the-lockfiles) for
+unrelated updates.
 
 Renovate merges nothing whose checks did not run. When a job is missing from a pull request,
 start the workflow on its branch, `gh workflow run ci.yml --ref <branch>`. See
@@ -127,13 +129,13 @@ start the workflow on its branch, `gh workflow run ci.yml --ref <branch>`. See
 
 `crates/seizurecheck-decode/fuzz` is a workspace of its own, as cargo-fuzz expects, so it has its own
 `Cargo.lock`. It holds the crates of `seizurecheck-decode` at the versions of the root `Cargo.lock`,
-and five that only libFuzzer needs: `libfuzzer-sys`, pinned in its `Cargo.toml`, `arbitrary`,
-`jobserver`, `getrandom` and `r-efi`. `cargo deny` reads only the root lockfile.
+and three registry crates the root lockfile lacks. These are `libfuzzer-sys`, pinned in its
+`Cargo.toml`, `arbitrary` and `jobserver`. `cargo deny` reads only the root lockfile.
 
 Renovate moves the root lockfile alone. When it raises a crate that `seizurecheck-decode` or
 `seizurecheck-core` names, the step `cargo fetch --locked` on the fuzz target fails, and the pull
 request needs the fuzz lockfile again: copy the root `Cargo.lock` over it, run `cargo fetch
---manifest-path crates/seizurecheck-decode/fuzz/Cargo.toml`, which adds the five crates back at their
+--manifest-path crates/seizurecheck-decode/fuzz/Cargo.toml`, which adds the three crates back at their
 newest versions, and check that each was published at least seven days ago, as for a new crate. A
 crate the root lockfile moves only as a dependency of another does not fail the step; the same
 refresh brings it along.
@@ -195,8 +197,8 @@ release notes of the build say which crate version it was tested with.
 The Linux programs link musl statically, so their archives carry musl's `COPYRIGHT` as
 `musl-COPYRIGHT`, copied from `release/musl-COPYRIGHT`
 ([ADR 0344](../adr/0344-the-linux-archives-carry-a-copy-of-musls-notice-from-the-repository.md)).
-It is the file of musl 1.2.5, the version that Rust 1.99.1 builds its `*-linux-musl` targets with
-(`MUSL=musl-1.2.5` in `src/ci/docker/scripts/musl.sh` of rust-lang/rust at the tag `1.99.1`). A
+It is the file of musl 1.2.5, the version that Rust 1.100.1 builds its `*-linux-musl` targets with
+(`MUSL=musl-1.2.5` in `src/ci/docker/scripts/musl.sh` of rust-lang/rust at the tag `1.100.1`). A
 pull request that raises Rust in `rust-toolchain.toml` checks that script at the new tag. When the
 version changed, it replaces `release/musl-COPYRIGHT` with the `COPYRIGHT` of the musl it names,
 and sets the SHA3-256 of the new file in
@@ -255,26 +257,21 @@ case. Sending a patch to FFmpeg is the maintainer's step.
 When an FFmpeg release carries the fix, the helper repository drops the patch, seizurecheck pins the
 build of that release, and the pull request that pins it closes the issue.
 
-## When the toolchain reaches Rust 1.100
+## Updates to the lockfiles
 
-Cargo 1.100 and newer can refuse registry versions younger than a set age. Older Cargo does not
-apply the setting, so it is not in the repository yet. In the pull request that moves
-`rust-toolchain.toml` to 1.100 or newer:
+Cargo applies the seven-day wait to registry dependencies in both workspaces. Renovate opens
+a separate pull request for lockfile maintenance. Review both lockfiles before merging it.
+Check that the versions they share agree and that the update keeps any recent security fix.
+A full update [can drop a fix younger than seven days](https://github.com/rust-lang/cargo/issues/17642).
+If that happens, rerun maintenance once the fix has aged.
 
-1. Add this to `.cargo/config.toml`:
-
-   ```toml
-   [registry]
-   global-min-publish-age = "7 days"
-   ```
-
-2. Check that `cargo update --dry-run` skips a version published in the last seven days, and that
-   `ci/run` still passes with the committed `Cargo.lock`.
-3. Find out how a Renovate security update behaves when the fixed version is younger than seven
-   days. `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` lifts the limit for one command.
-4. Turn on `lockFileMaintenance` in `renovate.json`, so the crates that only `Cargo.lock` names
-   get updates too. Until then they move only with a direct update or a security fix.
-5. Narrow ADR 0296 with a record of what was found, and delete this section.
+For a crate security alert, Renovate asks Cargo to lift the wait for that command. If the
+Renovate administrator disables this exception, run
+`CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p NAME --precise VERSION` for
+the affected crate. Update its exact requirement first if the manifest pins it. In either
+case, check the publication date of every other crate that moved. Keep unrelated updates
+out of the security fix. [ADR 0458](../adr/0458-cargo-enforces-the-seven-day-wait.md)
+records how to verify the exception.
 
 ## After an OpenSpec update
 

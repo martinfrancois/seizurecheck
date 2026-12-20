@@ -256,10 +256,7 @@ mod tests {
     }
 
     fn message(check: Result<(), Mixed>) -> String {
-        check
-            .err()
-            .map(|mixed| mixed.to_string())
-            .unwrap_or_default()
+        check.err().map_or_default(|mixed| mixed.to_string())
     }
 
     #[test]

@@ -119,7 +119,7 @@ fn an_elementary_stream_that_states_no_frame_rate_is_refused() {
     ] {
         let error = VideoFile::open_with(fixture(name), &once()).err();
         assert_eq!(error, Some(DecodeError::NoFrameRate), "{name}");
-        let message = error.map(|error| error.to_string()).unwrap_or_default();
+        let message = error.map_or_default(|error| error.to_string());
         assert!(
             message.contains("`mkvmerge -o checked.mkv --default-duration 0:30fps <stream>`"),
             "{name}: {message}"

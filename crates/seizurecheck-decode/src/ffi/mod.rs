@@ -1318,8 +1318,7 @@ impl Source {
             let indexed = header
                 .indexed
                 .get_mut(stream.index())
-                .map(std::mem::take)
-                .unwrap_or_default();
+                .map_or_default(std::mem::take);
             let stated = stated(path, &input, &stream, !indexed.is_empty());
             facts.length_unstated |= stated.unstated();
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
@@ -1356,13 +1355,10 @@ impl Source {
         discard_all_but(&mut input, facts.stream);
         let codec = decoder.id();
         let mpeg_video = is_mpeg_video(codec);
-        let (configuration, tag) = input
-            .stream(facts.stream)
-            .map(|stream| {
-                let parameters = stream.parameters();
-                (extradata(&parameters), codec_tag(&parameters))
-            })
-            .unwrap_or_default();
+        let (configuration, tag) = input.stream(facts.stream).map_or_default(|stream| {
+            let parameters = stream.parameters();
+            (extradata(&parameters), codec_tag(&parameters))
+        });
         let packet_rule = match codec {
             codec::Id::THEORA => PacketRule::Theora,
             codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),

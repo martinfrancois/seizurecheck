@@ -755,8 +755,7 @@ impl Analyzer {
         let mut scratch_pool = self
             .ledger
             .as_deref_mut()
-            .map(|l| core::mem::take(&mut l.bound_scratches))
-            .unwrap_or_default();
+            .map_or_default(|l| core::mem::take(&mut l.bound_scratches));
         let aux_owner = self.patterns.iter().position(|s| s.detector.is_some());
         let mut staging_aux = aux_owner.map_or_else(Box::<Staging>::default, |idx| {
             let det = self.patterns[idx]
@@ -2290,8 +2289,7 @@ impl Analyzer {
                 let mut replay = group
                     .first_mut()
                     .and_then(|(_, stage)| stage.detector.as_mut())
-                    .map(PatternDetector::take_replay_scratch)
-                    .unwrap_or_default();
+                    .map_or_default(PatternDetector::take_replay_scratch);
                 let mut owned_staging = replay.take_staging();
                 scan(&mut owned_staging, &mut replay, group);
                 replay.put_staging(owned_staging);
@@ -2306,8 +2304,7 @@ impl Analyzer {
                 let mut replay = group
                     .first_mut()
                     .and_then(|(_, stage)| stage.detector.as_mut())
-                    .map(PatternDetector::take_replay_scratch)
-                    .unwrap_or_default();
+                    .map_or_default(PatternDetector::take_replay_scratch);
                 let mut owned_staging = replay.take_staging();
                 scan(&mut owned_staging, &mut replay, group);
                 replay.put_staging(owned_staging);
@@ -2322,8 +2319,7 @@ impl Analyzer {
                 let mut replay = group
                     .first_mut()
                     .and_then(|(_, stage)| stage.detector.as_mut())
-                    .map(PatternDetector::take_replay_scratch)
-                    .unwrap_or_default();
+                    .map_or_default(PatternDetector::take_replay_scratch);
                 scan(&mut self.pattern_staging, &mut replay, group);
                 if let Some((_, stage)) = group.first_mut()
                     && let Some(det) = stage.detector.as_mut()
@@ -3706,8 +3702,7 @@ impl Analyzer {
                         let mut replay = group
                             .first_mut()
                             .and_then(|(_, stage)| stage.detector.as_mut())
-                            .map(PatternDetector::take_replay_scratch)
-                            .unwrap_or_default();
+                            .map_or_default(PatternDetector::take_replay_scratch);
                         let mut owned_staging = replay.take_staging();
                         run_group(&mut owned_staging, group, gp, peer_watch);
                         replay.put_staging(owned_staging);
@@ -3721,8 +3716,7 @@ impl Analyzer {
                         let mut replay = stage
                             .detector
                             .as_mut()
-                            .map(PatternDetector::take_replay_scratch)
-                            .unwrap_or_default();
+                            .map_or_default(PatternDetector::take_replay_scratch);
                         let mut owned_staging = replay.take_staging();
                         run_detached_stage(&mut owned_staging, stage, sp);
                         replay.put_staging(owned_staging);
@@ -3821,8 +3815,7 @@ impl Analyzer {
                 .patterns
                 .iter_mut()
                 .find_map(|s| s.detector.as_mut())
-                .map(PatternDetector::take_batch_workers)
-                .unwrap_or_default();
+                .map_or_default(PatternDetector::take_batch_workers);
             Some(std::sync::Mutex::new(saved_workers))
         } else {
             None

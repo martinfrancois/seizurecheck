@@ -210,10 +210,7 @@ mod tests {
     }
 
     fn message(check: Result<(), Mixed>) -> String {
-        check
-            .err()
-            .map(|mixed| mixed.to_string())
-            .unwrap_or_default()
+        check.err().map_or_default(|mixed| mixed.to_string())
     }
 
     const BT709: &str = "0001 1 101 0 1 00000001 00000001 00000001";
