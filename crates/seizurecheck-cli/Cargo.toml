@@ -19,7 +19,7 @@ seizurecheck-core = { version = "=0.3.0", path = "../seizurecheck-core" } # x-re
 seizurecheck-decode = { version = "=0.3.0", path = "../seizurecheck-decode" } # x-release-please-version
 seizurecheck-report = { version = "=0.3.0", path = "../seizurecheck-report" } # x-release-please-version
 # Styles of the summary: bold, red and green. clap depends on it already.
-anstyle = { version = "=1.0.14", default-features = false, features = ["std"] }
+anstyle = { version = "=1.0.15", default-features = false, features = ["std"] }
 # Writes the summary with its styles to a terminal that shows them and strips them otherwise,
 # honouring NO_COLOR and --color; on Windows it turns the console's colours on. See
 # docs/adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md
