@@ -305,6 +305,39 @@ without_pts "$media/mpeg2-field-patch-tff.ts" "$media/mpeg2-field-patch-missing-
 log mpeg2-field-patch-missing-a-late-pts.ts
 without_pts "$media/mpeg2-field-patch-tff.ts" "$media/mpeg2-field-patch-missing-a-late-pts.ts" 20
 
+# Keep the H.264 pictures of the MOV strobe and the MP4 patch. The patch has B pictures,
+# so the PES times arrive out of display order.
+log h264-strobe-1080i25.ts
+ff -i "$media/h264-strobe-1080i25.mov" -an -threads 1 -c:v copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-strobe-1080i25.ts"
+log h264-field-patch-tff.ts
+ff -i "$media/h264-field-patch-tff.mp4" -an -threads 1 -c:v copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-field-patch-tff.ts"
+# A 60 Hz tick clock gives 30 frames a second. The PES times still state 25.
+log h264-strobe-vui-30.ts
+ff -i "$media/h264-strobe-1080i25.ts" -an -threads 1 -c:v copy -map_metadata -1 -fflags +bitexact \
+  -bsf:v h264_metadata=tick_rate=60 "$media/h264-strobe-vui-30.ts"
+log h264-strobe-missing-pts.ts
+without_pts "$media/h264-strobe-1080i25.ts" "$media/h264-strobe-missing-pts.ts" 2
+log h264-strobe-missing-a-late-pts.ts
+without_pts "$media/h264-strobe-1080i25.ts" "$media/h264-strobe-missing-a-late-pts.ts" 20
+# Start 19 pictures before the 33-bit PES clock wraps to zero.
+log h264-strobe-pts-wrap.ts
+ff -i "$media/h264-strobe-1080i25.ts" -an -threads 1 -c:v copy -map_metadata -1 -fflags +bitexact \
+  -bsf:v "setts=pts=8589866192+N*3600:dts=8589866192+N*3600" -mpegts_copyts 1 \
+  "$media/h264-strobe-pts-wrap.ts"
+log h264-field-patch-missing-pts.ts
+without_pts "$media/h264-field-patch-tff.ts" "$media/h264-field-patch-missing-pts.ts" 21
+# The H.264 parser recovers the sixth time from HRD picture timing even after the PES
+# loses its time. The field model needs the original PES time.
+log h264-hrd.ts
+ff -f lavfi -i "color=s=100x64:r=25:d=0.4,format=yuv420p,setfield=tff" \
+  -an -threads 1 -map_metadata -1 -fflags +bitexact -c:v libx264 -preset medium \
+  -b:v 64k -maxrate 64k -bufsize 128k -bf 0 -flags:v +ilme+ildct+bitexact \
+  -x264-params tff=1:nal-hrd=cbr "$media/h264-hrd.ts"
+log h264-hrd-missing-pts.ts
+without_pts "$media/h264-hrd.ts" "$media/h264-hrd-missing-pts.ts" 6
+
 encode ffv1-420-8-bt601-625.mkv yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" "${ffv1[@]}"
 encode ffv1-420-8-bt601-525.mkv yuv420p 16x8 3 -vf "$(tags tv smpte170m smpte170m smpte170m)" "${ffv1[@]}"
 encode ffv1-422-10-bt2020-sdr.mkv yuv422p10le 16x8 3 -vf "$(tags tv bt2020 bt2020-10 bt2020nc)" "${ffv1[@]}"
@@ -718,6 +751,11 @@ truncated() {
 written_over() {
   printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
 }
+
+# The last marker bit of the 21st PTS is the only set bit of byte 7672.
+log h264-field-patch-bad-marker.ts
+cp "$media/h264-field-patch-tff.ts" "$media/h264-field-patch-bad-marker.ts"
+written_over h264-field-patch-bad-marker.ts 7672 '\x00'
 
 # Copies a file with every bit of the byte at an offset turned over. Arguments: the file, the
 # offset and the name of the copy in the media directory.

@@ -178,7 +178,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "1.0");
+    assert_eq!(report["schema_version"], "1.1");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -2671,6 +2671,25 @@ fn the_test_inputs_decode_to_the_samples_they_were_written_with() {
         decoded += 1;
     }
     assert_eq!(decoded, 3);
+}
+
+#[test]
+fn the_reports_name_the_sequence_timing_of_h264_in_a_transport_stream() {
+    let html = scratch("h264-field-clock").join("fields.html");
+    let output = seizurecheck([
+        fixture("h264-field-patch-tff.ts").as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--html".as_ref(),
+        html.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(report["presentation"]["interval_origin"], "h264-vui");
+    let html = fs::read_to_string(html).unwrap();
+    assert!(html.contains("Duration provenance: H.264 sequence timing"));
 }
 
 #[test]

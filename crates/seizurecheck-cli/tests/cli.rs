@@ -2806,6 +2806,11 @@ fn an_interlaced_prores_bff_mov_fails_a_flash_between_its_fields_without_an_opti
 }
 
 #[test]
+fn an_interlaced_h264_ts_with_b_pictures_fails_a_flash_between_its_fields() {
+    assert_interlaced_file_fails_a_flash_between_its_fields("h264-field-patch-tff.ts", "h264-vui");
+}
+
+#[test]
 fn an_interlaced_h264_tff_mp4_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "h264-field-patch-tff.mp4",
@@ -2824,6 +2829,12 @@ fn assert_1080i25_strobe_fails_in_its_fields(name: &str, origin: &str) {
     assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
     let report = support::json(&output);
     assert_eq!(report["presentation"]["interval_origin"], origin, "{name}");
+    assert_eq!(report["presentation"]["samples"], 54, "{name}");
+    assert_eq!(
+        report["presentation"]["stopped"],
+        serde_json::Value::Null,
+        "{name}"
+    );
     for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
         let rule_set = support::rule_set(&report, standard);
         assert_eq!(rule_set["verdict"], "fail", "{name} {standard}");
@@ -2840,6 +2851,11 @@ fn assert_1080i25_strobe_fails_in_its_fields(name: &str, origin: &str) {
             .collect();
         assert_eq!(found, [("luminance_flash", "fields")], "{name} {standard}");
     }
+}
+
+#[test]
+fn a_strobe_near_the_frame_rate_in_a_1080i25_h264_ts_fails_in_its_fields() {
+    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.ts", "h264-vui");
 }
 
 /// A strobe of 24 flashes a second, sampled as a 1080i25 camera takes its fields and delivered
@@ -2863,8 +2879,8 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
         (
             "mpeg4-field-patch-tff.mov",
             "seizurecheck does not read the field timing of this file (it reads the field \
-             timing of FFV1 video in AVI, of MPEG-2 video in an MPEG transport stream, and of \
-             MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)",
+             timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport stream, \
+             and of MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)",
         ),
         (
             "prores-field-patch-two-durations.mov",
@@ -2985,6 +3001,110 @@ fn a_progressive_file_is_measured_once_and_names_no_measurement() {
     assert!(!json.contains("\"presentation\""));
     assert!(!json.contains("\"found_in\""));
     assert!(!json.contains("\"fields_not_measured\""));
+}
+
+#[test]
+fn the_h264_strobe_fails_in_the_fields_before_a_late_missing_pes_time() {
+    let check = |threads: &str| {
+        let output = seizurecheck_as_given([
+            fixture("h264-strobe-missing-a-late-pts.ts").as_os_str(),
+            "--threads".as_ref(),
+            threads.as_ref(),
+            "--standard".as_ref(),
+            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        support::json(&output)
+    };
+    let report = check("1");
+    // Extra decoder threads must not change which fields have already been measured
+    // when the decoder reads the first packet without a presentation time.
+    assert_eq!(report["presentation"], check("20")["presentation"]);
+    assert_eq!(report["presentation"]["samples"], 38);
+    assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.76);
+    assert_eq!(
+        report["presentation"]["stopped"]["reason"],
+        "the field model cannot prove the exact time of each picture (a packet of the video holds \
+         a picture and no PES time)"
+    );
+    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+        let entry = support::rule_set(&report, standard);
+        assert_eq!(entry["verdict"], "fail", "{standard}");
+        assert_eq!(entry["failures"][0]["found_in"], "fields", "{standard}");
+    }
+}
+
+#[test]
+fn h264_transport_fields_keep_the_flash_before_timestamp_wrap() {
+    let output = seizurecheck([
+        fixture("h264-strobe-pts-wrap.ts").as_os_str(),
+        "--standard".as_ref(),
+        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(report["presentation"]["samples"], 38);
+    assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.76);
+    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+        let entry = support::rule_set(&report, standard);
+        assert_eq!(entry["verdict"], "fail", "{standard}");
+        assert_eq!(entry["failures"][0]["found_in"], "fields", "{standard}");
+    }
+}
+
+/// The five bytes of a PES time with the given four-bit prefix, markers set.
+fn pes_time(prefix: u8, ticks: u64) -> [u8; 5] {
+    let byte = |value: u64| u8::try_from(value & 0xff).unwrap();
+    [
+        (prefix << 4) | byte((ticks >> 29) & 0x0e) | 1,
+        byte(ticks >> 22),
+        byte((ticks >> 14) & 0xfe) | 1,
+        byte(ticks >> 7),
+        byte((ticks << 1) & 0xfe) | 1,
+    ]
+}
+
+#[test]
+fn h264_transport_fields_keep_the_flash_before_a_repeated_time() {
+    // The sixth packet's P picture, shown at 162000, claims 147600, the time of the P picture
+    // the decoder still holds. The flash at 0.14 s is shown before either.
+    let mut bytes = std::fs::read(fixture("h264-field-patch-tff.ts")).unwrap();
+    let (stated, repeated) = (pes_time(3, 162_000), pes_time(3, 147_600));
+    let at: Vec<_> = (0..bytes.len() - 5)
+        .filter(|&at| bytes[at..at + 5] == stated)
+        .collect();
+    assert_eq!(at.len(), 1);
+    bytes[at[0]..at[0] + 5].copy_from_slice(&repeated);
+    let file = scratch("h264_repeated_time").join("h264-field-patch-tff.ts");
+    std::fs::write(&file, bytes).unwrap();
+    for threads in ["1", "20"] {
+        let output = seizurecheck_as_given([
+            file.as_os_str(),
+            "--threads".as_ref(),
+            threads.as_ref(),
+            // The woven frames fail later, so end before they do.
+            "--to".as_ref(),
+            "0.18".as_ref(),
+            "--standard".as_ref(),
+            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.16);
+        assert!(stdout(&output).contains("a PES time repeats"));
+        for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+            let entry = support::rule_set(&report, standard);
+            assert_eq!(entry["verdict"], "fail", "{standard}");
+            assert_eq!(entry["failures"][0]["found_in"], "fields", "{standard}");
+            assert_eq!(entry["failures"][0]["start"]["seconds"], 0.14, "{standard}");
+        }
+    }
 }
 
 #[test]
