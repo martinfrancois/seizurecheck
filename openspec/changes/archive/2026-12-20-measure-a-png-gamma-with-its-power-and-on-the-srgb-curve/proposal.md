@@ -24,7 +24,7 @@ of exactly 2.2, so a flash at the stated exponent of 45,554 passed (issue 505).
   has an evaluated lenient reading, the stated power alone.
 - The report names the curve `png_gamma` with the value of the chunk in `stated_gamma`, and the
   colour description the transfer function `png-gamma-` and the gamma. The HTML report and the
-  summary give the exponent. The JSON schema goes to 1.2.
+  summary give the exponent. The JSON schema goes to 1.1.
 - The analysis versions of all six rule sets go up.
 
 ## Capabilities
@@ -38,7 +38,7 @@ None.
 - `decoding`: a PNG that states a gamma carries it in place of being refused or read with FFmpeg's
   tag.
 - `photometry`: the PNG gamma model and its luminance.
-- `report`: the curve `png_gamma` and `stated_gamma`, schema 1.2.
+- `report`: the curve `png_gamma` and `stated_gamma`, schema 1.1.
 - `command-line`: a PNG that states a gamma is measured with its power and on its other displays.
 - `itu-r-bt1702`, `ofcom-annex-1`, `wcag-2-3-1`, `iso-9241-391`, `trace-2024-proposal` and
   `nhk-jba-guideline`: each measures a PNG that states a gamma with its power and on the sRGB
@@ -49,7 +49,7 @@ None.
 `seizurecheck-core` (`colour.rs`, `photometry.rs`, `photometry/table.rs`, the six rule sets, an
 interpretation and the analysis versions), `seizurecheck-decode` (`png.rs`, `ffi/mod.rs`,
 `colour.rs`, `info.rs`, `video_file.rs`, three fixtures renamed from `unproven-`),
-`seizurecheck-report` (the curve, the field, the words, schema 1.2), `seizurecheck-cli`
+`seizurecheck-report` (the curve, the field, the words, schema 1.1), `seizurecheck-cli`
 (`displays.rs`, `run.rs`, the mapping), ADR 0441 with notes in ADR 0346, ADR 0332 and ADR 0433, a row in the table of ADR 0165,
 `CONTEXT.md` and the page of what a pass does not cover. The one PNG of the real-footage set states
 no gamma, so its verdicts stay; the recorded analysis versions change.

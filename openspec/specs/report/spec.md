@@ -1474,6 +1474,20 @@ is drop frame. It SHALL be null when the file states no timecode.
   pictures headers of its video
 - **THEN** `video.timecode` gives the start 10:00:00:00 and the source `stream`
 
+#### Scenario: A group of pictures header before every frame
+
+- **WHEN** a user checks an MPEG-2 stream of field pictures with a group of pictures header
+  before each frame, the first at 00:00:00:00
+- **THEN** `video.timecode` gives the start 00:00:00:00, the time code of the first frame's
+  group, and the source `stream`
+
+#### Scenario: An edit list that leaves out the picture of the first group header
+
+- **WHEN** a user checks MPEG-2 video in an MP4 file with no timecode track, whose first group
+  of pictures header stands before an I picture that the file's edit list leaves out, and the
+  first frame shown has no group header of its own
+- **THEN** `video.timecode` is null
+
 ### Requirement: The timecode of a time
 
 Each time with a `frame` SHALL give `timecode`, the label the start timecode counts to after that

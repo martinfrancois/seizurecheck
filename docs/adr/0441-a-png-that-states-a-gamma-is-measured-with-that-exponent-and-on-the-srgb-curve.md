@@ -107,7 +107,7 @@ What changes:
   browsers read above do not show for such a chunk. A player that follows the chunk, or a
   browser with a `cHRM` chunk beside it, does show it.
 * Neutral, because the analysis versions go up for all six rule sets and the report schema goes to
-  1.2: the curve `png_gamma` and the field `stated_gamma` are new.
+  1.1: the curve `png_gamma` and the field `stated_gamma` are new.
 
 ### Confirmation
 

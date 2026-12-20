@@ -2432,15 +2432,16 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 
 #[test]
 fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
-    // Under all six rule sets, 160 MB and 414,720 pixels at 950 bytes each make 553,984,000 bytes
-    // and at 1,415 bytes 746,828,800; 345,600 pixels make 488,320,000 and 649,024,000 bytes. Both
-    // DV systems stay at or under 60 frames per second, which adds nothing. A raw DV file whose
-    // estimate counted FFmpeg's 60,000 frames per second would need about 100 GB. Each file holds
-    // one picture, so an analysis that starts ends with the message for a still image.
+    // The pictures are analysed with square pixels, 768 by 576 for PAL DV and 720 by 540 for NTSC
+    // DV. Under all six rule sets, 160 MB and 442,368 pixels at 950 bytes each make 580,249,600
+    // bytes and at 1,415 bytes 785,950,720; 388,800 pixels make 529,360,000 and 710,152,000
+    // bytes. Both DV systems stay at or under 60 frames per second, which adds nothing. A raw DV
+    // file whose estimate counted FFmpeg's 60,000 frames per second would need about 100 GB. Each
+    // file holds one picture, so an analysis that starts ends with the message for a still image.
     let cases = [
-        ("dv25-pal.dv", "720 by 576", "0.6 GB", "0.8 GB"),
-        ("dv25-pal.avi", "720 by 576", "0.6 GB", "0.8 GB"),
-        ("dv25-ntsc.dv", "720 by 480", "0.5 GB", "0.7 GB"),
+        ("dv25-pal.dv", "768 by 576", "0.6 GB", "0.8 GB"),
+        ("dv25-pal.avi", "768 by 576", "0.6 GB", "0.8 GB"),
+        ("dv25-ntsc.dv", "720 by 540", "0.6 GB", "0.8 GB"),
     ];
     for (name, size, needed, at_most) in cases {
         let video = fixture(name);

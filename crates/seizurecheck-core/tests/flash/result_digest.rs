@@ -35,33 +35,33 @@ use crate::trace::results;
 const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        5,
-        "d0373863e4b4661228d0dbcf595ed87ee8d0eb84e0907f721960684fecad6fed",
+        3,
+        "f873fd15229fbe316c7f4901a3f32a4436ea056171defabf2fb93d7bb1734eca",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        5,
-        "18afa001855d7b62b52e4064df2d93966a8f1ff80d3fc12fe85f430ad210e07a",
+        3,
+        "15a9112b39c23b596fd022c2f8a5c646628854a8aca2654ed912bc3a7621daa2",
     ),
     (
         RuleSetId::Wcag2_3_1,
-        6,
+        4,
         "001354e956cd6c972e288e113a1d963cb94e15367f2bfc64af6dd2827e3e2067",
     ),
     (
         RuleSetId::Iso9241_391,
-        5,
-        "239426d5d0e5d692e75a646da27d0a1b97e2e565f17012722120ebbbd6ee2cf0",
+        3,
+        "29af2fd7300a9b4561132eec370a27e16c900e31b3df6e18d0467a009557bc3d",
     ),
     (
         RuleSetId::Trace2024,
-        5,
+        3,
         "64bca9264cc2d658a68faeaa315dffaca0b19d269f36b3c7f206e70106ec6949",
     ),
     (
         RuleSetId::NhkJba,
-        6,
-        "261a519a8b4fabe1405979b1337270bd497ec4bff59cb9b8f3b25e02e4f2208a",
+        4,
+        "87c848c035b23f157facdd0fe4a8c90c2978883f21fd5d21b3f4d89f3bf30b2c",
     ),
 ];
 

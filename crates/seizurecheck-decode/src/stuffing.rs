@@ -491,6 +491,10 @@ pub(crate) struct HeldPackets<P> {
     place_of_the_last: Option<i64>,
     released_presentation: Option<MpegPresentation>,
     released_order: Option<PictureOrder>,
+    /// The group of pictures header of the first packet held as the stream's first, when it
+    /// has one and its picture is the group's first in display order. Only then is the
+    /// header's time code the time code of that picture.
+    first_group: Option<GroupHeader>,
 }
 
 impl<P: AsRef<[u8]>> HeldPackets<P> {
@@ -543,6 +547,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             place_of_the_last: None,
             released_presentation: None,
             released_order: None,
+            first_group: None,
         }
     }
 
@@ -606,6 +611,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
                 return;
             }
         }
+        let first = !self.started;
         self.started = true;
         self.cut_start = None;
         // A sequence end code after the rows that are left says that the stream did not stop
@@ -616,6 +622,9 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         if let Ok(facts) = &read {
             self.left_out.b_pictures_without_a_forward_reference +=
                 u64::from(facts.forward_reference == ForwardReference::Missing);
+            if first {
+                self.first_group = facts.group.filter(|_| facts.reference == 0);
+            }
         }
         let ending = read.map(|facts| Ending {
             presentation: syntax.presentation(),
@@ -740,6 +749,20 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// Where the picture of the packet returned by the last release is shown.
     pub(crate) fn released_order(&self) -> Option<PictureOrder> {
         self.released_order
+    }
+
+    /// The time code of the group of pictures header before the stream's first picture, as
+    /// FFmpeg writes one: `hh:mm:ss:ff`, with `;` before the pictures of a drop-frame time code.
+    /// `None` when the first picture read has no such header or is not shown first in its group.
+    /// FFmpeg gives a frame the time code of the last header it read, and with a header before
+    /// every frame it reads the second before it gives the first frame.
+    pub(crate) fn first_group_time_code(&self) -> Option<String> {
+        let header = self.first_group?;
+        let separator = if header.drop_frame { ';' } else { ':' };
+        Some(format!(
+            "{:02}:{:02}:{:02}{separator}{:02}",
+            header.hours, header.minutes, header.seconds, header.pictures
+        ))
     }
 
     /// How a packet with this ending is sent: `None` while that is undecided.
@@ -1434,6 +1457,34 @@ mod tests {
         assert_eq!(held.release(), Some((all[2].clone(), Ok(STUFFED))));
         assert_eq!(held.release(), Some((all[3].clone(), Ok(WHOLE))));
         assert!(held.is_empty());
+    }
+
+    #[test]
+    fn the_start_time_code_is_the_one_of_the_group_header_before_the_first_picture() {
+        let time_code = |group: testing::Group, reference| {
+            let mut held = HeldPackets::mpeg(&[]);
+            for pictures in [0, 1] {
+                let next = testing::Group {
+                    pictures: group.pictures + pictures,
+                    ..group
+                };
+                held.hold([mpeg1_headers(RATE_25, next), mpeg1_picture(reference, I)].concat());
+            }
+            held.first_group_time_code()
+        };
+        // A group before every picture: the second group's header does not replace the first.
+        assert_eq!(
+            time_code(testing::Group::at(0, 5), 0).as_deref(),
+            Some("00:00:00:05")
+        );
+        let dropping = testing::Group {
+            drop_frame: true,
+            minutes: 1,
+            ..testing::Group::at(0, 2)
+        };
+        assert_eq!(time_code(dropping, 0).as_deref(), Some("00:01:00;02"));
+        // The group's time code is that of the picture shown first in it, not this one.
+        assert_eq!(time_code(testing::Group::at(0, 5), 2), None);
     }
 
     #[test]

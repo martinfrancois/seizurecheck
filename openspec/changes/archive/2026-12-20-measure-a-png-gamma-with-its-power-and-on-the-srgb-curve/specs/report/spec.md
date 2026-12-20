@@ -9,7 +9,7 @@ every JSON report SHALL be valid against it.
 #### Scenario: A report is written
 
 - **WHEN** a report is written as JSON
-- **THEN** its `schema_version` is `1.2`
+- **THEN** its `schema_version` is `1.1`
 - **AND** the document is valid against the JSON Schema in the repository
 
 #### Scenario: The model changes without the schema

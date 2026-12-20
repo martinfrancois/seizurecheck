@@ -33,7 +33,7 @@ it to the last frame. The list itself is `CONTAINERS` in
 | Flash video | `.flv` | `flv` | `h264.flv` |
 | ASF, Windows Media | `.asf`, `.wmv` | `asf` | `wmv2.asf` |
 | MXF | `.mxf` | `mxf` | `mpeg2.mxf` |
-| Raw DV | `.dv` | `dv` | `dv25-pal.dv`, but see [issue 787](https://github.com/martinfrancois/seizurecheck/issues/787): the command refuses raw DV for lack of memory |
+| Raw DV | `.dv` | `dv` | `dv25-pal.dv`, `dv25-ntsc.dv` |
 | Ogg | `.ogv`, `.ogg` | `ogg` | `theora.ogv` |
 | GIF | `.gif` | `gif` | `gif-transparent.gif` |
 | Animated PNG | `.apng`, `.png` | `apng` | `apng-rgb-8.apng` |
@@ -65,7 +65,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | VP8, VP9 | WebM |
 | ProRes, 4444 with alpha included | MOV |
 | DNxHD, DNxHR | MOV |
-| DV, DVCPRO50, DVCPRO HD | AVI, MOV |
+| DV, DVCPRO50, DVCPRO HD | AVI, MOV, raw DV |
 | MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
 | MPEG-1 | MPEG-PS, AVI, bare |
 | MPEG-4 Part 2 | MOV and 3GP, AVI, ASF, bare |

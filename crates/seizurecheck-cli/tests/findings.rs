@@ -1205,17 +1205,19 @@ fn itu_pattern(directory: &Path, video: &Path, options: &[&str]) -> (String, Opt
 }
 
 /// Fine vertical stripes of HDV, 1440 x 1080 pixels of 4:3 shown as 1920 x 1080: two columns
-/// light and one dark. As stored, a period of 3 pixels is 20.1 cycles per degree from 3.2
-/// picture heights, finer than the band. A player shows each period 4 pixels wide, 15.08 cycles
-/// per degree, inside it. Why the picture is stretched:
+/// light and one dark, seen from a stated 3.2 picture heights. As stored, a period of 3 pixels is
+/// 20.1 cycles per degree, finer than the band. A player shows each period 4 pixels wide, 15.08
+/// cycles per degree, inside it. The default band starts at 3 picture heights, where 3 pixels
+/// already count, so only a stated distance shows the difference. Why the picture is stretched:
 /// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
 #[test]
 fn fine_stripes_of_pixels_wider_than_square_are_measured_as_shown() {
     let directory = scratch("fine_stripes_of_pixels_wider_than_square_are_measured_as_shown");
     let wide = fixture("fine-stripes-of-pixels-4-3.nut");
     let square = fixture("fine-stripes-of-pixels-1-1.nut");
+    let stated = ["--screen", "480x270mm", "--distance", "864mm"];
 
-    let (verdict, pattern, stretched) = itu_pattern(&directory, &wide, &[]);
+    let (verdict, pattern, stretched) = itu_pattern(&directory, &wide, &stated);
     assert_eq!((verdict.as_str(), stretched), ("fail", true));
     let period = &pattern.expect("a stationary pattern")["pattern"]["shortest_period"];
     assert_eq!(period["pixels"].as_f64(), Some(4.0), "{period}");
@@ -1226,7 +1228,7 @@ fn fine_stripes_of_pixels_wider_than_square_are_measured_as_shown() {
     );
 
     assert_eq!(
-        itu_pattern(&directory, &square, &[]),
+        itu_pattern(&directory, &square, &stated),
         ("pass".to_owned(), None, false)
     );
 }

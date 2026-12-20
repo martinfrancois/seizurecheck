@@ -1758,7 +1758,7 @@ no verdict and exit with code 2. This is an interpretation, recorded in ADR 0436
 #### Scenario: Fine stripes of HDV
 
 - **WHEN** a user checks 1440 by 1080 pictures of 4:3 pixels with vertical stripes of two light
-  columns and one dark one
+  columns and one dark one on a screen of 480 by 270 mm viewed from 864 mm
 - **THEN** ITU-R BT.1702-3 fails with a stationary pattern whose shortest period is 4 pixels,
   15.08 cycles per degree
 - **AND** the same pictures with square pixels pass ITU-R BT.1702-3

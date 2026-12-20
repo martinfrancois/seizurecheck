@@ -46,7 +46,7 @@ the phone at `--screen 70x150mm --distance 300mm`:
 | Content | Default display | Upright phone |
 | --- | --- | --- |
 | A band of 114 full-width rows flashing 5 times a second | WCAG fails: the window is 606 by 455 pixels, and the band covers just over 25% of it | every rule set passes: the WCAG window is 807 by 605 pixels |
-| Still upright stripes over the whole frame, 2 white and 3 black pixels a pair | every rule set passes: 21.4 cycles per degree is finer than the band | ISO, ITU-R, Ofcom and NHK/JBA fail: 16.2 cycles per degree |
+| Still upright stripes over the whole frame, 2 white and 3 black pixels a pair | every rule set passes: 20.1 cycles per degree is finer than the band | ISO, ITU-R, Ofcom and NHK/JBA fail: 16.2 cycles per degree |
 
 `docs/reading-the-output.md` gives the phone's settings in the section on the viewing condition,
 and the README links it from the list of what seizurecheck reads.

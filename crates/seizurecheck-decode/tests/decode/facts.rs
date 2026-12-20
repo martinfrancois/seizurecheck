@@ -113,6 +113,25 @@ fn a_file_states_the_timecode_of_its_first_frame_in_its_container_or_its_stream(
         info("timecode-gop-flash.ts").start_timecode,
         stated("10:00:00:00", TimecodeSource::Stream)
     );
+    // A group of pictures header before every frame: FFmpeg has read the second group's header
+    // by the time it gives the first frame, so the time code comes from the first header the
+    // stream holds.
+    for name in [
+        "mpeg2-field-pictures-field-patch-tff.ts",
+        "mpeg2-field-pictures-field-patch-bff.ts",
+    ] {
+        assert_eq!(
+            info(name).start_timecode,
+            stated("00:00:00:00", TimecodeSource::Stream),
+            "{name}"
+        );
+    }
+    // The stream's first group header, at 00:00:00:00, stands before I0, which the MP4 edit list
+    // leaves out. The first frame shown is B1, and nothing states its time code.
+    assert_eq!(
+        info("mpeg2-edit-list-starting-at-a-b-picture-after-its-i-picture.mp4").start_timecode,
+        None
+    );
     assert_eq!(info("h264-420-8-bt709.mp4").start_timecode, None);
 }
 

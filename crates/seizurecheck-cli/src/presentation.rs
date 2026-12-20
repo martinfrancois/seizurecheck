@@ -170,6 +170,13 @@ mod tests {
             clock,
             &Notes::default(),
             Transfer::Gamma28,
+            crate::mapping::Stream {
+                codec: "mpeg2video",
+                container: "mxf",
+                index: 0,
+                frames: 1_024,
+                start_timecode: None,
+            },
         )
         .expect("a complete field measurement");
 
