@@ -198,6 +198,8 @@ Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and
 
 - A video you made or exported: MP4 or MOV from a phone, filmed upright or sideways, a video
   editor or a screen recording.
+- Any picture shape: upright, square or widescreen. For viewers on an upright phone,
+  [state its screen](docs/reading-the-output.md#stating-a-phone-screen).
 - An animation for a website or a game: GIF, animated WebP, APNG or AVIF.
 - Other video files: MKV, WebM, AVI, MXF, QT, 3GP, MPEG transport streams (TS, M2TS), MPEG
   program streams (MPG, PS, VOB), FLV, ASF and WMV, Ogg, NUT, IVF and raw DV.

@@ -220,6 +220,9 @@ How gaps in the standards are filled:
 - [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without a
   stated viewing condition the pattern band takes its fine end from 3.2 picture heights and its
   coarse end from 9
+- [ADR 0429](adr/0429-a-portrait-or-square-video-keeps-the-landscape-default-display.md): a
+  portrait or square video is judged on the same landscape default display, and the guide gives
+  the settings for an upright phone
 - [ADR 0035](adr/0035-extended-flashing-is-a-warning.md): flashing over 5 seconds is a warning until measured
 - [ADR 0036](adr/0036-analyse-the-whole-frame.md): no overscan border is trimmed
 
