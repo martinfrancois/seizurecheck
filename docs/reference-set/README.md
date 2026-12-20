@@ -142,8 +142,9 @@ To add a broadcast:
 1. Put the file in the directory, named after its `id` with any extension, for example
    `ofcom-obb-275-clubaholic-trailer-2014.ts`. Cut nothing: the digest identifies the file as it
    was obtained.
-2. Run `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`. `ci/run` mounts the directory read-only
-   in the container. The test fails for the new file and prints its digest.
+2. Run the [broadcast test](../releasing.md#cut-a-release) with that directory.
+   `ci/run` mounts it read-only in the container. The test fails for the new file and prints
+   its digest.
 3. Check that the file is the broadcast the finding describes, write down in the directory how
    you checked it, then add the line the test printed to `pins.toml`.
 4. Run the same command again. The file must now get every verdict in `expected`, and for an

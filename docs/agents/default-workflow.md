@@ -3,6 +3,13 @@
 The order of work for any task, from the first read to the merge. The pages linked at the end hold
 the rules for each topic.
 
+For the pull request that release-please prepares, follow
+[Cut a release](../releasing.md#cut-a-release) wherever this page calls for a complete local
+`ci/run`. CI skips the suite there when only the version and the changelog changed on a commit of
+`main` that passed every platform. The public footage and the private broadcasts are checked there
+only when there was no integration pull request or code changed after it. This exception applies
+only to the release pull request.
+
 ## 1. Read
 
 1. Read `README.md`, `CONTEXT.md` and the decision records in `docs/adr/` whose titles touch the
