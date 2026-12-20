@@ -64,6 +64,9 @@ concentric circles and the like) occupying most of the screen. No numbers.
   aware of streams of camera flashes, lightning, fire and volcanic eruptions; advice to viewers such
   as watching in a bright room at a distance is a useful prevention.
 
+An NHK/JBA pass does not cover subliminal images. The three rules above do not test whether
+a viewer notices a brief insert, so seizurecheck does not report one as a subliminal image.
+
 ## How it lines up with ITU-R
 
 The HDR reading matches ITU-R BT.1702-3 Guideline 1: "more than 1/8 of the dark part" is the same as
