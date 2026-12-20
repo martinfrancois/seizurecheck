@@ -208,6 +208,25 @@ ff -f rawvideo -pixel_format rgb24 -video_size 100x64 -framerate 25 \
   -vf "format=yuv420p,setfield=tff,$bt709" -c:v mpeg2video \
   -flags:v +ilme+ildct+bitexact -q:v 2 -g 25 -bf 2 \
   "$media/mpeg2-field-patch-b-pictures.ts"
+# The 24 Hz strobe in a DVD-sized program stream. One PES packet can hold
+# several pictures, and only the first picture that starts there gets its time.
+log mpeg2-strobe-576i25.mpg
+ff -f lavfi -i "color=s=720x576:r=50:d=1.1,format=yuv444p,geq=lum='if(between(T,0.05,1.05)*lt(mod(T*24,1),0.5),235,16)':cb=128:cr=128" \
+  -an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -vf "tinterlace=mode=interleave_top,setfield=tff,scale=interl=1,format=yuv420p" \
+  -c:v mpeg2video -q:v 2 -bf 0 -flags:v +ilme+ildct+bitexact -f vob \
+  "$media/mpeg2-strobe-576i25.mpg"
+log mpeg2-field-patch-b-pictures.mpg
+ff -threads 1 -i "$media/mpeg2-field-patch-b-pictures.ts" -an -c:v copy \
+  -map_metadata -1 -fflags +bitexact -f vob "$media/mpeg2-field-patch-b-pictures.mpg"
+# Four PES packets give times for pictures 0, 2, 15 and 22 in display order.
+log mpeg2-field-patch-four-packets.mpg
+ff -threads 1 -i "$media/mpeg2-field-patch-b-pictures.ts" -an -c:v copy \
+  -map_metadata -1 -fflags +bitexact -packetsize 512 -f vob "$media/mpeg2-field-patch-four-packets.mpg"
+# The second PES packet gives the time of P6 before P3 reaches the display.
+log mpeg2-field-patch-timed-reference.mpg
+ff -threads 1 -i "$media/mpeg2-field-patch-b-pictures.ts" -an -c:v copy \
+  -map_metadata -1 -fflags +bitexact -packetsize 550 -f vob "$media/mpeg2-field-patch-timed-reference.mpg"
 # The same pattern in the files of broadcast deliveries: MPEG-2 4:2:2 in MXF, whose edit rate
 # times each picture, and ProRes in MOV and H.264 in MP4, whose sample tables do. FFmpeg's MOV
 # writer states the opposite field order in the ProRes files' `fiel` atom; the order the
@@ -756,6 +775,13 @@ written_over() {
 log h264-field-patch-bad-marker.ts
 cp "$media/h264-field-patch-tff.ts" "$media/h264-field-patch-bad-marker.ts"
 written_over h264-field-patch-bad-marker.ts 7672 '\x00'
+
+# Clear the first PES time flags, move its three extension bytes up and stuff the space
+# the PTS and DTS occupied. The remaining three PES packets keep their times.
+log mpeg2-field-patch-missing-first-pts.mpg
+cp "$media/mpeg2-field-patch-four-packets.mpg" "$media/mpeg2-field-patch-missing-first-pts.mpg"
+written_over mpeg2-field-patch-missing-first-pts.mpg 36 \
+  '\x01\x0e\x10\x60\x0c\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff'
 
 # Copies a file with every bit of the byte at an offset turned over. Arguments: the file, the
 # offset and the name of the copy in the media directory.
