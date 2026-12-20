@@ -1041,7 +1041,7 @@
           "type": "string"
         },
         "still": {
-          "description": "Sample used for the HTML still.",
+          "description": "Sample of the first HTML still; a longer failure's last still shows `last`.",
           "$ref": "#/$defs/SourceSample"
         }
       },
