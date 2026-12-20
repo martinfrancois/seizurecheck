@@ -90,8 +90,8 @@ portable_checks() {
   step cargo deny --locked check
   step third_party_is_current
   step actionlint
-  step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh ci/passed-run.sh ci/check-parts.sh \
-    ci/tests/gh ci/tests/*.bats \
+  step shellcheck ci/check.sh ci/check-environment.sh ci/run ci/in-container.sh ci/issue.sh \
+    ci/passed-run.sh ci/check-parts.sh ci/tests/gh ci/tests/*.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
     crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh
@@ -99,12 +99,12 @@ portable_checks() {
 }
 
 # The real footage runs only where its directory is named, and only from what that directory
-# already holds: a check must not download about 75 MB on every run. Where the memory holds it
+# already holds: a check must not download the clips on every run. Where the memory holds it
 # and the tests at once, it runs beside them, because each keeps processors idle that the other
 # can use: the footage checks its largest files one at a time, and the last tests of a program
 # run on fewer threads than there are processors. Its output follows the smoke test. See
 # docs/adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md
-real_footage=(cargo xtask real-footage --offline harmless)
+real_footage=(cargo xtask real-footage --offline --require-all check)
 footage_group=
 footage_output=
 
@@ -346,6 +346,7 @@ if [ "${1:-}" = parts ]; then
   exit 0
 fi
 
+ci/check-environment.sh
 part="${2:-}"
 # At most two digits, so that the comparison cannot overflow.
 if [ -n "$part" ] &&

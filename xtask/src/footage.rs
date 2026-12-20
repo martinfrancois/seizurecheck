@@ -62,7 +62,7 @@ const PARTIAL_SUFFIX: &str = ".partial";
 /// holds about 2.1 GB by the command's estimate, so four stay under [`MOST_MEGABYTES`].
 const MOST_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
 
-/// The most a run of the harmless clips holds at once, in megabytes, by the command's own
+/// The most a run of the complete check's clips holds at once, in megabytes, by the command's own
 /// estimate: [`MOST_JOBS`] files of 1080p side by side at 2,130 MB each, or the largest file
 /// alone, 4096 by 2160 at 8,570 MB. The command refuses a file whose estimate the memory available
 /// does not hold, so the complete check runs the clips beside the tests only where this fits next
@@ -1163,10 +1163,28 @@ fn check_digest(clip: &Clip, path: &Path) -> Result<(), String> {
     }
 }
 
+// A check needs examples that fail. Tears of Steel stays in the release run for its cost.
+// See docs/adr/0419-require-four-flashing-files-in-the-complete-check.md.
+const CHECK: [&str; 5] = [
+    "harmless",
+    "Lightningblackout1.webm",
+    "Arm-Stroboscope_RaumZeitPiraten.mp4",
+    "DOD_100849516-720x406-800k.mp4",
+    "Lightningstorm01.webm",
+];
+
 /// The clips a selection names, in the order of `clips` and each once: every clip for an empty
-/// selection, the clips of a kind for `harmless` or `flashing`, and single clips by name.
+/// selection, the complete check for `check`, a kind for `harmless` or `flashing`, and files by name.
 pub fn selected<'a>(clips: &'a [Clip], selection: &[String]) -> Result<Vec<&'a Clip>, String> {
-    if let Some(name) = selection
+    let mut names = Vec::new();
+    for name in selection {
+        if name == "check" {
+            names.extend(CHECK);
+        } else {
+            names.push(name.as_str());
+        }
+    }
+    if let Some(name) = names
         .iter()
         .find(|name| !clips.iter().any(|clip| clip.is_named_by(name)))
     {
@@ -1174,7 +1192,7 @@ pub fn selected<'a>(clips: &'a [Clip], selection: &[String]) -> Result<Vec<&'a C
     }
     Ok(clips
         .iter()
-        .filter(|clip| selection.is_empty() || selection.iter().any(|name| clip.is_named_by(name)))
+        .filter(|clip| names.is_empty() || names.iter().any(|name| clip.is_named_by(name)))
         .collect())
 }
 
@@ -2193,6 +2211,30 @@ size = 30"#,
             "{download}"
         );
         assert!(!scratch.0.join("clock.webp").exists());
+    }
+
+    #[test]
+    fn the_complete_check_keeps_all_but_tears_of_steel() {
+        let mut list =
+            List::parse(&read(&crate::repository().join(LIST_FILE)).expect("footage list"))
+                .expect("the repository list is valid");
+        // The sample manifest has different harmless clips.
+        list.finding.clear();
+        let clips = list.clips(MANIFEST).expect("the sample manifest is valid");
+        let check = selected(&clips, &["check".to_owned()]).expect("the check names listed clips");
+        let omitted: Vec<_> = clips
+            .iter()
+            .filter(|clip| !check.contains(clip))
+            .map(|clip| clip.name.as_str())
+            .collect();
+        assert_eq!(omitted, ["tears_of_steel_720p.mov"]);
+        assert_eq!(
+            check
+                .iter()
+                .filter(|clip| clip.kind == Kind::Flashing)
+                .count(),
+            4
+        );
     }
 
     #[test]

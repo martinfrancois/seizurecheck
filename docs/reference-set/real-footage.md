@@ -18,6 +18,8 @@ the footage that flashes. Run it through `ci/run`, which mounts that directory i
 
 ```sh
 export SEIZURECHECK_FOOTAGE=/path/to/footage
+ci/run cargo xtask fetch-ffmpeg                     # prepare the libraries for the release build
+ci/run cargo xtask real-footage check               # fill the cache for the complete check
 ci/run cargo xtask real-footage harmless            # the harmless clips, downloaded if missing
 ci/run cargo xtask real-footage flashing            # the footage that flashes
 ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
@@ -62,9 +64,13 @@ that differs from its whole file, or `finding` for a difference from the expecta
 finding explains. It ends with a count of the results, the skipped clips and the errors, and
 fails when anything changed, failed or is unexplained.
 
-`ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline harmless` to the
-checks. It downloads nothing. With the pattern check it took 31 minutes on a 24-core machine
-shared with other work, at a load average of 15 to 20, one clip at a time. Checking all 29 files
+`ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline --require-all check`.
+It requires the manifest, all 24 harmless clips, Arm-Stroboscope, Lightningblackout1, DOD and
+Lightningstorm01. It downloads nothing and fails on a missing file. An offline run by hand
+without `--require-all` still skips missing files. The release check includes all five flashing files.
+[ADR 0419](../adr/0419-require-four-flashing-files-in-the-complete-check.md) explains the selection.
+
+With the pattern check the harmless clips took 31 minutes on a 24-core machine shared with other work, at a load average of 15 to 20, one clip at a time. Checking all 29 files
 whole and the one range with a run of its own took 4,225 s of analysis, one run at a time on 4
 processors of that machine
 ([ADR 0324](../adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md)).
@@ -90,7 +96,9 @@ starts or ends after the file, is an error and gets no verdicts.
 [ADR 0324](../adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md)
 records why, with the measurement behind it.
 
-One range, Tears of Steel from 0:08 to 0:17, has `own_run = true`. The task also checks it with
+One range, Tears of Steel from 0:08 to 0:17, has `own_run = true`. Only runs that include the
+whole film, such as release verification, check it separately. The complete check leaves it out.
+When selected, the task checks it with
 `seizurecheck --from 0:08 --to 0:17`, so the command's time-range option keeps a check on real
 footage. That run must give the verdicts, or the lack of one, that the whole file gives the
 range, and it is compared with its pinned verdicts like every other result. A difference from the

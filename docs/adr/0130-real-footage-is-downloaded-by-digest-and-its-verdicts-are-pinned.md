@@ -10,6 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0290](0290-pin-the-report-digest-of-each-whole-footage-file.md): each whole file
 also pins the digest of its report.
+Narrowed by [ADR 0419](0419-require-four-flashing-files-in-the-complete-check.md) to require the
+harmless clips and four flashing files when the complete check names a footage cache.
 
 ## Context and Problem Statement
 

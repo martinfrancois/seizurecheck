@@ -83,12 +83,13 @@ fn main() -> ExitCode {
 }
 
 const REAL_FOOTAGE_USAGE: &str = "
-cargo xtask real-footage [--offline] [--record] [--jobs N] [--program PATH]
-                         [harmless|flashing|CLIP...]
+cargo xtask real-footage [--offline] [--require-all] [--record] [--jobs N] [--program PATH]
+                         [check|harmless|flashing|CLIP...]
 
   The directory named by SEIZURECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
-  checked by digest; with --offline they are skipped. --record writes what seizurecheck said into
-  the results file instead of comparing. Without a selection every clip is checked.
+  checked by digest. --offline skips missing files unless --require-all makes their absence an
+  error. --record writes the results instead of comparing them. Without a selection every clip is checked.
+  check selects the harmless clips and the four flashing files other than Tears of Steel.
   Every clip is checked whole. A time range in the list gets its verdicts from the report of
   its whole file; a range marked own_run is also checked by a run of its own, which must agree
   with the whole file. --jobs N checks up to N files side by side (default
@@ -334,6 +335,7 @@ fn fetch_pinned_ffmpeg() -> Result<String, String> {
 #[derive(Debug)]
 struct FootageRun {
     offline: bool,
+    require_all: bool,
     record: bool,
     /// The files side by side, when the run names a number.
     jobs: Option<NonZeroUsize>,
@@ -342,9 +344,24 @@ struct FootageRun {
     selection: Vec<String>,
 }
 
+impl FootageRun {
+    fn ensure(&self, clip: &footage::Clip, cache: &Path) -> Result<footage::Present, String> {
+        let present = footage::ensure(clip, cache, self.offline, ffmpeg::download)?;
+        if self.require_all && present == footage::Present::Skipped {
+            return Err(format!(
+                "missing {} in {}. Run without --offline to fetch it.",
+                clip.name,
+                cache.display()
+            ));
+        }
+        Ok(present)
+    }
+}
+
 fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
     let mut run = FootageRun {
         offline: false,
+        require_all: false,
         record: false,
         jobs: None,
         program: None,
@@ -354,6 +371,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--offline" => run.offline = true,
+            "--require-all" => run.require_all = true,
             "--record" => run.record = true,
             "--jobs" => {
                 let count = arguments.next().unwrap_or_default();
@@ -413,9 +431,7 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
     let list = footage::List::parse(&footage::read(&repository().join(footage::LIST_FILE))?)
         .map_err(|problem| format!("{}: {problem}", footage::LIST_FILE))?;
     let manifest = list.manifest();
-    let footage::Present::At(manifest_path) =
-        footage::ensure(&manifest, &cache, run.offline, ffmpeg::download)?
-    else {
+    let footage::Present::At(manifest_path) = run.ensure(&manifest, &cache)? else {
         println!(
             "skipped every clip: the media manifest {} is not in {} and the run is offline",
             manifest.name,
@@ -499,7 +515,8 @@ fn observe(
     };
     let mut present = Vec::new();
     for clip in selected {
-        match footage::ensure(clip, cache, run.offline, ffmpeg::download) {
+        match run.ensure(clip, cache) {
+            Err(problem) if run.require_all => return Err(problem),
             Err(problem) => observed.problems.push(format!("{}: {problem}", clip.name)),
             Ok(footage::Present::Skipped) => {
                 observed.skipped += 1;
@@ -624,7 +641,7 @@ mod tests {
     use regex::Regex;
     use yaml_rust2::{Yaml, YamlLoader};
 
-    use super::{BTreeMap, Observed, ffmpeg, footage, footage_run, repository, take_run};
+    use super::{BTreeMap, Observed, ffmpeg, footage, footage_run, observe, repository, take_run};
 
     /// The Rust files under `directory`, at any depth.
     fn rust_files_under(directory: &Path) -> Vec<PathBuf> {
@@ -677,15 +694,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_whole_file_gives_its_ranges_their_verdicts_and_a_range_run_must_agree_with_it() {
+    fn storm_with_ranges() -> footage::Clip {
         let range = |from: &str, to: &str, own_run| footage::TimeRange {
             from: from.to_owned(),
             to: to.to_owned(),
             what: String::new(),
             own_run,
         };
-        let storm = footage::Clip {
+        footage::Clip {
             name: "storm.webm".to_owned(),
             kind: footage::Kind::Flashing,
             urls: Vec::new(),
@@ -693,7 +709,35 @@ mod tests {
             pixels: Some(1280 * 720),
             frames: None,
             time_ranges: vec![range("1", "3", true), range("40", "45", false)],
+        }
+    }
+
+    #[test]
+    fn only_a_manual_offline_run_skips_a_missing_selected_clip() {
+        let cache = tempfile::tempdir().expect("an empty cache");
+        let storm = storm_with_ranges();
+        let mut run = footage_run(vec!["--offline".to_owned()]).expect("valid options");
+        run.program = Some(cache.path().join("seizurecheck"));
+
+        let manual = observe(&[&storm], cache.path(), &run).expect("manual runs allow skips");
+        assert_eq!(manual.skipped, 1);
+        assert_eq!(manual.problems, Vec::<String>::new());
+        assert!(manual.results.clips.is_empty());
+
+        run.require_all = true;
+        let Err(problem) = observe(&[&storm], cache.path(), &run) else {
+            panic!("the complete check requires every selected clip");
         };
+        assert!(problem.contains(&storm.name), "{problem}");
+        assert!(
+            problem.contains(&cache.path().display().to_string()),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_whole_file_gives_its_ranges_their_verdicts_and_a_range_run_must_agree_with_it() {
+        let storm = storm_with_ranges();
         let parts = storm.parts();
         let mut observed = Observed {
             results: footage::Results::default(),
