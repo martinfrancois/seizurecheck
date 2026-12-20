@@ -14,7 +14,7 @@
 - [x] 2.3 The decoder's gamma beside the frame's tag and `VideoInfo::png_gamma_tag`
 - [x] 2.4 The other displays of a file and their passes in the command
 - [x] 2.5 The curve `png_gamma`, `stated_gamma`, the words of the HTML report and the summary,
-      schema 1.2
+      schema 1.1
 - [x] 2.6 The analysis versions of the six rule sets
 
 ## 3. Records

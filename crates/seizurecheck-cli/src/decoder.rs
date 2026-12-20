@@ -640,7 +640,10 @@ mod tests {
                 &info,
                 &Notes::default(),
                 &Options::default(),
-                Clock { first: at(0) },
+                Clock {
+                    first: at(0),
+                    grid: None,
+                },
             )
             .iter()
             .any(|interpretation| interpretation.id == "picture-stretched-to-square-pixels")

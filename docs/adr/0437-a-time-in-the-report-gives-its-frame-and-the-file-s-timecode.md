@@ -54,11 +54,15 @@ keep no rate.
 - The start timecode comes from the container where it states one: FFmpeg's `timecode` tag of
   the video stream, else of the file, else of a data stream such as a MOV `tmcd` track. FFmpeg's
   MXF reader tags the file with the timecode of the material package; its MOV reader tags the
-  video stream and the timecode track. Else it comes from the video stream, as the first decoded
-  frame's `timecode` tag, which FFmpeg's MPEG-2 decoder sets from the group of pictures header.
-  The report says which in `video.timecode.source`. This is the order Clearcast's Online Flash
-  Test states (container track first), without the picture's VITC, which seizurecheck does not
-  read.
+  video stream and the timecode track. Else it comes from the video stream. For MPEG-1 and
+  MPEG-2 video that is the time code of the group of pictures header in the first packet read,
+  when that packet's picture is the first its group shows. FFmpeg's decoder gives a frame the
+  time code of the last group header it read, and in a stream with a header before every frame,
+  such as one of field pictures, that is the second group's by the time it gives the first frame.
+  The time code goes with that picture: where an MP4 edit list leaves the picture out, it is
+  left out too. Otherwise it is the first frame's `timecode` tag. The report says which in
+  `video.timecode.source`. This is the order Clearcast's Online Flash Test states (container
+  track first), without the picture's VITC, which seizurecheck does not read.
 - A timecode counts frames at the frame rate where it is whole, and at the whole number above
   it for 23.976, 29.97 and 59.94 frames a second. `;` or `.` before the frames marks drop frame,
   which the report takes only at 29.97 and 59.94: two frame labels, or four, are left out at

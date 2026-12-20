@@ -48,11 +48,12 @@ fn still(width: u32, height: u32, pattern: Pattern) -> Layered {
 
 #[test]
 fn square_scope_and_four_by_five_frames_use_the_side_that_fills_the_display() {
-    // At the nearest default distance the square and scope pictures have
-    // 60.3 pixels per degree. The 4:5 picture has 75.4. The fine end of
-    // the band at 18.5 cycles per degree falls at 3.26 and 4.08 pixels.
+    // At the nearest default distance, 3 picture heights, the square and
+    // scope pictures have 56.6 pixels per degree. The 4:5 picture has 70.7.
+    // The fine end of the band at 18.5 cycles per degree falls at 3.06 and
+    // 3.82 pixels a pair.
     for (width, height, too_fine, in_band) in
-        [(1080, 1080, 3, 4), (1920, 804, 3, 4), (1080, 1350, 4, 5)]
+        [(1080, 1080, 2, 3), (1920, 804, 2, 3), (1080, 1350, 3, 4)]
     {
         let stripes = |period| {
             still(width, height, upright_stripes(period, 255, 0))
@@ -68,7 +69,7 @@ fn square_scope_and_four_by_five_frames_use_the_side_that_fills_the_display() {
 fn a_portrait_phone_brings_five_pixel_pairs_into_the_band() {
     // The width fills 70 mm. From 300 mm away, 80.8 pixels span one degree.
     // Pairs of 4 and 5 pixels give 20.2 and 16.2 cycles per degree. The
-    // same 5 pixels give 21.4 on the default display and pass there.
+    // same 5 pixels give 20.1 on the default display and pass there.
     let phone = ViewingCondition::stated(Screen::millimetres(70, 150), Length::millimetres(300))
         .expect("a phone held upright");
     let stripes = |period| {

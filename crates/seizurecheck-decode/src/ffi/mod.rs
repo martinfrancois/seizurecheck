@@ -1033,6 +1033,13 @@ impl MpegTimestamps {
     }
 }
 
+/// Whether the decoder has returned its first picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstPicture {
+    Awaited,
+    Returned,
+}
+
 /// An open file with a decoder for one of its video streams.
 pub(crate) struct Source {
     // The decoder is declared first so that it is dropped first: its context and the contexts of
@@ -1069,6 +1076,10 @@ pub(crate) struct Source {
     /// Packets read and not yet sent, which in an MPEG-1 or MPEG-2 stream wait until the
     /// pictures after them show whether zero bytes at their end are stuffing.
     held: HeldPackets<Held>,
+    /// Whether the decoder has returned a picture. The first one it returns carries the time code
+    /// of the group of pictures header before it, so that an edit list that leaves the picture
+    /// out leaves the time code out too.
+    first_picture: FirstPicture,
     /// The pictures read with zero bytes after their last slice that seizurecheck took for stuffing.
     zero_stuffing: Option<ZeroStuffing>,
     /// Whether the decoder still exports motion vectors: from the start of an MPEG-1 or MPEG-2
@@ -1436,6 +1447,7 @@ impl Source {
             awaited_grey_b: None,
             stated,
             reached: Reached::default(),
+            first_picture: FirstPicture::Awaited,
             held: if mpeg_video && configured_by_the_container {
                 HeldPackets::mpeg(&configuration)
             } else if mpeg_video {
@@ -2056,7 +2068,12 @@ impl Source {
                     if let Some(grey_b) = self.awaited_grey_b.take() {
                         self.check_grey_b(&frame, grey_b)?;
                     }
-                    return self.picture(frame).map(Some);
+                    let mut picture = self.picture(frame)?;
+                    if self.first_picture == FirstPicture::Awaited {
+                        self.first_picture = FirstPicture::Returned;
+                        picture.group_time_code = self.held.first_group_time_code();
+                    }
+                    return Ok(Some(picture));
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.check()?;
@@ -3752,6 +3769,9 @@ pub(crate) struct Picture {
     /// Whether the frame starts an edit of an MP4 edit list or follows a frame that such an edit
     /// shows in part, so that the step to it is no step of the frame rate.
     after_an_edit_boundary: bool,
+    /// For the first picture the decoder returns, the time code of the MPEG-1 or MPEG-2 group of
+    /// pictures header before it, which FFmpeg's `timecode` tag need not give.
+    group_time_code: Option<String>,
 }
 
 impl Picture {
@@ -3816,6 +3836,7 @@ impl Picture {
             row_bytes,
             rows,
             after_an_edit_boundary: false,
+            group_time_code: None,
         })
     }
 
@@ -3825,9 +3846,14 @@ impl Picture {
     }
 
     /// The timecode the decoder read for the frame from the stream, such as the time code of an
-    /// MPEG-2 group of pictures header that starts with it.
+    /// MPEG-2 group of pictures header that starts with it. For the first picture of an MPEG-1 or
+    /// MPEG-2 stream it is the time code of the stream's first group header: FFmpeg tags a frame
+    /// with the last header it read, and with a header before every frame it reads the second
+    /// before it returns the first frame.
     pub(crate) fn timecode(&self) -> Option<String> {
-        timecode_tag(&self.frame.metadata())
+        self.group_time_code
+            .clone()
+            .or_else(|| timecode_tag(&self.frame.metadata()))
     }
 
     /// The frame at the time the edit list shows it.

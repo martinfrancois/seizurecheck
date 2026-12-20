@@ -8,8 +8,8 @@ use super::format;
 use super::view::kind_label;
 use crate::model::{
     Area, Comparison, Curve, Failure, FoundIn, Limit, Measurement, Number, PhotometricModel,
-    Quantity, Region, Scan, StartTimecode, Time, TimeRange, TimecodeSource, Video, ViewingCondition,
-    Warning, WarningKind,
+    Quantity, Region, Scan, StartTimecode, Time, TimeRange, TimecodeSource, Video,
+    ViewingCondition, Warning, WarningKind,
 };
 
 /// The video, for example "25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video
