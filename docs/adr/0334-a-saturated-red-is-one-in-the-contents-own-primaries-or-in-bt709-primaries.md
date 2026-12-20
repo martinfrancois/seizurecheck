@@ -12,6 +12,10 @@ Narrowed by [ADR 0407](0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-
 a red transition under the BT.709 test alone can rule out the NHK/JBA relaxed tier and
 suppress the warning for that use.
 
+Narrowed by [ADR 0448](0448-extended-flashing-counts-red-runs-and-small-areas-over-the-count-limit.md):
+the state of the second test has a warning for extended flashing of its own, from red flashes
+alone, which joins the warnings of the first state.
+
 ## Context and Problem Statement
 
 [ADR 0048](0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) takes the red

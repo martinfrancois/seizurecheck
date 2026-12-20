@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0448](0448-extended-flashing-counts-red-runs-and-small-areas-over-the-count-limit.md)
 date: 2026-11-13
 decision-makers: ["implementing coding agent; martinfrancois delegated interpretations to the four-step interpretation procedure on 2026-11-13"]
 consulted: []
@@ -7,6 +7,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # The extended-flashing warning needs four runs a second for 80% of five seconds
+
+Superseded by
+[ADR 0448](0448-extended-flashing-counts-red-runs-and-small-areas-over-the-count-limit.md), which
+counts red runs and small areas over the count limit too.
 
 ## Context and Problem Statement
 

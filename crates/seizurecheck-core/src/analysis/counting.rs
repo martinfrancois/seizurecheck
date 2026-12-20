@@ -1388,15 +1388,19 @@ impl Analyzer {
                 sync_from_place = Some(over_runs - 1);
             }
             for rule in &self.rules {
-                if self.counting_for(rule.kinds[0].counting) != ci {
-                    continue;
-                }
-                if let Some(tier) = rule.tier.as_ref()
+                if self.counting_for(rule.kinds[0].counting) == ci
+                    && let Some(tier) = rule.tier.as_ref()
                     && tier.fused_strength_frame != Some(number)
                 {
                     sync_all_bands = true;
                 }
-                if let Some(ext) = rule.extended.as_ref() {
+                for (state, ext) in rule.kinds.iter().zip(&rule.extended) {
+                    let Some(ext) = ext.as_ref() else {
+                        continue;
+                    };
+                    if self.counting_for(state.counting) != ci {
+                        continue;
+                    }
                     let near_runs = runs_over(ext.near_limit());
                     let near_active = self.countings[ci]
                         .counter
@@ -1405,7 +1409,9 @@ impl Analyzer {
                     if near_active.is_none() {
                         sync_all_bands = true;
                     } else if let Some(px) = near_active
-                        && rule.rule_set.luminance_flash.area.is_exceeded(px, region)
+                        && ext
+                            .rule()
+                            .may_be_near(&rule.rule_set.luminance_flash.area, px, region)
                     {
                         let p = near_runs - 1;
                         sync_from_place = Some(sync_from_place.map_or(p, |cur| cur.min(p)));
@@ -1447,6 +1453,42 @@ impl Analyzer {
     /// `index`: the stand-in while it has one, else the stage itself.
     fn counting_for(&self, index: usize) -> usize {
         self.countings[index].stand_in.unwrap_or(index)
+    }
+
+    /// Whether a warning for extended flashing reads the rings of the counting stage at
+    /// `index`.
+    pub(super) fn extended_reads(&self, index: usize) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.kinds
+                .iter()
+                .zip(&rule.extended)
+                .any(|(state, ext)| ext.is_some() && self.counting_for(state.counting) == index)
+        })
+    }
+
+    /// Whether the flash area of the pixels with the runs that put a pixel near the limit must
+    /// be measured when `active` pixels of the counting stage at `index` have them: when they
+    /// may break the area limit of a rule set that counts there, or may put a frame near the
+    /// limit of a warning for extended flashing that reads the stage.
+    pub(super) fn near_area_may_matter(&self, index: usize, active: u64) -> bool {
+        let frame_px = frame_pixels(self.frame);
+        self.countings[index]
+            .area_checks
+            .iter()
+            .any(|&(limit, region)| limit.is_exceeded(active, region))
+            || self.rules.iter().any(|rule| {
+                let region = rule.window.map_or(frame_px, Window::pixels);
+                rule.kinds.iter().zip(&rule.extended).any(|(state, ext)| {
+                    ext.as_ref().is_some_and(|ext| {
+                        self.counting_for(state.counting) == index
+                            && ext.rule().may_be_near(
+                                &rule.rule_set.luminance_flash.area,
+                                active,
+                                region,
+                            )
+                    })
+                })
+            })
     }
 
     /// Rebuilds the cached `countings_for` mapping whenever `countings` changes length or

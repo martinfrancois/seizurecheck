@@ -126,10 +126,16 @@ Short names used in the tables:
 | Takahashi and Tsukahara 1976, [doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7), Tables I to III | Responses to red flicker of 15 c/s began 0.4 to 4.2 s after the flicker started, on average 1.4 to 1.6 s | VERIFIED (read 2026-12-07) |
 | Harding and Jeavons 1994, ISBN 1 898683 02 6, pp. 86, 91, 94 | At 58 flashes a second one response began in the second second. Long stimulation was one of three causes of tonic-clonic seizures during testing. In 36 patients every response longer than 3 s came with clinical signs | VERIFIED (read 2026-12-07) |
 | Wilkins 1995, ISBN 0 19 852174 X, p. 9 | The longer the stimulation, the greater the chance of a seizure; for safety reasons no study measured how much | VERIFIED (read 2026-12-07) |
+| Harding FAQ, questions 4 and 5 | Flashing above 3 Hz with changes of at least 20 cd/m2 over less than 25% of the screen can draw a warning. The extended test counts warning levels 0.3 and 0.4 | VERIFIED (read 2026-12-20) |
+| PEAT 1.6, run by martinfrancois on generated clips on 2026-12-06 ([issue 444](https://github.com/martinfrancois/seizurecheck/issues/444)) | A white box on black, 960 by 540 at 30 frames per second, 3 frames white and 3 black for 10 s: at 1.99% of the frame "Passed (Caution)" with an extended-flash warning from 0:04.90 to the end; at 1.04% no warning | VERIFIED (his measurement, as reported on the issue) |
+| Parra et al. 2007, [doi 10.1093/brain/awm103](https://doi.org/10.1093/brain/awm103) | Mean latency of the photoparoxysmal response 0.55 s for white flicker, 0.79 s for single colours, 1.44 s for alternating colour pairs, in 25 colour-sensitive patients | VERIFIED (p. 1683, read 2026-12-20) |
+| Takahashi and Tsukahara 1980, [doi 10.1620/tjem.130.273](https://doi.org/10.1620/tjem.130.273) | Red flicker at 15 Hz and 20 cd/m2 elicited a photoconvulsive response in 65 of 72 selected patients, with a mean latency of about 2.3 s | VERIFIED (pp. 273, 275 to 277, reciprocal of mean latency 0.43 per second, read 2026-12-20) |
 
 - Best-supported reading: near-limit activity in at least 80% of a 5 s window.
-- No published value for: Harding's warning band in physical units.
-- How seizurecheck treats it: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md).
+- No published value for: Harding's warning band in physical units, or the smallest area that
+  Harding FPA's or PEAT's warning band starts at.
+- How seizurecheck treats it: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md) and
+  [ADR 0448](../adr/0448-extended-flashing-counts-red-runs-and-small-areas-over-the-count-limit.md).
 
 ## 7. Luminance mapping
 

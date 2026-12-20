@@ -21,14 +21,17 @@ use super::{Analyzer, measure_patterns};
 
 /// The warnings of a rule set in the order they begin: `tier_warnings`
 /// and those of `extended`, whose last frame ends at `end` where the
-/// analysis gives one. Where two begin at the same frame, the warning of the tier comes
-/// first.
+/// analysis gives one. The warnings of luminance and of red flashes whose
+/// frames overlap or follow each other are one. Where two begin at the same
+/// frame, the warning of the tier comes first.
 fn in_order(
     mut tier_warnings: Vec<Warning>,
-    extended: Option<ExtendedFlashingState>,
+    extended: [Option<ExtendedFlashingState>; 2],
     end: Option<i64>,
 ) -> Vec<Warning> {
-    tier_warnings.extend(extended.into_iter().flat_map(|state| state.finish(end)));
+    let [luminance, red] =
+        extended.map(|state| state.map_or_else(Vec::new, |state| state.finish(end)));
+    tier_warnings.extend(join::warnings(luminance, red, &[]));
     tier_warnings.sort_by_key(|warning| warning.start.frame);
     tier_warnings
 }

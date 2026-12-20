@@ -1,25 +1,37 @@
-//! The extended-flashing warning of ITU-R BT.1702-3, Ofcom and ISO 9241-391: flashing with four
-//! or more runs in the last second over the area limit for 80% of any five seconds draws a
-//! warning and leaves the verdict alone, see
-//! `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`.
+//! The extended-flashing warning of ITU-R BT.1702-3, Ofcom and ISO 9241-391: flashing near the
+//! limit for 80% of any five seconds draws a warning and leaves the verdict alone. A frame is near
+//! the limit for luminance flashes or for red flashes when its pixels with four or more runs in
+//! the last second cover more than the area limit, or its pixels over the count limit cover more
+//! than 1.5% of the frame, see
+//! `docs/adr/0448-extended-flashing-counts-red-runs-and-small-areas-over-the-count-limit.md`.
 //!
-//! The tests sit on both sides of the 4 s, of the 5 s span, of the four runs and of the area
-//! limit. The times and the runs are counted, so the tests of the 4 s, the 5 s span and the four
-//! runs run at every rate of `FRAME_RATES`, on every kind of content, and once at variable frame
-//! times. The other tests change every 7 frames at 30 frames per second, so once the first
-//! second has passed every second holds 4 or 5 runs: near the limit of 6, never over it.
+//! The tests sit on both sides of the 4 s, of the 5 s span, of the four runs, of the area limit
+//! and of the 1.5%. The times and the runs are counted, so the tests of the 4 s, the 5 s span and
+//! the four runs run at every rate of `FRAME_RATES`, on every kind of content, for luminance and
+//! for red flashes, and once at variable frame times. The other tests change every 7 frames at
+//! 30 frames per second, so once the first second has passed every second holds 4 or 5 runs: near
+//! the limit of 6, never over it.
 
 use seizurecheck_core::analysis::{Analysis, Analyzer, Verdict, WarningKind};
 use seizurecheck_core::frame::{TimeBase, Timestamp};
-use seizurecheck_core::rule_set::{RULE_SETS, RuleSetId};
+use seizurecheck_core::rule_set::{
+    ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet, RuleSetId,
+};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 
-use seizurecheck_testgen::{FRAME_RATES, FrameRate, PAL};
+use seizurecheck_testgen::{FRAME_RATES, FrameRate, PAL, THIRTY};
 
 use crate::support::{
-    AT_MILLISECONDS, BLACK, CONTENTS, Content, Video, WHITE, analyse, analyse_at_milliseconds,
-    at_milliseconds, changing_at_milliseconds, layered, mask, small_toggling, toggling,
+    AT_MILLISECONDS, BLACK, CONTENTS, Content, GREY, RED, Video, WHITE, analyse,
+    analyse_at_milliseconds, at_milliseconds, block_showing, changing_at_milliseconds, grey,
+    layered, mask, small_toggling, toggling,
 };
+
+/// A kind of flash: the two colours a change of `content` goes between for it.
+type Flash = fn(Content) -> ([u16; 3], [u16; 3]);
+
+/// Luminance flashes, then red flashes, which are no luminance flashes.
+const FLASHES: [(&str, Flash); 2] = [("luminance", Content::luminance), ("red", Content::red)];
 
 /// Frames per second of every video here.
 const FPS: usize = 30;
@@ -68,6 +80,10 @@ fn warned(analysis: &Analysis) -> Vec<(RuleSetId, &'static str)> {
         .collect()
 }
 
+/// The three rule sets with the warning, in the order of `RULE_SETS`, for the tests that analyse
+/// only those.
+const WITH_THE_WARNING: [RuleSet; 3] = [ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1];
+
 /// The three rule sets with a warning, each with the clause of its text that names extended
 /// flashing.
 const BROADCAST: [(RuleSetId, &str); 3] = [
@@ -87,16 +103,16 @@ fn four_seconds_of_flashing_near_the_limit_draw_no_warning() {
     assert_eq!(warned(&near_the_limit(OVER_A_QUARTER, 119, 4)), []);
 }
 
-/// `area_pixels` of an 8 by 8 frame of `content` change between black and
-/// the bright level at the frames of `changes`, in a video of `frames`
-/// frames at `frame_rate`.
+/// `area_pixels` of an 8 by 8 frame of `content` change between the colours of `flash` at the
+/// frames of `changes`, in a video of `frames` frames at `frame_rate`.
 fn changing_at(
     area_pixels: usize,
-    content: Content,
+    (content, flash): (Content, Flash),
     frame_rate: FrameRate,
     changes: &[usize],
     frames: usize,
 ) -> Analysis {
+    let (first, other) = flash(content);
     let video = Video {
         width: 8,
         height: 8,
@@ -104,7 +120,7 @@ fn changing_at(
         ..Video::of(
             content,
             frame_rate.pair(),
-            toggling(content.black, content.bright, changes, frames),
+            toggling(first, other, changes, frames),
         )
     };
     analyse(&video.definition(), &RULE_SETS)
@@ -124,7 +140,7 @@ fn changing_at(
 /// frame shorter than five seconds still holds them all.
 fn near_the_limit_at(
     area_pixels: usize,
-    content: Content,
+    content: (Content, Flash),
     frame_rate: FrameRate,
     near: usize,
     frames: usize,
@@ -140,41 +156,45 @@ fn near_the_limit_at(
 
 #[test]
 fn four_of_five_seconds_near_the_limit_draw_a_warning_and_one_frame_less_none() {
-    for content in CONTENTS {
-        for frame_rate in FRAME_RATES {
-            let at = format!("{content:?} at {frame_rate:?}");
-            let ten_seconds = 2 * frame_rate.five_seconds;
-            let near = |frames| {
-                warned(&near_the_limit_at(
-                    OVER_A_QUARTER,
-                    content,
-                    frame_rate,
-                    frames,
-                    ten_seconds,
-                ))
-            };
-            assert_eq!(near(frame_rate.four_seconds), BROADCAST, "{at}");
-            assert_eq!(near(frame_rate.four_seconds - 1), [], "{at}");
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            for frame_rate in FRAME_RATES {
+                let at = format!("{kind} on {content:?} at {frame_rate:?}");
+                let ten_seconds = 2 * frame_rate.five_seconds;
+                let near = |frames| {
+                    warned(&near_the_limit_at(
+                        OVER_A_QUARTER,
+                        (content, flash),
+                        frame_rate,
+                        frames,
+                        ten_seconds,
+                    ))
+                };
+                assert_eq!(near(frame_rate.four_seconds), BROADCAST, "{at}");
+                assert_eq!(near(frame_rate.four_seconds - 1), [], "{at}");
+            }
         }
     }
 }
 
 #[test]
 fn a_video_of_five_seconds_has_a_span_to_warn_in_and_one_a_frame_shorter_none() {
-    for content in CONTENTS {
-        for frame_rate in FRAME_RATES {
-            let at = format!("{content:?} at {frame_rate:?}");
-            let lasting = |frames| {
-                warned(&near_the_limit_at(
-                    OVER_A_QUARTER,
-                    content,
-                    frame_rate,
-                    frame_rate.four_seconds,
-                    frames,
-                ))
-            };
-            assert_eq!(lasting(frame_rate.five_seconds), BROADCAST, "{at}");
-            assert_eq!(lasting(frame_rate.five_seconds - 1), [], "{at}");
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            for frame_rate in FRAME_RATES {
+                let at = format!("{kind} on {content:?} at {frame_rate:?}");
+                let lasting = |frames| {
+                    warned(&near_the_limit_at(
+                        OVER_A_QUARTER,
+                        (content, flash),
+                        frame_rate,
+                        frame_rate.four_seconds,
+                        frames,
+                    ))
+                };
+                assert_eq!(lasting(frame_rate.five_seconds), BROADCAST, "{at}");
+                assert_eq!(lasting(frame_rate.five_seconds - 1), [], "{at}");
+            }
         }
     }
 }
@@ -183,24 +203,45 @@ fn a_video_of_five_seconds_has_a_span_to_warn_in_and_one_a_frame_shorter_none() 
 fn three_runs_a_second_are_not_near_the_limit_at_any_frame_rate() {
     // A change every third of a second, rounded up to whole frames, for ten
     // seconds: no second holds four.
-    for content in CONTENTS {
-        for frame_rate in FRAME_RATES {
-            let every = frame_rate.one_second.div_ceil(3);
-            let ten_seconds = 2 * frame_rate.five_seconds;
-            let changes: Vec<usize> = (every..ten_seconds - every).step_by(every).collect();
-            assert_eq!(
-                warned(&changing_at(
-                    OVER_A_QUARTER,
-                    content,
-                    frame_rate,
-                    &changes,
-                    ten_seconds
-                )),
-                [],
-                "{content:?} at {frame_rate:?}"
-            );
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            for frame_rate in FRAME_RATES {
+                let every = frame_rate.one_second.div_ceil(3);
+                let ten_seconds = 2 * frame_rate.five_seconds;
+                let changes: Vec<usize> = (every..ten_seconds - every).step_by(every).collect();
+                assert_eq!(
+                    warned(&changing_at(
+                        OVER_A_QUARTER,
+                        (content, flash),
+                        frame_rate,
+                        &changes,
+                        ten_seconds
+                    )),
+                    [],
+                    "{kind} on {content:?} at {frame_rate:?}"
+                );
+            }
         }
     }
+}
+
+/// The analysis of an 8 by 8 frame of `content` whose first `OVER_A_QUARTER` pixels change
+/// between the colours of `flash` at the milliseconds of `changes`, with frames also at
+/// `also_at`, until `end`.
+fn over_a_quarter_at_milliseconds(
+    (content, flash): (Content, Flash),
+    changes: &[i64],
+    also_at: &[i64],
+    end: i64,
+) -> Analysis {
+    let (colours, times) = changing_at_milliseconds(flash(content), changes, also_at, end);
+    let video = Video {
+        width: 8,
+        height: 8,
+        area_pixels: OVER_A_QUARTER,
+        ..Video::of(content, AT_MILLISECONDS, colours)
+    };
+    analyse_at_milliseconds(&video.definition(), &times, &RULE_SETS)
 }
 
 #[test]
@@ -209,32 +250,23 @@ fn at_variable_frame_times_four_of_five_seconds_near_the_limit_draw_a_warning() 
     // fourth from the end comes at `x` and leaves the second at `x + 1,000`,
     // where a frame begins: `x` ms near the limit. The frames between come
     // 17, 33 and 50 ms apart.
-    for content in CONTENTS {
-        let near_for = |x: i64| {
-            let changes: Vec<i64> = (250..x)
-                .step_by(250)
-                .chain((0..4).map(|change| x + change * 250))
-                .collect();
-            let (colours, times) = changing_at_milliseconds(
-                (content.black, content.bright),
-                &changes,
-                &[x + 1_000],
-                10_000,
-            );
-            let video = Video {
-                width: 8,
-                height: 8,
-                area_pixels: OVER_A_QUARTER,
-                ..Video::of(content, AT_MILLISECONDS, colours)
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            let near_for = |x: i64| {
+                let changes: Vec<i64> = (250..x)
+                    .step_by(250)
+                    .chain((0..4).map(|change| x + change * 250))
+                    .collect();
+                warned(&over_a_quarter_at_milliseconds(
+                    (content, flash),
+                    &changes,
+                    &[x + 1_000],
+                    10_000,
+                ))
             };
-            warned(&analyse_at_milliseconds(
-                &video.definition(),
-                &times,
-                &RULE_SETS,
-            ))
-        };
-        assert_eq!(near_for(4_000), BROADCAST, "{content:?}");
-        assert_eq!(near_for(3_999), [], "{content:?}");
+            assert_eq!(near_for(4_000), BROADCAST, "{kind} on {content:?}");
+            assert_eq!(near_for(3_999), [], "{kind} on {content:?}");
+        }
     }
 }
 
@@ -242,25 +274,20 @@ fn at_variable_frame_times_four_of_five_seconds_near_the_limit_draw_a_warning() 
 fn at_variable_frame_times_three_runs_a_second_are_not_near_the_limit() {
     // A change every 334 ms for ten seconds: four changes span 1,002 ms, so
     // no second holds four. The frames between come 17, 33 and 50 ms apart.
-    for content in CONTENTS {
-        let changes: Vec<i64> = (334..10_000).step_by(334).collect();
-        let (colours, times) =
-            changing_at_milliseconds((content.black, content.bright), &changes, &[], 10_000);
-        let video = Video {
-            width: 8,
-            height: 8,
-            area_pixels: OVER_A_QUARTER,
-            ..Video::of(content, AT_MILLISECONDS, colours)
-        };
-        assert_eq!(
-            warned(&analyse_at_milliseconds(
-                &video.definition(),
-                &times,
-                &RULE_SETS
-            )),
-            [],
-            "{content:?}"
-        );
+    let changes: Vec<i64> = (334..10_000).step_by(334).collect();
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            assert_eq!(
+                warned(&over_a_quarter_at_milliseconds(
+                    (content, flash),
+                    &changes,
+                    &[],
+                    10_000
+                )),
+                [],
+                "{kind} on {content:?}"
+            );
+        }
     }
 }
 
@@ -270,34 +297,27 @@ fn at_variable_frame_times_a_video_that_ends_at_five_seconds_has_a_span_to_warn_
     // end are near the limit. The last frame lasts as long as the time
     // between the last two, so the video ends at `2 * last - before`. The
     // frames before them come 17, 33 and 50 ms apart.
-    for content in CONTENTS {
-        let ending_at = |before: i64, last: i64| {
-            let changes: Vec<i64> = (200..4_900).step_by(200).collect();
-            let (colours, times) = changing_at_milliseconds(
-                (content.black, content.bright),
-                &changes,
-                &[before],
-                last,
-            );
-            assert_eq!(
-                times[times.len() - 2..],
-                [before, last],
-                "the last two frames"
-            );
-            let video = Video {
-                width: 8,
-                height: 8,
-                area_pixels: OVER_A_QUARTER,
-                ..Video::of(content, AT_MILLISECONDS, colours)
+    let changes: Vec<i64> = (200..4_900).step_by(200).collect();
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            let ending_at = |before: i64, last: i64| {
+                let (_, times) =
+                    changing_at_milliseconds(flash(content), &changes, &[before], last);
+                assert_eq!(
+                    times[times.len() - 2..],
+                    [before, last],
+                    "the last two frames"
+                );
+                warned(&over_a_quarter_at_milliseconds(
+                    (content, flash),
+                    &changes,
+                    &[before],
+                    last,
+                ))
             };
-            warned(&analyse_at_milliseconds(
-                &video.definition(),
-                &times,
-                &RULE_SETS,
-            ))
-        };
-        assert_eq!(ending_at(4_966, 4_983), BROADCAST, "{content:?}");
-        assert_eq!(ending_at(4_967, 4_983), [], "{content:?}");
+            assert_eq!(ending_at(4_966, 4_983), BROADCAST, "{kind} on {content:?}");
+            assert_eq!(ending_at(4_967, 4_983), [], "{kind} on {content:?}");
+        }
     }
 }
 
@@ -354,18 +374,24 @@ fn the_area_of_extended_flashing_holds_at_25_frames_per_second_on_every_kind_of_
     // The area is counted in one frame, so the frame rate cannot move the
     // limit. Five of ten seconds near the limit: over a quarter of the frame
     // they draw a warning, on exactly a quarter none.
-    for content in CONTENTS {
-        let near_over = |area_pixels| {
-            warned(&near_the_limit_at(
-                area_pixels,
-                content,
-                PAL,
-                PAL.five_seconds,
-                2 * PAL.five_seconds,
-            ))
-        };
-        assert_eq!(near_over(OVER_A_QUARTER), BROADCAST, "{content:?}");
-        assert_eq!(near_over(A_QUARTER), [], "{content:?}");
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            let near_over = |area_pixels| {
+                warned(&near_the_limit_at(
+                    area_pixels,
+                    (content, flash),
+                    PAL,
+                    PAL.five_seconds,
+                    2 * PAL.five_seconds,
+                ))
+            };
+            assert_eq!(
+                near_over(OVER_A_QUARTER),
+                BROADCAST,
+                "{kind} on {content:?}"
+            );
+            assert_eq!(near_over(A_QUARTER), [], "{kind} on {content:?}");
+        }
     }
 }
 
@@ -464,4 +490,266 @@ fn the_warning_has_the_largest_flash_area_of_its_frames() {
         (28, 183, 20),
         "{warning:?}"
     );
+}
+
+#[test]
+fn luminance_and_red_flashing_near_the_limit_at_once_draw_one_warning() {
+    // 17 pixels change between black and white and 17 others between grey 127 and the red
+    // primary, both every 7 frames up to frame 175: each kind is near the limit from frame 28 to
+    // frame 183, and the two warnings are one.
+    let changes: Vec<usize> = (7..=175).step_by(7).collect();
+    let pixels = |from: u32, to: u32| {
+        mask(8, 8, move |column, row| {
+            (from..to).contains(&(row * 8 + column))
+        })
+    };
+    let video = layered(
+        (30, 1),
+        vec![
+            (pixels(0, 17), toggling(BLACK, WHITE, &changes, 8 * FPS)),
+            (pixels(17, 34), toggling(GREY, RED, &changes, 8 * FPS)),
+        ],
+    );
+    let analysis = analyse(&video, &RULE_SETS);
+    assert_eq!(warned(&analysis), BROADCAST);
+    let result = analysis
+        .result(RuleSetId::ItuRBt1702)
+        .expect("ITU-R BT.1702-3 is analysed");
+    let [warning] = result.warnings.as_slice() else {
+        panic!("one warning: {:?}", result.warnings);
+    };
+    assert_eq!(
+        (warning.start.frame, warning.end.frame, warning.area_pixels),
+        (28, 183, 17),
+        "{warning:?}"
+    );
+    // The red pixels run through row 4, the luminance pixels end in row 2.
+    assert_eq!(warning.bounds.bottom, 5, "{warning:?}");
+}
+
+/// The pixels of the 20 by 10 frame of the tests of a small area, 1.5% of which is 3.
+const OVER_ONE_AND_A_HALF_PERCENT: usize = 4;
+const ONE_AND_A_HALF_PERCENT: usize = 3;
+
+/// `area_pixels` of a 20 by 10 frame of `content` change between the colours of `flash` at the
+/// frames of `changes`, in a video of `frames` frames at `frame_rate`. A flash area under a
+/// quarter of the frame passes the three rule sets with the warning, and only those are
+/// analysed.
+fn small_area_changing_at(
+    area_pixels: usize,
+    (content, flash): (Content, Flash),
+    frame_rate: FrameRate,
+    changes: &[usize],
+    frames: usize,
+) -> Analysis {
+    let (first, other) = flash(content);
+    let video = Video {
+        width: 20,
+        height: 10,
+        area_pixels,
+        ..Video::of(
+            content,
+            frame_rate.pair(),
+            toggling(first, other, changes, frames),
+        )
+    };
+    analyse(&video.definition(), &WITH_THE_WARNING)
+}
+
+/// A change every `every` frames from frame `every` on, in a video of `frames` frames.
+fn every(every: usize, frames: usize) -> Vec<usize> {
+    (every..frames).step_by(every).collect()
+}
+
+#[test]
+fn five_flashes_a_second_on_five_percent_of_the_frame_warn_for_either_kind() {
+    // At 30 frames per second each colour lasts three frames. The red and grey levels
+    // stay within the luminance limit, so only the red count can warn on that pair.
+    let frames = 10 * FPS;
+    for (kind, flash) in FLASHES {
+        let analysis =
+            small_area_changing_at(10, (CONTENTS[0], flash), THIRTY, &every(3, frames), frames);
+        assert_eq!(warned(&analysis), BROADCAST, "{kind}");
+    }
+}
+
+#[test]
+fn the_two_boxes_measured_with_peat_bracket_the_warning_at_five_flashes_a_second() {
+    // The two centred boxes from ADR 0448 cover 1.04% and 1.99% of a 960 by 540 frame.
+    let frames = 10 * FPS;
+    let flashing_box = |width, height| {
+        let video = block_showing(
+            (960, 540),
+            ((960 - width) / 2, (540 - height) / 2),
+            width,
+            width * height,
+            toggling(WHITE, BLACK, &every(3, frames), frames),
+        );
+        warned(&analyse(&video, &WITH_THE_WARNING))
+    };
+    assert_eq!(flashing_box(96, 56), []);
+    assert_eq!(flashing_box(136, 76), BROADCAST);
+}
+
+#[test]
+fn ten_seconds_of_fast_flashing_on_twenty_percent_draw_a_warning_and_four_seconds_none() {
+    // At 25 frames per second the white box on black changes every second frame.
+    // Once the seventh change arrives, the box stays over the count limit.
+    let fast = |seconds: usize| {
+        let frames = seconds * 25;
+        warned(&small_area_changing_at(
+            40,
+            (CONTENTS[0], Content::luminance),
+            PAL,
+            &every(2, frames),
+            frames,
+        ))
+    };
+    assert_eq!(fast(10), BROADCAST);
+    assert_eq!(fast(4), []);
+}
+
+#[test]
+fn three_red_flashes_a_second_on_thirty_percent_draw_a_warning() {
+    // Both red and luminance change against black. The grey control isolates red.
+    let frames = 6 * FPS;
+    for other in [BLACK, GREY] {
+        let video = block_showing(
+            (20, 10),
+            (7, 0),
+            6,
+            60,
+            toggling(RED, other, &every(5, frames), frames),
+        );
+        assert_eq!(warned(&analyse(&video, &WITH_THE_WARNING)), BROADCAST);
+    }
+}
+
+#[test]
+fn six_seconds_of_fast_flashing_on_a_small_area_draw_a_warning_and_four_seconds_none() {
+    // 2% of the frame changes every second frame, 15 times a second. The seventh change, at
+    // frame 14, puts it over the count limit, which it stays over to the end. Six seconds hold
+    // a five-second span with more than 4 s of it; a video of four seconds has no span.
+    let fast = |seconds: usize| {
+        let frames = seconds * FPS;
+        warned(&small_area_changing_at(
+            OVER_ONE_AND_A_HALF_PERCENT,
+            (CONTENTS[0], Content::luminance),
+            THIRTY,
+            &every(2, frames),
+            frames,
+        ))
+    };
+    assert_eq!(fast(6), BROADCAST);
+    assert_eq!(fast(4), []);
+}
+
+#[test]
+fn the_share_over_the_count_limit_holds_at_25_frames_per_second_on_every_kind_of_content() {
+    // The share is counted in one frame, so the frame rate cannot move it. A change every
+    // second frame for ten seconds is over the count limit from the seventh change on: over
+    // 1.5% of the frame it draws a warning, on exactly 1.5% none.
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            let ten_seconds = 2 * PAL.five_seconds;
+            let fast_over = |area_pixels| {
+                warned(&small_area_changing_at(
+                    area_pixels,
+                    (content, flash),
+                    PAL,
+                    &every(2, ten_seconds),
+                    ten_seconds,
+                ))
+            };
+            assert_eq!(
+                fast_over(OVER_ONE_AND_A_HALF_PERCENT),
+                BROADCAST,
+                "{kind} on {content:?}"
+            );
+            assert_eq!(
+                fast_over(ONE_AND_A_HALF_PERCENT),
+                [],
+                "{kind} on {content:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flashing_on_a_small_area_counts_only_over_the_count_limit_at_any_frame_rate() {
+    // A change every sixth of a second, rounded up to whole frames: no second holds seven runs,
+    // and four runs on 2% of the frame are far under the area limit. A change every seventh of
+    // a second less a frame, rounded down: every second holds seven runs or more.
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            for frame_rate in FRAME_RATES {
+                let ten_seconds = 2 * frame_rate.five_seconds;
+                let changing_every = |frames| {
+                    warned(&small_area_changing_at(
+                        OVER_ONE_AND_A_HALF_PERCENT,
+                        (content, flash),
+                        frame_rate,
+                        &every(frames, ten_seconds),
+                        ten_seconds,
+                    ))
+                };
+                let at = format!("{kind} on {content:?} at {frame_rate:?}");
+                assert_eq!(
+                    changing_every(frame_rate.one_second.div_ceil(6)),
+                    [],
+                    "{at}"
+                );
+                assert_eq!(
+                    changing_every((frame_rate.one_second - 1) / 7),
+                    BROADCAST,
+                    "{at}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_flashing_under_the_strength_limit_on_a_small_area_draws_no_warning() {
+    // Grey 80 of 8-bit sRGB is about 14 cd/m2, under the 20 cd/m2 a transition needs.
+    let ten_seconds = 10 * FPS;
+    let video = Video {
+        width: 20,
+        height: 10,
+        area_pixels: OVER_ONE_AND_A_HALF_PERCENT,
+        ..Video::full_frame(
+            (30, 1),
+            toggling(BLACK, grey(80), &every(2, ten_seconds), ten_seconds),
+        )
+    };
+    assert_eq!(warned(&analyse(&video.definition(), &WITH_THE_WARNING)), []);
+}
+
+#[test]
+fn at_variable_frame_times_flashing_on_a_small_area_counts_only_over_the_count_limit() {
+    // A change every 167 ms for ten seconds: seven changes span 1,002 ms, so no second holds
+    // seven runs. A change every 142 ms: seven span 852 ms, and every second holds seven or
+    // more. The frames between come 17, 33 and 50 ms apart.
+    for (kind, flash) in FLASHES {
+        for content in CONTENTS {
+            let changing_every = |milliseconds: usize| {
+                let changes: Vec<i64> = (167..10_000).step_by(milliseconds).collect();
+                let (colours, times) =
+                    changing_at_milliseconds(flash(content), &changes, &[], 10_000);
+                let video = Video {
+                    width: 20,
+                    height: 10,
+                    area_pixels: OVER_ONE_AND_A_HALF_PERCENT,
+                    ..Video::of(content, AT_MILLISECONDS, colours)
+                };
+                warned(&analyse_at_milliseconds(
+                    &video.definition(),
+                    &times,
+                    &WITH_THE_WARNING,
+                ))
+            };
+            assert_eq!(changing_every(167), [], "{kind} on {content:?}");
+            assert_eq!(changing_every(142), BROADCAST, "{kind} on {content:?}");
+        }
+    }
 }

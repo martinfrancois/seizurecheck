@@ -1004,10 +1004,12 @@ pub struct RedFlashRule {
 /// more than five seconds as a possible risk without a limit. It draws a warning and never changes
 /// a verdict, see `docs/adr/0035-extended-flashing-is-a-warning.md`.
 ///
-/// Near the limit at a frame means that the pixels with at least `runs` runs of luminance
-/// transitions within [`COUNTING_WINDOW`] are over the rule set's area limit. A warning covers
-/// the frames near the limit in any span of `span` in which they last `near_for` or longer, see
-/// `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`.
+/// A frame is near the limit for luminance flashes, and apart from them for red flashes, when the
+/// pixels with at least `runs` runs of transitions of that kind within [`COUNTING_WINDOW`] are
+/// over the rule set's area limit, or when the pixels over the count limit are over
+/// `over_the_count_limit`. A warning covers the frames near the limit in any span of `span` in
+/// which they last `near_for` or longer, see
+/// `docs/adr/0448-extended-flashing-counts-red-runs-and-small-areas-over-the-count-limit.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ExtendedFlashing {
@@ -1015,6 +1017,9 @@ pub struct ExtendedFlashing {
     pub clause: &'static str,
     /// The runs within [`COUNTING_WINDOW`] that put a pixel near the limit.
     pub runs: u32,
+    /// The share of the region that the pixels over the count limit must be over to put a frame
+    /// near the limit when the pixels with `runs` runs are within the area limit.
+    pub over_the_count_limit: AreaLimit,
     /// The span the time near the limit is measured in.
     pub span: Interval,
     /// The time near the limit within `span` that draws the warning.
@@ -1022,24 +1027,33 @@ pub struct ExtendedFlashing {
 }
 
 /// Four runs in the last second are two flashes a second, two thirds of the limit of six, see
-/// ADR 0051.
+/// ADR 0448.
 const EXTENDED_FLASHING_RUNS: u32 = 4;
+/// More than 1.5% of the frame over the count limit: between the box of 1.04% of the frame that
+/// PEAT 1.6 gave no extended-flash warning and the box of 1.99% it gave one, see ADR 0448.
+const EXTENDED_FLASHING_OVER_THE_COUNT_LIMIT: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 3,
+    denominator: 200,
+    comparison: Comparison::MoreThan,
+};
 /// Flashing for more than five seconds: ITU-R BT.1702-3 Annex 1 Guideline 1, Ofcom Annex 1
 /// paragraph 2 (issue of 18 July 2017) and ISO 9241-391:2016 5.2.4.
 const EXTENDED_FLASHING_SECONDS: u32 = 5;
 /// The span the time near the limit is measured in.
 const EXTENDED_FLASHING_SPAN: Interval = Interval::fraction(EXTENDED_FLASHING_SECONDS, 1);
-/// 80% of [`EXTENDED_FLASHING_SPAN`], see ADR 0051.
+/// 80% of [`EXTENDED_FLASHING_SPAN`], see ADR 0448.
 const EXTENDED_FLASHING_NEAR_FOR: Interval = Interval::fraction(EXTENDED_FLASHING_SECONDS * 4, 5);
 
 impl ExtendedFlashing {
-    /// The warning of ADR 0051 for a text whose clause `clause` names extended flashing. Every
+    /// The warning of ADR 0448 for a text whose clause `clause` names extended flashing. Every
     /// rule set with the warning has these numbers.
     #[must_use]
     pub const fn of_clause(clause: &'static str) -> Self {
         Self {
             clause,
             runs: EXTENDED_FLASHING_RUNS,
+            over_the_count_limit: EXTENDED_FLASHING_OVER_THE_COUNT_LIMIT,
             span: EXTENDED_FLASHING_SPAN,
             near_for: EXTENDED_FLASHING_NEAR_FOR,
         }
@@ -1049,6 +1063,36 @@ impl ExtendedFlashing {
     #[must_use]
     pub(crate) const fn near_limit(self) -> u32 {
         self.runs.saturating_sub(1)
+    }
+
+    /// Whether a frame is near the limit for one kind of flash: `near_pixels` of its pixels have
+    /// [`Self::runs`] runs of that kind or more and `over_pixels` are over the count limit, out of
+    /// `region_pixels`, and `area` is the rule set's area limit.
+    #[must_use]
+    pub(crate) fn is_near(
+        self,
+        area: &AreaLimit,
+        near_pixels: u64,
+        over_pixels: u64,
+        region_pixels: u64,
+    ) -> bool {
+        area.is_exceeded(near_pixels, region_pixels)
+            || self
+                .over_the_count_limit
+                .is_exceeded(over_pixels, region_pixels)
+    }
+
+    /// Whether `near_pixels` with [`Self::runs`] runs or more out of `region_pixels` can be near
+    /// the limit under `area`: the pixels over the count limit are among them, so a frame below
+    /// both shares is not near the limit, whatever its count.
+    #[must_use]
+    pub(crate) fn may_be_near(
+        self,
+        area: &AreaLimit,
+        near_pixels: u64,
+        region_pixels: u64,
+    ) -> bool {
+        self.is_near(area, near_pixels, near_pixels, region_pixels)
     }
 }
 

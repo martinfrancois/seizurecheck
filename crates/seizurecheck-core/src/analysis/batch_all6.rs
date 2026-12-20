@@ -1269,8 +1269,11 @@ impl Analyzer {
         // Compute `near_place` and `need_near_area` for each Phase-1 `AdmitAll` counter.
         let mut near_place: Vec<Option<usize>> = vec![None; batch_counts.len()];
         for rule in &self.rules {
-            if let Some(ext) = &rule.extended {
-                let ci = counting_for[rule.kinds[0].counting];
+            for (state, ext) in rule.kinds.iter().zip(&rule.extended) {
+                let Some(ext) = ext else {
+                    continue;
+                };
+                let ci = counting_for[state.counting];
                 let Some(bpos) = ci_to_batch[ci] else {
                     continue;
                 };
@@ -1292,15 +1295,12 @@ impl Analyzer {
                 let stage = &self.countings[ci];
                 // Only compute `near_area` in Phase 1 on intermediate frames `0..k_safe - 1`;
                 // frame `k_safe - 1` computes `near_area` lazily in Phase 2 ONLY when `hist_total_at(np)`
-                // actually exceeds `area_checks`!
+                // actually passes `near_area_may_matter`!
                 for (f, need) in need_near_area[bpos].iter_mut().enumerate().take(k_safe - 1) {
                     let step = f + 1;
                     *need = if step <= np {
                         let active = stage.counter.hist_total_at(np - step).unwrap_or(u64::MAX);
-                        stage
-                            .area_checks
-                            .iter()
-                            .any(|&(limit, region)| limit.is_exceeded(active, region))
+                        self.near_area_may_matter(ci, active)
                     } else {
                         true
                     };
@@ -5871,7 +5871,7 @@ impl Analyzer {
                         if ks.kind != crate::rule_set::FlashKind::Luminance
                             || !ks.cohorts.is_empty()
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::FlashArea
                             || rule.rule_set.luminance_flash.transition_limit() != 6
                         {
@@ -5957,7 +5957,7 @@ impl Analyzer {
                         }
                         if ks.kind != crate::rule_set::FlashKind::Red
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::FlashArea
                             || rule.rule_set.luminance_flash.transition_limit() != 6
                         {
@@ -6036,7 +6036,7 @@ impl Analyzer {
                             if ks.kind != crate::rule_set::FlashKind::Luminance
                             || !ks.cohorts.is_empty()
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.small_bursts.is_some()
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::EachTransition
                             || rule.rule_set.luminance_flash.transition_limit() != 6
@@ -6099,7 +6099,7 @@ impl Analyzer {
                         if ks.kind != crate::rule_set::FlashKind::Red
                             || !ks.cohorts.is_empty()
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.small_bursts.is_some()
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::EachTransition
                             || rule.rule_set.luminance_flash.transition_limit() != 6
@@ -6399,10 +6399,7 @@ impl Analyzer {
                 if let Some(np) = plan.near_place[bpos]
                     && (is_last_f || plan.spill_ok)
                 {
-                    let near_exceeds = self.countings[ci]
-                        .area_checks
-                        .iter()
-                        .any(|&(limit, region)| limit.is_exceeded(active_near, region));
+                    let near_exceeds = self.near_area_may_matter(ci, active_near);
                     if near_exceeds {
                         if plan.spill_ok {
                             if let Some(rel_idx) =

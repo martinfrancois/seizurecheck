@@ -29,7 +29,7 @@ use super::red_cohorts::{self, CohortAdmission};
 use super::result::{AnalysisError, Stages};
 use super::rule_state::{
     DecidingLevel, KindState, RuleState, SceneState, frame_pixels, luminance_limits_asked,
-    runs_over,
+    red_limits_asked, runs_over,
 };
 use super::spans::{Counts, Gate, Spans};
 use super::stages::{CriticalStandIn, Detection, GradualRed};
@@ -399,8 +399,8 @@ impl Analyzer {
     /// joins counts flashes alone: the first state of the rule set reads the
     /// scene changes and the patterns, and the first state of each red test
     /// reads the gradual red changes under that test. The state of the
-    /// second red test judges red flashes alone, so it has no relaxed tier
-    /// and no warning for extended flashing.
+    /// second red test judges red flashes alone, so it has no relaxed tier,
+    /// and its warning for extended flashing follows red flashes alone.
     #[expect(
         clippy::too_many_arguments,
         reason = "the arguments of add_rule_set and the reading it chose; a struct would be built for this call alone"
@@ -496,10 +496,15 @@ impl Analyzer {
             tier: None,
             scene,
             pattern,
-            extended: rule_set
-                .extended_flashing
-                .filter(|_| judges_luminance)
-                .map(|rule| ExtendedFlashingState::new(rule, region)),
+            // The state of the second red test has the warning of its red flashes, and a state
+            // that joins for its reading of luminance transitions shares the red flashes of the
+            // state before it, as the gradual readings are shared above.
+            extended: [judges_luminance, reads_gradual_red].map(|judges| {
+                rule_set
+                    .extended_flashing
+                    .filter(|_| judges)
+                    .map(|rule| ExtendedFlashingState::new(rule, region))
+            }),
             evaluated,
         });
     }
@@ -516,7 +521,7 @@ impl Analyzer {
         pixels: usize,
     ) -> [KindState; 2] {
         let rule = &rule_set.luminance_flash;
-        // Red flashes have no tier and no warning for extended flashing.
+        // Red flashes have no tier.
         [
             (
                 FlashKind::Luminance,
@@ -528,7 +533,7 @@ impl Analyzer {
                 FlashKind::Red,
                 rule_set.red_flash.clause,
                 Detection::Red(red_detection),
-                [rule.transition_limit(), 0],
+                red_limits_asked(rule_set),
             ),
         ]
         .map(|(kind, clause, detection, asked)| {
