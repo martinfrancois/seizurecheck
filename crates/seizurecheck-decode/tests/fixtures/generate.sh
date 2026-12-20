@@ -234,6 +234,12 @@ for order in tff bff; do
 done
 field_patch h264-field-patch-tff.mp4 yuv420p tff -c:v libx264 -preset medium -qp 10 \
   -flags:v +ilme+ildct+bitexact -x264-params tff=1
+# The same stream with a turn by 90 degrees in a display orientation message, which moves row 0,
+# so the field model does not read it (ADR 0432).
+log h264-field-patch-tff-with-a-display-orientation.mp4
+ff -i "$media/h264-field-patch-tff.mp4" -c copy \
+  -bsf:v h264_metadata=display_orientation=insert:rotate=90 -map_metadata -1 -fflags +bitexact \
+  "$media/h264-field-patch-tff-with-a-display-orientation.mp4"
 # Files the field model refuses: a codec whose fields it does not read, a sample table that
 # shows one picture twice as long as the others, and a fragmented file, whose fragments state
 # the durations.
@@ -605,6 +611,12 @@ portrait() {
     ff -display_rotation 90 -i "$scratch/portrait-$1-on-its-side.mp4" -c copy -map_metadata -1 \
       -fflags +bitexact "$media/portrait-$1-stored-on-its-side.$container"
   done
+  # The same turn stated in the first picture of the H.264 stream, in a display orientation
+  # message, and in no display matrix.
+  log "portrait-$1-stored-on-its-side-with-a-display-orientation.mp4"
+  ff -i "$scratch/portrait-$1-on-its-side.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+    -bsf:v h264_metadata=display_orientation=insert:rotate=90 \
+    "$media/portrait-$1-stored-on-its-side-with-a-display-orientation.mp4"
 }
 portrait flash 'if(between(X\,60\,179)*between(Y\,100\,219)*not(mod(floor(N/2)\,2))\,235\,16)'
 portrait fine-stripes 'if(mod(Y\,2)\,16\,235)'
@@ -3709,6 +3721,57 @@ for container in mxf mov; do
   ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy \
     "${field_pictures[@]}" "$media/mpeg2-field-pictures-top-first.$container"
 done
+
+# --- Turns that a stream states in its pictures --------------------------------------------------
+# docs/adr/0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md has
+# the rule these files test. H.264 and HEVC can state the turn and mirror of the picture in a
+# display orientation message, an SEI message of payload type 47, instead of the container.
+# FFmpeg's h264_metadata filter puts one before each key frame, here only the first of three.
+# The message turns the picture anticlockwise and mirrors it before the turn. Each file below turns or
+# mirrors the test picture as the display matrix of one display-rotation file does.
+for orientation in "90" "180" "270" "0 horizontal hflip" "90 horizontal hflip" \
+  "0 vertical vflip" "90 vertical vflip"; do
+  read -r rotation flip mirror <<<"$orientation"
+  turned="display-orientation-$rotation${mirror:+-$mirror}"
+  log "$turned.mp4"
+  ff -i "$scratch/to-turn.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+    -bsf:v "h264_metadata=display_orientation=insert:rotate=$rotation${flip:+:flip=$flip}" \
+    "$media/$turned.mp4"
+done
+# The message and the container's display matrix together: a turn by 90 degrees in both, and a
+# turn by 90 degrees in the message against one by 270 in the container.
+log display-orientation-as-the-container.mp4
+ff -display_rotation 90 -i "$media/display-orientation-90.mp4" -c copy -map_metadata -1 \
+  -fflags +bitexact "$media/display-orientation-as-the-container.mp4"
+log unproven-display-orientation-against-the-container.mp4
+ff -display_rotation 270 -i "$media/display-orientation-90.mp4" -c copy -map_metadata -1 \
+  -fflags +bitexact "$media/unproven-display-orientation-against-the-container.mp4"
+# Two parts of three frames joined, each starting with a key frame: a turn by 90 degrees, then
+# one by 270; no message, then a turn by 90 degrees; and a turn by 90 degrees, then no message,
+# which ends the turn in H.264 but not in the ffmpeg program.
+joined "$media/display-orientation-90.mp4" "$media/display-orientation-270.mp4" \
+  "$media/unproven-display-orientation-changes.mp4"
+joined "$scratch/to-turn.mp4" "$media/display-orientation-90.mp4" \
+  "$media/unproven-display-orientation-after-none.mp4"
+joined "$media/display-orientation-90.mp4" "$scratch/to-turn.mp4" \
+  "$media/unproven-no-display-orientation-after-one.mp4"
+# No filter writes the message into HEVC, so it goes in by hand before the first picture of
+# hevc-bare.hevc: a prefix SEI unit (type 39) with one message of payload type 47 and 3 bytes.
+# Its bits say: not cancelled, no mirror either way, a turn of 16384/65536 of a full turn
+# anticlockwise, which is 90 degrees, and that the turn persists, then the payload's own stop
+# bit and the stop bit of the unit.
+hex=$(hex_of "$media/hevc-bare.hevc")
+before=${hex%%00000128*}
+if [ "$before" = "$hex" ] || [ $((${#before} % 2)) -ne 0 ]; then
+  log "hevc-bare.hevc has no first picture where the message goes"
+  exit 1
+fi
+log display-orientation-90.hevc
+{
+  head -c "$((${#before} / 2))" "$media/hevc-bare.hevc"
+  bytes_of_hex_pairs "00 00 01 4e 01 2f 03 08 00 18 80"
+  tail -c "+$((${#before} / 2 + 1))" "$media/hevc-bare.hevc"
+} >"$media/display-orientation-90.hevc"
 
 rm -r "$scratch"
 ls -l "$media" >&2

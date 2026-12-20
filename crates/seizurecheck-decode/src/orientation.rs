@@ -77,7 +77,135 @@ impl DisplayMatrix {
     }
 }
 
+/// What a display matrix that asks for `matrix` does to the picture, in words, such as
+/// "turned by 90 degrees clockwise"; `None` shows the picture as stored.
+fn in_words(matrix: Option<DisplayMatrix>) -> String {
+    match matrix {
+        None => "shown as stored".to_owned(),
+        Some(DisplayMatrix::Orientation(orientation)) => orientation.in_words().to_owned(),
+        Some(DisplayMatrix::Angle(degrees)) => {
+            format!("turned by {degrees} degrees counter-clockwise")
+        }
+        Some(DisplayMatrix::Distortion) => {
+            "stretched, slanted or turned by a fraction of a degree off a quarter turn".to_owned()
+        }
+    }
+}
+
+/// The turn the pictures of a video ask for, held against each picture: every frame of a video
+/// is turned alike. FFmpeg gives a decoded picture a display matrix for the container's display
+/// matrix, which it copies into every picture, and one for a turn the picture states itself: a
+/// display orientation message of H.264 or HEVC, or the orientation of an EXIF block of a PNG,
+/// JPEG or WebP picture (`ff_decode_frame_props` in `libavcodec/decode.c`,
+/// `ff_h2645_sei_to_frame` in `libavcodec/h2645_sei.c`). The H.264 decoder gives a picture the
+/// message's matrix only when the picture carries the message, which an encoder writes before
+/// each key picture, and the pictures after it keep the turn until the next one. Why:
+/// `docs/adr/0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Turns {
+    /// What the pictures read so far ask for.
+    asked: Asked,
+    /// Whether the container's display matrix states the turn, which then holds for every
+    /// picture.
+    by_the_container: bool,
+}
+
+/// What the pictures of a video ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// No picture is read yet, and the container states no display matrix.
+    NotYet,
+    /// The turn the pictures ask for, `None` for the picture as stored.
+    Turn(Option<DisplayMatrix>),
+}
+
+impl Turns {
+    /// The turns of a video whose container's display matrix asks for `container`, `None` where
+    /// it states no matrix or one that shows the picture as stored.
+    pub(crate) fn new(container: Option<DisplayMatrix>) -> Self {
+        Self {
+            asked: container.map_or(Asked::NotYet, |container| Asked::Turn(Some(container))),
+            by_the_container: container.is_some(),
+        }
+    }
+
+    /// What the video asks for once its first picture is read: the container's display matrix,
+    /// or else the matrix of its first picture.
+    pub(crate) fn asked(self) -> Option<DisplayMatrix> {
+        match self.asked {
+            Asked::NotYet => None,
+            Asked::Turn(turn) => turn,
+        }
+    }
+
+    /// Holds a picture whose display matrices ask for `matrices`, in the order FFmpeg gave them,
+    /// against the pictures before it. `key` says whether it is a key picture, which starts a
+    /// new sequence. The error says why seizurecheck cannot tell how the picture is shown.
+    pub(crate) fn picture(
+        &mut self,
+        matrices: &[Option<DisplayMatrix>],
+        key: bool,
+    ) -> Result<(), String> {
+        let here = matrices.first().copied();
+        let two_ways = |first, other| {
+            format!(
+                "the file asks in two ways how to show the picture: {}, and {}. The container's \
+                 display matrix and the stream's pictures disagree, and players differ on which \
+                 they follow",
+                in_words(first),
+                in_words(other)
+            )
+        };
+        if let Some(first) = here
+            && let Some(&other) = matrices.iter().find(|&&matrix| matrix != first)
+        {
+            return Err(two_ways(first, other));
+        }
+        match (self.asked, here) {
+            (Asked::NotYet, here) => {
+                self.asked = Asked::Turn(here.flatten());
+                Ok(())
+            }
+            (Asked::Turn(before), Some(now)) if now != before => Err(if self.by_the_container {
+                two_ways(before, now)
+            } else {
+                format!(
+                    "a picture asks for the picture to be {} after pictures that asked for it to \
+                     be {}, and seizurecheck turns every frame of a video alike",
+                    in_words(now),
+                    in_words(before)
+                )
+            }),
+            (Asked::Turn(before @ Some(_)), None) if key && !self.by_the_container => Err(format!(
+                "a key picture states no turn after pictures that asked for the picture to be {}. \
+                 A key picture ends the turn that the pictures before it stated, but the ffmpeg \
+                 program keeps it, so seizurecheck cannot tell which picture is shown",
+                in_words(before)
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Orientation {
+    /// What a player does to the stored picture, in the words of the `transpose`, `hflip` and
+    /// `vflip` filters of FFmpeg that do it, such as "turned by 90 degrees clockwise".
+    #[must_use]
+    pub fn in_words(self) -> &'static str {
+        match (self.transposed, self.columns_reversed, self.rows_reversed) {
+            (false, false, false) => "shown as stored",
+            (false, true, false) => "mirrored left to right",
+            (false, false, true) => "mirrored top to bottom",
+            (false, true, true) => "turned by 180 degrees",
+            (true, false, false) => {
+                "turned by 90 degrees counter-clockwise and mirrored top to bottom"
+            }
+            (true, false, true) => "turned by 90 degrees clockwise",
+            (true, true, false) => "turned by 90 degrees counter-clockwise",
+            (true, true, true) => "turned by 90 degrees clockwise and mirrored top to bottom",
+        }
+    }
+
     /// `frame` as a player shows it. Subsampled chroma is repeated to every pixel first, as the
     /// analysis repeats it (`docs/adr/0056-repeat-subsampled-chroma-samples.md`), so every
     /// pixel keeps the colour the analysis would read for it as stored, whatever the size and
@@ -218,7 +346,7 @@ fn shown_plane<'a, T: Copy + 'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplayMatrix, Orientation};
+    use super::{DisplayMatrix, Orientation, Turns};
     use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use seizurecheck_core::frame::{
         BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -531,6 +659,72 @@ mod tests {
                 cb: vec![10, 12, 10, 12, 11, 13],
                 cr: vec![20, 22, 20, 22, 21, 23],
             }
+        );
+    }
+
+    /// A quarter turn counter-clockwise.
+    const QUARTER: Option<DisplayMatrix> = Some(DisplayMatrix::Orientation(Orientation {
+        transposed: true,
+        columns_reversed: true,
+        rows_reversed: false,
+    }));
+
+    /// The H.264 decoder gives the turn of a display orientation message to the key picture
+    /// that carries it, and the pictures after it keep it, but a key picture without one ends
+    /// it. A picture that states another turn is refused wherever it is.
+    #[test]
+    fn a_turn_the_pictures_state_lasts_until_a_key_picture_without_one() {
+        let mut turns = Turns::new(None);
+        assert_eq!(turns.picture(&[QUARTER], true), Ok(()));
+        assert_eq!(turns.picture(&[], false), Ok(()));
+        assert_eq!(turns.picture(&[QUARTER], false), Ok(()));
+        assert_eq!(turns.asked(), QUARTER);
+        assert_eq!(
+            turns.picture(&[], true),
+            Err(
+                "a key picture states no turn after pictures that asked for the picture to be \
+                 turned by 90 degrees counter-clockwise. A key picture ends the turn that the \
+                 pictures before it stated, but the ffmpeg program keeps it, so seizurecheck \
+                 cannot tell which picture is shown"
+                    .to_owned()
+            )
+        );
+        let mut turns = Turns::new(None);
+        assert_eq!(turns.picture(&[], true), Ok(()));
+        assert_eq!(turns.picture(&[None], true), Ok(()));
+        assert_eq!(
+            turns.picture(&[Some(DisplayMatrix::Angle(45))], false),
+            Err(
+                "a picture asks for the picture to be turned by 45 degrees counter-clockwise \
+                 after pictures that asked for it to be shown as stored, and seizurecheck turns \
+                 every frame of a video alike"
+                    .to_owned()
+            )
+        );
+    }
+
+    /// A turn the container's display matrix states holds for every picture, also where
+    /// FFmpeg gives a picture no copy of the matrix, and a picture that states another one is
+    /// refused.
+    #[test]
+    fn a_turn_the_container_states_holds_for_every_picture() {
+        let mut turns = Turns::new(QUARTER);
+        assert_eq!(turns.asked(), QUARTER);
+        assert_eq!(turns.picture(&[], true), Ok(()));
+        assert_eq!(turns.picture(&[QUARTER, QUARTER], true), Ok(()));
+        assert_eq!(turns.asked(), QUARTER);
+        let distortion = "the file asks in two ways how to show the picture: turned by 90 \
+                          degrees counter-clockwise, and stretched, slanted or turned by a \
+                          fraction of a degree off a quarter turn. The container's display \
+                          matrix and the stream's pictures disagree, and players differ on \
+                          which they follow";
+        assert_eq!(
+            turns.picture(&[Some(DisplayMatrix::Distortion)], false),
+            Err(distortion.to_owned())
+        );
+        assert_eq!(
+            Turns::new(QUARTER).picture(&[QUARTER, Some(DisplayMatrix::Distortion)], true),
+            Err(distortion.to_owned())
         );
     }
 }

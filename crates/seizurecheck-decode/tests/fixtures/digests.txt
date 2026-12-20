@@ -221,6 +221,15 @@ refused  damaged-zeros-for-the-last-picture-of-a-group.m1v
 refused  damaged-zeros-for-the-last-slice-of-a-picture.m1v
 refused  damaged-zeros-for-two-pictures.m1v
 refused  damaged-zeros-from-the-middle-of-a-picture-to-the-middle-of-the-next.m2v
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-0-hflip.mp4
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-0-vflip.mp4
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-180.mp4
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-270.mp4
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-90-hflip.mp4
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-90-vflip.mp4
+3003fb8631b31fdf2340b1549a0e28b1cb66c90d135f3e9c0e3c7d623b2c6a9f  display-orientation-90.hevc
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-90.mp4
+ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-orientation-as-the-container.mp4
 9707e925ebcf1d203da824da057c70fef778b03c45e41881a711db579d35aab4  display-rotation-0-hflip-autorotated.mkv
 ec7b10711b6648948849beb7902bd80ae822ff153041006cca7d79dd53ef52d2  display-rotation-0-hflip.mp4
 337a4efc127025f73ed4dce6338fc943691e6ae514649aa3d2525fb6907b176d  display-rotation-180-autorotated.mkv
@@ -320,6 +329,7 @@ df0a5c751cd602acadd5bafb05a855d504f1c4f519af167967a1034837c2423c  gif-delays-of-
 7388197496ef3b5778abb5c8d1a64f0d82da834a9938b55982e4d5863a0d2300  h264-b-pictures.h264
 0bd51dd42fdf9970bb2ad5f5f3f1803c883981a509d0bb8fdba8a0a5cc3a3703  h264-field-colours-tff.mp4
 c15769902213dfb815ffadabffcdf82948d1e18297e5677404c24f7bc1b8b398  h264-field-patch-fragmented.mp4
+1079c55f1c3927a1036e2354c9e9bb39dd8dc6dc42bf6af4f7c0c1405ce16d16  h264-field-patch-tff-with-a-display-orientation.mp4
 1079c55f1c3927a1036e2354c9e9bb39dd8dc6dc42bf6af4f7c0c1405ce16d16  h264-field-patch-tff.mp4
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
@@ -462,12 +472,15 @@ refused  pixel-format-changes.h264
 refused  pixel-format-changes.m2v
 refused  playlist.ffconcat
 a4fa82a16df70f6e7b04fa459101cca0d384755a8db8b959423fe6522772e482  png-gama-of-1-over-1.8.png
+e5d52044c8da71442068dfdf451896c0e779af8a7e78c7dfab0453c720e105c0  portrait-coarse-stripes-stored-on-its-side-with-a-display-orientation.mp4
 e5d52044c8da71442068dfdf451896c0e779af8a7e78c7dfab0453c720e105c0  portrait-coarse-stripes-stored-on-its-side.mov
 e5d52044c8da71442068dfdf451896c0e779af8a7e78c7dfab0453c720e105c0  portrait-coarse-stripes-stored-on-its-side.mp4
 35ea677c7dc55ebfee23ad427a002aa2d289ade116b846e5ccf4450ad7a3d389  portrait-coarse-stripes-stored-upright.mp4
+2a40835505e2befe76c04f420c1f4a2f9f4e863ed7e6281eba77f001594b5195  portrait-fine-stripes-stored-on-its-side-with-a-display-orientation.mp4
 2a40835505e2befe76c04f420c1f4a2f9f4e863ed7e6281eba77f001594b5195  portrait-fine-stripes-stored-on-its-side.mov
 2a40835505e2befe76c04f420c1f4a2f9f4e863ed7e6281eba77f001594b5195  portrait-fine-stripes-stored-on-its-side.mp4
 160099254a1b7b5b5fc256f1bc7cbbde41927fc516b2612f965ec72408fc7338  portrait-fine-stripes-stored-upright.mp4
+cd01001e233ebbb24071cd9d13b5e5d30fccf2343e6329e4eff2f08ceb1b7da7  portrait-flash-stored-on-its-side-with-a-display-orientation.mp4
 cd01001e233ebbb24071cd9d13b5e5d30fccf2343e6329e4eff2f08ceb1b7da7  portrait-flash-stored-on-its-side.mov
 cd01001e233ebbb24071cd9d13b5e5d30fccf2343e6329e4eff2f08ceb1b7da7  portrait-flash-stored-on-its-side.mp4
 e6908962dea706621af2191495c637fada6d22fbbfe7892e78b3d3a671772cfc  portrait-flash-stored-upright.mp4
@@ -599,6 +612,9 @@ refused  unproven-colours-only-in-a-later-sequence-header.mkv
 refused  unproven-cut-recording-with-a-display-extension-before-the-first-sequence-header.m2v
 refused  unproven-cut-recording-with-a-sequence-header-before-a-p-picture.m2v
 refused  unproven-cut-recording-without-an-i-picture.m2v
+refused  unproven-display-orientation-after-none.mp4
+refused  unproven-display-orientation-against-the-container.mp4
+refused  unproven-display-orientation-changes.mp4
 refused  unproven-dolby-vision-enhancement-layer-track-first-without-a-base-layer.mkv
 refused  unproven-dolby-vision-enhancement-layer-track-first.mkv
 refused  unproven-dolby-vision-profile-5-with-hdr10.mp4
@@ -628,6 +644,7 @@ refused  unproven-no-colour-description-after-one.avi
 refused  unproven-no-colour-description-after-one.h264
 refused  unproven-no-colour-description-after-one.hevc
 refused  unproven-no-colour-description-after-one.obu
+refused  unproven-no-display-orientation-after-one.mp4
 refused  unproven-no-frame-rate-after-one.hevc
 refused  unproven-no-range-comment-after-one.avi
 refused  unproven-no-transfer-message-after-one.hevc

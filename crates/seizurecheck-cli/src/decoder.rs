@@ -3,7 +3,7 @@
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{DisplayMatrix, Notes, Options, Orientation, PlayCount, VideoInfo};
+use seizurecheck_decode::{DisplayMatrix, Notes, Options, PlayCount, VideoInfo};
 use seizurecheck_report::{Interpretation, LenientReading, Time};
 
 use crate::mapping::Clock;
@@ -224,29 +224,10 @@ fn picture_turned(info: &VideoInfo) -> Option<Interpretation> {
             "The file asks for its picture to be {}, and the analysis used the picture as a \
              player shows it, so the windows, the stripes and the places in this report are \
              those of the picture as shown.",
-            in_words(orientation)
+            orientation.in_words()
         ),
         "docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md",
     ))
-}
-
-/// What a player does to the stored picture, in the words of the `transpose`, `hflip` and
-/// `vflip` filters of FFmpeg that do it.
-fn in_words(orientation: Orientation) -> &'static str {
-    match (
-        orientation.transposed,
-        orientation.columns_reversed,
-        orientation.rows_reversed,
-    ) {
-        (false, false, false) => "shown as stored",
-        (false, true, false) => "mirrored left to right",
-        (false, false, true) => "mirrored top to bottom",
-        (false, true, true) => "turned by 180 degrees",
-        (true, false, false) => "turned by 90 degrees counter-clockwise and mirrored top to bottom",
-        (true, false, true) => "turned by 90 degrees clockwise",
-        (true, true, false) => "turned by 90 degrees counter-clockwise",
-        (true, true, true) => "turned by 90 degrees clockwise and mirrored top to bottom",
-    }
 }
 
 /// A pixel shape the file states, which the analysis did not apply.

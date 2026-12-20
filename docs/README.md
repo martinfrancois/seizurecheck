@@ -828,7 +828,11 @@ Platform, language and decoding:
 - [ADR 0365](adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md): the picture is
   turned and mirrored as the container's display matrix asks, read as the `ffmpeg` program reads
   it, so a phone video stored on its side is judged as shown; a turn by an angle that is no
-  multiple of 90 degrees gets no verdict; narrows ADR 0081
+  multiple of 90 degrees gets no verdict; narrows ADR 0081; narrowed by ADR 0432
+- [ADR 0432](adr/0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md): a turn that an
+  H.264 or HEVC stream states in its pictures is applied as the `ffmpeg` program applies it, and a
+  video whose pictures ask for two turns, or that the container and the pictures turn two ways,
+  gets no verdict; narrows ADR 0365
 
 Evidence and publication:
 
