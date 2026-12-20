@@ -259,6 +259,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   narrowed by ADR 0441 and ADR 0459
 - [ADR 0459](adr/0459-measure-fields-on-the-same-displays-as-frames.md):
   measure fields on the same displays as frames
+- [ADR 0452](adr/0452-trace-names-its-reading-of-sdr-video-as-television.md):
+  a Trace verdict on SDR video names the reading that the file is SDR television, measured on
+  the BT.1886 display, as its own interpretation with no lenient reading
 - [ADR 0346](adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
   a PNG whose `gAMA` chunk states a gamma FFmpeg names no transfer function for, such as
   1 / 1.8, gets no verdict instead of the sRGB reading, and so does one with two `gAMA` chunks
