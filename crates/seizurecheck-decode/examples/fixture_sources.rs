@@ -10,7 +10,8 @@
 //! The `bt2020-cl-` files instead hold independent constant-luminance vectors described
 //! in the fixture README. Their literals do not call the production colour converter.
 //! The `.m2v` files in `field-pictures` are whole MPEG-2 streams coded as field pictures, which
-//! no encoder in the container of `generate.sh` writes: `tests/support/field_pictures.rs`.
+//! no encoder in the container of `generate.sh` writes: `tests/support/field_pictures.rs`. The
+//! `.h264` files there are H.264 streams of that kind: `tests/support/h264_field_pictures.rs`.
 
 #[path = "../tests/support/mod.rs"]
 #[expect(
@@ -24,7 +25,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use support::rawformat::{self, Picture, RawFormat};
-use support::{field_pictures, pattern};
+use support::{field_pictures, h264_field_pictures, pattern};
 
 /// How many frames a source holds: three rounds of the definition's three pictures, enough for
 /// the fixtures that test timing.
@@ -147,8 +148,9 @@ fn write_constant_luminance(directory: &Path) -> std::io::Result<()> {
 }
 
 /// Writes the streams of field pictures into the directory `field-pictures`, and their names
-/// into `names.txt` there. `generate.sh` copies the streams that file lists, so a file of an
-/// earlier run under another name stays where it is and reaches no fixture.
+/// into `names.txt` there, those of H.264 into `h264-names.txt`. `generate.sh` copies the streams
+/// these two files list, so a file of an earlier run under another name stays where it is and
+/// reaches no fixture.
 fn write_field_pictures(directory: &Path) -> std::io::Result<()> {
     let streams = directory.join("field-pictures");
     fs::create_dir_all(&streams)?;
@@ -158,7 +160,14 @@ fn write_field_pictures(directory: &Path) -> std::io::Result<()> {
         names.push_str(name);
         names.push('\n');
     }
-    fs::write(streams.join("names.txt"), names)
+    fs::write(streams.join("names.txt"), names)?;
+    let mut names = String::new();
+    for (name, stream) in h264_field_pictures::fixtures() {
+        fs::write(streams.join(format!("{name}.h264")), stream.bytes())?;
+        names.push_str(name);
+        names.push('\n');
+    }
+    fs::write(streams.join("h264-names.txt"), names)
 }
 
 fn main() -> ExitCode {

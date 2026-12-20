@@ -27,8 +27,8 @@ use base64::Engine as _;
 use crate::ReportError;
 use crate::model::{
     Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement, PhotometricModel,
-    Report, RuleSetResult, Time, TimeRange, UnstatedLength, Video, ViewingCondition, Warning,
-    Window,
+    Report, RuleSetResult, StartLeftOut, Time, TimeRange, UnstatedLength, Video, ViewingCondition,
+    Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -624,6 +624,15 @@ impl Video {
     }
 }
 
+impl StartLeftOut {
+    /// What the HTML report and the terminal summary say about it, for example "the first
+    /// 0:00.44 of the video, which predicts from pictures the file does not hold, ..."
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::start_left_out_note(self)
+    }
+}
+
 impl UnstatedLength {
     /// The note the HTML report gives when the selected video stream has no verified length.
     #[must_use]
@@ -1099,6 +1108,7 @@ mod tests {
                 },
                 empty_frame_slots: None,
                 unstated_length: None,
+                start_left_out: None,
             },
             ViewingCondition::Default {
                 display_width_css_px: 1920,

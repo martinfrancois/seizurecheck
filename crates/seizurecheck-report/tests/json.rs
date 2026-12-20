@@ -6,8 +6,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
     BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Number, Report,
-    ReportError, RuleSetKind, Time, UnstatedLength, Verdict, ViewingCondition, Warning,
-    WarningKind, WindowSize,
+    ReportError, RuleSetKind, StartLeftOut, Time, UnstatedLength, Verdict, ViewingCondition,
+    Warning, WarningKind, WindowSize,
 };
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk,
@@ -822,6 +822,36 @@ fn states_whether_the_file_states_no_length_and_what_a_hole_leaves_out() {
             serde_json::json!({ "missing_at_the_end": expected })
         );
     }
+}
+
+#[test]
+fn states_the_start_of_the_video_that_was_left_out() {
+    assert!(json_value(&example())["video"]["start_left_out"].is_null());
+    let given = |certain, length| {
+        let mut video = video();
+        video.start_left_out = Some(StartLeftOut { certain, length });
+        let report = Report::new(
+            "0.1.0",
+            input(),
+            video,
+            default_viewing_condition(),
+            Vec::new(),
+            vec![itu()],
+        )
+        .expect("consistent");
+        json_value(&report)["video"]["start_left_out"].clone()
+    };
+    for certain in [true, false] {
+        assert_eq!(
+            given(certain, None),
+            serde_json::json!({ "certain": certain, "length": null })
+        );
+    }
+    let length = Time::new(11, NonZeroU64::new(25).expect("above 0"));
+    assert_eq!(
+        given(true, Some(length))["length"],
+        serde_json::to_value(length).expect("a time")
+    );
 }
 
 #[test]

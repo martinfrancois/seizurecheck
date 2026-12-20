@@ -13,7 +13,8 @@ use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts};
 use crate::frame_slots::FrameSlots;
 use crate::info::{
-    Notes, PlacedFrames, PlayCount, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo,
+    Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource, UnstatedLength,
+    VideoInfo,
 };
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::picture_metadata::{
@@ -99,15 +100,47 @@ struct Loop {
 
 /// The timecode of the first frame: the one the container states, else the one the decoder read
 /// from the first frame.
-fn start_timecode(stated: Option<String>, first: &Picture) -> Option<StartTimecode> {
-    let timecode = |text, source| StartTimecode { text, source };
-    stated
-        .map(|text| timecode(text, TimecodeSource::Container))
-        .or_else(|| {
-            first
-                .timecode()
-                .map(|text| timecode(text, TimecodeSource::Stream))
-        })
+///
+/// The container's belongs to the first picture of the file. Where pictures before the first frame
+/// were left out, or may have been, it is counted on by them, and there is none when `notes` does not
+/// say how long they last. Why: `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+fn start_timecode(
+    stated: Option<String>,
+    first: &Picture,
+    notes: &Notes,
+    rate: Option<Rational>,
+) -> Option<StartTimecode> {
+    let Some(text) = stated else {
+        return first.timecode().map(|text| StartTimecode {
+            text,
+            source: TimecodeSource::Stream,
+        });
+    };
+    let text = if notes.start_left_out() || notes.start_possibly_left_out() {
+        let rate = rate?;
+        let frames = whole_frames(notes.start_left_out_length?, rate)?;
+        crate::ffi::timecode_after(&text, rate, frames)?
+    } else {
+        text
+    };
+    Some(StartTimecode {
+        text,
+        source: TimecodeSource::Container,
+    })
+}
+
+/// How many frames at `rate` last `length`. `None` when it is no whole number of them, give or take
+/// the tick by which rounding can move the difference of two times.
+fn whole_frames(length: Timestamp, rate: Rational) -> Option<u32> {
+    // One tick, one frame and the length, in the same unit.
+    let tick = u128::from(length.time_base.numerator()) * u128::from(rate.numerator);
+    let frame = u128::from(length.time_base.denominator()) * u128::from(rate.denominator);
+    let length = u128::try_from(length.pts).ok()?.checked_mul(tick)?;
+    let frames = (length + frame / 2) / frame;
+    let off = length.abs_diff(frames.checked_mul(frame)?);
+    // With frames of fewer ticks, a tick could turn one number of frames into another.
+    let rounded = off <= tick && 4 * tick <= frame;
+    (off == 0 || rounded).then_some(frames)?.try_into().ok()
 }
 
 /// A video file or an animated image, open for decoding.
@@ -229,6 +262,26 @@ fn stated_by_the_image(
         path: path.to_path_buf(),
         message: error.to_string(),
     })
+}
+
+/// Notes what the source left out of the start of its stream. An MPEG stream is read in one
+/// pass, so its source holds the whole count, and the counts never go down on a later pass.
+fn note_left_out(notes: &mut Notes, source: &Source) {
+    notes.zero_stuffing = source.zero_stuffing().or(notes.zero_stuffing);
+    let left_out = source.left_out();
+    notes.packets_before_the_first_sequence_header = left_out
+        .packets_before_the_first_sequence_header
+        .max(notes.packets_before_the_first_sequence_header);
+    notes.b_pictures_without_a_forward_reference = left_out
+        .b_pictures_without_a_forward_reference
+        .max(notes.b_pictures_without_a_forward_reference);
+    notes.last_picture_cut_short |= left_out.last_picture_cut_short;
+    notes.packets_before_the_first_random_access_picture = source
+        .left_out_before_the_first_random_access_picture()
+        .max(notes.packets_before_the_first_random_access_picture);
+    notes.leading_pictures_left_out = source
+        .leading_pictures_left_out()
+        .or(notes.leading_pictures_left_out);
 }
 
 /// What the decoder notes before the first frame: the packets without data it passed over to
@@ -397,6 +450,19 @@ impl VideoFile {
             colour,
             field_order: field_order(&first),
         };
+        let packets_without_data = source.packets_without_data();
+        let length_unstated = facts.length_unstated;
+        let mut notes = opening_notes(packets_without_data, &timing, zero_delays, length_unstated);
+        note_left_out(&mut notes, &source);
+        notes.start_left_out_length = (notes.start_left_out() || notes.start_possibly_left_out())
+            .then(|| source.time_before(first.pts))
+            .flatten()
+            .and_then(|ticks| ticks.checked_mul(clock.stored_tick()))
+            .map(|pts| Timestamp {
+                pts,
+                time_base: clock.time_base(),
+            });
+        let start_timecode = start_timecode(facts.timecode, &picture, &notes, facts.frame_rate);
         let info = VideoInfo {
             animated_image: animated.is_some(),
             container: facts.container,
@@ -425,10 +491,8 @@ impl VideoFile {
             display_matrix: source.display_matrix(),
             container_crop: facts.container_crop,
             play_count: plays,
-            start_timecode: start_timecode(facts.timecode, &picture),
+            start_timecode,
         };
-        let packets_without_data = source.packets_without_data();
-        let length_unstated = facts.length_unstated;
         let mut file = Self {
             exact_source_timestamps,
             path,
@@ -451,7 +515,7 @@ impl VideoFile {
             decoded_pictures: 0,
             pass_frames: 0,
             looping: None,
-            notes: opening_notes(packets_without_data, &timing, zero_delays, length_unstated),
+            notes,
             delays: timing.exact(),
             shown,
             slots: None,
@@ -776,16 +840,7 @@ impl VideoFile {
             let without_data = source.packets_without_data();
             let picture = source.next_picture();
             self.notes.packets_without_data += source.packets_without_data() - without_data;
-            // An MPEG stream is read in one pass, so its source holds the whole count.
-            self.notes.zero_stuffing = source.zero_stuffing().or(self.notes.zero_stuffing);
-            let left_out = source.left_out();
-            self.notes.packets_before_the_first_sequence_header = left_out
-                .packets_before_the_first_sequence_header
-                .max(self.notes.packets_before_the_first_sequence_header);
-            self.notes.b_pictures_without_a_forward_reference = left_out
-                .b_pictures_without_a_forward_reference
-                .max(self.notes.b_pictures_without_a_forward_reference);
-            self.notes.last_picture_cut_short |= left_out.last_picture_cut_short;
+            note_left_out(&mut self.notes, source);
             match picture.map_err(|fault| stopped(frames, fault))? {
                 Some(picture) => return self.frame(&picture, discard),
                 None if self.repeat()? => {}
@@ -956,3 +1011,31 @@ impl Iterator for VideoFile {
 }
 
 impl std::iter::FusedIterator for VideoFile {}
+
+#[cfg(test)]
+mod tests {
+    use seizurecheck_core::frame::{TimeBase, Timestamp};
+
+    use super::whole_frames;
+    use crate::info::Rational;
+
+    #[test]
+    fn a_length_is_a_number_of_frames_give_or_take_a_tick() {
+        let frames = |pts, (numerator, denominator), rate: (i32, i32)| {
+            let time_base = TimeBase::new(numerator, denominator).expect("a time base");
+            whole_frames(
+                Timestamp { pts, time_base },
+                Rational::new(rate).expect("a rate"),
+            )
+        };
+        assert_eq!(frames(10_800, (1, 90_000), (25, 1)), Some(3));
+        // Three frames at 29.97 a second are 100.1 ms.
+        assert_eq!(frames(100, (1, 1000), (30_000, 1001)), Some(3));
+        assert_eq!(frames(101, (1, 1000), (30_000, 1001)), Some(3));
+        assert_eq!(frames(102, (1, 1000), (30_000, 1001)), None);
+        assert_eq!(frames(5_400, (1, 90_000), (25, 1)), None);
+        // A tick of a third of a frame says no number of frames unless it is exact.
+        assert_eq!(frames(4, (1, 75), (25, 1)), None);
+        assert_eq!(frames(3, (1, 75), (25, 1)), Some(1));
+    }
+}

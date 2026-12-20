@@ -3298,6 +3298,9 @@ fn what_was_left_out_of_a_cut_mpeg_recording_is_an_interpretation_of_every_verdi
              player shows it before the last frame analysed.",
         ),
     ];
+    // The first packet states a time three frames before the first frame analysed.
+    let length = &json(&output)["video"]["start_left_out"]["length"];
+    assert_eq!(length["seconds"], 0.12, "{length}");
     for entry in json(&output)["rule_sets"].as_array().expect("a list") {
         let interpretations = entry["interpretations"]
             .as_array()
@@ -3312,6 +3315,47 @@ fn what_was_left_out_of_a_cut_mpeg_recording_is_an_interpretation_of_every_verdi
             assert_eq!(found["title"], title);
         }
     }
+}
+
+#[test]
+fn what_was_left_out_of_an_h264_recording_that_starts_inside_a_stream_is_said() {
+    let fixture = fixture("h264-open-groups-cut-inside.ts");
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture.as_os_str()]);
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    for entry in json(&output)["rule_sets"].as_array().expect("a list") {
+        let ids = interpretation_ids(entry);
+        for id in [
+            "start-before-the-first-random-access-picture-left-out",
+            "leading-pictures-left-out",
+        ] {
+            assert!(
+                ids.iter().any(|found| found == id),
+                "{}: {ids:?}",
+                entry["id"]
+            );
+        }
+    }
+
+    let length = &json(&output)["video"]["start_left_out"]["length"];
+    assert_eq!(length["seconds"], 0.44, "{length}");
+
+    let output = seizurecheck([fixture.as_os_str()]);
+    let summary = stdout(&output)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        summary.contains(
+            "Left out the first 0:00.44 of the video, which predicts from pictures the file does \
+             not hold, as in a recording cut out of a longer stream. The verdicts say nothing \
+             about it. They cover the frames after it, and the times count from the first of those."
+        ),
+        "{summary}"
+    );
 }
 
 #[test]

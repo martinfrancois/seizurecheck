@@ -16,6 +16,11 @@ neither do the messages of FFmpeg's own video decoders while a file opens, when 
 starts inside a sequence and seizurecheck leaves out the packets they are about. Narrowed by
 [ADR 0202](0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md): AV1 is
 decoded in strict mode, and damage in the coded data of most other codecs leaves no sign.
+Narrowed by [ADR 0443](0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md): when the H.264 or HEVC video of a
+file starts inside a longer stream, the messages of FFmpeg's own video decoders and parser while
+the file opens that a packet names a picture parameter set they do not hold, or gave no picture,
+do not end the decoding either, and neither do three messages about reference pictures from before
+the first random access picture of such an H.264 stream.
 
 ## Context and Problem Statement
 
