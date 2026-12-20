@@ -335,6 +335,21 @@ pub(super) const SDR_VIDEO_ON_A_BT1886_DISPLAY: Interpretation = Interpretation 
     applies_to: Findings::EVERY_FAILURE,
 };
 
+/// The Trace proposal names the BT.1886 display for SDR television itself. What it leaves open
+/// is whether a file with a television transfer function is SDR television or content for a
+/// computer, which its sRGB reference covers. The sRGB curve finds more of the dark flashes and
+/// fewer of those near white, so neither reading fails fewer videos, see
+/// `docs/adr/0452-trace-names-its-reading-of-sdr-video-as-television.md`.
+pub(super) const SDR_VIDEO_IS_TELEVISION_ON_A_BT1886_DISPLAY: Interpretation = Interpretation {
+    id: "sdr-video-is-television-on-a-bt1886-display",
+    summary: "The proposal gives sRGB content and SDR television a reference luminance each and does not say which applies to a file that may play on a computer or on a television. SDR video, whose transfer function is that of BT.709, BT.601 or BT.2020, is read as SDR television and measured on the BT.1886 display the proposal names for it, with white at 200 cd/m2 and black at 0. On the sRGB curve the same file would fail more flashes between dark greys and fewer near white.",
+    applied_reading: "SDR video is SDR television, on the BT.1886 display",
+    record: "docs/adr/0452-trace-names-its-reading-of-sdr-video-as-television.md",
+    relied_on: ReliedOn::SdrVideoContent,
+    lenient: Lenient::NoLenientReading,
+    applies_to: Findings::EVERY_FAILURE,
+};
+
 pub(super) const SDR_VIDEO_ON_THE_OFCOM_TABLE: Interpretation = Interpretation {
     id: "sdr-video-on-the-ofcom-table",
     summary: "SDR video is measured with a curve fitted to the voltage table of the Ofcom Guidance Notes, Section 2, Annex 1.",

@@ -3,9 +3,10 @@
 //! Ofcom's voltage table, so the same code values can be a flash under one
 //! rule set and not under another.
 
+use seizurecheck_core::rule_set::TRACE_2024;
 use seizurecheck_testgen::ColourEncoding;
 
-use crate::support::{ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, grey, toggling};
+use crate::support::{ALL_FAIL, ALL_PASS, Fail, Pass, Verdicts, Video, analyse, grey, toggling};
 
 /// A transition on Ofcom's table and none on a BT.1886 display.
 const ONLY_OFCOMS_TABLE: Verdicts = [Pass, Fail, Pass, Fail, Pass];
@@ -87,4 +88,41 @@ fn ten_bit_darker_state_around_160_cd_m2() {
     assert_eq!(flashing(10, 862, 940), ONLY_BT1886);
     // White is a Michelson contrast of 0.110 above 160.37 cd/m2.
     assert_eq!(flashing(10, 863, 940), ONLY_TRACE);
+}
+
+/// The Trace proposal gives sRGB content and SDR television a reference luminance each and does
+/// not say which one a BT.709 file has. The whole frame changes every 3 frames at 25 frames a
+/// second for 3 seconds between black and a signal at 0.361 of the range: 17.31 cd/m2 on the
+/// BT.1886 display and 21.40 cd/m2 on the sRGB curve, either side of the 20 cd/m2 the proposal
+/// asks for. The verdict on the BT.709 file names the reading it rests on, see
+/// `docs/adr/0452-trace-names-its-reading-of-sdr-video-as-television.md`.
+#[test]
+fn trace_names_the_television_reading_of_sdr_video() {
+    const TELEVISION: &str = "sdr-video-is-television-on-a-bt1886-display";
+    let changes: Vec<usize> = (3..75).step_by(3).collect();
+    let trace = |colour_encoding, black, signal| {
+        let video = Video {
+            width: 4,
+            height: 4,
+            bit_depth: 8,
+            colour_encoding,
+            frame_rate: (25, 1),
+            background: grey(black),
+            area_pixels: 16,
+            colours: toggling(grey(black), grey(signal), &changes, 75),
+        };
+        let result = analyse(&video.definition(), &[TRACE_2024])
+            .results
+            .remove(0);
+        let ids: Vec<&str> = result
+            .interpretations
+            .iter()
+            .map(|interpretation| interpretation.id)
+            .collect();
+        (result.verdict, ids.contains(&TELEVISION))
+    };
+    // Narrow range: code 95 is (95 - 16) / 219 of the range.
+    assert_eq!(trace(ColourEncoding::Bt709Video, 16, 95), (Pass, true));
+    // Full range: code 92 is 92 / 255 of the range, the same signal to 3 decimal places.
+    assert_eq!(trace(ColourEncoding::Srgb, 0, 92), (Fail, false));
 }
