@@ -321,6 +321,118 @@ fn close(a: u32, b: u32) -> bool {
     difference <= CHAIN_PERIOD_UNITS.max(numerator * a.max(b) / denominator)
 }
 
+/// Whether a chain of mean period `period`, in 1/16 pixel, lies inside the band whose shortest
+/// period is `finest`, in 1/256 pixel. The mean is rounded down, so the test adds the 1/16 back.
+fn in_band(period: u32, finest: u64) -> bool {
+    (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(period) + 1) > finest
+}
+
+/// Whether the chain along columns takes the place of the one along rows as a pixel's primary
+/// direction, from their periods and whether each lies inside the band. The shorter period takes
+/// it, the one along rows on a tie, except where one of the two is finer than the band and the
+/// other lies in it: then the one finer than the band yields to the one in it. Rows that lie a
+/// pixel or two apart alternate along the column at a stripe's edge, finer than the band, and
+/// that pixel still belongs to the stripes along the row, see
+/// `docs/adr/0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md`.
+const fn columns_take_over(
+    (rows, rows_in_band): (u32, bool),
+    (columns, columns_in_band): (u32, bool),
+) -> bool {
+    if rows_in_band == columns_in_band {
+        columns < rows
+    } else {
+        columns_in_band
+    }
+}
+
+/// Whether a chain along a diagonal, of period `period`, takes the primary place from the chain
+/// that holds it, of period `current`: with a shorter period, except where the chain along rows
+/// or the one along columns yielded to the other, as [`columns_take_over`] says. Then only a
+/// diagonal finer than the band takes it. A diagonal inside the band there reads the finer of
+/// the two at a slant, as in rows half a period apart, and would make a pattern of it.
+const fn diagonal_takes_over(period: u32, current: u32, in_band: bool, yielded: bool) -> bool {
+    period < current && !(yielded && in_band)
+}
+
+/// The primary direction of a pixel and its period, from the periods of the four directions in
+/// the order of [`DIRECTIONS`], `None` where a direction has no strong chain, and whether a
+/// period lies inside the band: the shortest period, the first on a tie, except where the chain
+/// along rows and the one along columns are both strong and only one of them lies inside the
+/// band. Then the other yields, as [`columns_take_over`] says, and so does every diagonal inside
+/// the band, as [`diagonal_takes_over`] says. `None` when no direction has a strong chain.
+#[inline]
+fn primary_of<P: Copy + Ord>(
+    periods: [Option<P>; 4],
+    in_band: impl Fn(P) -> bool,
+) -> Option<(usize, P)> {
+    let mut periods = periods;
+    if let [Some(rows), Some(columns), ..] = periods {
+        let rows_in_band = in_band(rows);
+        if rows_in_band != in_band(columns) {
+            periods[usize::from(rows_in_band)] = None;
+            for diagonal in &mut periods[2..] {
+                if diagonal.is_some_and(&in_band) {
+                    *diagonal = None;
+                }
+            }
+        }
+    }
+    periods
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, period)| period.map(|period| (index, period)))
+        .min_by_key(|&(_, period)| period)
+}
+
+/// The shortest period of the band in the units of the compact samples, 1/16 pixel: a compact
+/// period lies inside the band when it is this or more. `fine_unit` is 1/256 pixel per 1/16.
+pub(super) fn compact_min_period(finest: u64, fine_unit: u64) -> u16 {
+    u16::try_from((finest / fine_unit).min(16_384)).expect("at most 16,384")
+}
+
+/// Whether, from their compact samples, the chain along rows and the one along columns are both
+/// strong and only one of them has a period of `min_period` or more, inside the band: then the
+/// other yields, as [`columns_take_over`] says.
+#[inline]
+const fn compact_yielded(rows: u16, columns: u16, min_period: u16) -> bool {
+    let strong = 1 << 15;
+    rows >= strong
+        && columns >= strong
+        && ((rows & 0x3fff) >= min_period) != ((columns & 0x3fff) >= min_period)
+}
+
+/// [`primary_of`] for the compact samples of the four directions: bit 15 marks a strong chain
+/// and the low 14 bits hold its period in 1/16 pixel. A period lies inside the band when it is
+/// `min_period` or more.
+#[inline]
+pub(super) fn compact_primary(samples: [u16; 4], min_period: u16) -> Option<(usize, u16)> {
+    let strong = 1_u16 << 15;
+    primary_of(
+        samples.map(|sample| (sample >= strong).then_some(sample & 0x3fff)),
+        |period| period >= min_period,
+    )
+}
+
+/// The rank of each of four compact samples for the choice of the primary direction in the
+/// lanes of a row: the period of a strong chain, 16,384 or more for the others. Where the chain
+/// along rows or the one along columns yields, it ranks with the others, and so does every
+/// diagonal inside the band, as [`primary_of`] says.
+#[inline]
+fn compact_ranks([rows, columns, down_right, down_left]: [u16; 4], min_period: u16) -> [u16; 4] {
+    let rank = |x: u16| (x & 0x3fff) | ((!x & 0x8000) >> 1);
+    let yielded = compact_yielded(rows, columns, min_period);
+    // A strong period ranks below 16,384 and `min_period` is at most 16,384, so a rank below
+    // `min_period` is a strong chain finer than the band. Bit 14 is set on every other rank.
+    let finer_out = |x: u16| rank(x) | (u16::from(yielded && rank(x) < min_period) << 14);
+    let inside_out = |x: u16| rank(x) | (u16::from(yielded && rank(x) >= min_period) << 14);
+    [
+        finer_out(rows),
+        finer_out(columns),
+        inside_out(down_right),
+        inside_out(down_left),
+    ]
+}
+
 /// The neighbour across the stripes of a direction, as `(columns, rows)`: the next row for rows,
 /// the next column for columns, and for a diagonal the nearest pixel straight across it, two
 /// lines over.
@@ -338,7 +450,8 @@ fn across(direction: Direction) -> (isize, isize) {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Partial {
     /// [`STRONG`], the three agreements of [`TileTests::agreeing`] for the primary direction so
-    /// far, which period [`Self::held`] holds, and the two results of the checkerboard test.
+    /// far, [`YIELDED`], whether [`Self::held`] holds the period down and to the right, and the
+    /// two results of the checkerboard test.
     bits: u8,
     /// In its low four bits, the entry of [`NEIGHBOURS`] that the pixel's neighbour before it
     /// across the stripe lies in, in the primary direction so far, plus one; 0 when there is none
@@ -346,8 +459,8 @@ pub(crate) struct Partial {
     /// [`Self::held`]'s period.
     continued_from: u8,
     /// The low 16 bits of the period of the pixel's own chain along rows until the columns come,
-    /// with [`HELD_ROWS`], then that of its own chain down and to the right until the other
-    /// diagonal comes, with [`HELD_DOWN_RIGHT`].
+    /// 0 with the high bits when it has none, as no chain has a period of 0, then that of its own
+    /// chain down and to the right until the other diagonal comes, with [`HELD_DOWN_RIGHT`].
     held: u16,
 }
 
@@ -355,9 +468,10 @@ pub(crate) struct Partial {
 const STRONG: u8 = 1;
 /// The first of three bits, one per entry of [`TileTests::agreeing`].
 const AGREEING: u8 = 1 << 1;
-/// [`Partial::held`] holds the period of the pixel's chain along rows. Only the columns read it;
-/// the bit stays set after the period down and to the right takes its place.
-const HELD_ROWS: u8 = 1 << 4;
+/// The chain along rows or the one along columns yielded to the other, as [`columns_take_over`]
+/// says, so that only a diagonal finer than the band takes the primary place, as
+/// [`diagonal_takes_over`] says. Only the columns set it.
+const YIELDED: u8 = 1 << 4;
 /// [`Partial::held`] holds the period of the pixel's chain down and to the right.
 const HELD_DOWN_RIGHT: u8 = 1 << 7;
 /// The pixel has close chains along rows and columns.
@@ -629,14 +743,10 @@ fn read_all(
                 if pairs < rule.strong_pairs {
                     continue;
                 }
-                let mut winner = 0;
-                let mut best = u32::MAX;
-                for (i, &s) in [s0, s1, s2, s3].iter().enumerate() {
-                    if s.pairs >= rule.strong_pairs && s.period() < best {
-                        best = s.period();
-                        winner = i;
-                    }
-                }
+                let periods =
+                    [s0, s1, s2, s3].map(|s| (s.pairs >= rule.strong_pairs).then_some(s.period()));
+                let (winner, _) = primary_of(periods, |period| in_band(period, rule.finest))
+                    .expect("a pixel with a strong chain");
                 let direction = DIRECTIONS[winner];
                 let plane = planes[winner];
                 let mut part = Partial::default();
@@ -711,7 +821,6 @@ fn interior_row(
     let down_left_prev = &left[first - 1..][..16];
     let down_right_col = &right[first + 1..][..16];
     let down_left_col = &left[first + 1..][..16];
-    let rank = |x: u16| (x & 0x3fff) | ((!x & 0x8000) >> 1);
     let same = |x: u16, y: u16| (x ^ y) < 16384;
     let near = |v: u16, a: u16, b: u16| {
         if v != 0 {
@@ -733,17 +842,18 @@ fn interior_row(
             (v != 0) & (w != 0) & close(u32::from(a), u32::from(b))
         }
     };
+    let ranks: [[u16; 4]; 16] =
+        core::array::from_fn(|i| compact_ranks([row[i], col[i], dr[i], dl[i]], min_period));
     let mut best = [0u16; 16];
     for i in 0..16 {
-        best[i] = rank(row[i])
-            .min(rank(col[i]))
-            .min(rank(dr[i]).min(rank(dl[i])));
+        let [a, b, c, d] = ranks[i];
+        best[i] = a.min(b).min(c.min(d));
     }
     let active = bits(|i| best[i] < 16384);
     let fine = active & bits(|i| best[i] >= min_period);
-    let use_a = active & bits(|i| rank(row[i]) == best[i]);
-    let use_b = (active ^ use_a) & bits(|i| rank(col[i]) == best[i]);
-    let use_c = (active ^ use_a ^ use_b) & bits(|i| rank(dr[i]) == best[i]);
+    let use_a = active & bits(|i| ranks[i][0] == best[i]);
+    let use_b = (active ^ use_a) & bits(|i| ranks[i][1] == best[i]);
+    let use_c = (active ^ use_a ^ use_b) & bits(|i| ranks[i][2] == best[i]);
     let use_d = active ^ use_a ^ use_b ^ use_c;
     let ordinary = (use_a & bits(|i| same(row[i], row_next[i])))
         | (use_b & bits(|i| same(col[i], col_next[i])))
@@ -789,18 +899,9 @@ fn count_compact_pixel(
     let pixel = row * width + col;
     let [horizontal, vertical, down_right, down_left] = planes.each_ref().map(|plane| plane[pixel]);
     let strong = 1u16 << 15;
-    let mut best = u32::MAX;
-    let mut dir = 0;
-    for (index, sample) in [horizontal, vertical, down_right, down_left]
-        .into_iter()
-        .enumerate()
-    {
-        let period = u32::from(sample & 0x3fff);
-        if sample >= strong && period < best {
-            best = period;
-            dir = index;
-        }
-    }
+    let min_period = compact_min_period(rule.finest, fine_unit);
+    let (dir, best) = compact_primary([horizontal, vertical, down_right, down_left], min_period)
+        .map_or((0, u32::MAX), |(dir, period)| (dir, u32::from(period)));
     test.strong += 1;
     if (u64::from(best) + 1) * fine_unit > rule.finest {
         test.fine += 1;
@@ -884,11 +985,6 @@ fn interior_tile_16x16(
     clear_presence: bool,
 ) {
     #[inline]
-    fn rank_i16(x: u16) -> i16 {
-        ((x & 0x3fff) | ((!x & 0x8000) >> 1)) as i16
-    }
-
-    #[inline]
     fn same_u8(x: u16, y: u16) -> u8 {
         u8::from((x ^ y) < 16384)
     }
@@ -968,10 +1064,8 @@ fn interior_tile_16x16(
         let mut any_a = 0_u8;
         let mut any_b = 0_u8;
         for i in 0..16 {
-            let a = rank_i16(r_sl[i]);
-            let b = rank_i16(c_sl[i]);
-            let c = rank_i16(dr_sl[i]);
-            let d = rank_i16(dl_sl[i]);
+            let [a, b, c, d] = compact_ranks([r_sl[i], c_sl[i], dr_sl[i], dl_sl[i]], min_period)
+                .map(|rank| rank as i16);
             let mn = a.min(b).min(c.min(d));
             rr[i] = a;
             cr[i] = b;
@@ -1435,10 +1529,9 @@ struct StrongRun {
 fn tile_continued_from(
     planes: &[Vec<u16>; 4],
     tiles: Tiles,
-    width: usize,
-    height: usize,
-    tile_row: usize,
-    tile_col: usize,
+    (width, height): (usize, usize),
+    (tile_row, tile_col): (usize, usize),
+    min_period: u16,
 ) -> [u64; NEIGHBOURS.len()] {
     let mut cf = [0_u64; NEIGHBOURS.len()];
     let r0 = tile_row * tiles.side;
@@ -1455,20 +1548,9 @@ fn tile_continued_from(
             }
             let p = base + col;
             let samples = [planes[0][p], planes[1][p], planes[2][p], planes[3][p]];
-            if (samples[0] | samples[1] | samples[2] | samples[3]) < strong {
+            let Some((dir, _)) = compact_primary(samples, min_period) else {
                 continue;
-            }
-            let mut best = u32::MAX;
-            let mut dir = 0_usize;
-            for (idx, s) in samples.into_iter().enumerate() {
-                if s >= strong {
-                    let per = u32::from(s & 0x3fff);
-                    if per < best {
-                        best = per;
-                        dir = idx;
-                    }
-                }
-            }
+            };
             let (dx, dy) = across(DIRECTIONS[dir]);
             if let Some((bcol, brow)) = col
                 .checked_add_signed(-dx)
@@ -1507,8 +1589,8 @@ fn compute_compact_tile_role(
     tile_kept: &[(bool, bool)],
     planes: &[Vec<u16>; 4],
     tiles: Tiles,
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
+    min_period: u16,
 ) -> TileRole {
     match (is_coherent, is_two_dir) {
         (true, false) => TileRole::Pattern,
@@ -1533,10 +1615,9 @@ fn compute_compact_tile_role(
                     let cf = tile_continued_from(
                         planes,
                         tiles,
-                        width,
-                        height,
-                        t / tiles.columns,
-                        t % tiles.columns,
+                        (width, height),
+                        (t / tiles.columns, t % tiles.columns),
+                        min_period,
                     );
                     let best = cands[..cand_len]
                         .iter()
@@ -1642,8 +1723,8 @@ pub(super) fn compact_roles_and_dropped(
             &scratch.tile_kept,
             planes,
             tiles,
-            width,
-            height,
+            (width, height),
+            min_period,
         );
         if tile_role == TileRole::Dropped {
             dropped.either += own.fine;
@@ -1788,8 +1869,8 @@ pub(super) fn compact_roles_and_dropped_incremental(
             &scratch.tile_kept,
             planes,
             tiles,
-            width,
-            height,
+            (width, height),
+            min_period,
         );
         if tile_role == TileRole::Dropped {
             dropped.either += own.fine;
@@ -2128,21 +2209,41 @@ impl MapOutput<'_> {
     }
 }
 
+/// Writes a stripe of a strong run into the map pixel `cur`, which keeps the most pairs and the
+/// stripe of the primary direction. `yielded` says whether the chain along rows or the one along
+/// columns yielded at the pixel, as [`primary_of`] says. Only a diagonal asks it, and only where
+/// that decides.
 #[inline]
 fn write_map_pixel(
     cur: &mut MapPixel,
     pairs: u8,
     flags: u8,
-    to_start: u16,
-    to_end: u16,
+    (to_start, to_end): (u16, u16),
     period: impl Into<u32>,
+    finest: u64,
+    yielded: impl FnOnce() -> bool,
 ) {
     let period = period.into();
     if cur.pairs == 0 {
         *cur = MapPixel::new(pairs, flags, to_start, to_end, period);
     } else {
         cur.pairs = cur.pairs.max(pairs);
-        if period < cur.period() {
+        // The runs come direction by direction, so a stripe written before the columns is one
+        // along rows.
+        let takes_over = match flags & DIRECTION_BITS {
+            0 => period < cur.period(),
+            1 => columns_take_over(
+                (cur.period(), in_band(cur.period(), finest)),
+                (period, in_band(period, finest)),
+            ),
+            // [`diagonal_takes_over`]. A shorter period inside the band than that of the rows or
+            // the columns means that the primary place is theirs and inside the band too.
+            _ => {
+                period < cur.period()
+                    && !(in_band(period, finest) && cur.primary() < 2 && yielded())
+            }
+        };
+        if takes_over {
             cur.set_stripe(flags, to_start, to_end, period);
         }
     }
@@ -2167,11 +2268,22 @@ fn emit_line_runs_clipped(
     surviving_tiles: &[u64],
     fine_unit: u64,
     finest: u64,
+    rows_and_columns: [&[u16]; 2],
     out: &mut MapOutput<'_>,
     too_fine_tiles: &mut [u64],
     any_too_fine_tile: &mut bool,
 ) {
     let dir_bits = u8::try_from(di).expect("four directions");
+    // Whether the chain along rows or the one along columns yielded at a pixel, from the compact
+    // samples, which hold every direction at once.
+    let min_period = compact_min_period(finest, fine_unit);
+    let yielded_at = |pixel: usize| {
+        compact_yielded(
+            rows_and_columns[0][pixel],
+            rows_and_columns[1][pixel],
+            min_period,
+        )
+    };
     let side = tiles.side;
     let side_is_16 = side == 16;
     let tile_cols = tiles.columns;
@@ -2210,7 +2322,13 @@ fn emit_line_runs_clipped(
                                 let to_end =
                                     u16::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
                                 write_map_pixel(
-                                    cur, run.pairs, flags, to_start, to_end, run.period,
+                                    cur,
+                                    run.pairs,
+                                    flags,
+                                    (to_start, to_end),
+                                    run.period,
+                                    finest,
+                                    || false,
                                 );
                             }
                         }
@@ -2256,9 +2374,10 @@ fn emit_line_runs_clipped(
                                         &mut buf[idx],
                                         run.pairs,
                                         flags,
-                                        to_start,
-                                        to_end,
+                                        (to_start, to_end),
                                         run.period,
+                                        finest,
+                                        || false,
                                     );
                                     idx += width;
                                 }
@@ -2270,7 +2389,13 @@ fn emit_line_runs_clipped(
                                         .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row, line.column, width);
                                     write_map_pixel(
-                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                        cur,
+                                        run.pairs,
+                                        flags,
+                                        (to_start, to_end),
+                                        run.period,
+                                        finest,
+                                        || false,
                                     );
                                 }
                             }
@@ -2325,9 +2450,10 @@ fn emit_line_runs_clipped(
                                         &mut buf[idx],
                                         run.pairs,
                                         flags,
-                                        to_start,
-                                        to_end,
+                                        (to_start, to_end),
                                         run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col + k),
                                     );
                                     idx += stride;
                                 }
@@ -2339,7 +2465,13 @@ fn emit_line_runs_clipped(
                                         .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col + k, width);
                                     write_map_pixel(
-                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                        cur,
+                                        run.pairs,
+                                        flags,
+                                        (to_start, to_end),
+                                        run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col + k),
                                     );
                                 }
                             }
@@ -2392,9 +2524,10 @@ fn emit_line_runs_clipped(
                                         &mut buf[idx],
                                         run.pairs,
                                         flags,
-                                        to_start,
-                                        to_end,
+                                        (to_start, to_end),
                                         run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col - k),
                                     );
                                     idx += stride;
                                 }
@@ -2406,7 +2539,13 @@ fn emit_line_runs_clipped(
                                         .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col - k, width);
                                     write_map_pixel(
-                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                        cur,
+                                        run.pairs,
+                                        flags,
+                                        (to_start, to_end),
+                                        run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col - k),
                                     );
                                 }
                             }
@@ -2456,11 +2595,22 @@ fn emit_line_recorded_runs_clipped(
     surviving_tiles: &[u64],
     fine_unit: u64,
     finest: u64,
+    rows_and_columns: [&[u16]; 2],
     out: &mut MapOutput<'_>,
     too_fine_tiles: &mut [u64],
     any_too_fine_tile: &mut bool,
 ) {
     let dir_bits = u8::try_from(di).expect("four directions");
+    // Whether the chain along rows or the one along columns yielded at a pixel, from the compact
+    // samples, which hold every direction at once.
+    let min_period = compact_min_period(finest, fine_unit);
+    let yielded_at = |pixel: usize| {
+        compact_yielded(
+            rows_and_columns[0][pixel],
+            rows_and_columns[1][pixel],
+            min_period,
+        )
+    };
     let side = tiles.side;
     let side_is_16 = side == 16;
     let tile_cols = tiles.columns;
@@ -2528,7 +2678,13 @@ fn emit_line_recorded_runs_clipped(
                                 let to_end =
                                     u16::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
                                 write_map_pixel(
-                                    cur, run.pairs, flags, to_start, to_end, run.period,
+                                    cur,
+                                    run.pairs,
+                                    flags,
+                                    (to_start, to_end),
+                                    run.period,
+                                    finest,
+                                    || false,
                                 );
                             }
                         }
@@ -2603,9 +2759,10 @@ fn emit_line_recorded_runs_clipped(
                                         &mut buf[idx],
                                         run.pairs,
                                         flags,
-                                        to_start,
-                                        to_end,
+                                        (to_start, to_end),
                                         run.period,
+                                        finest,
+                                        || false,
                                     );
                                     idx += width;
                                 }
@@ -2617,7 +2774,13 @@ fn emit_line_recorded_runs_clipped(
                                         .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row, line.column, width);
                                     write_map_pixel(
-                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                        cur,
+                                        run.pairs,
+                                        flags,
+                                        (to_start, to_end),
+                                        run.period,
+                                        finest,
+                                        || false,
                                     );
                                 }
                             }
@@ -2677,9 +2840,10 @@ fn emit_line_recorded_runs_clipped(
                                         &mut buf[idx],
                                         run.pairs,
                                         flags,
-                                        to_start,
-                                        to_end,
+                                        (to_start, to_end),
                                         run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col + k),
                                     );
                                     idx += stride;
                                 }
@@ -2691,7 +2855,13 @@ fn emit_line_recorded_runs_clipped(
                                         .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col + k, width);
                                     write_map_pixel(
-                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                        cur,
+                                        run.pairs,
+                                        flags,
+                                        (to_start, to_end),
+                                        run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col + k),
                                     );
                                 }
                             }
@@ -2749,9 +2919,10 @@ fn emit_line_recorded_runs_clipped(
                                         &mut buf[idx],
                                         run.pairs,
                                         flags,
-                                        to_start,
-                                        to_end,
+                                        (to_start, to_end),
                                         run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col - k),
                                     );
                                     idx += stride;
                                 }
@@ -2763,7 +2934,13 @@ fn emit_line_recorded_runs_clipped(
                                         .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col - k, width);
                                     write_map_pixel(
-                                        cur, run.pairs, flags, to_start, to_end, run.period,
+                                        cur,
+                                        run.pairs,
+                                        flags,
+                                        (to_start, to_end),
+                                        run.period,
+                                        finest,
+                                        || yielded_at((row + k) * width + col - k),
                                     );
                                 }
                             }
@@ -2922,6 +3099,7 @@ fn emit_surviving_map_into(
     {
         emit_surviving_map_from_recorded_runs(
             lines,
+            compact,
             view,
             luminance,
             width,
@@ -2960,6 +3138,7 @@ fn emit_surviving_map_into(
 )]
 fn emit_surviving_map_from_recorded_runs(
     lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
     view: PlaneView<'_>,
     luminance: &[u32],
     width: usize,
@@ -3029,6 +3208,7 @@ fn emit_surviving_map_from_recorded_runs(
                     surviving_tiles,
                     fine_unit,
                     rule.finest,
+                    [&compact[0], &compact[1]],
                     out,
                     &mut scratch.too_fine_tiles,
                     &mut any_too_fine_tile,
@@ -3190,6 +3370,7 @@ fn emit_surviving_map_from_recorded_runs(
                     surviving_tiles,
                     fine_unit,
                     rule.finest,
+                    [&compact[0], &compact[1]],
                     out,
                     &mut scratch.too_fine_tiles,
                     &mut any_too_fine_tile,
@@ -3492,6 +3673,7 @@ fn emit_surviving_map_legacy_into(
                         surviving_tiles,
                         fine_unit,
                         rule.finest,
+                        [&compact[0], &compact[1]],
                         out,
                         &mut scratch.too_fine_tiles,
                         &mut any_too_fine_tile,
@@ -3827,8 +4009,10 @@ fn read_direction<const DIRECTION: usize>(
 ///
 /// The primary direction is the one with the shortest period among those with a strong chain,
 /// the first on a tie, so a later direction takes its place only with a shorter period. The
-/// neighbours across the stripe lie in the plane of the primary direction, so they are read
-/// whenever a direction takes that place, and its agreements replace those of the one before.
+/// columns settle with the rows first, as [`columns_take_over`] says, and the diagonals then
+/// take the place as [`diagonal_takes_over`] says. The neighbours across the stripe lie in the
+/// plane of the primary direction, so they are read whenever a direction takes that place, and
+/// its agreements replace those of the one before.
 #[expect(
     clippy::inline_always,
     reason = "inlined into the loop of each direction, the steps of the other directions drop out: \
@@ -3846,18 +4030,36 @@ fn read_pixel(
     (map, partial): (&mut MapPixel, &mut Partial),
 ) {
     map.pairs = map.pairs.max(chain.pairs);
+    let first_strong = partial.bits & STRONG == 0;
+    let strong = chain.pairs >= rule.strong_pairs;
+    let period = chain.period();
+    let period_in_band = in_band(period, rule.finest);
+    // Before the columns only the rows come, so a strong chain read so far is the one along rows.
+    let current = (map.period(), in_band(map.period(), rule.finest));
     match direction {
-        Direction::Rows => hold(partial, HELD_ROWS, weak_period(chain)),
+        Direction::Rows => hold(partial, 0, weak_period(chain)),
         Direction::Columns => {
-            if crossing(held(*partial, HELD_ROWS), weak_period(chain)) {
+            if crossing(held_rows(*partial), weak_period(chain)) {
                 partial.bits |= ROWS_AND_COLUMNS;
+            }
+            if strong && !first_strong && current.1 != period_in_band {
+                partial.bits |= YIELDED;
             }
         }
         Direction::DownRight => hold(partial, HELD_DOWN_RIGHT, weak_period(chain)),
         Direction::DownLeft => {}
     }
-    let first_strong = partial.bits & STRONG == 0;
-    if chain.pairs < rule.strong_pairs || !(first_strong || chain.period() < map.period()) {
+    let takes_over = match direction {
+        Direction::Rows => period < current.0,
+        Direction::Columns => columns_take_over(current, (period, period_in_band)),
+        Direction::DownRight | Direction::DownLeft => diagonal_takes_over(
+            period,
+            current.0,
+            period_in_band,
+            partial.bits & YIELDED != 0,
+        ),
+    };
+    if !strong || !(first_strong || takes_over) {
         return;
     }
     let mut flags = u8::try_from(direction.index()).expect("four directions");
@@ -3914,8 +4116,8 @@ fn crossing(one: Option<u32>, other: Option<u32>) -> bool {
     one.zip(other).is_some_and(|(one, other)| close(one, other))
 }
 
-/// Keeps `period` in `partial` with the bit `which` until the direction that crosses its own
-/// comes.
+/// Keeps `period` in `partial` with the bit `which`, none for the rows, until the direction that
+/// crosses its own comes.
 fn hold(partial: &mut Partial, which: u8, period: Option<u32>) {
     if let Some(period) = period {
         let [low, high, top, _] = period.to_le_bytes();
@@ -3928,8 +4130,17 @@ fn hold(partial: &mut Partial, which: u8, period: Option<u32>) {
 
 /// The period that `partial` keeps with the bit `which`, if any.
 fn held(partial: Partial, which: u8) -> Option<u32> {
-    (partial.bits & which != 0)
-        .then(|| (u32::from(partial.continued_from >> 4) << 16) | u32::from(partial.held))
+    (partial.bits & which != 0).then(|| held_period(partial))
+}
+
+/// The period of the chain along rows that `partial` keeps until the columns come, if any.
+fn held_rows(partial: Partial) -> Option<u32> {
+    Some(held_period(partial)).filter(|&period| period != 0)
+}
+
+/// The period that `partial` keeps, all 20 bits.
+fn held_period(partial: Partial) -> u32 {
+    (u32::from(partial.continued_from >> 4) << 16) | u32::from(partial.held)
 }
 
 /// The bits of [`Partial::continued_from`] that hold the top of [`Partial::held`]'s period.
@@ -4009,15 +4220,8 @@ pub(super) fn coherent_fine(
             active.push(tile);
         }
         counts[0] += 1;
-        let mut best = u32::MAX;
-        let mut dir = 0;
-        for (j, v) in raster[p].into_iter().enumerate() {
-            let period = u32::from(v & 0x3fff);
-            if v >= 32768 && period < best {
-                best = period;
-                dir = j;
-            }
-        }
+        let (dir, best) = compact_primary(raster[p], compact_min_period(rule.finest, fine_unit))
+            .map_or((0, u32::MAX), |(dir, period)| (dir, u32::from(period)));
         counts[1] += u16::from((u64::from(best) + 1) * fine_unit > rule.finest);
         let value = raster[p][dir] & 0xc000;
         let agrees = |q: usize| raster[q][dir] & 0xc000 == value;
@@ -4081,8 +4285,8 @@ pub(super) fn keeps_middle_tile(
 #[cfg(test)]
 mod tests {
     use super::{
-        Dropped, HELD_HIGH_BITS, HELD_ROWS, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, Partial,
-        SIDES, TileRole, Tiles, close, crossing, diagonal_period, held, hold,
+        Dropped, HELD_HIGH_BITS, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, Partial, SIDES, TileRole,
+        Tiles, close, crossing, diagonal_period, held_rows, hold,
     };
     use crate::bands::Bands;
     use crate::pattern::scan::Direction;
@@ -4128,14 +4332,14 @@ mod tests {
             continued_from: 3,
             ..Partial::default()
         };
-        hold(&mut partial, HELD_ROWS, Some(80_000));
-        assert_eq!(held(partial, HELD_ROWS), Some(80_000));
+        hold(&mut partial, 0, Some(80_000));
+        assert_eq!(held_rows(partial), Some(80_000));
         assert_eq!(
             partial.continued_from & !HELD_HIGH_BITS,
             3,
             "the neighbour's entry stays"
         );
-        assert!(!crossing(held(partial, HELD_ROWS), Some(51_200)));
+        assert!(!crossing(held_rows(partial), Some(51_200)));
     }
 
     #[test]
@@ -4270,12 +4474,152 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_along_rows_or_columns_finer_than_the_band_yields_to_the_one_at_right_angles() {
+        // A band whose shortest period is 783 / 256 pixel: 48 / 16 pixel lies in it, 47 / 16 not.
+        let in_band = |period: u32| super::in_band(period, 783);
+        assert!(in_band(48) && !in_band(47));
+        let primary = |periods: [Option<u32>; 4]| super::primary_of(periods, in_band);
+        // Rows a pixel apart at a stripe's edge: 2 pixels along the column, 20 along the row.
+        assert_eq!(primary([Some(320), Some(32), None, None]), Some((0, 320)));
+        assert_eq!(primary([Some(32), Some(320), None, None]), Some((1, 320)));
+        // Both in the band, or both finer than it: the shorter, the rows on a tie.
+        assert_eq!(primary([Some(320), Some(160), None, None]), Some((1, 160)));
+        assert_eq!(primary([Some(320), Some(320), None, None]), Some((0, 320)));
+        assert_eq!(primary([Some(40), Some(32), None, None]), Some((1, 32)));
+        // A chain along one of the two alone keeps the place, in the band or not.
+        assert_eq!(primary([None, Some(32), None, None]), Some((1, 32)));
+        // Where neither yields, a diagonal takes the place with a shorter period.
+        assert_eq!(
+            primary([Some(320), Some(160), Some(80), None]),
+            Some((2, 80))
+        );
+        assert_eq!(primary([Some(320), None, None, Some(80)]), Some((3, 80)));
+        // Where one yields, a diagonal finer than the band still takes it, and one inside the
+        // band yields too: it reads the finer chain at a slant.
+        assert_eq!(
+            primary([Some(320), Some(32), Some(40), None]),
+            Some((2, 40))
+        );
+        assert_eq!(
+            primary([Some(320), Some(32), None, Some(80)]),
+            Some((0, 320))
+        );
+        assert_eq!(
+            primary([Some(32), Some(320), Some(80), Some(40)]),
+            Some((3, 40))
+        );
+        assert_eq!(primary([None; 4]), None);
+    }
+
+    #[test]
+    fn the_compact_samples_settle_the_primary_place_as_the_chains_do() {
+        let strong: u16 = 1 << 15;
+        let light: u16 = 1 << 14;
+        let min_period = super::compact_min_period(783, 16);
+        assert_eq!(min_period, 48);
+        // A strong chain on a dark or a light stripe, and a light stripe of a weak one.
+        let dark = |period: u16| strong | period;
+        let lit = |period: u16| strong | light | period;
+        let weak = |period: u16| light | period;
+        let cases: [[u16; 4]; 10] = [
+            [dark(320), dark(32), 0, 0],
+            [lit(32), dark(320), 0, 0],
+            [dark(320), dark(160), 0, 0],
+            [dark(320), lit(320), 0, 0],
+            [dark(40), dark(32), weak(20), 0],
+            [dark(320), dark(32), dark(40), 0],
+            [32, dark(320), 0, lit(640)],
+            [dark(320), dark(32), dark(80), dark(50)],
+            [dark(32), dark(320), dark(47), dark(40)],
+            [dark(320), dark(160), dark(80), dark(40)],
+        ];
+        for samples in cases {
+            let periods =
+                samples.map(|sample| (sample >= strong).then_some(u32::from(sample & 0x3fff)));
+            let expected = super::primary_of(periods, |period| super::in_band(period, 783))
+                .map(|(direction, period)| (direction, u16::try_from(period).expect("14 bits")));
+            assert_eq!(
+                super::compact_primary(samples, min_period),
+                expected,
+                "{samples:?}"
+            );
+            // The lanes pick the first direction of the lowest rank.
+            let ranks = super::compact_ranks(samples, min_period);
+            let lowest = ranks.iter().copied().min().expect("four ranks");
+            let first = ranks
+                .iter()
+                .position(|&rank| rank == lowest)
+                .expect("one is lowest");
+            assert_eq!(
+                Some(first),
+                expected.map(|(direction, _)| direction),
+                "{samples:?}"
+            );
+        }
+    }
+
+    /// The frame map of one tile of 16 x 16 pixels whose rows hold the chains of [`rows_then`],
+    /// whose columns alternate every pixel with a period of 2 pixels, finer than the band, and
+    /// whose diagonal down and to the right holds chains of `period` 16ths of a pixel.
+    fn rows_columns_and_diagonal(period: u16) -> (Vec<MapPixel>, Dropped) {
+        let rows: Vec<ChainSample> = (0..256_usize)
+            .map(|pixel| ChainSample::striped(6, 320, (pixel / 16 / 4).is_multiple_of(2)))
+            .collect();
+        let diagonal: Vec<ChainSample> = (0..256_usize)
+            .map(|pixel| ChainSample::striped(6, period, (pixel % 16 / 4).is_multiple_of(2)))
+            .collect();
+        let none = vec![ChainSample::default(); 256];
+        let planes = [rows, alternating_columns(6, 32), diagonal, none];
+        let mut out = vec![MapPixel::default(); 256];
+        let rule = MapRule {
+            strong_pairs: 6,
+            finest: 835,
+            checkerboards_exempt: true,
+            dot_pitch: None,
+        };
+        let dropped = build(
+            16,
+            &planes,
+            Tiles::new(16, 16, 16),
+            rule,
+            &mut out,
+            &mut Vec::new(),
+        );
+        (out, dropped)
+    }
+
+    #[test]
+    fn a_diagonal_inside_the_band_does_not_take_the_place_from_rows_the_columns_yielded_to() {
+        // A diagonal of 5 pixels lies in the band and is shorter than the rows, but the columns
+        // yielded, so the rows keep the place.
+        let (out, dropped) = rows_columns_and_diagonal(80);
+        assert_eq!(out[0].primary(), Direction::Rows.index());
+        assert_eq!(dropped, Dropped::default());
+        // A diagonal of 2.5 pixels is finer than the band and takes the place, so the pixel
+        // leaves the pattern, as the columns' period of 2 pixels did before they yielded.
+        let (out, _) = rows_columns_and_diagonal(40);
+        assert_eq!(out[0].primary(), Direction::DownRight.index());
+        assert_eq!(out[0].pairs, 0);
+    }
+
+    #[test]
+    fn rows_that_alternate_along_the_columns_finer_than_the_band_stay_primary() {
+        // Columns of 2 pixels at every pixel, which would drop the tile as primary, as in
+        // `a_later_direction_takes_the_primary_place_only_with_a_shorter_period`.
+        let (out, dropped) = rows_then(&alternating_columns(6, 32), 6);
+        assert_eq!(out[0].primary(), Direction::Rows.index());
+        assert_eq!(out[0].pairs, 6);
+        assert_eq!(dropped, Dropped::default());
+    }
+
+    #[test]
     fn a_rule_that_asks_for_no_pairs_counts_a_direction_without_chains() {
-        // A rule may ask for chains of no pairs. Then the columns, which hold none, are strong
-        // with a period of 0 and take the primary place from the rows. A period of 0 is not
-        // fine, so the pixel leaves the pattern.
+        // A rule may ask for chains of no pairs. Then the columns and the diagonals, which hold
+        // none, are strong with a period of 0. The columns are finer than the band and yield to
+        // the rows inside it, and the diagonal down and to the right takes the primary place. A
+        // period of 0 is not fine, so the pixel leaves the pattern.
         let (out, dropped) = rows_then(&[ChainSample::default(); 256], 0);
-        assert_eq!(out[0].primary(), Direction::Columns.index());
+        assert_eq!(out[0].primary(), Direction::DownRight.index());
         assert_eq!(out[0].pairs, 0);
         assert_eq!(dropped, Dropped::default());
     }
@@ -4307,7 +4651,9 @@ mod tests {
             Tiles::new(band.tile, width, width),
             MapRule {
                 strong_pairs: 0,
-                finest: 835,
+                // A band from 7.8 pixels: the rows, with a period of 4, are finer than it, as
+                // the empty columns are, so the columns' period of 0 takes the place.
+                finest: 2_000,
                 checkerboards_exempt: true,
                 dot_pitch: None,
             },
@@ -4648,6 +4994,8 @@ mod tests {
                 }
             }
 
+            // No compact samples: no chain along rows or columns yields.
+            let none = vec![0_u16; width * height];
             // Reference direct per-pixel emission + full surviving-tile post-pass.
             let mut ref_full = vec![MapPixel::default(); width * height];
             for (dir, di, line, edges, runs) in &line_specs {
@@ -4675,7 +5023,15 @@ mod tests {
                             let to_end =
                                 u16::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
                             let cur = &mut ref_full[row * width + col];
-                            write_map_pixel(cur, run.pairs, flags, to_start, to_end, run.period);
+                            write_map_pixel(
+                                cur,
+                                run.pairs,
+                                flags,
+                                (to_start, to_end),
+                                run.period,
+                                finest,
+                                || false,
+                            );
                         }
                     }
                 }
@@ -4715,6 +5071,7 @@ mod tests {
                         &surviving,
                         fine_unit,
                         finest,
+                        [&none, &none],
                         &mut out,
                         &mut too_fine,
                         &mut any_too_fine,
@@ -4774,6 +5131,7 @@ mod tests {
                         &surviving,
                         fine_unit,
                         finest,
+                        [&none, &none],
                         &mut out,
                         &mut too_fine_b,
                         &mut any_too_fine_b,
@@ -5098,6 +5456,7 @@ mod tests {
                 let mut out_rec = MapOutput::Full(&mut rec_map0);
                 emit_surviving_map_from_recorded_runs(
                     &mut lines,
+                    &compact,
                     view,
                     lum,
                     width,
@@ -5183,6 +5542,7 @@ mod tests {
                 let mut out_rec = MapOutput::Full(&mut rec_map1);
                 emit_surviving_map_from_recorded_runs(
                     &mut lines,
+                    &compact,
                     view,
                     lum,
                     width,

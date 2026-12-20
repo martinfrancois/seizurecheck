@@ -9,6 +9,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
+use super::frame_map::compact_primary;
 use crate::bands::{BAND_ROWS, Bands};
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{CriticalDifference, ScanBound};
@@ -3253,16 +3254,11 @@ fn tile_needs_diag_weak(
             let dlv = dl[p];
             if (rv | cv | drv | dlv) >= 32768 {
                 strong += 1;
-                if !any_fine {
-                    let mut best = u16::MAX;
-                    for v in [rv, cv, drv, dlv] {
-                        if v >= 32768 {
-                            best = best.min(v & 0x3fff);
-                        }
-                    }
-                    if best >= min_fine_period {
-                        any_fine = true;
-                    }
+                if !any_fine
+                    && compact_primary([rv, cv, drv, dlv], min_fine_period)
+                        .is_some_and(|(_, period)| period >= min_fine_period)
+                {
+                    any_fine = true;
                 }
                 if rv != 0 && cv != 0 && close_checkerboard_period(rv & 0x3fff, cv & 0x3fff) {
                     rc += 1;
@@ -3312,16 +3308,10 @@ fn count_tile_fine_pixels(
             let cv = cols[p];
             let drv = dr[p];
             let dlv = dl[p];
-            if (rv | cv | drv | dlv) >= 32768 {
-                let mut best = u16::MAX;
-                for v in [rv, cv, drv, dlv] {
-                    if v >= 32768 {
-                        best = best.min(v & 0x3fff);
-                    }
-                }
-                if best >= min_fine_period {
-                    fine += 1;
-                }
+            if compact_primary([rv, cv, drv, dlv], min_fine_period)
+                .is_some_and(|(_, period)| period >= min_fine_period)
+            {
+                fine += 1;
             }
         }
     }
