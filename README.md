@@ -136,7 +136,7 @@ The evidence for each point is on
 - A verdict for each named standard and edition, never one overall "safe"
   ([ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)).
 - Each failure names the clause and the measured value against the limit, with time and place.
-- Its flash analysis gives the listed verdict on 313 of the Trace Center's 334 listed test videos
+- Its flash analysis gives the listed verdict on 317 of the Trace Center's 334 listed test videos
   ([How it was tested](#how-it-was-tested)).
 
 ### When another tool fits better
@@ -356,10 +356,10 @@ To tell:
 
 ### How it was tested
 
-- **The Trace Center's [test videos](https://github.com/traceRERC/pse-test-media).** On 313 of the 334 with listed flash verdicts, the flash
+- **The Trace Center's [test videos](https://github.com/traceRERC/pse-test-media).** On 317 of the 334 with listed flash verdicts, the flash
   analysis gives the listed verdict.
   [Reference dispositions](docs/reference-set/trace-disagreements.md) give the evidence for the
-  other 21.
+  other 17.
 - **Two broadcasts Ofcom ruled on.** The maintainer's recordings of both get the Ofcom fail that
   [bulletin 178](https://www.ofcom.org.uk/siteassets/resources/documents/about-ofcom/bulletins/broadcast-bulletins/archive/obb178/obb178.pdf?v=332668#page=5)
   and

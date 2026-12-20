@@ -2,7 +2,8 @@
 
 `pse-test-media/` is a partial copy of the Trace Center's photosensitive epilepsy test media,
 [traceRERC/pse-test-media](https://github.com/traceRERC/pse-test-media), at commit
-`ef78542aad496827f25064f57aaf13d6a741ba75` of 2026-09-09.
+[fad3a64](https://github.com/traceRERC/pse-test-media/commit/fad3a64250bc3f09df107e726fdf88dd121b0ff5)
+of 2026-12-08.
 
 - Licence: BSD-3-Clause, copyright 2025 TRACE RERC. The text is in
   [pse-test-media/LICENSE](pse-test-media/LICENSE). The rest of seizurecheck is Apache-2.0; `NOTICE`

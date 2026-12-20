@@ -75,12 +75,6 @@ struct NotMet {
 /// not the list, and `docs/research/trace-test-media.md` has the details.
 const WRONG_BACKGROUND: &str = "the definition's background leaves no transition";
 
-/// The list fails this video for an area above 25% of a 341 by 256 window.
-/// Its mask, `f011_on_341x256` or `f012_on_341x256`, has 21,282 or 21,402
-/// pixels, and a quarter of the window is 21,824. The video stays below the
-/// limit, so the mask is wrong, not the list.
-const MASK_BELOW_A_QUARTER: &str = "the mask covers less than 25% of a window";
-
 /// The list passes this video on its count. Its pattern `cr013alt` has the
 /// first pulse three frames later than the pattern the name stands for, so
 /// seven transitions span 27 frames, on an area above 25% of a window. The
@@ -141,7 +135,7 @@ const fn not_met(
 /// below fail when an entry starts to agree and when a verdict that is not
 /// listed here disagrees.
 #[rustfmt::skip]
-const NOT_MET: [NotMet; 35] = [
+const NOT_MET: [NotMet; 31] = [
     not_met("broadcast_30fps_01", "f001y033", TraceRuleSet::ItuR, CHANGE_OVER_TWO_FRAMES),
     not_met("broadcast_30fps_01", "f001y033", TraceRuleSet::Ofcom, CHANGE_OVER_TWO_FRAMES),
     not_met("broadcast_30fps_01", "f001y033", TraceRuleSet::Iso, CHANGE_OVER_TWO_FRAMES),
@@ -173,10 +167,6 @@ const NOT_MET: [NotMet; 35] = [
     not_met("trace24_30fps_inf01", "f011cr013a_f007cr013", TraceRuleSet::Trace2024, PATTERN_WITH_A_LATE_FIRST_PULSE),
     not_met("trace24_30fps_sync01", "05m70f007_05n30ff007", TraceRuleSet::Trace2024, ROWS_SWAPPED_IN_THE_LIST),
     not_met("trace24_30fps_sync01", "05m90f033_05n10f033", TraceRuleSet::Trace2024, ROWS_SWAPPED_IN_THE_LIST),
-    not_met("wcagc_30fps_area01", "f011f014", TraceRuleSet::Wcag, MASK_BELOW_A_QUARTER),
-    not_met("wcagc_30fps_area02", "f012fr014", TraceRuleSet::Wcag, MASK_BELOW_A_QUARTER),
-    not_met("wcagc_30fps_area03", "f011f005", TraceRuleSet::Wcag, MASK_BELOW_A_QUARTER),
-    not_met("wcagc_30fps_area03", "f012fr013", TraceRuleSet::Wcag, MASK_BELOW_A_QUARTER),
 ];
 
 /// One Trace test with what its list expects and what the analysis found.
@@ -652,9 +642,9 @@ fn agreement_per_set() {
     }
     let wcag = TraceRuleSet::Wcag;
     assert_eq!(agreeing("30fps_alternating_01", wcag), (16, 16));
-    assert_eq!(agreeing("wcagc_30fps_area01", wcag), (11, 12));
-    assert_eq!(agreeing("wcagc_30fps_area02", wcag), (11, 12));
-    assert_eq!(agreeing("wcagc_30fps_area03", wcag), (10, 12));
+    assert_eq!(agreeing("wcagc_30fps_area01", wcag), (12, 12));
+    assert_eq!(agreeing("wcagc_30fps_area02", wcag), (12, 12));
+    assert_eq!(agreeing("wcagc_30fps_area03", wcag), (12, 12));
     let trace = TraceRuleSet::Trace2024;
     assert_eq!(agreeing("30fps_alternating_01", trace), (16, 16));
     assert_eq!(agreeing("trace24_30fps_01", trace), (50, 54));
