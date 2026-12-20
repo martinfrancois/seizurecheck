@@ -49,12 +49,21 @@ Both field pictures must be centered. A non-zero pan-scan offset in either pictu
 extension rules out a field measurement. For 4:2:0, each field picture's `chroma_420_type`
 must match its `progressive_frame` flag so the model can assign the chroma rows to the fields.
 
+An MPEG program stream of field pictures stays measured as frames only. Its clock, from
+[ADR 0426](0426-mpeg-program-streams-time-pictures-in-display-order.md), counts frames in
+display order and checks a PES time at the first picture of each packet. Each field picture can
+start a packet with a time of its own, and that clock has no rule for checking the second
+field's time against the frame. The field pass stops at the first such frame in display order
+and names the condition. Issue 357 asks for transport streams, where each frame's PES time is
+checked as a whole, and the fixtures show those.
+
 ### Consequences
 
 * Good, because a flash confined to one field of a field-picture-coded file is measured as a
   field sample, and the report names the order the first coded field picture gives.
 * Bad, because an elementary `.m2v` stream has no container timing, so the model cannot measure
   its fields even when the stream states their order.
+* Bad, because a program stream (`.mpg`, `.vob`) of field pictures is measured as frames only.
 * Neutral, because the stored-picture measurement is unchanged.
 
 ### Confirmation
@@ -82,6 +91,12 @@ must match its `progressive_frame` flag so the model can assign the chroma rows 
   `an_elementary_field_picture_stream_without_container_timing_is_measured_as_frames_only`
   checks that a raw `.m2v` stream stays on stored frames and `fields_not_measured` explains
   which files supply timing the model reads.
+  `a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_stream` checks that
+  a program stream of field pictures keeps the verdicts of its elementary stream, measures no
+  fields and names the reason.
+- `crates/seizurecheck-decode/src/ffi/program.rs`:
+  `a_frame_coded_as_two_field_pictures_stops_the_clock_at_its_place` checks that the program
+  clock stops at such a frame in display order and not before it.
 
 ## Pros and Cons of the Options
 

@@ -1177,6 +1177,7 @@ impl Block {
             } else {
                 ChromaFieldLayout::Unknown
             },
+            field_pictures: coding.field.is_some(),
         })
     }
 
@@ -1308,6 +1309,8 @@ pub(crate) struct MpegPresentation {
     pub(crate) period: Rational,
     pub(crate) field_order: FieldOrder,
     pub(crate) chroma_field_layout: ChromaFieldLayout,
+    /// Whether the frame is coded as two field pictures.
+    pub(crate) field_pictures: bool,
 }
 
 impl MpegPresentation {
@@ -2944,6 +2947,7 @@ mod tests {
                 },
                 field_order: FieldOrder::TopFieldFirst,
                 chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
+                field_pictures: false,
             })
         );
         let other_display = Writer::after(code::EXTENSION)

@@ -3841,6 +3841,7 @@ mod tests {
             },
             field_order: FieldOrder::TopFieldFirst,
             chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
+            field_pictures: false,
         }
     }
 

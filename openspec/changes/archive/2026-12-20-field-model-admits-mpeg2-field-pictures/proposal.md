@@ -15,6 +15,10 @@ pictures. A flash confined to one field of a field-picture stream therefore went
   and verify matching field sampling and flash failures under the default CLI command.
 - Keep streams without container timing (such as raw `.m2v` elementary streams) on stored frames
   with `fields_not_measured`.
+- Keep MPEG program streams of field pictures on stored frames too. The program clock counts
+  frames, and each field picture can start a timed packet of its own.
+- Raise all six analysis versions, since a field-picture stream can now fail on a flash in its
+  fields.
 
 ## Capabilities
 
@@ -26,7 +30,10 @@ pictures. A flash confined to one field of a field-picture stream therefore went
 
 ## Impact
 
-- `crates/seizurecheck-decode/src/mpeg_video.rs` and `crates/seizurecheck-decode/src/ffi/mod.rs`
+- `crates/seizurecheck-decode/src/mpeg_video.rs`, `crates/seizurecheck-decode/src/ffi/mod.rs` and
+  `crates/seizurecheck-decode/src/ffi/program.rs`
+- the six rule sets in `crates/seizurecheck-core/src/rule_set/`, their pinned results and
+  `docs/reference-set/real-footage-results.toml`
 - `crates/seizurecheck-decode/tests/support/field_pictures.rs`, `tests/fixtures/generate.sh`,
   `tests/fixtures/README.md`, `tests/decode/presentation.rs`
 - `crates/seizurecheck-cli/tests/cli.rs` and `tests/reports.rs`

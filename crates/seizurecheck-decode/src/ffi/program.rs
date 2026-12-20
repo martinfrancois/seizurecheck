@@ -12,6 +12,10 @@ const DISAGREEMENT: &str = "a PES time disagrees with the MPEG-2 sequence rate a
 const OUT_OF_RANGE: &str = "a picture time is outside the MPEG program clock";
 const REFERENCE_OUT_OF_ORDER: &str =
     "a reference picture is out of display order in the MPEG program stream";
+/// The clock counts frames. Each of two field pictures can begin a packet of its own with a
+/// time of its own, which the clock cannot check against one time for the frame.
+const FIELD_PICTURES: &str =
+    "the field model does not read MPEG-2 frames coded as two field pictures in a program stream";
 
 /// Each group numbers its pictures in display order even when a reference
 /// picture precedes the B pictures that depend on it in the file.
@@ -137,6 +141,9 @@ impl ProgramClock {
         }
         let index = self.place(header.order())?;
         let time = self.time_of(index).ok_or(OUT_OF_RANGE)?;
+        if header.field_pictures {
+            self.stop_at(index, FieldCondition::ReadFormat, FIELD_PICTURES);
+        }
         // The derived time identifies the picture even when its PES time is wrong.
         // Let the decoder return earlier pictures before stopping at this one.
         let problem = match (ticks, pts) {
@@ -386,6 +393,19 @@ mod tests {
         clock.picture(changed, Ok(None), BASE).unwrap();
         assert_eq!(stopped(&clock, 0), None);
         assert_eq!(stopped(&clock, 1), Some(RATE_CHANGE));
+    }
+
+    #[test]
+    fn a_frame_coded_as_two_field_pictures_stops_the_clock_at_its_place() {
+        let mut clock = ProgramClock::default();
+        clock.picture(picture(Intra, 0), Ok(Some(0)), BASE).unwrap();
+        let fields = MpegPresentation {
+            field_pictures: true,
+            ..picture(Predicted, 1)
+        };
+        clock.picture(fields, Ok(None), BASE).unwrap();
+        assert_eq!(stopped(&clock, 0), None);
+        assert_eq!(stopped(&clock, 1), Some(FIELD_PICTURES));
     }
 
     #[test]

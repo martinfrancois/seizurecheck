@@ -282,6 +282,13 @@ the fields shown before it.
 - **THEN** both fail on a luminance flash in the fields
 - **AND** both keep the pattern failures found in the woven frames
 
+#### Scenario: A program stream of field pictures
+
+- **GIVEN** an MPEG-2 program stream whose frames are coded as two field pictures
+- **WHEN** the command checks it
+- **THEN** the frames get their verdict, the fields are not measured and the summary names
+  field pictures in a program stream as the reason (ADR 0414)
+
 ### Requirement: A program stream time counts only when its PES header is well formed
 
 The field model SHALL use a PES presentation time of an MPEG program stream only when the

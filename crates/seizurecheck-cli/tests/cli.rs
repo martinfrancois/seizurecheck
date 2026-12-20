@@ -1909,6 +1909,13 @@ fn a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_strea
         assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
         let report = support::json(&output);
         assert_eq!(report["video"]["duration"]["seconds"], 0.4, "{name}");
+        assert!(report.get("presentation").is_none(), "{name}");
+        if std::path::Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mpg"))
+        {
+            assert!(stdout(&output).contains("two field pictures in a program stream"));
+        }
         IDENTIFIERS.map(|id| support::rule_set(&report, id)["verdict"].clone())
     };
 

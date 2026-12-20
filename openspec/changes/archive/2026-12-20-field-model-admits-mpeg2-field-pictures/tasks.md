@@ -5,3 +5,5 @@
 - [x] 1.3 Add paired TFF and BFF one-field flash fixtures and verify matching CLI reports without a presentation override, plus TS/MXF/MOV decode checks and the raw `.m2v` timing-limit test.
 - [x] 1.4 Record ADR 0414, mark ADR 0264, ADR 0307 and ADR 0368 as narrowed, update ADR 0364's test reference and describe the timing limit in both reader guides.
 - [x] 1.5 Update `docs/README.md`, `openspec/specs/command-line/spec.md` and `openspec/specs/field-presentation/spec.md`.
+- [x] 1.6 Stop the program clock at a frame coded as two field pictures, test it in `ffi/program.rs` and the CLI, and record the limit in ADR 0414.
+- [x] 1.7 Raise all six analysis versions, update the pinned results and re-record the real-footage results.
