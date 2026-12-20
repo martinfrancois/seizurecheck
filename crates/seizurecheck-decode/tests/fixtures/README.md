@@ -591,6 +591,15 @@ These fixtures cover frame-coded MPEG-1/2 B pictures, the motion-code subset of
 every field, 16x8, dual-prime or concealment-vector path, or complete the issue's
 inventory of other unchecked macroblock values.
 
+## H.264 crops at a sequence boundary
+
+The right half of `h264-crop-full.h264` flashes five times a second for two seconds. Its left
+half stays black. The other two files start with a copy cropped to the left half, then repeat
+the pictures with the original sequence parameter set. `h264-crop-resent.h264` repeats the
+picture parameter set too. `h264-crop-old.h264` leaves it out. The two readers in
+[ADR 0460](../../../../docs/adr/0460-refuse-conflicting-h264-crops.md) disagree on whether
+the flashing half is visible in the second sequence of that file.
+
 ## What the tests do with them
 
 - The lossless files are compared sample for sample with the frames `seizurecheck-testgen` and the

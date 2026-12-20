@@ -2267,6 +2267,13 @@ impl Source {
                 }
                 // FFmpeg would decode on with a copy of an earlier frame.
                 numbers.packet(data).map_err(PacketFault::MissingFrame)?;
+                if numbers.conflicting_crop() {
+                    return Err(PacketFault::NotRead(
+                        "the H.264 picture parameter set and the replacement sequence parameter set \
+                         give different crops for this picture. Players can show different pixels. \
+                         Export the video with one picture size and crop".to_owned(),
+                    ));
+                }
                 if multi_threaded && numbers.saw_alternative_transfer() {
                     return Err(PacketFault::NotRead(
                         "H.264 alternative transfer characteristics messages require single-threaded decoding"

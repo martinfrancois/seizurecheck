@@ -83,6 +83,8 @@ struct Sequence {
     /// Whether every picture is a frame, `frame_mbs_only_flag`, or `None` when the set is cut
     /// short before it.
     frames_only: Option<bool>,
+    /// Visible luma samples, even for a progressive stream or a set without timing information.
+    visible: Option<VisiblePicture>,
     /// Absent when this set cannot describe an interlaced frame for the field model.
     presentation: Option<Presentation>,
     /// How the set describes the colours when FFmpeg made it up, which counts once a slice uses
@@ -207,7 +209,9 @@ pub(crate) struct FrameNumbers {
     /// The description each picture parameter set bound when it was read.
     /// Replacing an SPS must not change an existing PPS: FFmpeg retains its SPS object.
     /// See docs/adr/0258-h264-picture-sets-retain-their-sequence-description.md.
-    pictures: BTreeMap<u32, Sequence>,
+    pictures: BTreeMap<u32, (u32, Sequence)>,
+    /// A slice has selected a picture set whose crop disagrees with the current sequence set.
+    conflicting_crop: bool,
     /// Last reference-frame number, its bit width and whether gaps were allowed.
     previous: Option<(u32, u32, bool)>,
     picture: PacketPicture,
@@ -239,6 +243,7 @@ impl Default for FrameNumbers {
             length_size: 0,
             sequences: BTreeMap::new(),
             pictures: BTreeMap::new(),
+            conflicting_crop: false,
             previous: None,
             picture: PacketPicture::Empty,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
@@ -342,9 +347,15 @@ impl FrameNumbers {
             .hlg_over_bt2020(self.colours.first_transfer())
     }
 
+    /// Whether two readers can show different parts of a picture that a slice actually uses.
+    pub(crate) const fn conflicting_crop(&self) -> bool {
+        self.conflicting_crop
+    }
+
     /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Gap> {
         self.picture = PacketPicture::Empty;
+        self.conflicting_crop = false;
         if self.lengths && is_configuration_record(data) {
             self.configure(data);
             return Ok(());
@@ -486,7 +497,9 @@ impl FrameNumbers {
                 let Some(id) = id else {
                     return;
                 };
-                let sequence = bits.small().and_then(|id| self.sequences.get(&id).copied());
+                let sequence = bits
+                    .small()
+                    .and_then(|id| self.sequences.get(&id).map(|&set| (id, set)));
                 replace(&mut self.pictures, id, sequence);
             }
             _ => {}
@@ -593,7 +606,15 @@ impl FrameNumbers {
         let first_macroblock = bits.unsigned()?;
         let slice_type = bits.small()?;
         let picture_set = bits.unsigned()?;
-        let sequence = *self.pictures.get(&picture_set)?;
+        let &(id, sequence) = self.pictures.get(&picture_set)?;
+        // Keep reading frame numbers with FFmpeg's bound set. A decoder that resolves the
+        // same number at the slice can show different pixels. See ADR 0460.
+        if let Some(bound) = sequence.visible
+            && let Some(current) = self.sequences.get(&id).and_then(|set| set.visible)
+            && current != bound
+        {
+            self.conflicting_crop = true;
+        }
         let number = bits.take(sequence.frame_number_bits)?;
         // Only interlace-capable sets carry presentation evidence. Their
         // next bit is field_pic_flag. Two fields can share a frame number.
@@ -807,29 +828,50 @@ fn stated_ticks(bits: &mut Bits) -> Option<Ticks> {
     }
 }
 
-/// In an interlace-capable sequence a map unit spans two macroblock rows.
-/// H.264 7.4.2.1.1 gives the crop units in luma samples. Keep the stored
-/// origin so the field model knows which row comes first.
-fn interlaced_raster(
-    width_minus_one: u32,
-    height_minus_one: u32,
-    chroma: u32,
-    [left, right, top, bottom]: [u32; 4],
-) -> Option<(u32, u32)> {
-    if left != 0 || top != 0 {
-        return None;
+/// Half-open bounds in luma samples. Crops of equal size may select different columns or rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VisiblePicture {
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+}
+
+impl VisiblePicture {
+    /// H.264 7.4.2.1.1 expresses horizontal and vertical offsets in chroma-dependent units.
+    /// A map unit covers twice as many rows when the sequence permits fields.
+    fn from_crop(
+        width_minus_one: u32,
+        height_minus_one: u32,
+        chroma: u32,
+        frames_only: bool,
+        [left, right, top, bottom]: [u32; 4],
+    ) -> Option<Self> {
+        let rows = if frames_only { 1 } else { 2 };
+        let (across, down) = match chroma {
+            0 | 3 => (1, rows),
+            1 => (2, 2 * rows),
+            2 => (2, rows),
+            _ => return None,
+        };
+        let width = width_minus_one.checked_add(1)?.checked_mul(16)?;
+        let height = height_minus_one.checked_add(1)?.checked_mul(16 * rows)?;
+        let left = left.checked_mul(across)?;
+        let top = top.checked_mul(down)?;
+        let right = width.checked_sub(right.checked_mul(across)?)?;
+        let bottom = height.checked_sub(bottom.checked_mul(down)?)?;
+        (left < right && top < bottom).then_some(Self {
+            left,
+            top,
+            right,
+            bottom,
+        })
     }
-    let (across, down) = match chroma {
-        0 | 3 => (1, 2), // monochrome or 4:4:4
-        1 => (2, 4),     // 4:2:0
-        2 => (2, 2),     // 4:2:2
-        _ => return None,
-    };
-    let width = width_minus_one.checked_add(1)?.checked_mul(16)?;
-    let height = height_minus_one.checked_add(1)?.checked_mul(32)?;
-    let width = width.checked_sub(right.checked_mul(across)?)?;
-    let height = height.checked_sub(bottom.checked_mul(down)?)?;
-    (width > 0 && height > 0).then_some((width, height))
+
+    /// The field model requires the stored origin so it knows which row comes first.
+    fn field_raster(self) -> Option<(u32, u32)> {
+        (self.left == 0 && self.top == 0).then_some((self.right, self.bottom))
+    }
 }
 
 /// What a sequence parameter set says about showing its frames, from the fields after
@@ -852,6 +894,8 @@ fn usability(bits: &mut Bits, sequence: &mut Sequence, chroma: u32) -> Option<Us
             *offset = bits.unsigned()?;
         }
     }
+    sequence.visible =
+        VisiblePicture::from_crop(width_minus_one, height_minus_one, chroma, frames_only, crop);
     if bits.take(1)? == 0 {
         return Some(Usability {
             colours: Description::None,
@@ -865,7 +909,7 @@ fn usability(bits: &mut Bits, sequence: &mut Sequence, chroma: u32) -> Option<Us
     if !frames_only
         && bits.left_before_stop_bit() > 0
         && let Some(period) = ticks.and_then(Ticks::h264_frame_period)
-        && let Some(raster) = interlaced_raster(width_minus_one, height_minus_one, chroma, crop)
+        && let Some(raster) = sequence.visible.and_then(VisiblePicture::field_raster)
     {
         sequence.presentation = Some(Presentation { raster, period });
     }
@@ -944,6 +988,7 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<(Sequence, u32)> {
             gaps_allowed,
             order,
             frames_only: None,
+            visible: None,
             presentation: None,
             made_up: None,
         },
@@ -1690,6 +1735,7 @@ mod tests {
             gaps_allowed: true,
             order: OrderCount::DecodingOrder,
             frames_only: None,
+            visible: None,
             presentation: None,
             made_up: None,
         };
@@ -1726,6 +1772,7 @@ mod tests {
             gaps_allowed: false,
             order: OrderCount::DecodingOrder,
             frames_only: None,
+            visible: None,
             presentation: None,
             made_up: None,
         };
@@ -1777,6 +1824,7 @@ mod tests {
             gaps_allowed: true,
             order: OrderCount::Cycle,
             frames_only: None,
+            visible: None,
             presentation: None,
             made_up: None,
         };
@@ -2440,6 +2488,25 @@ mod tests {
     }
 
     #[test]
+    fn a_crop_conflict_needs_a_slice_that_uses_the_old_picture_set() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let original = broadcast_set([0, 1, 0, 0], Some(25), false);
+        let shifted = broadcast_set([1, 0, 0, 0], Some(25), false);
+        let frame = broadcast_slice(0, None);
+        for (units, conflict) in [
+            (vec![original.clone(), picture_set(), frame.clone()], false),
+            (vec![original.clone(), frame.clone()], false),
+            (vec![shifted.clone()], false),
+            (vec![original, frame.clone()], false),
+            (vec![shifted, frame.clone()], true),
+            (vec![picture_set(), frame], false),
+        ] {
+            numbers.packet(&with_start_codes(&units)).unwrap();
+            assert_eq!(numbers.conflicting_crop(), conflict);
+        }
+    }
+
+    #[test]
     fn a_frame_uses_the_raster_and_ticks_its_picture_set_bound() {
         let mut numbers = FrameNumbers::new(&[]);
         let initial = broadcast_set([0, 0, 0, 2], Some(25), false);
@@ -2511,12 +2578,18 @@ mod tests {
 
     #[test]
     fn the_chroma_format_sets_the_crop_units_of_an_interlaced_picture() {
-        let size = |chroma| interlaced_raster(119, 33, chroma, [0, 1, 0, 2]);
+        let size = |chroma| {
+            VisiblePicture::from_crop(119, 33, chroma, false, [0, 1, 0, 2])
+                .and_then(VisiblePicture::field_raster)
+        };
         assert_eq!(size(0), Some((1919, 1084)));
         assert_eq!(size(1), Some((1918, 1080)));
         assert_eq!(size(2), Some((1918, 1084)));
         assert_eq!(size(3), Some((1919, 1084)));
-        assert_eq!(interlaced_raster(119, 33, 1, [0, 961, 0, 0]), None);
+        assert_eq!(
+            VisiblePicture::from_crop(119, 33, 1, false, [0, 961, 0, 0]),
+            None
+        );
     }
 
     #[test]
