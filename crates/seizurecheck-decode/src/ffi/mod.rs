@@ -498,6 +498,8 @@ pub(crate) struct Fault {
 pub(crate) enum OpenFault {
     /// The file cannot be read as one of the listed containers.
     Unreadable(String),
+    /// The failed operation and FFmpeg's own diagnostic.
+    Step { operation: String, message: String },
     /// The file has no video stream to decode. The text says what it has.
     NoVideo(String),
     /// The build has no decoder for the codec with this name.
@@ -520,7 +522,10 @@ impl Opening {
             Self::Settings(id) => format!("read the codec settings for {}", id.name()),
             Self::Decoder(id) => format!("start the decoder for {}", id.name()),
         };
-        OpenFault::Unreadable(format!("cannot {operation}. {message}"))
+        OpenFault::Step {
+            operation,
+            message: message.to_owned(),
+        }
     }
 }
 
@@ -1265,7 +1270,7 @@ impl Source {
     /// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
     fn check_the_opening(&mut self) -> Result<(), Fault> {
         let from_reading_ahead = self.sink.holds_only_reading_ahead();
-        let Err(mut logged) = self.check() else {
+        let Err(logged) = self.check() else {
             return Ok(());
         };
         let read = self.hold_next();
@@ -1274,7 +1279,6 @@ impl Source {
         }
         // The file is refused either way, so an error of this read changes nothing.
         self.sink.take();
-        explain_missing_index(&mut logged.message);
         let outside = self.held.first_outside();
         Err(outside.map_or(logged, |outside| self.outside(outside)))
     }
@@ -2436,23 +2440,6 @@ fn discard_all_but(input: &mut format::context::Input, kept: usize) {
     discard(input, &others);
 }
 
-/// Explain the NUT reader's search for the last timestamp once, even if it retried.
-fn explain_missing_index(message: &mut String) {
-    // On opening, FFmpeg's NUT reader looks for the last timestamp when
-    // find_and_decode_index cannot find the final index. A later seek
-    // uses the same timestamp reader and says nothing about the index.
-    if message
-        .split("; ")
-        .any(|line| line == "nut: read_timestamp failed.")
-    {
-        message.insert_str(
-            0,
-            "the final NUT index is missing or unreadable. This happens both when a recording \
-                 ends early and when it was written without an index. FFmpeg reported: ",
-        );
-    }
-}
-
 /// What went wrong in a failed call: the messages FFmpeg logged for the file, or the text of
 /// its error code when it logged none.
 fn what_failed(sink: &Sink, error: ffmpeg::Error) -> String {
@@ -3368,12 +3355,17 @@ mod tests {
     fn retries_keep_every_timestamp_error_after_one_explanation() {
         // A 64 by 64, three-frame raw NUT recording written with -write_index 0.
         let diagnostics = ["nut: read_timestamp failed."; 5].join("; ");
-        let mut message = diagnostics.clone();
-        explain_missing_index(&mut message);
+        let error = crate::DecodeError::Damaged {
+            position: crate::Position {
+                frame: 0,
+                byte: None,
+            },
+            message: diagnostics.clone(),
+        };
         assert_eq!(
-            message,
+            error.to_string(),
             format!(
-                "the final NUT index is missing or unreadable. This happens both when a \
+                "the file is damaged at frame 1: the final NUT index is missing or unreadable. This happens both when a \
                      recording ends early and when it was written without an index. \
                      FFmpeg reported: {diagnostics}"
             )
@@ -3393,9 +3385,18 @@ mod tests {
                 "cannot start the decoder for h264",
             ),
         ] {
+            let OpenFault::Step { operation, message } = step.failed("Invalid argument") else {
+                panic!("the failure must name the operation");
+            };
+            assert_eq!(message, "Invalid argument");
+            let error = crate::DecodeError::OpenStep {
+                path: PathBuf::from("clip.mp4"),
+                operation,
+                message,
+            };
             assert_eq!(
-                step.failed("Invalid argument"),
-                OpenFault::Unreadable(format!("{reason}. Invalid argument"))
+                error.to_string(),
+                format!("cannot open the file: {reason}. Invalid argument")
             );
         }
     }

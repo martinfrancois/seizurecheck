@@ -170,6 +170,11 @@ fn open_source(
             path: path.to_path_buf(),
             message,
         },
+        OpenFault::Step { operation, message } => DecodeError::OpenStep {
+            path: path.to_path_buf(),
+            operation,
+            message,
+        },
         OpenFault::NoVideo(reason) => DecodeError::NoVideoStream { reason },
         OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
         OpenFault::Stopped(fault) => stopped(0, fault),

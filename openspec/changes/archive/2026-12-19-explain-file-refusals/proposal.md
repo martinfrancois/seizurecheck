@@ -17,3 +17,6 @@ what to check. Do not infer how the file was made from an ambiguous error.
 ## Impact
 
 Error messages change. The same files get verdicts and the command keeps its exit codes.
+
+Library callers that handle errors while reading stream details, reading codec settings
+or starting the decoder should match `DecodeError::OpenStep` alongside `DecodeError::Open`.

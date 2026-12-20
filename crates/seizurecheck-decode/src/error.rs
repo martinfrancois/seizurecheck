@@ -177,6 +177,15 @@ pub enum DecodeError {
         /// What went wrong, in the words of the operating system or of FFmpeg.
         message: String,
     },
+    /// The reader identified the container but failed while opening the video stream.
+    OpenStep {
+        /// The path that was asked for.
+        path: PathBuf,
+        /// What the reader was trying to do.
+        operation: String,
+        /// What FFmpeg reported.
+        message: String,
+    },
     /// The file has no video to analyse.
     NoVideoStream {
         /// What the file has instead.
@@ -286,6 +295,19 @@ fn opening_reason(message: &str) -> Option<&'static str> {
 }
 
 fn damage_reason(message: &str) -> Option<&'static str> {
+    // One damaged picture can produce several diagnostics. Show one reason and
+    // keep every diagnostic in its original order.
+    let mut lines = message.split("; ");
+    if lines
+        .clone()
+        .any(|line| line.starts_with("flv: Missing AMF_END_OF_OBJECT "))
+    {
+        return Some("the FLV metadata has no end marker");
+    }
+    lines.find_map(diagnostic_reason)
+}
+
+fn diagnostic_reason(message: &str) -> Option<&'static str> {
     match message {
         "nut: read_timestamp failed." => Some("the reader cannot find the time of a NUT packet"),
         "the container marks the packet as corrupt" => {
@@ -311,6 +333,9 @@ fn damage_reason(message: &str) -> Option<&'static str> {
         }
         _ if message.starts_with("apng: CRC mismatch in chunk") => {
             Some("a block of PNG data fails its checksum")
+        }
+        _ if message.starts_with("flv: Keyframe index parsing failed") => {
+            Some("the reader cannot read the index of keyframes in the FLV metadata")
         }
         _ if message.starts_with("flv: AMF_DATA_TYPE_STRING parsing failed") => {
             Some("the reader cannot read a string in the FLV metadata")
@@ -342,6 +367,14 @@ impl fmt::Display for DecodeError {
             Self::Open { message, .. } => {
                 formatter.write_str("cannot open the file: ")?;
                 explain(formatter, opening_reason(message), message)
+            }
+            Self::OpenStep {
+                operation, message, ..
+            } => {
+                write!(
+                    formatter,
+                    "cannot open the file: cannot {operation}. {message}"
+                )
             }
             Self::NoVideoStream { reason } => write!(formatter, "no video to analyse: {reason}"),
             Self::UnsupportedCodec { codec } => {
@@ -376,6 +409,22 @@ impl fmt::Display for DecodeError {
             }
             Self::Damaged { position, message } => {
                 write!(formatter, "the file is damaged {position}: ")?;
+                // Before the first packet, the NUT reader calls find_duration
+                // when find_and_decode_index cannot read the final index. A
+                // later seek uses the same timestamp reader (ADR 0234).
+                if position.frame == 0
+                    && position.byte.is_none()
+                    && message
+                        .split("; ")
+                        .any(|line| line == "nut: read_timestamp failed.")
+                {
+                    return write!(
+                        formatter,
+                        "the final NUT index is missing or unreadable. This happens both when a \
+                         recording ends early and when it was written without an index. \
+                         FFmpeg reported: {message}"
+                    );
+                }
                 explain(formatter, damage_reason(message), message)
             }
             Self::NotRead { position, reason }
