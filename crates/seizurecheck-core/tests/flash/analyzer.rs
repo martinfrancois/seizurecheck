@@ -390,10 +390,11 @@ fn sdr_video_lists_the_display_each_rule_set_assumes() {
         interpretation_ids(&video, &WCAG_2_3_1)[0],
         "sdr-video-on-a-bt1886-display"
     );
-    // The proposal names the BT.1886 display itself, so nothing is assumed.
+    // The proposal names the BT.1886 display for SDR television itself, but not that a file
+    // with a television transfer function is SDR television.
     assert_eq!(
         interpretation_ids(&video, &TRACE_2024)[0],
-        "transition-within-66-ms"
+        "sdr-video-is-television-on-a-bt1886-display"
     );
 }
 
@@ -442,6 +443,7 @@ fn hdr_content_lists_its_display_and_the_hdr_rule_of_each_rule_set() {
             for sdr in [
                 "srgb-content-on-a-200-cd-m2-screen",
                 "sdr-video-on-a-bt1886-display",
+                "sdr-video-is-television-on-a-bt1886-display",
                 "sdr-video-on-the-ofcom-table",
                 "gamma-2-2-content-on-a-gamma-2-2-display",
                 "gamma-2-2-content-on-the-ofcom-table",

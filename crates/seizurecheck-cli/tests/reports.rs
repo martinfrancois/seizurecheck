@@ -700,9 +700,10 @@ fn colour_chunks(path: &Path) -> (Vec<String>, Option<u32>) {
 }
 
 /// Every interpretation that names the display one kind of content is measured on.
-const DISPLAY_INTERPRETATIONS: [&str; 10] = [
+const DISPLAY_INTERPRETATIONS: [&str; 11] = [
     "srgb-content-on-a-200-cd-m2-screen",
     "sdr-video-on-a-bt1886-display",
+    "sdr-video-is-television-on-a-bt1886-display",
     "sdr-video-on-the-ofcom-table",
     "gamma-2-2-content-on-a-gamma-2-2-display",
     "gamma-2-2-content-on-the-ofcom-table",
@@ -793,13 +794,15 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
             "{colour:?}"
         );
         // A verdict lists the display of its own kind of content and of no other. WCAG and
-        // the Trace proposal name the sRGB curve themselves, so they list none for it, and the
-        // Trace proposal names the BT.1886 display itself. A PNG that states a gamma lists the
-        // power it states, then each display it was measured on again.
+        // the Trace proposal name the sRGB curve themselves, so they list none for it. The Trace
+        // proposal names the BT.1886 display for SDR television, and lists the reading that the
+        // television's signal is SDR television. A PNG that states a gamma lists the power it
+        // states, then each display it was measured on again.
         let srgb_screen: &[&str] = &["srgb-content-on-a-200-cd-m2-screen"];
         let png_power = "png-gamma-content-on-a-power-of-its-gamma";
         let gamma_display = "gamma-2-2-content-on-a-gamma-2-2-display";
         let television = "sdr-video-on-a-bt1886-display";
+        let trace_television = "sdr-video-is-television-on-a-bt1886-display";
         let ofcom_table = "gamma-2-2-content-on-the-ofcom-table";
         let srgb = "srgb-content-on-a-200-cd-m2-screen";
         for (id, untagged, stated_gamma) in [
@@ -819,7 +822,11 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
                 &[png_power, gamma_display, television],
             ),
             ("iso-9241-391", srgb_screen, &[png_power, ofcom_table, srgb]),
-            ("trace-2024", no_chunks, &[png_power, gamma_display]),
+            (
+                "trace-2024",
+                no_chunks,
+                &[png_power, gamma_display, trace_television],
+            ),
             (
                 "nhk-jba-2020",
                 srgb_screen,
@@ -1621,9 +1628,13 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
             serde_json::json!({ "curve": "gamma22", "peak_cd_m2": 200 }),
             "{id}"
         );
-        // The Trace proposal names the BT.1886 display itself and lists no interpretation of it.
+        // The Trace proposal names the BT.1886 display for SDR television itself, and lists the
+        // reading that the television's signal is SDR television.
         let expected: &[&str] = if id == "trace-2024" {
-            &["gamma-2-2-content-on-a-gamma-2-2-display"]
+            &[
+                "gamma-2-2-content-on-a-gamma-2-2-display",
+                "sdr-video-is-television-on-a-bt1886-display",
+            ]
         } else {
             &[
                 "gamma-2-2-content-on-a-gamma-2-2-display",
@@ -1856,6 +1867,53 @@ fn a_ycbcr_file_that_states_a_display_gamma_fails_on_the_display_that_counts_its
                 "code {transfer} {id}: {measured_with:?}"
             );
         }
+    }
+}
+
+/// The case of <https://github.com/martinfrancois/seizurecheck/issues/473>: the whole frame
+/// changes every 3 frames at 25 frames a second for 3 seconds between full-range black and the
+/// grey 92, 0.361 of the range. Tagged BT.709, the grey is 17.32 cd/m2 on the BT.1886 display the
+/// Trace proposal names for SDR television, so the proposal passes the file, and both reports
+/// name the reading that the file is SDR television. Tagged sRGB, the grey is 21.40 cd/m2 on the
+/// sRGB curve, over the 20 cd/m2 the proposal asks for, so it fails, and neither names it.
+#[test]
+fn a_trace_verdict_on_bt709_video_names_its_television_reading() {
+    const TELEVISION: &str = "sdr-video-is-television-on-a-bt1886-display";
+    let directory = scratch("a_trace_verdict_on_bt709_video_names_its_television_reading");
+    let lumas: Vec<u8> = (0..75)
+        .map(|index| if index / 3 % 2 == 0 { 0 } else { 92 })
+        .collect();
+    for (transfer, exit_code, verdict, named) in [(1, 0, "pass", true), (13, 1, "fail", false)] {
+        let video = directory.join(format!("code-{transfer}.mkv"));
+        let html_path = directory.join(format!("code-{transfer}.html"));
+        write_ycbcr_greys(&video, (160, 96), 25, &lumas, transfer);
+
+        let output = seizurecheck([
+            "--standard".as_ref(),
+            "trace-2024".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+            "--html".as_ref(),
+            html_path.as_os_str(),
+            video.as_os_str(),
+        ]);
+
+        assert_eq!(
+            output.status.code(),
+            Some(exit_code),
+            "code {transfer}: {}",
+            stderr(&output)
+        );
+        let report = json(&output);
+        let entry = rule_set(&report, "trace-2024");
+        assert_eq!(entry["verdict"], verdict, "code {transfer}");
+        assert_eq!(
+            interpretation_ids(entry).contains(&TELEVISION.to_owned()),
+            named,
+            "code {transfer}"
+        );
+        let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+        assert_eq!(html.contains(TELEVISION), named, "code {transfer}");
     }
 }
 
