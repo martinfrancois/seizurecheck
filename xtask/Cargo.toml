@@ -18,7 +18,7 @@ seizurecheck-core = { version = "=0.3.0", path = "../crates/seizurecheck-core" }
 seizurecheck-testgen = { version = "=0.3.0", path = "../crates/seizurecheck-testgen" } # x-release-please-version
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 regex = "=1.13.2"
-serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
+serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # The SHA-256 lines of the release's checksum file, beside the SHA3-256 ones.
 sha2 = { version = "=0.11.3", default-features = false }
@@ -31,7 +31,7 @@ tempfile = { version = "=3.27.0", default-features = false }
 # Converts the commit time to the UTC calendar fields of ZIP headers.
 time = { version = "=0.3.55", default-features = false }
 toml = { version = "=1.2.3", default-features = false, features = ["display", "parse", "serde", "std"] }
-yaml-rust2 = { version = "=0.13.0", default-features = false }
+yaml-rust2 = { version = "=0.13.2", default-features = false }
 # Windows release archives use DEFLATE with the flate2 backend already used for tar.gz.
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2", "time"] }
 
