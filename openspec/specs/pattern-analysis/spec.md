@@ -127,12 +127,11 @@ the frames read. ADR 0214 records this.
 
 ### Requirement: Motion sorts each tile into stationary, changing or flowing
 
-Each tile SHALL be stationary, changing or flowing by the light-dark flips of its pattern pixels
-and the moves of their stripes' ends within the last 0.5 s, and by the edges of its
-neighbourhood, as the section "Motion" of the pattern model specifies. Flowing tiles SHALL count
-toward no limit. A tile whose stripes move to and fro SHALL be changing down to a move of one
-sample, and a stripe move alone SHALL NOT make a tile flow, an interpretation that ADR 0179
-records.
+Each tile SHALL be stationary, changing or flowing by the flips, stripe movements, pulses
+and neighbourhood edges in the pattern model. A tile with enough pulse evidence SHALL be
+changing even during a pan (ADR 0455). Flowing tiles SHALL count toward no limit. A tile
+whose stripes move to and fro SHALL be changing down to one sample, and a stripe move
+alone SHALL NOT make a tile flow (ADR 0179). The window for flips and moves is 0.5 s.
 
 #### Scenario: Camera shake
 
@@ -259,7 +258,7 @@ pattern model specifies. This is an interpretation, recorded in
 ### Requirement: A pattern's motion does not depend on where it lies against the tiles
 
 A tile that holds only the first or last pixels of a pattern's stripes SHALL be changing when the
-pattern reverses in contrast or oscillates, and SHALL stay flowing when the pattern drifts, as
+pattern reverses in contrast or oscillates, and SHALL stay flowing when the pattern drifts without pulsing, as
 the section "Motion" of the pattern model specifies. These are interpretations, recorded in
 `docs/adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md` and
 `docs/adr/0177-an-end-tile-of-a-pattern-is-judged-with-the-tile-its-stripes-continue-into.md`.
@@ -469,11 +468,12 @@ full. ADR 0434 records this.
 
 ### Requirement: A stripe whose level steps one way and back within half a second pulses
 
-At width three or more, a pixel MUST use its stripe's mean interior level. At width two, use
-the mean unless their difference reaches the critical difference. An edge out of reach
-gives no level. Keep a local match, else carry a unique exact two-sample match along the scan line
-below half the period, or reset. The tile MUST count a critical step one way and back within
-0.5 s with returning pixels. ADR 0226 and ADR 0239 specify this interpretation.
+At width three or more use the mean interior level. At width two use the mean unless
+the samples differ critically. An unreachable end gives no level. Keep a local match,
+then try a unique exact two-sample match below half the period, then a larger shift
+with agreeing neighbours. Otherwise reset. The tile MUST count a critical step and
+return within 0.5 s with returning pixels, even during a pan. ADR 0226, ADR 0239 and
+ADR 0455 specify this interpretation.
 
 #### Scenario: Stripes whose light stripes pulse in place
 
@@ -996,3 +996,56 @@ carry them from the stated distance alone.
 - **THEN** its period is 1.885 cycles per degree from the nearest distance and 5.655 from the
   farthest
 - **AND** with a screen of 480 by 270 mm stated at 864 mm it has the 2.011 alone
+
+### Requirement: A larger shift needs agreement from adjacent stripes
+
+Above two samples the detector MUST match the width, direction, polarity and position in
+the stripe. The shift MUST be below half the stripe width and half the period. The current
+sample MUST match both ends in luminance and have an equal sample at the same position on
+stripes of the same width, direction and polarity two stripe widths either way. The time
+on screen MUST be tested separately from the pulse interval. ADR 0455 records this
+interpretation.
+
+#### Scenario: A pan shows a pulse across three samples of movement
+
+- **WHEN** 588 of 1920 columns show period-20 stripes that move three pixels per frame while
+  the light stripes go from 255 to 195 and back in ten frames at 15 or 30 frames per second
+- **THEN** each of the four pattern checks MUST fail for a changing pattern
+
+#### Scenario: A pan over differently lit panels with a fixed column
+
+- **WHEN** the displayed stripes move three samples per frame and pulse across more than a
+  quarter of the frame as a pan replaces part of each panel
+- **THEN** the pattern MUST count as changing with or without a fixed column beside it
+
+#### Scenario: A pulse affects only half of the patch
+
+- **WHEN** only the first 294 columns of the 588-column patch pulse at 15 frames per second
+- **THEN** the pattern checks MUST pass
+
+#### Scenario: A drift with fixed levels
+
+- **WHEN** the same stripes move three pixels per frame and stay at 255 and 20
+- **THEN** the pattern checks MUST pass
+
+#### Scenario: One stripe appears to pulse as others of different levels move past
+
+- **WHEN** the same period-20 stripes move 23 pixels per frame and the light stripes have
+  steady levels that vary along the row over ten pairs
+- **THEN** the pattern checks MUST pass
+
+#### Scenario: A drifting thin stripe has a changing peak
+
+- **WHEN** stripes in the 588-column patch have three- and four-sample peaks and a gap widens
+  as one group moves half a pixel per frame and the other moves one and a half
+- **THEN** the pattern checks MUST pass
+
+#### Scenario: A shift retains just over half a stripe
+
+- **WHEN** a stripe seven samples wide shifts three samples and all other matching conditions hold
+- **THEN** the pulse track MUST follow the stripe
+
+#### Scenario: A shift retains exactly half a stripe
+
+- **WHEN** the stripe is six samples wide instead and shifts three samples
+- **THEN** the pulse track MUST reset
