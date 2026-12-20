@@ -211,6 +211,8 @@ Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and
 - Other video files: MKV, WebM, AVI, MXF, QT, 3GP, MPEG transport streams (TS, M2TS), MPEG
   program streams (MPG, PS, VOB), FLV, ASF and WMV, Ogg, NUT, IVF and raw DV.
 - Bare H.264, HEVC, AV1 (`.obu`), MPEG-1, MPEG-2 (`.m2v`) and MPEG-4 Part 2 streams.
+- High frame rates: 100, 119.88 and 120 frames a second are tested from file to verdict
+  ([frame rates](docs/what-it-reads.md#frame-rates)).
 
 The video inside can be H.264, AVC-Intra included, HEVC, AV1, VP8, VP9, ProRes, DNxHD, DNxHR,
 MPEG-1, MPEG-2, MPEG-4 Part 2, DV, DVCPRO50, DVCPRO HD, Motion JPEG, FFV1, Theora, WMV2 or
@@ -260,7 +262,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | --- | --- | --- |
 | [Screen size](docs/reading-the-output.md#the-viewing-condition) | WCAG and the Trace proposal assume a 1920 by 1080 CSS-pixel display, the Trace Center's test video size; the summary names it ([ADR 0021](docs/adr/0021-viewing-condition-default-with-override.md)). For [content of a web page](docs/reading-the-output.md#checking-content-of-a-web-page), state the size the page shows it at, and [record what the page draws](docs/recording-web-content.md) without losing frames. | `--shown-at`, `--screen`, `--distance` |
 | [Viewing distance](docs/reading-the-output.md#the-viewing-condition) | Patterns are seen from 3 to 9 picture heights, the range published for home television; the summary names it ([ADR 0339](docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md), [ADR 0431](docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md)). | `--screen`, `--distance` |
-| [Memory](docs/reading-the-output.md#how-much-memory-the-analysis-takes) | About 2 GB at 1920 by 1080, 8 GB at 3840 by 2160; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0337](docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)). | `--memory-mb`, fewer rule sets |
+| [Memory](docs/reading-the-output.md#how-much-memory-the-analysis-takes) | About 2 GB at 1920 by 1080, 8 GB at 3840 by 2160, more above 60 frames a second; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0337](docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)). | `--memory-mb`, fewer rule sets |
 | [HDR](docs/architecture/analysis-model.md#which-display-each-rule-set-assumes) | Measures SDR, PQ and HLG in cd/m2; refuses a colour description it has no model for ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)). | |
 | [Damaged file](docs/reading-the-output.md#damaged-and-cut-files) | No verdict for damage it finds, with the reason and the place: a verdict could miss lost pictures ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)). | |
 | [Time range](docs/reading-the-output.md#checking-a-time-range) | Checks the whole file; with a range, a pass covers that range only ([ADR 0154](docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md)). | `--from`, `--to` |

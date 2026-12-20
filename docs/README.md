@@ -772,6 +772,9 @@ Platform, language and decoding:
 - [ADR 0439](adr/0439-a-raw-dv-file-has-the-frame-rate-ffmpeg-finds-on-its-frames.md): a raw DV
   file has FFmpeg's `r_frame_rate` as its frame rate, for DV25 25 or 30,000/1,001, in place of the
   60,000 frames per second FFmpeg's reader states as its average
+- [ADR 0446](adr/0446-a-rate-ffmpeg-approximated-takes-the-rate-the-codec-states.md): H.264 or
+  HEVC in Matroska, or H.264 in MXF, takes the rate its codec states where FFmpeg's reader states
+  an approximation of it, such as 29,011/242 or 120 for 120,000/1,001
 - [ADR 0213](adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md):
   each frame of MPEG-1 video in an AVI file starts one frame period after the one before, at the
   rate of its sequence header, and a file whose decoding times step by another length, or whose
