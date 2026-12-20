@@ -56,55 +56,56 @@ pub(crate) fn reading_stopping<P: AsRef<[u8]>>(
 ) -> Reading {
     initialise();
     let sink = Sink::default();
-    let _entered = sink.enter();
-    let mut parser = TraceParser::default();
+    sink.within(|| {
+        let mut parser = TraceParser::default();
 
-    let (opened, lines) = log::traced(|| open_decoder(&sink, configuration));
-    parser.absorb(None, lines);
-    let mut decoder = match opened {
-        Ok(decoder) => decoder,
-        Err(returned) => {
-            parser.record_error(None, returned);
-            let _logged = sink.take();
-            return parser.into_reading();
-        }
-    };
-    if parser.should_stop(stop_after_error_at_or_before) {
-        drop(decoder);
-        let _logged = sink.take();
-        return parser.into_reading();
-    }
-
-    let mut frame = Video::empty();
-    let mut last_packet = None;
-    for (index, data) in packets.iter().enumerate() {
-        last_packet = Some(index);
-        let ((), lines) = log::traced(|| {
-            // With one thread, FFmpeg reads the slices of a packet before `send_packet` returns.
-            if let Err(error) = decoder.send_packet(&Packet::copy(data.as_ref())) {
-                log::trace(true, &format!("send_packet: {error}"));
+        let (opened, lines) = log::traced(|| open_decoder(&sink, configuration));
+        parser.absorb(None, lines);
+        let mut decoder = match opened {
+            Ok(decoder) => decoder,
+            Err(returned) => {
+                parser.record_error(None, returned);
+                let _logged = sink.take();
+                return parser.into_reading();
             }
-            drain(&mut decoder, &mut frame);
-        });
-        parser.absorb(Some(index), lines);
+        };
         if parser.should_stop(stop_after_error_at_or_before) {
             drop(decoder);
             let _logged = sink.take();
             return parser.into_reading();
         }
-    }
 
-    let ((), lines) = log::traced(|| {
-        if let Err(error) = decoder.send_eof() {
-            log::trace(true, &format!("send_eof: {error}"));
+        let mut frame = Video::empty();
+        let mut last_packet = None;
+        for (index, data) in packets.iter().enumerate() {
+            last_packet = Some(index);
+            let ((), lines) = log::traced(|| {
+                // With one thread, FFmpeg reads all slices before `send_packet` returns.
+                if let Err(error) = decoder.send_packet(&Packet::copy(data.as_ref())) {
+                    log::trace(true, &format!("send_packet: {error}"));
+                }
+                drain(&mut decoder, &mut frame);
+            });
+            parser.absorb(Some(index), lines);
+            if parser.should_stop(stop_after_error_at_or_before) {
+                drop(decoder);
+                let _logged = sink.take();
+                return parser.into_reading();
+            }
         }
-        drain(&mut decoder, &mut frame);
-        drop(decoder);
-    });
-    parser.absorb(last_packet, lines);
-    // The sink holds the same errors; it is emptied so that none counts as a stray.
-    let _logged = sink.take();
-    parser.into_reading()
+
+        let ((), lines) = log::traced(|| {
+            if let Err(error) = decoder.send_eof() {
+                log::trace(true, &format!("send_eof: {error}"));
+            }
+            drain(&mut decoder, &mut frame);
+            drop(decoder);
+        });
+        parser.absorb(last_packet, lines);
+        // The sink holds the same errors; it is emptied so that none counts as a stray.
+        let _logged = sink.take();
+        parser.into_reading()
+    })
 }
 
 /// Accumulates slice frame numbers, errors, gaps and data-partition packets from FFmpeg's log.
@@ -186,8 +187,7 @@ impl TraceParser {
 }
 
 /// Opens FFmpeg's H.264 decoder with `configuration` as extradata and the error detection
-/// seizurecheck uses. The caller must have entered `sink` and must drop the returned decoder
-/// before `sink`.
+/// seizurecheck uses. The caller opens and drops the decoder inside `sink.within`.
 fn open_decoder(sink: &Sink, configuration: &[u8]) -> Result<codec::decoder::Video, String> {
     let found = codec::decoder::find(codec::Id::H264).ok_or("no H.264 decoder")?;
     let mut context = codec::context::Context::new_with_codec(found);

@@ -9,9 +9,10 @@
 //! FFmpeg has one log callback per process. The callback finds the file a message belongs to
 //! in two ways. A decoder context carries a pointer to the file's [`Sink`] in its `opaque`
 //! field, which FFmpeg copies to the contexts of its worker threads. Any other message goes
-//! to the sink the calling thread has entered, which covers the demuxer, because it runs on the
-//! thread that calls it. A message that neither way places is counted as a stray, and every open
-//! file treats a new stray as its own damage: refusing an undamaged file is the smaller harm.
+//! to the sink that [`Sink::within`] sets for the calling thread. This covers the demuxer,
+//! which runs on that thread. If neither route finds a sink, the callback counts a stray.
+//! Every open file treats a new stray as its own damage. Refusing an undamaged file is the
+//! smaller harm.
 //!
 //! One kind of message belongs to no file's damage: one from a decoder context of FFmpeg's own
 //! for an audio, a subtitle or an attached stream, which FFmpeg opens while it looks at a file.
@@ -113,25 +114,19 @@ static STRAYS: AtomicU64 = AtomicU64::new(0);
 /// The newest of those messages.
 static LAST_STRAY: Mutex<String> = Mutex::new(String::new());
 
-/// Leaves a sink when dropped.
-pub(crate) struct Entered<'a> {
-    before: *const Sink,
-    _sink: &'a Sink,
-}
-
-impl Drop for Entered<'_> {
-    fn drop(&mut self) {
-        ENTERED.set(self.before);
-    }
-}
-
 impl Sink {
-    /// Sends the messages FFmpeg logs on this thread to this sink until the guard is dropped.
-    pub(crate) fn enter(&self) -> Entered<'_> {
-        Entered {
-            before: ENTERED.replace(ptr::from_ref(self)),
-            _sink: self,
+    /// Sends the messages FFmpeg logs on this thread to this sink while `run` executes.
+    pub(crate) fn within<T>(&self, run: impl FnOnce() -> T) -> T {
+        struct Restore(*const Sink);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ENTERED.set(self.0);
+            }
         }
+
+        let _restore = Restore(ENTERED.replace(ptr::from_ref(self)));
+        run()
     }
 
     /// The pointer a decoder context carries so that its messages find this sink.
@@ -334,8 +329,9 @@ unsafe extern "C" fn callback<V>(
         None => text,
     };
     // SAFETY: a pointer from a decoder context outlives the context, because the file that owns
-    // both drops the decoder first. A pointer from the thread-local is valid while the guard
-    // that set it lives, and the guard borrows the sink.
+    // both drops the decoder first. `Sink::within` borrows the sink while its pointer is in
+    // `ENTERED`. Only that call holds `Restore`, so nested calls restore the previous pointer
+    // in reverse order on return or unwind, before each borrow ends.
     if let Some(sink) = unsafe { sink.as_ref() } {
         sink.push(message, read_ahead);
     } else {
@@ -468,6 +464,30 @@ unsafe fn destination_of(context: *mut c_void) -> Destination {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nested_call_restores_the_calling_threads_sink_on_return() {
+        let outer = Sink::default();
+        let inner = Sink::default();
+        outer.within(|| {
+            assert_eq!(ENTERED.get(), ptr::from_ref(&outer));
+            assert_eq!(inner.within(|| ENTERED.get()), ptr::from_ref(&inner));
+            assert_eq!(ENTERED.get(), ptr::from_ref(&outer));
+        });
+        assert!(ENTERED.get().is_null());
+    }
+
+    #[test]
+    fn a_nested_call_restores_the_calling_threads_sink_on_unwind() {
+        let outer = Sink::default();
+        let inner = Sink::default();
+        outer.within(|| {
+            let result = std::panic::catch_unwind(|| inner.within(|| panic!("stop decoding")));
+            assert!(result.is_err());
+            assert_eq!(ENTERED.get(), ptr::from_ref(&outer));
+        });
+        assert!(ENTERED.get().is_null());
+    }
 
     #[test]
     fn messages_of_audio_subtitle_and_attachment_decoders_are_not_about_the_video() {
