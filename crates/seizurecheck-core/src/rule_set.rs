@@ -1297,13 +1297,21 @@ impl RuleSet {
             )
     }
 
-    /// The fewest frames between leading edges that the lenient reading of
+    /// Whether the lenient reading of one of its interpretations weighs the
+    /// allowance for leading edges in frames of the video.
+    pub(crate) fn leading_edges_frames_apart(&self) -> bool {
+        self.evaluated()
+            .any(|(_, reading)| matches!(reading, LenientReading::LeadingEdgesFramesApart { .. }))
+    }
+
+    /// The shortest time between leading edges that the lenient reading of
     /// one of its interpretations accepts, when it has such a reading.
     #[must_use]
-    pub fn leading_edges_frames_apart(&self) -> Option<u32> {
+    pub fn leading_edges_apart(&self) -> Option<Interval> {
         self.evaluated().find_map(|(_, reading)| match reading {
-            LenientReading::LeadingEdgesFramesApart { frames } => Some(frames),
-            LenientReading::DirectionNeverExpires
+            LenientReading::LeadingEdgesApart { apart } => Some(apart),
+            LenientReading::LeadingEdgesFramesApart { .. }
+            | LenientReading::DirectionNeverExpires
             | LenientReading::NoRedRule
             | LenientReading::PatternRuleLeftOut
             | LenientReading::PatternOverMostOfTheFrame { .. }
