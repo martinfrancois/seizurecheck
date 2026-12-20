@@ -4,6 +4,10 @@
 //! frame the colour tags of another header than its own, so such a stream gets no verdict. Why:
 //! `docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`
 //! and `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
+//! A container that states other colours than its stream gets no verdict either, because players
+//! differ in which of the two they show.
+
+use seizurecheck_decode::DecodeError;
 
 use crate::{error_of, frames, not_read, once};
 
@@ -164,6 +168,67 @@ fn headers_that_describe_the_colours_alike_are_read() {
     ] {
         assert_eq!(frames(name, &once()).len(), 6, "{name}");
     }
+}
+
+#[test]
+fn a_container_that_states_other_colours_than_its_stream_is_not_read() {
+    // Each but the last is a stream copy of `h264-420-8-bt709.mp4`, whose `colr` box and stream
+    // both state BT.709, narrow range, with one tag changed in the stream or in the container.
+    // The last is a copy of `hevc-hlg-message-every-sequence.mp4` whose parameter sets state HLG
+    // like its messages, so the BT.2020 curve of its `colr` box is no fallback of the stream. Why:
+    // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
+    for (name, container, stream) in [
+        (
+            "unproven-srgb-in-the-stream-only.mp4",
+            "transfer function bt709",
+            "transfer function iec61966-2-1",
+        ),
+        (
+            "unproven-srgb-in-the-stream-only.mkv",
+            "transfer function bt709",
+            "transfer function iec61966-2-1",
+        ),
+        (
+            "unproven-srgb-in-the-container-only.mp4",
+            "transfer function iec61966-2-1",
+            "transfer function bt709",
+        ),
+        (
+            "unproven-full-range-in-the-stream-only.mp4",
+            "range narrow",
+            "range full",
+        ),
+        (
+            "unproven-hlg-in-the-parameter-sets-under-a-bt2020-container.mp4",
+            "transfer function bt2020-10",
+            "transfer function arib-std-b67",
+        ),
+    ] {
+        let (decoded, error) = error_of(name);
+        assert_eq!(decoded, 0, "{name}");
+        let DecodeError::NotRead { reason, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert!(
+            reason.starts_with(&format!(
+                "the container states the colours with {container} and the stream with \
+                 {stream}, and players differ in which of the two they show"
+            )),
+            "{name}: {reason}"
+        );
+    }
+}
+
+#[test]
+fn a_container_and_a_stream_whose_tags_name_the_same_curve_are_read() {
+    // The stream states the transfer function of SMPTE 170M, the container BT.709. Both are
+    // curves of the standard-dynamic-range television systems, which seizurecheck measures alike.
+    let video = frames("smpte170m-transfer-in-the-stream-only.mp4", &once());
+    assert_eq!(video.len(), 9);
+    // MXF has one label for gamma 2.2 and 2.8, which FFmpeg reads as 2.2, and the stream states
+    // gamma 2.8.
+    let video = frames("mpeg2-gamma28.mxf", &once());
+    assert_eq!(video.len(), 3);
 }
 
 #[test]

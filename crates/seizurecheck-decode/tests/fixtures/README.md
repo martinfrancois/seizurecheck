@@ -295,6 +295,16 @@ The script works in three steps.
    `unproven-h264-unspecified-transfer-message-after-hlg.h264` puts the HLG stream before a copy
    whose message says 2, unspecified, as
    `unproven-unspecified-transfer-message-after-hlg.hevc` does with an x265 stream.
+   `unproven-hlg-in-the-parameter-sets-under-a-bt2020-container.mp4` is a copy of
+   `hevc-hlg-message-every-sequence.mp4` whose sets state HLG like the message, as x265 writes
+   them for HLG, under a `colr` box that still states BT.2020; it is not read. The stream copies
+   of `h264-420-8-bt709.mp4` named `unproven-srgb-in-the-stream-only`,
+   `unproven-srgb-in-the-container-only` and `unproven-full-range-in-the-stream-only` change one
+   colour tag in the stream or in the container, and are not read either.
+   `smpte170m-transfer-in-the-stream-only.mp4` changes the stream's transfer function to that of
+   SMPTE 170M, which seizurecheck reads like BT.709, and is read. `mpeg2-gamma28.mxf` holds MPEG-2
+   that states gamma 2.8 in MXF, whose one label for gamma 2.2 and 2.8 FFmpeg reads as gamma 2.2,
+   and is read.
    Four more Matroska files come from `generate.sh`. Two cut what FFmpeg reads one packet at a time:
    `unproven-start-code-cut-between-two-packets` cuts the last sequence header of
    `mpeg1-joined.m1v` after its prefix, and `unproven-picture-cut-before-its-first-slice`

@@ -16,7 +16,7 @@ fragmented MP4 that [stops inside a packet](#a-recording-that-stops-inside-a-pac
 a codec, pixel format or colour description seizurecheck has no reading for, an MPEG-1 or MPEG-2
 video written in a layout seizurecheck does not read,
 an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one
-way, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
+way, a video whose container states other colours than its stream, a PNG stream whose pictures carry different colour chunks, a Motion JPEG stream with the
 comment of the narrow range in some pictures but not all,
 an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with
 every coded video sequence,

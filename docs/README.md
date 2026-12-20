@@ -580,7 +580,8 @@ Platform, language and decoding:
   every pixel format a frame can hold; narrowed by ADR 0246
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
-  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332 and ADR 0346
+  ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346 and
+  ADR 0440
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
   without changing the transfer function, matrix or range; narrowed by ADR 0260, ADR 0275 and ADR 0278
 - [ADR 0260](adr/0260-fcc-is-an-independent-matrix-with-stated-primaries.md): FCC has independent
@@ -680,6 +681,9 @@ Platform, language and decoding:
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
   than one way is not read, and the other codecs seizurecheck has files of take each frame's colours
   from its own header; narrowed by ADR 0200 and ADR 0346
+- [ADR 0440](adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
+  a file whose container states another colour property than the frames are measured with gets
+  no verdict, because players differ in which of the two they show
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function only where every packet (H.264) or coded video sequence (HEVC) carries the
