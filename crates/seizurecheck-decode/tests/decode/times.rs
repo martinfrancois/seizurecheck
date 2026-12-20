@@ -110,6 +110,63 @@ fn an_elementary_stream_at_30_frames_per_second_has_frames_one_thirtieth_of_a_se
     }
 }
 
+/// The fixtures of `generate.sh`'s `high_rate`, with the frames per second each file states as
+/// numerator and denominator, and its number of frames.
+fn high_rate_fixtures() -> Vec<(String, (u32, u32), usize)> {
+    let mut fixtures = Vec::new();
+    for (name, rate, frames) in [
+        ("100", (100, 1), 349),
+        ("120000-over-1001", (120_000, 1001), 409),
+        ("120", (120, 1), 409),
+    ] {
+        for file in [
+            "h264-bursts-at-{}.mp4",
+            "h264-bursts-at-{}.mkv",
+            "hevc-bursts-at-{}.mp4",
+            "hevc-bursts-at-{}.mkv",
+            "prores-bursts-at-{}.mov",
+        ] {
+            fixtures.push((file.replace("{}", name), rate, frames));
+        }
+    }
+    fixtures.push((
+        "h264-bursts-at-120000-over-1001.mxf".to_owned(),
+        (120_000, 1001),
+        409,
+    ));
+    fixtures
+}
+
+#[test]
+fn above_60_frames_per_second_every_frame_has_its_exact_time() {
+    // Frame n is shown n * denominator / numerator seconds after the first, also where Matroska
+    // stores the time rounded to the millisecond: at 120 frames per second frame 1 is stored at
+    // 8 ms and frame 2 at 17 ms. The comparison multiplies out, so it needs no time base.
+    for (name, (numerator, denominator), frames) in high_rate_fixtures() {
+        let video = open(&name, &once());
+        let stated = video
+            .info()
+            .frame_rate
+            .map(|rate| (rate.numerator, rate.denominator));
+        assert_eq!(stated, Some((numerator, denominator)), "{name}");
+        let (times, base, end) = times(&name);
+        assert_eq!(times.len(), frames, "{name}");
+        let exact = |frame: usize, pts: i64| {
+            let frame = i128::try_from(frame).expect("a frame number fits");
+            i128::from(pts) * i128::from(base.numerator()) * i128::from(numerator)
+                == frame * i128::from(denominator) * i128::from(base.denominator())
+        };
+        for (frame, &pts) in times.iter().enumerate() {
+            assert!(
+                exact(frame, pts),
+                "{name}: frame {frame} at {pts} in {base:?}"
+            );
+        }
+        let end = end.expect("the end of the last frame");
+        assert!(exact(frames, end), "{name}: the end at {end} in {base:?}");
+    }
+}
+
 #[test]
 fn an_elementary_stream_that_states_no_frame_rate_is_refused() {
     // FFmpeg would show its frames 1/25 s apart, the rate it states for every elementary stream.

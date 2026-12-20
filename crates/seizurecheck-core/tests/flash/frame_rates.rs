@@ -9,11 +9,12 @@
 //! turning points however long it takes, see
 //! `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
 
+use seizurecheck_core::rule_set::{FlashKind, RULE_SETS, RuleSetId};
 use seizurecheck_testgen::{FRAME_RATES, FrameRate};
 
 use crate::support::{
     ALL_FAIL, ALL_PASS, AT_MILLISECONDS, BLACK, CONTENTS, Content, Fail, Pass, Verdicts, Video,
-    WHITE, changing_at_milliseconds, grey, repeated, toggling, verdicts_at_milliseconds,
+    WHITE, analyse, changing_at_milliseconds, grey, repeated, toggling, verdicts_at_milliseconds,
 };
 
 /// The five verdicts when only the Trace Center's proposal, with its 66 ms, passes.
@@ -257,4 +258,68 @@ fn below_15_frames_per_second_a_rise_over_two_frames_does_not_count_under_the_pr
         ONLY_THE_PROPOSAL_PASSES
     );
     assert_eq!(sawtooth((10, 1), &RISE_IN_ONE_STEP), ALL_FAIL);
+}
+
+/// The frames of the decoder fixtures `*-bursts-at-100.*`, `*-bursts-at-120000-over-1001.*` and
+/// `*-bursts-at-120.*` of `generate.sh`, given to the analysis at their rate: the whole frame
+/// changes between black and white in two bursts of seven transitions. The first burst spans the
+/// frames of one second and passes the flash count; the second spans one frame less and fails it
+/// at its seventh transition. The NHK/JBA guideline also counts each of these changes as a scene
+/// change and allows three a second, so under it each burst fails from its fourth change on, until
+/// the last frame within one second of the fourth change from the end. The command must report the
+/// same frames for the files, see `crates/seizurecheck-cli/tests/frame_rates.rs`.
+#[test]
+fn the_bursts_of_the_decoder_fixtures_above_60_frames_per_second_fail_in_their_second_burst() {
+    for (frame_rate, changes, frames, seventh, scene_changes) in [
+        (
+            (100, 1),
+            [
+                10, 26, 42, 58, 74, 90, 110, 220, 236, 252, 268, 284, 300, 319,
+            ],
+            349,
+            319,
+            [(58, 157), (268, 348)],
+        ),
+        (
+            (120_000, 1001),
+            [
+                10, 30, 50, 70, 90, 110, 130, 260, 280, 300, 320, 340, 360, 379,
+            ],
+            409,
+            379,
+            [(70, 189), (320, 408)],
+        ),
+        (
+            (120, 1),
+            [
+                10, 30, 50, 70, 90, 110, 130, 260, 280, 300, 320, 340, 360, 379,
+            ],
+            409,
+            379,
+            [(70, 189), (320, 408)],
+        ),
+    ] {
+        let colours = toggling(BLACK, WHITE, &changes, frames);
+        let analysis = analyse(
+            &Video::full_frame(frame_rate, colours).definition(),
+            &RULE_SETS,
+        );
+        assert_eq!(analysis.results.len(), 6, "{frame_rate:?}");
+        for result in &analysis.results {
+            let at = format!("{} at {frame_rate:?}", result.rule_set.standard);
+            assert_eq!(result.verdict, Fail, "{at}");
+            let found: Vec<_> = result
+                .failures
+                .iter()
+                .map(|failure| (failure.kind, failure.start.frame, failure.end.frame))
+                .collect();
+            let mut expected = Vec::new();
+            if result.rule_set.id == RuleSetId::NhkJba {
+                expected.push((FlashKind::Luminance, scene_changes[0].0, scene_changes[0].1));
+                expected.push((FlashKind::Luminance, scene_changes[1].0, scene_changes[1].1));
+            }
+            expected.push((FlashKind::Luminance, seventh, seventh));
+            assert_eq!(found, expected, "{at}");
+        }
+    }
 }
