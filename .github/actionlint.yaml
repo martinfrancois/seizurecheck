@@ -1,0 +1,7 @@
+# GitHub hosts both labels. actionlint 1.7.12 predates them and uses this
+# list for extra labels. Remove these entries when it recognises both.
+# https://github.com/actions/runner-images/issues/14748
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm
