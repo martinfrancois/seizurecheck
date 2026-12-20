@@ -340,9 +340,12 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   so an inversion with parts in both directions always counts
 - [ADR 0211](adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md): NHK/JBA
   holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
-- [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning, narrowed by ADR 0448
+- [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning, narrowed by ADR 0448 and ADR 0472
 - [ADR 0448](adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md):
   red flashes count toward the extended-flashing warning, timed apart from luminance flashes
+- [ADR 0472](adr/0472-extended-flashing-counts-small-areas-over-the-count-limit.md):
+  flashing over the count limit on more than 1.5% of the frame counts toward the extended-flashing
+  warning too
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't, narrowed by ADR 0463
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
@@ -405,7 +408,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   by ADR 0165
 - [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning, narrowed by ADR 0407
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
-- [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit
+- [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit, narrowed by ADR 0472
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
 - [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187, ADR 0126 and ADR 0157
 - [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment, narrowed by ADR 0190 and ADR 0305

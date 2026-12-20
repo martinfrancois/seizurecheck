@@ -151,7 +151,7 @@ const fn found_in(found_in: Option<FoundIn>) -> &'static str {
     }
 }
 
-/// A warning, which changes no verdict, so its area is set against the limit it is over without
+/// A warning, which changes no verdict, so its area is set against its area limit without
 /// saying what fails, for example "warning: flashing near the limits for a long stretch, on 100%
 /// of the frame (limit 25%); changes no verdict".
 pub(crate) fn warning(warning: &Warning) -> String {

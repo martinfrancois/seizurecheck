@@ -700,7 +700,7 @@ fn failure_area(failure: &Failure) -> String {
     }
 }
 
-/// The area of a warning and the limit it is over. A warning changes no verdict, so the words
+/// The area of a warning and its area limit. A warning changes no verdict, so the words
 /// leave out which values fail, which next to a pass would read as a failure.
 fn warning_area(area: &Area) -> String {
     area_against(area, |limit| format!("the area limit is {limit}"))
