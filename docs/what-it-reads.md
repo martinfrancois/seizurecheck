@@ -94,6 +94,28 @@ hold one picture count here, since the decoder reads them; the command gives the
 | CineForm | MOV | 10 bit 4:2:2 |
 | DV | AVI, MOV | 720 by 576 |
 
+## Frame rates
+
+seizurecheck counts flashes by the time of each frame and sets no highest frame rate. These rates
+above 60 frames a second have test files that run from the file to the verdict under every rule
+set, in `crates/seizurecheck-cli/tests/frame_rates.rs`:
+
+| Rate, frames a second | Codecs and containers of the test files |
+| --- | --- |
+| 100 | H.264 and HEVC in MP4 and Matroska, ProRes in MOV |
+| 120,000/1,001 (119.88) | H.264 and HEVC in MP4 and Matroska, ProRes in MOV, H.264 in MXF |
+| 120 | H.264 and HEVC in MP4 and Matroska, ProRes in MOV |
+
+In Matroska at 59.94 or 119.88 frames a second, FFmpeg states a rate close to the true one, such as
+29,011/242 for 119.88. seizurecheck takes the rate the codec states instead, which H.264 and HEVC
+do where their headers carry timing information, as x264 and x265 write by default. A codec that
+states none, such as ProRes or FFV1, keeps FFmpeg's rate there, and its frame
+times drift from the true ones by a few nanoseconds a frame. In MOV and MP4 the rate is exact
+([ADR 0446](adr/0446-a-rate-ffmpeg-approximated-takes-the-rate-the-codec-states.md)).
+
+A higher rate takes more memory:
+[How much memory the analysis takes](reading-the-output.md#how-much-memory-the-analysis-takes).
+
 ## Refused on purpose
 
 Each of these gets exit code 2 and no verdict. Whatever the way round, give the new file the frame

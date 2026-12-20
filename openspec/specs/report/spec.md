@@ -1455,10 +1455,11 @@ the same facts in its "About this report" box. Why:
 
 ### Requirement: The frame rate the report states
 
-The frame rate in `video` SHALL be FFmpeg's `r_frame_rate` for the stream when every frame sits on
-its grid, else the rate the file states when every frame sits on that grid, else null. A frame
-lost from the grid SHALL keep the rate. A step over an MP4 edit boundary that is no whole number
-of frame durations SHALL leave the frames with no rate. An animated image SHALL have no frame rate.
+The frame rate in `video` SHALL be the rate of the grid of the stream's frame slots when every
+frame sits on that grid, else the rate the file states when every frame sits on that grid, else
+null. A frame lost from the grid SHALL keep the rate. A step over an MP4 edit boundary that is no
+whole number of frame durations SHALL leave the frames with no rate. An animated image SHALL have
+no frame rate.
 
 #### Scenario: Frames off every stated grid
 
@@ -1475,6 +1476,12 @@ of frame durations SHALL leave the frames with no rate. An animated image SHALL 
 
 - **WHEN** a user checks a file of 25 frames per second that lacks its frame at 200 ms
 - **THEN** `video.frame_rate` is 25/1 and `video.empty_frame_slots.count` is 1
+
+#### Scenario: A rate FFmpeg's Matroska reader approximates
+
+- **WHEN** a user checks H.264 at 120,000/1,001 frames per second in Matroska, which FFmpeg's
+  reader states as 29,011/242
+- **THEN** `video.frame_rate` is 120,000/1,001
 
 ### Requirement: The frame number of a time
 

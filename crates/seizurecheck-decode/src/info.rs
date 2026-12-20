@@ -206,8 +206,9 @@ pub struct ZeroStuffing {
 pub struct EmptyFrameSlots {
     /// How many slots hold no frame.
     pub count: u64,
-    /// The frame rate whose grid the frames sit on: FFmpeg's `r_frame_rate` of the stream, or the
-    /// rate the headers of an elementary stream state.
+    /// The frame rate whose grid the frames sit on: FFmpeg's `r_frame_rate` of the stream, the
+    /// rate the headers of an elementary stream state, or the rate the codec states where FFmpeg's
+    /// reader approximates it.
     pub frame_rate: Rational,
     /// Where the first empty slot starts.
     pub first: Timestamp,
@@ -281,8 +282,8 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
-    /// The frame rate on whose grid every frame read so far sits: FFmpeg's `r_frame_rate` of
-    /// the stream, else the rate the file states ([`VideoInfo::frame_rate`]), where frames sit on
+    /// The frame rate on whose grid every frame read so far sits: the grid of
+    /// [`EmptyFrameSlots`], else the rate the file states ([`VideoInfo::frame_rate`]), where frames sit on
     /// the grid as [`EmptyFrameSlots`] counts them, a lost frame allowed. `None` for an animated
     /// image, whose frames last as long as each states, and for frames that leave the grid of
     /// both rates. Why:

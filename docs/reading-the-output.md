@@ -779,8 +779,10 @@ Most of the memory the analysis holds is planes of the frame's size, which stay 
 long the file is; the times of the frames and the failures found so far add a little with every
 frame. Under all six rule sets it peaked at 1.7 to 2.0 GB for frames of 1920 by 1080 and at about
 7.2 GB for clips of 3840 by 2160 and 4096 by 2160, 760 to 870 bytes per pixel and 160 MB
-besides. The number of threads changed it by less than 1%. A higher frame rate adds memory, and video
-that flashes over the whole frame holds up to 55% more than these clips.
+besides. The number of threads changed it by less than 1%. A higher frame rate adds memory: red flashes
+at 120 frames per second peaked at 2.8 GB at 1920 by 1080 and at 9.3 GB at 3840 by 2160 under all
+six ([the figures](performance.md#at-120-frames-per-second)). Video that flashes over the whole
+frame holds up to 55% more than the clips at 30 frames per second.
 [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)
 has the figures and the dates they were measured.
 

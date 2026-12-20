@@ -1397,6 +1397,54 @@ at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `anal
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) collects what could take it
 back.
 
+### At 120 frames per second
+
+[Issue 587](https://github.com/martinfrancois/seizurecheck/issues/587) asked what an analysis at
+120 frames per second costs. The input is 240 frames, 2 seconds, of black and saturated red frames
+in turn, the video that sets every stage to work, written with FFmpeg 8.1.3 as FFV1 in Matroska with
+BT.709 colours:
+
+```sh
+for size in 1920x1080 3840x2160; do
+  ffmpeg -f lavfi -i "color=c=black:s=$size:r=60:d=2" -f lavfi -i "color=c=red:s=$size:r=60:d=2" \
+    -filter_complex "[1]setpts=PTS+1/(120*TB)[b];[0][b]interleave,setpts=N/(120*TB),fps=120" \
+    -frames:v 240 -c:v ffv1 -pix_fmt yuv420p -color_primaries bt709 -color_trc bt709 \
+    -colorspace bt709 -color_range tv "red-flashes-$size-120.mkv"
+done
+```
+
+A release build of the change of issue 587 ran on the machine above, kept to four processors:
+
+```sh
+taskset -c 0-3 seizurecheck red-flashes-3840x2160-120.mkv --threads 4 --json report.json \
+  --standard wcag-2-3-1
+```
+
+The peak is the process's peak resident set in MiB, the time the wall-clock time of the whole
+command, the faster of two runs, with a load average of 3 to 11 on the machine. The estimates are
+the command's two estimates of
+[ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md),
+for typical video and for video that flashes over the whole frame, in GB. At 120 frames per
+second each adds 240 bytes per pixel, 4 for each frame per second above 60. Every rule set fails
+every run. Figures of 2026-12-20:
+
+| Rule sets | 1920 by 1080, peak | Estimates | Time | 3840 by 2160, peak | Estimates | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| WCAG 2.3.1 | 784 | 1.0, 1.2 | 4.9 s | 3,084 | 3.4, 4.1 | 22.2 s |
+| Trace proposal | 716 | 0.8, 1.0 | 2.8 s | 2,810 | 2.7, 3.6 | 11.8 s |
+| ISO 9241-391 | 1,305 | 1.3, 1.7 | 10.4 s | 2,962 | 4.6, 6.3 | 41.0 s |
+| ITU-R BT.1702-3 | 1,239 | 1.3, 1.6 | 5.8 s | 2,669 | 4.6, 5.7 | 22.9 s |
+| Ofcom | 1,365 | 1.4, 1.8 | 10.6 s | 3,200 | 4.8, 6.6 | 42.0 s |
+| NHK/JBA | 1,363 | 1.4, 1.7 | 7.6 s | 3,168 | 5.1, 6.3 | 30.9 s |
+| WCAG 2.3.1 and the Trace proposal | | | | 2,302 | 3.5, 5.0 | 31.3 s |
+| all six | 2,697 | 2.7, 3.6 | 20.5 s | 8,830 | 10.1, 13.9 | 151.8 s |
+
+At 1920 by 1080 every peak stays under the second estimate. Those of the four broadcast rule sets
+and of all six lie between the two. At 3840 by 2160 every peak stays under the first estimate except the Trace proposal's,
+which lies between the two. All six at 3840 by 2160 ran once, and its peak of 8.6 GiB is above
+what a machine of 8 GB has. The time is 2 seconds of video, so the analysis took 1.4 to 10 times
+as long as the video at 1920 by 1080 and 6 to 76 times at 3840 by 2160.
+
 ### The code values of 8-bit video in 8 bits
 
 [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md) keeps the R'G'B' code
