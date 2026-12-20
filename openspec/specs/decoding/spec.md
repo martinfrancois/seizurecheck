@@ -143,9 +143,10 @@ refuse any other pixel format with an error that names the format and the reason
 
 ### Requirement: Stated colour tags
 
-The decoder SHALL take each colour property a file states as stated and mark it as stated. It
-SHALL refuse a file that states a value the analysis core has no counterpart for, with an error
-that names the property and the value.
+The decoder SHALL take each colour property a file states as stated and mark it as stated, unless
+the container states another value for it, which the requirement "A container that states other
+colours than its stream" refuses. It SHALL refuse a file that states a value the analysis core has
+no counterpart for, with an error that names the property and the value.
 
 #### Scenario: A file that states all four properties
 
@@ -3804,3 +3805,77 @@ time base of 1/60,000 s. Why:
 
 - **WHEN** a raw DV file that holds DV25 NTSC at 720 by 480 pixels in 4:1:1 is opened
 - **THEN** its frame rate is 30,000/1,001
+### Requirement: A container that states other colours than its stream
+
+The decoder SHALL end before the first frame with the error that it does not read the video when
+the container states a primaries, transfer function, matrix or range tag whose reading differs
+from the one the frames are measured with, naming each such property both ways. It SHALL not
+compare the matrix of an R'G'B' picture. Why:
+`docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
+
+#### Scenario: The stream states another transfer function than the MP4 or Matroska container
+
+- **WHEN** an MP4 file and a Matroska file whose container states BT.709 and whose H.264 stream
+  states the sRGB transfer function are decoded
+- **THEN** each ends before its first frame with the error that the video is not read, naming
+  the transfer function bt709 of the container and iec61966-2-1 of the stream
+
+#### Scenario: The container states another transfer function than the stream
+
+- **WHEN** an MP4 file whose `colr` box states the sRGB transfer function and whose stream states
+  BT.709 is decoded
+- **THEN** it ends before its first frame with the error that the video is not read
+
+#### Scenario: The stream states another range than the container
+
+- **WHEN** an MP4 file whose `colr` box states the narrow range and whose stream states the full
+  range is decoded
+- **THEN** it ends before its first frame with the error that the video is not read, naming the
+  range narrow of the container and full of the stream
+
+#### Scenario: A container tag without a reading
+
+- **WHEN** the container states primaries by a number FFmpeg's reader keeps and seizurecheck has
+  no reading for, such as 200, and the frames state BT.709
+- **THEN** the decoder ends before the first frame with the error that the video is not read,
+  naming the primaries number 200 of the container
+
+### Requirement: Container colours that agree with other tags
+
+A container tag SHALL agree with the frames where seizurecheck reads both alike, the BT.2020 curve
+SHALL agree with HLG frames whose parameter sets state it under an alternative transfer message,
+and in MXF gamma 2.2 and 2.8 SHALL agree. With the
+constant-luminance matrix, a container curve the matrix cannot be undone with SHALL differ. Why:
+`docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
+
+#### Scenario: Two tags of one curve
+
+- **WHEN** an MP4 file whose `colr` box states the BT.709 transfer function and whose stream
+  states the one of SMPTE 170M is decoded
+- **THEN** all its 9 frames are decoded
+
+#### Scenario: The BT.2020 curve beside HLG
+
+- **WHEN** an H.264 or HEVC file whose container and sequence parameter sets state the BT.2020
+  transfer function and whose alternative transfer characteristics messages name HLG is decoded
+- **THEN** its frames are decoded and measured as HLG
+
+#### Scenario: HLG in the parameter sets under a BT.2020 container
+
+- **WHEN** an HEVC file whose `colr` box states the BT.2020 transfer function and whose sequence
+  parameter sets and alternative transfer characteristics messages both state HLG is decoded
+- **THEN** the decoder ends before the first frame with the error that the video is not read,
+  naming the transfer function bt2020-10 of the container and arib-std-b67 of the stream
+
+#### Scenario: The one MXF label of both gammas
+
+- **WHEN** an MXF file whose MPEG-2 stream states the transfer function of gamma 2.8, which
+  FFmpeg reads from the MXF label as gamma 2.2, is decoded
+- **THEN** all its 3 frames are decoded
+
+#### Scenario: A curve the constant-luminance matrix cannot be undone with
+
+- **WHEN** the frames state the constant-luminance matrix of BT.2020 and the BT.709 transfer
+  function, and the container states the same matrix and the transfer function of SMPTE 240M
+- **THEN** the decoder ends before the first frame with the error that the video is not read,
+  naming the transfer function smpte240m of the container

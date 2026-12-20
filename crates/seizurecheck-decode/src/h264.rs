@@ -309,6 +309,13 @@ impl FrameNumbers {
         self.transfers.saw_message()
     }
 
+    /// Whether the alternative transfer characteristics messages state HLG over sequence
+    /// parameter sets that state the BT.2020 curve.
+    pub(crate) fn hlg_over_bt2020(&self) -> bool {
+        self.transfers
+            .hlg_over_bt2020(self.colours.first_transfer())
+    }
+
     /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Gap> {
         if self.lengths && is_configuration_record(data) {

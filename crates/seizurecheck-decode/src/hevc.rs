@@ -262,6 +262,13 @@ impl ColourDescriptions {
         self.transfers.check()
     }
 
+    /// Whether the alternative transfer characteristics messages state HLG over sequence
+    /// parameter sets that state the BT.2020 curve.
+    pub(crate) fn hlg_over_bt2020(&self) -> bool {
+        self.transfers
+            .hlg_over_bt2020(self.descriptions.first_transfer())
+    }
+
     /// Takes a unit: a parameter set or SEI unit of any layer, a unit that ends a sequence, or
     /// a slice of the base layer, whose sets give the description that counts. Any other unit
     /// changes nothing, and so does a unit FFmpeg passes over. `configuration` says whether the

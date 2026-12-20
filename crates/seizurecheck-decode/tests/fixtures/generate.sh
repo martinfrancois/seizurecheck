@@ -2475,6 +2475,27 @@ cat "$scratch/wide-no-description.h264" "$scratch/wide-description.h264" \
 log unproven-colour-description-after-none.mxf
 ff -i "$scratch/wide-joined.h264" -c copy -map_metadata -1 -fflags +bitexact -f mxf \
   "$media/unproven-colour-description-after-none.mxf"
+
+# --- A container that states other colours than its stream -----------------------------------
+# docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md
+# has the rule these files test. Each copies the H.264 stream whose `colr` box and parameter sets
+# both state BT.709 and the narrow range, and changes one tag in the stream or in the container.
+# The stream's transfer function of SMPTE 170M is a curve of the same television systems.
+for changed in \
+  "-bsf:v h264_metadata=transfer_characteristics=13 unproven-srgb-in-the-stream-only.mp4" \
+  "-bsf:v h264_metadata=transfer_characteristics=13 unproven-srgb-in-the-stream-only.mkv" \
+  "-color_trc iec61966-2-1 unproven-srgb-in-the-container-only.mp4" \
+  "-bsf:v h264_metadata=video_full_range_flag=1 unproven-full-range-in-the-stream-only.mp4" \
+  "-bsf:v h264_metadata=transfer_characteristics=6 smpte170m-transfer-in-the-stream-only.mp4"; do
+  read -r option value name <<<"$changed"
+  log "$name"
+  ff -i "$media/h264-420-8-bt709.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+    "$option" "$value" "$media/$name"
+done
+# MXF has one label for the transfer functions of gamma 2.2 and 2.8, which FFmpeg reads as 2.2.
+# The MPEG-2 stream states gamma 2.8.
+encode mpeg2-gamma28.mxf yuv420p 16x8 3 -vf "$(tags tv bt470bg bt470bg bt470bg)" \
+  -c:v mpeg2video -q:v 2 -f mxf
 # The configuration record of the MP4 copy with level 4 in its sequence parameter set, where
 # FFmpeg's made-up set says 4.1: a set FFmpeg did not make up, which describes the colours in
 # another way than the set in the frames. The level is the fourth byte of the set.
@@ -2674,6 +2695,13 @@ encode h264-hlg-message-in-key-frames.mkv yuv420p10le 16x8 9 -vf "$hlg_sets" \
 # Two slices to a picture, so that a picture is held against the message once, not per slice.
 encode h264-hlg-message-in-key-frames-of-two-slices.mkv yuv420p10le 64x32 9 -vf "$hlg_sets" \
   "${x264[@]}" -x264-params "$x264_options:slices=2:alternative-transfer=arib-std-b67"
+# The sets of this copy state HLG like the messages, as x265 writes them for HLG, and the `colr`
+# box keeps the BT.2020 curve: no fallback of the stream, so the file is not read.
+# docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md
+hlg_sets_copy=unproven-hlg-in-the-parameter-sets-under-a-bt2020-container.mp4
+log "$hlg_sets_copy"
+ff -i "$media/hevc-hlg-message-every-sequence.mp4" -c copy -map_metadata -1 -fflags +bitexact \
+  -bsf:v hevc_metadata=transfer_characteristics=18 "$media/$hlg_sets_copy"
 for parts in "hlg 18 arib-std-b67" "pq 16 smpte2084" "no-message"; do
   read -r name value x264_value <<<"$parts"
   encode "$scratch/$name.hevc" yuv420p10le 64x32 3 -vf "$hlg_sets" -c:v libx265 -preset medium \

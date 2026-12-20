@@ -339,6 +339,25 @@ impl VideoFile {
             usize::try_from(first.height).map_err(too_large)?,
         );
         let (colour, tagged) = colour::describe(plan.components(), first.tags, first.height)?;
+        // A player that follows the container shows other light levels than one that follows
+        // the stream. Why:
+        // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
+        if let Some(reason) = facts.container_colours.and_then(|container| {
+            colour::container_disagreement(
+                container,
+                first.tags,
+                colour,
+                colour::TransferContext {
+                    mxf: facts.container == crate::ffi::MXF,
+                    hlg_over_bt2020: source.hlg_over_bt2020(),
+                },
+            )
+        }) {
+            return Err(DecodeError::NotRead {
+                position: start,
+                reason,
+            });
+        }
         let format = FrameFormat {
             width: first.width,
             height: first.height,
