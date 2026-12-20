@@ -54,6 +54,7 @@ mod presentation;
 mod shown_delays;
 mod stated_length;
 mod stated_rates;
+mod stream_start;
 mod stuffing;
 mod timing;
 mod video_file;
@@ -61,8 +62,8 @@ mod video_file;
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
-    Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource,
-    UnstatedLength, VideoInfo, ZeroStuffing,
+    Crop, EmptyFrameSlots, LeadingPictures, Notes, PlacedFrames, PlayCount, Rational,
+    StartTimecode, TimecodeSource, UnstatedLength, VideoInfo, ZeroStuffing,
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;

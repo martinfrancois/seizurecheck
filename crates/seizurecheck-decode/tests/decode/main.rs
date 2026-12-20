@@ -40,6 +40,7 @@ mod quantisers;
 mod refusals;
 mod shown_delays;
 mod shown_whole;
+mod starts_inside_a_stream;
 mod stated_length;
 mod stuffing;
 mod times;

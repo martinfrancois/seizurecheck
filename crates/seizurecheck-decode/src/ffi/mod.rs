@@ -45,7 +45,7 @@ use crate::dolby_vision;
 use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
 use crate::h264::FrameNumbers;
-use crate::info::{Crop, Rational, ZeroStuffing};
+use crate::info::{Crop, LeadingPictures, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
@@ -54,6 +54,7 @@ use crate::picture_metadata::{FieldCondition, Unproved};
 use crate::png::{AnimationHeader, ColourChunks, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
+use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::video_file::AVIF_SEQUENCE_BRAND;
 use crate::{av1, avi_indexes, hevc, mp4, mpeg4, mxf};
@@ -467,6 +468,29 @@ const CODED_ALPHA_PICTURE: &str = "a WebM or Matroska video with transparency, s
      coded picture beside a frame (BlockAddID 1), which the decoder leaves out, so a verdict \
      would be about pictures without that transparency";
 
+/// Why a track whose H.264 or HEVC stream starts inside a longer stream gets no verdict when its
+/// edit list shows media from before the time of the first random access picture: FFmpeg
+/// decodes no packet left out before that picture and no picture after it that is shown before
+/// it, so the frames the list shows there are not decoded. Why:
+/// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+const EDITED_START_INSIDE: &str = "an edit list that shows the video track from before the first \
+     picture that decoding can start at, in a stream that starts inside a longer stream, so \
+     FFmpeg does not decode every frame the list shows";
+
+/// Why a stream that starts inside a longer stream gets no verdict from a picture on that names a
+/// parameter set the decoder may hold in another form than the stream means there: a packet left
+/// out carried another form, only a configuration FFmpeg may have made from packets further on
+/// carried it, or the decoder took it with another form of the set it names. FFmpeg would decode
+/// the picture with the form it holds and log no error. Why:
+/// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+const DOUBTFUL_SET: &str = "a picture, in a stream that starts inside a longer stream, that names \
+     a parameter set the decoder may hold in another form than the stream means at that picture, \
+     so FFmpeg may decode the picture otherwise";
+
+/// The debug flags of FFmpeg's decoders that make its H.264 decoder log each slice and each
+/// memory management operation, read by [`StartReferences`].
+const REFERENCE_DEBUG: c_int = sys::FF_DEBUG_PICT_INFO | sys::FF_DEBUG_MMCO;
+
 /// Whether a packet of a VP8 or VP9 stream in a Matroska file brings the block addition of the
 /// codec along. FFmpeg's VP8 and VP9 decoders ignore it and hand out the frame opaque, so
 /// without this check a flash through the transparency gets a verdict on the opaque pictures.
@@ -830,6 +854,9 @@ struct MpegTimestamps {
     pending: Vec<(i64, Result<TransportPicture, &'static str>)>,
     /// A picture without a PES time can precede an earlier picture in decode order.
     untimed_h264: usize,
+    /// The PES time of the first random access picture of an H.264 stream that starts inside a
+    /// longer one. FFmpeg shows no picture after it in decoding order that has an earlier time.
+    shown_from: Option<i64>,
     next_output: u64,
     previous: Option<i64>,
     latest: Option<(u64, FrameFacts, SourcePresentationProof)>,
@@ -894,6 +921,11 @@ impl MpegTimestamps {
             return;
         };
         if self.h264 {
+            if self.shown_from.is_some_and(|start| pts < start) {
+                // A leading picture of the first random access picture, which FFmpeg does not
+                // decode (ADR 0443).
+                return;
+            }
             // A repeated time or an unread declaration is checked when it is shown, too.
             self.pending.push((pts, presentation));
             return;
@@ -1119,6 +1151,11 @@ pub(crate) struct Source {
     shown: VecDeque<Picture>,
     /// A fault that waits until the frames the edit list held when it came are handed out.
     fault: Option<Fault>,
+    /// Where decoding starts in an H.264 or HEVC stream, `None` for another codec.
+    start: Option<StreamStart>,
+    /// FFmpeg's messages about the references of an H.264 stream that starts at a recovery
+    /// point, read while the decoder still logs them.
+    references: RefCell<Option<StartReferences>>,
 }
 
 /// Where a file contradicts the lengths and names its container gives, which FFmpeg reads past
@@ -1418,6 +1455,12 @@ impl Source {
             edited: edits.map(EditedFrames::new),
             shown: VecDeque::new(),
             fault: None,
+            start: match codec {
+                codec::Id::H264 => Some(StreamStart::new(Codec::H264, &configuration)),
+                codec::Id::HEVC => Some(StreamStart::new(Codec::Hevc, &configuration)),
+                _ => None,
+            },
+            references: RefCell::new(None),
             avi_presentation,
             tail: if facts.container == MXF && opens_again {
                 Tail::Mxf {
@@ -1517,13 +1560,23 @@ impl Source {
     /// sequence header, and its own decoder reads every packet after them again, with every
     /// error FFmpeg has for it. Why:
     /// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+    ///
+    /// The same holds for an H.264 or HEVC stream that starts inside a longer one: seizurecheck
+    /// leaves out the packets before its first random access picture. Only the errors such a
+    /// start gives pass, which name a parameter set or a reference picture FFmpeg does not hold:
+    /// the parser of the stream logs others for packets it reads ahead, and no decoder logs them
+    /// again. Why:
+    /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
     fn check_the_opening(&mut self) -> Result<(), Fault> {
         let from_reading_ahead = self.sink.holds_only_reading_ahead();
+        let unstarted = self.sink.holds_only_unstarted_reading_ahead();
         let Err(logged) = self.check() else {
             return Ok(());
         };
         let read = self.hold_next();
-        if from_reading_ahead && self.held.waits_for_a_sequence_header() {
+        if (from_reading_ahead && self.held.waits_for_a_sequence_header())
+            || (unstarted && self.start.as_ref().is_some_and(StreamStart::inside))
+        {
             return read.map(drop);
         }
         // The file is refused either way, so an error of this read changes nothing.
@@ -1776,6 +1829,41 @@ impl Source {
         }
     }
 
+    /// How long before the first frame, whose time is `first`, the packets of the video read so
+    /// far start, in ticks of the stream. `None` when they do not start earlier or state no
+    /// times, and with an edit list, which says itself where the video starts.
+    pub(crate) fn time_before(&self, first: Option<i64>) -> Option<i64> {
+        if self.edited.is_some() {
+            return None;
+        }
+        first?
+            .checked_sub(self.reached.earliest_pts()?)
+            .filter(|&ticks| ticks > 0)
+    }
+
+    /// How many packets of an H.264 or HEVC stream that starts inside a longer one were left
+    /// out before its first random access picture, 0 for another stream.
+    pub(crate) fn left_out_before_the_first_random_access_picture(&self) -> u64 {
+        self.start.as_ref().map_or(0, StreamStart::left_out)
+    }
+
+    /// How many pictures after the first random access picture of an H.264 or HEVC stream that
+    /// starts inside a longer one FFmpeg leaves out because they refer to pictures before it.
+    /// `None` when the stream starts at an IDR picture or nothing is left out.
+    pub(crate) fn leading_pictures_left_out(&self) -> Option<LeadingPictures> {
+        if !self.start.as_ref().is_some_and(StreamStart::inside) {
+            return None;
+        }
+        match &self.packet_rule {
+            PacketRule::H264(numbers) => numbers.leading_left_out(),
+            PacketRule::Hevc(descriptions) => match descriptions.leading_left_out() {
+                0 => None,
+                count => Some(LeadingPictures::Counted(count)),
+            },
+            _ => None,
+        }
+    }
+
     /// How many pictures are missing from a hole in display order near the end of the packets
     /// read so far, for H.264, HEVC and MPEG-1 and MPEG-2 video. `None` when there is none, the
     /// order cannot tell, or the codec is another. Why:
@@ -1901,8 +1989,18 @@ impl Source {
     /// Fails when FFmpeg has logged an error for this file since the last check, or has not
     /// found the start codes seizurecheck read in every packet of MPEG video sent.
     fn check(&self) -> Result<(), Fault> {
-        if let Some(message) = self.sink.take() {
-            return Err(self.fault(message));
+        let mut unforgiven = None;
+        if let Some(references) = self.references.borrow_mut().as_mut() {
+            let window = match &self.packet_rule {
+                PacketRule::H264(numbers) => numbers.window(),
+                _ => None,
+            };
+            self.sink.sift(|lines| references.sift(lines, window));
+            unforgiven = references.take_unforgiven(self.end_sent);
+        }
+        let messages: Vec<String> = unforgiven.into_iter().chain(self.sink.take()).collect();
+        if !messages.is_empty() {
+            return Err(self.fault(messages.join("; ")));
         }
         if self.strays.replace(log::strays()) != self.strays.get() {
             return Err(self.fault(format!(
@@ -1954,6 +2052,7 @@ impl Source {
             || self.avi_presentation.is_some()
             || self.container_mpeg.is_some()
             || self.asf_frames.is_some()
+            || self.start.as_ref().is_some_and(StreamStart::inside)
         {
             return false;
         }
@@ -2140,25 +2239,7 @@ impl Source {
                         ));
                     }
                 }
-                // Where the index lists other chunks, a reader that goes by it shows other
-                // pictures than FFmpeg, or the same ones at other times. Why:
-                // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
-                let listed = match (&mut self.index, held.packet.dts()) {
-                    (None, _) => true,
-                    (Some(index), Some(time)) => {
-                        index.lists_next(time, chunk_of(held.packet.position()))
-                    }
-                    (Some(_), None) => false,
-                };
-                if !listed {
-                    return Err(self.not_read(
-                        "an AVI file whose index, as FFmpeg reads it, does not list each chunk of \
-                         the video FFmpeg reads at the decoding time FFmpeg gives it, so a reader \
-                         that goes by the index shows other pictures or the same ones at other \
-                         times"
-                            .to_owned(),
-                    ));
-                }
+                self.listed_in_the_index(&held.packet)?;
                 if let Some(timestamps) = &mut self.mpeg_timestamps {
                     let declaration = match self.packet_rule {
                         PacketRule::H264(_) => {
@@ -2195,9 +2276,11 @@ impl Source {
                 self.awaited_grey_b =
                     self.grey_b_to_await(sending.grey_forward_reference, &held.packet)?;
                 let sent = self.sink.within(|| self.decoder.send_packet(&held.packet));
-                return sent
+                let checked = sent
                     .map_err(|error| self.failed(error))
                     .and_then(|()| self.check());
+                self.end_reference_traces_once_settled();
+                return checked;
             }
             if self.hold_next()? {
                 continue;
@@ -2331,6 +2414,26 @@ impl Source {
             let mut packet = Packet::empty();
             match self.sink.within(|| packet.read(&mut self.input)) {
                 Ok(()) => {
+                    // Why:
+                    // `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+                    let leaving_out = self.start.as_ref().is_some_and(StreamStart::leaving_out);
+                    let start = (packet.stream() == self.stream)
+                        .then(|| {
+                            let data = packet.data().unwrap_or_default();
+                            let configuration = new_extradata(&packet);
+                            self.start
+                                .as_mut()
+                                .map(|start| start.packet(data, configuration))
+                        })
+                        .flatten();
+                    if (leaving_out || start == Some(stream_start::Packet::LeaveOut))
+                        && self.sink.holds_only_unstarted_reading_ahead()
+                    {
+                        // FFmpeg's parser of the stream logs, on the context of its own decoder,
+                        // that a packet left out names a parameter set it does not hold yet. It
+                        // can log it while it reads the packet after.
+                        self.sink.take();
+                    }
                     self.check()?;
                     self.tail.read(packet.position());
                     if packet.stream() != self.stream {
@@ -2371,6 +2474,18 @@ impl Source {
                     if carries_a_coded_alpha_picture(self.decoder.id(), &packet) {
                         return Err(self.not_read(CODED_ALPHA_PICTURE.to_owned()));
                     }
+                    match start {
+                        Some(stream_start::Packet::LeaveOut) => {
+                            // The index lists the chunks left out too.
+                            self.listed_in_the_index(&packet)?;
+                            continue;
+                        }
+                        Some(stream_start::Packet::Start(at)) => self.started(at, &packet)?,
+                        Some(stream_start::Packet::Doubtful) => {
+                            return Err(self.not_read(DOUBTFUL_SET.to_owned()));
+                        }
+                        Some(stream_start::Packet::Send) | None => {}
+                    }
                     Self::check_packet_rule(&mut self.packet_rule, &packet, self.multi_threaded)
                         .map_err(|fault| match fault {
                             PacketFault::MissingFrame(gap) => self.fault(gap.to_string()),
@@ -2394,10 +2509,84 @@ impl Source {
                 }
                 Err(ffmpeg::Error::Eof) => {
                     self.check()?;
+                    if let Some(never) = self.start.as_ref().and_then(StreamStart::never_started) {
+                        return Err(self.not_read(never));
+                    }
                     return Ok(false);
                 }
                 Err(error) => return Err(self.failed(error)),
             }
+        }
+    }
+
+    /// Fails where the index of an AVI file does not list the chunk of `packet` next, at its
+    /// decoding time. A reader that goes by the index then shows other pictures than FFmpeg, or
+    /// the same ones at other times. Why:
+    /// `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
+    fn listed_in_the_index(&mut self, packet: &Packet) -> Result<(), Fault> {
+        let listed = match (&mut self.index, packet.dts()) {
+            (None, _) => true,
+            (Some(index), Some(time)) => index.lists_next(time, chunk_of(packet.position())),
+            (Some(_), None) => false,
+        };
+        if listed {
+            return Ok(());
+        }
+        Err(self.not_read(
+            "an AVI file whose index, as FFmpeg reads it, does not list each chunk of the video \
+             FFmpeg reads at the decoding time FFmpeg gives it, so a reader that goes by the \
+             index shows other pictures or the same ones at other times"
+                .to_owned(),
+        ))
+    }
+
+    /// Takes the packet of the picture that decoding starts at. Where the stream starts inside a
+    /// longer one, FFmpeg shows no picture with an earlier time, so an edit list must show
+    /// nothing from before it, and the field pass expects none. Why:
+    /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+    fn started(&mut self, at: Start, packet: &Packet) -> Result<(), Fault> {
+        if self.start.as_ref().is_some_and(StreamStart::inside) {
+            let shows_earlier = self.edited.as_ref().map(|edited| {
+                packet
+                    .pts()
+                    .is_none_or(|time| edited.shows_media_before(time))
+            });
+            if shows_earlier == Some(true) {
+                return Err(self.not_read(EDITED_START_INSIDE.to_owned()));
+            }
+            if let Some(timestamps) = &mut self.mpeg_timestamps {
+                timestamps.shown_from = packet.pts();
+            }
+        }
+        if at == Start::RecoveryPoint && !self.multi_threaded {
+            self.trace_references();
+        }
+        Ok(())
+    }
+
+    /// Asks FFmpeg's H.264 decoder to log the frame number of each slice and the memory
+    /// management operations of each picture, which [`StartReferences`] reads. Only the decoder
+    /// on the calling thread logs them in the order they apply, so a decoder with frame threads
+    /// is never asked, and its errors at the start stay errors: the caller decodes again on one
+    /// thread (`docs/adr/0395-frame-threaded-decoding-with-single-thread-fallback.md`).
+    fn trace_references(&mut self) {
+        // SAFETY: the context is valid while `self.decoder` lives, and runs on no other thread:
+        // the decoder has no frame threads. FFmpeg's H.264 decoder reads `debug` as it decodes.
+        unsafe { (*self.decoder.as_mut_ptr()).debug |= REFERENCE_DEBUG };
+        *self.references.get_mut() = Some(StartReferences::new());
+    }
+
+    /// Stops the traces of [`Self::trace_references`] once no message is forgiven any more.
+    fn end_reference_traces_once_settled(&mut self) {
+        if self
+            .references
+            .get_mut()
+            .as_ref()
+            .is_some_and(|references| !references.is_open())
+        {
+            // SAFETY: as in `trace_references`.
+            unsafe { (*self.decoder.as_mut_ptr()).debug &= !REFERENCE_DEBUG };
+            *self.references.get_mut() = None;
         }
     }
 
@@ -3059,6 +3248,77 @@ fn stated_timecode(
 /// The `timecode` tag of a stream, a file or a frame.
 fn timecode_tag(metadata: &ffmpeg::DictionaryRef<'_>) -> Option<String> {
     metadata.get("timecode").map(str::to_owned)
+}
+
+/// The timecode `frames` frames after `text` at `rate`, both as FFmpeg writes them. `None` when a
+/// timecode does not count at the rate, or `text` is no timecode that counts there.
+pub(crate) fn timecode_after(text: &str, rate: Rational, frames: u32) -> Option<String> {
+    // FFmpeg logs an error for a label or a rate it cannot take, and an error that names no file
+    // ends every decoding, so it gets neither.
+    let &[
+        h1,
+        h2,
+        b':',
+        m1,
+        m2,
+        b':',
+        s1,
+        s2,
+        last @ (b':' | b';'),
+        f1,
+        f2,
+    ] = text.as_bytes()
+    else {
+        return None;
+    };
+    let digits = [h1, h2, m1, m2, s1, s2, f1, f2]
+        .iter()
+        .all(u8::is_ascii_digit);
+    let counts = match (rate.numerator, rate.denominator) {
+        (30_000 | 60_000, 1001) => true,
+        (24_000, 1001) | (1..=60, 1) => last == b':',
+        _ => false,
+    };
+    if !digits || !counts {
+        return None;
+    }
+    let rate = sys::AVRational {
+        num: c_int::try_from(rate.numerator).ok()?,
+        den: c_int::try_from(rate.denominator).ok()?,
+    };
+    let mut timecode = sys::AVTimecode {
+        start: 0,
+        flags: 0,
+        rate,
+        fps: 0,
+    };
+    let start = CString::new(text).ok()?;
+    // SAFETY: `timecode` is a valid value to write, `start` is a C string that outlives the call,
+    // and FFmpeg takes a null pointer for the object its messages name.
+    let read = unsafe {
+        sys::av_timecode_init_from_string(&raw mut timecode, rate, start.as_ptr(), ptr::null_mut())
+    };
+    if read < 0 {
+        return None;
+    }
+    timecode.flags |= sys::AVTimecodeFlag::AV_TIMECODE_FLAG_24HOURSMAX as u32;
+    let label = |frames| {
+        let mut written = [0_u8; sys::AV_TIMECODE_STR_SIZE as usize];
+        // SAFETY: `timecode` was set up by FFmpeg, and `written` has the length it asks for.
+        unsafe {
+            sys::av_timecode_make_string(&raw const timecode, written.as_mut_ptr().cast(), frames);
+        }
+        CStr::from_bytes_until_nul(&written)
+            .ok()?
+            .to_str()
+            .ok()
+            .map(str::to_owned)
+    };
+    // FFmpeg also counts from a label the timecode never shows, such as frame 25 at 25 a second.
+    if label(0)? != text {
+        return None;
+    }
+    label(c_int::try_from(frames).ok()?)
 }
 
 /// How many frames of the video stream, the `stream`th, the data packets of an ASF file hold,
@@ -4011,6 +4271,40 @@ mod tests {
 
     fn rate(numerator: i32, denominator: i32) -> Option<Rational> {
         Rational::new((numerator, denominator))
+    }
+
+    #[test]
+    fn a_timecode_counts_on_from_a_label_it_shows_and_from_no_other() {
+        let after = |text, (numerator, denominator), frames| {
+            timecode_after(text, rate(numerator, denominator).expect("a rate"), frames)
+        };
+        for (text, at, frames, expected) in [
+            ("10:00:00:00", (25, 1), 3, "10:00:00:03"),
+            ("23:59:59:24", (25, 1), 1, "00:00:00:00"),
+            ("01:00:00:00", (24_000, 1001), 24, "01:00:01:00"),
+            // Drop frame leaves out the labels 00 and 01 of the minute.
+            ("00:00:59;29", (30_000, 1001), 1, "00:01:00;02"),
+            ("00:09:59;29", (30_000, 1001), 1, "00:10:00;00"),
+        ] {
+            assert_eq!(after(text, at, frames).as_deref(), Some(expected), "{text}");
+        }
+        for (text, at) in [
+            // Labels the timecode never shows.
+            ("10:00:00:25", (25, 1)),
+            ("00:01:00;01", (30_000, 1001)),
+            // Drop frame counts at 29.97 and 59.94 alone, and no timecode counts at 12.5.
+            ("10:00:00;00", (25, 1)),
+            ("10:00:00:00", (25, 2)),
+            ("no timecode", (25, 1)),
+            ("1o:00:00:00", (25, 1)),
+            ("9999999:00:00:00", (25, 1)),
+            ("10:00:00:00", (1_000_000, 1)),
+        ] {
+            // FFmpeg must not log an error, which would end the decoding of a file.
+            let (found, lines) = log::traced(|| after(text, at, 1));
+            assert_eq!(found, None, "{text} at {at:?}");
+            assert!(lines.iter().all(|(is_error, _)| !is_error), "{lines:?}");
+        }
     }
 
     #[test]

@@ -163,6 +163,10 @@ refused  damaged-gif-behind-an-id3-tag.gif
 refused  damaged-gif-cut-before-its-last-frame.gif
 refused  damaged-gif-cut-inside-its-last-frame.gif
 refused  damaged-gif-without-its-trailer.gif
+refused  damaged-h264-field-pictures-field-lost-at-the-start.h264
+refused  damaged-h264-field-pictures-field-lost-later.h264
+refused  damaged-h264-field-pictures-top-field-lost-at-the-start.h264
+refused  damaged-h264-open-groups-cut-inside.ts
 refused  damaged-invalid-motion-code.m1v
 refused  damaged-invalid-motion-code.m2v
 refused  damaged-junk-chunk-holding-a-chunk-named-as-audio.avi
@@ -340,6 +344,8 @@ cb84c69f48a9ce35126c2621b58c211e7b6f3464c8c6eb2634dcd8ee1438caa2  h264-bursts-at
 1640e1402c0f706619ad53af5dee3845919060e1d966a6dcaa8a5999c120f35e  h264-bursts-at-120000-over-1001.mkv
 1640e1402c0f706619ad53af5dee3845919060e1d966a6dcaa8a5999c120f35e  h264-bursts-at-120000-over-1001.mp4
 d92a5edea7e47e159839ff7bebe49a625f726118fc7f8c5f884c6250d456d3da  h264-bursts-at-120000-over-1001.mxf
+2477ec775742d7c90c5719e88954ae009fae06bf49d5f4a6147bd01fe1c5427e  h264-closed-groups-cut-inside.ts
+4bef7dba83838f2c128b602d73300f7a18511ca7df8b44c16fb9442521194787  h264-closed-groups.ts
 a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full.h264
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
@@ -352,6 +358,9 @@ c15769902213dfb815ffadabffcdf82948d1e18297e5677404c24f7bc1b8b398  h264-field-pat
 1079c55f1c3927a1036e2354c9e9bb39dd8dc6dc42bf6af4f7c0c1405ce16d16  h264-field-patch-tff-with-a-display-orientation.mp4
 1079c55f1c3927a1036e2354c9e9bb39dd8dc6dc42bf6af4f7c0c1405ce16d16  h264-field-patch-tff.mp4
 46bccfd8305dacc742f77e1dd1dec54ec3639cd0639c1e4d064c2a47725b0b3c  h264-field-patch-tff.ts
+6998a0da9b5b5ba0a954e8509cef4be90ffa2631d3c9bbbbc6ebfc25ba66b5a7  h264-field-pictures-from-a-recovery-point.h264
+b2c5309f714b1c832bafc4f6f7693463ec9c2ed87d8051fe11f764dda4bebd89  h264-four-open-groups-cut-at-frame-36.ts
+aa04126343b094eb14e0d4382953e0d76a26d0ed1cacda905e43640ae36f0b5c  h264-four-open-groups.ts
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
 67d6e68173f15296ac2a8c09e3b9da5c6d94054860e0972f1ce0fafde38c9934  h264-hlg-message-in-key-frames.mkv
@@ -363,6 +372,7 @@ b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-messa
 07caf7978ad9825b61372d592023938d48620ecaeb5967728ab2664ad7514572  h264-in-mxf-1920-wide-interlaced.mxf
 4f2a3ca00eb7bf115c09789b06169998b41c3f784ee713f9eaa0bbaa44cabe12  h264-in-mxf-1920-wide.mxf
 007041216ca79e57fd286fe1f736c2560eeacca48c43ec2d0e6bfcdd24a89286  h264-in-mxf-960-wide.mxf
+9487ec44abb28e3385fc0d14742c17936763bad9eaefe3730bf5fe23aabf5036  h264-interlaced-open-groups-cut-inside.ts
 69a7e68af8e193e2ed99ede1e73ea55ad339b6c801b82d263eae2c60d8905c87  h264-long-gop-copied-from-mxf.mp4
 b82ddb5eeae72b6b5e6cc77df4afc12669f69d4060979f9a431194877ac12de1  h264-long-gop.mxf
 f20a112338b3c55df3546d1e52d5b0acfbcf6fb977bd29eb9cace28553a36d6f  h264-missing-frame.mkv
@@ -370,7 +380,15 @@ f20a112338b3c55df3546d1e52d5b0acfbcf6fb977bd29eb9cace28553a36d6f  h264-missing-f
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-no-timestamps.h264
 c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc-1ms.mkv
 c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc.mp4
+71491f60dd9a9ca3f3c2b6cbdd94f996fd82ec03eac97ac6ef5826c00def9035  h264-open-groups-cut-at-frame-12-timecode-10h-and-edit-list.mov
+fd0b7b32db94bcbbc91389a87d10c2568322af5e2ce994e5111a1a4bfaf77dad  h264-open-groups-cut-at-frame-12-timecode-10h.mov
+71491f60dd9a9ca3f3c2b6cbdd94f996fd82ec03eac97ac6ef5826c00def9035  h264-open-groups-cut-at-frame-12.mp4
+361ab215b6552dd9f1eaae11b84e0f01193eea9f6689666afd3596f8e89240e7  h264-open-groups-cut-at-frame-12.ts
+618d55628b7a5f4ff4b05e02621d754b80397416d183769023b859e3c5aca17e  h264-open-groups-cut-inside.avi
+refused  h264-open-groups-cut-inside.mp4
+361ab215b6552dd9f1eaae11b84e0f01193eea9f6689666afd3596f8e89240e7  h264-open-groups-cut-inside.ts
 bdd89e3686c4afd51246480dff72ffd9410ca91210604e139a90eff1bb4429a2  h264-open-groups.h264
+3b9c34e30ffe0d94e55af45e83b4a9f67c26ed8742df0d8def131b8c41edd80f  h264-open-groups.ts
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
 239cd13586515d8dcf09c5c9ce67df87c6896ad7efe6653c6bee4928d0f96758  h264-strobe-1080i25.mov
@@ -383,6 +401,7 @@ e5bb7fa6c1a69fc3f5e4d4aab84419a2023b6d6739d7e6b4047da2f474658cb0  h264-strobe-vu
 2f136a2f50f1ac247414ee4ede53cc6da863ec895d98d24057a1cd33e30d5969  h264-transfer-message-twice.h264
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-unused-pps.h264
 9838882d7f8aaafe9f92f7a7a05188f6f2963c2e33ab915a21d8f552ae80ea19  h264-vfr.mkv
+refused  h264-without-a-start.ts
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  h264.flv
 390cc7ecdcfb2c1c9cf9eace97e0741851d71b809b6f78204793a1a5a28cf348  h264.m2ts
 3f1dd385246fbb8770ef8ac19e04edf9965195ced6e7068c6c138ac8e273d6fd  hevc-420-10-bt2020-pq.mkv
@@ -395,7 +414,12 @@ e376e9386cabd79b0cd0cd70de0afd94d84e5fb92ddc0e1ab18426f14730b429  hevc-bursts-at
 cb84c69f48a9ce35126c2621b58c211e7b6f3464c8c6eb2634dcd8ee1438caa2  hevc-bursts-at-120.mp4
 1640e1402c0f706619ad53af5dee3845919060e1d966a6dcaa8a5999c120f35e  hevc-bursts-at-120000-over-1001.mkv
 1640e1402c0f706619ad53af5dee3845919060e1d966a6dcaa8a5999c120f35e  hevc-bursts-at-120000-over-1001.mp4
+167d6ac9cb270dd8d1b84d0dcab1e5f9cebe58a1ba31c1252b6a08926942d9fa  hevc-closed-groups-cut-inside.ts
+a7f33b67388e204284945c7ad43cd82d91ca78ebbcd385db6a1641de60ca42ec  hevc-closed-groups.ts
 6a746556dbcd856275906564b9d2811895ddf565a307e475ad4bc8190f4bc06a  hevc-hlg-message-every-sequence.mp4
+refused  hevc-open-groups-cut-inside-ending-with-an-access-unit-delimiter.hevc
+04f0148462dc613cda903d6e0c95f7eb9b71aa937b4706bed02ae9c2e4ffc2be  hevc-open-groups-cut-inside.ts
+2de7059664459289da2f49234f3df1c1014681d49a9d398f02d2eb4a9ff0dbd4  hevc-open-groups.ts
 refused  hevc-without-a-frame-rate.hevc
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  mjpeg-420-full-range.avi
 432d48f16f3926cbd5499355c3bf6b16dab1d153d8009478fb688675ab1fb366  mpeg1-at-24000-over-1001.m1v

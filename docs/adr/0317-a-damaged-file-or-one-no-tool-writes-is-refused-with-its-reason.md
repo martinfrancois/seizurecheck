@@ -8,6 +8,10 @@ informed: [coding agents working on seizurecheck]
 
 # A damaged file, or one no tool writes, is refused with its reason
 
+Narrowed by [ADR 0443](0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md): an H.264 or HEVC recording
+that starts inside a longer stream is analysed from its first random access picture, as ADR 0198
+reads an MPEG recording that starts inside a sequence.
+
 ## Context and Problem Statement
 
 seizurecheck refuses a file when FFmpeg logs an error while it decodes it

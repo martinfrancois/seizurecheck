@@ -7,7 +7,8 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use base64::Engine as _;
 use seizurecheck_report::{
     CountStretch, Curve, FailureKind, Mark, MarkedPicture, NotMarked, Number, PhotometricModel,
-    Report, ReportError, Still, UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
+    Report, ReportError, StartLeftOut, Still, Time, UnstatedLength, Verdict, ViewingCondition,
+    WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -1450,6 +1451,46 @@ fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
     let header = &html[..html.find("</header>").expect("a header")];
     assert!(header.contains(note), "{header}");
     assert!(!self::html().contains("slots of that grid"));
+}
+
+#[test]
+fn says_under_the_heading_that_the_start_of_the_video_was_left_out() {
+    let header_of = |certain, length| {
+        let mut video = video();
+        video.start_left_out = Some(StartLeftOut { certain, length });
+        let html = Report::new(
+            "0.1.0",
+            input(),
+            video,
+            default_viewing_condition(),
+            vec![],
+            vec![itu(), wcag(), nhk()],
+        )
+        .expect("the example report is consistent")
+        .to_html(&stills())
+        .expect("the stills match failures");
+        html[..html.find("</header>").expect("a header")].to_owned()
+    };
+    let rest = "of the video, which predicts from pictures the file does not hold, as in a \
+                recording cut out of a longer stream. The verdicts say nothing about it. They \
+                cover the frames after it, and the times count from the first of those.";
+    let length = Time::new(11, NonZeroU64::new(25).expect("above 0"));
+    let header = header_of(true, Some(length));
+    assert!(
+        header.contains(&format!("Left out: the first 0:00.44 {rest}")),
+        "{header}"
+    );
+    let header = header_of(true, None);
+    assert!(
+        header.contains(&format!("Left out: the start {rest}")),
+        "{header}"
+    );
+    let header = header_of(false, None);
+    assert!(
+        header.contains("Left out: possibly pictures at the start of the video. "),
+        "{header}"
+    );
+    assert!(!html().contains("Left out:"));
 }
 
 #[test]

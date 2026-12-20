@@ -1060,3 +1060,47 @@ pair and vertical stripes 70 pixels a pair. Each comes as `-stored-upright.mp4` 
 display matrix that turns them back, and as `-stored-on-its-side-with-a-display-orientation.mp4`,
 where a display orientation message in the stream turns them back instead
 ([ADR 0365](../../../../docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md)).
+
+## H.264 and HEVC recordings that start inside a stream
+
+`h264-open-groups.ts`, `h264-closed-groups.ts`, `hevc-open-groups.ts` and
+`hevc-closed-groups.ts` hold the same 24 frames of 96 by 64 at 25 frames per second, coded by
+x264 or x265 in groups of 12 pictures with 3 B pictures, in a transport stream. In the files with
+open groups the picture at frame 12 is an H.264 I picture after a recovery point message with a
+recovery frame count of 0, or an HEVC clean random access picture, and the 3 B pictures after it
+in the stream are shown before it and predict from frame 8. In the files with closed groups it
+is an IDR picture. Each `-cut-inside.ts` keeps the first three transport packets, which hold the
+tables, and goes on with the transport packet that starts the second picture of the stream, as a
+recording that starts inside a broadcast does. `h264-open-groups-cut-at-frame-12.ts` goes on with
+the packet of the picture at frame 12 instead. Each decodes to frames 12 to 23 of its whole
+stream ([ADR 0443](../../../../docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md)).
+`h264-without-a-start.ts` is a stream of one group, cut the same way, so it holds no picture that
+decoding can start at and is refused. `damaged-h264-open-groups-cut-inside.ts` is
+`h264-open-groups-cut-inside.ts` without the packets of the P picture at frame 16, a frame
+missing after the start, which the frame numbers show.
+
+`h264-interlaced-open-groups-cut-inside.ts` is the open H.264 stream coded as interlaced frames,
+top field first, cut the same way. Its field pass shows the fields of frames 12 to 23, and none of
+the three B pictures shown before frame 12, whose PES headers state earlier times.
+`h264-open-groups-cut-inside.avi` is `h264-open-groups-cut-inside.ts` in AVI, with every packet
+and an index that lists them all, and decodes to the same frames.
+`h264-open-groups-cut-at-frame-12.mp4` is `h264-open-groups-cut-at-frame-12.ts` in MP4, whose
+edit list starts at the time of frame 12, and decodes to the same frames.
+`h264-open-groups-cut-at-frame-12-timecode-10h.mov` is the same stream in MOV with a timecode track
+that gives 10:00:00:00 to its first picture, frame 9, and no edit list, so frame 12 has the timecode
+10:00:00:03. Its copy that ends in `-and-edit-list` has an edit list too, and then no timecode.
+`h264-open-groups-cut-inside.mp4` is `h264-open-groups-cut-inside.ts` in MP4, with every packet,
+whose edit list starts at the time of the first packet, before frame 12, so it is refused.
+`hevc-open-groups-cut-inside-ending-with-an-access-unit-delimiter.hevc` is the open HEVC stream
+as a bare stream from its second picture, with an access unit delimiter and no picture at its
+end. FFmpeg's parser logs it as an error while the file opens, and the file is refused.
+
+`h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
+does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
+a recovery point message, and the P fields after it list more references than the file holds up to
+its fourth frame. Each field has one level of its own.
+`damaged-h264-field-pictures-field-lost-at-the-start.h264` and
+`damaged-h264-field-pictures-field-lost-later.h264` are such streams without the bottom field of one
+frame, and are refused: FFmpeg drops that frame, and the frame numbers show no gap.
+`damaged-h264-field-pictures-top-field-lost-at-the-start.h264` lost a top field instead, the first of
+its frame.

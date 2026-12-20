@@ -73,6 +73,8 @@ pub(crate) struct Reached {
     /// The first and the last presentation time.
     first_pts: Option<i64>,
     last_pts: Option<i64>,
+    /// The earliest presentation time.
+    earliest_pts: Option<i64>,
     /// The largest step between two presentation times one after the other.
     largest_step: Option<i64>,
 }
@@ -81,6 +83,11 @@ impl Reached {
     /// How many packets of the video stream were read.
     pub(crate) fn packets(&self) -> u64 {
         self.packets
+    }
+
+    /// The earliest presentation time of the packets of the video stream read so far.
+    pub(crate) fn earliest_pts(&self) -> Option<i64> {
+        self.earliest_pts
     }
 
     /// Takes the times of the next packet of the video stream.
@@ -98,6 +105,7 @@ impl Reached {
                     Some(self.largest_step.map_or(step, |largest| largest.max(step)));
             }
             self.first_pts.get_or_insert(pts);
+            self.earliest_pts = Some(self.earliest_pts.map_or(pts, |earliest| earliest.min(pts)));
             self.last_pts = Some(pts);
         }
     }
