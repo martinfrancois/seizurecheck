@@ -87,8 +87,8 @@ pull request that pins it tests the build in three ways:
    the same reason where seizurecheck refuses the sample. A sample whose result the pull request
    changes on purpose, through a change of seizurecheck's own code, is named in the pull request with
    the reason.
-3. The real footage passes as the complete check runs it, `cargo xtask real-footage --offline
-   harmless` with `SEIZURECHECK_FOOTAGE` set, and the run skips no clip. See
+3. With `SEIZURECHECK_FOOTAGE` set, `cargo xtask real-footage --offline --require-all check`
+   passes without skipping a clip, as in the complete check. See
    [Real footage](../reference-set/real-footage.md#running-it).
 
 The exemption removes only the wait. The steps in
