@@ -737,10 +737,10 @@ ADR 0046.
 ### Requirement: A failure says where its area was measured
 
 Where the area limit is measured in a window, the area of a failure SHALL be the most pixels of
-the flash area that one window holds, the region SHALL be the whole window, and the failure SHALL
-name the first window in row order that holds that many. Where the area limit applies to each
-transition, the area SHALL be every pixel over the count, and the failure SHALL name no window.
-This holds for failures of both kinds.
+the flash area that one window holds, the largest share of a window where a stated screen adds
+windows of other sizes, the region SHALL be that whole window, and the failure SHALL name the
+first window in row order that holds that many. Where the area limit applies to each transition,
+the area SHALL be every pixel over the count and name no window. This holds for both kinds.
 
 #### Scenario: A failure in a window
 

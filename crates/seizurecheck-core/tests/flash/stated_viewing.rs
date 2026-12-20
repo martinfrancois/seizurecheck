@@ -327,13 +327,25 @@ fn on_the_reference_display_wcag_fails_above_a_quarter_of_468_by_351_pixels() {
 
 #[test]
 fn on_the_reference_display_trace_fails_a_quarter_of_416_by_416_pixels() {
-    // A quarter of 416 by 416 pixels is 43,264: 104 rows of 416.
+    // A quarter of 416 by 416 pixels is 43,264: 104 rows of 416. On the
+    // reference display the rectangle of the circle lying down, 470 by 369
+    // pixels, holds them all, and a quarter of it is 43,357.5.
     let one_less = flashing_block((1920, 1080), (700, 500), 416, 43_263);
     let exactly = flashing_block((1920, 1080), (700, 500), 416, 43_264);
-    for screen in [reference_display(), desktop(), ViewingCondition::Default] {
+    for screen in [reference_display(), ViewingCondition::Default] {
         assert_eq!(verdict(screen, &TRACE_2024, &one_less), Pass);
         assert_eq!(verdict(screen, &TRACE_2024, &exactly), Fail);
     }
+}
+
+#[test]
+fn on_the_desktop_screen_trace_fails_a_quarter_of_the_rectangle_of_the_circle() {
+    // On 509 mm the rectangle of the circle lying down is 469 by 368 pixels,
+    // and a quarter of it 43,148: 103 rows of 416 and 300 more fit in it.
+    let one_less = flashing_block((1920, 1080), (700, 500), 416, 43_147);
+    let exactly = flashing_block((1920, 1080), (700, 500), 416, 43_148);
+    assert_eq!(verdict(desktop(), &TRACE_2024, &one_less), Pass);
+    assert_eq!(verdict(desktop(), &TRACE_2024, &exactly), Fail);
 }
 
 #[test]
@@ -363,14 +375,17 @@ fn column(columns: u32) -> VideoDefinition {
 }
 
 #[test]
-fn a_full_height_column_fails_wcag_on_the_reference_display_from_118_columns() {
-    // The rectangle stands 351 rows high, and 118 columns of 351 are 41,418,
-    // more than 41,067. A circle of 10 degrees, about 470 pixels across,
-    // holds a quarter of its area in a column of 93: the row "The 10 degree
-    // field on a stated screen" of docs/what-a-pass-does-not-cover.md.
+fn a_full_height_column_fails_wcag_on_a_stated_screen_from_93_columns() {
+    // The 10 degree field is round, and a column through its middle holds a
+    // quarter of it sooner than the G176 rectangle, 351 rows high, does. The
+    // rectangle 10 degrees high with the circle's area, 0.13743 by 0.17498
+    // times 711 mm, is 368 by 469 pixels on 509 mm: 93 columns of 469 are
+    // 43,617, more than a quarter of 172,592, 43,148, and 92 columns are
+    // 43,148. On 508 mm it is 369 by 470: a quarter is 43,357.5, and 92
+    // columns of 470 are 43,240.
     for screen in [reference_display(), desktop()] {
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(117)), Pass);
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(118)), Fail);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(92)), Pass);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(93)), Fail);
     }
     // By default 86 columns of 256 are 22,016, more than 21,824.
     let default = ViewingCondition::Default;
@@ -379,13 +394,53 @@ fn a_full_height_column_fails_wcag_on_the_reference_display_from_118_columns() {
 }
 
 #[test]
-fn a_full_width_band_fails_trace_from_104_rows_whether_the_screen_is_stated_or_not() {
-    // On its own screen the proposal's square of the circle is its default
-    // window, 416 pixels a side: 104 rows of 416 are 43,264.
-    for screen in [reference_display(), desktop(), ViewingCondition::Default] {
-        assert_eq!(verdict(screen, &TRACE_2024, &band(103)), Pass);
-        assert_eq!(verdict(screen, &TRACE_2024, &band(104)), Fail);
-    }
+fn a_full_height_column_fails_trace_on_a_stated_screen_from_92_or_93_columns() {
+    // The proposal counts a quarter or more. On 509 mm 92 columns of the 469
+    // rows of the rectangle standing up are 43,148, a quarter of 368 by 469.
+    // On 508 mm the rectangle is 369 by 470, and 92 columns of 470 are
+    // 43,240, under a quarter, 43,357.5.
+    assert_eq!(verdict(desktop(), &TRACE_2024, &column(91)), Pass);
+    assert_eq!(verdict(desktop(), &TRACE_2024, &column(92)), Fail);
+    assert_eq!(verdict(reference_display(), &TRACE_2024, &column(92)), Pass);
+    assert_eq!(verdict(reference_display(), &TRACE_2024, &column(93)), Fail);
+    // By default the square of 416 pixels is the proposal's own window: 104
+    // columns of 416 are 43,264.
+    let default = ViewingCondition::Default;
+    assert_eq!(verdict(default, &TRACE_2024, &column(103)), Pass);
+    assert_eq!(verdict(default, &TRACE_2024, &column(104)), Fail);
+}
+
+#[test]
+fn a_full_width_band_fails_trace_from_92_or_93_rows_on_a_stated_screen_and_from_104_by_default() {
+    // Lying down, the rectangle with the circle's area is 469 by 368 pixels
+    // on 509 mm, and 92 rows of 469 are 43,148. On 508 mm it is 470 by 369,
+    // and 93 rows of 470 are 43,710. By default the proposal's square of 416
+    // pixels a side counts: 104 rows of 416 are 43,264.
+    assert_eq!(verdict(desktop(), &TRACE_2024, &band(91)), Pass);
+    assert_eq!(verdict(desktop(), &TRACE_2024, &band(92)), Fail);
+    assert_eq!(verdict(reference_display(), &TRACE_2024, &band(92)), Pass);
+    assert_eq!(verdict(reference_display(), &TRACE_2024, &band(93)), Fail);
+    let default = ViewingCondition::Default;
+    assert_eq!(verdict(default, &TRACE_2024, &band(103)), Pass);
+    assert_eq!(verdict(default, &TRACE_2024, &band(104)), Fail);
+}
+
+#[test]
+fn a_stated_screen_also_measures_the_rectangles_of_the_circle() {
+    let definition = flashing_block((1920, 1080), (100, 100), 155, 1);
+    let analysis = analyse_under(desktop(), &definition, &WINDOWED);
+    assert_eq!(analysis.results[0].other_windows, [rectangle(368, 469)]);
+    assert_eq!(
+        analysis.results[1].other_windows,
+        [rectangle(368, 469), rectangle(469, 368)]
+    );
+    let analysis = analyse_under(ViewingCondition::Default, &definition, &WINDOWED);
+    assert!(
+        analysis
+            .results
+            .iter()
+            .all(|result| result.other_windows.is_empty())
+    );
 }
 
 #[test]
@@ -414,8 +469,11 @@ fn a_square_metre_from_two_metres_has_windows_of_349_by_261_and_310_pixels() {
     );
     assert_eq!(verdict(square_metre(), &WCAG_2_3_1, &wcag_largest), Pass);
     assert_eq!(verdict(square_metre(), &WCAG_2_3_1, &wcag_smallest), Fail);
-    let trace_largest = flashing_block((1_000, 1_000), (400, 300), 310, 24_024);
-    let trace_smallest = flashing_block((1_000, 1_000), (400, 300), 310, 24_025);
+    // The Trace proposal also measures the rectangle of the circle lying
+    // down, 0.17498 by 0.13743 times 2,000 mm, 349 by 274 pixels. It holds
+    // rows of 310, and a quarter of it is 23,906.5.
+    let trace_largest = flashing_block((1_000, 1_000), (400, 300), 310, 23_906);
+    let trace_smallest = flashing_block((1_000, 1_000), (400, 300), 310, 23_907);
     assert_eq!(verdict(square_metre(), &TRACE_2024, &trace_largest), Pass);
     assert_eq!(verdict(square_metre(), &TRACE_2024, &trace_smallest), Fail);
 }
@@ -475,8 +533,10 @@ fn a_field_larger_than_the_frame_counts_the_frame_against_a_quarter_of_the_field
     );
     assert_eq!(verdict(far, &WCAG_2_3_1, &wcag_largest), Pass);
     assert_eq!(verdict(far, &WCAG_2_3_1, &wcag_smallest), Fail);
-    let trace_largest = flashing_block((320, 180), (0, 0), 320, 38_024);
-    let trace_smallest = flashing_block((320, 180), (0, 0), 320, 38_025);
+    // The Trace proposal also measures the rectangle of the circle, 345 by
+    // 440 pixels, whose quarter is 37,950.
+    let trace_largest = flashing_block((320, 180), (0, 0), 320, 37_949);
+    let trace_smallest = flashing_block((320, 180), (0, 0), 320, 37_950);
     assert_eq!(verdict(far, &TRACE_2024, &trace_largest), Pass);
     assert_eq!(verdict(far, &TRACE_2024, &trace_smallest), Fail);
 }
@@ -529,6 +589,7 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
             "runs-in-a-half-open-second",
             "wcag-concurrent-flash-area",
             "ten-degree-field-as-the-known-display-rectangle",
+            "ten-degree-field-also-as-tall-as-the-circle",
             "red-on-linear-light-counted-apart",
         ]
     );
@@ -539,6 +600,7 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
             "runs-in-a-half-open-second",
             "transitions-pass-a-synchrony-gate",
             "ten-degree-field-as-a-square",
+            "ten-degree-field-also-as-tall-as-the-circle",
             "red-on-linear-light-counted-apart",
         ]
     );

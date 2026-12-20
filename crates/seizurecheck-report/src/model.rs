@@ -614,6 +614,12 @@ pub struct RuleSetResult {
     /// The window the area limit was measured in, in pixels of the frame, or null for a rule set
     /// that measures the whole frame. It depends on the viewing condition.
     pub window: Option<WindowSize>,
+    /// The other windows the area limit was also measured in, in pixels of the frame: on a
+    /// stated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails
+    /// when it fails in any window. Present only when there are any. In the report since schema
+    /// version 1.1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_windows: Vec<WindowSize>,
     /// How the analysis turned the stored colour values into light for this verdict: the
     /// display the file states, or the one seizurecheck assumes for it.
     pub photometric_model: PhotometricModel,
@@ -737,6 +743,7 @@ impl RuleSetResult {
             && self.count_limits == other.count_limits
             && self.transition_counts_scope == other.transition_counts_scope
             && self.window == other.window
+            && self.other_windows == other.other_windows
             && self.pattern_rule == other.pattern_rule
     }
 

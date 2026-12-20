@@ -372,7 +372,8 @@ measured region or the bounds of every failing pixel in the span.
 **Window**:
 A rectangle of the frame that stands for a 10 degree field of the viewer's vision under the
 viewing condition. A rule set that limits flashes to a share of that field measures the share at
-every position of the window.
+every position of the window. On a stated screen a rule set can measure more than one window,
+each standing for the same field, and a frame fails when it fails in any of them.
 _Avoid_: Region of interest, tile, field
 
 **Band of rows**:

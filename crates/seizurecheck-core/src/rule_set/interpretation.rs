@@ -709,6 +709,16 @@ pub(super) const TEN_DEGREE_FIELD_AS_A_SQUARE: Interpretation = Interpretation {
     applies_to: Findings::FLASHES,
 };
 
+pub(super) const TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE: Interpretation = Interpretation {
+    id: "ten-degree-field-also-as-tall-as-the-circle",
+    summary: "With a stated viewing condition the area limit also holds in a rectangle as high as a circle of 10 degrees and of its area, 0.1374 by 0.1750 times the viewing distance, standing up and, for the Trace Center 2024 proposal, lying down: a narrow column or band through the middle of the round field fills a quarter of it before it fills a quarter of the rule set's own window.",
+    applied_reading: "also a rectangle as high as the 10 degree circle, with its area",
+    record: "docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md",
+    relied_on: ReliedOn::StatedViewingCondition,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
+};
+
 pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpretation {
     id: "fine-balanced-patterns-do-not-count",
     summary: "A transition did not count because it lies in no square of 0.1 degree that changes in one direction and the rising and falling transitions within 0.2 degree around it differ by a quarter of their number or less. The limit of a quarter has no published source: with every transition counted the verdict could be a fail.",

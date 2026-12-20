@@ -355,6 +355,12 @@ fn entry(
         transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
         also_measured_with: Vec::new(),
+        other_windows: result
+            .other_windows
+            .iter()
+            .copied()
+            .map(window_size)
+            .collect::<Result<_, _>>()?,
         photometric_model: photometric_model(result.photometric_model),
         evidence_notes: vec![report::EvidenceNote {
             id: evidence.id.to_owned(),
@@ -776,13 +782,15 @@ impl Mapping<'_> {
                 number("area limit", 0.0)?,
                 report::Comparison::MoreThan,
             )),
-            AreaTest::FlashArea => match (flash.area.region, self.window, failure.window) {
-                (Region::WholeFrame, None, None) => {
+            AreaTest::FlashArea => match (
+                flash.area.region,
+                self.measured_in(failure.region_pixels),
+                failure.window,
+            ) {
+                (Region::WholeFrame, None, None) if self.window.is_none() => {
                     self.whole_frame_area(&flash.area, failure.area_pixels, failure.region_pixels)
                 }
-                (Region::Window { .. }, Some(whole), Some(placed))
-                    if failure.region_pixels == whole.pixels() =>
-                {
+                (Region::Window { .. }, Some(whole), Some(placed)) => {
                     Ok(report::Area::part_of_window(
                         self.pixels(failure.area_pixels, whole.pixels())?,
                         placed_window(placed)?,
@@ -797,6 +805,18 @@ impl Mapping<'_> {
                 ))),
             },
         }
+    }
+
+    /// The window of `region_pixels` pixels a failure was measured in: the rule set's window or
+    /// one of the other windows of a stated screen, see
+    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+    /// `None` when no window has that many pixels, and for a rule set measured on the whole
+    /// frame.
+    fn measured_in(&self, region_pixels: u64) -> Option<Window> {
+        self.window
+            .into_iter()
+            .chain(self.result.other_windows.iter().copied())
+            .find(|window| window.pixels() == region_pixels)
     }
 
     /// An area on the whole frame against `limit`, whose region must be the whole frame.
@@ -1436,6 +1456,11 @@ pub(crate) mod tests {
             "RuleSetResult",
             "window",
             "the window and the share of a windowed area",
+        ),
+        (
+            "RuleSetResult",
+            "other_windows",
+            "the share of an area measured in another field",
         ),
         ("Failure", "kind", "the failure's kind, with its limit"),
         ("Failure", "clause", "the clause"),

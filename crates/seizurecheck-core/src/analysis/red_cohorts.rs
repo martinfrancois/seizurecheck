@@ -1214,6 +1214,7 @@ mod tests {
                 width_per_distance: 1,
                 height_per_distance: 1,
             },
+            also_stated: &[],
         }
     }
 

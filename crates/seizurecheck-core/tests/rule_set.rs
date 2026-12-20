@@ -294,6 +294,13 @@ fn wcag_measures_more_than_a_quarter_of_a_341_by_256_window() {
                 width_per_distance: 174_500_000_000,
                 height_per_distance: 130_900_000_000,
             },
+            // The rectangle as high as a 10 degree circle and of its area:
+            // `pi / 2 * tan(5 degrees)` = 0.137426871302716... by
+            // `2 * tan(5 degrees)` = 0.174977327051848..., rounded down.
+            also_stated: &[StatedField {
+                width_per_distance: 137_426_871_302,
+                height_per_distance: 174_977_327_051,
+            }],
         }
     );
     assert_eq!(rule.area.comparison, Comparison::MoreThan);
@@ -318,6 +325,18 @@ fn the_trace_proposal_measures_a_quarter_or_more_of_a_416_by_416_window_per_tran
                 width_per_distance: 155_069_618_577,
                 height_per_distance: 155_069_618_577,
             },
+            // The rectangle as high as the circle and of its area, standing
+            // up and lying down.
+            also_stated: &[
+                StatedField {
+                    width_per_distance: 137_426_871_302,
+                    height_per_distance: 174_977_327_051,
+                },
+                StatedField {
+                    width_per_distance: 174_977_327_051,
+                    height_per_distance: 137_426_871_302,
+                },
+            ],
         }
     );
     assert_eq!(rule.area.comparison, Comparison::OrMore);

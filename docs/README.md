@@ -204,12 +204,16 @@ How gaps in the standards are filled:
 - [ADR 0017](adr/0017-each-rule-set-keeps-its-own-boundaries.md): each rule set keeps its own boundaries
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override, narrowed by ADR 0370
 - [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
-  stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367 and
-  ADR 0369
+  stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367,
+  ADR 0369 and ADR 0445
 - [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
   on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 for a known
   display, and the Trace proposal keeps the square with the area of a 10 degree circle; narrows
-  ADR 0049 and ADR 0070
+  ADR 0049 and ADR 0070; narrowed by ADR 0445
+- [ADR 0445](adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md):
+  on a stated screen WCAG also measures a rectangle as tall as the 10 degree circle and of its
+  area standing up, and the Trace proposal standing up and lying down; narrows ADR 0070 and
+  ADR 0367
 - [ADR 0369](adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md): `--screen` and
   `--distance` take a number with its unit, `mm`, `cm`, `m` or `in`, to the micrometre; a
   diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362

@@ -13,15 +13,18 @@ use super::interpretation::{
     MOTION_COUNTS_AS_FLASHING, PNG_GAMMA_CONTENT_ON_A_POWER_OF_ITS_GAMMA,
     PQ_AT_ITS_ABSOLUTE_LUMINANCE, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
     RED_ON_LINEAR_LIGHT_COUNTED_APART, RED_SHARE_IN_BT709_PRIMARIES, RUNS_IN_A_HALF_OPEN_SECOND,
-    TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS, TRANSITIONS_PASS_A_SYNCHRONY_GATE,
-    WINDOW_SCALES_WITH_THE_FRAME, WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
+    TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE, TEN_DEGREE_FIELD_AS_A_SQUARE,
+    TRANSITION_WITHIN_66_MS, TRANSITIONS_PASS_A_SYNCHRONY_GATE, WINDOW_SCALES_WITH_THE_FRAME,
+    WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
     Interval, MichelsonContrast, RedFlashRule, Region, RuleSet, RuleSetId, TRANSITION_LOOKBACK,
 };
 use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
-use crate::viewing_condition::SQUARE_OF_A_TEN_DEGREE_CIRCLE;
+use crate::viewing_condition::{
+    SQUARE_OF_A_TEN_DEGREE_CIRCLE, TEN_DEGREE_CIRCLE_LYING, TEN_DEGREE_CIRCLE_STANDING,
+};
 
 /// "Critical transition difference", luminance: a difference of 10% of the
 /// reference luminance, which the main provision asks transitions to "equal
@@ -74,6 +77,9 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
         // degree field, which the proposal sizes as the square with the area
         // of a 10 degree circle.
         stated: SQUARE_OF_A_TEN_DEGREE_CIRCLE,
+        // The circle itself is round: a column or a band through its middle
+        // fills a quarter of it before it fills a quarter of the square.
+        also_stated: &[TEN_DEGREE_CIRCLE_STANDING, TEN_DEGREE_CIRCLE_LYING],
     },
     numerator: 25,
     denominator: 100,
@@ -157,6 +163,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
         WINDOW_SCALES_WITH_THE_FRAME,
         WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
         TEN_DEGREE_FIELD_AS_A_SQUARE,
+        TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,
         RED_SHARE_IN_BT709_PRIMARIES,
         RED_AGAINST_BLACK_COUNTS,

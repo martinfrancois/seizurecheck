@@ -7,7 +7,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use base64::Engine as _;
 use seizurecheck_report::{
     CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
-    UnstatedLength, Verdict, ViewingCondition,
+    UnstatedLength, Verdict, ViewingCondition, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -751,6 +751,33 @@ fn prints_the_evidence_notes_of_a_rule_set() {
 #[test]
 fn shows_the_window_a_rule_set_measured_in() {
     assert!(html().contains("Window of the area limit: 341 x 256 pixels of the frame."));
+}
+
+#[test]
+fn shows_the_other_windows_a_rule_set_measured_in_on_a_stated_screen() {
+    let size = |width, height| WindowSize {
+        width: NonZeroU32::new(width).expect("non-zero"),
+        height: NonZeroU32::new(height).expect("non-zero"),
+    };
+    let mut stated = wcag();
+    stated.window = Some(size(468, 351));
+    stated.other_windows = vec![size(368, 469)];
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        not_checked(),
+        vec![stated],
+    )
+    .expect("the report is consistent")
+    .to_html(&[still("wcag-2-3-1", 0)])
+    .expect("the stills match failures");
+
+    assert!(html.contains(
+        "Windows of the area limit: 468 x 351 pixels of the frame, and also 368 x 469. A frame \
+         fails when it fails in any of them."
+    ));
 }
 
 #[test]

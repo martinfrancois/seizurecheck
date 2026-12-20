@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # WCAG gets the known-display rectangle of technique G176 on a stated screen
 
+Narrowed by [ADR 0445](0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md):
+on a stated screen WCAG also measures a rectangle as tall as the 10 degree circle and of its
+area, standing up, and a frame fails when it fails in either window.
+
 ## Context and Problem Statement
 
 [ADR 0070](0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) gave both

@@ -293,6 +293,7 @@ pub fn itu() -> RuleSetResult {
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
+        other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Bt1886,
             peak_cd_m2: 200,
@@ -361,6 +362,7 @@ pub fn wcag() -> RuleSetResult {
             height: NonZeroU32::new(256).expect("non-zero"),
         }),
         also_measured_with: Vec::new(),
+        other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Srgb,
             peak_cd_m2: 200,
@@ -405,6 +407,7 @@ pub fn nhk() -> RuleSetResult {
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
+        other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Pq,
             peak_cd_m2: 10_000,
@@ -569,6 +572,7 @@ pub fn iso() -> RuleSetResult {
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
+        other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::OfcomTable,
             peak_cd_m2: 200,

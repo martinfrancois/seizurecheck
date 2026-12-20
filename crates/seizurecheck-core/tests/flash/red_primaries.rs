@@ -12,11 +12,11 @@
 //! the same light in BT.709 primaries. The tests of PQ and HLG content in
 //! BT.2020 primaries are in `hdr.rs`.
 
-use seizurecheck_core::analysis::{Bounds, CountKind, RuleSetResult, Verdict, WarningKind};
+use seizurecheck_core::analysis::{Bounds, CountKind, RuleSetResult, Verdict, WarningKind, Window};
 use seizurecheck_core::colour::{ColourDescription, Primaries};
 use seizurecheck_core::rule_set::FlashKind::{self, Red};
 use seizurecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1};
-use seizurecheck_core::viewing_condition::ViewingCondition;
+use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::{ColourEncoding, VideoDefinition};
 
 use crate::support::{Fail, Pass, Video, analyse, analyse_as, colour_of, layered, mask, toggling};
@@ -500,6 +500,60 @@ fn a_red_count_of_the_bt709_test_comes_before_the_scene_changes() {
         kinds,
         [CountKind::Luminance, CountKind::Red, CountKind::SceneChange]
     );
+}
+
+/// On a stated screen the windows of the other fields join too, and the
+/// counts keep that order. On 192 by 108 pixels of Display P3 for a screen
+/// of 509 by 286 mm seen from 711 mm, WCAG measures 46 by 35 pixels and also
+/// 36 by 46. A block of 32 by 32 pixels changes between black and
+/// (140, 60, 60), a red under the BT.709 test alone, and a full-height
+/// column 10 pixels wide between black and white: 350 pixels of the first
+/// window and 460 of the second, a quarter of the second alone. Only the
+/// other field counts luminance flashes, and only the BT.709 test red ones.
+#[test]
+fn the_counts_of_another_field_come_luminance_then_red() {
+    let changes = [2, 3, 4, 5, 6, 7, 8];
+    let definition = layered(
+        (30, 1),
+        vec![
+            (
+                mask(192, 108, |x, y| x < 32 && y < 32),
+                toggling([0, 0, 0], [140, 60, 60], &changes, 14),
+            ),
+            (
+                mask(192, 108, |x, _| (150..160).contains(&x)),
+                toggling([0, 0, 0], [255, 255, 255], &changes, 14),
+            ),
+        ],
+    );
+    let colour = ColourDescription {
+        primaries: Primaries::P3D65,
+        ..colour_of(ColourEncoding::Srgb)
+    };
+    let stated = ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(711))
+        .expect("a screen and a distance");
+    let result = &analyse_as(stated, &definition, colour, &[WCAG_2_3_1]).results[0];
+    assert_eq!(
+        (result.window, result.other_windows.as_slice()),
+        (
+            Some(Window {
+                width: 46,
+                height: 35
+            }),
+            [Window {
+                width: 36,
+                height: 46
+            }]
+            .as_slice()
+        )
+    );
+    let mut kinds = Vec::new();
+    for stretch in &result.transition_counts {
+        if !kinds.contains(&stretch.kind) {
+            kinds.push(stretch.kind);
+        }
+    }
+    assert_eq!(kinds, [CountKind::Luminance, CountKind::Red]);
 }
 
 /// A failure that the BT.709 test alone finds rests on the reading of the

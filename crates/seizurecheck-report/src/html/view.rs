@@ -17,7 +17,7 @@ use crate::model::{
     Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number, PatternFound,
     PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
     StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
-    ViewingCondition, Warning, WarningKind,
+    ViewingCondition, Warning, WarningKind, WindowSize,
 };
 
 /// The Git reference the links into the repository point at, so the report can link each
@@ -903,15 +903,29 @@ fn rule_set_view(
                 id: note.id.clone(),
             })
             .collect(),
-        window: rule_set.window.map(|window| {
-            format!(
-                "Window of the area limit: {} x {} pixels of the frame.",
-                window.width, window.height
-            )
-        }),
+        window: rule_set
+            .window
+            .map(|window| window_text(window, &rule_set.other_windows)),
         photometric_model: displays_in_words(rule_set),
         timeline: timeline(rule_set, drawn),
         chart: chart(rule_set, drawn),
+    }
+}
+
+/// The window of the area limit, and the other windows it was also measured in.
+fn window_text(window: WindowSize, other_windows: &[WindowSize]) -> String {
+    let size = |window: &WindowSize| format!("{} x {}", window.width, window.height);
+    match other_windows {
+        [] => format!(
+            "Window of the area limit: {} pixels of the frame.",
+            size(&window)
+        ),
+        others => format!(
+            "Windows of the area limit: {} pixels of the frame, and also {}. A frame fails when \
+             it fails in any of them.",
+            size(&window),
+            others.iter().map(size).collect::<Vec<_>>().join(" and ")
+        ),
     }
 }
 
