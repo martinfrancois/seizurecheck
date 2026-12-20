@@ -674,8 +674,9 @@ picture 512 ticks of 1/12800 s. FFmpeg's MOV writer states the opposite field or
 ProRes files' `fiel` atom; the decoder's order of each picture holds. The field model refuses
 `mpeg4-field-patch-tff.mov`, a codec whose fields it does not read,
 `prores-field-patch-two-durations.mov`, whose sample table gives picture 12 twice the duration
-of the others, and `h264-field-patch-fragmented.mp4`, written in fragments, each with the
-condition the file does not meet. `h264-field-colours-tff.mp4` holds two 64-by-32 pictures coded
+of the others, `h264-field-patch-fragmented.mp4`, written in fragments, and
+`h264-field-patch-tff-with-a-display-orientation.mp4`, the H.264 file with a turn by 90 degrees in
+a display orientation message, each with the condition the file does not meet. `h264-field-colours-tff.mp4` holds two 64-by-32 pictures coded
 without loss, red in the top field and blue in the bottom one, so the chroma rows of interlaced
 4:2:0 H.264 show which field they belong to. `h264-strobe-1080i25.mxf` and
 `h264-strobe-1080i25.mov` hold a strobe of 24 flashes a second sampled as a 1080i25 camera takes
@@ -923,9 +924,27 @@ compare every sample with it. `display-rotation-45.mp4` asks for a turn by 45 de
 a resampling shows, and `display-rotation-89.6.mp4` for one by 89.6 degrees, which the `ffmpeg`
 program shows turned by 90.
 
+`display-orientation-90.mp4`, `-180`, `-270`, `-0-hflip`, `-90-hflip`, `-0-vflip` and
+`-90-vflip` hold the same picture with the turn stated in its stream instead: FFmpeg's
+`h264_metadata` filter wrote a display orientation message into the first picture, and the
+container has no display matrix. The `ffmpeg` program 9.0.2 shows each as the `-autorotated.mkv`
+of the container's matrix that turns the same way, and the tests compare every sample with it.
+`display-orientation-as-the-container.mp4` states the turn by 90 degrees both in the container
+and in the stream. `display-orientation-90.hevc` is `hevc-bare.hevc` with a display orientation
+message of the same turn that the script writes byte by byte before its first slice, as a prefix SEI unit of 11
+bytes at byte 83. Four files ask for two turns and are refused:
+`unproven-display-orientation-against-the-container.mp4` turns one way in the container and the
+other way in the stream, `unproven-display-orientation-changes.mp4` joins three pictures that
+ask for a turn by 90 degrees and three that ask for the turn the other way,
+`unproven-display-orientation-after-none.mp4` three pictures without a message and three with
+one, and `unproven-no-display-orientation-after-one.mp4` three with one and three without, the
+fourth a key picture
+([ADR 0432](../../../../docs/adr/0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md)).
+
 `portrait-flash`, `portrait-fine-stripes` and `portrait-coarse-stripes` are 30 frames of 540 by
 960 at 25 frames per second: a block of 120 by 120 pixels flashing, horizontal stripes 2 pixels a
 pair and vertical stripes 70 pixels a pair. Each comes as `-stored-upright.mp4` and as
 `-stored-on-its-side.mp4` and `.mov`, the same frames turned clockwise to 960 by 540 with a
-display matrix that turns them back
+display matrix that turns them back, and as `-stored-on-its-side-with-a-display-orientation.mp4`,
+where a display orientation message in the stream turns them back instead
 ([ADR 0365](../../../../docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md)).

@@ -365,7 +365,7 @@ impl VideoFile {
                 .filter(|&frames| frames > 0),
             stated_field_order: facts.field_order,
             sample_aspect_ratio: first.sample_aspect_ratio,
-            display_matrix: facts.display_matrix,
+            display_matrix: source.display_matrix(),
             container_crop: facts.container_crop,
             play_count: plays,
         };

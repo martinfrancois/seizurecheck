@@ -82,7 +82,9 @@ pub struct VideoInfo {
     /// resampled to square pixels.
     pub sample_aspect_ratio: Option<Rational>,
     /// How the file asks a player to turn or mirror the picture, when it asks for more than
-    /// showing it as stored. [`VideoFile`](crate::VideoFile) hands out the frames as stored, and
+    /// showing it as stored: the container's display matrix, or else the turn FFmpeg gives the
+    /// first picture, such as one an H.264 or HEVC stream states in a display orientation
+    /// message. [`VideoFile`](crate::VideoFile) hands out the frames as stored, and
     /// [`PresentedVideo`](crate::PresentedVideo) turns and mirrors them as a player does.
     pub display_matrix: Option<DisplayMatrix>,
     /// The crop the container asks a player to make, when it states one: a Matroska file's

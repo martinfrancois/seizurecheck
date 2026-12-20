@@ -46,7 +46,7 @@ use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
-use crate::orientation::DisplayMatrix;
+use crate::orientation::{DisplayMatrix, Turns};
 use crate::picture_metadata::{FieldCondition, Unproved};
 use crate::png::{AnimationHeader, ColourChunks, Gamma, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
@@ -860,6 +860,9 @@ pub(crate) struct Source {
     packet_rule: PacketRule,
     /// Unlike the packet checks, this still applies after seeking for a replay.
     dolby_vision: DolbyVisionCheck,
+    /// The turn the pictures ask for, held against each picture. Like the Dolby Vision check, it
+    /// still applies after seeking for a replay.
+    turns: Turns,
     /// Packets read and not yet sent, which in an MPEG-1 or MPEG-2 stream wait until the
     /// pictures after them show whether zero bytes at their end are stuffing.
     held: HeldPackets<Held>,
@@ -1168,6 +1171,7 @@ impl Source {
             (container_clock.is_some() && codec == codec::Id::MPEG2VIDEO).then_some(Ok(None));
         let mut source = Self {
             dolby_vision,
+            turns: Turns::new(facts.display_matrix),
             mpeg_timestamps,
             container_clock,
             container_mpeg,
@@ -1290,6 +1294,12 @@ impl Source {
     /// What FFmpeg says about the container and the stream.
     pub(crate) fn facts(&self) -> &StreamFacts {
         &self.facts
+    }
+
+    /// What the video asks a player to do with the picture once the first picture is read: the
+    /// container's display matrix, or else the one FFmpeg gave the first picture.
+    pub(crate) fn display_matrix(&self) -> Option<DisplayMatrix> {
+        self.turns.asked()
     }
 
     /// Independent timing and raster evidence for the last delivered source picture, or the
@@ -1458,8 +1468,9 @@ impl Source {
         })
     }
 
-    /// Fails when the stream asks a player to turn, mirror or crop the picture, which moves
-    /// row 0.
+    /// Fails when the stream or its pictures ask a player to turn, mirror or crop the picture,
+    /// which moves row 0. A picture states its turn before the model reads it, so the turn of
+    /// the pictures is known here.
     fn unturned(&self) -> Result<(), Unproved> {
         let turned = self
             .input
@@ -1469,6 +1480,12 @@ impl Source {
             return Err(Unproved::new(
                 FieldCondition::UncroppedPicture,
                 "the stream asks a player to turn, mirror or crop the picture",
+            ));
+        }
+        if self.turns.asked().is_some() {
+            return Err(Unproved::new(
+                FieldCondition::UncroppedPicture,
+                "the pictures ask a player to turn or mirror them",
             ));
         }
         Ok(())
@@ -2185,6 +2202,11 @@ impl Source {
         {
             return Err(self.not_read(reason.to_owned()));
         }
+        // SAFETY: `frame` holds a frame the decoder just filled, and `flags` is a plain integer.
+        let key = unsafe { (*frame.as_ptr()).flags & sys::AV_FRAME_FLAG_KEY != 0 };
+        self.turns
+            .picture(&display_matrices(&frame), key)
+            .map_err(|reason| self.not_read(reason))?;
         let tags = self.png_tags(&frame, tags)?;
         if let Some(gamma) = self.gamma_without_a_transfer_tag(tags.transfer) {
             return Err(self.not_read(gamma_without_a_transfer_tag(gamma)));
@@ -3176,18 +3198,54 @@ fn has_display_transform(parameters: &codec::Parameters) -> bool {
     }
 }
 
+/// A display matrix is nine 32-bit numbers.
+const DISPLAY_MATRIX_NUMBERS: usize = 9;
+const DISPLAY_MATRIX_NUMBER_BYTES: usize = size_of::<i32>();
+const DISPLAY_MATRIX_BYTES: usize = DISPLAY_MATRIX_NUMBERS * DISPLAY_MATRIX_NUMBER_BYTES;
+
 /// What the stream's display matrix asks for, when it has one that turns or mirrors the picture.
 fn display_matrix(parameters: &codec::Parameters) -> Option<DisplayMatrix> {
-    /// A display matrix is nine 32-bit numbers.
-    const NUMBERS: usize = 9;
-    const NUMBER_BYTES: usize = size_of::<i32>();
     let bytes = stream_side_data(
         parameters,
         sys::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
-        NUMBERS * NUMBER_BYTES,
+        DISPLAY_MATRIX_BYTES,
     )?;
-    let mut matrix = [0_i32; NUMBERS];
-    for (number, bytes) in matrix.iter_mut().zip(bytes.as_chunks::<NUMBER_BYTES>().0) {
+    display_matrix_of(&bytes)
+}
+
+/// What each display matrix FFmpeg gave a decoded picture asks for, in the order FFmpeg gave
+/// them: the container's first, which FFmpeg copies into every picture, then one the picture
+/// states itself.
+fn display_matrices(frame: &Video) -> Vec<Option<DisplayMatrix>> {
+    // SAFETY: `frame` holds a frame the decoder just filled. `side_data` holds `nb_side_data`
+    // pointers to entries, and the data of an entry is `size` readable bytes, which are read
+    // before the next call into FFmpeg.
+    unsafe {
+        let raw = frame.as_ptr();
+        let count = usize::try_from((*raw).nb_side_data).unwrap_or(0);
+        if count == 0 || (*raw).side_data.is_null() {
+            return Vec::new();
+        }
+        slice::from_raw_parts((*raw).side_data, count)
+            .iter()
+            .filter_map(|&entry| entry.as_ref())
+            .filter(|entry| {
+                entry.type_ == sys::AVFrameSideDataType::AV_FRAME_DATA_DISPLAYMATRIX
+                    && entry.size == DISPLAY_MATRIX_BYTES
+                    && !entry.data.is_null()
+            })
+            .map(|entry| display_matrix_of(slice::from_raw_parts(entry.data, entry.size)))
+            .collect()
+    }
+}
+
+/// What a display matrix of nine 32-bit numbers in the machine's byte order asks for.
+fn display_matrix_of(bytes: &[u8]) -> Option<DisplayMatrix> {
+    let mut matrix = [0_i32; DISPLAY_MATRIX_NUMBERS];
+    for (number, bytes) in matrix
+        .iter_mut()
+        .zip(bytes.as_chunks::<DISPLAY_MATRIX_NUMBER_BYTES>().0)
+    {
         *number = i32::from_ne_bytes(*bytes);
     }
     // SAFETY: the function reads nine numbers, which `matrix` holds.

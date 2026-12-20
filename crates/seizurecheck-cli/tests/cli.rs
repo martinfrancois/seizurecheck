@@ -2076,6 +2076,28 @@ fn a_file_whose_container_states_a_crop_gets_no_verdict() {
     }
 }
 
+/// The container's display matrix turns the picture one way and a display orientation message
+/// in the H.264 stream the other way.
+#[test]
+fn a_file_whose_pictures_ask_for_another_turn_than_its_container_gets_no_verdict() {
+    let file = fixture("unproven-display-orientation-against-the-container.mp4");
+
+    let output = seizurecheck([file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: seizurecheck does not read the layout of the video at frame 1, at or \
+             shortly before the packet at byte 48: the file asks in two ways how to show the \
+             picture: turned by 90 degrees clockwise, and turned by 90 degrees counter-clockwise. \
+             The container's display matrix and the stream's pictures disagree, and players differ \
+             on which they follow. There is no verdict.\n",
+            file.display()
+        )
+    );
+}
+
 #[test]
 fn a_file_that_asks_for_a_turn_by_45_degrees_gets_no_verdict() {
     let file = fixture("display-rotation-45.mp4");
@@ -2876,6 +2898,13 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
             "mpeg2-field-patch-missing-pts.ts",
             "the field model cannot prove the exact time of each picture (a packet of the video \
              holds a picture and no PES time)",
+        ),
+        // A display orientation message turns row 0 away from the top, as a display matrix of
+        // the container does (`docs/adr/0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md`).
+        (
+            "h264-field-patch-tff-with-a-display-orientation.mp4",
+            "the top row of the picture is not known to be the top row stored (the pictures ask a \
+             player to turn or mirror them)",
         ),
     ] {
         let directory = scratch(&format!("fields-not-measured-{name}"));
