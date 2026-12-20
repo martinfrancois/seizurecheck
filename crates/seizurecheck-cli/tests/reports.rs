@@ -179,7 +179,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.1");
+    assert_eq!(report["schema_version"], "2.2");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -4355,4 +4355,47 @@ fn a_file_without_a_timecode_gives_frames_and_no_timecode() {
     assert!(first["frame"].is_u64(), "{first}");
     assert!(!summary.contains("timecode"), "{summary}");
     assert!(!html.contains("timecode"), "{html}");
+}
+
+#[test]
+fn red_transition_luminances_reach_both_reports() {
+    let directory = scratch("red_transition_luminances");
+    let video = directory.join("red.apng");
+    let html = directory.join("report.html");
+    let frames = alternating(
+        &Picture::filled(64, 36, [255, 0, 0]),
+        &Picture::filled(64, 36, BLACK),
+        20,
+    );
+    write_apng(&video, 20, frames.iter());
+    let output = seizurecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        video.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(schema_errors(&report), Vec::<String>::new());
+    for entry in report["rule_sets"].as_array().expect("rule sets") {
+        let failure = entry["failures"]
+            .as_array()
+            .expect("failures")
+            .iter()
+            .find(|failure| failure["kind"] == "red_flash")
+            .expect("red flash failure");
+        assert_eq!(
+            failure["red_transition"],
+            serde_json::json!({
+                "status": "measured",
+                "red_cd_m2": 42.520_141_601_562_5,
+                "other_cd_m2": 0
+            }),
+            "{}",
+            entry["id"]
+        );
+    }
+    let html = fs::read_to_string(html).expect("HTML report");
+    assert!(html.contains("42.520142 cd/m² at saturated red and 0 cd/m² at the other colour"));
 }

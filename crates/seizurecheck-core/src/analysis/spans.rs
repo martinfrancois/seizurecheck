@@ -152,6 +152,7 @@ impl Found {
     ) -> Failure {
         Failure {
             synchronized_red: false,
+            red_transition: None,
             kind: self.kind,
             clause: self.clause,
             limit: self.limit,

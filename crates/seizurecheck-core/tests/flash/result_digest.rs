@@ -470,3 +470,25 @@ fn trace_display_focus_has_its_own_digest() {
         "fd2d5c9c0594d45f31be4cc608cb4709dc9ddcdf1d4be917dd13c12262a6ceb5"
     );
 }
+
+/// Keep the verdict and span digests independent of the red endpoint evidence.
+#[test]
+fn trace_red_transition_luminances_have_their_own_digest() {
+    let mut digest = Sha3_256::new();
+    for (id, _, _) in PINNED {
+        for (set, test, _, result) in results_for(id) {
+            for failure in &result.failures {
+                if let Some(change) = failure.red_transition {
+                    digest.update(format!(
+                        "{id:?}/{set}/{test}; {}; {change:?}\n",
+                        failure.start.frame
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        hex(&digest.finalize()),
+        "8f0a1e20e1d7fcd736eb6661a0ad9ad61a8f9fc25e7e8c105d8afc65af88ad7e"
+    );
+}

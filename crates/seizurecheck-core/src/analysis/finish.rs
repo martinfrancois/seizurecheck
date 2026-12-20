@@ -21,7 +21,7 @@ use super::result::{
 use super::rule_state::frame_pixels;
 use super::spans::{Gate, Span};
 use super::tier::TierState;
-use super::{Analyzer, measure_patterns};
+use super::{Analyzer, RedDetectionStage, RedTransition, measure_patterns};
 
 /// The warnings of a rule set in the order they begin: `tier_warnings`,
 /// those of `extended`, whose last frame ends at `end` where the analysis
@@ -67,6 +67,39 @@ fn is_about_the_flashes(warning: &Warning, [start, end]: [Timestamp; 2]) -> bool
             <= units
     };
     within_a_window(warning.start.timestamp, start) && within_a_window(end, warning.end.timestamp)
+}
+
+impl RedDetectionStage {
+    /// When a sampled failure can begin without a new transition,
+    /// the count has already marked the pair unavailable. The
+    /// detector records a pair only when all candidates agree, including
+    /// those outside the failing window. See ADR 0457.
+    fn describe_start(
+        &self,
+        failure: &mut Failure,
+        gate: Gate,
+        meter: &crate::photometry::Photometer,
+    ) {
+        if failure.kind != crate::rule_set::FlashKind::Red {
+            return;
+        }
+        if gate.limited && gate.first == Some(failure.start) {
+            failure.red_transition = Some(RedTransition::RangeStart);
+        } else if failure.red_transition.is_none() {
+            let Ok(i) = self
+                .pairs
+                .binary_search_by_key(&failure.start.frame, |&(n, _)| gate.position(n))
+            else {
+                failure.red_transition = Some(RedTransition::NoCommonPair);
+                return;
+            };
+            let (_, pair) = self.pairs[i];
+            failure.red_transition = Some(RedTransition::Measured {
+                red: meter.luminance(pair.red),
+                other: meter.luminance(pair.other),
+            });
+        }
+    }
 }
 
 impl Analyzer {
@@ -226,6 +259,14 @@ impl Analyzer {
                 .chain(moving)
                 .flat_map(|spans| spans.into_spans(boxes))
                 .collect();
+            let detection = &red_detections[rule.red_detection];
+            for span in &mut failures {
+                detection.describe_start(
+                    &mut span.failure,
+                    self.gate,
+                    &photometries[detection.photometry].photometer,
+                );
+            }
             // The sort keeps the order of the kinds and limits where two
             // failures begin at the same frame.
             failures.sort_by_key(|span| span.failure.start.frame);
@@ -603,6 +644,7 @@ mod tests {
             bounds: BOUNDS,
             window: None,
             focus: None,
+            red_transition: None,
             balanced_transitions: None,
             lenient: LenientOutcome::REMAINS,
         };

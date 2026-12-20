@@ -31,10 +31,10 @@ pub use model::{
     CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
     FieldsStopped, FoundIn, FrameRate, InputFile, Interpretation, LenientReading, Limit,
     Measurement, Number, PatternFound, PhotometricModel, PresentationFailure, PresentationReport,
-    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest,
-    SourceSample, StartTimecode, StripePeriod, Time, TimeRange, Timecode, TimecodeSource,
-    UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER,
-    Warning, WarningKind, Window, WindowSize,
+    Quantity, RedTransition, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan,
+    Sha3Digest, SourceSample, StartTimecode, StripePeriod, Time, TimeRange, Timecode,
+    TimecodeSource, UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition,
+    WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };
 
 /// The address of the page that lists every known case a pass does not cover, at the release

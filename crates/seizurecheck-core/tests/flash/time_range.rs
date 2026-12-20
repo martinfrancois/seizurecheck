@@ -1588,3 +1588,21 @@ fn retained_turn_range_expires_from_observation_across_a_pts_gap() {
     assert_eq!(frames[47].timestamp().pts, 3150);
     assert_eq!(frames[49].timestamp().pts, 3299);
 }
+
+#[test]
+fn a_red_failure_cut_by_the_range_does_not_borrow_a_later_change() {
+    let colours = toggling(GREY, RED, &[1, 2, 3, 4, 5, 6, 7, 8, 9], 36);
+    let frames = frames(&Video::full_frame((25, 1), colours).definition());
+    let rules = [ITU_R_BT1702_3];
+    let (limited, _) = analyse_range(
+        &frames,
+        &rules,
+        range(320, None),
+        Margins::for_rule_sets(&rules),
+    );
+    let result = limited.expect("the failure extends into the range");
+    assert_eq!(
+        result.results[0].failures[0].red_transition,
+        Some(seizurecheck_core::analysis::RedTransition::RangeStart)
+    );
+}
