@@ -25,6 +25,14 @@ carry no Dolby Vision metadata. The two `.mkv` files are copies by the ffmpeg pr
 states the configuration in a block addition mapping. Three more MP4 files are refused each for
 another reason: profile 8 with a base layer compatible with nothing, profile 5 with an HDR10
 base layer, and profile 8 without a base layer in the stream.
+
+`unproven-dolby-vision-profile-5.hevc` and `dolby-vision-profile-8-hdr10.hevc` keep the
+lossless pictures of the two MP4 files in bare HEVC. The first states full range. Only the
+last picture of each carries a synthetic Dolby Vision unit, written by `generate.sh` under
+the same Apache-2.0 licence as the pictures. The two headers give FFmpeg the profile and
+full-range fields 0 and 1 for profile 5, 1 and 0 for profile 8. A check of only the first
+picture would miss the profile 5 refusal.
+
 `dolby-vision-profile-7-in-two-tracks.mp4` has two video tracks: the first states a base layer
 and holds the test picture, the second states an enhancement layer alone and holds a grey one.
 Two Matroska files hold the same two pictures. The track of the grey one has a configuration

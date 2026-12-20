@@ -198,6 +198,7 @@ fn lossless_h264_hevc_vp9_and_av1_decode_to_the_source() {
         fixture("h264-420-10.mkv", "yuv420p10le"),
         sized("hevc-420-10-bt2020-pq.mkv", "yuv420p10le", 64, 32),
         // The base layer of a Dolby Vision file is decoded as the stream it is.
+        sized("dolby-vision-profile-8-hdr10.hevc", "yuv420p10le", 64, 32),
         sized("dolby-vision-profile-8-hdr10.mp4", "yuv420p10le", 64, 32),
         sized("dolby-vision-profile-8-hdr10.mkv", "yuv420p10le", 64, 32),
         sized(

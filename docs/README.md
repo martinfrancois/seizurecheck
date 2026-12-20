@@ -234,16 +234,19 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0278](adr/0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 keeps independent colour tags,
   native-white SDR/PQ measurements and an explicit HLG analysis refusal
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
-  signals end at their nominal peak, and their metadata is ignored; narrowed by ADR 0278, ADR 0279
-  and ADR 0342
+  signals end at their nominal peak, and their metadata is ignored; narrowed by ADR 0278, ADR 0279,
+  ADR 0342 and ADR 0423
 - [ADR 0342](adr/0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md):
   a video whose Dolby Vision configuration states a base layer compatible with nothing, as
   profile 5 does, gets no verdict, and neither does profile 5 with another compatibility or a
   stream without a base layer; any other Dolby Vision file is measured on the base layer its
-  configuration states, narrowed by ADR 0343
+  configuration states, narrowed by ADR 0343 and ADR 0423
 - [ADR 0343](adr/0343-the-stream-ffmpeg-takes-for-the-enhancement-layer-of-a-dolby-vision-pair-gets-no-verdict.md):
   the stream FFmpeg takes for the enhancement layer of a Dolby Vision video in two tracks gets
   no verdict, whatever its configuration says about a base layer
+- [ADR 0423](adr/0423-hevc-frame-metadata-can-identify-dolby-vision-profile-5.md):
+  HEVC without a configuration gets no verdict when a frame's metadata indicates Dolby Vision
+  profile 5
 - [ADR 0043](adr/0043-a-transition-reaches-the-critical-difference-within-66-ms.md): a transition reaches the critical difference within 66 ms, superseded by ADR 0194
 - [ADR 0194](adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): the 66 ms of a
   transition start at the first frame that shows the change, for luminance and red, with the

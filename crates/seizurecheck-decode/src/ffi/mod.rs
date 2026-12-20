@@ -835,6 +835,8 @@ pub(crate) struct Source {
     index: Option<Index>,
     /// How the packets of this codec are read beyond FFmpeg's own checks.
     packet_rule: PacketRule,
+    /// Unlike the packet checks, this still applies after seeking for a replay.
+    dolby_vision: DolbyVisionCheck,
     /// Packets read and not yet sent, which in an MPEG-1 or MPEG-2 stream wait until the
     /// pictures after them show whether zero bytes at their end are stuffing.
     held: HeldPackets<Held>,
@@ -1049,6 +1051,7 @@ impl Source {
             multi_threaded,
             facts,
             configured_by_the_container,
+            dolby_vision,
             indexed,
             stated,
             edits,
@@ -1057,13 +1060,7 @@ impl Source {
             let _entered = sink.enter();
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
-            if let Some(message) = dolby_vision_refusal(&input, &stream) {
-                return Err(OpenFault::Stopped(Fault {
-                    message,
-                    byte: None,
-                    not_read: true,
-                }));
-            }
+            let dolby_vision = check_dolby_vision(&input, &stream)?;
             let mut facts = stream_facts(&input, &stream);
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
@@ -1095,6 +1092,7 @@ impl Source {
                 multi_threaded,
                 facts,
                 configured,
+                dolby_vision,
                 indexed,
                 stated,
                 edits,
@@ -1141,6 +1139,7 @@ impl Source {
         let container_mpeg =
             (container_clock.is_some() && codec == codec::Id::MPEG2VIDEO).then_some(Ok(None));
         let mut source = Self {
+            dolby_vision,
             mpeg_timestamps,
             container_clock,
             container_mpeg,
@@ -2128,6 +2127,12 @@ impl Source {
         if marked_damaged(&frame) {
             return Err(self.fault(MARKED_DAMAGED.to_owned()));
         }
+        if matches!(self.dolby_vision, DolbyVisionCheck::FrameHeaders)
+            && let Some(side) = frame.side_data(frame::side_data::Type::DOVI_METADATA)
+            && let Some(reason) = dolby_vision::frame_refusal(dolby_vision_header(&side))
+        {
+            return Err(self.not_read(reason.to_owned()));
+        }
         if let Some(gamma) = self.gamma_without_a_transfer_tag(tags.transfer) {
             return Err(self.not_read(gamma_without_a_transfer_tag(gamma)));
         }
@@ -2980,20 +2985,75 @@ fn dolby_vision_configuration(parameters: &codec::Parameters) -> Option<Vec<u8>>
     }
 }
 
-/// Why the stream that was picked is not read as a Dolby Vision video, or `None`: what its
-/// configuration states comes first, and then whether FFmpeg takes it for the enhancement layer
-/// of a pair of tracks.
-fn dolby_vision_refusal(
+enum DolbyVisionCheck {
+    Complete,
+    FrameHeaders,
+}
+
+/// Check the configuration before the track pairing. Only HEVC without a configuration
+/// needs a further check on each frame.
+fn check_dolby_vision(
     input: &format::context::Input,
     stream: &format::stream::Stream<'_>,
-) -> Option<String> {
-    if let Some(reason) = dolby_vision_configuration(&stream.parameters())
-        .and_then(|record| dolby_vision::refusal(&record))
-    {
-        return Some(reason);
+) -> Result<DolbyVisionCheck, OpenFault> {
+    let parameters = stream.parameters();
+    let configuration = dolby_vision_configuration(&parameters);
+    let refusal = configuration
+        .as_deref()
+        .and_then(dolby_vision::refusal)
+        .or_else(|| {
+            is_a_dolby_vision_enhancement_layer(input, stream.index())
+                .then(|| dolby_vision::AN_ENHANCEMENT_LAYER.to_owned())
+        });
+    if let Some(message) = refusal {
+        return Err(OpenFault::Stopped(Fault {
+            message,
+            byte: None,
+            not_read: true,
+        }));
     }
-    is_a_dolby_vision_enhancement_layer(input, stream.index())
-        .then(|| dolby_vision::AN_ENHANCEMENT_LAYER.to_owned())
+    if parameters.id() == codec::Id::HEVC && configuration.is_none() {
+        Ok(DolbyVisionCheck::FrameHeaders)
+    } else {
+        Ok(DolbyVisionCheck::Complete)
+    }
+}
+
+/// The prefix of FFmpeg's `AVDOVIRpuDataHeader` in `libavutil/dovi_meta.h`. The bindings
+/// omit it. Use the C layout so the padding before `rpu_format` follows the target ABI.
+#[repr(C)]
+struct DolbyVisionHeader {
+    rpu_type: u8,
+    rpu_format: u16,
+    vdr_rpu_profile: u8,
+    vdr_rpu_level: u8,
+    chroma_resampling_explicit_filter_flag: u8,
+    coef_data_type: u8,
+    coef_log2_denom: u8,
+    vdr_rpu_normalized_idc: u8,
+    bl_video_full_range_flag: u8,
+}
+
+/// The profile and full-range flag of FFmpeg's decoded Dolby Vision metadata.
+fn dolby_vision_header(side: &frame::SideData) -> Option<(u8, u8)> {
+    let (data, length) = raw_bytes(side);
+    if data.is_null() || length < size_of::<usize>() {
+        return None;
+    }
+    // SAFETY: FFmpeg puts the header offset first in AVDOVIMetadata, as a native size_t.
+    // The length check above covers this field and the frame owns the side data.
+    let offset = unsafe { data.cast::<usize>().read_unaligned() };
+    if offset < size_of::<usize>() || length.checked_sub(offset)? < size_of::<DolbyVisionHeader>() {
+        return None;
+    }
+    // SAFETY: the prefix fits within the side data. FFmpeg fills these integer fields when
+    // it attaches AV_FRAME_DATA_DOVI_METADATA. No padding is read as an integer.
+    let header = unsafe {
+        data.add(offset)
+            .cast::<DolbyVisionHeader>()
+            .read_unaligned()
+    };
+    Some((header.vdr_rpu_profile, header.bl_video_full_range_flag))
 }
 
 /// Whether FFmpeg takes the stream for the enhancement layer of a Dolby Vision video in two
@@ -3909,6 +3969,69 @@ mod tests {
                 "the file ends inside the MXF item at byte 8192, which states 223 bytes and has 111"
             )
         );
+    }
+
+    #[test]
+    fn dolby_vision_metadata_shorter_than_its_header_offset_is_unreadable() {
+        let mut frame = Video::empty();
+        let side = frame
+            .new_side_data(
+                frame::side_data::Type::DOVI_METADATA,
+                size_of::<usize>() - 1,
+            )
+            .unwrap();
+        assert_eq!(dolby_vision_header(&side), None);
+    }
+
+    #[test]
+    fn a_dolby_vision_header_at_the_end_of_the_side_data_is_unreadable() {
+        let mut frame = Video::empty();
+        let end = size_of::<usize>() + size_of::<DolbyVisionHeader>();
+        let mut side = frame
+            .new_side_data(frame::side_data::Type::DOVI_METADATA, end)
+            .expect("allocate the metadata");
+        // SAFETY: this fresh buffer holds at least one size_t. Only its offset
+        // is read, since there are no bytes at the position it names.
+        unsafe {
+            (*side.as_mut_ptr())
+                .data
+                .cast::<usize>()
+                .write_unaligned(end);
+        };
+        assert_eq!(
+            dolby_vision::frame_refusal(dolby_vision_header(&side)),
+            Some("the Dolby Vision metadata of this HEVC frame has no readable header")
+        );
+    }
+
+    #[test]
+    fn the_bare_dolby_vision_fixtures_carry_metadata_only_on_the_third_picture() {
+        for (name, expected) in [
+            ("unproven-dolby-vision-profile-5.hevc", (0, 1)),
+            ("dolby-vision-profile-8-hdr10.hevc", (1, 0)),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let mut source = Source::open(&path, None).unwrap();
+            assert!(
+                matches!(source.dolby_vision, DolbyVisionCheck::FrameHeaders),
+                "{name}"
+            );
+            // Inspect the metadata that would stop the profile 5 stream.
+            source.dolby_vision = DolbyVisionCheck::Complete;
+            for header in [None, None, Some(expected)] {
+                let picture = source.next_picture().unwrap().unwrap();
+                let side = picture
+                    .frame
+                    .side_data(frame::side_data::Type::DOVI_METADATA);
+                assert_eq!(
+                    side.as_ref().map(|s| dolby_vision_header(s).unwrap()),
+                    header,
+                    "{name}"
+                );
+            }
+        }
     }
 
     #[test]
