@@ -783,6 +783,17 @@ impl RuleSetResult {
         view::verdict_under_lenient_readings(self)
     }
 
+    /// The stricter sides every failure rests on in the words of the verdict line, for example
+    /// "every failure rests on the stricter side seizurecheck takes where the text is silent: the
+    /// allowance applies only when the rises and the falls are both far enough apart
+    /// (ofcom-pacing-follows-from-the-count)". `None` for a pass, for a fail with a failure
+    /// that rests on none of them, and for a fail that leaves flashes that move elsewhere out of
+    /// its failures.
+    #[must_use]
+    pub fn stricter_sides_in_words(&self) -> Option<String> {
+        view::stricter_sides(self)
+    }
+
     /// The failures from the earliest start to the latest. A result lists its flash failures
     /// before its pattern failures; failures that start at the same time keep that order.
     #[must_use]
@@ -1064,6 +1075,7 @@ mod tests {
             verdict_under_lenient_readings: Verdict::Fail,
             window: None,
             also_measured_with: Vec::new(),
+            moving_flashes_elsewhere: false,
             other_windows: Vec::new(),
             photometric_model: PhotometricModel {
                 curve: Curve::Bt1886,

@@ -623,6 +623,34 @@ pub(crate) struct MovingArea {
     pub(crate) window: Option<Bounds>,
 }
 
+/// Where the flashes that move and break the limit were, in whole cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    /// The rectangle around every change of their rows.
+    pub(crate) around: Bounds,
+    /// The side of a cell in pixels.
+    pub(crate) side: u32,
+}
+
+impl Reach {
+    /// The reach of both, in one video.
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self {
+            around: self.around.union(other.around),
+            side: self.side,
+        }
+    }
+
+    /// Whether it lies in the cells that hold `pixels`.
+    pub(crate) fn stays_in(self, pixels: Bounds) -> bool {
+        let first = |pixel: u32| pixel / self.side * self.side;
+        first(pixels.left) <= self.around.left
+            && first(pixels.top) <= self.around.top
+            && self.around.right <= pixels.right.next_multiple_of(self.side)
+            && self.around.bottom <= pixels.bottom.next_multiple_of(self.side)
+    }
+}
+
 /// How far an object went, in [`CENTRE_UNITS`] of a cell across and down, and
 /// in what time.
 type Path = ([i64; 2], i64);
@@ -955,6 +983,9 @@ pub(crate) struct MovingFlashes {
     finder: Finder,
     /// Whether the newest frame was over the limit.
     was_over: bool,
+    /// Of all rows over the limit at the newest frame, not only of the one
+    /// with the largest area. `None` when the frame is not over it.
+    reach: Option<Reach>,
     /// The changes inside the counting window, and those before it that lie in
     /// the window of one of them, oldest first. A change inside the counting
     /// window may go on from one of those, see [`Self::started`].
@@ -989,6 +1020,7 @@ impl MovingFlashes {
                 side: cell_side(width, height),
             },
             was_over: false,
+            reach: None,
             changes: VecDeque::new(),
             first: 0,
             linked: 0,
@@ -1031,6 +1063,7 @@ impl MovingFlashes {
         }));
         self.forget(now);
         self.was_over = false;
+        self.reach = None;
         if !self.can_be_over(now) {
             return None;
         }
@@ -1038,6 +1071,12 @@ impl MovingFlashes {
         let over = self.over(now);
         self.was_over = over.is_some();
         over
+    }
+
+    /// Where all flashes that break the limit at the newest frame were, while
+    /// [`Self::record`] returns the largest area alone.
+    pub(crate) const fn reach(&self) -> Option<Reach> {
+        self.reach
     }
 
     /// Lets go of the changes that no count from now on can reach.
@@ -1097,12 +1136,15 @@ impl MovingFlashes {
 
     /// The largest area of a row over the limit. The area of a row is the
     /// smallest of its changes.
-    fn over(&self, now: Moment) -> Option<MovingArea> {
+    fn over(&mut self, now: Moment) -> Option<MovingArea> {
         /// The longest row that ends with a change.
         #[derive(Clone)]
         struct Row {
             length: usize,
             area: MovingArea,
+            /// The rectangle around it and every change that leads to it,
+            /// also those that another one took the place of.
+            around: Bounds,
             /// The frame of the change before the last one.
             before: Option<FrameNumber>,
             through: Through,
@@ -1117,6 +1159,7 @@ impl MovingFlashes {
             let mut best = Row {
                 length: 1,
                 area: change.part.area,
+                around: change.part.area.bounds,
                 before: None,
                 through: Through::default(),
             };
@@ -1135,6 +1178,7 @@ impl MovingFlashes {
                     continue;
                 }
                 through.add(at - index, &row.through);
+                best.around = best.around.union(row.around);
                 // A change that follows the last one in its direction within
                 // the merge interval takes its place, see
                 // `docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md`.
@@ -1157,11 +1201,14 @@ impl MovingFlashes {
             best.through = through;
             rows.push(Some(best));
         }
-        rows.iter()
-            .flatten()
-            .filter(|row| row.length > self.transition_limit())
-            .map(|row| row.area)
-            .max_by_key(|area| area.pixels)
+        let limit = self.transition_limit();
+        let over = || rows.iter().flatten().filter(|row| row.length > limit);
+        let side = u32::try_from(self.finder.side).expect("a cell is a few pixels");
+        self.reach = over()
+            .map(|row| row.around)
+            .reduce(Bounds::union)
+            .map(|around| Reach { around, side });
+        over().map(|row| row.area).max_by_key(|area| area.pixels)
     }
 
     /// The change that the one at `index` goes on from: the newest in the same
@@ -1642,14 +1689,45 @@ fn rounded(value: i64, by: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces, Through,
-        cell_side,
+        CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces, Reach,
+        Through, cell_side,
     };
+    use crate::flash::counting::Bounds;
     use crate::flash::detection::Direction;
     use crate::rule_set::ITU_R_BT1702_3;
 
     const WIDTH: usize = 320;
     const HEIGHT: usize = 160;
+
+    #[test]
+    fn a_reach_stays_in_the_cells_that_hold_the_pixels() {
+        let bounds = |[left, top, right, bottom]: [u32; 4]| Bounds {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let stays = |side, cells, pixels| {
+            Reach {
+                around: bounds(cells),
+                side,
+            }
+            .stays_in(bounds(pixels))
+        };
+        // In cells of 8 pixels, pixels 9 to 30 lie in the cells from 8 to 32.
+        let pixels = [9, 9, 30, 30];
+        assert!(stays(8, [8, 8, 32, 32], pixels));
+        for beside in [
+            [0, 8, 32, 32],
+            [8, 0, 32, 32],
+            [8, 8, 40, 32],
+            [8, 8, 32, 40],
+        ] {
+            assert!(!stays(8, beside, pixels), "{beside:?}");
+        }
+        assert!(stays(1, pixels, pixels));
+        assert!(!stays(1, [8, 9, 30, 30], pixels));
+    }
 
     /// The largest area over a limit of six changes and a quarter of the
     /// frame, at 30 frames a second, given what each pixel of each frame does.
@@ -1657,6 +1735,17 @@ mod tests {
         frames: u32,
         change: impl Fn(u32, usize, usize) -> Option<Direction>,
     ) -> Option<MovingArea> {
+        over_the_limit(frames, change)
+            .into_iter()
+            .map(|(area, _)| area)
+            .max_by_key(|area| area.pixels)
+    }
+
+    /// The largest area and the reach at each frame over the limit of [`largest`].
+    fn over_the_limit(
+        frames: u32,
+        change: impl Fn(u32, usize, usize) -> Option<Direction>,
+    ) -> Vec<(MovingArea, Reach)> {
         let rule = MovingRule {
             transition_limit: 6,
             area: ITU_R_BT1702_3.luminance_flash.area,
@@ -1677,9 +1766,10 @@ mod tests {
                     window_from: number.saturating_sub(29).max(1),
                     merge_from: number,
                 };
-                flashes.record(flashes.finder().find(&cells), now)
+                let area = flashes.record(flashes.finder().find(&cells), now)?;
+                Some((area, flashes.reach().expect("over the limit")))
             })
-            .max_by_key(|area| area.pixels)
+            .collect()
     }
 
     /// Brighter at every even one of the changes, darker at every odd one.
@@ -2250,5 +2340,27 @@ mod tests {
             CellCounts::from_transitions(width, height, &tr, &band_any, &bands_4),
             expected
         );
+    }
+
+    #[test]
+    fn the_reach_holds_each_frame_of_a_change_over_two_frames() {
+        // Seven changes of a patch over 40% of the frame, the first over two frames. In the
+        // first of them the patch lies 32 rows higher.
+        let changes = [2, 3, 8, 13, 18, 23, 28, 31];
+        let found = over_the_limit(31, |number, column, row| {
+            let at = changes.iter().position(|&frame| frame == number)?;
+            let order = u32::try_from(at.saturating_sub(1)).expect("a few changes");
+            let top = if number == 2 { 0 } else { 32 };
+            (column < 160 && (top..top + 128).contains(&row)).then(|| in_turn(order))
+        });
+        let around = Bounds {
+            left: 0,
+            top: 0,
+            right: 160,
+            bottom: 160,
+        };
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0.pixels, 160 * 128);
+        assert_eq!(found[0].1, Reach { around, side: 8 });
     }
 }

@@ -7,8 +7,8 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use base64::Engine as _;
 use seizurecheck_report::{
     CountStretch, Curve, FailureKind, Mark, MarkedPicture, NotMarked, Number, PhotometricModel,
-    Report, ReportError, StartLeftOut, Still, Time, UnstatedLength, Verdict, ViewingCondition,
-    WarningKind, WindowSize,
+    Report, ReportError, RuleSetResult, StartLeftOut, Still, Time, UnstatedLength, Verdict,
+    ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, input, iso, itu,
@@ -273,6 +273,80 @@ fn a_failure_that_rests_on_several_interpretations_alone_names_each() {
          reading of any one of them seizurecheck would not report it: ISO's red flash definition, \
          within the limits of luminance flashes (red-flash-by-the-iso-definition); the pixels \
          that each saw too many transitions within one second (flash-area-per-pixel)."
+    );
+}
+
+/// When every failure of a rule set rests on a reading where the text is silent and seizurecheck
+/// takes the stricter side, the verdict names it, see
+/// `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+#[test]
+fn a_fail_names_the_stricter_side_every_failure_rests_on() {
+    // The core never marks the red reading so, since its lenient side leaves out a stated rule.
+    // The fixture marks it to test the words, which take any interpretation.
+    let side = |rule_set: &mut RuleSetResult| {
+        for interpretation in &mut rule_set.interpretations {
+            interpretation.stricter_side = interpretation.id == "red-flash-by-the-iso-definition";
+        }
+    };
+    // The luminance flash failure rests on no interpretation.
+    let mut both = itu();
+    side(&mut both);
+    assert_eq!(both.stricter_sides_in_words(), None);
+    // The red flash failure alone rests on it, but it is no stricter side.
+    let mut red = itu();
+    red.failures.remove(0);
+    red.verdict_under_lenient_readings = Verdict::Pass;
+    assert_eq!(red.stricter_sides_in_words(), None);
+    side(&mut red);
+    assert_eq!(
+        red.stricter_sides_in_words().as_deref(),
+        Some(
+            "every failure rests on the stricter side seizurecheck takes where the text is \
+             silent: ISO's red flash definition, within the limits of luminance flashes \
+             (red-flash-by-the-iso-definition)"
+        )
+    );
+    // Each of two failures rests on a stricter side, but on another one, so neither is named.
+    let mut apart = itu();
+    side(&mut apart);
+    for interpretation in &mut apart.interpretations {
+        interpretation.stricter_side |= interpretation.id == "flash-area-per-pixel";
+    }
+    apart.failures[0].rests_on = vec!["flash-area-per-pixel".to_owned()];
+    assert_eq!(apart.stricter_sides_in_words(), None);
+    // Where both rest on one of them too, that one is named.
+    apart.failures[0]
+        .rests_on
+        .push("red-flash-by-the-iso-definition".to_owned());
+    assert_eq!(
+        apart.stricter_sides_in_words(),
+        red.stricter_sides_in_words()
+    );
+    // Flashes that move elsewhere, which the failures leave out, may not rest on it.
+    let mut elsewhere = red.clone();
+    elsewhere.moving_flashes_elsewhere = true;
+    assert_eq!(elsewhere.stricter_sides_in_words(), None);
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        not_checked(),
+        vec![red],
+    )
+    .expect("the report is consistent")
+    .to_html(&[still("itu-r-bt1702-3", 0)])
+    .expect("the still matches the failure");
+    let sentence = "<p class=\"stricter-side\">Every failure rests on the stricter side \
+                    seizurecheck takes where the text is silent: ISO&#39;s red flash definition, \
+                    within the limits of luminance flashes (red-flash-by-the-iso-definition).</p>";
+    // Under the verdict in the list of verdicts and in the rule set's section.
+    assert_eq!(html.matches(sentence).count(), 2, "{html}");
+    assert!(
+        !example()
+            .to_html(&stills())
+            .expect("stills")
+            .contains("stricter-side")
     );
 }
 

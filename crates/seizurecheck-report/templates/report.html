@@ -125,7 +125,8 @@ dl.about dd { margin: 0; }
 <ul class="summary">
 {% for row in summary %}
 <li>
-<p><span class="verdict {{ row.verdict.class }}">{{ row.verdict.word }}</span> <a class="name" href="#{{ row.anchor }}">{{ row.name }}</a></p>
+<p><span class="verdict {{ row.verdict.class }}">{{ row.verdict.word }}</span> <a class="name" href="#{{ row.anchor }}">{{ row.name }}</a></p>{% if let Some(side) = row.stricter_side %}
+<p class="stricter-side">{{ side }}</p>{% endif %}
 <p>{{ row.reason }}</p>
 {% for note in row.notes %}<p class="note">{{ note }}</p>{% endfor %}
 </li>
@@ -142,7 +143,8 @@ dl.about dd { margin: 0; }
 <section class="rule-set" id="{{ rule_set.anchor }}" aria-labelledby="{{ rule_set.anchor }}-heading">
 <header>
 <h2 id="{{ rule_set.anchor }}-heading">{{ rule_set.name }}</h2>
-<p><span class="verdict {{ rule_set.verdict.class }}">{{ rule_set.verdict.word }}</span> <span class="note">{{ rule_set.edition }}, analysis version {{ rule_set.analysis_version }}</span></p>
+<p><span class="verdict {{ rule_set.verdict.class }}">{{ rule_set.verdict.word }}</span> <span class="note">{{ rule_set.edition }}, analysis version {{ rule_set.analysis_version }}</span></p>{% if let Some(side) = rule_set.stricter_side %}
+<p class="stricter-side">{{ side }}</p>{% endif %}
 {% for note in rule_set.notes %}<p class="note">{{ note }}</p>{% endfor %}
 {% if let Some(window) = rule_set.window %}<p>{{ window }}</p>{% endif %}
 <p>{{ rule_set.photometric_model }}</p>
