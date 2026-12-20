@@ -7,6 +7,17 @@ use seizurecheck_decode::{ColourProperty, DecodeError, Position, TimestampProble
 
 use crate::{error_of, fixture, frames, not_read, once};
 
+#[test]
+fn a_slice_with_two_possible_crops_stops_before_the_first_disputed_picture() {
+    let (decoded, error) = error_of("h264-crop-old.h264");
+    let DecodeError::NotRead { position, reason } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(decoded, 20);
+    assert_eq!(position.frame, 20);
+    assert!(reason.contains("different crops"), "{reason}");
+}
+
 fn damage(name: &str) -> String {
     match error_of(name).1 {
         DecodeError::Damaged { position, message } => {

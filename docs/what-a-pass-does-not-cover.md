@@ -166,6 +166,9 @@ Each of these is an open issue. The pull request that fixes one removes its row.
 
 seizurecheck decodes the file with FFmpeg and analyses the frames it gets, at the times the file gives.
 A player can decode, crop, turn or time the same file another way.
+An H.264 slice can select an older picture parameter set after the sequence crop changes.
+Where the two descriptions give different visible rectangles, seizurecheck gives
+[no verdict](adr/0460-refuse-conflicting-h264-crops.md). One decoder can hide a flash another shows.
 
 | Case | What seizurecheck does | What a player may show | Rule sets | Record or issue |
 | --- | --- | --- | --- | --- |
