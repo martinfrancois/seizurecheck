@@ -84,10 +84,34 @@ qualifying under Harding.
 |---|---|---|
 | [FFmpeg vf_photosensitivity](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c), [Apple VideoFlashingReduction](https://github.com/apple-aiml-research/VideoFlashingReduction) | None. FFmpeg sums RGB differences; Apple uses luminance only. | VERIFIED |
 | [iris-pse-detection](https://github.com/tokoroten/iris-pse-detection/blob/main/src/iris_pse_detection/flash.py), [PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2/blob/master/rkbcore.cpp) | `red_ratio >= 0.8`, `(r - g - b) * 320` (the WCAG 2.0 formula) | VERIFIED |
+| [EA IRIS 1.1.0](https://github.com/electronicarts/IRIS) | The WCAG 2.0 formula, partly in commented-out code ([existing tools](existing-tools.md#ea-iris)) | VERIFIED |
+| [PEAT 1.6](https://trace.umd.edu/peat/) | Publishes no red rule. In the runs below it does not count every red flash the WCAG 2.0 formula counts | VERIFIED by measurement, 2026-12-06 |
 | Luma (Includia) | Nothing found | UNVERIFIED |
 
-No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use the WCAG 2.0 formula
-(see [existing tools](existing-tools.md)).
+No open-source tool found implements the ISO u′v′ rule. EA IRIS's code uses the WCAG 2.0 formula.
+So does PEAT_V2, an unofficial reimplementation of PEAT, but PEAT 1.6 itself does not.
+
+martinfrancois ran PEAT 1.6 under Wine 11.0 on generated clips on 2026-12-06, as its licence
+allows ([comment on issue 432](https://github.com/martinfrancois/seizurecheck/issues/432#issuecomment-7484167779)).
+Each clip fills the frame at 30 frames per second for 3 s, three frames of one colour and three of
+the other, 5 flashes a second, as uncompressed RGB24 AVI. The two colours of each pair have about
+the same relative luminance, so only red can count. The red share is taken on linear values.
+
+| 8-bit sRGB colours | Red share of the red end | Change of (R − G − B) x 320, our arithmetic | PEAT 1.6 | seizurecheck at 22d3b6ab, WCAG |
+| --- | --- | --- | --- | --- |
+| (255, 0, 0) and (127, 127, 127) | 1.0 | 320 | fails, red on 63 frames | fails, red |
+| (235, 25, 25) and (119, 119, 119) | 0.98 | 260 | fails, red on 63 frames | fails, red |
+| (225, 30, 30) and (115, 115, 115) | 0.97 | 233 | fails, red on 63 frames | fails, red |
+| (200, 40, 40) and (104, 104, 104) | 0.93 | 171 | fails, red on 63 frames | fails, red |
+| (173, 64, 64) and (24, 112, 112) | 0.80 | 101 | passes, no red frame | fails, red |
+
+The last pair is the one in the Trace Center's red test videos, such as
+`broadcast_30fps_red01/f001f004m`. PEAT found no red on any of the 60 Trace videos of the clip set,
+including the four that Trace's lists expect to fail on a red flash alone, which seizurecheck
+fails. martinfrancois reads this as PEAT's red test needing a higher red share than the WCAG 2.0
+formula, between 0.80 and 0.93 on linear values or between 0.57 and 0.71 on the 8-bit codes. The
+last pair also has a cyan where the others have a grey, so the runs do not separate the share from
+the other colour.
 
 ## 8. Origin of the numbers and why WCAG changed them
 
@@ -95,6 +119,8 @@ No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use
 |---|---|---|
 | [Vanderheiden, WAI working group list, 2007-10-28](https://lists.w3.org/Archives/Public/w3c-wai-gl/2007OctDec/0040.html) | First appearance found of "R/(R+ G + B) >= 0.8, and the change in the value of (R-G-B)x320 is > 20" | VERIFIED |
 | [WCAG 2.0](https://www.w3.org/TR/WCAG20/) | Cites "[HARDING-BINNIE]", an unpublished 2002 ITC calibration-tape analysis | VERIFIED |
+| [WCAG 2.1 of 5 June 2018](https://www.w3.org/TR/2018/REC-WCAG21-20180605/#dfn-general-flash-and-red-flash-thresholds) | The same note as WCAG 2.0: a share of 0.8 or more and a change of more than 20 in (R − G − B) x 320 | VERIFIED, read 2026-12-20 |
+| WCAG 2.1 of [21 September 2023](https://www.w3.org/TR/2023/REC-WCAG21-20230921/#dfn-general-flash-and-red-flash-thresholds) and of [6 May 2025](https://www.w3.org/TR/2025/REC-WCAG21-20250506/#dfn-general-flash-and-red-flash-thresholds), and [WCAG 2.2](https://www.w3.org/TR/WCAG22/#dfn-general-flash-and-red-flash-thresholds) | Note 3: a share of 0.8 or more and a distance of more than 0.2 on the CIE 1976 UCS diagram, citing ISO 9241-391. The change log of the 2023 edition of 2.1 does not list the change | VERIFIED, read 2026-12-20 |
 | [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) | The source is "unclear… may have initially been a working definition from the HardingFPA tool". The change was made "to harmonize with… ISO 9241–391", because under the old rule "both states of a red flash could be saturated red (e.g., #FF0000 and #FF3636)". They admit "limited information for picking a color difference threshold", and call the 0.8 share "likely conservative for darker reds". | VERIFIED |
 | [w3c/wcag issue 4285](https://github.com/w3c/wcag/issues/4285) | The change "isn't noted in the changelog" | VERIFIED |
 

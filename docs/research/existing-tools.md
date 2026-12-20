@@ -73,8 +73,9 @@ Maryland ([PEAT page](https://trace.umd.edu/peat/),
   ([issue 484](https://github.com/martinfrancois/seizurecheck/issues/484)).
 - Its analysis engine (PSEe) is copyright Cambridge Research Systems. Its licence bans commercial
   broadcast, film, home entertainment and game use. It was funded by NIDRR grants.
-- It applies the WCAG 2.0 rule: a 341 x 256 px area at 1024 x 768, and the WCAG 2.0 red formula (R −
-  G − B) x 320. It reports general flash, red flash and extended-flash warnings (at least one third
+- It applies the WCAG 2.0 area rule: a 341 x 256 px area at 1024 x 768. It publishes no red rule,
+  and it does not count every red flash that the WCAG 2.0 formula (R − G − B) x 320 counts
+  ([PEAT 1.6 runs](red-flash-definitions.md#7-open-source-and-academic-tools)). It reports general flash, red flash and extended-flash warnings (at least one third
   of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
   analysis.
 - Trace's page on its [open-source
