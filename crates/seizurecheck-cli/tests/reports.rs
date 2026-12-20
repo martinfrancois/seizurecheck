@@ -1897,6 +1897,16 @@ fn dolby_vision_whose_base_layer_is_compatible_with_nothing_gets_no_verdict() {
 }
 
 #[test]
+fn dolby_vision_profile_5_without_a_configuration_gets_no_verdict() {
+    let path = fixture("unproven-dolby-vision-profile-5.hevc");
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), path.as_os_str()]);
+    support::assert_no_verdict(&output);
+    let message = stderr(&output);
+    assert!(message.contains("frame 3"), "{message}");
+    assert!(message.contains("Dolby Vision profile 5"), "{message}");
+}
+
+#[test]
 fn dolby_vision_with_an_hdr10_base_layer_gets_a_verdict_on_that_base_layer() {
     let hdr10 = serde_json::json!({
         "primaries": "bt2020",
@@ -1905,6 +1915,7 @@ fn dolby_vision_with_an_hdr10_base_layer_gets_a_verdict_on_that_base_layer() {
         "range": "limited",
     });
     for file in [
+        "dolby-vision-profile-8-hdr10.hevc",
         "dolby-vision-profile-8-hdr10.mp4",
         "dolby-vision-profile-8-hdr10.mkv",
     ] {

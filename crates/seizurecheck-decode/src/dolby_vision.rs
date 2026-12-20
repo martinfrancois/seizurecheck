@@ -1,6 +1,6 @@
 //! Whether the pictures of a Dolby Vision video can be shown as they are coded.
 //!
-//! The container of a Dolby Vision file states the profile and, in
+//! A Dolby Vision configuration in the container states the profile and, in
 //! `dv_bl_signal_compatibility_id`, which kind of signal the base layer is besides Dolby Vision:
 //! HDR10, SDR, HLG, or none. Where it states none, as profile 5 always does, a player makes the
 //! picture it shows from the coded pictures with the reshaping that each frame's metadata
@@ -67,9 +67,35 @@ pub(crate) fn refusal(record: &[u8]) -> Option<String> {
     })
 }
 
+/// FFmpeg's `ff_dovi_guess_profile_hevc` identifies profile 5 by these two fields together.
+/// A full-range picture alone need not be profile 5. See
+/// `docs/adr/0423-hevc-frame-metadata-can-identify-dolby-vision-profile-5.md`.
+pub(crate) fn frame_refusal(header: Option<(u8, u8)>) -> Option<&'static str> {
+    match header {
+        Some((0, 1)) => Some(
+            "the metadata of this HEVC frame indicates Dolby Vision profile 5. A player reshapes \
+             the picture before showing it, and seizurecheck cannot measure that picture",
+        ),
+        Some(_) => None,
+        None => Some("the Dolby Vision metadata of this HEVC frame has no readable header"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_profile_zero_with_the_full_range_flag_indicates_dolby_vision_profile_5() {
+        for header in [(0, 0), (1, 0), (1, 1)] {
+            assert_eq!(frame_refusal(Some(header)), None);
+        }
+        assert!(frame_refusal(Some((0, 1))).is_some());
+        assert_eq!(
+            frame_refusal(None),
+            Some("the Dolby Vision metadata of this HEVC frame has no readable header")
+        );
+    }
 
     /// A record as FFmpeg 9 fills it: version 1.0, the profile, level 1, a reshaping stream and a
     /// base layer without an enhancement layer, the compatibility, and no compression.

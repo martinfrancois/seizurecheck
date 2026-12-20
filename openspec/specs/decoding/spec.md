@@ -2872,12 +2872,12 @@ JSON or HTML report.
 
 ### Requirement: Dolby Vision whose base layer is compatible with nothing
 
-The decoder SHALL refuse to open a video whose Dolby Vision configuration states the
-compatibility 0 (`dv_bl_signal_compatibility_id`), profile 5, or no base layer in the stream,
-naming Dolby Vision and the profile, and a stream FFmpeg takes for the enhancement layer of two
-tracks. Any other Dolby Vision video SHALL be read by its stream's colour description. Why:
-`docs/adr/0342-a-dolby-vision-video-whose-base-layer-is-compatible-with-nothing-gets-no-verdict.md`
-and ADR 0343.
+At open, the decoder SHALL refuse a Dolby Vision enhancement track FFmpeg pairs or a stream
+whose configuration states no base layer, `dv_bl_signal_compatibility_id` 0 or profile 5.
+For HEVC without a configuration it SHALL refuse a frame whose Dolby Vision metadata header
+is unreadable or indicates profile 5. The error SHALL name Dolby Vision. For a configuration
+or frame refusal it SHALL name the profile if known.
+Other streams keep their colour description. See ADRs 0342, 0343 and 0423.
 
 #### Scenario: Profile 5 in MP4
 
@@ -2966,6 +2966,26 @@ and ADR 0343.
 - **WHEN** `dolby-vision-profile-7-in-one-track.mkv` is decoded, whose one video track states
   profile 7, an enhancement layer, a base layer in the stream and the compatibility 6
 - **THEN** FFmpeg pairs it with no track, and its three frames are yielded and equal the source
+
+#### Scenario: HEVC with profile 5 metadata and no configuration
+
+- **WHEN** the decoder reaches the third picture of `unproven-dolby-vision-profile-5.hevc`,
+  whose first two pictures carry no Dolby Vision metadata
+- **THEN** it returns an error naming Dolby Vision profile 5 and the reshaping it requires,
+  after yielding two frames
+
+#### Scenario: HEVC with profile 8 metadata and no configuration
+
+- **WHEN** the decoder reads `dolby-vision-profile-8-hdr10.hevc`, whose third picture carries
+  Dolby Vision profile 8 metadata
+- **THEN** it yields all three pictures of the HDR10 base layer unchanged, in BT.2020 with
+  PQ and the narrow range
+
+#### Scenario: A decoded metadata header outside the frame side data
+
+- **WHEN** an HEVC stream without a configuration has decoded Dolby Vision metadata whose
+  header lies outside the data FFmpeg provides
+- **THEN** the decoder refuses the picture and says the Dolby Vision header is unreadable
 
 ### Requirement: BT.2020 constant-luminance transfer selection
 
