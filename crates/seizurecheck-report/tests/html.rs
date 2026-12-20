@@ -11,7 +11,7 @@ use seizurecheck_report::{
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
-    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked,
+    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked, number,
     one_to_seven_seconds, still, time, video, wcag,
 };
 
@@ -915,6 +915,66 @@ fn gives_one_figure_in_cycles_per_degree_under_a_stated_viewing_condition() {
             "<li>Stripe period: 9.9375 to 20 pixels, 3.02 to 6.07 cycles per degree</li>"
         )
     );
+}
+
+/// A pattern failure of the 1920 by 1080 fixture rendered at a size shown at, with the figures
+/// from the farthest distance of its shortest and its longest period.
+fn pattern_failure_shown_at(width: u32, height: u32, farthest: [f64; 2]) -> String {
+    let mut result = itu_pattern();
+    let found = result.failures[0]
+        .pattern
+        .as_mut()
+        .expect("a pattern failure");
+    let [shortest, longest] = farthest.map(number);
+    found.shortest_period.cycles_per_degree_from_farthest = Some(shortest);
+    found.longest_period.cycles_per_degree_from_farthest = Some(longest);
+    let shown_at = ViewingCondition::ShownAt {
+        shown_width_css_px: NonZeroU32::new(width).expect("above 0"),
+        shown_height_css_px: NonZeroU32::new(height).expect("above 0"),
+        pattern_nearest_viewing_distance_css_px: 3240,
+        pattern_farthest_viewing_distance_css_px: 9720,
+    };
+    Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        shown_at,
+        Vec::new(),
+        vec![result],
+    )
+    .expect("consistent")
+    .to_html(&[])
+    .expect("no stills")
+}
+
+#[test]
+fn calls_the_cycles_per_degree_of_a_stretched_picture_bounds() {
+    // At 960 by 1080 CSS pixels the page draws a pixel of the 1920 by 1080 file half a CSS
+    // pixel wide and one high: 2 pixels of the file per CSS pixel across and 1 down. The figure
+    // from the nearest distance takes the smaller scale, the default's, and the one from the
+    // farthest the larger, twice the default's. They only bound the figure of the stripes' own
+    // direction.
+    let stretched = pattern_failure_shown_at(960, 1080, [34.143, 16.965]);
+    assert!(
+        stretched.contains(
+            "<li>Stripe period: 9.9375 to 20 pixels, 2.83 to 5.69 cycles per degree from the \
+             nearest viewing distance, 16.96 to 34.14 from the farthest. The page stretches the \
+             picture, so these figures are bounds: the stripes have at least the first ones and \
+             at most the second, whatever their direction</li>"
+        ),
+        "{stretched}"
+    );
+
+    // At the file's own shape both scales are one, and the figures are exact.
+    let own_shape = pattern_failure_shown_at(1920, 1080, [17.071, 8.482]);
+    assert!(
+        own_shape.contains(
+            "<li>Stripe period: 9.9375 to 20 pixels, 2.83 to 5.69 cycles per degree from the \
+             nearest viewing distance, 8.48 to 17.07 from the farthest</li>"
+        ),
+        "{own_shape}"
+    );
+    assert!(!own_shape.contains("these figures are bounds"));
 }
 
 #[test]

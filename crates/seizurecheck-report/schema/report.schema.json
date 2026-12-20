@@ -1458,11 +1458,11 @@
       "type": "object",
       "properties": {
         "cycles_per_degree": {
-          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from\nthe stated viewing distance or from the nearest default one.",
+          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from\nthe stated viewing distance or from the nearest default one. Under a size shown at of\nanother shape than the frame, which the page stretches, it is a lower bound: it is taken\nalong the direction in which the page draws a pixel larger, not along the stripes.",
           "type": "number"
         },
         "cycles_per_degree_from_farthest": {
-          "description": "The same from the farthest default viewing distance. Null under a stated viewing\ncondition, which has one distance.",
+          "description": "The same from the farthest default viewing distance. Null under a stated viewing\ncondition, which has one distance. Under a size shown at of another shape than the frame\nit is an upper bound: it is taken along the direction in which the page draws a pixel\nsmaller.",
           "type": [
             "number",
             "null"

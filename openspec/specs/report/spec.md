@@ -90,9 +90,9 @@ of seconds.
 
 A pattern failure SHALL also give when the pattern came on screen, its shortest and longest
 stripe period, and its pixels with even stripes. Each stripe period SHALL be given in pixels and
-in cycles per degree. Under the default viewing condition it SHALL give the cycles per degree
-from the nearest and from the farthest default viewing distance, and under a stated viewing
-condition from the stated distance alone.
+in cycles per degree. Under the default viewing condition and under a size shown at it SHALL give
+the cycles per degree from the nearest and from the farthest default viewing distance, and under
+a stated viewing condition from the stated distance alone.
 
 #### Scenario: What the pattern check found
 
@@ -1519,3 +1519,19 @@ and where the file states it.
 - **WHEN** a user checks an MXF file at 25 frames per second whose start timecode is 10:00:00:00
 - **THEN** the heading of the first failure gives its start as a timecode from 10:00:00:00 with
   the time and the frame in brackets, and the frames it spans
+
+### Requirement: The cycles per degree of a stretched picture are called bounds
+
+Under a size shown at of another shape than the frame, which the page stretches, the HTML report
+SHALL say that the cycles per degree of a stripe period are bounds: the stripes have at least the
+figures from the nearest distance and at most those from the farthest, whatever their direction.
+
+#### Scenario: Bounds on a stretched picture
+
+- **WHEN** a report of a 1920 by 1080 video shown at 960 by 1080 CSS pixels holds a pattern
+  failure whose periods are 2.83 to 5.69 cycles per degree from the nearest distance and 16.96
+  to 34.14 from the farthest
+- **THEN** the HTML report gives these figures and adds "The page stretches the picture, so
+  these figures are bounds: the stripes have at least the first ones and at most the second,
+  whatever their direction"
+- **AND** shown at 1920 by 1080 CSS pixels it gives the figures without that sentence

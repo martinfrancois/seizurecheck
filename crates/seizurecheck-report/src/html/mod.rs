@@ -649,12 +649,18 @@ impl Failure {
     }
 
     /// What the pattern check found in a failing pattern, one statement each, or none for a
-    /// flash or a scene change.
+    /// flash or a scene change. The figures in cycles per degree are bounds when
+    /// `viewing_condition` is a size shown at of another shape than `video`'s frame, which the
+    /// page stretches, and the words say so.
     #[must_use]
-    pub fn pattern_found_in_words(&self) -> Vec<String> {
-        self.pattern
-            .as_ref()
-            .map_or_default(|found| view::pattern_found(found, &self.area))
+    pub fn pattern_found_in_words(
+        &self,
+        viewing_condition: &ViewingCondition,
+        video: &Video,
+    ) -> Vec<String> {
+        self.pattern.as_ref().map_or_default(|found| {
+            view::pattern_found(found, &self.area, viewing_condition.stretches(video))
+        })
     }
 
     /// How many of the failure's transitions are balanced in the words of the HTML report, for
