@@ -901,7 +901,7 @@ Evidence and publication:
 - [ADR 0104](adr/0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md):
   the list of real broadcasts is a TOML file, and their files are found by id, narrowed by ADR 0286
 - [ADR 0286](adr/0286-privately-held-recordings-are-pinned-beside-the-files.md): privately
-  held recordings are pinned beside the files, not in the list
+  held recordings are pinned beside the files, not in the list, narrowed by ADR 0510
 - [ADR 0130](adr/0130-real-footage-is-downloaded-by-digest-and-its-verdicts-are-pinned.md): real
   footage is downloaded by its digest, and its verdicts are pinned, narrowed by ADR 0290 and ADR 0419
 - [ADR 0155](adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md): the real-footage
@@ -945,6 +945,8 @@ Releases, with the steps in [Releasing](releasing.md):
   against `checksums.txt` and put the program on `PATH`
 - [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
   release-please opens the release pull request and starts the release build
+- [ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md): check only private
+  broadcasts locally for a release
 - [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):
   every release archive checks a generated video against a pinned digest
 - [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
@@ -1018,7 +1020,8 @@ How the work is run:
 - [ADR 0382](adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md): pull
   requests signal the issue audit on the default branch
 - [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after
-  archiving the specification, narrowed by ADR 0303 while the repository was private, and by ADR 0438
+  archiving the specification, narrowed by ADR 0303 while the repository was private, by ADR 0438
+  and by ADR 0510
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
   checks use CI's warning flags by default so they can reuse build artifacts
 - [ADR 0352](adr/0352-openspec-stays-and-no-other-spec-tool-replaces-it.md): OpenSpec stays, and

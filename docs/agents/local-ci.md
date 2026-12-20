@@ -33,8 +33,8 @@ establish the cause. The wrapper preserves the command's output and exit code. I
 advice when `ci/run` alone fails, since that fetches the libraries in its own step.
 
 `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run` also mounts the maintainer's recordings of real
-broadcasts read-only, for the test that checks them; see
-[the reference set](../reference-set/README.md).
+broadcasts read-only for [the broadcast test](../reference-set/README.md). For a release,
+run just that test locally as described in [Cut a release](../releasing.md#cut-a-release).
 
 `SEIZURECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds `cargo xtask real-footage --offline --require-all check`. It compares the verdicts and report
@@ -199,8 +199,9 @@ The repository is public, so GitHub runs these jobs at no cost:
   requests and manual runs request all three platforms immediately. The job names and required
   checks are the same on each event.
   [ADR 0383](../adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md)
-- `gh workflow run ci.yml --ref <branch>` starts all three by hand. A pull request that a
-  workflow opened, such as the release pull request, gets its checks only this way.
+- `gh workflow run ci.yml --ref <branch>` starts all three by hand. Only a manual
+  run with `-f footage=all` compares all the public footage, which
+  [Cut a release](../releasing.md#cut-a-release) needs on the code to be released.
 - A ruleset on `main` requires the three jobs, `Check on ubuntu-24.04`, `Check on macos-15` and
   `Check on windows-2025`, on a branch that is up to date with `main`. GitHub merges a pull
   request only once all three passed, so an agent that may merge it may arm its auto-merge instead

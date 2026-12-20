@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Privately held recordings are pinned beside the files, not in the list
 
+Narrowed by [ADR 0510](0510-check-only-private-broadcasts-locally-for-a-release.md)
+to run just the broadcast test locally before a release.
+
 ## Context and Problem Statement
 
 [ADR 0104](0104-the-list-of-real-broadcasts-is-a-toml-file-and-their-files-are-found-by-id.md)
