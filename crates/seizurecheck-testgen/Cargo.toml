@@ -19,7 +19,7 @@ png = { version = "=0.18.1", default-features = false }
 serde = { version = "=1.0.228", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # Reads docs/reference-set/broadcasts.toml, the list of real broadcasts with a documented outcome.
-toml = { version = "=1.2.1", default-features = false, features = ["parse", "serde", "std"] }
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
 sha3 = { version = "=0.12.0", default-features = false }
