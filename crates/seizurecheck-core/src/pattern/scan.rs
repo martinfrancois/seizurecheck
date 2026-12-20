@@ -9,7 +9,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
-use super::frame_map::compact_primary;
+use super::frame_map::compact_primary_in_band;
 use crate::bands::{BAND_ROWS, Bands};
 use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 use crate::rule_set::{CriticalDifference, ScanBound};
@@ -3254,10 +3254,7 @@ fn tile_needs_diag_weak(
             let dlv = dl[p];
             if (rv | cv | drv | dlv) >= 32768 {
                 strong += 1;
-                if !any_fine
-                    && compact_primary([rv, cv, drv, dlv], min_fine_period)
-                        .is_some_and(|(_, period)| period >= min_fine_period)
-                {
+                if !any_fine && compact_primary_in_band([rv, cv, drv, dlv], min_fine_period) {
                     any_fine = true;
                 }
                 if rv != 0 && cv != 0 && close_checkerboard_period(rv & 0x3fff, cv & 0x3fff) {
@@ -3269,7 +3266,7 @@ fn tile_needs_diag_weak(
     any_fine && strong > 0 && 2 * rc >= strong
 }
 
-/// Counts exact strong fine pixels (`v >= 32768` with minimum strong period `>= min_fine_period`)
+/// Counts exact strong fine pixels (`v >= 32768` whose primary period is `>= min_fine_period`)
 /// in `tile_idx` using only strong runs written by Phase 1 (`StrongOnly`).
 #[inline]
 fn count_tile_fine_pixels(
@@ -3308,8 +3305,8 @@ fn count_tile_fine_pixels(
             let cv = cols[p];
             let drv = dr[p];
             let dlv = dl[p];
-            if compact_primary([rv, cv, drv, dlv], min_fine_period)
-                .is_some_and(|(_, period)| period >= min_fine_period)
+            if (rv | cv | drv | dlv) >= 32768
+                && compact_primary_in_band([rv, cv, drv, dlv], min_fine_period)
             {
                 fine += 1;
             }

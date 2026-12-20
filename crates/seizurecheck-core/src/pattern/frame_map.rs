@@ -96,7 +96,7 @@ impl MapPixel {
         pixel
     }
 
-    /// The direction with the shortest period among those with a strong chain.
+    /// The primary direction among those with a strong chain, as [`primary_of`] settles it.
     pub(crate) fn primary(self) -> usize {
         usize::from(self.flags & DIRECTION_BITS)
     }
@@ -423,11 +423,20 @@ fn compact_yielded(rows: u16, columns: u16, min_period: u16) -> bool {
         )
 }
 
+/// Whether the primary direction of four compact samples, as [`compact_primary`] gives it, has a
+/// period of `min_period` or more, inside the band. It takes the lowest of [`compact_ranks`],
+/// which needs no branch.
+#[inline]
+pub(super) fn compact_primary_in_band(samples: [u16; 4], min_period: u16) -> bool {
+    let [rows, columns, down_right, down_left] = compact_ranks(samples, min_period);
+    (min_period..1 << 14).contains(&rows.min(columns).min(down_right.min(down_left)))
+}
+
 /// [`primary_of`] for the compact samples of the four directions: bit 15 marks a strong chain
 /// and the low 14 bits hold its period in 1/16 pixel. A period lies inside the band when it is
 /// `min_period` or more.
 #[inline]
-pub(super) fn compact_primary(samples: [u16; 4], min_period: u16) -> Option<(usize, u16)> {
+fn compact_primary(samples: [u16; 4], min_period: u16) -> Option<(usize, u16)> {
     let strong = 1_u16 << 15;
     primary_of(
         samples.map(|sample| (sample >= strong).then_some(sample & 0x3fff)),
@@ -4029,9 +4038,10 @@ fn read_direction<const DIRECTION: usize>(
 /// Reads `chain`, the sample of `direction`, which `chains` holds, at the pixel `(column, row)`,
 /// into the pixel's map pixel `map` and what it keeps, `partial`.
 ///
-/// The primary direction is the one with the shortest period among those with a strong chain,
-/// the first on a tie, so a later direction takes its place only with a shorter period. The
-/// columns settle with the rows first, as [`columns_take_over`] says, and the diagonals then
+/// The primary direction is the one [`primary_of`] gives: the shortest period among those with
+/// a strong chain, the first on a tie, except where a chain along rows or columns yields. So a
+/// later direction takes its place only with a shorter period. The columns settle with the rows
+/// first, as [`columns_take_over`] says, and the diagonals then
 /// take the place as [`diagonal_takes_over`] says. The neighbours across the stripe lie in the
 /// plane of the primary direction, so they are read whenever a direction takes that place, and
 /// its agreements replace those of the one before.
@@ -4531,19 +4541,31 @@ mod tests {
             Some((3, 40))
         );
         assert_eq!(primary([None; 4]), None);
+        // A band whose shortest period is 9.4 pixels: a chain finer than it yields only under 3
+        // pixels, so the columns of a slanted grating keep the place with 8 pixels.
+        let coarse = |periods: [Option<u32>; 4]| {
+            super::primary_of(periods, |period| super::in_band(period, 2_400))
+        };
+        assert_eq!(coarse([Some(640), Some(32), None, None]), Some((0, 640)));
+        assert_eq!(coarse([Some(640), Some(47), None, None]), Some((0, 640)));
+        assert_eq!(coarse([Some(640), Some(48), None, None]), Some((1, 48)));
+        assert_eq!(
+            coarse([Some(640), Some(128), Some(150), None]),
+            Some((1, 128))
+        );
     }
 
     #[test]
     fn the_compact_samples_settle_the_primary_place_as_the_chains_do() {
         let strong: u16 = 1 << 15;
         let light: u16 = 1 << 14;
-        let min_period = super::compact_min_period(783, 16);
-        assert_eq!(min_period, 48);
+        assert_eq!(super::compact_min_period(783, 16), 48);
+        assert_eq!(super::compact_min_period(2_400, 16), 150);
         // A strong chain on a dark or a light stripe, and a light stripe of a weak one.
         let dark = |period: u16| strong | period;
         let lit = |period: u16| strong | light | period;
         let weak = |period: u16| light | period;
-        let cases: [[u16; 4]; 10] = [
+        let cases: [[u16; 4]; 13] = [
             [dark(320), dark(32), 0, 0],
             [lit(32), dark(320), 0, 0],
             [dark(320), dark(160), 0, 0],
@@ -4554,15 +4576,28 @@ mod tests {
             [dark(320), dark(32), dark(80), dark(50)],
             [dark(32), dark(320), dark(47), dark(40)],
             [dark(320), dark(160), dark(80), dark(40)],
+            // Inside a band from 9.4 pixels on, the columns yield only under 3 pixels.
+            [dark(640), dark(128), dark(150), 0],
+            [dark(640), dark(47), dark(140), dark(160)],
+            [lit(48), dark(640), 0, dark(160)],
         ];
-        for samples in cases {
+        for (finest, samples) in [783, 2_400]
+            .into_iter()
+            .flat_map(|finest| cases.map(|samples| (finest, samples)))
+        {
+            let min_period = super::compact_min_period(finest, 16);
             let periods =
                 samples.map(|sample| (sample >= strong).then_some(u32::from(sample & 0x3fff)));
-            let expected = super::primary_of(periods, |period| super::in_band(period, 783))
+            let expected = super::primary_of(periods, |period| super::in_band(period, finest))
                 .map(|(direction, period)| (direction, u16::try_from(period).expect("14 bits")));
             assert_eq!(
                 super::compact_primary(samples, min_period),
                 expected,
+                "{samples:?}"
+            );
+            assert_eq!(
+                super::compact_primary_in_band(samples, min_period),
+                expected.is_some_and(|(_, period)| period >= min_period),
                 "{samples:?}"
             );
             // The lanes pick the first direction of the lowest rank.

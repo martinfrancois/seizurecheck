@@ -13,8 +13,9 @@ a stated viewing condition the coarse end of the band is taken from 9 picture he
 default periods in pixels below no longer hold at that end.
 
 Narrowed by [ADR 0451](0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md):
-where the chain along rows or the one along columns is finer than the band and the other lies in
-it, the fine limit is tested on the one in the band, not on the shortest period.
+the fine limit is tested on the period of the primary direction. Where the chain along rows or
+the one along columns is finer than the band, under 3 pixels, and the other lies in it, the one
+in the band takes that place from it, so the primary period is not always the shortest one.
 
 ## Context and Problem Statement
 

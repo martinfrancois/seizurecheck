@@ -484,8 +484,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
 - [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines
 - [ADR 0451](adr/0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md):
-  where the chain along rows or the one along columns is finer than the band and the other lies
-  in it, the one in the band gives a pixel its primary direction, so single rows that go a pixel
+  where the chain along rows or the one along columns is finer than the band, under 3 pixels,
+  and the other lies in it, the one in the band gives a pixel its primary direction, so single rows that go a pixel
   opposite ways fail as bands of 8 rows do
 
 The program:

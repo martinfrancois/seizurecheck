@@ -10,11 +10,13 @@ as bands of 8 rows do.
 
 ## What Changes
 
-- Where the chain along rows and the one along columns are both strong and only one of them lies
-  inside the band, the one inside the band gives the pixel its primary direction, and a diagonal
-  takes the place from it only with a period finer than the band.
+- Where the chain along rows and the one along columns are both strong, one lies inside the band
+  and the other is finer than it and under 3 pixels, the one inside the band gives the pixel its
+  primary direction, and a diagonal takes the place from it only with a period finer than the
+  band.
 - Single rows that go a pixel opposite ways fail at every timing under ITU-R, Ofcom, ISO and
-  NHK/JBA. Rows half a period apart stay out of the pattern.
+  NHK/JBA. Rows half a period apart, and gratings finer than the band at a slant, stay out of
+  the pattern.
 - The analysis versions of ITU-R, Ofcom and ISO go from 3 to 4 and that of NHK/JBA from 4 to 5.
 - The known limit leaves `docs/what-a-pass-does-not-cover.md` and the pattern model.
 

@@ -1000,11 +1000,11 @@ carry them from the stated distance alone.
 ### Requirement: A row or column chain finer than the band yields to the chain at right angles
 
 The analysis core SHALL give a pixel whose chains along rows and along columns are both strong,
-one with a period inside the band and the other with a period finer than it, the primary
-direction of the one inside the band, and a chain along a diagonal SHALL then take the primary
-place only with a period finer than the band. Everywhere else the shortest strong period SHALL
-give the primary direction, as the pattern model's Frame map section specifies. ADR 0451 records
-this.
+one with a period inside the band and the other with a period finer than it and under 3 pixels,
+the primary direction of the one inside the band, and a chain along a diagonal SHALL then take
+the primary place only with a period finer than the band. Everywhere else the shortest strong
+period SHALL give the primary direction, as the pattern model's Frame map section specifies.
+ADR 0451 records this.
 
 #### Scenario: Single rows that go a pixel opposite ways
 
@@ -1020,3 +1020,12 @@ this.
   and back every 15 frames, in one frame or in four, or once at frame 30
 - **THEN** the video passes under the four rule sets: down each column light and dark alternate
   every row, finer than the band, and no row continues into the next
+
+#### Scenario: A slanted grating finer than the band that jumps
+
+- **WHEN** stripes 40 pixels apart along the rows, each row 5 pixels further along than the one
+  above, cover the left third of a 960 by 540 video shown at 320 by 180 CSS pixels for 60
+  frames, and jump a pixel and back every 15 frames
+- **THEN** the video passes under the four rule sets: across the stripes they lie about 7.8
+  pixels apart, finer than the band, and their chain down the columns, 8 pixels, keeps the
+  primary place

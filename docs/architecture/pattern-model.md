@@ -206,7 +206,7 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
   `pmaxw256` widens the coarse limit by it, so that no stripe inside the band is missed. The
   fine limit is tested on the period of the primary direction, the shortest that any direction
   measures at the pixel. Where the chain along rows or the one along columns is finer than the
-  band and the other lies in it, the one in the band takes the place instead, and a diagonal
+  band, under 3 pixels, and the other lies in it, the one in the band takes the place instead, and a diagonal
   inside the band takes it from there no more (see "Frame map" and
   [ADR 0451](../adr/0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md)).
   That period is a mean over a chain, rounded down to 1/16 pixel, so the test adds the 1/16 back:
@@ -429,8 +429,8 @@ directions one after the other and keeps per pixel what these formulas need
 strong[d] = pairs[d] >= 6            weak[d] = pairs[d] >= 2
 any       = strong in at least one direction
 pairs     = largest pairs[d] of the four directions
-yielded   = strong in H and in V, and only one of the two is in the band, where a period is
-            in the band when 16 * (per16 + 1) > pmin256
+yielded   = strong in H and in V, only one of the two is in the band, where a period is in
+            the band when 16 * (per16 + 1) > pmin256, and the other has per16 < 48
 primary   = the direction with the smallest per16 among the strong ones; on a tie the first
             of H, V, D1, D2. Where yielded, the one of H and V outside the band and every
             diagonal inside it take no part
@@ -479,7 +479,10 @@ those with 9 or more.
   Where rows lie a pixel or two apart, the pixels between the two places of an edge alternate
   light and dark down the column, a chain finer than the band that took the place from the
   stripes along the row and dropped those pixels. So where one of the chains along rows and
-  columns is finer than the band and the other lies in it, the one in the band takes the place.
+  columns is finer than the band, under 3 pixels, and the other lies in it, the one in the band
+  takes the place. A grating whose neighbouring lines agree as coherence asks measures at least
+  6.7 pixels along that axis, so a grating finer than the band at a slant keeps the shortest
+  period.
   A diagonal inside the band then yields too, as it reads the finer texture at a slant: rows half
   a period apart alternate every row down the column and read as about 3.1 pixels along a
   diagonal

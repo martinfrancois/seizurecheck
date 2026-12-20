@@ -9,8 +9,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 # The frame map is built one direction at a time
 
 Narrowed by [ADR 0451](0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md):
-where the chain along rows or the one along columns is finer than the band and the other lies in
-it, the one in the band takes the primary place, and the diagonals inside the band no longer take
+where the chain along rows or the one along columns is finer than the band, under 3 pixels, and
+the other lies in it, the one in the band takes the primary place, and the diagonals inside the band no longer take
 it from there. The bit that said a pixel holds the period along rows now says that one of the two
 yielded, and a held period of 0 says that the rows have none.
 

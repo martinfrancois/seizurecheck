@@ -25,8 +25,8 @@ which ends at 3.06 pixels at this size. It took the primary place from the chain
 along the row, so 4 of every 20 columns of the stripes left the pattern. The changing area fell
 from 583,408 pixels to about 466,700, under the limit of 518,400, and single rows passed when they
 took four frames for the pixel or jumped once at frame 30. Bands of 8 rows failed at the same
-timings: their column chains have a period of 16 pixels, inside the band, and the rows keep the
-place.
+timings: their column chains have a period of 16 pixels, inside the band, so those pixels still
+count, through the columns.
 
 martinfrancois decided on 2026-12-01 that single rows that move opposite ways fail as bands of 8
 rows do: where the texts give no row count, a possible hazard is caught.
@@ -52,37 +52,44 @@ the band and the one at right angles lies inside it?
 * The shortest strong period, as before
 * Any chain inside the band before any chain finer than it
 * Rows and columns settle between them, then the shortest period
-* Rows and columns settle between them, and a diagonal inside the band yields with them
+* Rows and columns settle between them at any period finer than the band, and a diagonal inside
+  the band yields with them
+* Rows and columns settle between them under 3 pixels, and a diagonal inside the band yields
+  with them
 * Rows and columns settle between them, after the shortest period of all four
 
 ## Decision Outcome
 
-Chosen option: "Rows and columns settle between them, and a diagonal inside the band yields with
-them", because it is the only option that fails the single rows, keeps rows half a period apart
-out of the pattern and fits in one bit per pixel for the frame map that reads one direction at a
-time.
+Chosen option: "Rows and columns settle between them under 3 pixels, and a diagonal inside the
+band yields with them", because it is the only option that fails the single rows, keeps rows
+half a period apart and gratings finer than the band at a slant out of the pattern, and fits in
+one bit per pixel for the frame map that reads one direction at a time.
 
-Where the chain along rows and the one along columns are both strong and only one of them lies
-inside the band, the other yields. The chains along the diagonals then take the primary place
-only when they are finer than the band, and with the shortest period among them. Everywhere
-else the shortest period takes the place, the first direction on a tie, as before.
+Where the chain along rows and the one along columns are both strong, one of them lies inside
+the band and the other is finer than it with a period under 3 pixels, the other yields. The
+chains along the diagonals then take the primary place only when they are finer than the band,
+and with the shortest period among them. Everywhere else the shortest period takes the place,
+the first direction on a tie, as before.
 
 ### Consequences
 
 * Good, because single rows that go a pixel opposite ways fail at every timing under ITU-R,
   Ofcom, ISO and NHK/JBA, as bands of 8 rows do.
-* Good, because a grating finer than the band still leaves the pattern. Seen along the axis at
-  right angles to the one that measures it finer, it shifts by at least 0.33 of a period from one
-  line to the next, so at most about a third of a tile's pixels agree with their neighbour
-  across and the tile fails the coherence test. Along a diagonal it measures longer than along
-  the axis that finds it finer than the band, so where that axis keeps the place the diagonal
-  takes nothing, and where that axis yields the diagonal yields with it.
+* Good, because a grating finer than the band still leaves the pattern. For 70% of a tile's
+  pixels to agree with their neighbour across, as the coherence test asks, a grating shifts by at
+  most 0.15 of its period from one line to the next, so along the axis at right angles it
+  measures at least 6.7 pixels. Its chain along that axis never comes under 3 pixels and never
+  yields. A grating that does measure under 3 pixels there shifts by more than a third of its
+  period per line, and its tiles fail the coherence test whichever chain holds the place.
 * Good, because the yielded chain still keeps the diagonals inside the band out, so a fine
   texture that only a diagonal reads inside the band, such as rows half a period apart, stays
   out of the pattern.
-* Bad, because stripes inside the band under a texture finer than the band along the other
-  axis now count where that texture hid them before, for example upright stripes under dark
-  lines every other row. This is the stricter reading.
+* Bad, because stripes inside the band under a texture that alternates every line or two along
+  the other axis now count where that texture hid them before, for example upright stripes under
+  dark lines every other row. This is the stricter reading.
+* Bad, because bands of 2 rows or more that go opposite ways alternate down the column with 4
+  pixels or more. Where the band starts above that period, at a small size shown or a long
+  distance, those pixels still leave the pattern as they did before.
 * Bad, because the frame map that reads one direction at a time keeps one more bit per pixel.
   It is the bit that said the pixel holds the period along rows, which now holds 0 for none.
   The emitters read the compact samples along rows and columns of a pixel when a diagonal inside
@@ -93,7 +100,8 @@ else the shortest period takes the place, the first direction on a tie, as befor
 `oscillation::lines_that_go_a_pixel_opposite_ways_are_changing` fails all six cases, single rows
 and bands of 8 rows at each timing, under the four rule sets.
 `oscillation::single_rows_half_a_period_apart_that_go_a_pixel_together_are_not_seen` keeps rows
-half a period apart out. In `crates/seizurecheck-core/src/pattern/frame_map.rs` the tests
+half a period apart out, and `oscillation::a_slanted_grating_finer_than_the_band_that_jumps_is_not_seen`
+keeps out a grating whose columns measure 8 pixels, finer than a band from 9.2 pixels. In `crates/seizurecheck-core/src/pattern/frame_map.rs` the tests
 `a_chain_along_rows_or_columns_finer_than_the_band_yields_to_the_one_at_right_angles`,
 `the_compact_samples_settle_the_primary_place_as_the_chains_do`,
 `a_diagonal_inside_the_band_does_not_take_the_place_from_rows_the_columns_yielded_to` and
@@ -135,14 +143,31 @@ inside takes the place; the diagonals then take it with any shorter period.
   changing pixels failed a picture whose stripes all lie finer than the band. The rule as before
   found no pattern in it.
 
-### Rows and columns settle between them, and a diagonal inside the band yields with them
+### Rows and columns settle between them at any period finer than the band, and a diagonal inside the band yields with them
+
+The chosen rule without the limit of 3 pixels: any chain along rows or columns finer than the
+band yields to the one at right angles inside it.
+
+* Good, because it fails single rows and keeps rows half a period apart out.
+* Bad, because a grating finer than the band at a slant can turn into a pattern where the band
+  starts well above 3 pixels. Stripes 40 pixels apart along the rows, each row 5 pixels further
+  along, on a 960 x 540 video shown at 320 x 180 CSS pixels, lie about 7.8 pixels apart across,
+  finer than the band from 9.2. The columns, 8 pixels, yielded to the rows, both diagonals
+  measured inside the band and yielded too, and neighbouring rows agree on 75% of pixels. When
+  the grating jumped a pixel and back, it failed under the four rule sets, where the rule before
+  passed it.
+
+### Rows and columns settle between them under 3 pixels, and a diagonal inside the band yields with them
 
 The chosen rule, as described above.
 
-* Good, because it fails single rows and keeps rows half a period apart out.
+* Good, because it fails single rows and keeps rows half a period apart and gratings finer than
+  the band at a slant out.
 * Good, because one bit per pixel carries it from the columns to the diagonals.
 * Neutral, because where a diagonal finer than the band is longer than the chain that yielded,
   the pixel leaves the pattern, as it did before.
+* Neutral, because at 1920 x 1080 under the default viewing condition the band starts at 3.06
+  pixels, so every chain finer than it lies under 3 pixels and the limit changes nothing there.
 
 ### Rows and columns settle between them, after the shortest period of all four
 
@@ -175,7 +200,9 @@ pixels, before this change at 547f51b5 and with it:
 The limit is 518,400. Before, single rows had about 466,600 to 466,800 pixels of pattern while
 they lay apart, and the 583,138 of single rows jumping every 15 frames came from the one frame
 at which they lay aligned again. With rows and columns settled first and the diagonals taking the
-place with any shorter period, rows half a period apart had 582,805.
+place with any shorter period, rows half a period apart had 582,805. The slanted grating passes
+under the four rule sets before this change and with it, and failed under all four without the
+limit of 3 pixels.
 
 [ADR 0292](0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md)
 recorded the passes of single rows as they were and linked issue 312.
