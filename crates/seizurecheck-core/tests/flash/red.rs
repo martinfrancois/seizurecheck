@@ -133,6 +133,26 @@ fn a_distance_just_below_0_2_is_no_red_transition() {
     assert_eq!(flashing(8, red, other).verdicts(), ALL_PASS);
 }
 
+// The two pairs of colours that `docs/what-a-pass-does-not-cover.md` gives for red flashes that
+// only the formula of WCAG 2.0, a change of more than 20 in (R - G - B) x 320, counts.
+
+#[test]
+fn a_saturated_red_and_a_brown_as_bright_and_0_19_apart_pass() {
+    // (246, 20, 54) has a red share of 0.955. (160, 115, 83) is 0.1856 away, and both are
+    // 40.72 cd/m2. (R - G - B) x 320 is 281 and 30, a change of 251.
+    assert_eq!(
+        flashing(8, [246, 20, 54], [160, 115, 83]).verdicts(),
+        ALL_PASS
+    );
+}
+
+#[test]
+fn two_saturated_reds_pass() {
+    // (255, 54, 54) has a red share of 0.931 and is 0.0433 from the red primary, 42.52 and 48.33
+    // cd/m2. (R - G - B) x 320 is 320 and 296, a change of 24.
+    assert_eq!(flashing(8, RED, [255, 54, 54]).verdicts(), ALL_PASS);
+}
+
 /// The kinds of flash `rule_set` fails for with a chromaticity distance of
 /// `units` / 65,535 in place of 0.2, compared the way its own text says. The
 /// whole frame changes seven times between (246, 20, 54), a saturated red,

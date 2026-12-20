@@ -17,7 +17,8 @@ Standards get revised, and old editions stay in force somewhere:
   BT.1702-3. The editions are -0 (02/2005), -1 (07/2018), -2 (10/2019) and -3 (11/2023).
 - WCAG: Section 508 in the US points to WCAG 2.0; the 2024 US rule for state and local government
   (ADA Title II) points to 2.1; EN 301 549 points to 2.1, with a move to 2.2 under way. For SC 2.3.1
-  the only difference is the red-flash formula, which WCAG 2.2 changed in an informative note.
+  the only difference is the red-flash formula, which an informative note changed in WCAG 2.2 and
+  in the WCAG 2.1 editions from 21 September 2023 on.
 
 Which editions should version 1 offer?
 
@@ -62,8 +63,9 @@ UTC). martinfrancois answered "y" (19:08:35 UTC).
 * Good, because the WCAG verdict is labelled accurately: "WCAG 2.0, 2.1 and 2.2, Success Criterion
   2.3.1, measured with the current red definition".
 * Bad, because a few videos would get a different red result under the old formula, in both
-  directions, and someone who wants the exact formula printed in WCAG 2.1 does not get it from
-  seizurecheck.
+  directions, and someone who wants the exact formula printed in WCAG 2.0 and in the first WCAG 2.1
+  edition, of 5 June 2018, does not get it from seizurecheck. The current WCAG 2.1, of 6 May 2025,
+  prints the definition seizurecheck uses.
 * Bad, because a UK user whose delivery rules name BT.1702-2 gets a BT.1702-3 verdict. -2 already
   has the HDR rule; whether -3 changed any binding limit was not compared clause by clause, and the
   change that implements ITU-R must check it under the principle above.
@@ -107,3 +109,10 @@ BT.1702-0 to -3, the 2006 Japanese text and the others.
 - The red formulas: [WCAG digest](../standards/wcag-2-3-1.md) and [red flash
   definitions](../research/red-flash-definitions.md).
 - Interview trace: [design interview](../design-interview-2026-11-13.md), Q20.
+- WCAG 2.1 editions, read on 2026-12-20 for [the issue on red fails under the WCAG 2.0
+  formula](https://github.com/martinfrancois/seizurecheck/issues/432): the edition of 5 June 2018
+  prints the (R − G − B) x 320 formula, and those of 21 September 2023 and 6 May 2025 print the
+  same Note 3 as WCAG 2.2. So the one WCAG rule set measures red as the current WCAG 2.1 says, and
+  a law or contract that names the 2018 edition still points to the old formula. [What a pass does
+  not cover](../what-a-pass-does-not-cover.md#red-flashes-under-the-wcag-2-0-formula) gives the
+  colours that pass here and fail under it.
