@@ -1377,13 +1377,24 @@ fn a_cut_h264_picture_explains_the_macroblock_error() {
     let clip = scratch("a_cut_h264_picture").join("cut.h264");
     let video = std::fs::read(fixture("h264-at-30.h264")).expect("read the H.264 stream");
     std::fs::write(&clip, &video[..766]).expect("cut the first picture short");
+    // FFmpeg reports a different bytestream offset on Windows and Linux.
+    // Check that the command keeps the decoder's entire diagnostic on each host.
+    let Err(seizurecheck_decode::DecodeError::Damaged { message, .. }) =
+        seizurecheck_decode::VideoFile::open(&clip)
+    else {
+        panic!("the cut damages the first H.264 picture");
+    };
+    assert!(
+        message.starts_with("h264: error while decoding MB 0 0, bytestream -"),
+        "{message}"
+    );
     let output = seizurecheck([clip.as_os_str()]);
     assert_no_verdict(&output);
     assert_eq!(
         stderr(&output),
         format!(
             "seizurecheck: {}: the file is damaged at frame 1: part of the H.264 picture is \
-             cut or damaged. h264: error while decoding MB 0 0, bytestream -19. There is no verdict.\n",
+             cut or damaged. {message}. There is no verdict.\n",
             clip.display()
         )
     );
