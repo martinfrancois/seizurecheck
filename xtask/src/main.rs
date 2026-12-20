@@ -721,7 +721,7 @@ mod tests {
 
         let manual = observe(&[&storm], cache.path(), &run).expect("manual runs allow skips");
         assert_eq!(manual.skipped, 1);
-        assert!(manual.problems.is_empty());
+        assert_eq!(manual.problems, Vec::<String>::new());
         assert!(manual.results.clips.is_empty());
 
         run.require_all = true;
