@@ -105,32 +105,48 @@ numbers, which a release never changes.
    gh workflow run ci.yml --ref <branch of the integration pull request> -f footage=all
    ```
 
-   When that run passed and the integration was the last change of code on `main`, the release pull
-   request adds nothing to check. GitHub starts no workflow for a pull request that a workflow
-   opened, so start CI there yourself. It passes in about a minute when only the version and the
-   changelog changed and a run passed the commit of `main` below on every platform. Otherwise it
-   runs every part, for example after a merge that changed only Markdown
-   ([ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)):
+   Verify the run's commit. In that run, read the
+   [real footage step](agents/local-ci.md#real-footage-on-every-platform) in part 0 on Linux,
+   macOS and Windows. Each platform must compare every whole file and range against the pinned
+   results with no skips or errors. Keep the run link with the commit.
+3. On a clean checkout of that same commit, check only the private broadcasts locally. Do not
+   repeat the public footage comparison
+   ([ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md)). Reuse a passing
+   broadcast log from that commit if it covers every held recording. Otherwise run both commands
+   below. The first checks the FFmpeg pin even in a reused checkout and skips the download when the
+   libraries match.
+
+   ```sh
+   ci/run cargo xtask fetch-ffmpeg &&
+   SEIZURECHECK_BROADCASTS=/path/to/directory ci/run cargo test --locked \
+     -p seizurecheck-decode --test broadcasts -- \
+     --exact every_present_broadcast_gets_its_documented_verdicts --nocapture
+   ```
+
+   Verify that the broadcast test passed and printed `checked <id>` for each recording
+   the maintainer holds. It can pass with every entry skipped. Investigate any missing recording
+   or failed comparison before merging. Keep the recordings and their
+   [pins](reference-set/README.md) off GitHub.
+4. Start CI on the release pull request yourself, because GitHub starts no workflow for a pull
+   request that a workflow opened:
 
    ```sh
    gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck
    ```
 
-   When other code reached `main` after the integration, add `-f footage=all` to that command. The 0.1.0
-   macOS ARM64 job needed a [second run for two 4K files](first-release-checklist.md#gate-4-the-platform-evidence).
-   The [current workflow](agents/local-ci.md#real-footage-on-every-platform) sets their memory
-   budget in the same run. Check that each platform compared every file and that the release PR
-   has three green platform checks. Do the checks of steps 3 and 4 on that same code.
-3. Check the real broadcasts the maintainer holds, as [the reference set](reference-set/README.md)
-   says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
-4. Check the real footage, every file whole, as
-   [real footage](reference-set/real-footage.md#running-it) says:
-   `SEIZURECHECK_FOOTAGE=/path/to/footage ci/run cargo xtask real-footage`.
+   It passes in about a minute when only the version and the changelog changed and a run passed the
+   commit of `main` below on every platform. Otherwise it runs every part, for example after a
+   merge that changed only Markdown
+   ([ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)). When there was
+   no integration pull request, or code reached `main` after the commit of steps 2 and 3, add
+   `-f footage=all` and do both steps on the release pull request's commit. Require all three
+   platform checks to pass.
 5. Do a dry run of the release build on the branch, see below. Before the first release it is
    required, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what
    it must confirm. After that it is optional.
-6. Merge the release pull request with a rebase merge, once martinfrancois has said to release:
-   an agent merges it only when he says so in the current task
+6. Check the head again. If it moved, repeat step 4 on the new commit.
+   Merge the release pull request by rebase once martinfrancois has said to release.
+   An agent merges it only when he says so in the current task
    ([ADR 0416](adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)).
    The push to `main` runs release-please, which creates a draft release with its tag and calls
    `.github/workflows/release.yml`. That
