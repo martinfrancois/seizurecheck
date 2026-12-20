@@ -954,6 +954,8 @@ Evidence and publication:
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0420](adr/0420-regenerate-the-decoder-fixtures-every-week.md) checks that a fresh runner
   can still regenerate the decoder fixtures every week.
+- [ADR 0480](adr/0480-x265-encodes-the-fixtures-without-a-worker-pool.md): x265 encodes the
+  decoder fixtures without a worker pool, so that Docker and Podman give the same bytes
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test
   definitions are vendored
 - [ADR 0041](adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md):
