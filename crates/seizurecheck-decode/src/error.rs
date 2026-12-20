@@ -47,6 +47,21 @@ pub enum ColourProperty {
     Range,
 }
 
+impl ColourProperty {
+    /// The tags read by the matching functions in colour.rs.
+    fn choices(self) -> &'static str {
+        match self {
+            Self::Primaries => "bt709, smpte170m, smpte240m, bt470bg, bt2020, smpte431 or smpte432",
+            Self::TransferFunction => {
+                "bt709, smpte170m, smpte240m, bt470bg, bt2020-10, bt2020-12, \
+                bt470m, iec61966-2-1, smpte2084 or arib-std-b67"
+            }
+            Self::Matrix => "fcc, ycgco, bt709, bt470bg, smpte170m, bt2020nc or bt2020c",
+            Self::Range => "limited or full range",
+        }
+    }
+}
+
 impl fmt::Display for ColourProperty {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -162,6 +177,15 @@ pub enum DecodeError {
         /// What went wrong, in the words of the operating system or of FFmpeg.
         message: String,
     },
+    /// The reader identified the container but failed while opening the video stream.
+    OpenStep {
+        /// The path that was asked for.
+        path: PathBuf,
+        /// What the reader was trying to do.
+        operation: String,
+        /// What FFmpeg reported.
+        message: String,
+    },
     /// The file has no video to analyse.
     NoVideoStream {
         /// What the file has instead.
@@ -246,11 +270,140 @@ pub(crate) const STREAM_COPY_HINT: &str = "Frame times like these often come fro
     stream copy (`ffmpeg -c copy`). Check the original file with --from and --to, or cut it again \
     and re-encode the video";
 
+/// Add context at the point of display. Callers that inspect the original diagnostic
+/// still get the same message and position.
+fn explain(formatter: &mut fmt::Formatter<'_>, reason: Option<&str>, message: &str) -> fmt::Result {
+    if let Some(reason) = reason {
+        write!(formatter, "{reason}. ")?;
+    }
+    formatter.write_str(message)
+}
+
+fn opening_reason(message: &str) -> Option<&'static str> {
+    match message {
+        "Invalid data found when processing input" => Some(
+            "no readable video header. Check that this is a complete video in a supported format",
+        ),
+        _ if message.contains(": moov atom not found") => {
+            Some("the reader found no MP4 header describing the tracks")
+        }
+        _ if message.contains(": Format not on whitelist ") => {
+            Some("seizurecheck does not read this file format")
+        }
+        _ => None,
+    }
+}
+
+fn damage_reason(message: &str) -> Option<&'static str> {
+    // One damaged picture can produce several diagnostics. Show one reason and
+    // keep every diagnostic in its original order.
+    let mut lines = message.split("; ");
+    if lines
+        .clone()
+        .any(|line| line.starts_with("flv: Missing AMF_END_OF_OBJECT "))
+    {
+        return Some("the FLV metadata has no end marker");
+    }
+    lines.find_map(diagnostic_reason)
+}
+
+fn diagnostic_reason(message: &str) -> Option<&'static str> {
+    match message {
+        "nut: read_timestamp failed." => Some("the reader cannot find the time of a NUT packet"),
+        "the container marks the packet as corrupt" => {
+            Some("part of a packet is missing or damaged")
+        }
+        "Invalid data found when processing input" | "Generic error in an external library" => {
+            Some("the decoder cannot read the data for this frame")
+        }
+        _ if message.starts_with("Truncating packet of size ") => {
+            Some("the file ends inside a packet")
+        }
+        _ if message.starts_with("matroska,webm: Invalid track number ") => {
+            Some("the file refers to a track it does not contain")
+        }
+        _ if message.starts_with("gif: LZW decode failed") => {
+            Some("the compressed GIF picture is cut or damaged")
+        }
+        _ if message.starts_with("webp_anim: invalid symbol ") => {
+            Some("the compressed WebP picture is damaged")
+        }
+        _ if message.starts_with("ffv1: slice CRC mismatch") => {
+            Some("part of the picture fails its checksum")
+        }
+        _ if message.starts_with("apng: CRC mismatch in chunk") => {
+            Some("a block of PNG data fails its checksum")
+        }
+        _ if message.starts_with("flv: Keyframe index parsing failed") => {
+            Some("the reader cannot read the index of keyframes in the FLV metadata")
+        }
+        _ if message.starts_with("flv: AMF_DATA_TYPE_STRING parsing failed") => {
+            Some("the reader cannot read a string in the FLV metadata")
+        }
+        _ if message.starts_with("h264: non-existing PPS ") => {
+            Some("the H.264 picture refers to missing decoder settings")
+        }
+        _ if message.starts_with("h264: error while decoding MB ") => {
+            Some("part of the H.264 picture is cut or damaged")
+        }
+        _ if message.starts_with("h264: Invalid NAL unit size") => {
+            Some("a block of H.264 video has an invalid length")
+        }
+        _ if message.starts_with("h264: data partitioning is not implemented") => {
+            Some("the decoder does not support the way this H.264 picture is split")
+        }
+        _ if message.starts_with("mpeg1video: ") || message.starts_with("mpeg2video: ") => {
+            if message.contains(": ac-tex damaged ") || message.contains(": invalid cbp ") {
+                Some("the coded MPEG picture is cut or damaged")
+            } else {
+                Some("the decoder cannot read the MPEG picture")
+            }
+        }
+        _ => None,
+    }
+}
+
+fn explain_damage(
+    formatter: &mut fmt::Formatter<'_>,
+    position: &Position,
+    message: &str,
+) -> fmt::Result {
+    write!(formatter, "the file is damaged {position}: ")?;
+    // Before the first packet, the NUT reader calls find_duration
+    // when find_and_decode_index cannot read the final index. A
+    // later seek uses the same timestamp reader (ADR 0234).
+    if position.frame == 0
+        && position.byte.is_none()
+        && message
+            .split("; ")
+            .any(|line| line == "nut: read_timestamp failed.")
+    {
+        return write!(
+            formatter,
+            "the final NUT index is missing or unreadable. This happens both when a \
+             recording ends early and when it was written without an index. \
+             FFmpeg reported: {message}"
+        );
+    }
+    explain(formatter, damage_reason(message), message)
+}
+
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             // Who prints the error names the file, so the path is not written a second time.
-            Self::Open { message, .. } => write!(formatter, "cannot open the file: {message}"),
+            Self::Open { message, .. } => {
+                formatter.write_str("cannot open the file: ")?;
+                explain(formatter, opening_reason(message), message)
+            }
+            Self::OpenStep {
+                operation, message, ..
+            } => {
+                write!(
+                    formatter,
+                    "cannot open the file: cannot {operation}. {message}"
+                )
+            }
             Self::NoVideoStream { reason } => write!(formatter, "no video to analyse: {reason}"),
             Self::UnsupportedCodec { codec } => {
                 write!(formatter, "no decoder for the codec {codec}")
@@ -266,10 +419,31 @@ impl fmt::Display for DecodeError {
                 "cannot decode constant-luminance transfer \"{tag}\": expected bt709, smpte170m, bt2020-10 or bt2020-12"
             ),
             Self::UnsupportedColour { property, tag } => {
-                write!(formatter, "unsupported {property} {tag}")
+                if *property == ColourProperty::Primaries
+                    && let Some(matrix) = tag.strip_prefix("not stated for the ")
+                {
+                    return write!(
+                        formatter,
+                        "the {matrix} does not identify the colour primaries. \
+                        Export the video with its actual primaries stated"
+                    );
+                }
+                write!(
+                    formatter,
+                    "unsupported {property} {tag}. Export the video with a matching \
+                    colour conversion and tag. For this property seizurecheck reads {}",
+                    property.choices()
+                )
             }
-            Self::Damaged { position, message } => {
-                write!(formatter, "the file is damaged {position}: {message}")
+            Self::Damaged { position, message } => explain_damage(formatter, position, message),
+            Self::NotRead { position, reason }
+                if reason == "Not yet implemented in FFmpeg, patches welcome" =>
+            {
+                write!(
+                    formatter,
+                    "the video uses a feature the decoder does not support {position}. \
+                     Export the video with a different codec. {reason}"
+                )
             }
             Self::NotRead { position, reason } => write!(
                 formatter,

@@ -498,12 +498,35 @@ pub(crate) struct Fault {
 pub(crate) enum OpenFault {
     /// The file cannot be read as one of the listed containers.
     Unreadable(String),
+    /// The failed operation and FFmpeg's own diagnostic.
+    Step { operation: String, message: String },
     /// The file has no video stream to decode. The text says what it has.
     NoVideo(String),
     /// The build has no decoder for the codec with this name.
     NoDecoder(String),
     /// The file opened, and it is damaged or written in a layout seizurecheck does not read.
     Stopped(Fault),
+}
+
+/// The stage at which FFmpeg stopped opening a video.
+enum Opening {
+    Streams,
+    Settings(codec::Id),
+    Decoder(codec::Id),
+}
+
+impl Opening {
+    fn failed(self, message: &str) -> OpenFault {
+        let operation = match self {
+            Self::Streams => "read the stream details".to_owned(),
+            Self::Settings(id) => format!("read the codec settings for {}", id.name()),
+            Self::Decoder(id) => format!("start the decoder for {}", id.name()),
+        };
+        OpenFault::Step {
+            operation,
+            message: message.to_owned(),
+        }
+    }
 }
 
 fn initialise() {
@@ -2339,7 +2362,7 @@ fn open_input(
         };
         let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
         if found < 0 {
-            return Err(unreadable(found));
+            return Err(Opening::Streams.failed(&what_failed(sink, ffmpeg::Error::from(found))));
         }
         // Why: `docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md`.
         if input.format().name() == flv_metadata::NAME {
@@ -2704,9 +2727,8 @@ unsafe fn open_decoder(
     let codec_id = parameters.id();
     let codec =
         decoder::find(codec_id).ok_or_else(|| OpenFault::NoDecoder(codec_id.name().to_owned()))?;
-    let unreadable = |error: ffmpeg::Error| OpenFault::Unreadable(what_failed(sink, error));
     let mut context = codec::context::Context::from_parameters(parameters)
-        .map_err(unreadable)?
+        .map_err(|error| Opening::Settings(codec_id).failed(&what_failed(sink, error)))?
         .decoder();
     context.set_packet_time_base(stream.time_base());
     let multi_threaded = decode_threads > 1
@@ -2767,7 +2789,7 @@ unsafe fn open_decoder(
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
         .map(|opened| (opened, multi_threaded))
-        .map_err(unreadable)
+        .map_err(|error| Opening::Decoder(codec_id).failed(&what_failed(sink, error)))
 }
 
 /// A B picture sent to FFmpeg that it decodes with a grey frame in place of the picture before
@@ -3418,6 +3440,59 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_keep_every_timestamp_error_after_one_explanation() {
+        // A 64 by 64, three-frame raw NUT recording written with -write_index 0.
+        let diagnostics = ["nut: read_timestamp failed."; 5].join("; ");
+        let error = crate::DecodeError::Damaged {
+            position: crate::Position {
+                frame: 0,
+                byte: None,
+            },
+            message: diagnostics.clone(),
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the file is damaged at frame 1: the final NUT index is missing or unreadable. This happens both when a \
+                     recording ends early and when it was written without an index. \
+                     FFmpeg reported: {diagnostics}"
+            )
+        );
+    }
+
+    #[test]
+    fn an_opening_error_names_the_step_that_failed_before_the_diagnostic() {
+        for (step, reason) in [
+            (Opening::Streams, "cannot read the stream details"),
+            (
+                Opening::Settings(codec::Id::H264),
+                "cannot read the codec settings for h264",
+            ),
+            (
+                Opening::Decoder(codec::Id::H264),
+                "cannot start the decoder for h264",
+            ),
+        ] {
+            let path = Path::new("clip.mp4");
+            let error = crate::video_file::opening_error(path, step.failed("Invalid argument"));
+            let crate::DecodeError::OpenStep {
+                path: found,
+                message,
+                ..
+            } = &error
+            else {
+                panic!("the failure must name the operation");
+            };
+            assert_eq!(found, path);
+            assert_eq!(message, "Invalid argument");
+            assert_eq!(
+                error.to_string(),
+                format!("cannot open the file: {reason}. Invalid argument")
+            );
+        }
+    }
 
     /// The side data of motion vectors whose `source` fields hold `sources`, all else zero.
     fn motion_vectors(sources: &[i32]) -> Vec<u8> {

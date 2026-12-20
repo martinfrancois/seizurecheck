@@ -598,12 +598,12 @@ elementary stream. Why:
 A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and seizurecheck refuses one
 that ends without it as damaged. Why:
 [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
-A still PNG file that holds a second PNG after the first one's `IEND` chunk is refused too, with
-the byte where the second PNG starts, because a viewer that stops at the first `IEND` chunk shows
-only the first picture. Split such a file at that byte and check each part on its own: with `N` for
-the byte named in the reason, `head -c N file.png > first.png` keeps the first PNG and
-`tail -c +$((N + 1)) file.png > second.png` keeps the second. Why:
-[ADR 0412](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md).
+
+If a file contains two PNGs in a row, a viewer that stops at the first `IEND` chunk shows only
+the first picture. seizurecheck [refuses the file](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md)
+and names the byte where the second PNG starts. You can split the file there to recover the
+pictures. A still image on its own gets no verdict. If the pictures form an animation, export
+it as an APNG with the intended frame times and check that file.
 
 FFmpeg logs an error for some complete files, which seizurecheck then refuses as damaged. Two of
 them look like a file cut short, and stay refused: a NUT file written without the index at its

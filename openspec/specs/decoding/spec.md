@@ -322,9 +322,9 @@ function name. Other nonzero values get no verdict.
 - **WHEN** the value is 35,615 or 35,813
 - **THEN** the report names the transfer function `bt709`
 - **WHEN** the value is 38,363 or 38,561
-- **THEN** there is no verdict, and the reason is "unsupported transfer function smpte428"
+- **THEN** there is no verdict, and the reason includes "unsupported transfer function smpte428"
 - **WHEN** the value is 99,901 or 100,099
-- **THEN** there is no verdict, and the reason is "unsupported transfer function linear"
+- **THEN** there is no verdict, and the reason includes "unsupported transfer function linear"
 
 ### Requirement: A PNG with more than one `gAMA` chunk
 
@@ -3751,3 +3751,32 @@ frame. The reason SHALL name the chunk and its location.
 
 - **WHEN** the header states sRGB in an ICC profile and a Display P3 profile follows the default image
 - **THEN** the decoder identifies the late `iCCP` chunk and gives no verdict
+
+### Requirement: A refusal explains what the decoder cannot read
+
+When a diagnostic from FFmpeg alone does not explain the problem, the error SHALL give a
+plain reason before quoting the diagnostic. It SHALL keep the position when known. When a
+colour tag is unsupported, the reason SHALL identify the property and tag and give guidance
+on a supported alternative.
+
+#### Scenario: No final index when opening a NUT file
+
+- **WHEN** the NUT reader fails to find the final timestamp during opening
+- **THEN** the error names the missing or unreadable final index and keeps
+  `nut: read_timestamp failed.`
+- **AND** the message does not assume a recording made without an index was cut
+
+#### Scenario: A packet ends early
+
+- **WHEN** the reader reports a truncated packet
+- **THEN** the error explains that the file ends inside a packet and quotes the sizes
+
+#### Scenario: The reader cannot decode a GIF picture
+
+- **WHEN** the GIF decoder reports an LZW error
+- **THEN** the error says which frame has unreadable picture data and quotes the decoder
+
+#### Scenario: Unsupported transfer function
+
+- **WHEN** a video states the linear transfer function
+- **THEN** the error names the transfer function and explains how to supply a supported one

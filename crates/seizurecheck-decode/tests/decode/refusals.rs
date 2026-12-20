@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use seizurecheck_decode::{ColourProperty, DecodeError, TimestampProblem, VideoFile};
+use seizurecheck_decode::{ColourProperty, DecodeError, Position, TimestampProblem, VideoFile};
 
 use crate::{error_of, fixture, frames, not_read, once};
 
@@ -22,6 +22,243 @@ fn damage(name: &str) -> String {
             message
         }
         other => panic!("{name} gives {other:?}"),
+    }
+}
+
+#[test]
+fn opening_a_nut_recording_explains_the_missing_index_once() {
+    for name in [
+        "written-without-an-index.nut",
+        "damaged-cut-at-a-frame-boundary.nut",
+    ] {
+        let (_, error) = error_of(name);
+        assert_eq!(
+            error.to_string(),
+            "the file is damaged at frame 1: the final NUT index is missing or unreadable. \
+             This happens both when a recording ends early and when it was written without \
+             an index. FFmpeg reported: nut: read_timestamp failed.",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_explanation_keeps_the_whole_sequence_of_diagnostics() {
+    for (diagnostics, reason) in [
+        (
+            "h264: non-existing PPS 20 referenced; h264: non-existing PPS 20 referenced; h264: no frame!",
+            "the H.264 picture refers to missing decoder settings",
+        ),
+        (
+            "h264: Invalid level prefix; h264: error while decoding MB 1 0",
+            "part of the H.264 picture is cut or damaged",
+        ),
+        (
+            "flv: Keyframe index parsing failed; flv: Missing AMF_END_OF_OBJECT in \
+             AMF_DATA_TYPE_MIXEDARRAY, found 0",
+            "the FLV metadata has no end marker",
+        ),
+        (
+            "flv: Keyframe index parsing failed",
+            "the reader cannot read the index of keyframes in the FLV metadata",
+        ),
+    ] {
+        let error = DecodeError::Damaged {
+            position: Position {
+                frame: 0,
+                byte: None,
+            },
+            message: diagnostics.to_owned(),
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("the file is damaged at frame 1: {reason}. {diagnostics}")
+        );
+    }
+}
+
+#[test]
+fn a_timestamp_error_alone_does_not_identify_a_missing_index() {
+    let error = DecodeError::Damaged {
+        position: Position {
+            frame: 4,
+            byte: None,
+        },
+        message: "nut: read_timestamp failed.".to_owned(),
+    };
+    assert_eq!(
+        error.to_string(),
+        "the file is damaged at frame 5: the reader cannot find the time of a NUT packet. \
+         nut: read_timestamp failed."
+    );
+}
+
+#[test]
+fn an_unknown_video_range_lists_the_supported_ranges() {
+    let error = DecodeError::UnsupportedColour {
+        property: ColourProperty::Range,
+        tag: "3".to_owned(),
+    };
+    assert_eq!(
+        error.to_string(),
+        "unsupported range 3. Export the video with a matching colour conversion and tag. \
+         For this property seizurecheck reads limited or full range"
+    );
+}
+
+/// Fixture name, decoded frames, packet offset, explanation and original diagnostic.
+type Refusal = (&'static str, u64, Option<u64>, &'static str, &'static str);
+const DAMAGED_FILES: &[Refusal] = &[
+    (
+        "damaged-truncated.mkv",
+        9,
+        Some(3187),
+        "the file ends inside a packet",
+        "Truncating packet of size 23 to 13",
+    ),
+    (
+        "damaged-block-header.mkv",
+        0,
+        None,
+        "the file refers to a track it does not contain",
+        "matroska,webm: Invalid track number 15872",
+    ),
+    (
+        "damaged-lost-packet.ts",
+        1,
+        Some(1316),
+        "part of a packet is missing or damaged",
+        "the container marks the packet as corrupt",
+    ),
+    (
+        "damaged-data-gif.gif",
+        2,
+        Some(979),
+        "the compressed GIF picture is cut or damaged",
+        "gif: LZW decode failed",
+    ),
+    (
+        "damaged-data-webp.webp",
+        1,
+        Some(158),
+        "the compressed WebP picture is damaged",
+        "webp_anim: invalid symbol 253 + repeat 5 > alphabet size 256",
+    ),
+    (
+        "damaged-data-ffv1.mkv",
+        2,
+        Some(771),
+        "part of the picture fails its checksum",
+        "ffv1: slice CRC mismatch E54A2011!; ffv1: at 0.080000 seconds",
+    ),
+    (
+        "damaged-data-apng.apng",
+        2,
+        Some(267),
+        "a block of PNG data fails its checksum",
+        "apng: CRC mismatch in chunk; apng: , skipping",
+    ),
+    (
+        "damaged-flvmux-cut-at-a-frame-boundary.flv",
+        0,
+        None,
+        "the reader cannot read a string in the FLV metadata",
+        "flv: AMF_DATA_TYPE_STRING parsing failed",
+    ),
+    (
+        "damaged-frame-length.mp4",
+        4,
+        Some(2153),
+        "a block of H.264 video has an invalid length",
+        "h264: Invalid NAL unit size (-16776968 > 248).; h264: missing picture in access unit with size 252",
+    ),
+    (
+        "damaged-missing-frame-after-a-data-partition.mp4",
+        4,
+        Some(2076),
+        "the decoder does not support the way this H.264 picture is split",
+        "h264: data partitioning is not implemented",
+    ),
+    (
+        "damaged-cut-in-the-last-slice-before-a-sequence-end-code.m2v",
+        7,
+        Some(2140),
+        "the coded MPEG picture is cut or damaged",
+        "mpeg2video: ac-tex damaged at 3 1",
+    ),
+    (
+        "damaged-second-field-picture-with-a-slice-cut-short.m2v",
+        0,
+        Some(197),
+        "the decoder cannot read the MPEG picture",
+        "mpeg2video: overread 8",
+    ),
+    (
+        "damaged-coefficient-escape.m2v",
+        0,
+        Some(0),
+        "the decoder cannot read the data for this frame",
+        "Invalid data found when processing input",
+    ),
+    (
+        "damaged-data-av1.ivf",
+        1,
+        Some(108),
+        "the decoder cannot read the data for this frame",
+        "Invalid data found when processing input",
+    ),
+    (
+        "damaged-profile-that-is-no-zlib-stream.apng",
+        0,
+        Some(107),
+        "the decoder cannot read the data for this frame",
+        "Generic error in an external library",
+    ),
+];
+
+#[test]
+fn a_decoder_diagnostic_follows_the_reason_for_the_refusal() {
+    for &(name, frame, byte, reason, message) in DAMAGED_FILES {
+        let (decoded, error) = error_of(name);
+        assert_eq!(u64::try_from(decoded), Ok(frame), "{name}");
+        let position = Position { frame, byte };
+        assert_eq!(
+            error,
+            DecodeError::Damaged {
+                position,
+                message: message.to_owned()
+            },
+            "{name}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("the file is damaged {position}: {reason}. {message}"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn opening_explains_missing_mp4_headers_and_an_unsupported_playlist() {
+    for (name, reason) in [
+        (
+            "damaged-empty.mp4",
+            "the reader found no MP4 header describing the tracks",
+        ),
+        (
+            "playlist.ffconcat",
+            "seizurecheck does not read this file format",
+        ),
+    ] {
+        let error = VideoFile::open(fixture(name)).err().expect("opening fails");
+        let DecodeError::Open { ref message, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("cannot open the file: {reason}. {message}"),
+            "{name}"
+        );
     }
 }
 
@@ -146,10 +383,17 @@ fn colour_tags_without_a_description_are_refused_by_name() {
             ColourProperty::TransferFunction,
             "linear",
             "transfer function",
+            "bt709, smpte170m, smpte240m, bt470bg, bt2020-10, bt2020-12, bt470m, iec61966-2-1, smpte2084 or arib-std-b67",
         ),
-        ("ictcp", ColourProperty::Matrix, "ictcp", "matrix"),
+        (
+            "ictcp",
+            ColourProperty::Matrix,
+            "ictcp",
+            "matrix",
+            "fcc, ycgco, bt709, bt470bg, smpte170m, bt2020nc or bt2020c",
+        ),
     ];
-    for (file, property, tag, words) in cases {
+    for (file, property, tag, words, choices) in cases {
         let error = VideoFile::open(fixture(&format!("ffv1-unsupported-{file}.mkv"))).err();
         assert_eq!(
             error,
@@ -160,7 +404,9 @@ fn colour_tags_without_a_description_are_refused_by_name() {
         );
         assert_eq!(
             error.expect("refused").to_string(),
-            format!("unsupported {words} {tag}")
+            format!(
+                "unsupported {words} {tag}. Export the video with a matching colour conversion and tag. For this property seizurecheck reads {choices}"
+            )
         );
     }
 }
@@ -253,12 +499,19 @@ fn a_colour_chunk_ffmpeg_does_not_take_beside_a_stated_gamma_is_damage() {
 
 #[test]
 fn a_colour_tag_number_without_a_name_is_refused_as_that_number() {
+    let error = VideoFile::open(fixture("mpeg2-primaries-number-200.m2v")).err();
     assert_eq!(
-        VideoFile::open(fixture("mpeg2-primaries-number-200.m2v")).err(),
+        error,
         Some(DecodeError::UnsupportedColour {
             property: ColourProperty::Primaries,
             tag: "number 200".to_owned(),
         })
+    );
+    assert!(
+        error
+            .expect("refused")
+            .to_string()
+            .ends_with("bt709, smpte170m, smpte240m, bt470bg, bt2020, smpte431 or smpte432")
     );
 }
 
@@ -514,6 +767,6 @@ fn ycgco_without_primaries_is_refused() {
     );
     assert_eq!(
         error.to_string(),
-        "unsupported primaries not stated for the YCgCo matrix"
+        "the YCgCo matrix does not identify the colour primaries. Export the video with its actual primaries stated"
     );
 }

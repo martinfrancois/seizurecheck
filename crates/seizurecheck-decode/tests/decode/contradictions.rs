@@ -196,8 +196,9 @@ fn a_feature_the_decoder_does_not_implement_is_damage() {
         (decoded, error.to_string().as_str()),
         (
             4,
-            "the file is damaged at frame 5, at or shortly before the packet at byte 2076: h264: \
-             data partitioning is not implemented"
+            "the file is damaged at frame 5, at or shortly before the packet at byte 2076: \
+             the decoder does not support the way this H.264 picture is split. h264: data \
+             partitioning is not implemented"
         )
     );
 }

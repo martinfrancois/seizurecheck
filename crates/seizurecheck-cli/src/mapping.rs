@@ -596,9 +596,9 @@ impl Mapping<'_> {
         }
         Ok(report::Measurement {
             quantity: report::Quantity::DurationSeconds,
-            measured: number(lasted)?,
+            measured: number("duration", lasted)?,
             lower_bound: false,
-            limit: number(longest)?,
+            limit: number("duration limit", longest)?,
             comparison: report::Comparison::MoreThan,
         })
     }
@@ -618,9 +618,9 @@ impl Mapping<'_> {
         }
         Ok(report::Measurement {
             quantity: report::Quantity::TransitionsInOneSecond,
-            measured: number(f64::from(transitions))?,
+            measured: number("transition count", f64::from(transitions))?,
             lower_bound: true,
-            limit: number(f64::from(limit))?,
+            limit: number("transition limit", f64::from(limit))?,
             comparison: report::Comparison::MoreThan,
         })
     }
@@ -661,7 +661,7 @@ impl Mapping<'_> {
             AreaTest::EachTransition => Ok(report::Area::whole_frame(
                 self.pixels(failure.area_pixels, u64::from(self.frame.get()))?,
                 self.frame,
-                number(0.0)?,
+                number("area limit", 0.0)?,
                 report::Comparison::MoreThan,
             )),
             AreaTest::FlashArea => match (flash.area.region, self.window, failure.window) {
@@ -843,10 +843,10 @@ impl Mapping<'_> {
             end: self.clock.time(failure.end.timestamp)?,
             measurements: vec![report::Measurement {
                 quantity: report::Quantity::StripePairs,
-                measured: number(f64::from(failure.pairs))?,
+                measured: number("stripe pair count", f64::from(failure.pairs))?,
                 // The most pairs of a pixel, counted to the end.
                 lower_bound: false,
-                limit: number(f64::from(pairs))?,
+                limit: number("stripe pair limit", f64::from(pairs))?,
                 comparison: report::Comparison::AtLeast,
             }],
             area,
@@ -925,10 +925,10 @@ fn frame_pixels(format: &FrameFormat) -> Result<NonZeroU32, MappingError> {
 
 /// An area limit's share of its region.
 fn share(limit: &AreaLimit) -> Result<report::Number, MappingError> {
-    number(ratio(
-        u64::from(limit.numerator),
-        u64::from(limit.denominator),
-    ))
+    number(
+        "area limit",
+        ratio(u64::from(limit.numerator), u64::from(limit.denominator)),
+    )
 }
 
 fn seconds(interval: Interval) -> f64 {
@@ -939,9 +939,13 @@ fn seconds(interval: Interval) -> f64 {
 }
 
 fn stripe_period(period: StripePeriod) -> Result<report::StripePeriod, MappingError> {
-    let cycles = |millicycles: u32| number(ratio(u64::from(millicycles), 1_000));
+    let cycles =
+        |millicycles: u32| number("stripe frequency", ratio(u64::from(millicycles), 1_000));
     Ok(report::StripePeriod {
-        pixels: number(ratio(u64::from(period.sixteenths_of_a_pixel), 16))?,
+        pixels: number(
+            "stripe period",
+            ratio(u64::from(period.sixteenths_of_a_pixel), 16),
+        )?,
         cycles_per_degree: cycles(period.millicycles_per_degree)?,
         cycles_per_degree_from_farthest: period
             .millicycles_per_degree_from_afar
@@ -970,17 +974,18 @@ fn comparison(comparison: Comparison) -> report::Comparison {
     }
 }
 
-fn number(value: f64) -> Result<report::Number, MappingError> {
-    report::Number::new(value).ok_or_else(|| error("a value is not a finite number"))
+fn number(quantity: &str, value: f64) -> Result<report::Number, MappingError> {
+    report::Number::new(value)
+        .ok_or_else(|| error(format!("the {quantity} is not a finite number")))
 }
 
 /// `micrometres` in millimetres.
-fn millimetres(micrometres: u64) -> Result<report::Number, MappingError> {
+fn millimetres(quantity: &str, micrometres: u64) -> Result<report::Number, MappingError> {
     #[expect(
         clippy::cast_precision_loss,
         reason = "a stated length is at most 10^9 micrometres, exact in a float, and the one division rounds once"
     )]
-    number(micrometres as f64 / 1_000.0)
+    number(quantity, micrometres as f64 / 1_000.0)
 }
 
 fn window_size(window: Window) -> Result<report::WindowSize, MappingError> {
@@ -1110,11 +1115,13 @@ pub fn viewing_condition(
             display_width_css_px: DEFAULT_DISPLAY_WIDTH,
             display_height_css_px: DEFAULT_DISPLAY_HEIGHT,
             pattern_nearest_viewing_distance_picture_heights: number(
+                "nearest viewing distance",
                 f64::from(DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS) / 10.0,
             )?,
-            pattern_farthest_viewing_distance_picture_heights: number(f64::from(
-                DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
-            ))?,
+            pattern_farthest_viewing_distance_picture_heights: number(
+                "farthest viewing distance",
+                f64::from(DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS),
+            )?,
         }),
         ViewingCondition::ShownAt(shown) => Ok(report::ViewingCondition::ShownAt {
             shown_width_css_px: shown.width(),
@@ -1128,7 +1135,7 @@ pub fn viewing_condition(
             let (screen, diagonal) = match stated.screen() {
                 Screen::Diagonal(diagonal) => (
                     quantity::given(diagonal),
-                    Some(millimetres(diagonal.micrometres())?),
+                    Some(millimetres("screen diagonal", diagonal.micrometres())?),
                 ),
                 // The command reads one unit for both sides; a caller of the core can give two.
                 Screen::Picture { width, height } if width.unit() == height.unit() => (
@@ -1143,17 +1150,20 @@ pub fn viewing_condition(
             Ok(report::ViewingCondition::Stated {
                 screen,
                 screen_diagonal_mm: diagonal,
-                screen_width_mm: millimetres(width)?,
-                screen_height_mm: millimetres(height)?,
+                screen_width_mm: millimetres("screen width", width)?,
+                screen_height_mm: millimetres("screen height", height)?,
                 distance: quantity::given(stated.distance()),
-                viewing_distance_mm: millimetres(stated.distance().micrometres())?,
+                viewing_distance_mm: millimetres(
+                    "viewing distance",
+                    stated.distance().micrometres(),
+                )?,
             })
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use seizurecheck_core::analysis::{Analysis, Analyzer};
     use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use seizurecheck_core::frame::{
@@ -1166,6 +1176,22 @@ mod tests {
     use seizurecheck_report as report;
 
     use super::{Clock, count_limits, entries, offered_rule_sets};
+
+    /// A failing result for tests of how the report joins the frame and field checks.
+    pub(crate) fn flash_entries() -> (FrameFormat, Clock, Vec<super::Entry>) {
+        let analysis = analysis_of_red_flashes(&[seizurecheck_core::rule_set::WCAG_2_3_1]);
+        let results = entries(&analysis, clock(), &[], None).expect("a report of the flashes");
+        (analysis.format, clock(), results)
+    }
+
+    #[test]
+    fn a_non_finite_number_names_the_measurement() {
+        let problem = super::number("stripe period", f64::NAN).expect_err("no number to write");
+        assert_eq!(
+            problem.to_string(),
+            "the result of the analysis can't be put in a report: the stripe period is not a finite number"
+        );
+    }
 
     /// The fields of the core's result and of the rule data the mapping reads, by the type that
     /// holds them, with what the mapping does with each. A field the core adds to one of these
