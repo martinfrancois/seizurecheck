@@ -340,6 +340,9 @@ fn diagnostic_reason(message: &str) -> Option<&'static str> {
         _ if message.starts_with("flv: AMF_DATA_TYPE_STRING parsing failed") => {
             Some("the reader cannot read a string in the FLV metadata")
         }
+        _ if message.starts_with("h264: non-existing PPS ") => {
+            Some("the H.264 picture refers to missing decoder settings")
+        }
         _ if message.starts_with("h264: error while decoding MB ") => {
             Some("part of the H.264 picture is cut or damaged")
         }

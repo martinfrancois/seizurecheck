@@ -3385,15 +3385,18 @@ mod tests {
                 "cannot start the decoder for h264",
             ),
         ] {
-            let OpenFault::Step { operation, message } = step.failed("Invalid argument") else {
+            let path = Path::new("clip.mp4");
+            let error = crate::video_file::opening_error(path, step.failed("Invalid argument"));
+            let crate::DecodeError::OpenStep {
+                path: found,
+                message,
+                ..
+            } = &error
+            else {
                 panic!("the failure must name the operation");
             };
+            assert_eq!(found, path);
             assert_eq!(message, "Invalid argument");
-            let error = crate::DecodeError::OpenStep {
-                path: PathBuf::from("clip.mp4"),
-                operation,
-                message,
-            };
             assert_eq!(
                 error.to_string(),
                 format!("cannot open the file: {reason}. Invalid argument")

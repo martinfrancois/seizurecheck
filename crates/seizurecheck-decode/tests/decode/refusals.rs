@@ -46,6 +46,10 @@ fn opening_a_nut_recording_explains_the_missing_index_once() {
 fn the_explanation_keeps_the_whole_sequence_of_diagnostics() {
     for (diagnostics, reason) in [
         (
+            "h264: non-existing PPS 20 referenced; h264: non-existing PPS 20 referenced; h264: no frame!",
+            "the H.264 picture refers to missing decoder settings",
+        ),
+        (
             "h264: Invalid level prefix; h264: error while decoding MB 1 0",
             "part of the H.264 picture is cut or damaged",
         ),
