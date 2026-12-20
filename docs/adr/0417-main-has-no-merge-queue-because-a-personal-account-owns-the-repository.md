@@ -8,6 +8,11 @@ informed: [Maintainers, contributors and coding agents working on this repositor
 
 # Main has no merge queue because a personal account owns the repository
 
+Narrowed by
+[ADR 0438](0438-the-hosted-checks-are-the-merge-gate-and-checks-run-locally-before-a-push.md):
+a milestone's original pull requests need the Linux check only, and its integration also needs one
+complete local `ci/run`.
+
 ## Context and Problem Statement
 
 [Issue 364, which asked whether to use GitHub's merge queue](https://github.com/martinfrancois/seizurecheck/issues/364),
