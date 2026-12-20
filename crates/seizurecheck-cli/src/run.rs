@@ -14,7 +14,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use seizurecheck_core::analysis::{
-    Analysis, AnalysisError, Offered, not_checked, unchecked_field_order,
+    Analysis, AnalysisError, FrameTime, Offered, not_checked, unchecked_field_order,
 };
 use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
@@ -2405,10 +2405,11 @@ fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
     hash_open_file(path, name, file)
 }
 
-/// The first frame of every failure of the report, outlined where its window, its flash area or
-/// its pattern is.
-/// The still frames of the failures of `entries`. Failures found in the fields follow those
-/// `frames_before` found in the frames in each rule set's list.
+/// The still frames of the failures of `entries`: the first frame of each failure and, when it
+/// lasts more than one frame, its last frame after it, both outlined where its display focus,
+/// its window, its flash area or its pattern is. Failures found in the fields follow those
+/// `frames_before` found in the frames in each rule set's list. Why the last frame:
+/// `docs/adr/0454-a-failure-shows-its-first-and-its-last-frame.md`.
 fn wanted_stills(
     entries: &[Entry],
     frames_before: Option<&[Entry]>,
@@ -2420,16 +2421,24 @@ fn wanted_stills(
             .and_then(|before| before.get(position))
             .map_or(0, |before| before.result.failures.len());
         for (index, still) in entry.stills.iter().enumerate() {
-            wanted.push(Wanted {
-                rule_set: entry.result.id.clone(),
-                failure: offset + index,
-                frame: still.frame,
-                time: clock.time(still.frame.timestamp)?,
-                outline: still.outline,
-            });
+            for frame in frames_shown(still) {
+                wanted.push(Wanted {
+                    rule_set: entry.result.id.clone(),
+                    failure: offset + index,
+                    frame,
+                    time: clock.time(frame.timestamp)?,
+                    outline: still.outline,
+                });
+            }
         }
     }
     Ok(wanted)
+}
+
+/// The frames the stills of a failure show: its first, and its last when that is another frame.
+fn frames_shown(still: &mapping::StillOf) -> impl Iterator<Item = FrameTime> {
+    let last = (still.end.frame != still.frame.frame).then_some(still.end);
+    std::iter::once(still.frame).chain(last)
 }
 
 /// Where the automatic HTML report went, or why it went nowhere.
@@ -2873,10 +2882,46 @@ mod tests {
 
     use seizurecheck_decode::Backdrop;
 
-    use super::{field_memory_warning, input_file, report_reason, same_file, unchanged};
+    use super::{
+        field_memory_warning, frames_shown, input_file, report_reason, same_file, unchanged,
+    };
     #[cfg(unix)]
     use super::{names_a_placed_report, write_everything};
     use crate::memory::Fit;
+
+    /// A failure of one frame shows that frame once; a longer one shows its first frame, then
+    /// its last.
+    #[test]
+    fn a_failure_shows_its_first_frame_and_its_last_when_that_is_another() {
+        use seizurecheck_core::analysis::{Bounds, FrameTime};
+        use seizurecheck_core::frame::{TimeBase, Timestamp};
+
+        let at = |frame: u64| FrameTime {
+            frame,
+            timestamp: Timestamp {
+                pts: i64::try_from(frame).expect("a small frame") * 40,
+                time_base: TimeBase::new(1, 1000).expect("a time base"),
+            },
+        };
+        let still = |first, last| crate::mapping::StillOf {
+            frame: at(first),
+            end: at(last),
+            outline: Bounds {
+                left: 0,
+                top: 0,
+                right: 16,
+                bottom: 16,
+            },
+        };
+        let frames = |first, last| {
+            frames_shown(&still(first, last))
+                .map(|shown| (shown.frame, shown.timestamp.pts))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frames(7, 7), [(7, 280)]);
+        assert_eq!(frames(7, 8), [(7, 280), (8, 320)]);
+        assert_eq!(frames(7, 53), [(7, 280), (53, 2120)]);
+    }
 
     /// An empty directory for one test. Unit tests get no `CARGO_TARGET_TMPDIR`, which the
     /// helper of the end-to-end tests uses, so this one is under the system's directory for

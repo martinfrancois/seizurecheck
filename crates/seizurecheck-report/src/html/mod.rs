@@ -320,14 +320,15 @@ impl Report {
             .iter()
             .map(|rule_set| (rule_set.id.as_str(), rule_set.failures.len()))
             .collect();
-        let mut presentation_sources: HashMap<(&str, usize), &crate::SourceSample> = HashMap::new();
+        let mut presentation_sources: HashMap<(&str, usize), &crate::PresentationFailure> =
+            HashMap::new();
         if let Some(presentation) = self.presentation.as_ref() {
             presentation_sources.reserve(presentation.failures.len());
             for failure in &presentation.failures {
                 if let Ok(index) = usize::try_from(failure.failure) {
                     presentation_sources
                         .entry((failure.rule_set.as_str(), index))
-                        .or_insert(&failure.still);
+                        .or_insert(failure);
                 }
             }
         }
@@ -356,14 +357,8 @@ impl Report {
             }
             let source = presentation_sources
                 .get(&(still.rule_set.as_str(), still.failure))
-                .copied();
-            if source.is_some_and(|source| {
-                source.time.cmp_exact(still.time) != std::cmp::Ordering::Equal
-            }) {
-                return Err(ReportError::Presentation {
-                    reason: "the HTML still must have its reported presentation time",
-                });
-            }
+                .map(|failure| source_of(failure, still.time))
+                .transpose()?;
             validate_still(still)?;
             let image = &still.image;
             let hash = hash_bytes(&image.rgb);
@@ -463,13 +458,10 @@ impl Report {
                     failure,
                 });
             }
-            let source = presentation_sources.get(&(rule_set, failure)).copied();
-            if source.is_some_and(|source| source.time.cmp_exact(time) != std::cmp::Ordering::Equal)
-            {
-                return Err(ReportError::Presentation {
-                    reason: "the HTML still must have its reported presentation time",
-                });
-            }
+            let source = presentation_sources
+                .get(&(rule_set, failure))
+                .map(|presented| source_of(presented, time))
+                .transpose()?;
             if outline.is_some_and(|outline| !fits(outline, width, height)) {
                 return Err(ReportError::OutlineOutsideStill {
                     rule_set: rule_set.to_owned(),
@@ -762,8 +754,23 @@ impl FailureKind {
 
 type FailureTables<'report> = (
     HashMap<&'report str, usize>,
-    HashMap<(&'report str, usize), &'report crate::SourceSample>,
+    HashMap<(&'report str, usize), &'report crate::PresentationFailure>,
 );
+
+/// The source sample a still of a failure found in the fields shows: the sample of its first
+/// still, or its last failing sample for the still of its last frame. A still at any other time
+/// is refused.
+fn source_of(
+    failure: &crate::PresentationFailure,
+    time: Time,
+) -> Result<&crate::SourceSample, ReportError> {
+    [&failure.still, &failure.last]
+        .into_iter()
+        .find(|source| source.time.cmp_exact(time) == std::cmp::Ordering::Equal)
+        .ok_or(ReportError::Presentation {
+            reason: "the HTML still must have its reported presentation time",
+        })
+}
 
 fn validate_still(still: &Still) -> Result<(), ReportError> {
     let image = &still.image;

@@ -1,8 +1,8 @@
-//! The still frames of the HTML report: the first frame of each failure, scaled down to at most
-//! [`MAX_WIDTH`] pixels wide, with its window, flash area or pattern outlined.
+//! The still frames of the HTML report: the first and the last frame of each failure, scaled
+//! down to at most [`MAX_WIDTH`] pixels wide, with its window, flash area or pattern outlined.
 //!
 //! The report uses thumbnails captured at flash and pattern starts. A separate decode
-//! supplies any missing stills. A frame of the second pass must have the timestamp the first
+//! supplies any missing stills, such as every last frame. A frame of the second pass must have the timestamp the first
 //! pass gave it, or the stills could show another picture than the one that failed. Why:
 //! `docs/adr/0108-still-frames-come-from-a-second-pass-over-the-file.md`.
 

@@ -2718,13 +2718,8 @@ fn assert_picture_stored_on_its_side_matches_upright(
         "{upright_file}"
     );
     assert_eq!(code, exit_code, "{upright_file}");
-    // One still frame for each failure, so a fail compares stills.
-    let failures: usize = upright["rule_sets"]
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|entry| entry["failures"].as_array().expect("a list").len())
-        .sum();
+    // Still frames for each failure, so a fail compares stills.
+    let failures = stills_of_report(&upright);
     assert_eq!(upright_stills.len(), failures, "{upright_file}");
     assert_eq!(failures == 0, !verdicts_as_shown.contains(&"fail"));
     assert_eq!(
@@ -3385,13 +3380,10 @@ fn json_and_html_go_to_files_and_the_summary_to_standard_output() {
             "the HTML report holds {forbidden}"
         );
     }
-    let failures: usize = report["rule_sets"]
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|entry| entry["failures"].as_array().expect("a list").len())
-        .sum();
-    assert_eq!(html.matches("data:image/png;base64,").count(), failures);
+    assert_eq!(
+        html.matches("data:image/png;base64,").count(),
+        stills_of_report(&report)
+    );
 }
 
 #[test]
@@ -3421,7 +3413,8 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let html = fs::read_to_string(&html_path).expect("the HTML report exists");
-    assert_eq!(html.matches("data:image/png;base64,").count(), 1);
+    // The first and the last frame of the one failure.
+    assert_eq!(html.matches("data:image/png;base64,").count(), 2);
     assert!(
         html.contains(r#"<svg viewBox="0 0 960 540""#),
         "no 960 x 540 still"
@@ -3438,8 +3431,111 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
     assert_eq!(still.pixel(100, 50), GREY);
 }
 
+/// The grey of the corner block of frame `index` in
+/// `a_failure_longer_than_a_second_shows_its_first_and_its_last_frame`, one step lighter each
+/// frame, so a still shows which frame it is.
+fn frame_marker(index: u8) -> [u8; 3] {
+    let level = 20 + 2 * index;
+    [level; 3]
+}
+
+#[test]
+fn a_failure_longer_than_a_second_shows_its_first_and_its_last_frame() {
+    let directory = scratch("a_failure_longer_than_a_second_shows_its_first_and_its_last_frame");
+    let video = directory.join("flash-then-rest.apng");
+    // Two seconds of a flashing square over 42% of the frame, then two seconds at rest. The
+    // 16 by 16 corner block gets lighter by 2 every frame and never flashes.
+    let grey = Picture::filled(160, 96, GREY);
+    let frames: Vec<Picture> = (0u8..80)
+        .map(|index| {
+            let square = if index < 40 && index % 2 == 1 {
+                WHITE
+            } else {
+                BLACK
+            };
+            grey.clone()
+                .with_rectangle((30, 16, 100, 64), square)
+                .with_rectangle((0, 0, 16, 16), frame_marker(index))
+        })
+        .collect();
+    write_apng(&video, 20, frames.iter());
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let failure = &rule_set(&report, "itu-r-bt1702-3")["failures"][0];
+    // An animated image has no frame numbers, so the times give the frames: the failure runs
+    // from frame 7 to frame 53, past frame 40, where the square stops flashing.
+    assert_eq!(
+        (&failure["start"]["numerator"], &failure["start"]["denominator"]),
+        (&Value::from(35_000), &Value::from(100_000)),
+        "{failure}"
+    );
+    assert_eq!(
+        (&failure["end"]["numerator"], &failure["end"]["denominator"]),
+        (&Value::from(265_000), &Value::from(100_000)),
+        "{failure}"
+    );
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    let card = html
+        .split("<article class=\"card failure\">")
+        .nth(1)
+        .and_then(|card| card.split("</article>").next())
+        .expect("a failure card");
+    assert_eq!(card.matches("data:image/png;base64,").count(), 2, "{card}");
+    assert!(
+        card.contains("First frame at 0:00.35, flash area outlined"),
+        "{card}"
+    );
+    assert!(
+        card.contains("Last frame at 0:02.65, flash area outlined"),
+        "{card}"
+    );
+    let first = decode_nth_still(card, 0);
+    let last = decode_nth_still(card, 1);
+    assert_eq!(first.pixel(4, 4), frame_marker(7));
+    assert_eq!(last.pixel(4, 4), frame_marker(53));
+    // Both stills outline the same flash area.
+    assert_eq!(
+        card.matches(r#"<rect class="outline-outer" x="30" y="16" width="100" height="64"/>"#)
+            .count(),
+        2,
+        "{card}"
+    );
+}
+
 fn decode_still(html: &str) -> Picture {
     decode_nth_still(html, 0)
+}
+
+/// How many still frames the HTML report holds for `failures`: one for a failure of one frame,
+/// and two, its first and its last frame, for a longer one.
+fn stills_of<'a>(failures: impl IntoIterator<Item = &'a Value>) -> usize {
+    failures
+        .into_iter()
+        .map(|failure| if failure["start"] == failure["end"] { 1 } else { 2 })
+        .sum()
+}
+
+/// The still frames of every failure of `report`, as [`stills_of`] counts them.
+fn stills_of_report(report: &Value) -> usize {
+    stills_of(
+        report["rule_sets"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .flat_map(|entry| entry["failures"].as_array().expect("a list")),
+    )
 }
 
 /// The still of failure `n`, counted from 0 in the order of the report, as a picture.
@@ -3574,7 +3670,15 @@ fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
         assert!(html.contains("spatial-bob-repeat"));
         assert!(html.contains("25 source pictures; 50 presentation samples"));
         assert!(html.contains("Duration provenance: AVI stream header"));
-        assert!(html.contains(&format!("source picture 3, {field} field")));
+        assert!(html.contains(&format!(
+            "First frame at 0:00.14 (frame 3), flash area outlined; source picture 3, {field} \
+             field, presentation sample 7"
+        )));
+        // The last still names the source picture and field of the last failing sample.
+        assert!(
+            html.contains(", presentation sample 49; indices start at 0"),
+            "{html}"
+        );
         let still = decode_still(&html);
         assert_eq!((still.width, still.height), (100, 64));
         for row in 0..64 {
@@ -3748,7 +3852,7 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
     let html = fs::read_to_string(html_path).unwrap();
     assert_eq!(
         html.matches("data:image/png;base64,").count(),
-        failures.len()
+        stills_of(failures)
     );
     assert!(html.contains("source picture"));
     // The still of a failure found in the fields replays the fields.
@@ -3939,13 +4043,10 @@ fn a_run_writes_the_html_report_without_being_asked_and_names_it() {
     let html = fs::read_to_string(working.join("flashing.apng.seizurecheck.html"))
         .expect("the automatic HTML report exists");
     assert!(html.starts_with("<!DOCTYPE html>"), "{}", &html[..40]);
-    let failures: usize = json_file(&json_path)["rule_sets"]
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|entry| entry["failures"].as_array().expect("a list").len())
-        .sum();
-    assert_eq!(html.matches("data:image/png;base64,").count(), failures);
+    assert_eq!(
+        html.matches("data:image/png;base64,").count(),
+        stills_of_report(&json_file(&json_path))
+    );
     assert_eq!(entries(&working), ["flashing.apng.seizurecheck.html"]);
 }
 
