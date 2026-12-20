@@ -14,9 +14,9 @@ use super::interpretation::{
     PNG_GAMMA_CONTENT_ON_A_POWER_OF_ITS_GAMMA, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
     RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_ON_LINEAR_LIGHT_COUNTED_APART,
     RED_SHARE_IN_BT709_PRIMARIES, RUNS_IN_A_HALF_OPEN_SECOND,
-    TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE, TEN_DEGREE_FIELD_AS_A_SQUARE,
-    TRANSITION_WITHIN_66_MS, TRANSITIONS_PASS_A_SYNCHRONY_GATE, WINDOW_SCALES_WITH_THE_FRAME,
-    WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
+    SDR_VIDEO_IS_TELEVISION_ON_A_BT1886_DISPLAY, TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE,
+    TEN_DEGREE_FIELD_AS_A_SQUARE, TRANSITION_WITHIN_66_MS, TRANSITIONS_PASS_A_SYNCHRONY_GATE,
+    WINDOW_SCALES_WITH_THE_FRAME, WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
 };
 use super::{
     Admission, AreaLimit, ChromaticityDistance, Comparison, CriticalDifference, FlashRule,
@@ -105,7 +105,9 @@ pub const TRACE_2024: RuleSet = RuleSet {
     edition: "proposal of 17 December 2024, not a standard",
     analysis_version: 4,
     // "Reference luminance": SDR television is measured with the BT.1886
-    // EOTF, with white at 200 cd/m2 and black at 0.
+    // EOTF, with white at 200 cd/m2 and black at 0. That SDR video is SDR
+    // television is the interpretation
+    // `sdr-video-is-television-on-a-bt1886-display`.
     sdr_video_display: SdrVideoDisplay::Bt1886,
     // The text sets no level of light for its numbers for HDR content.
     hdr_numbers_above_cd_m2: None,
@@ -151,6 +153,7 @@ pub const TRACE_2024: RuleSet = RuleSet {
     // The text does not name flashing that lasts longer than five seconds.
     extended_flashing: None,
     interpretations: &[
+        SDR_VIDEO_IS_TELEVISION_ON_A_BT1886_DISPLAY,
         GAMMA_2_2_CONTENT_ON_A_GAMMA_2_2_DISPLAY,
         GAMMA_2_8_CONTENT_ON_A_GAMMA_2_8_DISPLAY,
         PNG_GAMMA_CONTENT_ON_A_POWER_OF_ITS_GAMMA,
