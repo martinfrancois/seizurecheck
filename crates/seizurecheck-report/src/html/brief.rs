@@ -430,6 +430,10 @@ fn area_against(area: &Area, limit_words: impl Fn(&str) -> String) -> String {
     let limit = limit_words(&format!("{limit}%"));
     match area.region {
         Region::WholeFrame => format!("{share}% of the frame ({limit})"),
+        Region::Window(window) if window.pixels() < area.region_pixels => format!(
+            "{share}% of the {} pixels in the full window ({limit})",
+            format::grouped(area.region_pixels)
+        ),
         Region::Window(window) => format!(
             "{share}% of {} {}×{} px window ({limit})",
             format::indefinite_article(window.width.get()),

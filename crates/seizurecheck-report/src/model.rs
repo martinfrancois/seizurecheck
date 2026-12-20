@@ -1743,7 +1743,7 @@ impl Area {
     /// An area measured inside a window, such as WCAG's 341 x 256 field.
     #[must_use]
     pub fn window(pixels: u32, window: Window, limit: Number, comparison: Comparison) -> Self {
-        let region_pixels = u64::from(window.width.get()) * u64::from(window.height.get());
+        let region_pixels = window.pixels();
         Self::new(
             pixels,
             Region::Window(window),
@@ -1812,6 +1812,13 @@ pub struct Window {
     pub width: NonZeroU32,
     /// Height in pixels.
     pub height: NonZeroU32,
+}
+
+impl Window {
+    /// The pixels inside the frame, even when the window extends beyond it.
+    pub(crate) fn pixels(self) -> u64 {
+        u64::from(self.width.get()) * u64::from(self.height.get())
+    }
 }
 
 /// A finding that doesn't change the verdict.

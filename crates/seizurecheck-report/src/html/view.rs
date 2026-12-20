@@ -707,6 +707,15 @@ fn area_against(area: &Area, limit_words: impl Fn(&str) -> String) -> String {
     let limit = limit_words(&format!("{limit_digits}%"));
     match area.region {
         Region::WholeFrame => format!("{share}% of the frame ({limit})"),
+        Region::Window(window) if window.pixels() < area.region_pixels => format!(
+            "{share}% of the {} pixels in the full window ({limit}). The visible part covers \
+             {} x {} pixels inside the frame at column {}, row {}",
+            format::grouped(area.region_pixels),
+            window.width,
+            window.height,
+            window.x,
+            window.y
+        ),
         Region::Window(window) => format!(
             "{share}% of {} {} x {} pixel window at column {}, row {} ({limit})",
             format::indefinite_article(window.width.get()),
