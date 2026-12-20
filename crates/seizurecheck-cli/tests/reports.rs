@@ -2199,6 +2199,40 @@ const STATED_RECTANGLE: (u32, u32, u64) = (469, 352, 164_948);
 const DEFAULT_BLOCK: (u32, u32, u64) = (341, 256, 87_296);
 
 #[test]
+fn equal_field_areas_keep_the_window_that_held_all_nine_flashing_pixels() {
+    let path = scratch("equal_field_areas").join("square.apng");
+    let black = Picture::filled(192, 108, BLACK);
+    let square = black.clone().with_rectangle((0, 0, 3, 3), WHITE);
+    write_apng(&path, 10, alternating(&black, &square, 12).iter());
+
+    // Both WCAG fields round to five pixels. Only the second window holds all nine.
+    let output = seizurecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--to".as_ref(),
+        "1.2".as_ref(),
+        "--screen".as_ref(),
+        "1920x1080mm".as_ref(),
+        "--distance".as_ref(),
+        "150mm".as_ref(),
+        path.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+    let report = json(&output);
+    let wcag = rule_set(&report, "wcag-2-3-1");
+    assert_eq!(wcag["verdict"], "fail");
+    assert_eq!(wcag["window"], size((3, 2, 5)));
+    assert_eq!(wcag["other_windows"], serde_json::json!([size((3, 3, 5))]));
+    let failures = &wcag["failures"];
+    assert_eq!(only_area(failures), (9.into(), window_at(0, (3, 3, 5))));
+    assert_eq!(failures[0]["area"]["region_pixels"], 9, "{failures}");
+    assert_eq!(failures[0]["area"]["limit"], 5.0 / 36.0, "{failures}");
+}
+
+#[test]
 fn a_96_row_band_fails_wcag_on_a_stated_96_ppi_screen() {
     let (verdict, window, failures) = wcag_band(wide_band_video(), &STATED_96_PPI);
     assert_eq!((verdict, window), ("fail".into(), size(STATED_RECTANGLE)));

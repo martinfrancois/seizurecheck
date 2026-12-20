@@ -195,6 +195,7 @@ impl Analyzer {
                 photometric_model: rule.photometric_model,
                 numbers: rule.numbers,
                 window: rule.window,
+                other_windows: Vec::new(),
                 failures,
                 transition_counts,
                 held_at_the_last_frame,
@@ -208,10 +209,20 @@ impl Analyzer {
                 // give the result or neither does.
                 Some(before) if rule.joins_the_state_before => {
                     debug_assert_eq!(before.rule_set.id, state.rule_set.id);
+                    // The second red test orders the counts whatever its
+                    // field, and comes last of the states of each field.
                     let joining = match rule.red_test {
-                        RedTest::Own => Joining::LuminanceReadings,
                         RedTest::Bt709 => Joining::RedTests,
+                        RedTest::Own if rule.other_field => Joining::Fields,
+                        RedTest::Own => Joining::LuminanceReadings,
                     };
+                    if rule.other_field
+                        && let Some(window) = state.window
+                        && before.window != Some(window)
+                        && !before.other_windows.contains(&window)
+                    {
+                        before.other_windows.push(window);
+                    }
                     before.join(state, joining);
                 }
                 _ => found.push(state),
@@ -278,6 +289,8 @@ struct Found {
     photometric_model: PhotometricModel,
     numbers: Numbers,
     window: Option<Window>,
+    /// The windows of the states that joined this one with another field.
+    other_windows: Vec<Window>,
     failures: Vec<Span>,
     transition_counts: Vec<CountStretch>,
     /// The kinds of count whose final stretch holds the moment it ends at.
@@ -362,6 +375,7 @@ impl Found {
             numbers: self.numbers,
             interpretations,
             window: self.window,
+            other_windows: self.other_windows,
         }
     }
 }

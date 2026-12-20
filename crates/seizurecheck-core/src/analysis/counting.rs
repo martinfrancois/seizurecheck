@@ -67,11 +67,12 @@ pub(super) enum AdmissionRule {
 
 impl AdmissionRule {
     /// The admission rule of `rule` for frames of `format` under
-    /// `viewing_condition`.
+    /// `viewing_condition`, measured in `window`, or on the whole frame.
     pub(super) fn of(
         rule: &FlashRule,
         viewing_condition: ViewingCondition,
         format: &FrameFormat,
+        window: Option<Window>,
     ) -> Self {
         match rule.admission {
             Admission::All => Self::All,
@@ -100,8 +101,7 @@ impl AdmissionRule {
             Admission::SynchronyGate(within) => Self::SynchronyGate {
                 within,
                 // On the whole frame the gate has one window, the frame.
-                window: window_of(&rule.area, viewing_condition, format)
-                    .unwrap_or_else(|| Window::whole(format.width, format.height)),
+                window: window.unwrap_or_else(|| Window::whole(format.width, format.height)),
                 limit: rule.area,
             },
         }
@@ -116,7 +116,7 @@ impl AdmissionRule {
     }
 }
 
-/// The window `region` stands for on frames of `format`, or `None` for the
+/// The window `limit` uses on frames of `format`, or `None` for the
 /// whole frame.
 pub(super) fn window_of(
     limit: &AreaLimit,
@@ -129,11 +129,39 @@ pub(super) fn window_of(
             width,
             height,
             stated,
+            ..
         } => Some(
             viewing_condition
                 .field(width, height, stated, format.width, format.height)
                 .window_for(limit),
         ),
+    }
+}
+
+/// The windows of the other fields `limit` uses on a stated screen, on
+/// frames of `format`, see
+/// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+/// None under any other viewing condition.
+pub(super) fn other_windows_of(
+    limit: &AreaLimit,
+    viewing_condition: ViewingCondition,
+    format: &FrameFormat,
+) -> Vec<Window> {
+    match limit.region {
+        Region::Window {
+            width,
+            height,
+            also_stated,
+            ..
+        } if viewing_condition.is_stated() => also_stated
+            .iter()
+            .map(|&field| {
+                viewing_condition
+                    .field(width, height, field, format.width, format.height)
+                    .window_for(limit)
+            })
+            .collect(),
+        Region::WholeFrame | Region::Window { .. } => Vec::new(),
     }
 }
 
@@ -1030,19 +1058,24 @@ impl Analyzer {
     /// rings that can also tell when a pixel has more runs than each limit
     /// of `asked` above 0, added when no rule set before asked for it. With
     /// `leading_edges`, the rings also keep the close leading edges of that
-    /// many frames.
+    /// many frames. `window` is the window the rule measures in, or none for
+    /// the whole frame.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one caller, and each argument is a part of the stage it finds or adds"
+    )]
     pub(super) fn counting_stage(
         &mut self,
         detection: Detection,
         rule: &FlashRule,
         asked: [u32; 2],
         admission: AdmissionRule,
+        window: Option<Window>,
         leading_edges: Option<u32>,
         pixels: usize,
     ) -> usize {
         let transition_limit = rule.transition_limit();
-        let region_pixels = window_of(&rule.area, self.viewing_condition, &self.format)
-            .map_or_else(|| frame_pixels(self.frame), Window::field_pixels);
+        let region_pixels = window.map_or_else(|| frame_pixels(self.frame), Window::field_pixels);
         let rule_needs_any = rule.area_test() == AreaTest::EachTransition;
         let rule_windowed_only = rule.area_test() == AreaTest::FlashArea
             && !matches!(rule.area.region, Region::WholeFrame);

@@ -485,11 +485,11 @@ with the rule set. Refer to ADR 0069
 
 ### Requirement: The window of a rule set
 
-Each rule set's entry SHALL give the size in pixels of the frame of the window its area limit was
-measured in, with the whole pixels of the 10 degree field the window holds, and no window for a
-rule set that measures the whole frame. The limit of an area in the window SHALL be the rule's
-share of the field, given as a share of the window's pixels. The HTML report SHALL give the
-window's size and the field's pixels.
+A rule set's entry SHALL give its main window in frame pixels, or none for the whole frame.
+It SHALL list extra windows of a stated screen in `other_windows`, omitted when empty.
+Each window SHALL give its 10 degree field's area in whole pixels as `field_pixels`. The
+area limit SHALL express the rule's share of that field as a share of the window's pixels.
+HTML SHALL give each window's size and the pixel count of its field.
 
 #### Scenario: WCAG under the default viewing condition
 
@@ -511,6 +511,14 @@ window's size and the field's pixels.
 
 - **WHEN** a report holds an ITU-R BT.1702-3 entry
 - **THEN** the entry gives no window
+
+#### Scenario: WCAG on a stated screen
+
+- **WHEN** a 1920 by 1080 video is analysed under WCAG 2.3.1 for a screen of 509 by 286 mm seen
+  from 711 mm
+- **THEN** the entry gives a window of 469 by 352 pixels with `field_pixels` of 164,660
+- **AND** `other_windows` holds a window of 369 by 470 pixels with `field_pixels` of 173,343
+- **AND** the HTML report names both windows and says a frame fails when it fails in any of them
 
 ### Requirement: A count can be a lower bound
 
@@ -1401,7 +1409,7 @@ In an entry that lists another display in `also_measured_with`, every failure an
 SHALL name the display it was measured on: the JSON report as `measured_with`, the HTML report in
 a sentence under the failure or at the end of the warning. An entry measured on one display SHALL
 name none, and its JSON SHALL hold neither `also_measured_with` nor `measured_with`. The JSON
-schema version is 1.1. This is recorded in ADR 0433.
+report keeps these fields from ADR 0433 in schema version 2.0.
 
 #### Scenario: A failure on each display
 

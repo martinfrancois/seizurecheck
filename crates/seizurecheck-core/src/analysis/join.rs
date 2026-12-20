@@ -21,21 +21,26 @@ pub(super) enum Joining {
     /// Their red test (ADR 0334): the state that joins is that of the
     /// second red test, and neither test comes first.
     RedTests,
+    /// Their field on a stated screen (ADR 0445): the state that joins
+    /// measures another window, and neither window comes first.
+    Fields,
 }
 
 impl Span {
     /// Takes in `other` as [`Failure::join`] does. Between the two red
-    /// tests, equal areas name the first window in row order, as two areas
-    /// of one frame do, and where both failures begin at one frame the
-    /// focus is the one that holds more pixels, then the first in row order.
+    /// tests or two fields, equal areas of windows of one size name the first
+    /// window in row order, as two areas of one frame do, and where both
+    /// failures begin at one frame the focus is the one that holds more
+    /// pixels, then the first in row order.
     fn join(&mut self, other: Self, joining: Joining) {
         let position = |place: Option<Bounds>| place.map(|place| (place.top, place.left));
         let (first, second) = (&self.failure, &other.failure);
-        let red_tests = joining == Joining::RedTests;
-        let takes_window = red_tests
+        let neither_first = joining != Joining::LuminanceReadings;
+        let takes_window = neither_first
             && second.area_pixels == first.area_pixels
+            && second.region_pixels == first.region_pixels
             && position(second.window) < position(first.window);
-        let takes_focus = red_tests
+        let takes_focus = neither_first
             && second.start.frame == first.start.frame
             && (other.focus_pixels > self.focus_pixels
                 || (other.focus_pixels == self.focus_pixels
@@ -202,7 +207,7 @@ pub(super) fn counts(
 ) -> Vec<CountStretch> {
     let mut kinds = Vec::new();
     match joining {
-        Joining::LuminanceReadings => {
+        Joining::LuminanceReadings | Joining::Fields => {
             for stretch in counts.stretches.iter().chain(other.stretches) {
                 if !kinds.contains(&stretch.kind) {
                     kinds.push(stretch.kind);
@@ -434,6 +439,67 @@ mod tests {
         assert_eq!(
             places(FlashKind::Red, [4, 4], Joining::RedTests),
             (Some(square(0)), Some(square(0)))
+        );
+    }
+
+    #[test]
+    fn two_fields_choose_the_focus_by_what_it_holds_and_keep_a_window_with_its_region() {
+        let square = |left| Bounds {
+            left,
+            top: 0,
+            right: left + 2,
+            bottom: 2,
+        };
+        // Two failures of the same frames: the first at column 6 with an area
+        // of `areas[0]` in a region of `regions[0]` pixels, the second at
+        // column 0, which comes first in row order.
+        let joined = |areas: [u64; 2], regions: [u64; 2], placed: bool, focus_pixels: [u32; 2]| {
+            let span = |left, area_pixels, region_pixels, focus_pixels| Span {
+                failure: Failure {
+                    area_pixels,
+                    region_pixels,
+                    window: placed.then(|| square(left)),
+                    focus: Some(square(left)),
+                    balanced_transitions: None,
+                    ..flashes(5, 9, 0, 0)
+                },
+                focus_pixels,
+            };
+            let joined = super::failures(
+                vec![span(6, areas[0], regions[0], focus_pixels[0])],
+                vec![span(0, areas[1], regions[1], focus_pixels[1])],
+                Joining::Fields,
+            );
+            assert_eq!(joined.len(), 1);
+            let failure = &joined[0].failure;
+            (
+                failure.area_pixels,
+                failure.region_pixels,
+                failure.window,
+                failure.focus,
+            )
+        };
+        // The focus that holds more pixels, and of two equal areas of windows
+        // of one size the first window in row order.
+        assert_eq!(
+            joined([4, 4], [16, 16], true, [3, 4]),
+            (4, 16, Some(square(0)), Some(square(0)))
+        );
+        // Equal areas of windows of two sizes: the larger share keeps its
+        // window and its region.
+        assert_eq!(
+            joined([441, 441], [1656, 1610], true, [4, 4]),
+            (441, 1610, Some(square(0)), Some(square(0)))
+        );
+        assert_eq!(
+            joined([441, 441], [1610, 1656], true, [4, 4]),
+            (441, 1610, Some(square(6)), Some(square(0)))
+        );
+        // An area with no window is a share of the frame: the larger area
+        // wins, whatever window admitted it.
+        assert_eq!(
+            joined([451, 450], [1681, 1656], false, [4, 4]),
+            (451, 1681, None, Some(square(0)))
         );
     }
 

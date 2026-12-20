@@ -617,6 +617,10 @@ pub enum Region {
         height: u32,
         /// The rule set's field on a stated screen.
         stated: StatedField,
+        /// The other fields the rule set measures on a stated screen: the
+        /// area limit holds in each of them as in `stated`, see
+        /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+        also_stated: &'static [StatedField],
     },
 }
 

@@ -728,6 +728,8 @@ impl Analyzer {
         if batch.is_empty()
             // Each batch job updates a single red history for its band.
             || self.tier_red.len() > 1
+            // The plan knows one field for each rule set.
+            || self.rules.iter().any(|rule| rule.other_field)
             || self.limits.is_some()
             || self.before_sdr_numbers.is_some()
             || self.pass != MeasurementPass::FlashAndBounds

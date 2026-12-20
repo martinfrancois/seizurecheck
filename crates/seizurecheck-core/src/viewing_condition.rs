@@ -96,6 +96,31 @@ pub const SQUARE_OF_A_TEN_DEGREE_CIRCLE: StatedField = StatedField {
     height_per_distance: CIRCLE_SQUARE_SIDE_PER_DISTANCE,
 };
 
+/// The height of a 10 degree circle seen head-on, per unit of viewing
+/// distance: `2 * tan(5 degrees)` = 0.174977327051848..., rounded down, in
+/// units of 10^-12.
+const CIRCLE_DIAMETER_PER_DISTANCE: u64 = 174_977_327_051;
+
+/// The width of a rectangle as high as a 10 degree circle and of its area,
+/// per unit of viewing distance: `pi / 2 * tan(5 degrees)` =
+/// 0.137426871302716..., rounded down, in units of 10^-12.
+const CIRCLE_RECTANGLE_WIDTH_PER_DISTANCE: u64 = 137_426_871_302;
+
+/// The rectangle as high as a 10 degree circle seen head-on and of its area,
+/// standing up: a column through the middle of the circle holds a quarter of
+/// it about as soon as a column of this rectangle does, see
+/// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+pub const TEN_DEGREE_CIRCLE_STANDING: StatedField = StatedField {
+    width_per_distance: CIRCLE_RECTANGLE_WIDTH_PER_DISTANCE,
+    height_per_distance: CIRCLE_DIAMETER_PER_DISTANCE,
+};
+
+/// [`TEN_DEGREE_CIRCLE_STANDING`] lying down, for a band of rows.
+pub const TEN_DEGREE_CIRCLE_LYING: StatedField = StatedField {
+    width_per_distance: CIRCLE_DIAMETER_PER_DISTANCE,
+    height_per_distance: CIRCLE_RECTANGLE_WIDTH_PER_DISTANCE,
+};
+
 /// The micrometres in a millimetre.
 const MICROMETRES_PER_MILLIMETRE: u64 = 1_000;
 
