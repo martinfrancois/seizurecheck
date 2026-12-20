@@ -7,7 +7,7 @@ use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Tra
 use seizurecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, Pixels, TimeBase};
 use seizurecheck_decode::{
     ColourTags, Crop, DecodeError, DisplayMatrix, Options, Orientation, PlayCount, Rational,
-    VideoFile, VideoInfo,
+    StartTimecode, TimecodeSource, VideoFile, VideoInfo,
 };
 
 use crate::{fixture, frames, once, open};
@@ -79,8 +79,39 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
             container_crop: None,
             animated_image: false,
             play_count: None,
+            start_timecode: None,
         }
     );
+}
+
+/// The container states the timecode of the first frame in a tag that `ffprobe` shows: on the
+/// file for MXF, on the video stream and the `tmcd` track for MOV. A transport stream states it
+/// only in the group of pictures header of its MPEG-2 video, which the first frame carries.
+#[test]
+fn a_file_states_the_timecode_of_its_first_frame_in_its_container_or_its_stream() {
+    let stated = |text: &str, source| {
+        Some(StartTimecode {
+            text: text.to_owned(),
+            source,
+        })
+    };
+    for (name, timecode) in [
+        ("timecode-10h-flash.mxf", "10:00:00:00"),
+        ("timecode-10h-flash.mov", "10:00:00:00"),
+        ("timecode-drop-frame-flash.mov", "00:00:59;00"),
+        ("sample-table-beside-timecode-and-audio.mov", "10:00:00:00"),
+    ] {
+        assert_eq!(
+            info(name).start_timecode,
+            stated(timecode, TimecodeSource::Container),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        info("timecode-gop-flash.ts").start_timecode,
+        stated("10:00:00:00", TimecodeSource::Stream)
+    );
+    assert_eq!(info("h264-420-8-bt709.mp4").start_timecode, None);
 }
 
 #[test]

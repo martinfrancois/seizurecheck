@@ -556,6 +556,10 @@ aa2036a691987aca82379d1af5c142c13d88261de2192f73058732215efed7ef  stream-crop-ov
 f6238d235ae57e14f261ee9d16f754f0052769c7179b0c9c2fe834a99bfc079d  theora-repeated-frames.ogv
 dbf4d5df166fcc5ca4d89f40aebe29822d40622c666b531eab49edb6446a5f34  theora.ogv
 refused  time-repeats.mkv
+96888ca697c205f0d201769df633abf47891444286cdff1cb6a5ea6aa086752b  timecode-10h-flash.mov
+3ee9e673ef3119936ef4e4d4a90538642b8f6ac5529ce2d92e736dc41641418a  timecode-10h-flash.mxf
+bf76ff15d28881e3de3eef8c7e52cdd8a5376718ab269149800f125213cccdc5  timecode-drop-frame-flash.mov
+21e42c32965e12221bfd942b122159bd4ea052633a96007420e86ce7f36923d7  timecode-gop-flash.ts
 refused  times-early-frame-after-a-near-repeat-at-the-end.mp4
 d3f14d221006937734f6838a4ace52166f28a27b474bf24ebce995d6132fa176  times-early-frame-after-a-near-repeat.mp4
 cfb332a43aa401442ac682afe967619d65b4689735af660e0892792cf6292905  times-early-frames-after-near-repeats-at-the-start-and-later.mp4

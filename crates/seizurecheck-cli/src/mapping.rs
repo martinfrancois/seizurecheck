@@ -38,10 +38,11 @@ use seizurecheck_core::viewing_condition::{
     DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, Screen, ViewingCondition,
 };
-use seizurecheck_decode::{EmptyFrameSlots, Notes};
+use seizurecheck_decode::{EmptyFrameSlots, Notes, StartTimecode, TimecodeSource};
 use seizurecheck_report as report;
 
 use crate::quantity;
+use crate::timecode::{self, Counting};
 
 /// The analysis gave something the report has no place for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,13 +67,38 @@ fn error(what: impl Into<String>) -> MappingError {
 pub struct Clock {
     /// The timestamp of the first frame, which is time 0.
     pub first: Timestamp,
+    /// The frame rate the frames hold and the timecode of the first frame, which give each time
+    /// its frame and timecode.
+    pub grid: Option<Grid>,
 }
 
 impl Clock {
-    /// The time from the first frame to `timestamp`, exact.
+    /// The time from the first frame to `timestamp`, exact, at the frame shown at it: the frame
+    /// that starts at it, up to the rounding of a stored time, or for the second field of an
+    /// interlaced frame the frame it belongs to.
     pub fn time(self, timestamp: Timestamp) -> Result<report::Time, MappingError> {
-        self.seconds(timestamp)
-            .map(|seconds| report::Time::new(seconds.numerator(), seconds.denominator()))
+        let seconds = self.seconds(timestamp)?;
+        Ok(self.framed(seconds, self.grid.and_then(|grid| grid.showing(seconds))))
+    }
+
+    /// The time `seconds` from the first frame, at the frame a frame that starts at it is, as for
+    /// [`Self::time`]: where a time range starts.
+    pub fn starting(self, seconds: Seconds) -> report::Time {
+        self.framed(seconds, self.grid.and_then(|grid| grid.showing(seconds)))
+    }
+
+    /// The time `seconds` from the first frame, at the frame shown at it: a time stated by the
+    /// user, or the end of the video.
+    pub fn at(self, seconds: Seconds) -> report::Time {
+        self.framed(seconds, self.grid.and_then(|grid| grid.shown_at(seconds)))
+    }
+
+    fn framed(self, seconds: Seconds, frame: Option<u64>) -> report::Time {
+        let time = report::Time::new(seconds.numerator(), seconds.denominator());
+        match (self.grid, frame) {
+            (Some(grid), Some(frame)) => time.at_frame(frame, grid.timecode(frame)),
+            _ => time,
+        }
     }
 
     /// The time from the first frame to `timestamp`, exact, as the core counts time.
@@ -112,6 +138,78 @@ impl Clock {
             u64::from(self.first.time_base.denominator()),
         ))
     }
+}
+
+/// The frame rate the frames hold, which the report counts frames in, and how the file's
+/// timecode counts on from its first frame. Why:
+/// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grid {
+    /// The frames per second, `numerator / denominator`.
+    numerator: u64,
+    denominator: NonZeroU64,
+    /// How the timecode counts, and the count of the first frame's label.
+    timecode: Option<(Counting, u64)>,
+}
+
+impl Grid {
+    /// The grid of the rate the frames hold, as the decoder found it, with the timecode `start`
+    /// the file states for its first frame where that rate is one the timecode counts in. `None`
+    /// when the frames hold no rate.
+    pub fn of(notes: &Notes, start: Option<&StartTimecode>) -> Option<Self> {
+        let rate = notes.frame_rate_held?;
+        let (numerator, denominator) = (
+            u64::from(rate.numerator),
+            NonZeroU64::new(u64::from(rate.denominator))?,
+        );
+        Some(Self {
+            numerator,
+            denominator,
+            timecode: start.and_then(|start| counted(&start.text, numerator, denominator.get())),
+        })
+    }
+
+    /// How the timecode counts, when the file states one the grid counts in.
+    pub fn counting(self) -> Option<Counting> {
+        self.timecode.map(|(counting, _)| counting)
+    }
+
+    /// The frame shown `seconds` after the first, where a time up to a quarter of a frame
+    /// duration before a slot names that slot: a stored time can be rounded down to a tick. The
+    /// second field of an interlaced frame, half a frame duration after the frame starts, still
+    /// names that frame.
+    fn showing(self, seconds: Seconds) -> Option<u64> {
+        let (above, below) = self.slots(seconds);
+        u64::try_from((4 * above + below) / (4 * below)).ok()
+    }
+
+    /// The frame shown `seconds` after the first: the last one that starts at or before it.
+    fn shown_at(self, seconds: Seconds) -> Option<u64> {
+        let (above, below) = self.slots(seconds);
+        u64::try_from(above / below).ok()
+    }
+
+    /// `seconds` in frame durations, as a fraction.
+    fn slots(self, seconds: Seconds) -> (u128, u128) {
+        (
+            u128::from(seconds.numerator()) * u128::from(self.numerator),
+            u128::from(seconds.denominator().get()) * u128::from(self.denominator.get()),
+        )
+    }
+
+    /// The timecode of frame `frame`, when the file states a timecode the grid counts in.
+    fn timecode(self, frame: u64) -> Option<report::Timecode> {
+        self.timecode
+            .map(|(counting, first)| counting.label(first.saturating_add(frame)))
+    }
+}
+
+/// How the timecode `text` counts at `numerator / denominator` frames a second, and the count
+/// of its label, when the label reads and the rate is one the timecode counts in.
+fn counted(text: &str, numerator: u64, denominator: u64) -> Option<(Counting, u64)> {
+    let label = timecode::parse(text)?;
+    let counting = Counting::of(numerator, denominator, label.drop_frame())?;
+    Some((counting, counting.count(label)?))
 }
 
 fn denominator(time_base: TimeBase) -> NonZeroU64 {
@@ -312,10 +410,6 @@ fn transition_counts(
         .transition_counts
         .iter()
         .map(|stretch| {
-            // The core's timestamp has frame-time-base precision. Clip at
-            // the exact requested end when it falls between ticks.
-            let end = clock.seconds(stretch.end)?;
-            let end = range_end.map_or(end, |limit| end.min(limit));
             Ok(report::CountStretch {
                 kind: match stretch.kind {
                     CountKind::Luminance => report::FailureKind::LuminanceFlash,
@@ -323,12 +417,28 @@ fn transition_counts(
                     CountKind::SceneChange => report::FailureKind::SceneChange,
                 },
                 start: clock.time(stretch.start)?,
-                end: report::Time::new(end.numerator(), end.denominator()),
+                end: stretch_end(clock, stretch.end, range_end)?,
                 count: stretch.count,
                 lower_bound: stretch.lower_bound,
             })
         })
         .collect()
+}
+
+/// Where a count stretch ends: the frame time where the next one starts, which names the same
+/// frame as that start, or the requested end of the range, exact, when it comes first.
+fn stretch_end(
+    clock: Clock,
+    end: Timestamp,
+    range_end: Option<Seconds>,
+) -> Result<report::Time, MappingError> {
+    // The core's timestamp has frame-time-base precision. Clip at the exact requested end when
+    // it falls between ticks.
+    let seconds = clock.seconds(end)?;
+    match range_end {
+        Some(limit) if limit < seconds => Ok(clock.at(limit)),
+        _ => clock.time(end),
+    }
 }
 
 /// The count above which each kind fails and, for luminance flashes under a relaxed tier, the
@@ -1030,6 +1140,8 @@ pub struct Stream<'a> {
     pub index: usize,
     /// How many frames the analysis measured.
     pub frames: u64,
+    /// The timecode the file states for its first frame.
+    pub start_timecode: Option<&'a StartTimecode>,
 }
 
 /// What the report says about the decoded video.
@@ -1058,6 +1170,9 @@ pub fn video(
         codec: stream.codec.to_owned(),
         container: stream.container.to_owned(),
         stream: u64::try_from(stream.index).map_err(|_| error("a stream index past 64 bits"))?,
+        timecode: stream
+            .start_timecode
+            .map(|start| start_timecode(start, clock)),
         colour: colour(format.colour),
         empty_frame_slots: notes
             .empty_frame_slots
@@ -1070,6 +1185,20 @@ pub fn video(
                 missing_at_the_end: unstated.missing_at_the_end,
             }),
     })
+}
+
+/// The timecode `start` of the first frame, and how the clock counts on from it.
+fn start_timecode(start: &StartTimecode, clock: Clock) -> report::StartTimecode {
+    let counting = clock.grid.and_then(Grid::counting);
+    report::StartTimecode {
+        start: start.text.clone(),
+        source: match start.source {
+            TimecodeSource::Container => report::TimecodeSource::Container,
+            TimecodeSource::Stream => report::TimecodeSource::Stream,
+        },
+        frames_per_second: counting.map(Counting::per_second),
+        drop_frame: timecode::parse(&start.text).is_some_and(timecode::Label::drop_frame),
+    }
 }
 
 /// `numerator / denominator` frames per second.
@@ -1214,7 +1343,9 @@ pub(crate) mod tests {
     use seizurecheck_core::viewing_condition::ViewingCondition;
     use seizurecheck_report as report;
 
-    use super::{Clock, count_limits, entries, offered_rule_sets};
+    use seizurecheck_core::time_range::Seconds;
+
+    use super::{Clock, Grid, count_limits, entries, offered_rule_sets, stretch_end};
 
     /// A failing result for tests of how the report joins the frame and field checks.
     pub(crate) fn flash_entries() -> (FrameFormat, Clock, Vec<super::Entry>) {
@@ -1847,6 +1978,7 @@ pub(crate) mod tests {
                     container: "matroska,webm",
                     index: 0,
                     frames: analysis.frames,
+                    start_timecode: None,
                 },
             )
             .unwrap(),
@@ -2012,6 +2144,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_count_stretch_ends_at_the_frame_the_next_one_starts_at() {
+        // Frame 1 is stored at 33 ms, before its slot at 33.3 ms.
+        let clock = thirty_frames_a_second();
+        let at = Timestamp {
+            pts: 33,
+            time_base: TimeBase::new(1, 1000).expect("a time base"),
+        };
+        let end = stretch_end(clock, at, None).expect("a time");
+        assert_eq!(end, clock.time(at).expect("a time"));
+        assert_eq!(end.frame(), Some(1));
+        // A range that ends before it cuts the stretch at the frame shown at its end.
+        let cut = stretch_end(
+            clock,
+            at,
+            Some(Seconds::new(1, NonZeroU64::new(50).unwrap())),
+        )
+        .expect("a time");
+        assert_eq!(cut.frame(), Some(0));
+    }
+
+    #[test]
     fn public_counts_keep_red_and_scene_changes_separate_and_stop_at_the_last_frame() {
         use seizurecheck_core::analysis::CountKind;
         let red = analysis_of_red_flashes(&[NHK_JBA_2020]);
@@ -2115,9 +2268,25 @@ pub(crate) mod tests {
         }
     }
 
-    fn clock() -> Clock {
+    /// The clock of frames at 30 a second, stored in milliseconds.
+    pub(crate) fn thirty_frames_a_second() -> Clock {
+        Clock {
+            first: Timestamp {
+                pts: 0,
+                time_base: TimeBase::new(1, 1000).expect("a time base"),
+            },
+            grid: Some(Grid {
+                numerator: 30,
+                denominator: NonZeroU64::MIN,
+                timecode: None,
+            }),
+        }
+    }
+
+    pub(crate) fn clock() -> Clock {
         Clock {
             first: timestamp(0),
+            grid: None,
         }
     }
 

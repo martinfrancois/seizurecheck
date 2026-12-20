@@ -684,6 +684,14 @@ impl Failure {
         brief::failure(self)
     }
 
+    /// The frames the failure spans, the last one included, with their timecodes where the file
+    /// states a timecode, for example "timecode 10:00:01:00–10:00:02:24, frames 25–74 (50
+    /// frames)". `None` when the video has no frame rate.
+    #[must_use]
+    pub fn frames_in_words(&self) -> Option<String> {
+        brief::frames_of(self.start, self.end)
+    }
+
     /// What the HTML report says of a failure whose clause is a recommendation, or `None`.
     #[must_use]
     pub fn recommendation_in_words(&self) -> Option<&'static str> {
@@ -716,6 +724,12 @@ impl Warning {
     #[must_use]
     pub fn in_brief_words(&self) -> String {
         brief::warning(self)
+    }
+
+    /// The frames the warning spans, as [`Failure::frames_in_words`] gives them.
+    #[must_use]
+    pub fn frames_in_words(&self) -> Option<String> {
+        brief::frames_of(self.start, self.end)
     }
 
     /// The warning in the words of the HTML report: its kind, span, what it means, its clause
@@ -997,6 +1011,7 @@ mod tests {
                 codec: "h264".to_owned(),
                 container: "mov,mp4,m4a,3gp,3g2,mj2".to_owned(),
                 stream: 0,
+                timecode: None,
                 colour: ColourDescription {
                     primaries: "bt709".to_owned(),
                     transfer: "bt709".to_owned(),

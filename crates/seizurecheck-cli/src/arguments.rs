@@ -13,11 +13,12 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
 use seizurecheck_core::rule_set::RuleSet;
-use seizurecheck_core::time_range::{Seconds, TimeRange};
+use seizurecheck_core::time_range::TimeRange;
 use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Length, Screen, ViewingCondition,
 };
 
+use crate::time_range::{Asked, Position};
 use crate::{mapping, memory, quantity, terminal, time_range};
 
 /// What the command was asked to do.
@@ -35,7 +36,7 @@ pub enum Request {
 }
 
 /// A check of one file.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Check {
     /// The file to check, as given.
     pub file: PathBuf,
@@ -47,8 +48,12 @@ pub struct Check {
     pub json: Option<Destination>,
     /// Where the HTML report goes.
     pub html: Html,
-    /// The part of the file to check, or `None` for the whole file.
+    /// The part of the file to check, or `None` for the whole file or for a part given with a
+    /// timecode or a frame number, until the file is open.
     pub time_range: Option<TimeRange>,
+    /// The part of the file to check given with a timecode or a frame number, which the file's
+    /// frame rate and timecode turn into [`Self::time_range`] once it is open.
+    pub positions: Option<time_range::Positions>,
     /// How many threads analyse each frame.
     pub threads: NonZeroUsize,
     /// The bytes the analysis may hold, as `--memory-mb` states them, or `None` for what the
@@ -149,18 +154,21 @@ struct Arguments {
 
     /// Check only the part of the file from TIME on, counted from the first frame: seconds,
     /// such as 90 or 90.5, minutes and seconds, such as 1:30.5, or hours, minutes and seconds,
-    /// such as 1:01:30. Under most rule sets seizurecheck still analyses the file from its start,
-    /// so a flash in the part counts as it does in a check of the whole file. Only the Trace
+    /// such as 1:01:30. TIME can also be a timecode, such as 10:00:03:19, or 00:01:00;02 in drop
+    /// frame, counted from the timecode the file states for its first frame, or a frame number
+    /// counted from 0, such as 94f; both need a constant frame rate. Under most rule sets
+    /// seizurecheck still analyses the file from its start, so a flash in the part counts as it
+    /// does in a check of the whole file. Only the Trace
     /// Center 2024 proposal on its own reads a margin of a few seconds before the part. Each
     /// verdict then covers that part only and is not the file's verdict. A warning at an edge
     /// of the part can differ from the whole file's.
-    #[arg(long, value_name = "TIME", value_parser = time_range::time)]
-    from: Option<Seconds>,
+    #[arg(long, value_name = "TIME", value_parser = time_range::position)]
+    from: Option<Position>,
 
     /// Check only the part of the file up to TIME, written as for --from. The frame shown at
     /// TIME is checked. A TIME after the end of the file checks to the end.
-    #[arg(long, value_name = "TIME", value_parser = time_range::time)]
-    to: Option<Seconds>,
+    #[arg(long, value_name = "TIME", value_parser = time_range::position)]
+    to: Option<Position>,
 
     /// Analyse each frame on N threads, a whole number above 0. Without it, the analysis takes
     /// one thread per processor the system offers. The verdicts are the same for every N.
@@ -222,8 +230,10 @@ pub fn parse(arguments: &[OsString]) -> Request {
         Ok(condition) => condition,
         Err(message) => return refused(&message),
     };
-    let time_range = match time_range::range(parsed.from, parsed.to) {
-        Ok(range) => range,
+    let (time_range, positions) = match time_range::range(parsed.from, parsed.to) {
+        Ok(Asked::WholeFile) => (None, None),
+        Ok(Asked::Range(range)) => (Some(range), None),
+        Ok(Asked::Positions(positions)) => (None, Some(positions)),
         Err(message) => return refused(&message),
     };
     if parsed
@@ -252,6 +262,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
             (None, false) => Html::Automatic,
         },
         time_range,
+        positions,
         // The work of a frame splits over the threads with the same result on any number, so
         // the default can follow the machine. See
         // docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md

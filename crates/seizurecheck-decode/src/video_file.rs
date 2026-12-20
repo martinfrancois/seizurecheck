@@ -11,7 +11,9 @@ use crate::colour::{self, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFacts};
 use crate::frame_slots::FrameSlots;
-use crate::info::{Notes, PlacedFrames, PlayCount, UnstatedLength, VideoInfo};
+use crate::info::{
+    Notes, PlacedFrames, PlayCount, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo,
+};
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::picture_metadata::{
     DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved, matches_decoder_time,
@@ -86,6 +88,19 @@ struct Loop {
     length: i64,
     /// Frames at or after this time are not yielded.
     stop: i64,
+}
+
+/// The timecode of the first frame: the one the container states, else the one the decoder read
+/// from the first frame.
+fn start_timecode(stated: Option<String>, first: &Picture) -> Option<StartTimecode> {
+    let timecode = |text, source| StartTimecode { text, source };
+    stated
+        .map(|text| timecode(text, TimecodeSource::Container))
+        .or_else(|| {
+            first
+                .timecode()
+                .map(|text| timecode(text, TimecodeSource::Stream))
+        })
 }
 
 /// A video file or an animated image, open for decoding.
@@ -371,6 +386,7 @@ impl VideoFile {
             display_matrix: facts.display_matrix,
             container_crop: facts.container_crop,
             play_count: plays,
+            start_timecode: start_timecode(facts.timecode, &picture),
         };
         let packets_without_data = source.packets_without_data();
         let length_unstated = facts.length_unstated;

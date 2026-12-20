@@ -288,6 +288,17 @@ shown first, as each decoded picture states it. A stream whose pictures state mo
 mixed. The report gives it with the frame count, the frame rate, the codec and the container.
 _Avoid_: Interlace mode, scan type
 
+**Start timecode**:
+The SMPTE timecode a file states for its first frame, such as 10:00:00:00: in its container, as an
+MXF material package or a MOV timecode track does, or else in its video stream, as the group of
+pictures header of MPEG-2 video does. The report counts on from it to give each time a timecode.
+_Avoid_: Source timecode, house timecode
+
+**Frame number**:
+A frame's place counted from 0 at the first frame, in steps of the frame rate the frames hold. A
+frame lost from the grid keeps its number empty, so the number follows the clock and the timecode.
+_Avoid_: Frame index, frame count
+
 **Edit list**:
 The part of an MP4 or MOV track that says which stretches of its media are shown, from when and
 at which rate. seizurecheck applies the edit list of the video track itself: a frame that an edit
@@ -527,10 +538,12 @@ real-footage results pin one for each whole file.
 _Avoid_: Fingerprint, which identifies the input file
 
 **Time range**:
-The part of a file a check covers when the user gives `--from` or `--to`: the frames whose time
-from the first frame lies between the two, both included. Each verdict then covers the time range
-only, and is the verdict a video holding only the frames from the start of the margin before to
-the end of the margin after would get. A check of the whole file can give another verdict there.
+The part of a file a check covers when the user gives `--from` or `--to`: the frames whose time from
+the first frame lies between the two, both included. A frame number or a timecode stands for every
+time the report gives that frame, so a range to one ends where the next frame's times begin. Each
+verdict then covers the time range only, and is the verdict a video holding only the frames from the
+start of the margin before to the end of the margin after would get. A check of the whole file can
+give another verdict there.
 _Avoid_: Segment, clip (for a part of a file), excerpt
 
 **Margin**:

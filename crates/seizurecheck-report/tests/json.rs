@@ -531,8 +531,14 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         serde_json::json!([{
             "kind": "extended_flashing",
             "clause": "Annex 1, Guideline 1",
-            "start": { "seconds": 0, "numerator": 0, "denominator": 1 },
-            "end": { "seconds": 6, "numerator": 6, "denominator": 1 },
+            "start": {
+                "seconds": 0, "numerator": 0, "denominator": 1,
+                "frame": null, "timecode": null
+            },
+            "end": {
+                "seconds": 6, "numerator": 6, "denominator": 1,
+                "frame": null, "timecode": null
+            },
             "area": {
                 "pixels": 2_073_600,
                 "region": { "type": "whole_frame" },
@@ -549,8 +555,14 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         value["rule_sets"][0]["transition_counts"],
         serde_json::json!([{
             "kind": "luminance_flash",
-            "start": { "seconds": 1, "numerator": 1, "denominator": 1 },
-            "end": { "seconds": 2, "numerator": 2, "denominator": 1 },
+            "start": {
+                "seconds": 1, "numerator": 1, "denominator": 1,
+                "frame": null, "timecode": null
+            },
+            "end": {
+                "seconds": 2, "numerator": 2, "denominator": 1,
+                "frame": null, "timecode": null
+            },
             "count": 4,
             "lower_bound": false
         }])
@@ -833,8 +845,14 @@ fn states_the_slots_of_the_frame_rate_that_hold_no_frame() {
         serde_json::json!({
             "count": 9,
             "frame_rate": {"frames_per_second": 25, "numerator": 25, "denominator": 1},
-            "first": {"seconds": 0.36, "numerator": 36, "denominator": 100},
-            "last": {"seconds": 0.68, "numerator": 68, "denominator": 100},
+            "first": {
+                "seconds": 0.36, "numerator": 36, "denominator": 100,
+                "frame": null, "timecode": null
+            },
+            "last": {
+                "seconds": 0.68, "numerator": 68, "denominator": 100,
+                "frame": null, "timecode": null
+            },
         })
     );
 }
@@ -968,10 +986,22 @@ fn a_report_of_a_time_range_says_which_range_and_what_was_read_around_it() {
     assert_eq!(
         value["time_range"],
         serde_json::json!({
-            "from": { "seconds": 1, "numerator": 1, "denominator": 1 },
-            "to": { "seconds": 7, "numerator": 7, "denominator": 1 },
-            "margin_before": { "seconds": 1.066, "numerator": 1066, "denominator": 1000 },
-            "margin_after": { "seconds": 0, "numerator": 0, "denominator": 1 },
+            "from": {
+                "seconds": 1, "numerator": 1, "denominator": 1,
+                "frame": null, "timecode": null
+            },
+            "to": {
+                "seconds": 7, "numerator": 7, "denominator": 1,
+                "frame": null, "timecode": null
+            },
+            "margin_before": {
+                "seconds": 1.066, "numerator": 1066, "denominator": 1000,
+                "frame": null, "timecode": null
+            },
+            "margin_after": {
+                "seconds": 0, "numerator": 0, "denominator": 1,
+                "frame": null, "timecode": null
+            },
         })
     );
     assert!(value["video"]["duration"].is_null());
@@ -1053,8 +1083,14 @@ fn names_the_limit_each_failure_of_the_nhk_jba_guideline_breaks() {
             &serde_json::json!({ "type": "relaxed_flashes" }),
             &serde_json::json!({
                 "type": "relaxed_duration",
-                "since": { "seconds": 0.5, "numerator": 2, "denominator": 4 },
-                "until": { "seconds": 2.75, "numerator": 11, "denominator": 4 }
+                "since": {
+                    "seconds": 0.5, "numerator": 2, "denominator": 4,
+                    "frame": null, "timecode": null
+                },
+                "until": {
+                    "seconds": 2.75, "numerator": 11, "denominator": 4,
+                    "frame": null, "timecode": null
+                }
             }),
             &serde_json::json!({ "type": "scene_changes" }),
         ]
@@ -1212,7 +1248,10 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
     assert_eq!(
         value["rule_sets"][0]["failures"][0]["pattern"],
         serde_json::json!({
-            "onset": { "seconds": 0, "numerator": 0, "denominator": 30 },
+            "onset": {
+                "seconds": 0, "numerator": 0, "denominator": 30,
+                "frame": null, "timecode": null
+            },
             "shortest_period": {
                 "pixels": 9.9375,
                 "cycles_per_degree": 6.07,

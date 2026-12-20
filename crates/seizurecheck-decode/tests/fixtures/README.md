@@ -686,6 +686,14 @@ frames a second, so the field model refuses it. `damaged-sample-table-timing-24-
 `prores-field-patch-tff.mov` with the time-to-sample box timing 24 pictures where the sample
 size box holds 25, which no tool writes; seizurecheck refuses the file.
 
+Four files state the timecode of their first frame, each 4 s of MPEG-2 at 64 by 36 pixels whose
+whole frame flashes 4 times a second from 1 s to 3 s. `timecode-10h-flash.mxf` states
+10:00:00:00 at 25 frames a second for its material package, which FFmpeg reads as the file's
+timecode tag, and `timecode-10h-flash.mov` in a timecode track. `timecode-drop-frame-flash.mov`
+runs at 29.97 frames a second and states 00:00:59;00 in drop frame, so its count passes a minute
+in which two labels are left out. `timecode-gop-flash.ts` states 10:00:00:00 only in the group of
+pictures headers of its MPEG-2 video, which the decoder hands out as a tag of the first frame.
+
 Five files lay out their sample tables as cameras, phones, editors and DASH packagers do, and
 must open past seizurecheck's reading of those tables: `sample-table-beside-timecode-and-audio.mov`,
 H.264 with a timecode track and two PCM audio tracks; `sample-table-variable-rate-turned-with-audio.mp4`,

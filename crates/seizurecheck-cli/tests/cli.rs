@@ -3004,6 +3004,7 @@ fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
     assert_eq!(report["presentation"]["samples"], 36);
     assert_eq!(stopped["at"]["numerator"], 64_800);
     assert_eq!(stopped["at"]["denominator"], 90_000);
+    assert_eq!(stopped["at"]["frame"], 18);
     assert_eq!(
         stopped["reason"],
         "the field model cannot prove the exact time of each picture (a packet of the video holds \

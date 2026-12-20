@@ -520,11 +520,14 @@ The program:
 - [ADR 0430](adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md):
   the reports and the summary state the frame count, the frame rate on whose grid every frame
   sits, the scan, the codec and the container
+- [ADR 0437](adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md): a
+  time in the reports gives its frame number on the grid of the frame rate and the timecode the
+  file's start timecode counts to, and `--from` and `--to` take a timecode or a frame number
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
-  narrowed by ADR 0355, ADR 0362 and ADR 0409
+  narrowed by ADR 0355, ADR 0362, ADR 0409 and ADR 0437
 - [ADR 0409](adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md): a range that ends
   after the end of the file checks to the end and states the end of the file, while a range that
   starts after it still gets no verdict

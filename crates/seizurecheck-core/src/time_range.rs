@@ -129,12 +129,15 @@ impl Ord for Seconds {
 }
 
 /// The part of a video an analysis reports on: the frames whose time, from
-/// the first frame of the video, is at least `from` and at most `to`. A
-/// range without `to` goes on to the end of the video.
+/// the first frame of the video, is at least `from` and at most `to`, or
+/// before `to` for a range [without its end](Self::without_its_end). A range
+/// without `to` goes on to the end of the video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeRange {
     from: Seconds,
     to: Option<Seconds>,
+    /// Whether a frame shown at `to` lies after the range.
+    open_end: bool,
 }
 
 /// Why a time range can't be analysed.
@@ -169,7 +172,11 @@ impl TimeRange {
         match to.map(|to| to.cmp(&from)) {
             Some(Ordering::Equal) => Err(TimeRangeError::Empty),
             Some(Ordering::Less) => Err(TimeRangeError::Reversed),
-            _ => Ok(Self { from, to }),
+            _ => Ok(Self {
+                from,
+                to,
+                open_end: false,
+            }),
         }
     }
 
@@ -185,10 +192,24 @@ impl TimeRange {
         self.to
     }
 
+    /// The same range without the moment `to` itself: a frame shown at `to`
+    /// lies after it. A range that ends where the next frame's times begin
+    /// leaves that frame out.
+    #[must_use]
+    pub const fn without_its_end(self) -> Self {
+        Self {
+            open_end: true,
+            ..self
+        }
+    }
+
     /// Whether a frame shown at `time` is in the range.
     #[must_use]
     pub fn holds(self, time: Seconds) -> bool {
-        time >= self.from && self.to.is_none_or(|to| time <= to)
+        time >= self.from
+            && self
+                .to
+                .is_none_or(|to| if self.open_end { time < to } else { time <= to })
     }
 }
 

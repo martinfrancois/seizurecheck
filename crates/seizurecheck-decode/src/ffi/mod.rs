@@ -297,6 +297,9 @@ pub(crate) struct StreamFacts {
     pub(crate) container_crop: Option<Crop>,
     /// The brand of an ISO base media file, for example `avis` for an AVIF image sequence.
     pub(crate) major_brand: Option<String>,
+    /// The start timecode the container states for the stream, as FFmpeg's readers write it,
+    /// such as `10:00:00:00`.
+    pub(crate) timecode: Option<String>,
 }
 
 /// What FFmpeg says about one decoded frame.
@@ -2565,7 +2568,32 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         display_matrix: display_matrix(&parameters),
         container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
+        timecode: stated_timecode(input, stream),
     }
+}
+
+/// The start timecode the container states for `stream`: the `timecode` tag of the stream, else
+/// of the file, else of a data stream such as the `tmcd` track of a MOV file. FFmpeg's MXF reader
+/// tags the file with the timecode of the material package, and its MOV and MP4 reader tags the
+/// video stream and the timecode track. Why:
+/// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
+fn stated_timecode(
+    input: &format::context::Input,
+    stream: &format::stream::Stream,
+) -> Option<String> {
+    timecode_tag(&stream.metadata())
+        .or_else(|| timecode_tag(&input.metadata()))
+        .or_else(|| {
+            input
+                .streams()
+                .filter(|other| other.parameters().medium() == media::Type::Data)
+                .find_map(|other| timecode_tag(&other.metadata()))
+        })
+}
+
+/// The `timecode` tag of a stream, a file or a frame.
+fn timecode_tag(metadata: &ffmpeg::DictionaryRef<'_>) -> Option<String> {
+    metadata.get("timecode").map(str::to_owned)
 }
 
 /// How many frames of the video stream, the `stream`th, the data packets of an ASF file hold,
@@ -3370,6 +3398,12 @@ impl Picture {
     /// What FFmpeg says about the frame.
     pub(crate) fn facts(&self) -> &FrameFacts {
         &self.facts
+    }
+
+    /// The timecode the decoder read for the frame from the stream, such as the time code of an
+    /// MPEG-2 group of pictures header that starts with it.
+    pub(crate) fn timecode(&self) -> Option<String> {
+        timecode_tag(&self.frame.metadata())
     }
 
     /// The frame at the time the edit list shows it.

@@ -19,6 +19,7 @@ mod stills;
 mod summary;
 mod terminal;
 mod time_range;
+mod timecode;
 
 use std::io::Write as _;
 use std::panic::{self, UnwindSafe};

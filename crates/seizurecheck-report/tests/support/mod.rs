@@ -47,6 +47,7 @@ pub fn video() -> Video {
         codec: "h264".to_owned(),
         container: "mov,mp4,m4a,3gp,3g2,mj2".to_owned(),
         stream: 0,
+        timecode: None,
         colour: ColourDescription {
             primaries: "bt709".to_owned(),
             transfer: "bt709".to_owned(),

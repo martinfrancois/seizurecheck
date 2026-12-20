@@ -219,6 +219,30 @@ struct Rows {
     left_out: bool,
 }
 
+/// The paragraphs of a failure's row: what failed, the timecodes and frames it spans, and the
+/// motion note.
+fn failure_paragraphs(
+    failure: &seizurecheck_report::Failure,
+    words_width: usize,
+    html_report: bool,
+) -> Vec<Vec<String>> {
+    let mut paragraphs = vec![values(&failure.in_brief_words(), words_width)];
+    paragraphs.extend(
+        failure
+            .frames_in_words()
+            .map(|frames| values(&frames, words_width)),
+    );
+    if let Some(share) = failure.balanced_transitions_in_words() {
+        let note = if html_report {
+            MOTION_OR_FLASHING
+        } else {
+            MOTION_OR_FLASHING_WITHOUT_REPORT
+        };
+        paragraphs.push(atoms(&format!("{share}: {note}")));
+    }
+    paragraphs
+}
+
 /// One block per rule set: its symbol, short name and verdict word, then for a fail the time
 /// span of its first failure and what failed, and under that each warning, the spans and the
 /// words each in a column of their own. `html_report` says whether a report was written to hold
@@ -287,15 +311,7 @@ fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
             rows.lines.extend(lines);
         };
         for failure in shown_failures(result) {
-            let mut paragraphs = vec![values(&failure.in_brief_words(), words_width)];
-            if let Some(share) = failure.balanced_transitions_in_words() {
-                let note = if html_report {
-                    MOTION_OR_FLASHING
-                } else {
-                    MOTION_OR_FLASHING_WITHOUT_REPORT
-                };
-                paragraphs.push(atoms(&format!("{share}: {note}")));
-            }
+            let mut paragraphs = failure_paragraphs(failure, words_width, html_report);
             if more > 0
                 && let Some(last) = paragraphs.last_mut()
             {
@@ -307,10 +323,13 @@ fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
             row(span(failure.start, failure.end), paragraphs);
         }
         for warning in &result.warnings {
-            row(
-                span(warning.start, warning.end),
-                vec![atoms(&warning.in_brief_words())],
+            let mut paragraphs = vec![atoms(&warning.in_brief_words())];
+            paragraphs.extend(
+                warning
+                    .frames_in_words()
+                    .map(|frames| values(&frames, words_width)),
             );
+            row(span(warning.start, warning.end), paragraphs);
         }
         if let Some(head) = head {
             rows.lines.push(head);
