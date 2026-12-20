@@ -135,6 +135,11 @@ const AVI: &str = "avi";
 
 /// FFmpeg's name for the reader of MXF files.
 pub(crate) const MXF: &str = "mxf";
+/// FFmpeg's name for the reader of Matroska and `WebM` files.
+const MATROSKA: &str = "matroska,webm";
+/// The largest number above or below the line of the rate FFmpeg's Matroska reader works out
+/// from a track's frame duration (`mkv_parse_video` in `libavformat/matroskadec.c`).
+const MATROSKA_RATE_TERMS: i64 = 30_000;
 /// FFmpeg's name for the reader of an MPEG transport stream.
 const MPEG_TS: &str = "mpegts";
 const MPEG_PS: &str = "mpeg";
@@ -2902,6 +2907,10 @@ fn stream_facts(
         stream.avg_frame_rate().denominator(),
     ));
     let base = Rational::new((stream.rate().numerator(), stream.rate().denominator()));
+    let time_base = Rational::new((
+        stream.time_base().numerator(),
+        stream.time_base().denominator(),
+    ));
     let timed_by_the_frame_rate = TIMED_BY_THE_FRAME_RATE.contains(&container.as_str());
     let length_unstated = LENGTH_UNSTATED.contains(&container.as_str());
     // FFmpeg's readers of elementary streams state 25 frames per second for every stream
@@ -2921,6 +2930,13 @@ fn stream_facts(
         // count 60,000 frames per second. Why:
         // `docs/adr/0439-a-raw-dv-file-has-the-frame-rate-ffmpeg-finds-on-its-frames.md`.
         (base, base)
+    } else if let Some(stated) = approximated_codec_rate(
+        &container,
+        average,
+        codec_frame_rate(&parameters),
+        time_base,
+    ) {
+        (Some(stated), Some(stated))
     } else {
         (average, base)
     };
@@ -2929,10 +2945,7 @@ fn stream_facts(
         codec: parameters.id().name().to_owned(),
         stream: stream.index(),
         video_streams: input.streams().filter(is_real_video).count(),
-        time_base: Rational::new((
-            stream.time_base().numerator(),
-            stream.time_base().denominator(),
-        )),
+        time_base,
         frame_rate,
         base_frame_rate,
         timed_by_the_frame_rate,
@@ -2947,6 +2960,74 @@ fn stream_facts(
         container_colours: None,
         timecode: stated_timecode(input, stream),
     }
+}
+
+/// The rate the headers of the stream's codec state, when the rate FFmpeg states for the stream
+/// is FFmpeg's approximation of it. `None` when the codec states no rate or the same one, and in
+/// any container but these two:
+///
+/// - Matroska stores a frame duration in whole nanoseconds, which FFmpeg's writer cuts off
+///   (`mkv_write_default_duration` in `libavformat/matroskaenc.c`) and other writers may round
+///   up. FFmpeg's reader states one second over it as a fraction with no term above 30,000
+///   (`mkv_parse_video` in `libavformat/matroskadec.c`), so 120,000/1,001 comes back as
+///   29,011/242 and 60,000/1,001 as 19,001/317. The codec's rate counts when one of its two
+///   durations reduces to the stated rate.
+/// - MXF states an edit rate, which FFmpeg's reader makes the stream's time base, and leaves the
+///   average of an H.264 track to `avformat_find_stream_info`. That moves its guess to a rate of
+///   its list of common ones within 1% (`get_std_framerate` in `libavformat/demux.c`), which has
+///   120 but not 120,000/1,001. The codec's rate counts
+///   when it is the edit rate and the stated rate is neither the edit rate nor twice it, the rate
+///   FFmpeg's reader states for a track of one field per edit unit.
+///
+/// Why: `docs/adr/0446-a-rate-ffmpeg-approximated-takes-the-rate-the-codec-states.md`.
+fn approximated_codec_rate(
+    container: &str,
+    average: Option<Rational>,
+    codec: Option<Rational>,
+    time_base: Option<Rational>,
+) -> Option<Rational> {
+    let (average, codec) = (average?, codec?);
+    if same_ratio(average, codec) {
+        return None;
+    }
+    let approximated = match container {
+        MATROSKA => reduces_in_matroska(codec, average),
+        MXF => time_base.is_some_and(|base| {
+            let edit_rate = Rational {
+                numerator: base.denominator,
+                denominator: base.numerator,
+            };
+            let fields = Rational {
+                numerator: edit_rate.numerator.saturating_mul(2),
+                denominator: edit_rate.denominator,
+            };
+            same_ratio(codec, edit_rate) && !same_ratio(average, fields)
+        }),
+        _ => false,
+    };
+    approximated.then_some(codec)
+}
+
+/// Whether FFmpeg's Matroska reader states `stated` for a track whose frames last one frame of
+/// `rate`, stored in whole nanoseconds cut off or rounded up.
+fn reduces_in_matroska(rate: Rational, stated: Rational) -> bool {
+    let nanoseconds = 1_000_000_000_i64 * i64::from(rate.denominator);
+    let cut_off = nanoseconds / i64::from(rate.numerator);
+    let rounded_up = cut_off + i64::from(nanoseconds % i64::from(rate.numerator) != 0);
+    [cut_off, rounded_up].into_iter().any(|duration| {
+        let (mut numerator, mut denominator) = (0, 0);
+        // SAFETY: `av_reduce` writes the two integers it is given and reads nothing else.
+        unsafe {
+            sys::av_reduce(
+                &raw mut numerator,
+                &raw mut denominator,
+                1_000_000_000,
+                duration,
+                MATROSKA_RATE_TERMS,
+            );
+        }
+        Rational::new((numerator, denominator)) == Some(stated)
+    })
 }
 
 /// The start timecode the container states for `stream`: the `timecode` tag of the stream, else
@@ -3920,6 +4001,71 @@ pub(crate) fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rate(numerator: i32, denominator: i32) -> Option<Rational> {
+        Rational::new((numerator, denominator))
+    }
+
+    #[test]
+    fn a_matroska_rate_reduced_from_the_codec_s_rate_takes_the_codec_s_rate() {
+        // FFmpeg's writer stores 1,001/120,000 s as 8,341,666 ns, and its reader states one
+        // second over that as 29,011/242, its nearest fraction with no term above 30,000.
+        // 8,341,667 ns, the duration rounded up, reduces to the same fraction.
+        assert_eq!(
+            approximated_codec_rate(MATROSKA, rate(29_011, 242), rate(120_000, 1001), None),
+            rate(120_000, 1001)
+        );
+        // 1,001/60,000 s is 16,683,333 ns cut off and 16,683,334 ns rounded up, which FFmpeg's
+        // reader states as 19,001/317 and 21,998/367.
+        for average in [rate(19_001, 317), rate(21_998, 367)] {
+            assert_eq!(
+                approximated_codec_rate(MATROSKA, average, rate(60_000, 1001), None),
+                rate(60_000, 1001)
+            );
+        }
+    }
+
+    #[test]
+    fn an_mxf_rate_ffmpeg_rounded_takes_the_edit_rate_the_codec_states_too() {
+        // FFmpeg rounds 119.88 frames a second to 120, the nearest rate of its list.
+        assert_eq!(
+            approximated_codec_rate(MXF, rate(120, 1), rate(120_000, 1001), rate(1001, 120_000)),
+            rate(120_000, 1001)
+        );
+    }
+
+    #[test]
+    fn a_rate_the_codec_s_rate_does_not_explain_stays_as_ffmpeg_states_it() {
+        for (container, average, codec, time_base) in [
+            // The same rate.
+            (MATROSKA, rate(30_000, 1001), rate(30_000, 1001), None),
+            // Another rate: 25 frames a second are 40,000,000 ns, which FFmpeg states as 25.
+            (MATROSKA, rate(50, 1), rate(25, 1), None),
+            // 240,000/1,001 frames a second come back as 29,011/121, which no duration of
+            // 120,000/1,001 reduces to.
+            (MATROSKA, rate(29_011, 121), rate(120_000, 1001), None),
+            // A codec that states no rate, or no stated rate.
+            (MATROSKA, rate(29_011, 242), None, None),
+            (MATROSKA, None, rate(120_000, 1001), None),
+            // An edit rate the codec does not state.
+            (MXF, rate(120, 1), rate(120_000, 1001), rate(1, 120)),
+            // One field per edit unit: FFmpeg states twice the edit rate.
+            (MXF, rate(50, 1), rate(25, 1), rate(1, 25)),
+            // Another container.
+            (
+                "mov,mp4,m4a,3gp,3g2,mj2",
+                rate(29_011, 242),
+                rate(120_000, 1001),
+                rate(1, 120_000),
+            ),
+        ] {
+            assert_eq!(
+                approximated_codec_rate(container, average, codec, time_base),
+                None,
+                "{container} {average:?} {codec:?} {time_base:?}"
+            );
+        }
+    }
 
     #[test]
     fn retries_keep_every_timestamp_error_after_one_explanation() {
