@@ -112,8 +112,11 @@ const LENGTH_UNSTATED: [&str; 8] = [
     MPEG4_ELEMENTARY_STREAM,
     "mpegts",
     "mpeg",
-    "dv",
+    RAW_DV,
 ];
+
+/// FFmpeg's name for the reader of raw DV files.
+const RAW_DV: &str = "dv";
 
 /// FFmpeg's name for the reader of MPEG-4 Part 2 elementary streams, whose pictures state their
 /// own times.
@@ -2565,6 +2568,12 @@ fn stream_facts(
     } else if container == MPEG4_ELEMENTARY_STREAM {
         let stated = mpeg4::fixed_frame_rate(&extradata(&parameters));
         (stated, stated.or(base))
+    } else if container == RAW_DV {
+        // FFmpeg's raw DV reader states one over its time base of 1/60,000 s as the average
+        // rate (`dv_extract_video_info` in `libavformat/dv.c`), and the memory estimate would
+        // count 60,000 frames per second. Why:
+        // `docs/adr/0439-a-raw-dv-file-has-the-frame-rate-ffmpeg-finds-on-its-frames.md`.
+        (base, base)
     } else {
         (average, base)
     };

@@ -737,6 +737,9 @@ Platform, language and decoding:
 - [ADR 0216](adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md): an
   H.264, HEVC or AV1 elementary stream gets no verdict once one of its headers states no frame
   rate, and an AV1 elementary stream has the rate its sequence headers state
+- [ADR 0439](adr/0439-a-raw-dv-file-has-the-frame-rate-ffmpeg-finds-on-its-frames.md): a raw DV
+  file has FFmpeg's `r_frame_rate` as its frame rate, for DV25 25 or 30,000/1,001, in place of the
+  60,000 frames per second FFmpeg's reader states as its average
 - [ADR 0213](adr/0213-mpeg-1-video-in-an-avi-file-shows-each-frame-one-frame-period-after-the-one-before.md):
   each frame of MPEG-1 video in an AVI file starts one frame period after the one before, at the
   rate of its sequence header, and a file whose decoding times step by another length, or whose

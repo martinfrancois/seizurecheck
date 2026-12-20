@@ -1065,6 +1065,13 @@ user can do. Why:
 - **THEN** the frames give the verdict, "Note" says that the fields were not measured and why,
   and "Not checked" names flashes between the two fields of an interlaced frame
 
+#### Scenario: A raw DV file has the estimate of the same pictures in AVI
+
+- **WHEN** a user runs `seizurecheck --memory-mb 600` on a raw DV file of DV25 PAL, on an AVI file
+  of the same pictures, and on a raw DV file of DV25 NTSC
+- **THEN** standard error warns with about 0.6 GB and about 0.8 GB for both PAL files and about
+  0.5 GB and about 0.7 GB for the NTSC file, and each analysis starts
+
 ### Requirement: A warning when video that flashes over the frame may not fit
 
 When the estimate fits but a second estimate, from video that flashes over the whole frame, is

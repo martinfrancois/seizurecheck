@@ -390,6 +390,9 @@ for dv in dv25-pal:720x576:yuv420p dvcpro50-pal:720x576:yuv422p dvcprohd-1080:12
 done
 encode dv25-pal.dv yuv420p 64x32 1 -vf scale=720:576:flags=bitexact -pix_fmt yuv420p \
   -c:v dvvideo -f dv                                                            # dv
+# DV25 NTSC is 720 by 480 in 4:1:1 at 30,000/1,001 frames per second: a frame is 120,000 bytes.
+RATE=30000/1001 encode dv25-ntsc.dv yuv420p 64x32 1 -vf scale=720:480:flags=bitexact \
+  -pix_fmt yuv411p -c:v dvvideo -f dv                                           # dv
 encode theora.ogv yuv420p 64x32 3 -c:v libtheora -q:v 6 -f ogg                 # ogg
 # The first picture three times. The Theora encoder writes the second and third as packets
 # without data: each repeats the frame before.

@@ -548,6 +548,7 @@ fn dv_dvcpro50_and_dvcpro_hd_are_read_from_raw_dv_mov_and_avi() {
     let mov = "mov,mp4,m4a,3gp,3g2,mj2";
     let cases = [
         ("dv25-pal.dv", "dv", "yuv420p", (720, 576)),
+        ("dv25-ntsc.dv", "dv", "yuv411p", (720, 480)),
         ("dv25-pal.mov", mov, "yuv420p", (720, 576)),
         ("dv25-pal.avi", "avi", "yuv420p", (720, 576)),
         ("dvcpro50-pal.mov", mov, "yuv422p", (720, 576)),
@@ -573,6 +574,26 @@ fn dv_dvcpro50_and_dvcpro_hd_are_read_from_raw_dv_mov_and_avi() {
             .collect::<Result<Vec<_>, _>>()
             .unwrap_or_else(|error| panic!("{name} does not decode: {error}"));
         assert_eq!(decoded.len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn a_raw_dv_file_has_the_frame_rate_of_its_dv_system() {
+    // FFmpeg's raw DV reader states one over its time base of 1/60,000 s as the average rate.
+    // The frames of DV25 PAL are 1/25 s apart, those of DV25 NTSC 1,001/30,000 s.
+    let rate = |numerator, denominator| {
+        Some(Rational {
+            numerator,
+            denominator,
+        })
+    };
+    let cases = [
+        ("dv25-pal.dv", rate(25, 1)),
+        ("dv25-pal.avi", rate(25, 1)),
+        ("dv25-ntsc.dv", rate(30_000, 1001)),
+    ];
+    for (name, frame_rate) in cases {
+        assert_eq!(info(name).frame_rate, frame_rate, "{name}");
     }
 }
 
