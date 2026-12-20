@@ -40,5 +40,6 @@ The JSON field `red_transition` SHALL appear only for red flash failures.
 #### Scenario: No single pair
 
 - **WHEN** only the gradual count fails at the start, sampled transitions disagree,
-  the WCAG exemption for two small bursts just ended, or a requested range may have cut off the start
+  the WCAG exemption for two small bursts just ended, an ISO count fell below the upper bound
+  through expiry or a requested range may have cut off the start
 - **THEN** the reports describe the limitation without giving a guessed luminance

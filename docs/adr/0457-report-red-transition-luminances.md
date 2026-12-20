@@ -36,9 +36,10 @@ Chosen option: "Report the two luminances and keep the red test", because the st
 below give no threshold for excluding red flashes. A reference display's black level
 alone cannot establish one.
 
-At the start of a sampled failure, at least one admitted transition must have put the
-count over the limit, unless the start is clipped or the exemption for successive
-small bursts has just ended. Record the two colours only if all sampled candidates
+A sampled failure can begin without a new transition in its area. A time range can clip
+the start, or the exemption for successive small bursts can end. Under ISO, a patch held
+still after 130 changes can return to the plain area when the oldest change leaves the
+second. In those cases withhold the pair. Otherwise record the colours only if all sampled candidates
 on that frame agree, including candidates outside the failing window. Then the pair
 is the same whichever pixel crossed the limit. Keep the saturated red first whichever
 way the pixel changed. Measure both colours with that test's photometer. When two red

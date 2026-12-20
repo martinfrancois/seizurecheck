@@ -1170,3 +1170,31 @@ fn a_red_failure_with_two_different_pairs_does_not_pick_one() {
         Some(seizurecheck_core::analysis::RedTransition::NoCommonPair)
     );
 }
+
+#[test]
+fn an_unrelated_red_change_cannot_describe_a_failure_after_expiry() {
+    use crate::support::{layered, mask};
+    let video = layered(
+        (144, 1),
+        vec![
+            (
+                mask(16, 8, |x, _| x < 8),
+                toggling(GREY, RED, &(1..=130).collect::<Vec<_>>(), 150),
+            ),
+            (
+                mask(16, 8, |x, y| x == 15 && y == 7),
+                toggling(BLACK, RED, &[145], 150),
+            ),
+        ],
+    );
+    let analysis = analyse(&video, &[ISO_9241_391]);
+    let failure = analysis.results[0]
+        .failures
+        .iter()
+        .find(|f| f.kind == Red && f.start.frame == 145)
+        .expect("the held patch drops from 130 changes to 129");
+    assert_eq!(
+        failure.red_transition,
+        Some(seizurecheck_core::analysis::RedTransition::NoCommonPair)
+    );
+}

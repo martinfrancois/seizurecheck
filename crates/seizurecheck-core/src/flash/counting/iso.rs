@@ -5,9 +5,7 @@
 use std::collections::VecDeque;
 
 use super::{Counter, FlashArea, FrameNumber, RunReadings, STARTS};
-use crate::rule_set::{ISO_9241_391, ISO_UNCOUNTED_RUNS};
-
-const REQUIRED: usize = ISO_9241_391.luminance_flash.transition_limit() as usize + 1;
+use crate::rule_set::ISO_UNCOUNTED_RUNS;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Plain {
@@ -15,13 +13,18 @@ pub(super) struct Plain {
     counts: Vec<u32>,
     /// At most one run in a second can have started after a gap of a second.
     pause: Vec<FrameNumber>,
-    areas: [FlashArea; REQUIRED],
+    areas: Vec<FlashArea>,
+    paused: Vec<u64>,
+    /// Expiry alone can bring a pixel back below the upper bound.
+    reentered: bool,
 }
 
 impl Plain {
-    fn new(pixels: usize) -> Self {
+    fn new(pixels: usize, ring: usize) -> Self {
         Self {
             counts: vec![0; pixels],
+            areas: vec![FlashArea::default(); ring],
+            paused: vec![0; ring],
             pause: vec![0; pixels],
             ..Self::default()
         }
@@ -46,12 +49,15 @@ impl Plain {
 
     fn expire(&mut self, from: FrameNumber) -> bool {
         let mut expired = false;
+        self.reentered = false;
         while self.starts.front().is_some_and(|(n, _)| *n < from) {
             let (_, mask) = self.starts.pop_front().expect("a dated mask");
             expired |= !mask.is_empty();
             for (block, mut bits) in mask.into_iter().enumerate() {
                 while bits != 0 {
-                    self.counts[block * 64 + bits.trailing_zeros() as usize] -= 1;
+                    let count = &mut self.counts[block * 64 + bits.trailing_zeros() as usize];
+                    self.reentered |= *count == ISO_UNCOUNTED_RUNS;
+                    *count -= 1;
                     bits &= bits - 1;
                 }
             }
@@ -60,25 +66,35 @@ impl Plain {
     }
 
     fn measure(&mut self, width: usize, from: FrameNumber) {
-        let mut exact = [FlashArea::default(); REQUIRED];
-        let mut paused = [0_u64; REQUIRED];
+        let required = self.areas.len();
+        self.areas.fill(FlashArea::default());
+        self.paused.fill(0);
+        // Discounting the first run after a pause can move a count below
+        // the upper bound as well as below the lower one.
+        let mut back_under = 0;
         for (i, &count) in self.counts.iter().enumerate() {
+            if count == ISO_UNCOUNTED_RUNS && self.pause[i] >= from {
+                back_under += 1;
+            }
             if count == 0 || count >= ISO_UNCOUNTED_RUNS {
                 continue;
             }
-            let level = (count as usize).min(REQUIRED) - 1;
-            exact[level].include(
+            let level = (count as usize).min(required) - 1;
+            self.areas[level].include(
                 u32::try_from(i % width).expect("a column"),
                 u32::try_from(i / width).expect("a row"),
             );
-            if self.pause[i] >= from && count as usize <= REQUIRED {
-                paused[level] += 1;
+            if self.pause[i] >= from && count as usize <= required {
+                self.paused[level] += 1;
             }
         }
         let mut total = FlashArea::default();
-        for level in (0..REQUIRED).rev() {
-            total = total.join(exact[level]);
-            let kept = total.pixels - paused[level];
+        for level in (0..required).rev() {
+            total = total.join(self.areas[level]);
+            let mut kept = total.pixels - self.paused[level];
+            if level + 1 < ISO_UNCOUNTED_RUNS as usize {
+                kept += back_under;
+            }
             total.under = [total.pixels, kept, total.pixels, kept];
             self.areas[level] = total;
         }
@@ -113,7 +129,7 @@ impl Counter {
         if self.iso.is_none() {
             return;
         }
-        let mut plain = Plain::new(self.pixels);
+        let mut plain = Plain::new(self.pixels, self.ring);
         for i in 0..self.pixels {
             let slot = self.heads[self.representative(i)];
             if slot.head.frame() < from || slot.last.0 & 1 == 0 {
@@ -137,7 +153,7 @@ impl Counter {
         if self.iso.is_none() {
             return;
         }
-        let mut plain = Plain::new(self.pixels);
+        let mut plain = Plain::new(self.pixels, self.ring);
         let first = self.bs.iter().map(|b| b.cur_wf).min().expect("a band");
         let mut offset = 0;
         for band in &self.bs {
@@ -175,11 +191,32 @@ impl Counter {
         let mut updated = plain.expire(from);
         if changed {
             let first = plain.starts.front().map_or(now, |(n, _)| *n);
-            for i in 0..self.pixels {
-                let run = self.heads[self.representative(i)].head;
-                if run.frame() == now {
-                    updated = true;
-                    plain.start(i, first, now, run.started_after_a_pause());
+            let band_pixels = self.width as usize * crate::bands::BAND_ROWS;
+            for (band, rows) in self.heads.chunks(band_pixels).enumerate() {
+                if self
+                    .band_newest
+                    .get(band)
+                    .is_some_and(|dates| dates[0] < now)
+                {
+                    continue;
+                }
+                for (block, slots) in rows.chunks(super::RING_BLOCK).enumerate() {
+                    if self
+                        .block_newest
+                        .get(band)
+                        .is_some_and(|dates| dates[block] < now)
+                    {
+                        continue;
+                    }
+                    let base = band * band_pixels + block * super::RING_BLOCK;
+                    let uniform = self.uniform.get(band).is_some_and(|flags| flags[block]);
+                    for (index, slot) in slots.iter().enumerate() {
+                        let run = if uniform { slots[0].head } else { slot.head };
+                        if run.frame() == now {
+                            updated = true;
+                            plain.start(base + index, first, now, run.started_after_a_pause());
+                        }
+                    }
                 }
             }
         }
@@ -187,6 +224,11 @@ impl Counter {
             plain.measure(self.width as usize, from);
         }
         self.iso = Some(plain);
+    }
+
+    /// A sampled red failure can start with no change in its own area.
+    pub(crate) fn iso_reentered(&self) -> bool {
+        self.has_merged() && self.iso.as_ref().is_some_and(|plain| plain.reentered)
     }
 
     /// Select one complete area per reading. Adding areas or taking
@@ -206,5 +248,25 @@ impl Counter {
                 merged.pixels_under(reading).max(area.pixels_under(reading));
         }
         larger
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignoring_the_start_after_a_pause_can_bring_a_pixel_back_under_the_upper_bound() {
+        let mut plain = Plain::new(4, 7);
+        plain.counts.copy_from_slice(&[7, 129, 130, 131]);
+        plain.pause.fill(1);
+        plain.measure(4, 1);
+        assert_eq!(plain.areas[6].under, [2, 2, 2, 2]);
+        plain.pause[0] = 0;
+        plain.measure(4, 1);
+        assert_eq!(plain.areas[6].under, [2, 3, 2, 3]);
+        plain.pause.fill(0);
+        plain.measure(4, 1);
+        assert_eq!(plain.areas[6].under, [2, 2, 2, 2]);
     }
 }

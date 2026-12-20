@@ -327,7 +327,8 @@ the reports give no numbers.
 
 - `no_common_pair` means the sampled changes disagree or the analysis cannot tell which
   pair counts. For example, under WCAG a change elsewhere in the picture can end the
-  exemption for two small bursts.
+  exemption for two small bursts. Under ISO a patch can begin to fail while it stays
+  still, when the count falls from 130 changes to 129 as the oldest change expires.
 - `gradual_only` means only the count of gradual changes fails at the start. The analysis
   keeps no endpoint pair for these changes.
 - `range_start` means the failure reaches the first frame of the requested time range.

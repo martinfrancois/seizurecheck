@@ -294,3 +294,41 @@ fn the_balance_measurement_uses_the_area_that_failed() {
         assert_eq!(count.balanced, 0);
     }
 }
+
+#[test]
+fn iso_honours_a_custom_limit_of_four_flashes() {
+    use crate::support::analyse;
+    let mut rule = ISO_9241_391;
+    rule.luminance_flash.flash_limit = 4;
+    let result = analyse(&alternating_frames(144).definition(), &[rule]);
+    let failures = &result.results[0].failures;
+    assert_eq!(failures.len(), 1);
+    assert_eq!((failures[0].start.frame, failures[0].end.frame), (9, 129));
+}
+
+#[test]
+fn losing_early_starts_would_qualify_two_patches_together() {
+    use crate::support::{layered, mask, verdicts_at_milliseconds};
+    // A has 130 starts before B begins. Losing the first 20 on unpacking
+    // would make A and B each qualify in the plain count at frame 137.
+    let times: Vec<_> = (0..=20)
+        .map(|i| i * 25)
+        .chain((1..=118).map(|i| 500 + i * 4))
+        .collect();
+    for width in [63, 64] {
+        let patch = |x, changes: Vec<usize>| {
+            (
+                mask(width, 16, |column, _| (x..x + 12).contains(&column)),
+                toggling(BLACK, WHITE, &changes, times.len()),
+            )
+        };
+        let video = layered(
+            AT_MILLISECONDS,
+            vec![
+                patch(0, (1..=130).collect()),
+                patch(48, (131..=138).collect()),
+            ],
+        );
+        assert_eq!(verdicts_at_milliseconds(&video, &times)[3], Pass);
+    }
+}

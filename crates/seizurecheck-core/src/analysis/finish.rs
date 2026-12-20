@@ -37,7 +37,8 @@ fn in_order(
 }
 
 impl RedDetectionStage {
-    /// A newly failing sampled count needs an admitted transition. The
+    /// When a sampled failure can begin without a new transition,
+    /// the count has already marked the pair unavailable. The
     /// detector records a pair only when all candidates agree, including
     /// those outside the failing window. See ADR 0457.
     fn describe_start(

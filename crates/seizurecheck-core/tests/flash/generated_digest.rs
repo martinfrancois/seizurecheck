@@ -177,7 +177,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "e6422df009a1545080d7e277700ad86a2b2c43b1a1f333cf9c886be1715e9e0e",
+        "d8cae75fae22a9f070d96ced6f6090e9ab5dd21dfb876169443c266b9f0c1120",
     ),
     (
         Case {
@@ -194,7 +194,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "14ec90036ee2f222fcd646d0fd257cfd8f86ffa7ad0a91038f29e2e7667fbfd4",
+        "4554fa3561b9c5455f205c0cbeebd23b23e7f810aceec881979e23db6761fcad",
     ),
     (
         Case {
@@ -270,8 +270,8 @@ const PINNED: [(Case, &str); 7] = [
 /// They show that the pattern check changed no flash result here either.
 const FLASH_PART: [&str; 7] = [
     "fcb5912fb47a643241a74aec248097606ea582a3e27980fc92ecf5961947f8b5",
-    "cd49047166750931fa25181851e9689a4f482e392ba566f99654aa62cf6364d8",
-    "9957e4cabeca435006c4901c04fe97c1e3ef1e02193afad1758b315ae8968b34",
+    "c5de6351ec04a40c62fef455f26aad20f74d6f635b2e2291361b9b22e6b969cd",
+    "c0722615139f24f6845c73e8820b9753df3f92817970a74f0b467b5ddea48a90",
     "241faa60098d2cc9c68811a2666c5ad58b66daf08f4f2b75a11953bd1e95bf64",
     "f6a8209b1806be141addd21368e397d130143a63588d622c202ba9f0905c0a72",
     "5cdadff322f5b5e344f9e31c4db10847049e1f827c97db4dd5684f4e6146aced",

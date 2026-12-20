@@ -49,7 +49,11 @@ The onset counts even if later windows contain 65 or more flashes. A still secon
 alternation gives a complete rolling second with four flashes before the next flash
 arrives. Extending the recording cannot erase that interval. The
 [ballot checklist](https://github.com/martinfrancois/seizurecheck/issues/821) asks for
-worked examples in F8 through F12.
+worked examples in F8 through F13.
+
+A held picture can also begin to fail when the oldest change leaves the second and the
+count drops from 130 to 129. The reading that ignores a start after a pause can make
+the same difference. Test both bounds again for that reading.
 
 ### Consequences
 

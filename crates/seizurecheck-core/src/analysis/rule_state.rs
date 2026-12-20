@@ -998,7 +998,11 @@ impl RuleState {
             let runs = self.runs_over_the_flash_limit();
             let lenient = self.lenient_flash_failure(state.kind, area, runs, frame);
             let balanced = frame.balanced();
-            found.failure(arrival.at, over, region_pixels, balanced, lenient)
+            let mut failure = found.failure(arrival.at, over, region_pixels, balanced, lenient);
+            if state.kind == FlashKind::Red && frame.stage.counter.iso_reentered() {
+                failure.red_transition = Some(super::RedTransition::NoCommonPair);
+            }
+            failure
         });
         // The area of the first synchronized reading that has one stands.
         let synchronized = state
