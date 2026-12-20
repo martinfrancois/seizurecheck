@@ -231,6 +231,9 @@ pub(crate) struct SmallBursts {
     uncovered_through: FrameNumber,
     last_gradual: FrameNumber,
     within_limit: bool,
+    /// A failure just after the exemption ends can come from an earlier
+    /// count even if an unrelated pixel changes now. See ADR 0457.
+    pub(crate) previously_within_limit: bool,
 }
 
 impl SmallBursts {
@@ -248,6 +251,7 @@ impl SmallBursts {
             uncovered_through: 0,
             last_gradual: 0,
             within_limit: true,
+            previously_within_limit: true,
         }
     }
 
@@ -331,6 +335,7 @@ impl SmallBursts {
                 self.changes.push_back((number, bounds));
             }
         }
+        self.previously_within_limit = self.within_limit;
         self.within_limit = self.uncovered_through < window_from && self.fit_two_rectangles();
     }
 

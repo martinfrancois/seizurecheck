@@ -1576,8 +1576,7 @@ impl Analyzer {
                                                 rr,
                                                 rf,
                                             );
-                                            red_detected[ri].any |= found.any;
-                                            red_detected[ri].against_black |= found.against_black;
+                                            red_detected[ri].include(found);
                                         }
                                     }
                                     BatchRedSlice::RedShare8 { .. } => {
@@ -2190,7 +2189,7 @@ impl Analyzer {
                                     );
                                     red::Detected {
                                         any,
-                                        against_black: false,
+                                        ..red::Detected::default()
                                     }
                                 }
                                 BatchRedSlice::RedShare8 {
@@ -2222,7 +2221,7 @@ impl Analyzer {
                                     );
                                     red::Detected {
                                         any,
-                                        against_black: false,
+                                        ..red::Detected::default()
                                     }
                                 }
                                 BatchRedSlice::Sampled => {
@@ -2267,8 +2266,7 @@ impl Analyzer {
                                     }
                                 }
                             };
-                            red_detected[ri].any |= found.any;
-                            red_detected[ri].against_black |= found.against_black;
+                            red_detected[ri].include(found);
                         }
 
                         // Luminance detectors (`long` + `short`) on this sub-strip.
@@ -2553,7 +2551,7 @@ impl Analyzer {
             let mut det_band_gradual = vec![false; num_bands];
             let mut red_band_any = vec![vec![false; num_bands]; num_reds];
             let mut red_total_counts = vec![[0_usize; 2]; num_reds];
-            let mut red_against_black = vec![false; num_reds];
+            let mut red_summary = vec![red::Detected::default(); num_reds];
             let mut count_records: Vec<Vec<(usize, Recorded)>> =
                 (0..num_counts).map(|_| Vec::new()).collect();
             let mut near_totals = vec![FlashArea::default(); num_counts];
@@ -2602,7 +2600,7 @@ impl Analyzer {
                 det_band_gradual[band_idx] = bo.det_gradual;
                 for ri in 0..num_reds {
                     red_band_any[ri][band_idx] = bo.red_detected[ri].any;
-                    red_against_black[ri] |= bo.red_detected[ri].against_black;
+                    red_summary[ri].include(bo.red_detected[ri]);
                     red_total_counts[ri][0] += bo.red_counts[ri][0];
                     red_total_counts[ri][1] += bo.red_counts[ri][1];
                     if !bo.sparse_red[ri].is_empty() {
@@ -2671,7 +2669,7 @@ impl Analyzer {
                 stage.band_any = core::mem::take(&mut red_band_any[ri]);
                 stage.transition_count = red_total_counts[ri][0] + red_total_counts[ri][1];
                 stage.dir_counts = plan.red_needs_count[ri].then_some(red_total_counts[ri]);
-                stage.against_black |= red_against_black[ri];
+                stage.record_summary(number, red_summary[ri]);
             }
 
             // Apply per-frame Counter records and histogram updates.

@@ -15,6 +15,8 @@ pub(super) struct Plain {
     pause: Vec<FrameNumber>,
     areas: Vec<FlashArea>,
     paused: Vec<u64>,
+    /// Expiry alone can bring a pixel back below the upper bound.
+    reentered: bool,
 }
 
 impl Plain {
@@ -45,14 +47,29 @@ impl Plain {
         }
     }
 
-    fn expire(&mut self, from: FrameNumber) -> bool {
+    fn expire(&mut self, from: FrameNumber, replaced: impl Fn(usize) -> bool) -> bool {
         let mut expired = false;
+        self.reentered = false;
         while self.starts.front().is_some_and(|(n, _)| *n < from) {
             let (_, mask) = self.starts.pop_front().expect("a dated mask");
             expired |= !mask.is_empty();
             for (block, mut bits) in mask.into_iter().enumerate() {
                 while bits != 0 {
-                    self.counts[block * 64 + bits.trailing_zeros() as usize] -= 1;
+                    let pixel = block * 64 + bits.trailing_zeros() as usize;
+                    let count = &mut self.counts[pixel];
+                    if !self.reentered && *count == ISO_UNCOUNTED_RUNS {
+                        // A new start can replace only one expired start.
+                        // A gap can expire several on the same pixel.
+                        self.reentered = !replaced(pixel)
+                            || self.starts.iter().take_while(|(date, _)| *date < from).any(
+                                |(_, later)| {
+                                    later
+                                        .get(block)
+                                        .is_some_and(|word| word & (1 << (pixel % 64)) != 0)
+                                },
+                            );
+                    }
+                    *count -= 1;
                     bits &= bits - 1;
                 }
             }
@@ -188,7 +205,11 @@ impl Counter {
         let Some(mut plain) = self.iso.take() else {
             return;
         };
-        let mut updated = plain.expire(from);
+        // The ring already includes this frame. A new start on the same
+        // pixel can replace an expired one without falling below 130.
+        let mut updated = plain.expire(from, |i| {
+            changed && self.heads[self.representative(i)].head.frame() == now
+        });
         if changed {
             let first = plain.starts.front().map_or(now, |(n, _)| *n);
             let band_pixels = self.width as usize * crate::bands::BAND_ROWS;
@@ -224,6 +245,11 @@ impl Counter {
             plain.measure(self.width as usize, from);
         }
         self.iso = Some(plain);
+    }
+
+    /// A sampled red failure can start with no change in its own area.
+    pub(crate) fn iso_reentered(&self) -> bool {
+        self.has_merged() && self.iso.as_ref().is_some_and(|plain| plain.reentered)
     }
 
     /// Select one complete area per reading. Adding areas or taking
