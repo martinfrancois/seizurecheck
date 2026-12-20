@@ -756,7 +756,7 @@ correction. Incomplete analysis SHALL NOT count as a complete pass.
 
 - **WHEN** the 334 videos of the seventeen sets are analysed
 - **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 each agree with 131 of 138 lists, WCAG 2.3.1
-  with 48 of 52 and the Trace Center 2024 proposal with 166 of 176
+  with 52 of 52 and the Trace Center 2024 proposal with 166 of 176
 - **AND** accepting a source conflict does not increase those literal agreement counts
 
 #### Scenario: Demonstrable source conflict

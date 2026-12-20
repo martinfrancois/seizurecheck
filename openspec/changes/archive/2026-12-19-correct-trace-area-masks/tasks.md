@@ -1,0 +1,5 @@
+- [x] Verify the upstream masks and reproduce the old digests.
+- [x] Generate the corrected frame and video digests independently.
+- [x] Remove the stale exceptions and update the exact counts.
+- [x] Check the result digests and record the verdicts.
+- [x] Verify the CLI sample and reconcile the reference documentation.

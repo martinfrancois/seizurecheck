@@ -29,10 +29,6 @@ const SETS: [&str; 4] = [
     "trace24_30fps_01",
 ];
 
-/// Videos whose listed verdict the analysis does not meet, for reasons the core's Trace tests
-/// give. The sample skips them.
-const NOT_MET: [(&str, &str); 1] = [("wcagc_30fps_area01", "f011f014")];
-
 /// Delay of the last frame in ticks of 1/30 s: its own 1/30 s plus a 5 s hold (150/30 s).
 const LAST_FRAME_HOLD_TICKS: u16 = 151;
 
@@ -101,7 +97,6 @@ fn sample(media: &TraceMedia) -> Vec<&TraceTest> {
             let test = media
                 .tests()
                 .filter(|test| test.set() == set && test.expected().verdict() == wanted)
-                .filter(|test| !NOT_MET.contains(&(test.set(), test.name())))
                 .find(|test| ends_as_it_starts(media, test))
                 .unwrap_or_else(|| panic!("{set} has no {wanted:?} video that ends as it starts"));
             sample.push(test);

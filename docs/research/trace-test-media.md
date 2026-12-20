@@ -5,10 +5,13 @@ results, where they contradict themselves, and how far a prototype of seizureche
 [analysis model](../architecture/analysis-model.md) agrees with them.
 
 - Media: [traceRERC/pse-test-media](https://github.com/traceRERC/pse-test-media), BSD-3-Clause,
-  read at commit `ef78542aad496827f25064f57aaf13d6a741ba75` of 2026-09-09.
+  read at [ef78542](https://github.com/traceRERC/pse-test-media/commit/ef78542aad496827f25064f57aaf13d6a741ba75)
+  of 2026-09-09.
 - Proposal text: [traceRERC/pseGuidelines](https://github.com/traceRERC/pseGuidelines),
   CC BY 4.0, read at commit `48d0c20f22a3333f64f444159b52c8c9eb097c71` of 2024-12-17.
-- Read on 2026-11-13. Every number on this page is from those two commits.
+- The prototype used those sources on 2026-11-13. The [current agreement table](#agreement-of-the-chosen-model)
+  uses [Trace's corrected masks](../reference-set/trace-disagreements.md#corrected-wcag-masks)
+  from [fad3a64](https://github.com/traceRERC/pse-test-media/commit/fad3a64250bc3f09df107e726fdf88dd121b0ff5).
 - seizurecheck keeps a copy of the definitions, lists, masks and patterns in
   `crates/seizurecheck-testgen/vendor/`
   ([ADR 0040](../adr/0040-vendor-the-trace-center-test-definitions.md)) and renders them in Rust
@@ -174,14 +177,15 @@ Other defects in the objects: the key `itu_r1702_4` matches no published edition
   `f011cr013a_f007cr013` are listed as passing on count. `cr013alt` moves the first pulse from
   frame 11 to frame 14 and leaves the rest, so its first seven transitions span 27 frames instead
   of 30, on an area above 25% of a window (26.6% and 26.5%). Both videos fail on count.
-- **WCAG masks `f011` and `f012`.** `f011_on_341x256` has 21,282 pixels and `f012_on_341x256`
-  21,402. A quarter of a 341 x 256 window is 21,824. Both masks fit in a box of 338 x 252 pixels, of
-  which they fill 24.99% and 25.13%. The four videos built on them, `wcagc_30fps_area01/f011f014`,
+- **WCAG masks `f011` and `f012` before the correction.** `f011_on_341x256` has 21,282 pixels and
+  `f012_on_341x256` 21,402. A quarter of a 341 x 256 window is 21,824. Both masks fit in a box of
+  338 x 252 pixels, of which they fill 24.99% and 25.13%. The four videos built on them,
+  `wcagc_30fps_area01/f011f014`,
   `area02/f012fr014`, `area03/f011f005` and `area03/f012fr013`, are listed as failing and stay below
   the limit at 24.38% and 24.52%. The counts are the pixels whose alpha is not 0 in
   `f011_on_341x256_fhd.png` and `f012_on_341x256_fhd.png` under
-  `crates/seizurecheck-testgen/vendor/pse-test-media/area_patterns/25pct_341x256/`, at the vendored
-  commit; `a011_on_341x256_fhd.png` there, which the lists mark as passing, has the same 21,282
+  [the original mask directory](https://github.com/traceRERC/pse-test-media/tree/ef78542aad496827f25064f57aaf13d6a741ba75/area_patterns/25pct_341x256).
+  `a011_on_341x256_fhd.png` there, which the lists mark as passing, has the same 21,282
   pixels as `f011`, spread over a box of 383 x 257.
 
 ### Lists that pass a change over two frames
@@ -283,7 +287,7 @@ exists, so the tables below can't be run again. seizurecheck itself holds the fi
 `agreement_per_set` in `crates/seizurecheck-core/tests/flash/trace.rs` asserts the same agreement
 per set, apart from the scene set, on every listed video run through `seizurecheck-core`, and
 `every_trace_expectation_is_met_or_listed_as_not_met` there fails when a video disagrees with its
-list other than the 35 expectations of 21 videos in `NOT_MET`, or when one of those starts to
+list other than the 31 expectations of 17 videos in `NOT_MET`, or when one of those starts to
 agree. The table shows the agreement of the code of today. The candidate rules were measured on
 the prototype alone, before twelve videos with a change over two frames were listed as not met. The nearest values to each limit
 come from Trace's definitions, which are in the repository.
@@ -305,9 +309,9 @@ its cause.
 | `broadcast_30fps_inf02` | ITU-R, Ofcom, ISO | 10 | 9 | `f003tf01_f005ico01`: wrong background in the definition |
 | `broadcast_30fps_red01` | ITU-R, Ofcom, ISO | 18 | 18 | |
 | `broadcast_30fps_red02` | ITU-R, Ofcom, ISO | 30 | 30 | |
-| `wcagc_30fps_area01` | WCAG | 12 | 11 | `f011f014`: mask below 25% |
-| `wcagc_30fps_area02` | WCAG | 12 | 11 | `f012fr014`: mask below 25% |
-| `wcagc_30fps_area03` | WCAG | 12 | 10 | `f011f005`, `f012fr013`: masks below 25% |
+| `wcagc_30fps_area01` | WCAG | 12 | 12 | |
+| `wcagc_30fps_area02` | WCAG | 12 | 12 | |
+| `wcagc_30fps_area03` | WCAG | 12 | 12 | |
 | `trace24_30fps_01` | Trace 2024 | 54 | 50 | `f003l032`, `f005y031`, `f011l038`, `f012y035`: a change over two frames |
 | `trace24_30fps_area_combo01` | Trace 2024 | 20 | 20 | |
 | `trace24_30fps_combo01` | Trace 2024 | 14 | 12 | `f003_001p`, `f010_001p`: a red change over two frames |
@@ -317,15 +321,16 @@ its cause.
 | `trace24_30fps_sync01` | Trace 2024 | 8 | 6 | `05m70f007_05n30ff007`, `05m90f033_05n10f033`: rows swapped in the list |
 | `scene_30fps_0p1rl` | scene-change logic of NHK/JBA rule 2 with Trace's 0.1 threshold | 12 | 12 | |
 
-Totals: ITU-R 131 of 138, Ofcom 131 of 138, ISO 131 of 138, WCAG 48 of 52, Trace 2024 166 of 176.
+Totals: ITU-R 131 of 138, Ofcom 131 of 138, ISO 131 of 138, WCAG 52 of 52, Trace 2024 166 of 176.
 ITU-R, Ofcom and ISO give the same result on every definition, because for 8-bit sRGB content at
-30 frames per second their rule sets differ in nothing that can show. Nine of the 21 disagreements
-are the errors in definitions, masks and lists described above; with those nine corrected the
-prototype agreed with every listed result. The other twelve are the changes over two frames,
-which the prototype did not count: it measured the 66 ms from the last frame at the old level and
-agreed with 137, 48 and 172.
+30 frames per second their rule sets differ in nothing that can show. Five of the 17 videos with
+disagreements have conflicts in the definitions or lists. The other twelve have changes over
+two frames.
 
 ### Candidate rules
+
+The prototype comparisons below use the original WCAG masks. With the nine original source
+conflicts corrected, the prototype agreed with every listed result.
 
 Each row changes one thing in the model the prototype had chosen and counts agreement again: 138
 broadcast expectations, 52 for WCAG, 176 for the Trace proposal. That model measured the 66 ms of
