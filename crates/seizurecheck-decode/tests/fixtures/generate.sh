@@ -46,6 +46,7 @@ if [ "${1:-}" != "--inside" ]; then
   # shellcheck disable=SC2016 # The container shell receives the package pins as arguments.
   exec "$engine" run --rm \
     --volume "$fixtures:/fixtures:z" \
+    --volume "$repo_root/crates/seizurecheck-cli/tests/support/icc:/icc:ro,z" \
     --volume "$sources:/sources:ro,z" \
     "$alpine_image" \
     sh -euc 'apk add --quiet --no-cache "$@" >&2
@@ -2599,6 +2600,21 @@ with_gama_chunks_at still.png 33 unproven-gama-of-1-over-1.8.png 55556
 with_gama_chunks_at apng-rgb-8.apng 33 unproven-two-gama-chunks.apng 55556 45455
 with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-1-over-2.2.apng 45455
 with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-zero.apng 0
+# Each header puts its colour description before the gamma of 2.2. Both ICC
+# profiles carry the name sRGB, but only Display P3 uses the sRGB curve.
+log apng-cicp-and-gama.apng
+png_chunk cICP "01 0d 00 01" |
+  with_chunks_at apng-gama-of-1-over-2.2.apng 33 "$media/apng-cicp-and-gama.apng"
+log apng-display-p3-and-gama.apng
+png_chunk iCCP "$(od -An -v -tx1 /icc/DisplayP3-v4.iccp)" |
+  with_chunks_at apng-gama-of-1-over-2.2.apng 33 "$media/apng-display-p3-and-gama.apng"
+log unproven-scrgb-and-gama.apng
+png_chunk iCCP "$(od -An -v -tx1 /icc/scRGB-v2.iccp)" |
+  with_chunks_at apng-gama-of-1-over-2.2.apng 33 "$media/unproven-scrgb-and-gama.apng"
+# The cICP chunk omits its range byte ahead of the recognised profile.
+log unproven-short-cicp-and-profile.apng
+png_chunk cICP "01 0d 00" |
+  with_chunks_at apng-display-p3-and-gama.apng 33 "$media/unproven-short-cicp-and-profile.apng"
 # A `gAMA` chunk of five bytes: 45,455 and one byte more. FFmpeg reads the first four, and
 # libpng passes over the chunk.
 log unproven-gama-chunk-of-five-bytes.apng

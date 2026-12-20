@@ -48,7 +48,7 @@ use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::orientation::DisplayMatrix;
 use crate::picture_metadata::{FieldCondition, Unproved};
-use crate::png::{AnimationGamma, ColourChunks, Gamma, StatedGamma};
+use crate::png::{AnimationHeader, ColourChunks, Gamma, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
@@ -979,7 +979,10 @@ enum PacketRule {
     },
     /// An animated PNG must have at most one `gAMA` chunk, of four bytes, before the data of
     /// its first frame.
-    Apng(AnimationGamma),
+    Apng {
+        header: AnimationHeader,
+        header_tags: Option<Tags>,
+    },
     /// The pictures of a Motion JPEG stream must all have the comment of the narrow range, or
     /// none.
     Mjpeg(RangeComments),
@@ -1121,7 +1124,10 @@ impl Source {
                 next_byte: 0,
             },
             codec::Id::PNG => PacketRule::Png(ColourChunks::default()),
-            codec::Id::APNG => PacketRule::Apng(AnimationGamma::new(&configuration)),
+            codec::Id::APNG => PacketRule::Apng {
+                header: AnimationHeader::new(&configuration),
+                header_tags: None,
+            },
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
             _ => PacketRule::Plain,
         };
@@ -1963,7 +1969,7 @@ impl Source {
                     .map_err(|mixed| mixed.to_string())
                     .and_then(|()| one_gamma(chunks.gamma()))
             }
-            PacketRule::Apng(gamma) => one_gamma(gamma.packet(data)),
+            PacketRule::Apng { header, .. } => one_gamma(header.packet(data)),
             PacketRule::Mjpeg(comments) => comments.packet(data).map_err(|mixed| mixed.to_string()),
             PacketRule::Theora => theora_frame_packet(data),
             PacketRule::Plain => Ok(()),
@@ -2083,10 +2089,40 @@ impl Source {
         }
         let stated = match &self.packet_rule {
             PacketRule::Png(chunks) | PacketRule::PngPipe { chunks, .. } => chunks.gamma(),
-            PacketRule::Apng(gamma) => gamma.gamma(),
+            PacketRule::Apng { header, .. } => header.gamma(),
             _ => Ok(None),
         };
         stated.ok().flatten()
+    }
+
+    /// FFmpeg reads the header once, then forgets sRGB, cICP and iCCP before the
+    /// next frame but keeps gAMA. The resolved colours describe the whole animation
+    /// (ADR 0196). A stream of independent PNG pictures keeps its per-picture checks.
+    fn png_tags(&mut self, frame: &Video, tags: Tags) -> Result<Tags, Fault> {
+        let profile = match &self.packet_rule {
+            PacketRule::Png(chunks) | PacketRule::PngPipe { chunks, .. } => &chunks.profile,
+            PacketRule::Apng {
+                header_tags: Some(saved),
+                ..
+            } => return Ok(*saved),
+            PacketRule::Apng { header, .. } => &header.profile,
+            _ => return Ok(tags),
+        };
+        let profile = profile
+            .as_ref()
+            .map_err(|reason| self.not_read(reason.clone()))?;
+        let tags = if let Some(profile) = profile {
+            let data = frame.side_data(frame::side_data::Type::IccProfile);
+            profile
+                .tags(tags, data.as_ref().map(frame::SideData::data))
+                .map_err(|reason| self.not_read(reason))?
+        } else {
+            tags
+        };
+        if let PacketRule::Apng { header_tags, .. } = &mut self.packet_rule {
+            *header_tags = Some(tags);
+        }
+        Ok(tags)
     }
 
     /// Checks a decoded frame and wraps it for reading.
@@ -2133,6 +2169,7 @@ impl Source {
         {
             return Err(self.not_read(reason.to_owned()));
         }
+        let tags = self.png_tags(&frame, tags)?;
         if let Some(gamma) = self.gamma_without_a_transfer_tag(tags.transfer) {
             return Err(self.not_read(gamma_without_a_transfer_tag(gamma)));
         }

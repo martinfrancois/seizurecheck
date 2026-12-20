@@ -187,6 +187,24 @@ fn a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_is_not_read()
     }
 }
 
+#[test]
+fn an_unsupported_profile_or_incomplete_cicp_stops_the_animation_before_its_first_frame() {
+    for (name, reason) in [
+        (
+            "unproven-scrgb-and-gama.apng",
+            "the PNG has an unsupported ICC profile named \"sRGB\". Convert the image to \
+             sRGB and export it with an sRGB chunk",
+        ),
+        (
+            "unproven-short-cicp-and-profile.apng",
+            "the cICP chunk of the PNG holds 3 bytes, where a colour description takes 4",
+        ),
+    ] {
+        assert_eq!(not_read(name), reason, "{name}");
+        assert_eq!(error_of(name).0, 0, "{name}");
+    }
+}
+
 /// The file has a `gAMA` chunk of 55,556 and then one of 45,455. FFmpeg reads the last, so
 /// its frames carry transfer code 4, and libpng reads the first.
 #[test]
@@ -263,6 +281,11 @@ fn a_pixel_format_that_changes_ends_the_decoding() {
 #[test]
 fn colour_tags_that_change_end_the_decoding() {
     let (decoded, error) = error_of("colour-changes.mov");
+    assert!(
+        error
+            .to_string()
+            .starts_with("the colour tags change from ")
+    );
     assert_eq!(decoded, 3);
     let DecodeError::Changed {
         property, from, to, ..

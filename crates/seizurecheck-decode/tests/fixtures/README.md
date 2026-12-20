@@ -6,6 +6,13 @@ decodes to.
 
 ## Where the files come from
 
+`apng-cicp-and-gama.apng` and `apng-display-p3-and-gama.apng` add a colour description to
+`apng-gama-of-1-over-2.2.apng`. All three frames keep the sRGB curve and the primaries
+from the header, BT.709 for `cICP` and Display P3 for `iCCP`. The latter profile bears
+the name sRGB, as does the linear profile in `unproven-scrgb-and-gama.apng`. The decoder
+refuses the linear profile. It also refuses `unproven-short-cicp-and-profile.apng`, which
+omits the range byte of the `cICP` chunk before the Display P3 profile.
+
 `damaged-missing-frame-after-unused-pps.h264` adds PPS 1 before packet 4 of the
 existing missing-frame fixture. No slice names it. The original 3-to-5 gap must still be
 refused after four decoded frames. `h264-unused-pps.h264` adds the same complete PPS to
@@ -87,7 +94,9 @@ must not fit one data chunk, or as bytes written by hand in the script. No file 
 footage, or a picture or sound from anywhere else.
 
 - Licence: Apache-2.0, like the rest of seizurecheck. The copyright is the one in `NOTICE` at the
-  repository root.
+  repository root. The embedded Display P3 and scRGB profiles are CC0 1.0 Universal. The
+  [CLI fixtures](../../../seizurecheck-cli/tests/support/icc/README.md) give their source,
+  licence and digests.
 - The H.264 files carry a line of text that the x264 encoder writes into every stream it makes,
   with its version and settings. It describes the encoder and is not content. The HEVC files
   leave out the same text of the x265 encoder (`info=0`), because it also names the processor
