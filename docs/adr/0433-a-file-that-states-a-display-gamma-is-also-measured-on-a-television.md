@@ -12,6 +12,9 @@ Narrowed by [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-expo
 a PNG whose `gAMA` chunk FFmpeg reads as code 4 or code 5 is measured with the power that chunk
 states, with the tag's display gamma, on a television and on the sRGB curve.
 
+Narrowed by [ADR 0459](0459-measure-fields-on-the-same-displays-as-frames.md).
+The fields of an interlaced file use the same displays as its frames.
+
 ## Context and Problem Statement
 
 This record narrows

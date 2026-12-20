@@ -66,23 +66,6 @@ pub const fn pass_label(display: Transfer) -> &'static str {
     }
 }
 
-/// The transfer function the fields of an interlaced file with the transfer function `stated` are
-/// given, or `None` to keep it. The fields are measured on one display: a stated gamma of 2.8 on
-/// the television, where they were measured before that gamma had a model of its own, and a
-/// stated gamma of 2.2 on that display, as ADR 0332 measured them. Issue 789 tracks measuring
-/// them on both.
-pub fn for_the_fields(stated: Transfer) -> Option<Transfer> {
-    match stated {
-        Transfer::Gamma28 => Some(Transfer::SdrVideo),
-        Transfer::Gamma22
-        | Transfer::PngGamma(_)
-        | Transfer::Srgb
-        | Transfer::SdrVideo
-        | Transfer::Pq
-        | Transfer::Hlg => None,
-    }
-}
-
 /// The rule sets of `rule_sets` that measure the file again with the transfer function `other`:
 /// those whose model of it differs from their model of the file's own transfer function,
 /// `stated`, and of each display measured before it, `earlier`.
@@ -306,23 +289,6 @@ mod tests {
         ] {
             assert_eq!(other_displays(transfer, None), [], "{transfer}");
             assert_eq!(notice(transfer, None, &RULE_SETS), None, "{transfer}");
-        }
-    }
-
-    /// The fields of a file that states a display gamma of 2.8 stay on the television, where
-    /// they were measured before it got a display of its own; those of 2.2 stay on that display.
-    #[test]
-    fn the_fields_keep_the_display_they_were_measured_on() {
-        assert_eq!(for_the_fields(Transfer::Gamma28), Some(Transfer::SdrVideo));
-        for transfer in [
-            Transfer::Gamma22,
-            png(55_556),
-            Transfer::Srgb,
-            Transfer::SdrVideo,
-            Transfer::Pq,
-            Transfer::Hlg,
-        ] {
-            assert_eq!(for_the_fields(transfer), None, "{transfer}");
         }
     }
 

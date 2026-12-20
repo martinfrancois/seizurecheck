@@ -204,8 +204,7 @@ fn a_result_measured_on_its_stated_display_alone_names_no_display() {
     assert_eq!(combined, support::wcag());
 }
 
-/// The fields of a file that states a display gamma of 2.8 are measured on the television, one
-/// of the displays its frames were measured on, and each field failure names that display.
+/// A caller can supply a single field measurement on one of the displays used for the frames.
 #[test]
 fn fields_measured_on_another_display_of_the_frames_name_it() {
     let bt1886 = support::wcag().photometric_model;
@@ -231,6 +230,32 @@ fn fields_measured_on_another_display_of_the_frames_name_it() {
             .all(|failure| failure.found_in == Some(FoundIn::Fields)
                 && failure.measured_with == Some(bt1886))
     );
+}
+
+#[test]
+fn fields_on_both_displays_keep_each_failure_on_its_own_display() {
+    let mut stated = support::wcag();
+    stated.photometric_model.curve = Curve::Gamma28;
+    let expected = [stated.photometric_model, support::wcag().photometric_model];
+    let frames = RuleSetResult::measured_on_displays(
+        passing(stated.clone()),
+        vec![passing(support::wcag())],
+    )
+    .unwrap();
+    let fields = RuleSetResult::measured_on_displays(stated, vec![support::wcag()]).unwrap();
+    let result = RuleSetResult::measured_both_ways(frames.clone(), fields.clone()).unwrap();
+    for (failure, model) in result.failures.iter().zip(expected) {
+        assert_eq!(failure.found_in, Some(FoundIn::Fields));
+        assert_eq!(failure.measured_with, Some(model));
+    }
+    assert_eq!(result.failures.len(), 2);
+    let mut wrong = fields.clone();
+    wrong.also_measured_with[0].curve = Curve::Gamma22;
+    wrong.failures.last_mut().unwrap().measured_with = Some(wrong.also_measured_with[0]);
+    assert!(RuleSetResult::measured_both_ways(frames.clone(), wrong).is_err());
+    let mut unnamed = fields;
+    unnamed.failures[0].measured_with = None;
+    assert!(RuleSetResult::measured_both_ways(frames, unnamed).is_err());
 }
 
 /// Fields measured on a display the frames were not measured on do not combine with them.
