@@ -2085,36 +2085,6 @@ fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() 
 }
 
 #[test]
-fn an_elementary_field_picture_stream_without_container_timing_is_measured_as_frames_only() {
-    let output = seizurecheck([
-        fixture("mpeg2-field-pictures-top-first.m2v").as_os_str(),
-        "--json".as_ref(),
-        "-".as_ref(),
-    ]);
-    assert!(
-        matches!(output.status.code(), Some(0 | 1)),
-        "{}",
-        stderr(&output)
-    );
-    let report = support::json(&output);
-    assert!(report.get("presentation").is_none(), "{report}");
-    assert_eq!(
-        report["fields_not_measured"],
-        "seizurecheck does not read the field timing of this file (it reads the field \
-         timing of FFV1 video in AVI, of MPEG-2 video in an MPEG transport stream, and of \
-         MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)"
-    );
-    assert_eq!(
-        report["not_checked"],
-        serde_json::json!([
-            "flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ]),
-        "{report}"
-    );
-}
-
-#[test]
 fn the_presentation_option_is_gone() {
     let output = seizurecheck([
         fixture("mpeg2-field-patch-tff.ts").as_os_str(),
@@ -3203,14 +3173,14 @@ fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
 /// `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
 #[test]
 fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() {
+    let unread = "seizurecheck does not read the field timing of this file (it reads the field \
+                  timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
+                  stream, of MPEG-2 video in an MPEG program stream, and of MPEG-2, H.264, \
+                  ProRes and DNxHD video in MXF, MP4 and MOV files)";
     for (name, reason) in [
-        (
-            "mpeg4-field-patch-tff.mov",
-            "seizurecheck does not read the field timing of this file (it reads the field \
-             timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport stream, \
-             of MPEG-2 video in an MPEG program stream, \
-             and of MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)",
-        ),
+        ("mpeg4-field-patch-tff.mov", unread),
+        // A raw stream of field pictures has no container timing.
+        ("mpeg2-field-pictures-top-first.m2v", unread),
         (
             "prores-field-patch-two-durations.mov",
             "the field model cannot prove the exact time of each picture (the sample table of the \

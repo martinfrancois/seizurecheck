@@ -85,7 +85,7 @@ flashes between the two fields as not checked.
 * `an_interlaced_file_fails_a_flash_between_its_fields_without_an_option`,
   `each_failure_of_an_interlaced_file_names_the_measurement_that_found_it`,
   `a_progressive_file_is_measured_once_and_names_no_measurement`,
-  `an_elementary_field_picture_stream_without_container_timing_is_measured_as_frames_only`
+  `the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet`
   and `fields_measured_up_to_where_the_model_stops_keep_what_they_found` in
   `crates/seizurecheck-cli/tests/cli.rs`.
 * `a_rule_set_fails_when_either_measurement_fails_and_each_failure_names_its_measurement` and

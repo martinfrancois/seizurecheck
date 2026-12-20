@@ -88,7 +88,7 @@ checked as a whole, and the fixtures show those.
   with `mpeg2-field-pictures-field-patch-tff.ts`, and `mpeg2-field-patch-bff.ts` paired with
   `mpeg2-field-pictures-field-patch-bff.ts`) and asserts matching field order, field sampling
   and field flash failures.
-  `an_elementary_field_picture_stream_without_container_timing_is_measured_as_frames_only`
+  `the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet`
   checks that a raw `.m2v` stream stays on stored frames and `fields_not_measured` explains
   which files supply timing the model reads.
   `a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_stream` checks that
