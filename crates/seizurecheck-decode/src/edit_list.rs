@@ -301,6 +301,11 @@ impl<T> EditedFrames<T> {
         }
     }
 
+    /// Whether an edit shows media from before the media time `time`.
+    pub(crate) fn shows_media_before(&self, time: i64) -> bool {
+        self.edits.edits.iter().any(|edit| edit.from < time)
+    }
+
     /// Maps a presentation timestamp back to media time when the edit list is a single
     /// contiguous segment covering `presentation_pts`, for verified replay seeking.
     pub(crate) fn media_time_for_presentation(&self, presentation_pts: i64) -> Option<i64> {
@@ -933,5 +938,13 @@ mod tests {
         assert_eq!(edited.frame((), time), Ok(Vec::new()));
         let shown = edited.end().unwrap();
         assert_eq!(shown[0].time.best_effort, Some(90));
+    }
+
+    #[test]
+    fn an_edit_list_says_whether_it_shows_media_from_before_a_time() {
+        let edited: EditedFrames<u32> =
+            EditedFrames::new(edits(&[(1000, 400, 1)]).unwrap().unwrap());
+        assert!(edited.shows_media_before(401));
+        assert!(!edited.shows_media_before(400));
     }
 }

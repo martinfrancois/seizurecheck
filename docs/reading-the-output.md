@@ -132,7 +132,9 @@ again with `--json -`, which prints every failure. A failure that motion may hav
 [one more sentence](#when-a-failure-may-come-from-motion).
 
 The lines after the rule sets each start with a label. "Checked" comes first, right under the
-answer, when you check a [time range](#checking-a-time-range). "Video" gives how many frames
+answer, when you check a [time range](#checking-a-time-range). "Left out" is there when
+seizurecheck could not analyse the [start of a recording](#a-recording-that-starts-inside-a-stream).
+"Video" gives how many frames
 seizurecheck measured and how long they last, for an animated image
 [the lengths of the file and of the loop](#times-of-an-animated-image), the frame size, the frame rate, whether the frames
 are progressive or interlaced and which field comes first, and the codec and the container by
@@ -441,7 +443,9 @@ from the video stream, such as the group of pictures header of MPEG-2 video in a
 stream. A file that states it in neither, such as most MP4 files from a phone or H.264 in a
 transport stream, gets frame numbers and no timecode. seizurecheck does not read timecode in the
 picture, such as VITC. The JSON report gives the timecode in `video.timecode` with `source`,
-`container` or `stream`.
+`container` or `stream`. Where the start of a recording was left out, the container's timecode is
+counted on to the first frame analysed. When seizurecheck can't tell how many frames were left out,
+the reports give no timecode.
 
 A timecode counts frames at the frame rate when that is a whole number, and at 24, 30 or 60 for
 23.976, 29.97 and 59.94 frames a second. A `;` before the frames, as in `00:01:00;02`, marks drop
@@ -969,6 +973,25 @@ whose metadata has no end. To check such a file, write it again with the index, 
 flag. An FLV file of GStreamer's `flvmux` pads its metadata with a string longer than FFmpeg's
 reader takes; seizurecheck reads such a file where its metadata states the size the file has. Why:
 [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md).
+
+### A recording that starts inside a stream
+
+A capture of a broadcast starts where the recorder did, and its first pictures predict from
+pictures the file does not hold. In H.264, HEVC, MPEG-1 and MPEG-2 video seizurecheck leaves those
+out and analyses the frames from the first one it can decode whole. The summary then says under its
+first line, next to "Left out", how long the part left out is, and the HTML report says it under
+the counts. The JSON report has it in `video.start_left_out`, whose `length` is null where the
+file does not say how long the part is. Where seizurecheck cannot tell whether pictures were left
+out, the line says that possibly some were, and `certain` is false. Each verdict lists what was left
+out as an interpretation.
+
+A pass says nothing about that part, and a player may show pictures from it. Its flashes count
+nowhere, not even with those of the frames right after it. The times of the report count from the
+first frame analysed. To cover the start of the programme, check a recording that begins earlier.
+Why:
+[ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md)
+and
+[ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md).
 
 ### A recording that stops inside a packet
 

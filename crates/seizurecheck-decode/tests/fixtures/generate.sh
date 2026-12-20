@@ -2479,6 +2479,120 @@ matroska unproven-colours-only-in-a-later-sequence-header.mkv V_MPEG2 64 32 \
   "$scratch/matrices-headers" "$scratch/from-the-group-header" \
   "$scratch"/matrices-packets/00[1-2] "$scratch"/bt709-packets/00[0-2]
 
+# --- H.264 and HEVC recordings that start inside a stream --------------------------------------
+# docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md
+# has the rule. A capture of a broadcast starts where the recorder did, inside a group of
+# pictures. Each stream has 24 frames in two groups of 12, with three B pictures between two I or
+# P pictures. In an open group, the three B pictures coded after the I picture of frame 12 are
+# shown before it and predict from the P picture before it too. The B pictures of H.264 form a
+# pyramid over four reference frames, and the encoder marks the middle one unused for reference by
+# its frame number, which right after the I picture of frame 12 names a picture before it.
+start_inside_source=(-f lavfi -i testsrc2=size=96x64:rate=25 -frames:v 24 -an -threads 1
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact)
+x264_groups=(-c:v libx264 -preset medium -crf 20 -bf 3 -refs 4 -g 12)
+x264_groups_params=keyint=12:min-keyint=12:scenecut=0:b-adapt=0:b-pyramid=normal
+x265_groups=(-c:v libx265 -preset medium -crf 20 -g 12)
+# x265 plans B pictures in batches when it has a worker pool, and whether it has one depends on
+# the machine, so it gets none and works on one frame at a time.
+x265_groups_params=keyint=12:min-keyint=12:scenecut=0:bframes=3:b-adapt=0
+x265_groups_params+=:log-level=error:info=0:pools=none:frame-threads=1:lookahead-slices=0
+# The three transport packets the muxer writes first hold the tables that name the streams,
+# which a recorder writes at its start too. A copy keeps them and goes on at the transport
+# packet where the PES packet of the video packet given starts. Arguments: the whole stream, the
+# number of the video packet in decoding order, the name of the copy.
+start_inside() {
+  log "$3"
+  packet "$1" "$2"
+  {
+    head -c $((3 * 188)) "$1"
+    tail -c "+$((offset + 1))" "$1"
+  } >"$media/$3"
+}
+log h264-open-groups.ts
+ff "${start_inside_source[@]}" "${x264_groups[@]}" \
+  -x264-params "$x264_groups_params:open-gop=1" -f mpegts "$media/h264-open-groups.ts"
+log h264-closed-groups.ts
+ff "${start_inside_source[@]}" "${x264_groups[@]}" \
+  -x264-params "$x264_groups_params" -f mpegts "$media/h264-closed-groups.ts"
+log hevc-open-groups.ts
+ff "${start_inside_source[@]}" "${x265_groups[@]}" \
+  -x265-params "$x265_groups_params:open-gop=1" -f mpegts "$media/hevc-open-groups.ts"
+log hevc-closed-groups.ts
+ff "${start_inside_source[@]}" "${x265_groups[@]}" \
+  -x265-params "$x265_groups_params:open-gop=0" -f mpegts "$media/hevc-closed-groups.ts"
+# Each copy starts with the second packet in decoding order, the P picture of frame 4.
+for stream in h264-open-groups h264-closed-groups hevc-open-groups hevc-closed-groups; do
+  start_inside "$media/$stream.ts" 1 "$stream-cut-inside.ts"
+done
+# The open H.264 stream from the I picture of frame 12, packet 9 in decoding order, so that no
+# packet is left out before it.
+start_inside "$media/h264-open-groups.ts" 9 h264-open-groups-cut-at-frame-12.ts
+# The same encode of 48 frames, from the I picture of frame 36, packet 33 in decoding order. The
+# encoder counts the frame numbers from the IDR picture of frame 0 and starts again at 0 after 15,
+# and that I picture has a low number, so FFmpeg sees no gap before it and stands no frames in for
+# the pictures the file does not hold. The P pictures after it list more references than there are.
+log h264-four-open-groups.ts
+ff "${start_inside_source[@]}" -frames:v 48 "${x264_groups[@]}" \
+  -x264-params "$x264_groups_params:open-gop=1" -f mpegts "$media/h264-four-open-groups.ts"
+start_inside "$media/h264-four-open-groups.ts" 33 h264-four-open-groups-cut-at-frame-36.ts
+# Streams coded as field pictures that start at a recovery point with a low frame number too, and
+# copies that lost one field. x264 writes no field pictures, so examples/fixture_sources.rs writes
+# them bit by bit: tests/support/h264_field_pictures.rs.
+while read -r name; do
+  log "$name.h264"
+  cp "$sources/field-pictures/$name.h264" "$media/"
+done <"$sources/field-pictures/h264-names.txt"
+# A stream with one IDR picture and no other picture that decoding can start at, from its
+# second packet.
+log one-group.ts
+ff "${start_inside_source[@]}" -c:v libx264 -preset medium -crf 20 -bf 0 -g 250 \
+  -x264-params scenecut=0 -f mpegts "$scratch/one-group.ts"
+start_inside "$scratch/one-group.ts" 1 h264-without-a-start.ts
+# The open H.264 stream without the P picture of frame 16, packet 13 in decoding order, cut like
+# the copies above, so that a frame others depend on is missing after the first random access
+# picture. The packet is lost before the muxer, whose transport packets stay numbered without a
+# gap, so only the frame numbers show it.
+log h264-open-groups-without-frame-16.ts
+ff "${start_inside_source[@]}" "${x264_groups[@]}" \
+  -x264-params "$x264_groups_params:open-gop=1" -bsf:v 'noise=drop=eq(n\,13)' \
+  -f mpegts "$scratch/h264-open-groups-without-frame-16.ts"
+start_inside "$scratch/h264-open-groups-without-frame-16.ts" 1 \
+  damaged-h264-open-groups-cut-inside.ts
+# The open H.264 stream coded as interlaced frames, top field first, cut the same way. The PES
+# headers of the three B pictures after the I picture of frame 12 state times before its own.
+log h264-interlaced-open-groups.ts
+ff "${start_inside_source[@]}" -vf setfield=tff "${x264_groups[@]}" \
+  -flags:v +ilme+ildct+bitexact -x264-params "$x264_groups_params:open-gop=1:tff=1" \
+  -f mpegts "$scratch/h264-interlaced-open-groups.ts"
+start_inside "$scratch/h264-interlaced-open-groups.ts" 1 h264-interlaced-open-groups-cut-inside.ts
+# The copies in AVI and MP4, as a stream copy of a recording writes them. `-copyinkf` keeps the
+# packets before the first key frame, which FFmpeg leaves out otherwise. The MP4 muxer writes an
+# edit list that starts at the time of the first packet.
+for copy in h264-open-groups-cut-inside.avi h264-open-groups-cut-inside.mp4 \
+  h264-open-groups-cut-at-frame-12.mp4; do
+  log "$copy"
+  ff -i "$media/${copy%.*}.ts" -c copy -copyinkf -map_metadata -1 -fflags +bitexact \
+    "$media/$copy"
+done
+# The copy from frame 12 in MOV with a timecode track that starts at 10:00:00:00, without an edit
+# list and with one.
+for edit_list in 0 1; do
+  copy=h264-open-groups-cut-at-frame-12-timecode-10h
+  if ((edit_list)); then copy+=-and-edit-list; fi
+  log "$copy.mov"
+  ff -i "$media/h264-open-groups-cut-at-frame-12.ts" -c copy -copyinkf -map_metadata -1 \
+    -fflags +bitexact -timecode 10:00:00:00 -use_editlist "$edit_list" "$media/$copy.mov"
+done
+# The open HEVC stream as a bare stream from its second picture, with an access unit delimiter
+# and no picture at its end.
+log hevc-open-groups-cut-inside-ending-with-an-access-unit-delimiter.hevc
+ff -i "$media/hevc-open-groups.ts" -c copy -f hevc "$scratch/hevc-open-groups.hevc"
+packet "$scratch/hevc-open-groups.hevc" 1
+{
+  tail -c "+$((offset + 1))" "$scratch/hevc-open-groups.hevc"
+  printf '\0\0\0\1\x46\x01\x50'
+} >"$media/hevc-open-groups-cut-inside-ending-with-an-access-unit-delimiter.hevc"
+
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a
 # shorter stream that is well formed, and the decoder cannot notice the cut.

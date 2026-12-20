@@ -96,6 +96,9 @@ pub struct Context<'a> {
     pub not_checked: &'a [String],
     /// The part of the file the verdicts cover, or `None` for the whole file.
     pub time_range: Option<TimeRange>,
+    /// The start of the video that was left out, as [`seizurecheck_report::StartLeftOut::in_words`]
+    /// gives it.
+    pub start_left_out: Option<&'a str>,
     /// Where the HTML report went.
     pub full_report: FullReport,
 }
@@ -108,6 +111,10 @@ pub fn text(entries: &[Entry], context: &Context<'_>) -> String {
     // A verdict for a time range says nothing about the rest of the file, so this comes next.
     if let Some(range) = context.time_range {
         labelled(&mut text, "Checked", &range.in_brief_words());
+    }
+    // Nor does one for a recording whose start predicts from pictures the file does not hold.
+    if let Some(start) = context.start_left_out {
+        labelled(&mut text, "Left out", start);
     }
     text.push('\n');
     for row in &rows.lines {

@@ -36,7 +36,8 @@
       "range": "limited"
     },
     "empty_frame_slots": null,
-    "unstated_length": null
+    "unstated_length": null,
+    "start_left_out": null
   },
   "time_range": null,
   "viewing_condition": {

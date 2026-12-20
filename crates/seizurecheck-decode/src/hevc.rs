@@ -103,6 +103,11 @@ pub(crate) struct ColourDescriptions {
     /// Whether FFmpeg decodes the pictures that depend on pictures before the last random access
     /// picture: it does where that picture did not start a coded video sequence.
     leading_shown: bool,
+    /// How many random access pictures of the base layer were read.
+    random_access_pictures: u64,
+    /// How many pictures that depend on pictures before the first random access picture FFmpeg
+    /// left out after it.
+    leading_left_out: u64,
     transfers: Transfers,
     /// Whether a picture of the base layer was read.
     picture_read: bool,
@@ -124,6 +129,8 @@ impl ColourDescriptions {
             display_order: DisplayOrder::default(),
             order_count: Unwrapped::default(),
             leading_shown: false,
+            random_access_pictures: 0,
+            leading_left_out: 0,
             transfers: Transfers::new("HEVC"),
             picture_read: false,
             after_end: false,
@@ -135,36 +142,14 @@ impl ColourDescriptions {
     /// Takes a decoder configuration: a configuration record of MP4 by FFmpeg's test, a piece
     /// of a stream with start codes otherwise.
     pub(crate) fn configure(&mut self, configuration: &[u8]) {
-        /// The bytes of a record before its arrays of units.
-        const RECORD_HEAD: usize = 23;
         self.transfers.configuration();
-        let is_record = configuration.len() >= RECORD_HEAD
-            && match configuration {
-                [1, ..] => true,
-                [0, second, third, ..] => *second != 0 || *third > 1,
-                _ => false,
-            };
-        if !is_record {
-            self.length_size = 0;
-            units(configuration, split_at_start_codes).for_each(|unit| self.unit(unit, true));
-            return;
+        let (units, length_size) = configuration_units(configuration);
+        for unit in units {
+            self.unit(unit, true);
         }
-        let mut rest = &configuration[RECORD_HEAD..];
-        for _ in 0..configuration[RECORD_HEAD - 1] {
-            let Some(([_type, high, low], after)) = rest.split_first_chunk::<3>() else {
-                break;
-            };
-            rest = after;
-            for _ in 0..u16::from_be_bytes([*high, *low]) {
-                let Some((unit, after)) = split_length(rest, 2) else {
-                    // FFmpeg refuses the record and reports it.
-                    return;
-                };
-                self.unit(unit, true);
-                rest = after;
-            }
+        if let Some(length_size) = length_size {
+            self.length_size = length_size;
         }
-        self.length_size = usize::from(configuration[RECORD_HEAD - 2] & 0b11) + 1;
     }
 
     /// Reads a packet of the stream. An error once a slice of the base layer, in this packet or
@@ -211,6 +196,9 @@ impl ColourDescriptions {
         const SUB_LAYER_NON_REFERENCE: u8 = 14;
         let leading = (RADL_N..=RASL_R).contains(&unit.kind);
         let skipped_leading = (RASL_N..=RASL_R).contains(&unit.kind);
+        if RANDOM_ACCESS_SLICES.contains(&unit.kind) {
+            self.random_access_pictures += 1;
+        }
         if unit.starts {
             self.display_order.start_sequence(None);
             self.leading_shown = false;
@@ -218,6 +206,9 @@ impl ColourDescriptions {
             self.leading_shown = true;
         }
         if skipped_leading && !self.leading_shown {
+            if self.random_access_pictures == 1 {
+                self.leading_left_out += 1;
+            }
             return;
         }
         let Some(((output_flag_present, extra_bits), order)) = fields else {
@@ -254,6 +245,14 @@ impl ColourDescriptions {
             self.order_count.value(low, order.count_bits, keep)
         };
         self.display_order.take(place);
+    }
+
+    /// How many pictures after the first random access picture of the stream FFmpeg left out
+    /// because they depend on pictures before it: the skipped leading pictures of a clean random
+    /// access or broken link access picture that starts the stream. Why:
+    /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+    pub(crate) fn leading_left_out(&self) -> u64 {
+        self.leading_left_out
     }
 
     /// An error once the alternative transfer characteristics messages read so far can give a
@@ -375,6 +374,56 @@ impl ColourDescriptions {
             self.rates.take(rate);
         }
     }
+}
+
+/// The units of a decoder configuration, a configuration record of MP4 by FFmpeg's test and a
+/// piece of a stream with start codes otherwise, and the size of the length before each unit of a
+/// packet: 0 when the units follow start codes, `None` for a record cut short, which FFmpeg
+/// refuses after it read the units before the cut.
+pub(crate) fn configuration_units(configuration: &[u8]) -> (Vec<&[u8]>, Option<usize>) {
+    /// The bytes of a record before its arrays of units.
+    const RECORD_HEAD: usize = 23;
+    let is_record = configuration.len() >= RECORD_HEAD
+        && match configuration {
+            [1, ..] => true,
+            [0, second, third, ..] => *second != 0 || *third > 1,
+            _ => false,
+        };
+    if !is_record {
+        return (
+            units(configuration, split_at_start_codes).collect(),
+            Some(0),
+        );
+    }
+    let mut found = Vec::new();
+    let mut rest = &configuration[RECORD_HEAD..];
+    for _ in 0..configuration[RECORD_HEAD - 1] {
+        let Some(([_type, high, low], after)) = rest.split_first_chunk::<3>() else {
+            break;
+        };
+        rest = after;
+        for _ in 0..u16::from_be_bytes([*high, *low]) {
+            let Some((unit, after)) = split_length(rest, 2) else {
+                return (found, None);
+            };
+            found.push(unit);
+            rest = after;
+        }
+    }
+    (
+        found,
+        Some(usize::from(configuration[RECORD_HEAD - 2] & 0b11) + 1),
+    )
+}
+
+/// The numbers of the video parameter set a sequence parameter set of the base layer names and
+/// of the sequence parameter set itself, read from the bits after the unit's header.
+pub(crate) fn sequence_set_numbers(bits: &mut Bits) -> Option<(u32, u32)> {
+    let video_set = bits.take(4)?;
+    let sub_layers = bits.take(3)? + 1;
+    let _temporal_id_nesting = bits.take(1)?;
+    profile_tier_level(bits, sub_layers)?;
+    Some((video_set, bits.unsigned()?))
 }
 
 /// What the header of a slice unit that starts a picture says before the picture's sets.

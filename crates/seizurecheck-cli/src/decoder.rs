@@ -3,7 +3,9 @@
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{DisplayMatrix, Notes, Options, PlayCount, VideoInfo, pixel_shape};
+use seizurecheck_decode::{
+    DisplayMatrix, LeadingPictures, Notes, Options, PlayCount, VideoInfo, pixel_shape,
+};
 use seizurecheck_report::{Interpretation, LenientReading, Time};
 
 use crate::mapping::Clock;
@@ -62,6 +64,8 @@ pub fn interpretations(
     found.extend(left_out_at_the_start(notes));
     found.extend(b_pictures_left_out(notes));
     found.extend(last_picture_left_out(notes));
+    found.extend(left_out_before_the_first_random_access_picture(notes));
+    found.extend(leading_pictures_left_out(notes));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -438,6 +442,69 @@ fn last_picture_left_out(notes: &Notes) -> Option<Interpretation> {
     })
 }
 
+/// The record that decides where seizurecheck starts an H.264 or HEVC recording that starts
+/// inside a longer stream, which each interpretation of what was left out there points to.
+const START_INSIDE_A_STREAM_RECORD: &str = "docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md";
+
+/// The packets left out at the start of an H.264 or HEVC video that starts inside a longer
+/// stream.
+fn left_out_before_the_first_random_access_picture(notes: &Notes) -> Option<Interpretation> {
+    let packets = notes.packets_before_the_first_random_access_picture;
+    let (the_first, them) = if packets == 1 {
+        ("the first packet".to_owned(), "it")
+    } else {
+        (format!("the first {packets} packets"), "them")
+    };
+    (packets > 0).then(|| {
+        interpretation(
+            "start-before-the-first-random-access-picture-left-out",
+            "the start of the video left out up to its first random access picture",
+            format!(
+                "The video starts inside a longer stream, as a recording of a broadcast does. \
+                 seizurecheck left out {the_first} of the video, up to its first picture that \
+                 decoding can start at, and did not analyse {them}: the file does not hold what \
+                 decoding {them} takes. A player may show pictures from {them}. The times of \
+                 this report count from the first frame analysed."
+            ),
+            START_INSIDE_A_STREAM_RECORD,
+        )
+    })
+}
+
+/// The pictures after the first random access picture of an H.264 or HEVC video that FFmpeg
+/// left out because they are shown before it.
+fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
+    let applied_reading =
+        "the pictures shown before the first random access picture of the video left out";
+    let title = match notes.leading_pictures_left_out? {
+        LeadingPictures::Counted(0) => return None,
+        LeadingPictures::Counted(1) => "1 picture of the video is shown before the first \
+             picture that decoding started at and predicts from a picture before it, which the \
+             file does not hold or seizurecheck left out. FFmpeg does not decode it, so \
+             seizurecheck did not analyse it. A player may show it."
+            .to_owned(),
+        LeadingPictures::Counted(number) => format!(
+            "{} of the video are shown before the first picture that decoding started at and \
+             predict from a picture before it, which the file does not hold or seizurecheck left \
+             out. FFmpeg does not decode them, so seizurecheck did not analyse them. A player may \
+             show them.",
+            count(number, "picture", "pictures")
+        ),
+        LeadingPictures::Uncounted => "seizurecheck cannot count the pictures of the video that \
+             are shown before the first picture that decoding started at, if there are any. \
+             FFmpeg does not decode those that predict from a picture before it, which the file \
+             does not hold or seizurecheck left out, so seizurecheck did not analyse them. A \
+             player may show them."
+            .to_owned(),
+    };
+    Some(interpretation(
+        "leading-pictures-left-out",
+        applied_reading,
+        title,
+        START_INSIDE_A_STREAM_RECORD,
+    ))
+}
+
 /// An interpretation of the decoder, with the reading it applies in the few words that the
 /// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which seizurecheck does not do, see
@@ -492,7 +559,8 @@ mod tests {
 
     use seizurecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
     use seizurecheck_decode::{
-        Notes, Options, PlacedFrames, PlayCount, Rational, VideoFile, VideoInfo, ZeroStuffing,
+        LeadingPictures, Notes, Options, PlacedFrames, PlayCount, Rational, VideoFile, VideoInfo,
+        ZeroStuffing,
     };
     use seizurecheck_report::Interpretation;
 
@@ -565,6 +633,9 @@ mod tests {
             packets_before_the_first_sequence_header: 10,
             b_pictures_without_a_forward_reference: 11,
             last_picture_cut_short: true,
+            packets_before_the_first_random_access_picture: 13,
+            leading_pictures_left_out: Some(LeadingPictures::Counted(14)),
+            start_left_out_length: Some(at(1_800)),
             unstated_length: None,
         }
     }
@@ -585,6 +656,8 @@ mod tests {
                 "start-of-a-cut-recording-left-out",
                 "b-pictures-before-the-first-i-picture-left-out",
                 "cut-last-picture-left-out",
+                "start-before-the-first-random-access-picture-left-out",
+                "leading-pictures-left-out",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",
@@ -835,6 +908,79 @@ mod tests {
              recording that stops inside a picture. seizurecheck left it out and did not analyse \
              it. A player may show the part of it the file holds. If it is a B picture, a \
              player shows it before the last frame analysed."
+        );
+    }
+
+    #[test]
+    fn what_was_left_out_at_the_start_of_a_stream_that_starts_inside_another_is_said() {
+        let title = |notes: Notes, id: &str| {
+            found(&notes, &Options::default())
+                .into_iter()
+                .find(|interpretation| interpretation.id == id)
+                .map(|interpretation| interpretation.title)
+        };
+        let start = |packets| Notes {
+            packets_before_the_first_random_access_picture: packets,
+            ..Notes::default()
+        };
+        let start_id = "start-before-the-first-random-access-picture-left-out";
+        assert_eq!(title(start(0), start_id), None);
+        assert_eq!(
+            title(start(1), start_id).as_deref(),
+            Some(
+                "The video starts inside a longer stream, as a recording of a broadcast does. \
+                 seizurecheck left out the first packet of the video, up to its first picture \
+                 that decoding can start at, and did not analyse it: the file does not hold what \
+                 decoding it takes. A player may show pictures from it. The times of this report \
+                 count from the first frame analysed."
+            )
+        );
+        assert_eq!(
+            title(start(8), start_id).as_deref(),
+            Some(
+                "The video starts inside a longer stream, as a recording of a broadcast does. \
+                 seizurecheck left out the first 8 packets of the video, up to its first picture \
+                 that decoding can start at, and did not analyse them: the file does not hold \
+                 what decoding them takes. A player may show pictures from them. The times of \
+                 this report count from the first frame analysed."
+            )
+        );
+        let leading = |pictures| Notes {
+            leading_pictures_left_out: Some(pictures),
+            ..Notes::default()
+        };
+        let leading_id = "leading-pictures-left-out";
+        assert_eq!(
+            title(leading(LeadingPictures::Counted(0)), leading_id),
+            None
+        );
+        assert_eq!(
+            title(leading(LeadingPictures::Counted(1)), leading_id).as_deref(),
+            Some(
+                "1 picture of the video is shown before the first picture that decoding started \
+                 at and predicts from a picture before it, which the file does not hold or \
+                 seizurecheck left out. FFmpeg does not decode it, so seizurecheck did not \
+                 analyse it. A player may show it."
+            )
+        );
+        assert_eq!(
+            title(leading(LeadingPictures::Counted(3)), leading_id).as_deref(),
+            Some(
+                "3 pictures of the video are shown before the first picture that decoding \
+                 started at and predict from a picture before it, which the file does not hold \
+                 or seizurecheck left out. FFmpeg does not decode them, so seizurecheck did not \
+                 analyse them. A player may show them."
+            )
+        );
+        assert_eq!(
+            title(leading(LeadingPictures::Uncounted), leading_id).as_deref(),
+            Some(
+                "seizurecheck cannot count the pictures of the video that are shown before the \
+                 first picture that decoding started at, if there are any. FFmpeg does not decode \
+                 those that predict from a picture before it, which the file does not hold or \
+                 seizurecheck left out, so seizurecheck did not analyse them. A player may show \
+                 them."
+            )
         );
     }
 

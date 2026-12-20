@@ -47,14 +47,80 @@ pub(crate) struct Sink {
     start_codes: Mutex<Logged>,
 }
 
-/// An error message of one file.
+/// An error message of one file, or a trace of its H.264 decoder.
 #[derive(Debug)]
 struct Message {
     text: String,
     /// Whether one of FFmpeg's own decoders for a video stream logged it. They decode the first
     /// pictures while a file opens, to learn the size of the video.
     read_ahead: bool,
+    kind: Kind,
 }
+
+/// What a message of a [`Sink`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// An error.
+    Error,
+    /// An error that an H.264 or HEVC stream that starts inside a longer one gives at its start, see
+    /// [`is_unstarted`].
+    Unstarted,
+    /// One of the lines of [`REFERENCE_TRACES`], which is no error.
+    Trace,
+}
+
+/// The errors FFmpeg's H.264 parser and decoder log for a packet whose picture parameter set they
+/// do not hold, and the decoder for a packet that gave it no picture (`h264_parser.c`,
+/// `h264_slice.c` and `h264dec.c` in `libavcodec`), and those the decoder logs for a picture that
+/// names a reference picture from before the start (`h264_refs.c`). The decoder seizurecheck opens
+/// logs these again, and [`crate::stream_start::StartReferences`] judges them there.
+const H264_UNSTARTED: [&CStr; 5] = [
+    c"non-existing PPS %u referenced\n",
+    c"no frame!\n",
+    c"mmco: unref short failure\n",
+    c"Missing reference picture, default is %d\n",
+    c"number of reference frames (%d+%d) exceeds max (%d; probably corrupt input), discarding one\n",
+];
+
+/// The error FFmpeg's HEVC parser and decoder log for a slice whose picture parameter set they do
+/// not hold (`hevc/parser.c` and `hevc/hevcdec.c` in `libavcodec`). Its reader of picture
+/// parameter sets logs it too, for a set whose number is 64 or more (`hevc/ps.c`), which no
+/// stream may have (ITU-T H.265 7.4.3.3).
+const HEVC_PPS_OUT_OF_RANGE: &CStr = c"PPS id out of range: %d\n";
+
+/// How many picture parameter sets an HEVC stream may number.
+const HEVC_PICTURE_SETS: u32 = 64;
+
+/// Whether an error FFmpeg logged in the format `format` as `text` is one that the start of a
+/// stream that starts inside a longer one gives, while FFmpeg reads ahead to open the file: that a
+/// packet names a picture parameter set the parser or the decoder does not hold, by a number a
+/// stream may have, that it gave no picture, or that an H.264 picture names a reference picture the
+/// decoder does not hold. The decoder seizurecheck opened logs each of them again, in the same
+/// words, for a packet it gets.
+/// Why: `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+fn is_unstarted(format: &CStr, text: &str) -> bool {
+    if format == HEVC_PPS_OUT_OF_RANGE {
+        return text
+            .strip_prefix("PPS id out of range: ")
+            .and_then(|number| number.parse::<u32>().ok())
+            .is_some_and(|number| number < HEVC_PICTURE_SETS);
+    }
+    H264_UNSTARTED.contains(&format)
+}
+
+/// The lines FFmpeg's H.264 decoder logs, with its debug flags `FF_DEBUG_PICT_INFO` and
+/// `FF_DEBUG_MMCO`, about each slice and about the reference pictures it marks and drops
+/// (`h264_field_start` in `libavcodec/h264_slice.c`, `ff_h264_execute_ref_pic_marking` and
+/// `remove_short` in `libavcodec/h264_refs.c`). seizurecheck sets the flags only while it reads
+/// the start of a stream that begins at a recovery point. Why:
+/// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+const REFERENCE_TRACES: [&CStr; 5] = [
+    c"slice:%d %c mb:%d %c%s%s frame:%d poc:%d/%d ref:%d/%d qp:%d loop:%d:%d:%d weight:%d%s %s\n",
+    c"no mmco here\n",
+    c"mmco:%d %d %d\n",
+    c"short term list:\n",
+    c"remove short %d count %d\n",
+];
 
 thread_local! {
     /// The sink of the file this thread is calling FFmpeg for, or null.
@@ -135,36 +201,76 @@ impl Sink {
     }
 
     /// Removes the messages and returns them as one text, or `None` when there are none.
+    /// Traces go with them and count for nothing.
     pub(crate) fn take(&self) -> Option<String> {
         let mut messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
-        if messages.is_empty() {
-            return None;
-        }
-        let texts: Vec<String> = messages.drain(..).map(|message| message.text).collect();
-        Some(texts.join("; "))
+        let texts: Vec<String> = messages
+            .drain(..)
+            .filter(|message| message.kind != Kind::Trace)
+            .map(|message| message.text)
+            .collect();
+        (!texts.is_empty()).then(|| texts.join("; "))
     }
 
     /// Removes the messages where every one of them is `text` and `harmless` holds, which is
     /// asked only then.
     pub(crate) fn forgive(&self, text: &str, harmless: impl FnOnce() -> bool) {
         let mut messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
-        if !messages.is_empty() && messages.iter().all(|message| message.text == text) && harmless()
-        {
+        let mut errors = messages
+            .iter()
+            .filter(|message| message.kind != Kind::Trace)
+            .peekable();
+        if errors.peek().is_some() && errors.all(|message| message.text == text) && harmless() {
             messages.clear();
         }
     }
 
     /// Whether messages wait and FFmpeg's own video decoders logged every one of them.
     pub(crate) fn holds_only_reading_ahead(&self) -> bool {
-        let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
-        !messages.is_empty() && messages.iter().all(|message| message.read_ahead)
+        self.holds_only(|message| message.read_ahead)
     }
 
-    fn push(&self, text: String, read_ahead: bool) {
+    /// Whether messages wait and FFmpeg's own video decoders logged every one of them, each an
+    /// error of [`Kind::Unstarted`].
+    pub(crate) fn holds_only_unstarted_reading_ahead(&self) -> bool {
+        self.holds_only(|message| message.read_ahead && message.kind == Kind::Unstarted)
+    }
+
+    /// Whether errors wait and `holds` holds for every one of them.
+    fn holds_only(&self, holds: impl Fn(&Message) -> bool) -> bool {
+        let messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut errors = messages
+            .iter()
+            .filter(|message| message.kind != Kind::Trace)
+            .peekable();
+        errors.peek().is_some() && errors.all(holds)
+    }
+
+    /// Gives the messages that wait, in the order FFmpeg logged them, each with whether it is a
+    /// trace, to `stays`, which answers for each whether it stays. The others go, and so does
+    /// every trace.
+    pub(crate) fn sift(&self, stays: impl FnOnce(&[(&str, bool)]) -> Vec<bool>) {
+        let mut messages = self.messages.lock().unwrap_or_else(PoisonError::into_inner);
+        if messages.is_empty() {
+            return;
+        }
+        let lines: Vec<(&str, bool)> = messages
+            .iter()
+            .map(|message| (message.text.as_str(), message.kind == Kind::Trace))
+            .collect();
+        let mut answers = stays(&lines).into_iter();
+        messages.retain(|message| answers.next().unwrap_or(true) && message.kind != Kind::Trace);
+    }
+
+    fn push(&self, text: String, read_ahead: bool, kind: Kind) {
         self.messages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(Message { text, read_ahead });
+            .push(Message {
+                text,
+                read_ahead,
+                kind,
+            });
     }
 
     /// Removes and returns the start codes the decoder logged, packet by packet.
@@ -187,6 +293,7 @@ impl Sink {
             None => self.push(
                 format!("FFmpeg logged a start code in words seizurecheck does not read: {line}"),
                 false,
+                Kind::Error,
             ),
         }
     }
@@ -252,11 +359,13 @@ unsafe extern "C" fn callback<V>(
     // The bits above the low byte choose a colour for a terminal.
     let is_error = level >= 0 && (level & 0xff) <= sys::AV_LOG_ERROR;
     // SAFETY: `format` is a C string, see the function's contract.
-    let is_start_code =
-        (level & 0xff) == sys::AV_LOG_DEBUG && unsafe { CStr::from_ptr(format) } == LOG_FORMAT;
+    let debug_format =
+        ((level & 0xff) == sys::AV_LOG_DEBUG).then(|| unsafe { CStr::from_ptr(format) });
+    let is_start_code = debug_format == Some(LOG_FORMAT);
+    let is_reference_trace = debug_format.is_some_and(|format| REFERENCE_TRACES.contains(&format));
     let is_warning = level >= 0 && (level & 0xff) == sys::AV_LOG_WARNING;
     let traced = tracing();
-    if !is_error && !is_start_code && !is_warning && !traced {
+    if !is_error && !is_start_code && !is_reference_trace && !is_warning && !traced {
         return;
     }
     // SAFETY: `av_log_format_line2` takes these parameters, with the same C `va_list` in the
@@ -297,12 +406,18 @@ unsafe extern "C" fn callback<V>(
     } else {
         String::new()
     };
-    if text.is_empty() || (!is_error && !is_start_code && !missing) {
+    if text.is_empty() || (!is_error && !is_start_code && !is_reference_trace && !missing) {
         return;
     }
     // SAFETY: `context` is what FFmpeg passed, see the function's contract.
     let (sink, read_ahead) = match unsafe { destination_of(context) } {
-        // A missing feature counts only where a decoder for the video logged it.
+        // A missing feature counts only where a decoder for the video logged it, and so does a
+        // trace, which only the decoder seizurecheck opened is asked for.
+        Destination::Sink(_) | Destination::ReadAhead(_) | Destination::Dropped
+            if is_reference_trace =>
+        {
+            return;
+        }
         Destination::Sink(_) if missing => return,
         Destination::Decoder(sink) | Destination::Sink(sink) => (sink, false),
         Destination::ReadAhead(sink) => (sink, true),
@@ -324,6 +439,15 @@ unsafe extern "C" fn callback<V>(
     } else {
         text.to_owned()
     };
+    // SAFETY: `format` is a C string, see the function's contract.
+    let kind = match (
+        is_reference_trace,
+        is_unstarted(unsafe { CStr::from_ptr(format) }, &text),
+    ) {
+        (true, _) => Kind::Trace,
+        (false, true) => Kind::Unstarted,
+        (false, false) => Kind::Error,
+    };
     let message = match name {
         Some(name) => format!("{name}: {text}"),
         None => text,
@@ -333,7 +457,9 @@ unsafe extern "C" fn callback<V>(
     // `ENTERED`. Only that call holds `Restore`, so nested calls restore the previous pointer
     // in reverse order on return or unwind, before each borrow ends.
     if let Some(sink) = unsafe { sink.as_ref() } {
-        sink.push(message, read_ahead);
+        sink.push(message, read_ahead, kind);
+    } else if is_reference_trace {
+        // A trace is no error, whichever context logged it.
     } else {
         *LAST_STRAY.lock().unwrap_or_else(PoisonError::into_inner) = message;
         STRAYS.fetch_add(1, Ordering::SeqCst);
@@ -518,9 +644,13 @@ mod tests {
     fn a_sink_says_when_only_ffmpegs_own_video_decoders_logged() {
         let sink = Sink::default();
         assert!(!sink.holds_only_reading_ahead());
-        sink.push("mpeg2video: Invalid frame dimensions 0x0.".to_owned(), true);
+        sink.push(
+            "mpeg2video: Invalid frame dimensions 0x0.".to_owned(),
+            true,
+            Kind::Error,
+        );
         assert!(sink.holds_only_reading_ahead());
-        sink.push("mpegts: Packet corrupt".to_owned(), false);
+        sink.push("mpegts: Packet corrupt".to_owned(), false, Kind::Error);
         assert!(!sink.holds_only_reading_ahead());
         assert_eq!(
             sink.take().as_deref(),
@@ -530,19 +660,119 @@ mod tests {
     }
 
     #[test]
+    fn an_error_about_a_picture_parameter_set_not_held_is_one_a_start_inside_a_stream_gives() {
+        assert!(is_unstarted(
+            c"non-existing PPS %u referenced\n",
+            "non-existing PPS 0 referenced"
+        ));
+        assert!(is_unstarted(c"no frame!\n", "no frame!"));
+        assert!(is_unstarted(
+            c"mmco: unref short failure\n",
+            "mmco: unref short failure"
+        ));
+        assert!(is_unstarted(
+            HEVC_PPS_OUT_OF_RANGE,
+            "PPS id out of range: 63"
+        ));
+        // No stream may number a picture parameter set 64, so no cut explains it.
+        assert!(!is_unstarted(
+            HEVC_PPS_OUT_OF_RANGE,
+            "PPS id out of range: 64"
+        ));
+        assert!(!is_unstarted(
+            c"missing picture in access unit with size %d\n",
+            "missing picture in access unit with size 7"
+        ));
+    }
+
+    #[test]
+    fn a_sink_says_when_every_error_read_ahead_is_one_that_a_start_inside_a_stream_gives() {
+        let sink = Sink::default();
+        assert!(!sink.holds_only_unstarted_reading_ahead());
+        sink.push(
+            "h264: non-existing PPS 0 referenced".to_owned(),
+            true,
+            Kind::Unstarted,
+        );
+        assert!(sink.holds_only_unstarted_reading_ahead());
+        sink.push(
+            "hevc: missing picture in access unit with size 7".to_owned(),
+            true,
+            Kind::Error,
+        );
+        assert!(sink.holds_only_reading_ahead());
+        assert!(!sink.holds_only_unstarted_reading_ahead());
+        sink.take();
+        // The decoder seizurecheck opened logs it for a packet it got.
+        sink.push("h264: no frame!".to_owned(), false, Kind::Unstarted);
+        assert!(!sink.holds_only_unstarted_reading_ahead());
+    }
+
+    #[test]
     fn a_sink_forgives_a_message_only_where_it_is_the_only_one_and_harmless() {
         let text = "flv: AMF_DATA_TYPE_STRING parsing failed";
         let sink = Sink::default();
         sink.forgive(text, || panic!("asked with no message"));
-        sink.push(text.to_owned(), false);
-        sink.push("flv: Packet mismatch".to_owned(), false);
+        sink.push(text.to_owned(), false, Kind::Error);
+        sink.push("flv: Packet mismatch".to_owned(), false, Kind::Error);
         sink.forgive(text, || panic!("asked with another message"));
         assert!(sink.take().is_some());
-        sink.push(text.to_owned(), false);
+        sink.push(text.to_owned(), false, Kind::Error);
         sink.forgive(text, || false);
         assert_eq!(sink.take().as_deref(), Some(text));
-        sink.push(text.to_owned(), false);
+        sink.push(text.to_owned(), false, Kind::Error);
         sink.forgive(text, || true);
         assert_eq!(sink.take(), None);
+    }
+
+    #[test]
+    fn a_trace_is_no_error_and_keeps_its_place_among_the_errors() {
+        let sink = Sink::default();
+        sink.push(
+            "h264: slice:1 F mb:0 P frame:13 poc:26/26".to_owned(),
+            false,
+            Kind::Trace,
+        );
+        assert_eq!(sink.take(), None);
+        assert!(!sink.holds_only_reading_ahead());
+        sink.push("h264: mmco:1 4 0".to_owned(), false, Kind::Trace);
+        sink.push(
+            "h264: mmco: unref short failure".to_owned(),
+            false,
+            Kind::Error,
+        );
+        sink.push(
+            "h264: slice:1 F mb:0 B frame:14 poc:20/20".to_owned(),
+            false,
+            Kind::Trace,
+        );
+        sink.push("h264: no frame!".to_owned(), false, Kind::Error);
+        let mut seen = Vec::new();
+        sink.sift(|lines| {
+            seen = lines
+                .iter()
+                .map(|&(line, trace)| (line.to_owned(), trace))
+                .collect();
+            vec![false, false, true, false]
+        });
+        assert_eq!(
+            seen,
+            [
+                ("h264: mmco:1 4 0".to_owned(), true),
+                ("h264: mmco: unref short failure".to_owned(), false),
+                ("h264: slice:1 F mb:0 B frame:14 poc:20/20".to_owned(), true),
+                ("h264: no frame!".to_owned(), false),
+            ]
+        );
+        // The trace that `sift` said stays goes all the same, and so does the error it forgave.
+        assert_eq!(sink.take(), None);
+        sink.push(
+            "h264: mmco: unref short failure".to_owned(),
+            false,
+            Kind::Error,
+        );
+        sink.push("h264: no frame!".to_owned(), false, Kind::Error);
+        sink.sift(|_| vec![false, true]);
+        assert_eq!(sink.take().as_deref(), Some("h264: no frame!"));
     }
 }
