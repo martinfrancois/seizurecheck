@@ -798,6 +798,11 @@ verdict, no report and no message from seizurecheck. Both are estimates: a file 
 may take, for example the limit of a service that runs seizurecheck. Checking fewer rule sets
 with `--standard` needs less.
 
+At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
+WCAG 2.3.1. Under all six rule sets the estimate is about 31.7 GB, and the analysis needs a
+machine with that much memory available
+([the figures](performance.md#7680-by-4320-pixels)).
+
 ## Damaged and cut files
 
 seizurecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still

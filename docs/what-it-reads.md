@@ -44,6 +44,19 @@ it to the last frame. The list itself is `CONTAINERS` in
 A `.m4v` file from Apple's software is MP4, and FFmpeg reads it with `mov`. A still image opens,
 but with one picture it has no flash to count, and seizurecheck gives no verdict with exit code 2.
 
+## Picture sizes
+
+The largest pictures tested from the file to the verdict are 7680 by 4320 pixels, 8K.
+`crates/seizurecheck-cli/tests/eight_k.rs` analyses an animated PNG of that size under the Trace
+proposal and checks that it gets the verdict and the failures of the same pictures at 3840 by
+2160. HEVC at level 6 in MP4, lossy and lossless, got its verdicts under the Trace proposal and
+WCAG 2.3.1 in a check by hand ([the figures](performance.md#7680-by-4320-pixels)).
+
+The memory grows with the pixels. At 7680 by 4320 the command estimates about 2.0 GB under the
+Trace proposal, 5.2 GB under WCAG 2.3.1 and 31.7 GB under all six rule sets, and refuses an
+analysis that does not fit
+([How much memory the analysis takes](reading-the-output.md#how-much-memory-the-analysis-takes)).
+
 ## Codecs
 
 Three levels of evidence, from the broadest to the narrowest.
