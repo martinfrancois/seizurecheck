@@ -615,6 +615,7 @@ margin is reported.
 _Avoid_: Lead-in (that is the copies of the first frame in a test definition), padding
 
 **Still frame**:
-One decoded frame from a failure, shown in the HTML report as a single image with the flash area
-outlined. The report never shows motion.
+One decoded frame from a failure, its first or its last, shown in the HTML report as a single image
+with the flash area outlined. A failure of more than one frame has two. The report never shows
+motion.
 _Avoid_: Screenshot, thumbnail, preview

@@ -724,7 +724,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     );
     assert!(html.contains("On screen from 0:00.00"), "{html}");
     assert!(
-        html.contains("Frame at 0:00.45, pattern outlined"),
+        html.contains("First frame at 0:00.45, pattern outlined"),
         "{html}"
     );
     assert!(html.contains("The clause is a recommendation"), "{html}");

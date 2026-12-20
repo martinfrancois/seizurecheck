@@ -1340,13 +1340,14 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
             FailureKind::StationaryPattern | FailureKind::ChangingPattern => "pattern",
         }
     };
+    let frame = which_frame(encoded.time, failure);
     let mut caption = if outline.is_some() {
         format!(
-            "Frame at {}, {outlined} outlined",
+            "{frame} at {}, {outlined} outlined",
             format::moment(encoded.time)
         )
     } else {
-        format!("Frame at {}", format::moment(encoded.time))
+        format!("{frame} at {}", format::moment(encoded.time))
     };
     if let Some(source) = encoded.source {
         use std::fmt::Write as _;
@@ -1363,6 +1364,17 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
         height: encoded.height.get(),
         outline,
         caption,
+    }
+}
+
+/// Which frame of `failure` a still at `time` shows, in the words of its caption. A failure of
+/// one frame has one still, called a frame like a still at any other time.
+fn which_frame(time: Time, failure: &Failure) -> &'static str {
+    let at = |moment: Time| time.cmp_exact(moment) == Ordering::Equal;
+    match (at(failure.start), at(failure.end)) {
+        (true, false) => "First frame",
+        (false, true) => "Last frame",
+        _ => "Frame",
     }
 }
 

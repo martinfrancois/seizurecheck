@@ -223,8 +223,11 @@ summary. Its schema is `crates/seizurecheck-report/schema/report.schema.json` in
 repository, and `schema_version` says which version a report follows.
 
 The HTML report is one file that loads nothing, never plays the video and never animates. Each
-failure shows a still frame, the first frame of the failure, with the flash area, the window or
-the pattern outlined.
+failure shows its first frame as a still and, when it lasts more than one frame, its last frame
+after it, the frame at the failure's end time. Both have the flash area, the window or the
+pattern outlined, the same rectangle on each, and a caption that says which frame it is and when
+it is shown, such as "Last frame at 0:02.65, flash area outlined". The last frame shows where to
+cut and what is on screen by then.
 
 A run writes the HTML report without being asked, as `<file name>.seizurecheck.html`, such as
 `intro.mp4.seizurecheck.html`, in the folder you run seizurecheck from. A report of an earlier run
@@ -283,8 +286,9 @@ NHK/JBA chart has one more for the count above which the relaxed tier applies.
 A failure under the Trace Center proposal has a display focus, a rectangle that shows the reader
 where to look. It is the proposal's window, scaled to the file, that holds the most pixels over
 the count at the first frame the failure reports. Of equal windows, the topmost and then the
-leftmost is taken. The HTML report outlines it on that frame's still, and the JSON report gives
-it in `focus` as `x`, `y`, `width` and `height` in pixels of the frame.
+leftmost is taken. The HTML report outlines it on that frame's still and on the still of the
+failure's last frame, and the JSON report gives it in `focus` as `x`, `y`, `width` and `height` in
+pixels of the frame.
 
 The focus only guides the eye. Other pixels over the count can lie outside it, it stays where it
 is while the failure goes on, and the area the failure gives does not depend on it. For a
