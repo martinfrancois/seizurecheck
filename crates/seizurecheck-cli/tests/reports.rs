@@ -433,6 +433,29 @@ fn h264_in_mxf_whose_own_parameter_sets_describe_the_colours_in_two_ways_gets_no
 }
 
 #[test]
+fn mp4_and_matroska_that_state_another_transfer_function_than_their_stream_get_no_verdict() {
+    // The stream says sRGB and the container BT.709. A player that follows the container shows
+    // other light levels than one that follows the stream.
+    for name in [
+        "unproven-srgb-in-the-stream-only.mp4",
+        "unproven-srgb-in-the-stream-only.mkv",
+    ] {
+        let output = seizurecheck([fixture(name).as_os_str()]);
+
+        support::assert_no_verdict(&output);
+        assert!(
+            stderr(&output).contains(
+                "the container states the colours with transfer function bt709 and the stream \
+                 with transfer function iec61966-2-1, and players differ in which of the two \
+                 they show"
+            ),
+            "{name}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
 fn each_entry_names_the_photometric_model_its_verdict_measured_with() {
     let tagged = json(&seizurecheck([
         "--json".as_ref(),

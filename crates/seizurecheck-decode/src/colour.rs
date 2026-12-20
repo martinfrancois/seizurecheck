@@ -302,6 +302,141 @@ pub(crate) fn describe(
     Ok((description, tagged))
 }
 
+/// What else is known of a file when its container's transfer function is compared with the
+/// frames'.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TransferContext {
+    /// The container is MXF, whose one label for gamma 2.2 and 2.8 FFmpeg reads as gamma 2.2.
+    pub(crate) mxf: bool,
+    /// The alternative transfer characteristics messages of the stream state HLG, which FFmpeg
+    /// puts in place of the BT.2020 curve its parameter sets state.
+    pub(crate) hlg_over_bt2020: bool,
+}
+
+/// Why a file whose container states other colours than the frames are measured with gets no
+/// verdict, or `None` when every property the container states is the one measured. `container`
+/// holds the tags the container stated before FFmpeg read into the stream, `frames` those of the
+/// first frame, and `description` what [`describe`] made of them. A tag of the container that
+/// seizurecheck has no value for differs from every description. The matrix of R'G'B' is never
+/// compared, as [`describe`] never reads it. Why:
+/// `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
+pub(crate) fn container_disagreement(
+    container: Tags,
+    frames: Tags,
+    description: ColourDescription,
+    context: TransferContext,
+) -> Option<String> {
+    let mut stated = Vec::new();
+    let mut measured = Vec::new();
+    let mut compare = |property: ColourProperty, differs: bool, container: String, frames| {
+        if differs {
+            stated.push(format!("{property} {container}"));
+            measured.push(match frames {
+                Some(frames) => format!("{property} {frames}"),
+                None => format!("no {property}"),
+            });
+        }
+    };
+    let primaries = color::Primaries::Unspecified;
+    compare(
+        ColourProperty::Primaries,
+        differs(
+            container.primaries,
+            primaries,
+            stated_primaries,
+            description.primaries,
+        ),
+        shown(container.primaries, primaries, |tag| tag.name()),
+        stated_text(frames.primaries, primaries, |tag| tag.name()),
+    );
+    let transfer = color::TransferCharacteristic::Unspecified;
+    compare(
+        ColourProperty::TransferFunction,
+        transfer_differs(container.transfer, frames.transfer, description, context),
+        shown(container.transfer, transfer, |tag| tag.name()),
+        stated_text(frames.transfer, transfer, |tag| tag.name()),
+    );
+    let space = color::Space::Unspecified;
+    compare(
+        ColourProperty::Matrix,
+        description.matrix != Matrix::Identity
+            && differs(container.space, space, stated_matrix, description.matrix),
+        shown(container.space, space, |tag| tag.name()),
+        stated_text(frames.space, space, |tag| tag.name()),
+    );
+    let range = color::Range::Unspecified;
+    let range_text = |tag: color::Range| range_of(tag).map(range_name);
+    compare(
+        ColourProperty::Range,
+        differs(container.range, range, stated_range, description.range),
+        shown(container.range, range, range_text),
+        stated_text(frames.range, range, range_text),
+    );
+    (!stated.is_empty()).then(|| {
+        format!(
+            "the container states the colours with {} and the stream with {}, and players differ \
+             in which of the two they show. Give the container and the stream the same colour tags",
+            stated.join(", "),
+            measured.join(", ")
+        )
+    })
+}
+
+/// Whether the container states `tag` and its value is not `measured`. A tag seizurecheck has no
+/// value for counts as another value.
+fn differs<T: Copy + PartialEq, U: Copy + PartialEq>(
+    tag: Tag<T>,
+    unspecified: T,
+    read: fn(Tag<T>) -> Result<Option<U>, DecodeError>,
+    measured: U,
+) -> bool {
+    tag != Tag::Named(unspecified) && !matches!(read(tag), Ok(Some(value)) if value == measured)
+}
+
+/// Whether the container states another transfer function than the one the frames are measured
+/// with. Three cases agree although their tags differ.
+fn transfer_differs(
+    container: Tag<color::TransferCharacteristic>,
+    frames: Tag<color::TransferCharacteristic>,
+    description: ColourDescription,
+    context: TransferContext,
+) -> bool {
+    use color::TransferCharacteristic as Stated;
+    let gamma = |tag| matches!(tag, Tag::Named(Stated::GAMMA22 | Stated::GAMMA28));
+    // An HLG stream whose alternative transfer characteristics messages state HLG states the
+    // BT.2020 curve in its parameter sets so that a display without HLG still shows a picture,
+    // and its container keeps that curve. See
+    // docs/adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md
+    let hlg_fallback = context.hlg_over_bt2020
+        && description.transfer == Transfer::Hlg
+        && matches!(container, Tag::Named(Stated::BT2020_10 | Stated::BT2020_12));
+    // MXF has one label for both gammas (`ff_mxf_color_trc_uls` in `libavformat/mxf.c`).
+    let one_label = context.mxf && gamma(container) && gamma(frames);
+    // Matrix 10 needs the curve itself, not its group. See
+    // docs/adr/0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md
+    let no_reconstruction = description.matrix == Matrix::Bt2020Constant
+        && container != Tag::Named(Stated::Unspecified)
+        && constant_luminance_transfer(container).is_err();
+    !hlg_fallback
+        && !one_label
+        && (no_reconstruction
+            || differs(
+                container,
+                Stated::Unspecified,
+                stated_transfer,
+                description.transfer,
+            ))
+}
+
+/// A frame's tag in words, or `None` when the frame carries none.
+fn stated_text<T: Copy + PartialEq + fmt::Debug>(
+    tag: Tag<T>,
+    unspecified: T,
+    name: impl Fn(T) -> Option<&'static str>,
+) -> Option<String> {
+    (tag != Tag::Named(unspecified)).then(|| shown(tag, unspecified, name))
+}
+
 /// Whether a grey picture is R', G' and B' at once: [`describe`] gives it the identity matrix
 /// when its tags say so.
 pub(crate) fn grey_is_rgb(components: Components, description: ColourDescription) -> bool {
@@ -325,6 +460,168 @@ mod tests {
         matrix: None,
         range: None,
     };
+
+    const BT709: Tags = Tags {
+        primaries: Tag::Named(color::Primaries::BT709),
+        transfer: Tag::Named(color::TransferCharacteristic::BT709),
+        space: Tag::Named(color::Space::BT709),
+        range: Tag::Named(color::Range::MPEG),
+    };
+
+    /// Why a file whose container states `container` and whose first frame carries `frames` gets
+    /// no verdict, if it gets none.
+    fn disagreement(components: Components, container: Tags, frames: Tags) -> Option<String> {
+        let (description, _) = describe(components, frames, 1080).unwrap();
+        container_disagreement(container, frames, description, TransferContext::default())
+    }
+
+    #[test]
+    fn a_container_that_states_nothing_or_the_frames_tags_agrees() {
+        assert_eq!(disagreement(Components::YCbCr, UNTAGGED, BT709), None);
+        assert_eq!(disagreement(Components::YCbCr, BT709, BT709), None);
+        // The frames carry no tags and are measured as BT.709 by their height of 1,080 lines.
+        assert_eq!(disagreement(Components::YCbCr, BT709, UNTAGGED), None);
+    }
+
+    #[test]
+    fn two_codes_of_the_television_curves_agree() {
+        let smpte170m = Tags {
+            transfer: Tag::Named(color::TransferCharacteristic::SMPTE170M),
+            ..BT709
+        };
+        assert_eq!(disagreement(Components::YCbCr, BT709, smpte170m), None);
+        assert_eq!(disagreement(Components::YCbCr, smpte170m, BT709), None);
+    }
+
+    #[test]
+    fn each_property_the_container_states_otherwise_is_named() {
+        let other = Tags {
+            primaries: Tag::Named(color::Primaries::BT2020),
+            transfer: Tag::Named(color::TransferCharacteristic::IEC61966_2_1),
+            space: Tag::Named(color::Space::BT470BG),
+            range: Tag::Named(color::Range::JPEG),
+        };
+        assert_eq!(
+            disagreement(Components::YCbCr, other, BT709).as_deref(),
+            Some(
+                "the container states the colours with primaries bt2020, transfer function \
+                 iec61966-2-1, matrix bt470bg, range full and the stream with primaries bt709, \
+                 transfer function bt709, matrix bt709, range narrow, and players differ in which \
+                 of the two they show. Give the container and the stream the same colour tags"
+            )
+        );
+    }
+
+    #[test]
+    fn a_container_tag_the_frames_do_not_carry_is_named_against_the_one_measured() {
+        // FFmpeg's HEVC decoder clears a tag its parameter sets do not state, so the frames
+        // carry none, and the frames are measured with the SDR television curve.
+        let pq = Tags {
+            transfer: Tag::Named(color::TransferCharacteristic::SMPTE2084),
+            ..UNTAGGED
+        };
+        assert_eq!(
+            disagreement(Components::YCbCr, pq, UNTAGGED).as_deref(),
+            Some(
+                "the container states the colours with transfer function smpte2084 and the \
+                 stream with no transfer function, and players differ in which of the two they \
+                 show. Give the container and the stream the same colour tags"
+            )
+        );
+    }
+
+    #[test]
+    fn a_container_tag_without_a_value_differs_from_every_description() {
+        let number = Tags {
+            primaries: Tag::Number(200),
+            ..BT709
+        };
+        assert!(
+            disagreement(Components::YCbCr, number, BT709)
+                .is_some_and(|reason| reason.contains("primaries number 200"))
+        );
+    }
+
+    #[test]
+    fn the_bt2020_curve_agrees_with_the_hlg_of_an_alternative_transfer_message() {
+        let transfer = |transfer| Tags {
+            transfer: Tag::Named(transfer),
+            ..BT709
+        };
+        let hlg = transfer(color::TransferCharacteristic::ARIB_STD_B67);
+        let (description, _) = describe(Components::YCbCr, hlg, 1080).unwrap();
+        let message = TransferContext {
+            hlg_over_bt2020: true,
+            ..TransferContext::default()
+        };
+        for sdr in [
+            color::TransferCharacteristic::BT2020_10,
+            color::TransferCharacteristic::BT2020_12,
+        ] {
+            assert_eq!(
+                container_disagreement(transfer(sdr), hlg, description, message),
+                None
+            );
+            // HLG in the parameter sets, with or without a message, has no BT.2020 curve beside
+            // it.
+            assert!(disagreement(Components::YCbCr, transfer(sdr), hlg).is_some());
+        }
+        assert!(container_disagreement(BT709, hlg, description, message).is_some());
+        assert!(disagreement(Components::YCbCr, hlg, BT709).is_some());
+    }
+
+    #[test]
+    fn the_one_mxf_label_of_both_gammas_agrees_with_either() {
+        let transfer = |transfer| Tags {
+            transfer: Tag::Named(transfer),
+            ..BT709
+        };
+        let gamma22 = transfer(color::TransferCharacteristic::GAMMA22);
+        let gamma28 = transfer(color::TransferCharacteristic::GAMMA28);
+        let (description, _) = describe(Components::YCbCr, gamma28, 1080).unwrap();
+        let mxf = TransferContext {
+            mxf: true,
+            ..TransferContext::default()
+        };
+        assert_eq!(
+            container_disagreement(gamma22, gamma28, description, mxf),
+            None
+        );
+        assert!(
+            container_disagreement(gamma22, gamma28, description, TransferContext::default())
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn constant_luminance_needs_the_container_to_state_a_curve_it_can_be_undone_with() {
+        let frames = Tags {
+            space: Tag::Named(color::Space::BT2020CL),
+            ..BT709
+        };
+        let container = Tags {
+            transfer: Tag::Named(color::TransferCharacteristic::SMPTE240M),
+            ..frames
+        };
+        assert!(
+            disagreement(Components::YCbCr, container, frames)
+                .is_some_and(|reason| reason.contains("transfer function smpte240m"))
+        );
+        let bt2020 = Tags {
+            transfer: Tag::Named(color::TransferCharacteristic::BT2020_10),
+            ..frames
+        };
+        assert_eq!(disagreement(Components::YCbCr, bt2020, frames), None);
+    }
+
+    #[test]
+    fn the_matrix_of_rgb_is_not_compared() {
+        let rgb_frames = Tags {
+            space: Tag::Named(color::Space::RGB),
+            ..BT709
+        };
+        assert_eq!(disagreement(Components::Rgb, BT709, rgb_frames), None);
+    }
 
     #[test]
     fn untagged_ycbcr_of_576_lines_is_bt601_video_of_the_625_line_system() {

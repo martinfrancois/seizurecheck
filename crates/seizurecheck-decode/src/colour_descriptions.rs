@@ -141,6 +141,17 @@ impl Descriptions {
         }
     }
 
+    /// The number of the transfer function the first header states, if it states one.
+    pub(crate) fn first_transfer(&self) -> Option<u8> {
+        match self.first {
+            Some(Description::SignalType {
+                colours: Some([_, transfer, _]),
+                ..
+            }) => Some(transfer),
+            _ => None,
+        }
+    }
+
     /// An error once a header differed from the first, from then on.
     pub(crate) fn check(&self) -> Result<(), Mixed> {
         self.mixed.map_or(Ok(()), Err)

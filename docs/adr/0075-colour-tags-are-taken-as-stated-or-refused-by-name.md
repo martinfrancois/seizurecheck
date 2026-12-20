@@ -45,6 +45,10 @@ Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-f
 a PNG whose frames carry no transfer tag is not filled in as sRGB when its `gAMA` chunk states a
 gamma; it gets no verdict.
 
+Narrowed by [ADR 0440](0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
+a file whose container states another value for a colour property than the frames are measured
+with gets no verdict.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

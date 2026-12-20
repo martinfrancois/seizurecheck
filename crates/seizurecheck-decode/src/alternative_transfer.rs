@@ -100,6 +100,13 @@ impl Transfers {
         self.first.is_some()
     }
 
+    /// Whether the first message states HLG over parameter sets whose transfer function,
+    /// `stated`, is the BT.2020 curve that a display without HLG shows. H.273 numbers BT.2020 as
+    /// 14 and 15 and HLG as 18.
+    pub(crate) fn hlg_over_bt2020(&self, stated: Option<u8>) -> bool {
+        self.first == Some(18) && matches!(stated, Some(14 | 15))
+    }
+
     /// Starts a decoder configuration. FFmpeg keeps the message of an earlier one in force, so a
     /// sequence after a configuration without the message needs a message of its own.
     pub(crate) fn configuration(&mut self) {

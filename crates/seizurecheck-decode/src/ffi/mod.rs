@@ -131,7 +131,7 @@ const MPEG_ELEMENTARY_STREAM: &str = "mpegvideo";
 const AVI: &str = "avi";
 
 /// FFmpeg's name for the reader of MXF files.
-const MXF: &str = "mxf";
+pub(crate) const MXF: &str = "mxf";
 /// FFmpeg's name for the reader of an MPEG transport stream.
 const MPEG_TS: &str = "mpegts";
 
@@ -302,6 +302,8 @@ pub(crate) struct StreamFacts {
     pub(crate) container_crop: Option<Crop>,
     /// The brand of an ISO base media file, for example `avis` for an AVIF image sequence.
     pub(crate) major_brand: Option<String>,
+    /// The colour tags the container states for the stream, before FFmpeg reads into it.
+    pub(crate) container_colours: Option<Tags>,
 }
 
 /// What FFmpeg says about one decoded frame.
@@ -485,6 +487,44 @@ fn tag<T: Copy>(stored: c_int, enumerators: &[T], number: impl Fn(T) -> c_int) -
         .copied()
         .find(|&enumerator| number(enumerator) == stored)
         .map_or(Tag::Number(stored), Tag::Named)
+}
+
+/// The four colour tags as FFmpeg stores them, each read as the integer it is.
+fn tags_of(primaries: c_int, transfer: c_int, space: c_int, range: c_int) -> Tags {
+    Tags {
+        primaries: tag(primaries, &PRIMARIES, |primaries| {
+            sys::AVColorPrimaries::from(primaries) as c_int
+        }),
+        transfer: tag(transfer, &TRANSFERS, |transfer| {
+            sys::AVColorTransferCharacteristic::from(transfer) as c_int
+        }),
+        space: tag(space, &SPACES, |space| {
+            sys::AVColorSpace::from(space) as c_int
+        }),
+        range: tag(range, &RANGES, |range| {
+            sys::AVColorRange::from(range) as c_int
+        }),
+    }
+}
+
+/// The colour tags a stream's parameters hold. Read before `avformat_find_stream_info`, they are
+/// the ones the container states: that call can replace them with tags a decoder finds in the
+/// stream.
+fn parameter_tags(stream: &format::stream::Stream) -> Tags {
+    // SAFETY: the parameters are valid while `stream` lives. The four colour tags are C enums
+    // that the bindings declare as Rust enums, and a reader such as Matroska's copies the stored
+    // number without a check, so each is read as the `c_int` it has the size of, as in
+    // `Source::picture`.
+    let (primaries, transfer, space, range) = unsafe {
+        let raw = stream.parameters().as_ptr();
+        (
+            (&raw const (*raw).color_primaries).cast::<c_int>().read(),
+            (&raw const (*raw).color_trc).cast::<c_int>().read(),
+            (&raw const (*raw).color_space).cast::<c_int>().read(),
+            (&raw const (*raw).color_range).cast::<c_int>().read(),
+        )
+    };
+    tags_of(primaries, transfer, space, range)
 }
 
 /// What stopped FFmpeg.
@@ -1092,6 +1132,7 @@ impl Source {
             let stream = pick_stream(&input, wanted)?;
             let dolby_vision = check_dolby_vision(&input, &stream)?;
             let mut facts = stream_facts(&input, &stream, &header);
+            facts.container_colours = header.colours.get(stream.index()).copied();
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
                     message: format!(
@@ -1497,6 +1538,17 @@ impl Source {
     /// What was left out so far at the two ends of an MPEG recording cut out of a longer stream.
     pub(crate) fn left_out(&self) -> LeftOut {
         self.held.left_out()
+    }
+
+    /// Whether, in the packets read so far, the alternative transfer characteristics messages of
+    /// the H.264 or HEVC stream state HLG over sequence parameter sets that state the BT.2020
+    /// curve.
+    pub(crate) fn hlg_over_bt2020(&self) -> bool {
+        match &self.packet_rule {
+            PacketRule::H264(numbers) => numbers.hlg_over_bt2020(),
+            PacketRule::Hevc(descriptions) => descriptions.hlg_over_bt2020(),
+            _ => false,
+        }
     }
 
     /// How many pictures are missing from a hole in display order near the end of the packets
@@ -2167,20 +2219,7 @@ impl Source {
                 (&raw const (*raw).color_range).cast::<c_int>().read(),
             )
         };
-        let tags = Tags {
-            primaries: tag(primaries, &PRIMARIES, |primaries| {
-                sys::AVColorPrimaries::from(primaries) as c_int
-            }),
-            transfer: tag(transfer, &TRANSFERS, |transfer| {
-                sys::AVColorTransferCharacteristic::from(transfer) as c_int
-            }),
-            space: tag(space, &SPACES, |space| {
-                sys::AVColorSpace::from(space) as c_int
-            }),
-            range: tag(range, &RANGES, |range| {
-                sys::AVColorRange::from(range) as c_int
-            }),
-        };
+        let tags = tags_of(primaries, transfer, space, range);
         if marked_damaged(&frame) {
             return Err(self.fault(MARKED_DAMAGED.to_owned()));
         }
@@ -2280,6 +2319,8 @@ struct Header {
     /// The entries of the index of each stream of an AVI file, by stream number. Reading ahead,
     /// FFmpeg's reader adds and moves entries for the chunks it reads past the last one listed.
     indexed: Vec<Vec<Listed>>,
+    /// The colour tags the container states for each stream, by stream number.
+    colours: Vec<Tags>,
 }
 
 /// Opens the container at `path` and reads what it says about its streams, and what it said
@@ -2380,6 +2421,10 @@ fn open_input(
         } else {
             Vec::new()
         };
+        let colours = input
+            .streams()
+            .map(|stream| parameter_tags(&stream))
+            .collect();
         let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
         if found < 0 {
             return Err(Opening::Streams.failed(&what_failed(sink, ffmpeg::Error::from(found))));
@@ -2396,6 +2441,7 @@ fn open_input(
                 configured,
                 field_orders,
                 indexed,
+                colours,
             },
         ))
     }
@@ -2597,6 +2643,7 @@ fn stream_facts(
         display_matrix: display_matrix(&parameters),
         container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
+        container_colours: None,
     }
 }
 
