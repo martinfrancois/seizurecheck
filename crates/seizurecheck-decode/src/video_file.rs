@@ -522,7 +522,7 @@ impl VideoFile {
         }
         let Some(delays) = &self.delays else {
             return Ok(StoredTime {
-                pts: facts.pts,
+                pts: facts.pts.or_else(|| self.source.as_ref()?.program_time()),
                 best_effort: facts.best_effort,
                 duration: facts.duration,
             });

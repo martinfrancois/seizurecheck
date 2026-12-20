@@ -43,8 +43,8 @@ use crate::display_order::{DisplayOrder, Unwrapped};
 use crate::info::Rational;
 use crate::mpeg_video::{
     CodingType, ForwardReference, GroupHeader, MpegPresentation, Outside, PacketFacts,
-    SEQUENCE_END_CODE, Syntax, frame_rate, holds_a_sequence_end_code, holds_a_sequence_header,
-    holds_an_extension_of_a_sequence_header,
+    PictureOrder, SEQUENCE_END_CODE, Syntax, frame_rate, holds_a_sequence_end_code,
+    holds_a_sequence_header, holds_an_extension_of_a_sequence_header,
 };
 
 /// The bits of `temporal_reference`, which counts modulo 1,024, M1 2.4.3.4 and M2 6.3.9.
@@ -413,6 +413,8 @@ impl Shown {
 struct Ending {
     /// Presentation facts from this packet, not the most recently parsed packet.
     presentation: Option<MpegPresentation>,
+    /// Where the packet's picture is shown, read even when it has no presentation facts.
+    order: Option<PictureOrder>,
     /// The packet's length without the sequence end code it ends in.
     without_end_code: Option<usize>,
     /// The number of the packet, when zero bytes that need to be shown to be stuffing follow its
@@ -488,6 +490,7 @@ pub(crate) struct HeldPackets<P> {
     /// Where the picture held last is shown, while it may be a last picture cut short.
     place_of_the_last: Option<i64>,
     released_presentation: Option<MpegPresentation>,
+    released_order: Option<PictureOrder>,
 }
 
 impl<P: AsRef<[u8]>> HeldPackets<P> {
@@ -539,6 +542,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
             temporal_references: Unwrapped::default(),
             place_of_the_last: None,
             released_presentation: None,
+            released_order: None,
         }
     }
 
@@ -552,6 +556,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         let Some((syntax, shown)) = &mut self.stream else {
             let passing = Ending {
                 presentation: None,
+                order: None,
                 without_end_code: None,
                 zeros: None,
                 grey_forward_reference: false,
@@ -614,6 +619,7 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
         }
         let ending = read.map(|facts| Ending {
             presentation: syntax.presentation(),
+            order: Some(facts.order()),
             without_end_code: facts.end_code.then(|| data.len() - SEQUENCE_END_CODE.len()),
             zeros: shown.read(&facts),
             grey_forward_reference: facts.forward_reference
@@ -708,10 +714,12 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// reason, and the packets that waited in front of it are dropped.
     pub(crate) fn release(&mut self) -> Option<(P, Result<Sending, Outside>)> {
         self.released_presentation = None;
+        self.released_order = None;
         let ending = self.queue.front()?.1;
         let waits_for_the_end = self.may_be_cut_last.is_some() && self.queue.len() == 1;
         if !waits_for_the_end && let Some(sending) = self.sending(ending) {
             self.released_presentation = ending.ok().and_then(|ending| ending.presentation);
+            self.released_order = ending.ok().and_then(|ending| ending.order);
             let (packet, _) = self.queue.pop_front().expect("the front packet is there");
             return Some((packet, sending));
         }
@@ -727,6 +735,11 @@ impl<P: AsRef<[u8]>> HeldPackets<P> {
     /// Presentation declarations belonging to the packet returned by the last release.
     pub(crate) fn released_presentation(&self) -> Option<MpegPresentation> {
         self.released_presentation
+    }
+
+    /// Where the picture of the packet returned by the last release is shown.
+    pub(crate) fn released_order(&self) -> Option<PictureOrder> {
+        self.released_order
     }
 
     /// How a packet with this ending is sent: `None` while that is undecided.

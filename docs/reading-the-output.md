@@ -439,12 +439,14 @@ The model measures a file whose time for each picture and field order it can rea
 | MPEG-2, H.264, ProRes or DNxHD in MOV or MP4 | The sample table of the track, every picture of one duration |
 | MPEG-2 frame pictures in an MPEG transport stream | A timestamp on every picture, matching the sequence's frame rate |
 | H.264 frame pictures in an MPEG transport stream | A timestamp on every picture, two ticks of the active sequence clock apart |
+| MPEG-2 frame pictures in an MPEG program stream | The sequence rate and picture order, checked against the time of the first picture in each packet |
 | FFV1 in an indexed AVI file | The stream header's rate, one picture per chunk |
 
 The decoder's flag on each picture gives the field order. The container's field order is not
 used: FFmpeg's MOV writer can state the opposite order there. Any other interlaced file, such as
-a fragmented MP4 file, one whose pictures last for different times, an MPEG program stream or
-separately coded field pictures in a transport stream, is measured as frames only.
+a fragmented MP4 file, one whose pictures last for different times, a program stream without a
+starting time or
+separately coded field pictures in a transport or program stream, is measured as frames only.
 The report names flashes between the two fields as not checked, and the summary, the JSON report
 (`fields_not_measured`) and the HTML report say which condition the file does not meet, for
 example "the field model cannot prove the exact time of each picture", and what in the file

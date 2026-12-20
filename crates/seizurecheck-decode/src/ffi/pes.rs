@@ -1,5 +1,6 @@
 //! Check a parser timestamp against the start of its video PES. The H.264
 //! parser can fill in PTS from picture timing messages even with NOFILLIN.
+//! The program stream reader gives a time even when a marker bit is missing.
 
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
@@ -56,6 +57,63 @@ impl Headers {
     }
 }
 
+pub(super) struct ProgramHeaders {
+    file: File,
+    stream_id: i32,
+}
+
+impl ProgramHeaders {
+    pub(super) fn open(path: &Path, input: &format::context::Input, stream: usize) -> Option<Self> {
+        let stream_id = input.stream(stream)?.id();
+        if !(0x1e0..=0x1ef).contains(&stream_id) {
+            return None;
+        }
+        Some(Self {
+            file: File::open(path).ok()?,
+            stream_id,
+        })
+    }
+
+    pub(super) fn time(&mut self, position: isize) -> Option<Time> {
+        // Six bytes through the packet length, three through the optional
+        // header length, then at most 255 bytes of optional header.
+        let start = u64::try_from(position).ok()?;
+        let packet = crate::file_bytes::bytes_at(&mut self.file, start, 6 + 3 + 255).ok()?;
+        program_time(&packet, self.stream_id)
+    }
+}
+
+fn program_time(packet: &[u8], stream_id: i32) -> Option<Time> {
+    let [0, 0, 1, id, high, low, body @ ..] = packet else {
+        return None;
+    };
+    if 0x100 + i32::from(*id) != stream_id {
+        return None;
+    }
+    let length = usize::from(u16::from_be_bytes([*high, *low]));
+    let body = &body[..length.min(body.len())];
+    let (prefix, data) = if body.first()? & 0xc0 == 0x80 {
+        mpeg2_header(body)?
+    } else {
+        // MPEG-1 places stuffing and an optional two-byte buffer size before
+        // the timestamps. The first nibble distinguishes PTS from PTS and DTS.
+        let start = body.iter().position(|&byte| byte != 0xff)?;
+        let mut data = &body[start..];
+        if data[0] & 0xc0 == 0x40 {
+            data = data.get(2..)?;
+        }
+        match *data.first()? {
+            0x0f => return Some(Time::Missing),
+            tag @ 0x20..=0x3f => (tag >> 4, data),
+            _ => return None,
+        }
+    };
+    if prefix == 3 {
+        timestamp(data.get(5..)?, 1)?;
+    }
+    presentation_time(prefix, data)
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Time {
     Missing,
@@ -73,21 +131,35 @@ fn time(packet: &[u8; 188], pid: u16) -> Option<Time> {
         3 => 5 + usize::from(length),
         _ => return None,
     };
-    let [0, 0, 1, 0xe0..=0xef, _, _, header, flags, length, data @ ..] = packet.get(start..)?
-    else {
+    let [0, 0, 1, 0xe0..=0xef, _, _, body @ ..] = packet.get(start..)? else {
         return None;
     };
-    if header & 0xf0 != 0x80 || data.len() < usize::from(*length) {
+    let (prefix, data) = mpeg2_header(body)?;
+    presentation_time(prefix, data)
+}
+
+fn mpeg2_header(body: &[u8]) -> Option<(u8, &[u8])> {
+    let [header, flags, length, data @ ..] = body else {
+        return None;
+    };
+    if header & 0xf0 != 0x80 {
         return None;
     }
-    let prefix = flags >> 6;
+    Some((flags >> 6, data.get(..usize::from(*length))?))
+}
+
+fn presentation_time(prefix: u8, data: &[u8]) -> Option<Time> {
     match prefix {
         0 => return Some(Time::Missing),
-        2 if *length >= 5 => {}
-        3 if *length >= 10 => {}
+        2 => {}
+        3 if data.len() >= 10 => {}
         _ => return None,
     }
-    // PTS has three groups of 3, 15 and 15 bits, each followed by a marker.
+    timestamp(data, prefix).map(Time::Stated)
+}
+
+fn timestamp(data: &[u8], prefix: u8) -> Option<i64> {
+    // PTS and DTS have three groups of 3, 15 and 15 bits, each followed by a marker.
     let &[high, middle_hi, middle_lo, low_hi, low_lo, ..] = data else {
         return None;
     };
@@ -97,12 +169,65 @@ fn time(packet: &[u8; 188], pid: u16) -> Option<Time> {
     let pts = (i64::from((high >> 1) & 7) << 30)
         | (i64::from(u16::from_be_bytes([middle_hi, middle_lo]) >> 1) << 15)
         | i64::from(u16::from_be_bytes([low_hi, low_lo]) >> 1);
-    Some(Time::Stated(pts))
+    Some(pts)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Time, time};
+    use super::{Time, program_time, time};
+
+    #[test]
+    fn mpeg_ps_checks_the_selected_pes_and_all_three_pts_markers() {
+        let mut packet = [
+            0, 0, 1, 0xe0, 0, 14, 0x80, 0xc0, 10, 0x31, 0, 3, 0x7b, 0xb1, 0x11, 0, 3, 0x5f, 0x91, 0,
+        ];
+        assert_eq!(program_time(&packet, 0x1e0), Some(Time::Stated(48_600)));
+        assert_eq!(program_time(&packet, 0x1e1), None);
+        for at in [9, 11, 13, 14, 16, 18] {
+            let mut broken = packet;
+            broken[at] &= !1;
+            assert_eq!(program_time(&broken, 0x1e0), None, "byte {at}");
+        }
+        for prefix in [0x11, 0x21] {
+            let mut broken = packet;
+            broken[9] = prefix;
+            assert_eq!(program_time(&broken, 0x1e0), None);
+        }
+        // The last DTS byte lies beyond the declared PES length.
+        packet[5] = 12;
+        assert_eq!(program_time(&packet, 0x1e0), None);
+        packet[7] = 0x80;
+        packet[8] = 5;
+        packet[9] = 0x21;
+        assert_eq!(program_time(&packet, 0x1e0), Some(Time::Stated(48_600)));
+        packet[7] = 0;
+        assert_eq!(program_time(&packet, 0x1e0), Some(Time::Missing));
+    }
+
+    #[test]
+    fn mpeg_ps_reads_a_pair_of_mpeg1_timestamps_without_stuffing() {
+        let mut packet = [
+            0, 0, 1, 0xe0, 0, 11, 0x31, 0, 3, 0x7b, 0xb1, 0x11, 0, 3, 0x5f, 0x91, 0,
+        ];
+        assert_eq!(program_time(&packet, 0x1e0), Some(Time::Stated(48_600)));
+        packet[11] = 0x21;
+        assert_eq!(program_time(&packet, 0x1e0), None);
+    }
+
+    #[test]
+    fn mpeg_ps_reads_an_mpeg1_packet_after_stuffing_and_the_buffer_size() {
+        let mut packet = [
+            0, 0, 1, 0xe1, 0, 10, 0xff, 0xff, 0x40, 0x01, 0x21, 0, 3, 0x7b, 0xb1, 0,
+        ];
+        assert_eq!(program_time(&packet, 0x1e1), Some(Time::Stated(48_600)));
+        assert_eq!(program_time(&packet[..14], 0x1e1), None);
+        for bad in [0x11, 0x20, 0x31] {
+            packet[10] = bad;
+            assert_eq!(program_time(&packet, 0x1e1), None);
+        }
+        packet[10] = 0x0f;
+        assert_eq!(program_time(&packet, 0x1e1), Some(Time::Missing));
+    }
 
     #[test]
     fn h264_transport_fields_refuse_a_pes_header_split_after_the_pts() {

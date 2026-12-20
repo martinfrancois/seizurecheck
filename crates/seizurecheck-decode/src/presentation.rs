@@ -208,7 +208,7 @@ impl PresentedVideo {
         if self.pending.is_empty() {
             let Some(picture) = self.video.next_picture_with(|error, source| {
                 // A missing or wrapped PES time can stop both clocks in the field
-                // pass. Keep the transport evidence before the file closes.
+                // pass. Keep the MPEG evidence before the file closes.
                 if matches!(
                     error,
                     DecodeError::Timestamp {
