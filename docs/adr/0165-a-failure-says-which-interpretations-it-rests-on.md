@@ -19,6 +19,10 @@ Narrowed by [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-eith
 and Ofcom evaluate their leading-edge allowance for either direction, and Ofcom's 9 frames read as
 frames of the video are no longer evaluated.
 
+Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md): a
+fail whose every failure rests on the stricter side of a point the text is silent on names that
+reading next to the verdict, in the summary and in the HTML report.
+
 ## Context and Problem Statement
 
 Step 4 of the [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a
@@ -240,6 +244,7 @@ class, the record that decided it and the rule sets it has that class under.
 | `pacing-follows-from-the-count` | the allowance applies only when the rises and the falls are both far enough apart | either direction: a pixel whose runs in one direction are each at least 334 ms apart within the counting window passes | evaluated exactly | [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) | ITU-R |
 | `ofcom-pacing-follows-from-the-count` | the allowance applies only when the rises and the falls are both far enough apart | either direction: a pixel whose runs in one direction are each at least 360 ms apart within the counting window passes | evaluated exactly | [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) | Ofcom |
 | `nine-frames-are-360-ms` | the 9 frames are 360 ms, 9 frames at 25 frames per second | 9 frames of the video, with the rises and the falls both that far apart, which needs a second count of the leading edges | not evaluated: needs a second count | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | Ofcom |
+| `leading-edge-spacing-on-synchronized-red` | the synchronized red sequence exceeds the transition limit in one second | the leading-edge allowance applied to the synchronized red sequence too, which needs a separate count | not evaluated: needs a second count | [ADR 0280](0280-count-synchronized-single-channel-red-excursions.md) | ITU-R, Ofcom |
 | `guideline-1-decides-the-bright-image-boundary` | from 160 cd/m2 on, a Michelson contrast of more than 1/17 | the same: the 1/17 or more of the note under Figure 3 finds more | applied reading is the lenient one | [ADR 0052](0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) | ITU-R |
 | `flash-area-is-counted-per-pixel` | the pixels that each saw too many transitions within one second, at any time in it | only pixels that changed at the same time, which needs another count | not evaluated: needs a second count | [ADR 0045](0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `wcag-concurrent-flash-area` | per-pixel counts with a bound on the area of successive bursts | only the area flashing concurrently, including bursts the rectangle bound does not distinguish | not evaluated: needs a second count | [ADR 0282](0282-bound-wcag-area-for-sequential-bursts.md) | WCAG |

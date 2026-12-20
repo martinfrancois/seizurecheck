@@ -330,6 +330,7 @@ fn entry(
             applied_reading: rule_set.applied_reading_of(interpretation).to_owned(),
             record: interpretation.record.to_owned(),
             lenient_reading: lenient_reading(rule_set.lenient_of(interpretation)),
+            stricter_side: rule_set.takes_the_stricter_side(interpretation),
         })
         .chain(decoder.iter().cloned())
         .collect();

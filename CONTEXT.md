@@ -284,6 +284,14 @@ A failure rests on an interpretation when its lenient reading alone removes the 
 seizurecheck would not report the failure.
 _Avoid_: Depends on, caused by
 
+**Stricter side**:
+The applied reading of an interpretation where the standard's text is silent and seizurecheck
+reads it so that more videos fail, with a lenient reading it evaluates. A choice of how to
+measure, and an applied reading whose lenient reading leaves out a rule the text states, are no
+stricter side. When every failure of a rule set rests on one, the summary and the HTML report name
+it next to the fail.
+_Avoid_: Strict reading, strict verdict, conservative reading
+
 **Scan**:
 Whether a video's frames are progressive or interlaced, and for interlaced frames which field is
 shown first, as each decoded picture states it. A stream whose pictures state more than one is

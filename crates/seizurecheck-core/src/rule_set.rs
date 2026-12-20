@@ -27,10 +27,11 @@ use crate::photometry::{
 };
 use crate::viewing_condition::StatedField;
 
+pub(crate) use interpretation::MOTION_COUNTS_AS_FLASHING;
 pub use interpretation::{
-    EvidenceNote, Findings, Interpretation, Lenient, LenientReading, Readings, ReliedOn, Stage,
+    EvidenceNote, Findings, Interpretation, Lenient, LenientReading, Readings, ReliedOn,
+    SYNCHRONIZED_RED_PACING, Stage,
 };
-pub(crate) use interpretation::{MOTION_COUNTS_AS_FLASHING, SYNCHRONIZED_RED_PACING};
 pub use iso_9241_391::ISO_9241_391;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use nhk_jba::NHK_JBA_2020;
@@ -1201,6 +1202,19 @@ impl RuleSet {
             | Lenient::AppliedIsLenient
             | Lenient::NeedsASecondStage(_)
             | Lenient::NoLenientReading => interpretation.applied_reading,
+        }
+    }
+
+    /// Whether `interpretation` is, under this rule set, a point the text is
+    /// silent on where seizurecheck takes the stricter side: its lenient
+    /// reading is evaluated and [`LenientReading::takes_the_stricter_side`].
+    #[must_use]
+    pub fn takes_the_stricter_side(&self, interpretation: &Interpretation) -> bool {
+        match self.lenient_of(interpretation) {
+            Lenient::Evaluated(reading) => reading.takes_the_stricter_side(),
+            Lenient::AppliedIsLenient
+            | Lenient::NeedsASecondStage(_)
+            | Lenient::NoLenientReading => false,
         }
     }
 

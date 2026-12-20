@@ -952,6 +952,27 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
     // The summary leaves the lenient readings to the reports.
     assert!(!summary.contains(rests_on), "{summary}");
     assert!(!summary.contains(would_pass), "{summary}");
+    // Every failure rests on a reading where the text is silent and seizurecheck takes the
+    // stricter side, so the summary's row and the HTML verdict name it.
+    let side = "the stricter side seizurecheck takes where the text is silent: the allowance \
+                applies only when the rises and the falls are both far enough apart \
+                (ofcom-pacing-follows-from-the-count)";
+    let row = summary
+        .lines()
+        .skip_while(|line| !line.contains("Ofcom"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let row = row.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        row.starts_with(&format!("✘ Ofcom fail every failure rests on {side}")),
+        "{summary}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"stricter-side\">Every failure rests on {side}.</p>"
+        )),
+        "{html}"
+    );
 }
 
 #[test]
@@ -989,6 +1010,9 @@ fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_o
     assert!(html.contains(not_evaluated), "{html}");
     assert!(html.contains(named), "{html}");
     assert!(!summary.contains(not_evaluated), "{summary}");
+    // The failure rests on no reading alone, so the verdict names none.
+    assert!(!summary.contains("every failure rests on"), "{summary}");
+    assert!(!html.contains("stricter-side"), "{html}");
 }
 
 #[test]

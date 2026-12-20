@@ -178,6 +178,7 @@ fn interpretation(id: &str, title: &str, applied_reading: &str, record: &str) ->
         applied_reading: applied_reading.to_owned(),
         record: record.to_owned(),
         lenient_reading,
+        stricter_side: false,
     }
 }
 

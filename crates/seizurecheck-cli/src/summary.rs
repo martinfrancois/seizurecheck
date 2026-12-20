@@ -310,6 +310,12 @@ fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
                 });
             rows.lines.extend(lines);
         };
+        // A fail whose every failure rests on the stricter side of a point the text is silent on
+        // names it on the head row, see
+        // docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md.
+        if let Some(sides) = result.stricter_sides_in_words() {
+            row(String::new(), vec![atoms(&sides)]);
+        }
         for failure in shown_failures(result) {
             let mut paragraphs = failure_paragraphs(failure, words_width, html_report);
             if more > 0

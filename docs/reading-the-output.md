@@ -451,6 +451,16 @@ seizurecheck evaluates", or would still fail. That covers the evaluated readings
 reading of the text. Each interpretation in the JSON report says in `lenient_reading` whether
 seizurecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
 whether it does not evaluate it, or whether there is no other reading to test.
+
+Some of these readings fill a point the text is silent on, and seizurecheck takes the stricter
+side, the reading under which more videos fail. `ofcom-pacing-follows-from-the-count` is one. When
+every failure of a rule set rests on such a reading, the summary and the HTML report name it next
+to the fail, for example "every failure rests on the stricter side seizurecheck takes where the
+text is silent: the allowance applies only when the rises and the falls are both far enough apart
+(ofcom-pacing-follows-from-the-count)". The verdict stays a fail. A choice of how to measure, such
+as reading the red share in BT.709 primaries, and a reading whose lenient side leaves out a rule
+the text states, such as ITU-R's red flash rule, are never named there.
+[ADR 0453](adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md) lists them.
 [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) lists every
 interpretation with its lenient reading and its class.
 

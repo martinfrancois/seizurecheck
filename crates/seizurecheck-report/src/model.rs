@@ -1830,6 +1830,14 @@ pub struct Interpretation {
     pub record: String,
     /// What seizurecheck does with the interpretation's lenient reading under this rule set.
     pub lenient_reading: LenientReading,
+    /// Whether the applied reading is the stricter side of a point the standard's text is silent
+    /// on. The summary and the HTML report name such a reading next to a fail when every failure
+    /// rests on it. Kept out of the JSON report, whose verdicts and lists already say what a
+    /// failure rests on. Why:
+    /// `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub stricter_side: bool,
 }
 
 /// What seizurecheck does with the lenient reading of an interpretation: the reading of the text

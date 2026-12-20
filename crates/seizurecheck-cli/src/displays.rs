@@ -233,6 +233,7 @@ fn measured_several_ways(mut result: RuleSetResult) -> RuleSetResult {
                 .to_owned(),
             record: PNG_GAMMA_RECORD.to_owned(),
             lenient_reading: LenientReading::Evaluated,
+            stricter_side: false,
         }
     } else {
         Interpretation {
@@ -244,6 +245,7 @@ fn measured_several_ways(mut result: RuleSetResult) -> RuleSetResult {
             applied_reading: "the stated display and a television's BT.1886 display".to_owned(),
             record: TELEVISION_RECORD.to_owned(),
             lenient_reading: LenientReading::Evaluated,
+            stricter_side: false,
         }
     };
     let id = interpretation.id.clone();
