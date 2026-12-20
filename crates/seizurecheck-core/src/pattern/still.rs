@@ -3929,7 +3929,7 @@ impl Stillness {
         let before = self.frames.back().map(|kept| kept.tiles.as_slice());
         for &tile in &self.active_tiles {
             let (own, around) = (&self.sums[tile], &self.around[tile]);
-            let before = before.map(|entries| entries[tile]).unwrap_or_default();
+            let before = before.map_or_default(|entries| entries[tile]);
             entries[tile] = compute_tile_entry(own, around, before);
         }
         if self.skipped_frames {

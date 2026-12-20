@@ -16,6 +16,10 @@ tests the build.
 Narrowed by [ADR 0348](0348-openspec-2-3-0-is-adopted-before-its-seven-day-wait.md), which adopts
 OpenSpec 2.3.0 five days after its release, as a one-time exception martinfrancois allowed.
 
+Narrowed by [ADR 0458](0458-cargo-enforces-the-seven-day-wait.md), which adds a separate
+maintenance pull request for dependencies pinned only in the lockfiles. It also requires
+review before a security update merges.
+
 ## Context and Problem Statement
 
 [ADR 0005](0005-dependency-updates-wait-seven-days-and-arrive-in-weekly-bundles.md) set up

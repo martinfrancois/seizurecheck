@@ -239,17 +239,13 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
         PresentationIntervalOrigin::Mp4SampleTable => "MP4 sample table",
         PresentationIntervalOrigin::CallerDeclared => "caller declaration",
     };
-    let stopped = presentation
-        .stopped
-        .as_ref()
-        .map(|stopped| {
-            format!(
-                " The fields were measured up to {} only, where the model stopped: {}.",
-                format::time(stopped.at),
-                stopped.reason
-            )
-        })
-        .unwrap_or_default();
+    let stopped = presentation.stopped.as_ref().map_or_default(|stopped| {
+        format!(
+            " The fields were measured up to {} only, where the model stopped: {}.",
+            format::time(stopped.at),
+            stopped.reason
+        )
+    });
     format!(
         "Each rule set was measured on the frames as decoded and on the fields, and fails when \
          either fails. {} {} source pictures; {} presentation samples. Duration provenance: \
@@ -966,8 +962,7 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
              checkerboard.{} Clause: {clause}.",
             warning
                 .uncounted
-                .map(|uncounted| uncounted_shares(uncounted, &warning.area))
-                .unwrap_or_default()
+                .map_or_default(|uncounted| uncounted_shares(uncounted, &warning.area))
         ),
         WarningKind::FlowingPattern => format!(
             "Flowing pattern, {start} to {end}: a pattern over 25% of the frame flows smoothly \
@@ -981,12 +976,10 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
     };
     let found = warning
         .found_in
-        .map(|measurement| format!(" {}", found_in(measurement)))
-        .unwrap_or_default();
+        .map_or_default(|measurement| format!(" {}", found_in(measurement)));
     let measured = warning
         .measured_with
-        .map(|model| format!(" {}", measured_with(model)))
-        .unwrap_or_default();
+        .map_or_default(|model| format!(" {}", measured_with(model)));
     format!("{text} {over}{found}{measured}")
 }
 
@@ -1063,12 +1056,11 @@ fn failure_view(
         relies_on: relies_on(failure, &titles),
         stills: stills_by_failure
             .get(&(rule_set.id.as_str(), index))
-            .map(|list| {
+            .map_or_default(|list| {
                 list.iter()
                     .map(|encoded| still_view(encoded, failure))
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
     }
 }
 
@@ -1574,8 +1566,7 @@ fn video_format(video: &Video) -> String {
     let timecode = video
         .timecode
         .as_ref()
-        .map(|timecode| format!("; {}", brief::start_timecode(timecode)))
-        .unwrap_or_default();
+        .map_or_default(|timecode| format!("; {}", brief::start_timecode(timecode)));
     format!(
         "{} in {}, video stream {}; {rate}, {}{timecode}",
         video.codec,

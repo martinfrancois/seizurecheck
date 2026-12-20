@@ -6552,10 +6552,6 @@ mod mask_tests {
                         for q in 0..4 {
                             let base = blk * 64 + q * 16;
                             if ((d >> q) & 1) != 0 {
-                                #[expect(
-                                    clippy::needless_range_loop,
-                                    reason = "indexes active, oth_s, and active_q together"
-                                )]
                                 for k in base..(base + 16) {
                                     assert!(
                                         (lim_q.active[k] | oth_s[k]) < 0,
@@ -6626,10 +6622,6 @@ mod mask_tests {
                         for q in 0..4 {
                             let base = blk * 64 + q * 16;
                             if ((d >> q) & 1) != 0 {
-                                #[expect(
-                                    clippy::needless_range_loop,
-                                    reason = "indexes active, oth_s, and active_q together"
-                                )]
                                 for k in base..(base + 16) {
                                     assert!((short_q.active[k] | oth_s[k]) < 0);
                                     assert_eq!(
@@ -7476,8 +7468,7 @@ mod mask_tests {
                 assert_eq!(res.found_tall, exp_tall);
                 assert_eq!(s_res, (exp_tcut.0, exp_tcut.1, exp_short_recent));
 
-                for blk in 0..nb {
-                    let d = lim_q.all_directed[blk];
+                for &d in &lim_q.all_directed[..nb] {
                     if d != 0 && d != super::ALL_QUARTERS_DIRECTED {
                         saw_partial_quarter = true;
                     }

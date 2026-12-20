@@ -2,6 +2,6 @@
 # ci/Containerfile installs from it, so local runs and CI build with the same
 # compiler.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]

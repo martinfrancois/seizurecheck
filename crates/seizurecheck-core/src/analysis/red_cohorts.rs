@@ -323,9 +323,9 @@ impl Cohorts {
                             let side = filter.block;
                             let plane_len = frame.height * words;
                             let mut dir_count = [0_usize; 2];
-                            for d in 0..2 {
-                                if self.sparse_bits[d].len() != plane_len {
-                                    self.sparse_bits[d].resize(plane_len, 0);
+                            for bits in &mut self.sparse_bits {
+                                if bits.len() != plane_len {
+                                    bits.resize(plane_len, 0);
                                 }
                             }
                             for slice in slices {

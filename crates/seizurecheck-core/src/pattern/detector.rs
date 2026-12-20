@@ -2806,7 +2806,7 @@ impl PatternDetector {
                 min_interior_diag
             };
             let mut m = Vec::with_capacity(gcount);
-            for gi in 0..gcount {
+            for (gi, _) in lines.all[di].chunks(BAND_ROWS).enumerate() {
                 let need = match block_ranges {
                     None => true,
                     Some(ranges) => {

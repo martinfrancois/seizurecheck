@@ -950,8 +950,10 @@ How the work is run:
 - [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files
 - [ADR 0384](adr/0384-use-verified-https-mirrors-for-pinned-downloads.md) records how pinned downloads use verified HTTPS mirrors
 - [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
-  Renovate opens one pull request per update on the public repository, narrowed by ADR 0321
-  and ADR 0348
+  Renovate opens one pull request per update on the public repository, narrowed by ADR 0321,
+  ADR 0348 and ADR 0458
+- [ADR 0458](adr/0458-cargo-enforces-the-seven-day-wait.md) records how Cargo applies the
+  seven-day wait to transitive dependencies and how Renovate handles security fixes
 - [ADR 0348](adr/0348-openspec-2-3-0-is-adopted-before-its-seven-day-wait.md): OpenSpec 2.3.0 is
   adopted before its seven-day wait, as a one-time exception martinfrancois allowed
 - [ADR 0303](adr/0303-one-complete-check-may-cover-several-pull-requests-while-the-repository-is-private.md):

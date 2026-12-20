@@ -501,20 +501,6 @@ mod tests {
         }
     }
 
-    /// The names of the build output of the bindings in `profile` of `target`.
-    fn bindings_output(target: &Path, profile: &str) -> Vec<String> {
-        let prefix = format!("{BINDINGS_CRATE}-");
-        fs::read_dir(target.join(profile).join(".fingerprint"))
-            .map(|entries| {
-                entries
-                    .map(|entry| entry.expect("the directory can be read").file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .filter(|name| name.starts_with(&prefix))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     #[test]
     fn forgets_the_bindings_in_the_dev_and_the_release_profile() {
         let scratch = Scratch::new("forget-bindings");
@@ -542,13 +528,15 @@ mod tests {
             .args(["build", "--release"])
             .current_dir(&package))
         .expect("the package builds");
-        assert_ne!(bindings_output(&target, "debug"), Vec::<String>::new());
-        assert_ne!(bindings_output(&target, "release"), Vec::<String>::new());
+        let debug = target.join("debug/libffmpeg_sys_next.rlib");
+        let release = target.join("release/libffmpeg_sys_next.rlib");
+        assert!(debug.is_file());
+        assert!(release.is_file());
 
         forget_bindings_with(&package, &cargo_here).expect("cargo clean runs");
 
-        assert_eq!(bindings_output(&target, "debug"), Vec::<String>::new());
-        assert_eq!(bindings_output(&target, "release"), Vec::<String>::new());
+        assert!(!debug.try_exists().expect("check the debug library"));
+        assert!(!release.try_exists().expect("check the release library"));
     }
 
     /// The second workspace links a stand-in for the bindings. Its build

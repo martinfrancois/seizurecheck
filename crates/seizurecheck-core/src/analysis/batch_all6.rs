@@ -2106,8 +2106,8 @@ fn run_all6_p1_parts(
                     let mut tile_stayed_attached: [[bool; 8]; 8] = [[false; 8]; 8];
 
                     // Reset pooled per-band block range envelopes L1-hot before merging tiles.
-                    for pi in 0..2 {
-                        for row in &mut job.block_outs[pi][..k] {
+                    for blocks in &mut job.block_outs {
+                        for row in &mut blocks[..k] {
                             row.fill((u32::MAX, 0_u32));
                         }
                     }
@@ -13248,18 +13248,18 @@ mod tests {
                 .expect("batch plans on All-6");
             analyzer.run_all6_batch(&batch, plan, chunk_start, &mut |_, _| {});
         }
-        for pi in 0..2 {
+        for (pi, stage) in analyzer.photometries[..2].iter_mut().enumerate() {
             assert!(
-                !analyzer.photometries[pi].block_range_spares.is_empty(),
+                !stage.block_range_spares.is_empty(),
                 "photometry {pi} must recycle block_outs buffers into block_range_spares"
             );
             assert!(
-                analyzer.photometries[pi].block_range_spares.len() <= 48,
+                stage.block_range_spares.len() <= 48,
                 "block_range_spares must respect the 48-buffer cap"
             );
-            analyzer.photometries[pi].release_pass1_buffers();
+            stage.release_pass1_buffers();
             assert!(
-                analyzer.photometries[pi].block_range_spares.is_empty(),
+                stage.block_range_spares.is_empty(),
                 "release_pass1_buffers must clear block_range_spares"
             );
         }
@@ -13964,9 +13964,9 @@ mod tests {
                     "sub-black letterbox band {by} on frame {f_idx} must stay zero in block_changed"
                 );
             }
-            for by in 2..8_usize {
+            for (by, row) in rf.block_changed[..8].iter().enumerate().skip(2) {
                 assert_eq!(
-                    rf.block_changed[by][0], 0b1111_0000_u64,
+                    row[0], 0b1111_0000_u64,
                     "active band {by} on frame {f_idx} must only mark bx 4..8"
                 );
             }
@@ -13992,11 +13992,8 @@ mod tests {
                 "letterbox row group {by} must remain full-clean under sub-black 0..=16 noise"
             );
         }
-        for by in 2..8_usize {
-            assert!(
-                !materialized.full[0][by],
-                "active row group {by} must be marked dirty"
-            );
+        for (by, &clean) in materialized.full[0][..8].iter().enumerate().skip(2) {
+            assert!(!clean, "active row group {by} must be marked dirty");
         }
         for bx in [0_usize, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15] {
             assert!(

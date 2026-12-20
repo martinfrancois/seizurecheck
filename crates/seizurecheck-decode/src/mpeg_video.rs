@@ -3064,7 +3064,7 @@ mod tests {
     fn first_sized(sequence: Sequence, extension: Option<SequenceExtension>, rows: u8) -> Vec<u8> {
         let mpeg2 = extension.is_some();
         let mut packet = sequence.bytes();
-        packet.extend(extension.map(SequenceExtension::bytes).unwrap_or_default());
+        packet.extend(extension.map_or_default(SequenceExtension::bytes));
         packet.extend(Group::default().bytes());
         packet.extend(picture_header(0, I, if mpeg2 { 7 } else { 1 }));
         if mpeg2 {

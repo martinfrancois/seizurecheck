@@ -654,8 +654,7 @@ impl Failure {
     pub fn pattern_found_in_words(&self) -> Vec<String> {
         self.pattern
             .as_ref()
-            .map(|found| view::pattern_found(found, &self.area))
-            .unwrap_or_default()
+            .map_or_default(|found| view::pattern_found(found, &self.area))
     }
 
     /// How many of the failure's transitions are balanced in the words of the HTML report, for

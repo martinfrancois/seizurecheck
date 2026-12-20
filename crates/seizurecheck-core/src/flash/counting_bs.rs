@@ -3483,8 +3483,8 @@ impl BitSlicedBand {
             let has_inc = !dp.fast_bmp || (dp.inc_any[any_idx] & tbit) != 0;
             if has_inc {
                 let mut k_inc = 0_usize;
-                for i in 0..dp.inc_len {
-                    let sl = usize::from(dp.inc_slots[i]);
+                for &slot in &dp.inc_slots[..dp.inc_len] {
+                    let sl = usize::from(slot);
                     if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) != 0 {
                         k_inc += 1;
                     }
@@ -3497,8 +3497,8 @@ impl BitSlicedBand {
             }
             let has_dec = !dp.fast_bmp || (dp.dec_any[any_idx] & tbit) != 0;
             if has_dec {
-                for i in 0..dp.dec_len {
-                    let sl = usize::from(dp.dec_slots[i]);
+                for &slot in &dp.dec_slots[..dp.dec_len] {
+                    let sl = usize::from(slot);
                     if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) != 0 {
                         let s = self.start_ring[tile_ring0 + sl * tb];
                         if s != 0 {
@@ -3508,8 +3508,8 @@ impl BitSlicedBand {
                 }
             }
             if has_inc {
-                for i in 0..dp.inc_len {
-                    let sl = usize::from(dp.inc_slots[i]);
+                for &slot in &dp.inc_slots[..dp.inc_len] {
+                    let sl = usize::from(slot);
                     if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) != 0 {
                         let s = self.start_ring[tile_ring0 + sl * tb];
                         if s != 0 {

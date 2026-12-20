@@ -35,8 +35,7 @@ pub(crate) fn video(video: &Video, of_a_time_range: bool) -> String {
     let timecode = video
         .timecode
         .as_ref()
-        .map(|timecode| format!(", {}", start_timecode(timecode)))
-        .unwrap_or_default();
+        .map_or_default(|timecode| format!(", {}", start_timecode(timecode)));
     format!(
         "{measured}, {}×{}, {rate}, {}, {} in {}{timecode}",
         video.width,
@@ -116,7 +115,7 @@ pub(crate) fn failure(failure: &Failure) -> String {
         "{}{tier}{}{}: {}",
         lower_first(kind_label(failure.kind)),
         found_in(failure.found_in),
-        failure.measured_with.map(on_display).unwrap_or_default(),
+        failure.measured_with.map_or_default(on_display),
         parts.join(", ")
     )
 }
@@ -178,7 +177,7 @@ pub(crate) fn warning(warning: &Warning) -> String {
              seizurecheck counts a pattern from 0.5 s on"
         ),
     };
-    let display = warning.measured_with.map(on_display).unwrap_or_default();
+    let display = warning.measured_with.map_or_default(on_display);
     match warning.found_in {
         Some(FoundIn::Frames) => format!("{words}; found in the frames{display}"),
         Some(FoundIn::Fields) => format!("{words}; found in the fields{display}"),
@@ -384,18 +383,16 @@ fn failure_area(failure: &Failure) -> String {
             comparison,
             darker_state_share,
         } => {
-            let darker = darker_state_share
-                .map(|share| {
-                    format!(
-                        " (from a darker state of {} cd/m2 on, {} of it)",
-                        share.from_cd_m2,
-                        format::failing(
-                            *comparison,
-                            &format!("{}/{}", share.numerator, share.denominator)
-                        )
+            let darker = darker_state_share.map_or_default(|share| {
+                format!(
+                    " (from a darker state of {} cd/m2 on, {} of it)",
+                    share.from_cd_m2,
+                    format::failing(
+                        *comparison,
+                        &format!("{}/{}", share.numerator, share.denominator)
                     )
-                })
-                .unwrap_or_default();
+                )
+            });
             format!(
                 "runs of {}{darker} on {}",
                 format::failing(*comparison, &format!("{change_cd_m2} cd/m2")),

@@ -2406,8 +2406,8 @@ impl MotionWindow {
                 }
                 let mut next = 0_u8;
                 if ((support_word >> bit_idx) & 1) != 0 {
-                    for direction in 0..DIRECTIONS.len() {
-                        if self.retained[tile][direction].iter().any(|event| {
+                    for (direction, events) in self.retained[tile].iter().enumerate() {
+                        if events.iter().any(|event| {
                             event.earlier > 0
                                 && event.kind < KINDS
                                 && read_from(event.at, turn_from)
@@ -5898,8 +5898,8 @@ mod probe_tests {
                 .collect();
             let mut ref_extended = vec![0_u8; tiles.count()];
             for (tile, ext) in ref_extended.iter_mut().enumerate() {
-                for dir in 0..DIRECTIONS.len() {
-                    if window.retained[tile][dir].iter().any(|ev| {
+                for (dir, events) in window.retained[tile].iter().enumerate() {
+                    if events.iter().any(|ev| {
                         ev.earlier > 0 && ev.kind < super::KINDS && ev.at != 0 && ev.at >= turn_from
                     }) {
                         *ext |= bit(dir);
