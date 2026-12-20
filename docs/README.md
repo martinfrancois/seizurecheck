@@ -399,6 +399,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
+- [ADR 0447](adr/0447-an-8k-video-is-tested-under-the-trace-proposal-alone.md): an 8K video is tested in CI under the Trace proposal alone, against the same pictures at 3840 by 2160, and measured once under WCAG 2.3.1 too
 - [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners, narrowed by ADR 0410
 - [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree
 - [ADR 0377](adr/0377-optimise-development-builds-of-the-cli-and-its-dependencies.md) records why the CLI and its dependencies use optimisation level one during development

@@ -1616,6 +1616,60 @@ c /b/analysis_speed "all six" --threads 4 --content sRGB --picture flashing --fr
 c /b/seizurecheck --threads 4 --no-html --json /b/out/fast-cuts.json /footage/big-buck-bunny-fast-cuts-1080p30.mp4
 ```
 
+### 7680 by 4320 pixels
+
+[Issue 586](https://github.com/martinfrancois/seizurecheck/issues/586) asked what an analysis of
+8K video costs. The clip is 60 frames, 2 seconds at 30 frames per second, of 7680 by 4320
+pixels: a square of 1920 by 1920 that turns white and black every frame, a second one that turns
+saturated red and black, and still upright stripes of 16 white and 16 black pixels across the
+lower third. FFmpeg 8.1.4 with libx265 in the Alpine image of
+`crates/seizurecheck-decode/tests/fixtures/generate.sh` wrote it as HEVC at level 6 in MP4, and
+once lossless, with `params` set to `level-idc=6` and to `lossless=1`:
+
+```sh
+ffmpeg -filter_complex "color=c=black:s=7680x4320:r=30:d=2[background];
+  color=c=black:s=7680x1456:r=30:d=2,drawgrid=w=32:h=10000:t=16:c=white,crop=7680:1440:0:16[stripes];
+  [background][stripes]overlay=0:2880,
+  drawbox=x=1920:y=720:w=1920:h=1920:c=white:t=fill:enable='eq(mod(n,2),0)',
+  drawbox=x=4800:y=720:w=1920:h=1920:c=red:t=fill:enable='eq(mod(n,2),0)',
+  format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709" \
+  -frames:v 60 -c:v libx265 -preset ultrafast \
+  -x265-params "$params:pools=2:frame-threads=1:rc-lookahead=5:bframes=0:lookahead-slices=0" \
+  -tag:v hvc1 -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv \
+  eight-k-hevc-level-6.mp4
+```
+
+A release build of the change of issue 586 ran on the machine above, kept to four processors:
+
+```sh
+taskset -c 0-3 seizurecheck eight-k-hevc-level-6.mp4 --threads 4 --json report.json \
+  --standard trace-2024
+```
+
+The peak is the process's peak resident set in MiB, the time the wall-clock time of the whole
+command, the faster of two runs. The estimates are the command's two estimates of
+[ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md),
+for typical video and for video that flashes over the whole frame, in GB. Both rule sets fail
+both clips. Figures of 2026-12-20:
+
+| Clip | Rule sets | Peak | Estimates | Time, 4 threads | Peak, 1 thread | Time, 1 thread |
+| --- | --- | --- | --- | --- | --- | --- |
+| HEVC, level 6 | Trace proposal | 4,087 | 2.0, 5.7 | 5.1 s | 4,067 | 12.2 s |
+| HEVC, level 6 | WCAG 2.3.1 | 5,129 | 5.2, 7.7 | 6.5 s | 5,122 | 16.3 s |
+| HEVC, lossless | Trace proposal | 4,098 | 2.0, 5.7 | 5.5 s | | |
+| HEVC, lossless | WCAG 2.3.1 | 5,102 | 5.2, 7.7 | 6.7 s | | |
+| animated PNG of `eight_k.rs`, 10 frames | Trace proposal | 4,316 | 2.0, 5.7 | 30.4 s | 5,633 | 34.8 s |
+
+Every peak lies between the two estimates, except the animated PNG's on one thread, which is
+0.2 GB above the second. The animated PNG is analysed as a loop, its 10 frames and 5 seconds
+more, 160 frames in all against the HEVC clip's 60
+([ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md)).
+
+The other rule sets were not run at this size. Their estimates are 9.8 GB for ITU-R BT.1702-3 and
+ISO 9241-391, 10.7 GB for Ofcom, 12.0 GB for NHK/JBA and 31.7 GB for all six. Under all six, the
+command refused the HEVC clip on this machine with exit code 2 before the analysis: "needs about
+31.7 GB of memory under the selected rule sets, and 28.4 GB are available".
+
 ## Unsuccessful and rejected optimizations
 
 During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps
