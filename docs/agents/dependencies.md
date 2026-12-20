@@ -115,7 +115,9 @@ Renovate opens one pull request per update, once the release is seven days old
   ran and passed.
 - A major update, and an update a check can't judge, waits for a person: the Rust toolchain,
   OpenSpec, rustup, cargo-about and the FFmpeg libraries. Each comes with a note in the pull
-  request that says what to do by hand. Do that, then run `ci/run`.
+  request that says what to do by hand. Do that, then run `ci/run`. These updates
+  and a new crate can affect the whole build or its checks, so they get the complete check before
+  the push.
 
 Security fixes arrive in their own pull requests at once. Review them before merging,
 including minor and patch releases. Check the [lockfiles](#updates-to-the-lockfiles) for

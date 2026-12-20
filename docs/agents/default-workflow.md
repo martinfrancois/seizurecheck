@@ -49,18 +49,32 @@ are in [Specification and decision records](specification-and-decision-records.m
 
 ## 6. Run the checks
 
+Run focused tests for each change before pushing it, in the CI container:
+
 ```sh
-ci/run
+ci/run cargo test --locked -p <crate> --test <name>
 ```
 
+What it needs after that depends on how it lands
+([ADR 0438](../adr/0438-the-hosted-checks-are-the-merge-gate-and-checks-run-locally-before-a-push.md)):
+
+- A pull request that is merged on its own needs the three required GitHub checks on its final
+  commit.
+- A pull request of a milestone stays a draft and needs the Linux check. The milestone's integration
+  pull request runs every platform and one complete local `ci/run`, as
+  [Land several ready pull requests together](#land-several-ready-pull-requests-together) says.
+- For other stacks, push the combined branch first. No local check of that stack is needed before
+  the first push.
+
 For a behavior change, first run the affected tests and validate the active OpenSpec change
-with `openspec validate <change> --strict`. Archive it before the full `ci/run`, so that run
-checks the code and the merged specifications together. Archiving alone needs no preceding full
+with `openspec validate <change> --strict`. Archive it before the checks above, so that they
+cover the code and the merged specifications together. Archiving alone needs no preceding full
 test run. [ADR 0240](../adr/0240-run-full-ci-after-archiving-the-specification.md) records why.
 
-`ci/run` runs every check CI runs, in the CI container. Fix the cause of what it reports; never
-switch off, skip or loosen a check to get a pass. A review fix still needs the affected checks,
-and the final commit must pass the complete local `ci/run` before merge.
+`ci/run` without a command runs every check CI runs. Fix the cause of what a check reports; never
+switch off, skip or loosen a check to get a pass. A review fix still needs the affected checks.
+If a hosted check fails, fix the cause and rerun the affected checks locally until they pass.
+Then push again and let GitHub verify the fix on all three platforms.
 
 ## 7. Commit and open the pull request
 
@@ -172,8 +186,10 @@ rounds cover changed code and unresolved findings. Stop early when only nits rem
 or empty review is not approval. Fix justified findings and rerun the affected checks before
 the next round. Record the engine, rounds and outcomes in the pull request.
 
-When the review ends in agreement, the complete local `ci/run` passes on the pull request's own
-final commit and the three required checks of `ci.yml` pass on GitHub, the pull request is ready.
+A pull request that is merged on its own is ready when the focused local checks pass, the review loop
+has reached agreement and all three required GitHub checks pass on the final commit. A draft of a
+milestone is ready for the integration once the Linux check passes instead of all three
+([ADR 0438](../adr/0438-the-hosted-checks-are-the-merge-gate-and-checks-run-locally-before-a-push.md)).
 An agent merges it only when one of these holds, and otherwise reports it as ready and asks
 martinfrancois ([ADR 0416](../adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)):
 
@@ -184,11 +200,11 @@ martinfrancois ([ADR 0416](../adr/0416-an-agent-merges-only-when-martinfrancois-
 
 An instruction from an earlier task, a memory or a note in a repository never counts as his go.
 An outside contributor's pull request follows the same rule, as [Pull requests from outside
-contributors](#pull-requests-from-outside-contributors) says. A check of a branch that combines
-several pull requests counts for none of them. Rebase onto `main` first if it moved, and rerun
-`ci/run`; the ruleset on `main` refuses a branch that is behind it. Merge by rebase or squash. An
-agent that may merge may arm GitHub's auto-merge, because the ruleset holds the merge until the
-three checks pass
+contributors](#pull-requests-from-outside-contributors) says. The combined checks do not replace the
+focused tests or the Linux check on each original pull request. Rebase onto `main` first if it
+moved, and let the hosted checks run again; the ruleset on `main` refuses a branch that is behind
+it. Merge by rebase or squash. An agent that may merge may arm GitHub's auto-merge, because the
+ruleset holds the merge until the three checks pass
 ([ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md)).
 A review that ends without agreement leaves the pull request open, with a comment that states
 both sides.
@@ -200,25 +216,32 @@ After the merge, or when you stop before the issue is done, bring the issue up t
 
 `main` has no merge queue
 ([ADR 0417](../adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md)).
-When several pull requests are ready as above, each reviewed and passing its own `ci/run` and three
-required checks, they can land with one run of the checks:
+Once each original pull request is ready as above, follow these steps.
 
 1. On a new local branch from the current `main`, stack them, each rebased onto the one before it.
    The original branches stay as they are. Squash in the stack a pull request that should be
    squashed, with its title and `(#<number>)` as the subject, keeping its author and a
    `Co-authored-by` line for each other author.
 2. Copy each pull request's `Closes #<issue>` line, if it has one, into the footer of its last
-   commit, open one integration pull request from the branch and list the same lines in its
-   description. It passes the merge rule above like any pull request, and it is the one exception
-   to one cohesive change per pull request: each change keeps commits of its own.
-3. Merge it by rebase, so each change keeps its commits and author and `main` stays linear.
-4. Close each original pull request with a comment saying the change landed through the
-   integration pull request on `main` in its commit, with the commit linked, and crediting its
-   authors. GitHub's rebase merge gives the commits new SHAs, so the original shows as closed.
+   commit. Keep separate commits for the individual changes. Add regression tests for bugs
+   that appear only when the changes run together.
+3. For a milestone, have the independent model of the review loop review the integration changes,
+   including conflict resolutions and changes to pinned results. Resolve findings and run the full
+   local `ci/run` once on the final combined commit. If the commit changes, repeat the affected
+   review and checks and run `ci/run` on the new final commit.
+4. Open one integration pull request, ready for review. This is the exception to the rule of one
+   cohesive change per pull request. List the same issue closing lines in its description, and
+   record the checks on the originals and on the combined commit. It needs all three required
+   GitHub checks on its final commit. For a milestone, also start the footage comparison and run
+   the private broadcast test, as steps 2 and 3 of [Cut a release](../releasing.md#cut-a-release)
+   say.
+5. Merge it by rebase, so each change keeps its commits and author and `main` stays linear.
+6. Close each original pull request with a comment that links the integration pull request
+   and its commit on `main` and credits the authors. GitHub gives rebased commits new hashes.
 
 Merging the integration pull request merges each pull request in it, so one of the conditions of
-ADR 0416 above must hold for each. If the combined run fails, which is unlikely when each passed
-alone, bisect the stack to find the culprit.
+ADR 0416 above must hold for each. If the combined run fails, isolate the failing change or
+interaction and test the fix.
 
 ## Pull requests from outside contributors
 
