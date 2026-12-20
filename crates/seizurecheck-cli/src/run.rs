@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
-use seizurecheck_core::analysis::{Analysis, AnalysisError, Offered, not_checked};
+use seizurecheck_core::analysis::{
+    Analysis, AnalysisError, Offered, not_checked, unchecked_field_order,
+};
 use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{
@@ -726,12 +728,17 @@ fn check_using(
         .map_err(NoVerdict::run)?;
     let empty_frame_slots = video.empty_frame_slots;
     let unstated_length = video.unstated_length;
-    let unchecked = match &fields {
+    let mut unchecked = match &fields {
         FieldMeasurement::Measured(fields) if fields.stopped.is_none() => {
             not_checked(false).into_iter().map(str::to_owned).collect()
         }
         _ => unchecked(&info, &notes),
     };
+    if let FieldMeasurement::Measured(fields) = &fields
+        && let Some(limit) = unchecked_field_order(fields.container_order, fields.state.field_order)
+    {
+        unchecked.push(limit.to_owned());
+    }
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let results = entries.iter().map(|entry| entry.result.clone()).collect();
     let tool_version = env!("CARGO_PKG_VERSION");
@@ -1315,6 +1322,7 @@ enum FieldMeasurement {
 
 /// The measurement of the fields of an interlaced file.
 struct Fields {
+    container_order: Option<FieldOrder>,
     analysis: Analysis,
     decoded: Decoded,
     notes: Notes,
@@ -1403,6 +1411,7 @@ fn measure_fields(
         .map_err(NoVerdict::run)?;
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
     progress.pass("analysing fields", fields, 93);
+    let container_order = video.container_field_order();
     let read = decode(
         video,
         first,
@@ -1439,6 +1448,7 @@ fn measure_fields(
         (Err(error), _) => return Err(NoVerdict::file(path, error)),
     };
     Ok(FieldMeasurement::Measured(Box::new(Fields {
+        container_order,
         analysis,
         decoded: read.decoded,
         notes: read.notes,

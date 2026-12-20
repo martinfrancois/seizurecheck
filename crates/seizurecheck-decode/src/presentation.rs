@@ -183,6 +183,13 @@ impl PresentedVideo {
         self.video.info()
     }
 
+    /// The display order the selected track states in MOV, MP4 or MXF before probing.
+    /// Only the field pass reads it. The measured order comes from the decoded pictures.
+    #[must_use]
+    pub fn container_field_order(&self) -> Option<FieldOrder> {
+        self.video.container_field_order
+    }
+
     /// Decoder notes through the last source picture read.
     #[must_use]
     pub fn notes(&self) -> Notes {
