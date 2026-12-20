@@ -500,8 +500,8 @@ fn collect_surviving_stripes_from_edges(
     strong_pairs: u8,
     tiles: Tiles,
     surviving_tiles: &[u64],
-    runs_buf: &mut Vec<(usize, usize, u8, u16, bool)>,
-    out_stripes: &mut Vec<(usize, usize, u8, bool, bool, u16)>,
+    runs_buf: &mut Vec<(usize, usize, u8, u32, bool)>,
+    out_stripes: &mut Vec<(usize, usize, u8, bool, bool, u32)>,
 ) {
     const EVEN_TOLERANCE: (usize, usize) = (1, 8);
 
@@ -576,7 +576,7 @@ fn collect_surviving_stripes_from_recorded_runs(
     line: super::scan::Line,
     tiles: Tiles,
     surviving_tiles: &[u64],
-    out_stripes: &mut Vec<(usize, usize, u8, bool, bool, u16)>,
+    out_stripes: &mut Vec<(usize, usize, u8, bool, bool, u32)>,
 ) {
     const EVEN_TOLERANCE: (usize, usize) = (1, 8);
     out_stripes.clear();
@@ -615,7 +615,7 @@ fn collect_surviving_stripes_from_recorded_runs(
                     })
                 });
                 let rising = edges_q[stripe].rising();
-                out_stripes.push((from, to, run.pairs, rising, even, run.period));
+                out_stripes.push((from, to, run.pairs, rising, even, u32::from(run.period)));
             }
         }
     }
@@ -7183,9 +7183,9 @@ mod tests {
                 let end = (start + BAND_ROWS * width).min(pixels);
                 let mut px =
                     MapPixel::with_pairs(u8::try_from(((b + frame_idx) % 10) + 1).unwrap());
-                px.to_start = u8::try_from(b & 7).unwrap();
-                px.to_end = u8::try_from((b + 3) & 7).unwrap();
-                px.period = u16::try_from(64 + b * 4).unwrap();
+                px.to_start = u16::try_from(b & 7).unwrap();
+                px.to_end = u16::try_from((b + 3) & 7).unwrap();
+                px = px.with_period(u32::try_from(64 + b * 4).unwrap());
                 active_bands_data.resize(active_bands_data.len() + (end - start), px);
             }
             let roles = vec![TileRole::Dropped; tiles.count()];

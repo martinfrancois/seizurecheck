@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A tile is changing when the edges of its neighbourhood turn
 
+Narrowed by [ADR 0434](0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md):
+the frame map reaches 65,535 samples to each end of a stripe, not 255, and holds periods up to
+65,535.9375 pixels.
+
 Narrowed by [ADR 0292](0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md): a turn does not
 count in a tile whose edges the sums of grey code values show in place.
 

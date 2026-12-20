@@ -37,7 +37,7 @@ const SMALLEST_TILE: u32 = 8;
 pub(crate) const PERIOD_UNITS: u64 = 256;
 
 /// Units of a pixel in which a chain's mean period is held, coarser than [`PERIOD_UNITS`] so
-/// that a period fits 16 bits.
+/// that a period fits 20 bits.
 pub(crate) const CHAIN_PERIOD_UNITS: u32 = 16;
 
 /// The band of periods and the tile size for frames of one size under one viewing condition.

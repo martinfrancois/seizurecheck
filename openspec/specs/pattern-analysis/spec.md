@@ -297,7 +297,7 @@ the section "Motion" of the pattern model specifies. These are interpretations, 
 ### Requirement: A tile is changing when the edges of its neighbourhood turn
 
 A tile SHALL be changing when its neighbourhood edges move one way and later the other,
-however long apart, in one frame or over 0.5 s, or its stripes have no end nearer than 255
+however long apart, in one frame or over 0.5 s, or its stripes have no end nearer than 65,535
 samples. It SHALL NOT flow unless edges moved with its flips within 0.5 s. ADR 0167 and
 ADR 0220 record these interpretations; the pattern model's Motion section specifies them.
 ADR 0269 additionally governs retained instantaneous reversals.
@@ -445,6 +445,27 @@ Per ADR 0292 a stationary tile whose edges are shown in place reads no turn.
   every other row do so in one frame
 - **THEN** the video fails under the four rule sets: the sums of a tile cancel, and the window
   of each edge shows how far it went
+
+### Requirement: The frame map reaches every end of a stripe on its line
+
+The analysis core SHALL hold, for each pixel of a stripe, the distance to each end of the stripe
+up to 65,534 samples and the mean period of its chain up to 65,535.9375 pixels, so that on a
+line shorter than 65,536 samples every end of a stripe is in reach and every period is held in
+full. ADR 0434 records this.
+
+#### Scenario: Still stripes wider than 510 pixels
+
+- **WHEN** still upright black and white stripes of 1,400 or of 1,440 pixels a pair fill a 7680
+  by 240 frame for 16 frames at 30 frames per second, with no viewing condition stated
+- **THEN** ITU-R, Ofcom and NHK/JBA each fail for a stationary pattern and for nothing else, and
+  ISO, which needs nine pairs, passes
+
+#### Scenario: A period longer than 4,096 pixels
+
+- **WHEN** still upright black and white stripes of 5,000 pixels a pair fill a 30,000 by 64
+  frame for 16 frames at 30 frames per second, with no viewing condition stated
+- **THEN** ITU-R, Ofcom and NHK/JBA each fail for a stationary pattern whose shortest and longest
+  stripe period are 5,000 pixels, and ISO passes
 
 ### Requirement: A stripe whose level steps one way and back within half a second pulses
 

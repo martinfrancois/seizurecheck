@@ -197,9 +197,9 @@ fn retained_event_obeys_the_carry_distance_and_half_period_limits() {
             (ROWS, ROWS)
         );
         if period == 4 {
-            assert_eq!((before[sample].period, now[sample].period), (64, 64));
+            assert_eq!((before[sample].period(), now[sample].period()), (64, 64));
         } else {
-            assert!(before[sample].period > 64 && now[sample].period > 64);
+            assert!(before[sample].period() > 64 && now[sample].period() > 64);
         }
         let (mut window, tile) = window();
         select(&mut window, tile, 2, 0, false);

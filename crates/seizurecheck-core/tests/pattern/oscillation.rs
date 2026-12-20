@@ -982,16 +982,17 @@ fn wide_stripes(motion: Option<Motion>) -> Verdicts {
 
 #[test]
 fn stripes_wider_than_the_frame_map_reaches_are_changing_when_they_oscillate() {
-    // Issue 139: a pixel in the middle of a light stripe is 255 samples or more from both ends
-    // of it, and one nearer an end is as far from the other. The stripes move to and fro by 2
-    // pixels each way every 10 frames, and the flips reach only the tiles at their edges.
+    // Issue 139: a pixel in the middle of a light stripe is 270 samples from both ends of it,
+    // which a distance of one byte could not reach. The stripes move to and fro by 2 pixels each
+    // way every 10 frames, and the flips reach only the tiles at their edges. The pixels read the
+    // turns there since the frame map reaches 65,534 samples
+    // (`docs/adr/0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md`).
     let to_and_fro = Motion::Oscillate {
         amp: 2 * PIXEL,
         period: 10,
     };
     assert_eq!(wide_stripes(Some(to_and_fro)), ALL_FAIL);
-    // Still, the pixels with no end in reach are changing too, the stricter reading. They are a
-    // strip of 30 samples in each light stripe, far less than a quarter of the frame.
+    // Still, they are a stationary pattern on 37.0% of the frame, below the 40% of the limit.
     assert_eq!(wide_stripes(None), ALL_PASS);
 }
 
