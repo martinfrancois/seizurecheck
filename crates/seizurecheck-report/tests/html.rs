@@ -687,7 +687,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 1.0"));
+    assert!(html.contains("JSON schema version 1.1"));
     assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -1111,9 +1111,10 @@ fn says_first_that_only_a_time_range_was_checked() {
     assert!(header.contains(note), "{header}");
     assert!(html.contains("<dt>Time range checked</dt>"));
     assert!(html.contains("0:01.00 to 0:07.00, read from 1.066 s before it to 0 s after it"));
-    assert!(
-        html.contains("its length was not measured, because decoding stopped after the time range")
-    );
+    assert!(html.contains(
+        "measured in the time range and its margins; the length of the file was not \
+             measured, because decoding stopped after the time range"
+    ));
     // The timeline is drawn over the range: the ITU-R failure from 2.23 s starts a fifth of
     // the way along, at 1.23 s from the range's start of 1 s over its 6 s.
     assert!(

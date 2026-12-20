@@ -81,6 +81,17 @@ fn a_frame_an_edit_starts_inside_is_shown_for_the_rest_of_its_time() {
     let (frames, end) = shown("edit-list-starting-and-ending-inside-a-frame.mp4");
     assert_eq!(frames, FROM_HALFWAY_THROUGH_FRAME_0);
     assert_eq!(end, 690_000);
+    // The step of 20 ms to frame 1 is no step of 25 frames a second, so the frames hold no
+    // rate.
+    let mut video = VideoFile::open_with(
+        fixture("edit-list-starting-and-ending-inside-a-frame.mp4"),
+        &once(),
+    )
+    .expect("the file opens");
+    video
+        .by_ref()
+        .for_each(|frame| drop(frame.expect("a frame")));
+    assert_eq!(video.notes().frame_rate_held, None);
 }
 
 #[test]

@@ -7,9 +7,55 @@
 use super::format;
 use super::view::kind_label;
 use crate::model::{
-    Area, Comparison, Failure, FoundIn, Limit, Measurement, Number, Quantity, Region, TimeRange,
-    ViewingCondition, Warning, WarningKind,
+    Area, Comparison, Failure, FoundIn, Limit, Measurement, Number, Quantity, Region, Scan,
+    TimeRange, Video, ViewingCondition, Warning, WarningKind,
 };
+
+/// The video, for example "25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video
+/// in mxf": the frames measured and how long they last, the size, the rate, the scan, the codec
+/// and the container. A run that stopped after a time range gives no length.
+pub(crate) fn video(video: &Video, of_a_time_range: bool) -> String {
+    let length = video.duration.map(format::time);
+    let measured = match (of_a_time_range, length) {
+        (false, Some(length)) => format!("{} over {length}", frames(video.frames)),
+        (true, Some(length)) => format!("{} measured, file {length} long", frames(video.frames)),
+        (false, None) => frames(video.frames),
+        (true, None) => format!("{} measured", frames(video.frames)),
+    };
+    let rate = video.frame_rate.map_or_else(
+        || "no constant frame rate".to_owned(),
+        |rate| {
+            format!(
+                "{} fps",
+                format::decimal(rate.frames_per_second(), format::NUMBER_PLACES)
+            )
+        },
+    );
+    format!(
+        "{measured}, {}×{}, {rate}, {}, {} in {}",
+        video.width,
+        video.height,
+        scan(video.scan),
+        video.codec,
+        video.container
+    )
+}
+
+/// A count of frames, for example "1 frame" or "1,250 frames".
+pub(crate) fn frames(count: u64) -> String {
+    let noun = if count == 1 { "frame" } else { "frames" };
+    format!("{} {noun}", format::grouped(count))
+}
+
+/// The scan of the frames, for example "top field first".
+pub(crate) const fn scan(scan: Scan) -> &'static str {
+    match scan {
+        Scan::Progressive => "progressive",
+        Scan::TopFieldFirst => "top field first",
+        Scan::BottomFieldFirst => "bottom field first",
+        Scan::Mixed => "progressive and interlaced, or both field orders, mixed",
+    }
+}
 
 /// A failure, for example "luminance flashes: 7+ transitions a second (max 6), 56.2% of the
 /// frame (max 25%)". A failure of a relaxed tier says so after its kind, since the limits it

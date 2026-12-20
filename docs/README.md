@@ -516,7 +516,10 @@ The program:
 - [ADR 0362](adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the
   summary is one aligned row per rule set by short name, in the reader's order that every output
   takes, with a bold answer, coloured symbols and a footer of labelled values, narrowed by
-  ADR 0369
+  ADR 0369 and ADR 0430
+- [ADR 0430](adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md):
+  the reports and the summary state the frame count, the frame rate on whose grid every frame
+  sits, the scan, the codec and the container
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard, narrowed by ADR 0158 and ADR 0329
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and

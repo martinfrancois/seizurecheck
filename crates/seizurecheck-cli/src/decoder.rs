@@ -529,6 +529,7 @@ mod tests {
             rounded_frame_delays: 6,
             lengthened_frame_delays: 12,
             empty_frame_slots: None,
+            frame_rate_held: None,
             zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
                 first_byte: Some(8),

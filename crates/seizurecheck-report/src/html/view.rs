@@ -16,8 +16,8 @@ use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
     Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number, PatternFound,
     PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
-    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, ViewingCondition,
-    Warning, WarningKind,
+    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
+    ViewingCondition, Warning, WarningKind,
 };
 
 /// The Git reference the links into the repository point at, so the report can link each
@@ -1506,6 +1506,33 @@ fn highest(stretches: &[CountStretch]) -> String {
     }
 }
 
+/// The codec, container, stream, rate and scan of the video, for example "mpeg2video in mxf,
+/// video stream 0; 25 frames per second, top field first".
+fn video_format(video: &Video) -> String {
+    let rate = video.frame_rate.map_or_else(
+        || "no constant frame rate".to_owned(),
+        |rate| {
+            let per_second = format::decimal(rate.frames_per_second(), format::NUMBER_PLACES);
+            if rate.denominator() == 1 {
+                format!("{per_second} frames per second")
+            } else {
+                format!(
+                    "{per_second} frames per second ({}/{})",
+                    rate.numerator(),
+                    rate.denominator()
+                )
+            }
+        },
+    );
+    format!(
+        "{} in {}, video stream {}; {rate}, {}",
+        video.codec,
+        video.container,
+        video.stream,
+        brief::scan(video.scan)
+    )
+}
+
 fn about(report: &Report) -> Vec<Fact> {
     let colour = &report.video.colour;
     let source = match report.viewing_condition {
@@ -1532,18 +1559,34 @@ fn about(report: &Report) -> Vec<Fact> {
         Fact {
             label: "Video",
             value: match report.video.duration {
-                Some(duration) => format!(
-                    "{} x {} pixels, {} long",
+                Some(duration) if report.time_range.is_some() => format!(
+                    "{} x {} pixels, {} measured in the time range and its margins; the file is \
+                     {} long",
                     report.video.width,
                     report.video.height,
+                    brief::frames(report.video.frames),
+                    format::time(duration)
+                ),
+                Some(duration) => format!(
+                    "{} x {} pixels, {}, {} long",
+                    report.video.width,
+                    report.video.height,
+                    brief::frames(report.video.frames),
                     format::time(duration)
                 ),
                 None => format!(
-                    "{} x {} pixels; its length was not measured, because decoding stopped after \
-                     the time range",
-                    report.video.width, report.video.height
+                    "{} x {} pixels, {} measured in the time range and its margins; the \
+                     length of the file was not measured, because decoding stopped after the \
+                     time range",
+                    report.video.width,
+                    report.video.height,
+                    brief::frames(report.video.frames)
                 ),
             },
+        },
+        Fact {
+            label: "Format",
+            value: video_format(&report.video),
         },
         Fact {
             label: "Colour",
@@ -1567,7 +1610,7 @@ fn about(report: &Report) -> Vec<Fact> {
     ];
     if let Some(range) = report.time_range {
         facts.insert(
-            4,
+            5,
             Fact {
                 label: "Time range checked",
                 value: format!(

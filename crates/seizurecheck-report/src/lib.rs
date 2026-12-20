@@ -31,8 +31,8 @@ pub use model::{
     CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
     FieldsStopped, FoundIn, FrameRate, InputFile, Interpretation, LenientReading, Limit,
     Measurement, Number, PatternFound, PhotometricModel, PresentationFailure, PresentationReport,
-    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Sha3Digest, SourceSample,
-    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
+    Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest,
+    SourceSample, StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
     ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };
 

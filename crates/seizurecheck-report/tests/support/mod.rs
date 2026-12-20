@@ -8,7 +8,7 @@ use seizurecheck_report::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
     CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
     FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
-    PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Sha3Digest, Still, StillImage,
+    PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still, StillImage,
     StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning,
     WarningKind, Window, WindowSize,
 };
@@ -40,7 +40,13 @@ pub fn video() -> Video {
     Video {
         width: 1920,
         height: 1080,
+        frames: 300,
         duration: Some(time(300, 30)),
+        frame_rate: Some(FrameRate::new(30, NonZeroU64::MIN)),
+        scan: Scan::Progressive,
+        codec: "h264".to_owned(),
+        container: "mov,mp4,m4a,3gp,3g2,mj2".to_owned(),
+        stream: 0,
         colour: ColourDescription {
             primaries: "bt709".to_owned(),
             transfer: "bt709".to_owned(),

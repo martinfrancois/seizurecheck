@@ -12,6 +12,10 @@ Narrowed by [ADR 0369](0369-a-screen-and-a-distance-are-stated-with-their-units.
 reads "set yours (example): --screen 23in --distance 71cm", and a stated screen gives each value
 as the user gave it and in millimetres.
 
+Narrowed by [ADR 0430](0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md):
+the footer starts with a line labelled "Video" that gives the frame count and the format, and a
+pass takes 16 lines.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)

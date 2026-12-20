@@ -26,6 +26,7 @@ pub fn report(
     frames: &[mapping::Entry],
     clock: Clock,
     notes: &Notes,
+    stream: mapping::Stream<'_>,
 ) -> Result<PresentationReport, String> {
     let locate = |frame: FrameTime| -> Result<SourceSample, String> {
         let origin = state.source_at(frame.frame).ok_or_else(|| {
@@ -84,8 +85,17 @@ pub fn report(
     Ok(PresentationReport {
         model: PresentationModel::SpatialBobRepeat,
         assumption: ASSUMPTION.to_owned(),
-        source_video: mapping::video(&state.source_format, None, notes, clock)
-            .map_err(|error| error.to_string())?,
+        source_video: mapping::video(
+            &state.source_format,
+            None,
+            notes,
+            clock,
+            mapping::Stream {
+                frames: state.source_pictures,
+                ..stream
+            },
+        )
+        .map_err(|error| error.to_string())?,
         source_field_order: match state.field_order {
             FieldOrder::TopFieldFirst => PresentationOrder::TopFieldFirst,
             FieldOrder::BottomFieldFirst => PresentationOrder::BottomFieldFirst,
@@ -127,8 +137,21 @@ mod tests {
         };
         let frames = fields.clone();
         let problem = |entries: &[crate::mapping::Entry], frames: &[crate::mapping::Entry]| {
-            report(state, None, entries, frames, clock, &Notes::default())
-                .expect_err("the field results are incomplete")
+            report(
+                state,
+                None,
+                entries,
+                frames,
+                clock,
+                &Notes::default(),
+                crate::mapping::Stream {
+                    codec: "mpeg2video",
+                    container: "mxf",
+                    index: 0,
+                    frames: 3,
+                },
+            )
+            .expect_err("the field results are incomplete")
         };
         assert_eq!(
             problem(&fields, &[]),

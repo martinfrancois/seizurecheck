@@ -257,8 +257,26 @@ call a video safe.
 
 - **WHEN** a grey video that never changes is checked under every rule set without a stated
   viewing condition
-- **THEN** the summary takes 15 lines, each but the address lines at most 100 columns wide, and
+- **THEN** the summary takes 16 lines, each but the address lines at most 100 columns wide, and
   starts with "✔ Passes 6 of 6 rule sets"
+
+### Requirement: The Video line of the summary
+
+Below the rows of the rule sets, a footer line labelled "Video" SHALL give the frames measured,
+the duration, the frame size, the frame rate, the scan, the codec and the container, in the words
+of the HTML report.
+
+#### Scenario: The line of an interlaced MXF file
+
+- **WHEN** a user checks a file of 25 MPEG-2 frames in MXF at 25 frames per second, top field
+  first, 100 by 64 pixels
+- **THEN** the line labelled "Video" reads "25 frames over 0:01.00, 100×64, 25 fps, top field
+  first, mpeg2video in mxf"
+
+#### Scenario: The line of a time range
+
+- **WHEN** a user checks an 11 s file with `--from 4.7 --to 20`
+- **THEN** the line labelled "Video" gives the frames measured and "file 0:11.00 long"
 
 ### Requirement: Each finding in the summary
 

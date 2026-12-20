@@ -128,6 +128,9 @@ pub struct VideoFile {
     /// The grid of the stream's frame rate and the slots left empty on it, for a video file
     /// with such a rate.
     slots: Option<FrameSlots>,
+    /// The grid of the rate the file states, when it differs from the rate of [`Self::slots`],
+    /// so that the report can give that rate when the frames sit on its grid only.
+    stated_grid: Option<FrameSlots>,
     /// Optional reusable pool for decoded frame planes.
     plane_pool: Option<PlanePool>,
 }
@@ -396,13 +399,19 @@ impl VideoFile {
             delays: timing.exact(),
             shown,
             slots: None,
+            stated_grid: None,
             plane_pool: None,
         };
         // An animated image states how long each frame lasts, so it has no grid of slots.
         if !file.info.animated_image {
-            file.slots = facts.base_frame_rate.map(|rate| {
-                FrameSlots::new(rate, file.clock.time_base(), file.clock.stored_tick())
-            });
+            let grid =
+                |rate| FrameSlots::new(rate, file.clock.time_base(), file.clock.stored_tick());
+            file.slots = facts.base_frame_rate.map(grid);
+            file.stated_grid = file
+                .info
+                .frame_rate
+                .filter(|&stated| facts.base_frame_rate != Some(stated))
+                .map(grid);
         }
         file.first = file.frame(&picture, false)?;
         Ok(file)
@@ -434,6 +443,10 @@ impl VideoFile {
                 last: timestamp(placed.last),
             }),
             empty_frame_slots: self.slots.as_ref().and_then(FrameSlots::empty),
+            frame_rate_held: [self.slots.as_ref(), self.stated_grid.as_ref()]
+                .into_iter()
+                .flatten()
+                .find_map(FrameSlots::rate_held),
             lengthened_frame_delays: self.notes.lengthened_frame_delays
                 + self.shown.as_ref().map_or(0, ShownDelays::lengthened),
             ..self.notes
@@ -567,11 +580,14 @@ impl VideoFile {
             > self.clock.placed().map_or(0, |placed| placed.count);
         self.clock = clock;
         self.shown = shown;
-        if let Some(slots) = self.slots.as_mut() {
+        for grid in [self.slots.as_mut(), self.stated_grid.as_mut()]
+            .into_iter()
+            .flatten()
+        {
             if picture.after_an_edit_boundary() {
-                slots.restart();
+                grid.restart();
             }
-            slots.frame(pts);
+            grid.frame(pts);
         }
         if discard {
             self.pass_frames += 1;

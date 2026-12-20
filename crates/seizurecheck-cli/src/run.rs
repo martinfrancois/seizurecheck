@@ -722,8 +722,15 @@ fn check_using(
         mapping::viewing_condition(analysis.viewing_condition, &analysis.format)
             .map_err(NoVerdict::run)?;
     let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
-    let video = mapping::video(&analysis.format, duration, &notes, file_read.clock)
+    let stream = mapping::Stream {
+        codec: &info.codec,
+        container: &info.container,
+        index: info.stream,
+        frames: analysis.frames,
+    };
+    let video = mapping::video(&analysis.format, duration, &notes, file_read.clock, stream)
         .map_err(NoVerdict::run)?;
+    let video_in_words = video.in_brief_words(limited.is_some());
     let empty_frame_slots = video.empty_frame_slots;
     let unstated_length = video.unstated_length;
     let unchecked = match &fields {
@@ -750,6 +757,7 @@ fn check_using(
                 &frame_entries,
                 fields.decoded.clock,
                 &fields.notes,
+                stream,
             )
             .map_err(NoVerdict::run)?,
         ),
@@ -992,6 +1000,7 @@ fn check_using(
                     &entries,
                     &summary::Context {
                         exit_code,
+                        video: &video_in_words,
                         viewing_condition: &viewing_condition,
                         notices: notices(&info, empty_frame_slots, unstated_length)
                             .into_iter()

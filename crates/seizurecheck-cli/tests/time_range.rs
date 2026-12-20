@@ -299,6 +299,14 @@ fn a_time_range_that_ends_after_the_file_checks_to_the_end() {
             .contains("where the file ends"),
         "{summary}"
     );
+    // The analysis read no frame before the margin of the range, so the frames it measured do
+    // not span the length of the file.
+    assert!(
+        labelled_values(&summary, "Video")
+            .join(" ")
+            .contains(" frames measured, file 0:11.00 long, "),
+        "{summary}"
+    );
 }
 
 #[test]
