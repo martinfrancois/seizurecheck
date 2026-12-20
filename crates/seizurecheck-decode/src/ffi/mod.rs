@@ -1059,8 +1059,7 @@ impl Source {
             stated,
             edits,
             durations,
-        ) = {
-            let _entered = sink.enter();
+        ) = sink.within(|| {
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
             let dolby_vision = check_dolby_vision(&input, &stream)?;
@@ -1089,7 +1088,7 @@ impl Source {
             let (decoder, multi_threaded) =
                 unsafe { open_decoder(&stream, &sink, decode_threads) }?;
             let configured = header.configured.contains(&stream.index());
-            (
+            Ok((
                 input,
                 decoder,
                 multi_threaded,
@@ -1100,8 +1099,8 @@ impl Source {
                 stated,
                 edits,
                 durations,
-            )
-        };
+            ))
+        })?;
         // Why: `docs/adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md`.
         discard_all_but(&mut input, facts.stream);
         let codec = decoder.id();
@@ -1666,8 +1665,7 @@ impl Source {
         let Ok(stream) = c_int::try_from(self.stream) else {
             return false;
         };
-        let ret = {
-            let _entered = self.sink.enter();
+        let ret = self.sink.within(|| {
             // SAFETY: `self.input` is a valid open `AVFormatContext` with stream index `stream`.
             unsafe {
                 sys::av_seek_frame(
@@ -1677,17 +1675,16 @@ impl Source {
                     sys::AVSEEK_FLAG_BACKWARD as c_int,
                 )
             }
-        };
+        });
         if ret < 0 || self.sink.take().is_some() {
             return false;
         }
-        {
-            let _entered = self.sink.enter();
+        self.sink.within(|| {
             // SAFETY: `self.decoder` is a valid open `AVCodecContext`.
             unsafe {
                 sys::avcodec_flush_buffers(self.decoder.as_mut_ptr());
             }
-        }
+        });
         if self.sink.take().is_some() {
             return false;
         }
@@ -1760,10 +1757,7 @@ impl Source {
     fn decoded_picture(&mut self) -> Result<Option<Picture>, Fault> {
         loop {
             let mut frame = Video::empty();
-            let received = {
-                let _entered = self.sink.enter();
-                self.decoder.receive_frame(&mut frame)
-            };
+            let received = self.sink.within(|| self.decoder.receive_frame(&mut frame));
             match received {
                 Ok(()) => {
                     self.check()?;
@@ -1806,11 +1800,12 @@ impl Source {
     fn feed(&mut self) -> Result<(), Fault> {
         loop {
             if let Some((mut held, sending)) = self.held.release() {
-                let _entered = self.sink.enter();
                 self.byte = held.byte;
                 let sending = sending.map_err(|outside| self.outside(outside))?;
                 if let Some(length) = sending.length {
-                    shorten(&mut held.packet, length).map_err(|error| self.failed(error))?;
+                    self.sink
+                        .within(|| shorten(&mut held.packet, length))
+                        .map_err(|error| self.failed(error))?;
                 }
                 if sending.read_as_stuffing {
                     let stuffing = self.zero_stuffing.get_or_insert(ZeroStuffing {
@@ -1859,7 +1854,7 @@ impl Source {
                 note_mpeg_headers(&mut self.container_mpeg, self.held.released_presentation());
                 self.awaited_grey_b =
                     self.grey_b_to_await(sending.grey_forward_reference, &held.packet)?;
-                let sent = self.decoder.send_packet(&held.packet);
+                let sent = self.sink.within(|| self.decoder.send_packet(&held.packet));
                 return sent
                     .map_err(|error| self.failed(error))
                     .and_then(|()| self.check());
@@ -1905,8 +1900,7 @@ impl Source {
                 )));
             }
             self.end_sent = true;
-            let _entered = self.sink.enter();
-            let sent = self.decoder.send_eof();
+            let sent = self.sink.within(|| self.decoder.send_eof());
             return sent
                 .map_err(|error| self.failed(error))
                 .and_then(|()| self.check());
@@ -1979,10 +1973,9 @@ impl Source {
 
     /// Reads the next packet of the video stream and holds it. `false` is the end of the file.
     fn hold_next(&mut self) -> Result<bool, Fault> {
-        let _entered = self.sink.enter();
         loop {
             let mut packet = Packet::empty();
-            match packet.read(&mut self.input) {
+            match self.sink.within(|| packet.read(&mut self.input)) {
                 Ok(()) => {
                     self.check()?;
                     self.tail.read(packet.position());
