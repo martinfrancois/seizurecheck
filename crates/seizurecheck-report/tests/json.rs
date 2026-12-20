@@ -1,9 +1,5 @@
 //! The JSON report, tested through the crate's public interface.
 
-#[expect(
-    dead_code,
-    reason = "the shared fixtures also serve tests in other files"
-)]
 mod support;
 
 use std::num::{NonZeroU32, NonZeroU64};
@@ -939,6 +935,8 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
     );
     let mut rule_set = wcag();
     rule_set.failures[0].area = area;
+    rule_set.window = Some(whole);
+    let summary = rule_set.failures[0].in_brief_words();
     let report = Report::new(
         "0.1.0",
         input(),
@@ -953,6 +951,14 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
     assert_eq!(area["region_pixels"], 4_000_000);
     assert_eq!(area["share"], 0.250_000_25);
     assert_eq!(area["region"]["width"], 1920);
+
+    let html = report
+        .to_html(&[support::still("wcag-2-3-1", 0)])
+        .expect("matching still");
+    let basis = "of the 4,000,000 pixels in the full window";
+    assert!(summary.contains(basis), "{summary}");
+    assert!(html.contains(basis));
+    assert!(html.contains("1920 x 1080 pixels inside the frame at column 0, row 0"));
 }
 
 #[test]
