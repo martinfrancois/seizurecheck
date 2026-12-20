@@ -601,24 +601,36 @@ fn field_picture_coded_mpeg2_takes_the_first_field_parity_as_the_order() {
 
 #[test]
 fn the_chroma_rows_of_interlaced_h264_belong_to_the_fields_in_turn() {
+    assert_field_colours(
+        "h264-field-colours-tff.mp4",
+        4,
+        [[81, 90, 240], [41, 240, 110]],
+    );
+}
+
+#[test]
+fn each_field_of_the_gamma_files_is_one_exact_grey() {
+    for (file, dark) in [
+        ("h264-field-gamma-4.mp4", 232),
+        ("h264-field-gamma-5.mp4", 235),
+    ] {
+        assert_field_colours(file, 30, [[255, 128, 128], [dark, 128, 128]]);
+    }
+}
+
+fn assert_field_colours(name: &str, count: usize, colours: [[u16; 3]; 2]) {
     use super::fixture;
     use seizurecheck_core::frame::Pixels;
     use seizurecheck_decode::{Presentation, PresentedVideo};
 
-    // Red in the top field and blue in the bottom one, coded without loss.
-    let red = [81, 90, 240];
-    let blue = [41, 240, 110];
-    let shown: Vec<_> = PresentedVideo::open_with(
-        fixture("h264-field-colours-tff.mp4"),
-        &once(),
-        Presentation::SpatialBobRepeat,
-    )
-    .unwrap()
-    .map(Result::unwrap)
-    .collect();
-    assert_eq!(shown.len(), 4);
+    let shown: Vec<_> =
+        PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+    assert_eq!(shown.len(), count, "{name}");
     for (index, frame) in shown.iter().enumerate() {
-        let expected = if index % 2 == 0 { red } else { blue };
+        let expected = colours[index % 2];
         match frame.pixels() {
             Pixels::PlanarYCbCr { y, cb, cr, .. } => {
                 for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {

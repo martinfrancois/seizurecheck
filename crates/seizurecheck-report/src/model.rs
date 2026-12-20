@@ -841,14 +841,18 @@ impl RuleSetResult {
     ///
     /// [`ReportError::Presentation`] when the two results are not of one rule set with the same
     /// limits and window, when the fields were measured on a display the frames were not, or
-    /// when one already names its measurements.
+    /// when one already names its measurements. [`ReportError::Displays`] when a result names
+    /// its displays inconsistently.
     pub fn measured_both_ways(frames: Self, fields: Self) -> Result<Self, ReportError> {
+        frames.check_displays()?;
+        fields.check_displays()?;
         let same_rule_set = frames.same_rule_set(&fields)
-            && (frames.photometric_model == fields.photometric_model
-                || frames
-                    .also_measured_with
-                    .contains(&fields.photometric_model))
-            && fields.also_measured_with.is_empty();
+            && std::iter::once(&fields.photometric_model)
+                .chain(&fields.also_measured_with)
+                .all(|display| {
+                    *display == frames.photometric_model
+                        || frames.also_measured_with.contains(display)
+                });
         if !same_rule_set {
             return Err(ReportError::Presentation {
                 reason: "the frames and the fields must be measured against one rule set",
@@ -857,15 +861,14 @@ impl RuleSetResult {
         if frames
             .measurements_named()
             .chain(fields.measurements_named())
-            .chain(fields.displays_named())
             .any(|named| named)
         {
             return Err(ReportError::Presentation {
                 reason: "a result to combine must not name its measurement yet",
             });
         }
-        // The fields are measured on one display. Where the frames were measured on several, each
-        // failure of the fields names that display too.
+        // A single field measurement has no display tags of its own. Supply them when the
+        // combined report lists several displays. Keep any tags from a multi-display pass.
         let field_display =
             (!frames.also_measured_with.is_empty()).then_some(fields.photometric_model);
         let tagged = |failures: Vec<Failure>, found_in, display: Option<PhotometricModel>| {

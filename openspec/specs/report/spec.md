@@ -1436,6 +1436,12 @@ report keeps these fields from ADR 0433 in schema version 2.0.
 - **WHEN** the fields of a rule set were measured on a display its frames do not list
 - **THEN** the two results do not combine
 
+#### Scenario: Failures in fields measured on both displays
+
+- **WHEN** a rule set finds a failure on each display in the fields
+- **THEN** the combined result names the fields and the correct display on each failure
+- **AND** a failure missing its display prevents the results from combining
+
 ### Requirement: The report states the frame count and the format
 
 The JSON report SHALL give in `video` the number of frames the analysis measured, the frame rate

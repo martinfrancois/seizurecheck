@@ -344,6 +344,8 @@ a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
 0bd51dd42fdf9970bb2ad5f5f3f1803c883981a509d0bb8fdba8a0a5cc3a3703  h264-field-colours-tff.mp4
+7944b2f48c45626c0fce8300367cce1f625799c75ff58c9dac1ee8dd40de7251  h264-field-gamma-4.mp4
+451702009b30d0a5910fb305f97ff50ba7e3bbf56d094a2b3de525e415b4b916  h264-field-gamma-5.mp4
 46bccfd8305dacc742f77e1dd1dec54ec3639cd0639c1e4d064c2a47725b0b3c  h264-field-patch-bad-marker.ts
 c15769902213dfb815ffadabffcdf82948d1e18297e5677404c24f7bc1b8b398  h264-field-patch-fragmented.mp4
 46bccfd8305dacc742f77e1dd1dec54ec3639cd0639c1e4d064c2a47725b0b3c  h264-field-patch-missing-pts.ts
