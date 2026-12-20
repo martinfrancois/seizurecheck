@@ -1393,6 +1393,94 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
     );
 }
 
+fn assert_regular_file_required(output: &std::process::Output, path: &Path) {
+    assert_no_verdict(output);
+    let reason = stderr(output);
+    assert!(reason.contains(&path.display().to_string()), "{reason}");
+    for part in [
+        "regular file",
+        "several times",
+        "pipe",
+        "Save the video to a file",
+    ] {
+        assert!(reason.contains(part), "{reason}");
+    }
+}
+
+#[test]
+fn a_directory_is_not_a_regular_video_file() {
+    let directory = scratch("a_directory_is_not_a_regular_video_file");
+    assert_regular_file_required(&seizurecheck([&directory]), &directory);
+}
+
+#[cfg(target_os = "linux")]
+fn check_standard_input(input: impl Into<std::process::Stdio>) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_seizurecheck"))
+        .args(["--threads", "1", "--no-html", "/dev/stdin"])
+        .stdin(input)
+        .output()
+        .expect("the seizurecheck binary starts")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_pipe_on_standard_input_keeps_all_its_bytes() {
+    use std::io::{Read as _, Write as _};
+
+    let (mut reader, mut writer) = std::io::pipe().expect("a pipe");
+    writer.write_all(b"video").expect("bytes in the pipe");
+    drop(writer);
+    let output = check_standard_input(reader.try_clone().expect("a second handle to the pipe"));
+
+    let mut unread = Vec::new();
+    reader
+        .read_to_end(&mut unread)
+        .expect("the remaining bytes");
+    assert_eq!(unread, b"video");
+    assert_regular_file_required(&output, Path::new("/dev/stdin"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_named_pipe_is_refused_without_waiting_for_a_writer() {
+    use std::process::Command;
+
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a pipe directory");
+    let path = directory.path().join("video");
+    let created = Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .expect("mkfifo starts");
+    assert!(created.success());
+
+    // Opening the pipe for reading would wait forever, so bound the wait.
+    let output = Command::new("timeout")
+        .args([
+            "10",
+            env!("CARGO_BIN_EXE_seizurecheck"),
+            "--threads",
+            "1",
+            "--no-html",
+        ])
+        .arg(&path)
+        .output()
+        .expect("timeout starts");
+    assert_regular_file_required(&output, &path);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_regular_file_on_standard_input_gets_its_verdicts() {
+    let file = std::fs::File::open(still_video()).expect("the video opens");
+    let output = check_standard_input(file);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        summary_verdicts(&stdout(&output)),
+        SHORT_NAMES.map(|name| (name.to_owned(), "pass".to_owned()))
+    );
+}
+
 #[test]
 fn a_file_that_is_not_a_video_gets_no_verdict() {
     let directory = scratch("a_file_that_is_not_a_video_gets_no_verdict");
@@ -1558,6 +1646,41 @@ fn the_controls_of_forbidden_macroblock_syntax_get_a_verdict() {
             [("WCAG 2.3.1".to_owned(), "pass".to_owned())],
             "{name}: {summary}"
         );
+    }
+}
+
+#[test]
+fn a_repeated_frame_time_that_cannot_be_placed_points_to_the_original_file() {
+    let file = fixture("time-repeats.mkv");
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
+
+    assert_no_verdict(&output);
+    let message = stderr(&output);
+    for detail in [
+        "the frame's time of 1001 ticks is not after the 1001 ticks",
+        "when the frame is shown is unclear at frame 3",
+        "Frame times like these often come from a cut made with stream copy (`ffmpeg -c copy`). \
+         Check the original file with --from and --to, or cut it again and re-encode the video",
+    ] {
+        assert!(message.contains(detail), "{message}");
+    }
+}
+
+#[test]
+fn a_repeat_after_a_placed_frame_also_points_to_the_original_file() {
+    let file = fixture("times-early-frame-after-a-near-repeat-at-the-end.mp4");
+    let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
+    assert_no_verdict(&output);
+    let message = stderr(&output);
+    for detail in [
+        "was placed at 28800 ticks",
+        "this frame's time of 28800 ticks",
+        "when the frames are shown is unclear at frame 10",
+        "stream copy (`ffmpeg -c copy`)",
+        "Check the original file with --from and --to",
+        "re-encode the video",
+    ] {
+        assert!(message.contains(detail), "{message}");
     }
 }
 
