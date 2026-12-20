@@ -297,12 +297,15 @@ verdict.
 WCAG 2.3.1 and the Trace Center 2024 proposal limit flashes to a part of the viewer's field of
 view, and the rule sets with a pattern rule measure stripes in cycles per degree of it, so their
 verdicts depend on how large the picture is and how far away the viewer sits. A
-file says neither. Without `--shown-at`, `--screen` and `--distance`, seizurecheck assumes the video fills a
-display of 1920 by 1080 CSS pixels. For WCAG that is its own 341 by 256 pixel estimate
-of the field on the 1920 by 1080 frame of the Trace Center's WCAG test videos, and for the Trace
-Center proposal it is the screen of 1920 by 1080 pixels that the proposal works out its 416 by 416
-window for ([ADR 0021](adr/0021-viewing-condition-default-with-override.md)). For patterns it
-assumes viewers from 3.2 to 9 times the picture height away, two distances published for
+file says neither. By default, seizurecheck fits the picture inside a landscape display of
+1920 by 1080 CSS pixels. A square or upright video leaves space at the sides. A film wider
+than 16:9 leaves space above and below. The check treats each pixel as square, even when
+the file asks the player to stretch the picture.
+
+On that display, WCAG uses a 341 by 256 pixel window, as in the Trace Center's WCAG test
+videos. The Trace Center proposal uses a 416 by 416 pixel window
+([ADR 0021](adr/0021-viewing-condition-default-with-override.md)). For patterns, seizurecheck
+assumes viewers sit 3.2 to 9 times the screen height away, two distances published for
 television at home
 ([ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)).
 Stripes look finer from further away, so a stripe pair counts when it is in the band of widths
@@ -313,8 +316,10 @@ For web content, and for any video whose viewers' screens you do not know, use t
 in CSS pixels: of the default, or at the size a page shows the file, as
 [Checking content of a web page](#checking-content-of-a-web-page) says. WCAG technique G176 gives
 the 341 by 256 pixel estimate for general web content.
-State a screen only for a display you know, such as a screen in a shop window or a venue, with
-its size and the closest distance a viewer can be from it. WCAG then measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
+
+State a screen only for a display you know, such as a screen in a shop window or a venue, or a
+phone as [Stating a phone screen](#stating-a-phone-screen) says. Give its size and the closest
+distance a viewer can be from it. WCAG then measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
 degrees high, and the Trace Center proposal the square with the area of a 10 degree circle
 ([ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md),
 [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
@@ -364,6 +369,25 @@ report has both in `viewing_condition`. The one distance you state replaces the 
 distances the default assumes for patterns.
 The fixed values of the photometric model, such as white at 200 cd/m2, are no assumption you can
 change, and only the reports give them.
+
+### Stating a phone screen
+
+The default display is landscape for every video, so an upright or square video is judged with
+bars at its sides ([ADR 0429](adr/0429-a-portrait-or-square-video-keeps-the-landscape-default-display.md)).
+For viewers who watch it full screen on a phone held upright, check it a second time with the
+phone's screen and read both verdicts. For a phone 70 mm wide and 150 mm tall, seen from 30 cm:
+
+```sh
+seizurecheck video.mp4
+seizurecheck --screen 70x150mm --distance 300mm video.mp4
+```
+
+The two displays fail different things. On a 1080 by 1920 video, a band of 114 full-width rows
+that flashes 5 times a second fails WCAG on the default display and passes every rule set on the
+phone, because the phone's 10 degree window holds more pixels. Still upright stripes over the whole
+frame, 2 white and 3 black pixels a pair, pass every rule set on the default display and fail ISO,
+ITU-R, Ofcom and NHK/JBA on the phone, because from 30 cm they are inside the band of stripe
+widths that count.
 
 ## Checking content of a web page
 
