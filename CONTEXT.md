@@ -284,6 +284,12 @@ A failure rests on an interpretation when its lenient reading alone removes the 
 seizurecheck would not report the failure.
 _Avoid_: Depends on, caused by
 
+**Scan**:
+Whether a video's frames are progressive or interlaced, and for interlaced frames which field is
+shown first, as each decoded picture states it. A stream whose pictures state more than one is
+mixed. The report gives it with the frame count, the frame rate, the codec and the container.
+_Avoid_: Interlace mode, scan type
+
 **Edit list**:
 The part of an MP4 or MOV track that says which stretches of its media are shown, from when and
 at which rate. seizurecheck applies the edit list of the video track itself: a frame that an edit

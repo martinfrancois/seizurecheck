@@ -48,6 +48,15 @@ pub(crate) struct FrameSlots {
     single_steps: u64,
     /// Whether a step was not a whole number of frame durations.
     off_the_grid: bool,
+    /// The time of the frame before an edit boundary, until the frame after it comes.
+    before_the_edit: Option<i64>,
+    /// Whether a step over an edit boundary was not a whole number of frame durations.
+    off_the_grid_over_an_edit: bool,
+    /// How many steps were taken over edit boundaries, and how many of them were exactly one
+    /// frame duration. They count towards the rate the frames hold, not towards the empty
+    /// slots.
+    steps_over_edits: u64,
+    single_steps_over_edits: u64,
     /// The slots that hold no frame so far.
     empty: Option<Empty>,
 }
@@ -68,6 +77,10 @@ impl FrameSlots {
             steps: 0,
             single_steps: 0,
             off_the_grid: false,
+            before_the_edit: None,
+            off_the_grid_over_an_edit: false,
+            steps_over_edits: 0,
+            single_steps_over_edits: 0,
             empty: None,
         }
     }
@@ -76,12 +89,18 @@ impl FrameSlots {
     /// follows a frame that an edit shows in part, so the step need not span whole frame
     /// durations. Why:
     /// `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+    ///
+    /// The step still decides whether the frames hold the rate: a frame shown in part puts the
+    /// frames after it off the grid that the frames before it sit on.
     pub(crate) fn restart(&mut self) {
-        self.previous = None;
+        self.before_the_edit = self.previous.take().or(self.before_the_edit);
     }
 
     /// Takes the time of the next frame, later than the one before, in ticks of the clock.
     pub(crate) fn frame(&mut self, time: i64) {
+        if let Some(before) = self.before_the_edit.take() {
+            self.step_over_an_edit(before, time);
+        }
         let Some(previous) = self.previous.replace(time) else {
             return;
         };
@@ -90,6 +109,17 @@ impl FrameSlots {
             None => self.off_the_grid = true,
             Some(1) => self.single_steps += 1,
             Some(slots) => self.add_empty(previous, slots),
+        }
+    }
+
+    /// Takes the step from `before`, the last frame before an edit boundary, to `time`, the
+    /// first frame after it, for the rate the frames hold.
+    fn step_over_an_edit(&mut self, before: i64, time: i64) {
+        self.steps_over_edits += 1;
+        match self.slots_stepped(before, time) {
+            None => self.off_the_grid_over_an_edit = true,
+            Some(1) => self.single_steps_over_edits += 1,
+            Some(_) => {}
         }
     }
 
@@ -134,11 +164,28 @@ impl FrameSlots {
             .unwrap_or(i64::MAX)
     }
 
-    /// The empty slots, when every step was a whole number of frame durations and more than
-    /// half of them were exactly one. A file whose frames step by two or more durations as
-    /// often as by one has another rate than the one FFmpeg gives.
+    /// Whether the frames so far sit on the grid: every step was a whole number of frame
+    /// durations and more than half of them were exactly one, or there was no step yet. A file
+    /// whose frames step by two or more durations as often as by one has another rate than the
+    /// one FFmpeg gives.
+    pub(crate) fn holds(&self) -> bool {
+        !self.off_the_grid && (self.steps == 0 || self.single_steps * 2 > self.steps)
+    }
+
+    /// The rate of the grid, when the frames so far sit on it, the steps over edit boundaries
+    /// included.
+    pub(crate) fn rate_held(&self) -> Option<Rational> {
+        let steps = self.steps + self.steps_over_edits;
+        let single_steps = self.single_steps + self.single_steps_over_edits;
+        (!self.off_the_grid
+            && !self.off_the_grid_over_an_edit
+            && (steps == 0 || single_steps * 2 > steps))
+            .then_some(self.frame_rate)
+    }
+
+    /// The empty slots, when the frames sit on the grid ([`Self::holds`]) and left some empty.
     pub(crate) fn empty(&self) -> Option<EmptyFrameSlots> {
-        if self.off_the_grid || self.single_steps * 2 <= self.steps {
+        if !self.holds() {
             return None;
         }
         let Empty { count, first, last } = self.empty?;
@@ -290,6 +337,69 @@ mod tests {
         );
         let off = [0, 1001, 2002, 4004 + 30, 5005];
         assert_eq!(slots(rate(30_000, 1001), (1, 30_000), 30, &off), None);
+    }
+
+    /// Whether `times` sit on the grid of `frame_rate` in ticks of 1/1,000 s.
+    fn holds(frame_rate: Rational, times: &[i64]) -> bool {
+        let time_base = TimeBase::new(1, 1000).expect("a time base");
+        let mut grid = FrameSlots::new(frame_rate, time_base, 1);
+        for &time in times {
+            grid.frame(time);
+        }
+        grid.holds()
+    }
+
+    #[test]
+    fn a_frame_an_edit_shows_in_part_puts_the_frames_off_the_rate_and_names_no_slot() {
+        let time_base = TimeBase::new(1, 1000).expect("a time base");
+        let edited = |times: &[i64]| {
+            let mut grid = FrameSlots::new(rate(25, 1), time_base, 1);
+            grid.frame(0);
+            grid.restart();
+            for &time in times {
+                grid.frame(time);
+            }
+            grid
+        };
+        // Frame 0 shown for 20 ms, as `edit-list-starting-and-ending-inside-a-frame.mp4` shows it.
+        let in_part = edited(&[20, 60, 100, 140]);
+        assert!(in_part.holds());
+        assert_eq!(in_part.empty(), None);
+        assert_eq!(in_part.rate_held(), None);
+        // An edit that starts on a frame boundary keeps the rate.
+        assert_eq!(edited(&[40, 80, 120]).rate_held(), Some(rate(25, 1)));
+        // The step over the edit counts as one of the single steps the rate needs: an edit
+        // starts at 80 ms, and two of the three steps of 0, 40, 80 and 160 ms are single.
+        let mut over_an_edit = FrameSlots::new(rate(25, 1), time_base, 1);
+        over_an_edit.frame(0);
+        over_an_edit.frame(40);
+        over_an_edit.restart();
+        over_an_edit.frame(80);
+        over_an_edit.frame(160);
+        assert_eq!(over_an_edit.rate_held(), Some(rate(25, 1)));
+    }
+
+    #[test]
+    fn frames_hold_the_rate_whose_grid_they_sit_on() {
+        let every: Vec<i64> = (0..10).map(|frame| frame * 40).collect();
+        assert!(holds(rate(25, 1), &every));
+        // A lost frame leaves a slot empty, and the frames still sit on the grid.
+        let one_lost: Vec<i64> = every.iter().copied().filter(|&time| time != 200).collect();
+        assert!(holds(rate(25, 1), &one_lost));
+        // One frame, or none, steps nowhere.
+        assert!(holds(rate(25, 1), &[0]));
+        assert!(holds(rate(25, 1), &[]));
+    }
+
+    #[test]
+    fn frames_off_the_grid_or_on_every_other_slot_do_not_hold_the_rate() {
+        // Frames at 0, 40, 120, 160 and 400 ms, as `h264-vfr.mkv` holds them.
+        assert!(!holds(rate(25, 1), &[0, 40, 120, 160, 400]));
+        // 25 frames a second on the grid of 50: every step spans two slots.
+        let every_other: Vec<i64> = (0..10).map(|frame| frame * 40).collect();
+        assert!(!holds(rate(50, 1), &every_other));
+        // One step 13 ms off the grid.
+        assert!(!holds(rate(25, 1), &[0, 40, 93, 120]));
     }
 
     #[test]

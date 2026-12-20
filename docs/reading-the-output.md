@@ -66,6 +66,7 @@ The command prints a short summary and writes the details into the
 ✔ Ofcom                pass
 ✔ NHK/JBA              pass
 
+Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
@@ -127,8 +128,14 @@ again with `--json -`, which prints every failure. A failure that motion may hav
 [one more sentence](#when-a-failure-may-come-from-motion).
 
 The lines after the rule sets each start with a label. "Checked" comes first, right under the
-answer, when you check a [time range](#checking-a-time-range). "Note" gives what seizurecheck
-found about the file, such as frames missing from its grid. "Screen" gives the
+answer, when you check a [time range](#checking-a-time-range). "Video" gives how many frames
+seizurecheck measured and how long they last, the frame size, the frame rate, whether the frames
+are progressive or interlaced and which field comes first, and the codec and the container by
+FFmpeg's names. The frame rate is "no constant frame rate" when the frames do not sit on the grid
+of a rate the file states, and for an animated image, whose frames last as long as each says.
+For a time range it reads "frames measured, file 0:11.00 long": the frames are those of the range
+and its margins, and the length is the whole file's.
+"Note" gives what seizurecheck found about the file, such as frames missing from its grid. "Screen" gives the
 [viewing condition](#the-viewing-condition) the verdicts assumed, with an example of how to state
 yours, or the one you stated. "Not checked" names what no verdict covers yet, with the link to
 the page about it. "Report" gives the path of the HTML report, or why there is none, and "Help"
@@ -231,7 +238,10 @@ or destination: in Chrome under Destination, in Edge under Printer, in Firefox u
 [issue 559](https://github.com/martinfrancois/seizurecheck/issues/559).
 
 Both reports identify the input file by its name, its size and the SHA3-256 fingerprint of its
-bytes, never by its folder.
+bytes, never by its folder. They also give the video's format, as a delivery QC record states it:
+the frame count, the frame rate, the scan, and the codec and the container by FFmpeg's names. In
+the JSON report these are `video.frames`, `video.frame_rate`, `video.scan`, `video.codec`,
+`video.container` and `video.stream`, the index of the analysed stream in the file.
 
 ### The transition-count chart
 
@@ -716,7 +726,10 @@ with `--standard` needs less.
 seizurecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still
 well formed, for example a stream that was cut at a frame boundary or lost a frame that no other
 frame depends on. Such a file decodes without an error, and seizurecheck analyses the frames it has.
-Check the duration and frame count in the report against what you expect.
+Check the duration and frame count in the report against what you expect: the summary's line
+labelled "Video", the HTML report's "About this report" box, or `video.frames` and
+`video.duration` in the JSON report. For a [time range](#checking-a-time-range) the count is the
+frames of the range and its margins, not of the whole file.
 
 Where the frames sit on the grid of the stream's frame rate and leave a slot of that grid empty, the
 summary and the HTML report say how many slots hold no frame and where the first and the last are,

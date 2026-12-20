@@ -19,7 +19,7 @@ use seizurecheck_core::analysis::{
     RuleSetResult, Verdict, Warning, WarningKind, Window,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-use seizurecheck_core::frame::{FrameFormat, TimeBase, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
 use seizurecheck_core::pattern::{
     PatternFailure, PatternKind, PatternResult, PatternWarning, PatternWarningKind, StripePeriod,
 };
@@ -1034,22 +1034,45 @@ fn placed_window(bounds: Bounds) -> Result<report::Window, MappingError> {
     }
 }
 
+/// What the decoder and the analysis say about the video stream, for the report.
+#[derive(Debug, Clone, Copy)]
+pub struct Stream<'a> {
+    /// FFmpeg's name for the codec.
+    pub codec: &'a str,
+    /// FFmpeg's name for the container format.
+    pub container: &'a str,
+    /// The index of the decoded video stream in the file.
+    pub index: usize,
+    /// How many frames the analysis measured.
+    pub frames: u64,
+}
+
 /// What the report says about the decoded video.
 ///
 /// # Errors
 ///
 /// [`MappingError`] when a slot of the frame rate that holds no frame starts before the first
-/// frame, or the rate has a denominator of 0, which the decoder never gives.
+/// frame, or a rate has a denominator of 0, which the decoder never gives.
 pub fn video(
     format: &FrameFormat,
     duration: Option<report::Time>,
     notes: &Notes,
     clock: Clock,
+    stream: Stream<'_>,
 ) -> Result<report::Video, MappingError> {
     Ok(report::Video {
         width: format.width,
         height: format.height,
+        frames: stream.frames,
         duration,
+        frame_rate: notes
+            .frame_rate_held
+            .map(|rate| frame_rate(rate.numerator, rate.denominator))
+            .transpose()?,
+        scan: scan(format.field_order, notes.frames_with_other_field_order),
+        codec: stream.codec.to_owned(),
+        container: stream.container.to_owned(),
+        stream: u64::try_from(stream.index).map_err(|_| error("a stream index past 64 bits"))?,
         colour: colour(format.colour),
         empty_frame_slots: notes
             .empty_frame_slots
@@ -1064,6 +1087,26 @@ pub fn video(
     })
 }
 
+/// `numerator / denominator` frames per second.
+fn frame_rate(numerator: u32, denominator: u32) -> Result<report::FrameRate, MappingError> {
+    Ok(report::FrameRate::new(
+        u64::from(numerator),
+        NonZeroU64::new(u64::from(denominator))
+            .ok_or_else(|| error("a frame rate of 0 frames per second"))?,
+    ))
+}
+
+/// The scan of frames whose first frame has `first` as its field order, and of which `other`
+/// state another.
+const fn scan(first: FieldOrder, other: u64) -> report::Scan {
+    match (first, other) {
+        (_, 1..) => report::Scan::Mixed,
+        (FieldOrder::Progressive, 0) => report::Scan::Progressive,
+        (FieldOrder::TopFieldFirst, 0) => report::Scan::TopFieldFirst,
+        (FieldOrder::BottomFieldFirst, 0) => report::Scan::BottomFieldFirst,
+    }
+}
+
 /// The slots of the frame rate that hold no frame, at times from the first frame.
 fn empty_frame_slots(
     slots: &EmptyFrameSlots,
@@ -1072,11 +1115,7 @@ fn empty_frame_slots(
     let rate = slots.frame_rate;
     Ok(report::EmptyFrameSlots {
         count: slots.count,
-        frame_rate: report::FrameRate::new(
-            u64::from(rate.numerator),
-            NonZeroU64::new(u64::from(rate.denominator))
-                .ok_or_else(|| error("a frame rate of 0 frames per second"))?,
-        ),
+        frame_rate: frame_rate(rate.numerator, rate.denominator)?,
         first: clock.time(slots.first)?,
         last: clock.time(slots.last)?,
     })
@@ -1216,11 +1255,7 @@ pub(crate) mod tests {
     /// here and, where a report needs it, mapped above.
     const FIELDS: &[(&str, &str, &str)] = &[
         ("Analysis", "format", "the video's size and colour"),
-        (
-            "Analysis",
-            "frames",
-            "left out: the summary counts the frames itself",
-        ),
+        ("Analysis", "frames", "the number of frames of the video"),
         ("Analysis", "viewing_condition", "the viewing condition"),
         ("Analysis", "results", "one entry per rule set"),
         ("CountStretch", "kind", "the counted kind"),
@@ -1824,6 +1859,12 @@ pub(crate) mod tests {
                 None,
                 &seizurecheck_decode::Notes::default(),
                 clock(),
+                super::Stream {
+                    codec: "h264",
+                    container: "matroska,webm",
+                    index: 0,
+                    frames: analysis.frames,
+                },
             )
             .unwrap(),
             super::viewing_condition(analysis.viewing_condition, &analysis.format).unwrap(),

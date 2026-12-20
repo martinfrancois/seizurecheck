@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.2",
+  "schema_version": "1.1",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -9,11 +9,21 @@
   "video": {
     "width": 1920,
     "height": 1080,
+    "frames": 300,
     "duration": {
       "seconds": 10,
       "numerator": 300,
       "denominator": 30
     },
+    "frame_rate": {
+      "frames_per_second": 30,
+      "numerator": 30,
+      "denominator": 1
+    },
+    "scan": "progressive",
+    "codec": "h264",
+    "container": "mov,mp4,m4a,3gp,3g2,mj2",
+    "stream": 0,
     "colour": {
       "primaries": "bt709",
       "transfer": "bt709",

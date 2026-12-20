@@ -222,6 +222,13 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
+    /// The frame rate on whose grid every frame read so far sits: FFmpeg's `r_frame_rate` of
+    /// the stream, else the rate the file states ([`VideoInfo::frame_rate`]), where frames sit on
+    /// the grid as [`EmptyFrameSlots`] counts them, a lost frame allowed. `None` for an animated
+    /// image, whose frames last as long as each states, and for frames that leave the grid of
+    /// both rates. Why:
+    /// `docs/adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md`.
+    pub frame_rate_held: Option<Rational>,
     /// What the end of a file shows when the selected video stream has no verified length.
     /// See [`UnstatedLength`] for the formats that get the note.
     pub unstated_length: Option<UnstatedLength>,

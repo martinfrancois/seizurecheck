@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.2";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -333,16 +333,40 @@ pub struct TimeRange {
     pub ends_at_the_file_end: bool,
 }
 
-/// What was decoded from the file.
+/// What was decoded from the file: the size, the number of frames and the format of the video
+/// stream, so that a record of the check can be matched against what was delivered. Why:
+/// `docs/adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Video {
     /// Frame width in pixels.
     pub width: u32,
     /// Frame height in pixels.
     pub height: u32,
+    /// How many frames the analysis measured. For a check of the whole file that is every
+    /// frame the file shows, and a file cut at a frame boundary has fewer than expected. For a
+    /// time range it is the frames from the start of the margin before to the end of the margin
+    /// after, and for a looping animated image every pass the analysis measured. Under
+    /// `presentation`, the number of source pictures.
+    pub frames: u64,
     /// From the start of the first frame to the end of the last, or null when decoding stopped
     /// after a time range that ended before the file did.
     pub duration: Option<Time>,
+    /// The frame rate on whose grid every frame sits, as FFmpeg gives it for the stream or as
+    /// the file states it. A frame lost from the grid leaves a slot empty and keeps the rate, as
+    /// `empty_frame_slots` says. Null for an animated image, whose frames last as long as each
+    /// states, and for frames that sit on no stated rate's grid, as in a recording with a
+    /// variable frame rate.
+    pub frame_rate: Option<FrameRate>,
+    /// Whether the decoded frames are progressive or interlaced, and which field comes first,
+    /// as each picture states it.
+    pub scan: Scan,
+    /// FFmpeg's name for the codec of the video stream, for example `h264` or `mpeg2video`.
+    pub codec: String,
+    /// FFmpeg's name for the container format, for example `mxf` or `mov,mp4,m4a,3gp,3g2,mj2`.
+    pub container: String,
+    /// The index of the analysed video stream among the file's streams, counted from 0 as FFmpeg
+    /// counts them.
+    pub stream: u64,
     /// The colour description the analysis used.
     pub colour: ColourDescription,
     /// The slots of the grid of the video's frame rate that hold no frame, or null when the
@@ -351,6 +375,21 @@ pub struct Video {
     /// What the file shows about its end when the selected video stream has no verified total
     /// length or frame count. Null when the decoder gives no such note.
     pub unstated_length: Option<UnstatedLength>,
+}
+
+/// Whether the frames of a video are progressive or interlaced, as each decoded picture states it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Scan {
+    /// Every frame is progressive.
+    Progressive,
+    /// Every frame is interlaced, its top field shown first.
+    TopFieldFirst,
+    /// Every frame is interlaced, its bottom field shown first.
+    BottomFieldFirst,
+    /// The frames do not all state the same: progressive and interlaced material, or both
+    /// field orders, in one stream.
+    Mixed,
 }
 
 /// What the file shows about its end when the selected video stream has no verified total
@@ -411,6 +450,16 @@ impl FrameRate {
     /// The frames per second, for reading.
     pub(crate) fn frames_per_second(self) -> f64 {
         self.frames_per_second.0
+    }
+
+    /// Numerator of the exact frames per second.
+    pub(crate) const fn numerator(self) -> u64 {
+        self.numerator
+    }
+
+    /// Denominator of the exact frames per second.
+    pub(crate) const fn denominator(self) -> u64 {
+        self.denominator.get()
     }
 }
 
