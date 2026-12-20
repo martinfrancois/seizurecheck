@@ -1226,3 +1226,23 @@ fn replacing_an_expired_start_does_not_hide_the_new_red_pair() {
         Some(seizurecheck_core::analysis::RedTransition::Measured { .. })
     ));
 }
+
+#[test]
+fn two_expiries_and_one_new_start_return_below_the_iso_upper_bound() {
+    // At 1015 ms the changes at 7 and 14 ms both leave the second.
+    let times: Vec<i64> = (0..=130).map(|i| i * 7).chain([1015]).collect();
+    let video = Video::full_frame(
+        AT_MILLISECONDS,
+        toggling(GREY, RED, &(1..=131).collect::<Vec<_>>(), times.len()),
+    );
+    let analysis = analyse_at_milliseconds(&video.definition(), &times, &[ISO_9241_391]);
+    let failure = analysis.results[0]
+        .failures
+        .iter()
+        .find(|f| f.kind == Red && f.start.frame == 131)
+        .expect("two expired runs and one new run leave 129");
+    assert_eq!(
+        failure.red_transition,
+        Some(seizurecheck_core::analysis::RedTransition::NoCommonPair)
+    );
+}

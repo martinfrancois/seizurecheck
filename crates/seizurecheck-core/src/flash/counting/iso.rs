@@ -57,8 +57,17 @@ impl Plain {
                 while bits != 0 {
                     let pixel = block * 64 + bits.trailing_zeros() as usize;
                     let count = &mut self.counts[pixel];
-                    if !self.reentered && *count == ISO_UNCOUNTED_RUNS && !replaced(pixel) {
-                        self.reentered = true;
+                    if !self.reentered && *count == ISO_UNCOUNTED_RUNS {
+                        // A new start can replace only one expired start.
+                        // A gap can expire several on the same pixel.
+                        self.reentered = !replaced(pixel)
+                            || self.starts.iter().take_while(|(date, _)| *date < from).any(
+                                |(_, later)| {
+                                    later
+                                        .get(block)
+                                        .is_some_and(|word| word & (1 << (pixel % 64)) != 0)
+                                },
+                            );
                     }
                     *count -= 1;
                     bits &= bits - 1;
