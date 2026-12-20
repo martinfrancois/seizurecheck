@@ -984,9 +984,18 @@ pub(super) struct RedDetectionStage {
     pub(super) dir_counts: Option<[usize; 2]>,
     /// Whether any pixel changed between a saturated red and black.
     pub(super) against_black: bool,
+    /// One entry per frame on which all sampled transitions agreed.
+    pub(super) pairs: Vec<(FrameNumber, red::Colours)>,
 }
 
 impl RedDetectionStage {
+    pub(super) fn record_summary(&mut self, number: FrameNumber, summary: red::Detected) {
+        self.against_black |= summary.against_black;
+        if let Some(pair) = summary.pair {
+            self.pairs.push((number, pair));
+        }
+    }
+
     /// Releases heavy Pass-1 per-pixel buffers while preserving `against_black` for `finish()`.
     pub(super) fn release_pass1_buffers(&mut self, clear_transitions: bool) {
         self.gradual = None;
@@ -1209,7 +1218,7 @@ struct FrameTotals {
     det_total_counts: Vec<[usize; 2]>,
     red_band_any: Vec<Vec<bool>>,
     red_total_counts: Vec<[usize; 2]>,
-    red_against_black: Vec<bool>,
+    red_summary: Vec<red::Detected>,
     sc_band_detached: Vec<Vec<bool>>,
     fused_count_records: Vec<Vec<(usize, Recorded)>>,
     fused_scene_totals: Vec<(u64, u64)>,
@@ -1256,7 +1265,7 @@ impl FrameTotals {
             .map(|_| Vec::with_capacity(num_bands))
             .collect();
         let red_total_counts = vec![[0_usize; 2]; num_reds];
-        let red_against_black = vec![false; num_reds];
+        let red_summary = vec![red::Detected::default(); num_reds];
         let sc_band_detached: Vec<Vec<bool>> =
             (0..num_reds).map(|_| vec![false; num_bands]).collect();
         let fused_count_records: Vec<Vec<(usize, Recorded)>> =
@@ -1278,7 +1287,7 @@ impl FrameTotals {
             det_total_counts,
             red_band_any,
             red_total_counts,
-            red_against_black,
+            red_summary,
             sc_band_detached,
             fused_count_records,
             fused_scene_totals,
@@ -1325,7 +1334,7 @@ impl FrameTotals {
             self.red_band_any[ri].push(found.any);
             self.red_total_counts[ri][0] += count[0];
             self.red_total_counts[ri][1] += count[1];
-            self.red_against_black[ri] |= found.against_black;
+            self.red_summary[ri].include(found);
             if ri < 16 {
                 self.sc_band_detached[ri][band_idx] = out.sc_detached[ri];
             }
@@ -2683,6 +2692,7 @@ impl Analyzer {
             transition_count: 0,
             dir_counts: None,
             against_black: false,
+            pairs: Vec::new(),
         });
         self.red_detections.len() - 1
     }
@@ -4290,7 +4300,7 @@ impl Analyzer {
                             };
                             red::Detected {
                                 any,
-                                against_black: false,
+                                ..red::Detected::default()
                             }
                         }
                         RedBandSlice::RedShare8 {
@@ -4333,7 +4343,7 @@ impl Analyzer {
                             };
                             red::Detected {
                                 any,
-                                against_black: false,
+                                ..red::Detected::default()
                             }
                         }
                         RedBandSlice::Sampled => {
@@ -4368,8 +4378,7 @@ impl Analyzer {
                             }
                         }
                     };
-                    red_detected[ri].any |= found.any;
-                    red_detected[ri].against_black |= found.against_black;
+                    red_detected[ri].include(found);
                 }
 
                 // Luminance detectors on this sub-strip while `now_lum` is still hot in L1/L2.
@@ -5112,7 +5121,7 @@ impl Analyzer {
             det_total_counts,
             mut red_band_any,
             red_total_counts,
-            red_against_black,
+            red_summary,
             sc_band_detached,
             fused_count_records,
             fused_scene_totals,
@@ -5170,7 +5179,7 @@ impl Analyzer {
             stage.band_any = core::mem::take(&mut red_band_any[ri]);
             stage.transition_count = red_total_counts[ri].iter().sum();
             stage.dir_counts = red_needs_count[ri].then_some(red_total_counts[ri]);
-            stage.against_black |= red_against_black[ri];
+            stage.record_summary(number, red_summary[ri]);
             if ri < 16 && stage.single_channel_stand_in.is_some() {
                 stage
                     .single_channel_detached
@@ -5535,7 +5544,11 @@ fn detect_red<C: CodeValues>(
                 .into_iter()
                 .sum();
         }
-        stage.against_black |= detected.iter().any(|of_band| of_band.against_black);
+        let mut summary = red::Detected::default();
+        for band in detected {
+            summary.include(band);
+        }
+        stage.record_summary(number, summary);
     }
 }
 

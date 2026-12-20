@@ -248,3 +248,66 @@ fn a_fifth_pixel_with_a_luma_of_its_own_turns_red_and_fails() {
         );
     }
 }
+
+/// The two 10-bit video signals in issue 426 and a bright control.
+fn faint_red_against(other: u16) -> Analysis {
+    let format = FrameFormat {
+        bit_depth: BitDepth::new(10).expect("10 bits"),
+        width: 160,
+        height: 96,
+        ..format_420()
+    };
+    let mut analyzer = Analyzer::new(
+        &seizurecheck_core::rule_set::RULE_SETS,
+        ViewingCondition::Default,
+        format,
+    )
+    .expect("SDR video");
+    for pts in 0..50 {
+        let (y, cb, cr) = if pts % 4 < 2 {
+            (66, 511, 516)
+        } else {
+            (other, 512, 512)
+        };
+        let pixels = Pixels::PlanarYCbCr {
+            subsampling: ChromaSubsampling::Cs444,
+            y: vec![y; 160 * 96],
+            cb: vec![cb; 160 * 96],
+            cr: vec![cr; 160 * 96],
+        };
+        let timestamp = Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 25).expect("25 frames per second"),
+        };
+        analyzer
+            .push(&Frame::new(format, timestamp, pixels).expect("frame"))
+            .expect("ordered");
+    }
+    analyzer.finish().expect("fifty frames")
+}
+
+#[test]
+fn red_transition_luminances_use_the_actual_ten_bit_colours() {
+    use seizurecheck_core::analysis::RedTransition;
+
+    // BT.1886 gives red code 72 a light of 167 units, of which 21.26% gives
+    // luminance. Neutral code 65 gives one unit, and code 940 gives 200 cd/m².
+    for (code, other) in [(64, 0), (65, 1), (940, 200 * 65_536)] {
+        let analysis = faint_red_against(code);
+        for result in &analysis.results {
+            let failure = result.failures.iter().find(|f| f.kind == Red);
+            if [ISO_9241_391.id, OFCOM_ANNEX_1.id].contains(&result.rule_set.id) {
+                assert!(failure.is_none());
+                if code != 940 {
+                    assert_eq!(result.verdict, Pass);
+                }
+            } else {
+                assert_eq!(result.verdict, Fail);
+                assert_eq!(
+                    failure.expect("a red flash failure").red_transition,
+                    Some(RedTransition::Measured { red: 36, other })
+                );
+            }
+        }
+    }
+}

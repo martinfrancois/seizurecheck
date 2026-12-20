@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.1";
+pub const SCHEMA_VERSION: &str = "2.2";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -1391,6 +1391,26 @@ pub enum Verdict {
     Fail,
 }
 
+/// The two colours at the start of a red flash failure, or why the analysis
+/// could not identify a single pair.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RedTransition {
+    /// Every sampled red transition at this frame has these endpoints.
+    Measured {
+        /// Luminance of the saturated red on the assumed display, in cd/m².
+        red_cd_m2: Number,
+        /// Luminance of the other colour on that display, in cd/m².
+        other_cd_m2: Number,
+    },
+    /// The sampled changes do not identify one common pair of colours.
+    NoCommonPair,
+    /// Only the count of gradual changes fails at the start.
+    GradualOnly,
+    /// A requested time range may have cut off the start of the failure.
+    RangeStart,
+}
+
 /// One place where the video broke a rule set's limit.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Failure {
@@ -1447,6 +1467,10 @@ pub struct Failure {
     /// many transitions as one box has pixels, and null on any other. For each limit of a relaxed tier, the flash area here is the pixels
     /// over the flash limit. The numbers describe the failure and change nothing else of it.
     pub balanced_transitions: Option<BalancedTransitions>,
+    /// The luminances at the start of a red flash failure, or why they are unavailable.
+    /// Absent for other kinds of failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub red_transition: Option<RedTransition>,
     /// Which measurement found the failure, in a report whose `presentation` says that the
     /// fields of an interlaced file were measured as well as its frames. Left out when the frames
     /// as decoded were the only measurement.
@@ -1615,6 +1639,17 @@ impl Failure {
     /// area, and balanced transitions on no other kind than a luminance flash.
     fn findings_fit(&self) -> bool {
         if self.balanced_transitions.is_some() && self.kind != FailureKind::LuminanceFlash {
+            return false;
+        }
+        if self.red_transition.is_some() != (self.kind == FailureKind::RedFlash) {
+            return false;
+        }
+        if let Some(RedTransition::Measured {
+            red_cd_m2,
+            other_cd_m2,
+        }) = self.red_transition
+            && (red_cd_m2.value() < 0.0 || other_cd_m2.value() < 0.0)
+        {
             return false;
         }
         match &self.pattern {
