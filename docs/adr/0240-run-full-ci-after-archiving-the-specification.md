@@ -14,6 +14,10 @@ while the repository was private: the complete `ci/run` could pass on a combined
 approved pull requests, not on the final commit of each. That ended when the repository became
 public.
 
+Narrowed by [ADR 0438](0438-the-hosted-checks-are-the-merge-gate-and-checks-run-locally-before-a-push.md): each
+pull request needs focused local tests. A pull request of a milestone needs the Linux check, and the
+milestone's integration needs all three and one complete local `ci/run`.
+
 ## Context and Problem Statement
 
 The workflow ran full CI, archived the OpenSpec change, and ran full CI again. Archiving merges

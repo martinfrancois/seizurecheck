@@ -964,7 +964,9 @@ How the work is run:
   say to merge
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
   the public repository requires the three platform jobs before a merge, narrowed by ADR 0373,
-  ADR 0416, ADR 0417, ADR 0464, ADR 0470 and ADR 0471
+  ADR 0416, ADR 0417, ADR 0438, ADR 0464, ADR 0470 and ADR 0471
+- [ADR 0438](adr/0438-the-hosted-checks-are-the-merge-gate-and-checks-run-locally-before-a-push.md):
+  the hosted checks are the merge gate, and checks run locally before a push
 - [ADR 0464](adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md): a change of Markdown
   alone is checked on Linux only
 - [ADR 0470](adr/0470-a-draft-pull-request-is-checked-on-linux-only.md): a draft pull request is
@@ -978,7 +980,8 @@ How the work is run:
   the unit tests of the core run in a part of their own on every platform
 - [ADR 0417](adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md):
   `main` has no merge queue, because GitHub offers none to a repository a personal account owns,
-  and several ready pull requests can land together through one integration pull request
+  and several ready pull requests can land together through one integration pull request,
+  narrowed by ADR 0438
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
 - [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files
@@ -1015,7 +1018,7 @@ How the work is run:
 - [ADR 0382](adr/0382-a-pull-request-signals-the-issue-audit-on-the-default-branch.md): pull
   requests signal the issue audit on the default branch
 - [ADR 0240](adr/0240-run-full-ci-after-archiving-the-specification.md): run full CI after
-  archiving the specification, narrowed by ADR 0303 while the repository was private
+  archiving the specification, narrowed by ADR 0303 while the repository was private, and by ADR 0438
 - [ADR 0241](adr/0241-focused-container-checks-use-the-ci-warning-flags.md): focused container
   checks use CI's warning flags by default so they can reuse build artifacts
 - [ADR 0352](adr/0352-openspec-stays-and-no-other-spec-tool-replaces-it.md): OpenSpec stays, and

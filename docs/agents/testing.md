@@ -104,8 +104,9 @@ has the measurements.
 The flash integration binary shares the analyses of the seven pinned generated videos between
 the report digest and coverage assertions. It also shares the analyses of the original Trace
 videos between tests. A test that changes a video, rule set, or thread count runs that analysis
-separately. Each invocation of the test binary starts with an empty cache. Run the complete
-local check with `ci/run`. [Local CI and platforms](local-ci.md) lists the hosted checks.
+separately. Each invocation of the test binary starts with an empty cache. When a change
+needs the complete local check before a push, run it with `ci/run`.
+[Local CI and platforms](local-ci.md) lists the hosted checks.
 
 ## Reference disagreements
 

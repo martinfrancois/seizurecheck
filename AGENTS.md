@@ -34,7 +34,8 @@ Before any task, read [Default workflow](docs/agents/default-workflow.md) and fo
 - Write the failing test first.
 - A choice that the code alone can't explain gets a decision record in `docs/adr/` in the same
   pull request, before anyone asks for it.
-- Run `ci/run` before you call work done. It runs what CI runs.
+- Run the checks in [Default workflow](docs/agents/default-workflow.md#6-run-the-checks) before
+  you call work done.
 - Before the first change, check that the issue is ready. Run `ci/issue.sh start <number>`
   unless you already hold it. Move its status at each step. Give a new issue its labels and status
   when you create it. [Issues](docs/agents/issue-triage.md) has the steps.

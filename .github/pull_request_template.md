@@ -28,7 +28,7 @@ their elapsed times and the comparison of JSON, HTML and exit codes. Say which w
 timer covers. If you measured one function, label it as such. Estimates need the sample size.
 -->
 
-- [ ] `ci/run` passed on the final commit
+- [ ] The checks this pull request needs passed on the final commit (name them):
 - [ ] Narrow checks while developing (name them):
 - [ ] `openspec validate <change> --strict`, if there is an OpenSpec change
 - [ ] Checks that did not run, and why:
