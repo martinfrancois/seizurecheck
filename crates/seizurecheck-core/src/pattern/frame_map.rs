@@ -327,21 +327,33 @@ fn in_band(period: u32, finest: u64) -> bool {
     (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(period) + 1) > finest
 }
 
+/// The period, in 1/16 pixel, under which a chain along rows or columns finer than the band
+/// yields to the chain at right angles inside the band: 3 pixels. Rows that lie a pixel or two
+/// apart alternate along the column at a stripe's edge, with a period of 2 pixels. A grating
+/// whose neighbouring lines agree on the 70% of pixels that coherence asks for has a period of
+/// at least 6.7 pixels across its lines, so it keeps the shortest period as before, see
+/// `docs/adr/0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md`.
+const YIELDING_PERIOD: u32 = 3 * CHAIN_PERIOD_UNITS;
+
+/// Whether one of the chain along rows and the one along columns yields to the other, from
+/// their periods and whether each lies inside the band: where only one lies inside the band and
+/// the other has a period under [`YIELDING_PERIOD`].
+const fn one_yields((rows, rows_in_band): (u32, bool), (columns, columns_in_band): (u32, bool)) -> bool {
+    rows_in_band != columns_in_band
+        && (if rows < columns { rows } else { columns }) < YIELDING_PERIOD
+}
+
 /// Whether the chain along columns takes the place of the one along rows as a pixel's primary
 /// direction, from their periods and whether each lies inside the band. The shorter period takes
-/// it, the one along rows on a tie, except where one of the two is finer than the band and the
-/// other lies in it: then the one finer than the band yields to the one in it. Rows that lie a
-/// pixel or two apart alternate along the column at a stripe's edge, finer than the band, and
-/// that pixel still belongs to the stripes along the row, see
-/// `docs/adr/0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md`.
-const fn columns_take_over(
-    (rows, rows_in_band): (u32, bool),
-    (columns, columns_in_band): (u32, bool),
-) -> bool {
-    if rows_in_band == columns_in_band {
-        columns < rows
+/// it, the one along rows on a tie, except where one of the two yields to the other, as
+/// [`one_yields`] says: then the one inside the band takes it. Rows that lie a pixel or two
+/// apart alternate along the column at a stripe's edge, finer than the band, and that pixel
+/// still belongs to the stripes along the row.
+const fn columns_take_over(rows: (u32, bool), columns: (u32, bool)) -> bool {
+    if one_yields(rows, columns) {
+        columns.1
     } else {
-        columns_in_band
+        columns.0 < rows.0
     }
 }
 
@@ -355,20 +367,23 @@ const fn diagonal_takes_over(period: u32, current: u32, in_band: bool, yielded: 
 }
 
 /// The primary direction of a pixel and its period, from the periods of the four directions in
-/// the order of [`DIRECTIONS`], `None` where a direction has no strong chain, and whether a
-/// period lies inside the band: the shortest period, the first on a tie, except where the chain
-/// along rows and the one along columns are both strong and only one of them lies inside the
-/// band. Then the other yields, as [`columns_take_over`] says, and so does every diagonal inside
-/// the band, as [`diagonal_takes_over`] says. `None` when no direction has a strong chain.
+/// the order of [`DIRECTIONS`], in 1/16 pixel, `None` where a direction has no strong chain, and
+/// whether a period lies inside the band: the shortest period, the first on a tie, except where
+/// the chain along rows and the one along columns are both strong and one of them yields to the
+/// other, as [`one_yields`] says. Then so does every diagonal inside the band, as
+/// [`diagonal_takes_over`] says. `None` when no direction has a strong chain.
 #[inline]
-fn primary_of<P: Copy + Ord>(
+fn primary_of<P: Copy + Ord + Into<u32>>(
     periods: [Option<P>; 4],
     in_band: impl Fn(P) -> bool,
 ) -> Option<(usize, P)> {
     let mut periods = periods;
     if let [Some(rows), Some(columns), ..] = periods {
         let rows_in_band = in_band(rows);
-        if rows_in_band != in_band(columns) {
+        if one_yields(
+            (rows.into(), rows_in_band),
+            (columns.into(), in_band(columns)),
+        ) {
             periods[usize::from(rows_in_band)] = None;
             for diagonal in &mut periods[2..] {
                 if diagonal.is_some_and(&in_band) {
@@ -391,14 +406,18 @@ pub(super) fn compact_min_period(finest: u64, fine_unit: u64) -> u16 {
 }
 
 /// Whether, from their compact samples, the chain along rows and the one along columns are both
-/// strong and only one of them has a period of `min_period` or more, inside the band: then the
-/// other yields, as [`columns_take_over`] says.
+/// strong and one of them yields to the other, as [`one_yields`] says. A period lies inside the
+/// band when it is `min_period` or more.
 #[inline]
-const fn compact_yielded(rows: u16, columns: u16, min_period: u16) -> bool {
+fn compact_yielded(rows: u16, columns: u16, min_period: u16) -> bool {
     let strong = 1 << 15;
+    let (rows_period, columns_period) = (rows & 0x3fff, columns & 0x3fff);
     rows >= strong
         && columns >= strong
-        && ((rows & 0x3fff) >= min_period) != ((columns & 0x3fff) >= min_period)
+        && one_yields(
+            (u32::from(rows_period), rows_period >= min_period),
+            (u32::from(columns_period), columns_period >= min_period),
+        )
 }
 
 /// [`primary_of`] for the compact samples of the four directions: bit 15 marks a strong chain
@@ -4042,7 +4061,7 @@ fn read_pixel(
             if crossing(held_rows(*partial), weak_period(chain)) {
                 partial.bits |= ROWS_AND_COLUMNS;
             }
-            if strong && !first_strong && current.1 != period_in_band {
+            if strong && !first_strong && one_yields(current, (period, period_in_band)) {
                 partial.bits |= YIELDED;
             }
         }
