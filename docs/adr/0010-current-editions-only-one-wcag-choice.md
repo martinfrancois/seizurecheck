@@ -61,7 +61,8 @@ UTC). martinfrancois answered "y" (19:08:35 UTC).
 
 * Good, because version 1 has six rule sets to build and test, not seven or more.
 * Good, because the WCAG verdict is labelled accurately: "WCAG 2.0, 2.1 and 2.2, Success Criterion
-  2.3.1, measured with the current red definition".
+  2.3.1", with the edition "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red
+  formula".
 * Bad, because a few videos would get a different red result under the old formula, in both
   directions, and someone who wants the exact formula printed in WCAG 2.0 and in the first WCAG 2.1
   edition, of 5 June 2018, does not get it from seizurecheck. The current WCAG 2.1, of 6 May 2025,

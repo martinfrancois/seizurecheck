@@ -52,7 +52,7 @@
     {
       "id": "wcag-2-3-1",
       "name": "WCAG 2.2 Success Criterion 2.3.1",
-      "edition": "text of WCAG 2.2, measured with the current red definition",
+      "edition": "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula",
       "short_name": "WCAG 2.3.1",
       "kind": "standard",
       "analysis_version": 1,

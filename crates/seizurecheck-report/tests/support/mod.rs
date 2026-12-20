@@ -308,7 +308,8 @@ pub fn wcag() -> RuleSetResult {
         id: "wcag-2-3-1".to_owned(),
         name: "WCAG 2.2 Success Criterion 2.3.1".to_owned(),
         short_name: "WCAG 2.3.1".to_owned(),
-        edition: "text of WCAG 2.2, measured with the current red definition".to_owned(),
+        edition: "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula"
+            .to_owned(),
         kind: RuleSetKind::Standard,
         analysis_version: 1,
         verdict: Verdict::Fail,
