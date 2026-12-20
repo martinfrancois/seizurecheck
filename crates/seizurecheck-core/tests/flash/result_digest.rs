@@ -243,8 +243,8 @@ fn pattern_failure_line(failure: &PatternFailure) -> String {
         longest_period.sixteenths_of_a_pixel,
         shortest_period.millicycles_per_degree,
         longest_period.millicycles_per_degree,
-        shortest_period.millicycles_per_degree_from_afar,
-        longest_period.millicycles_per_degree_from_afar,
+        shortest_period.millicycles_per_degree_at_coarse_end,
+        longest_period.millicycles_per_degree_at_coarse_end,
     )
 }
 

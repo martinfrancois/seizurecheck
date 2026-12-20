@@ -649,12 +649,13 @@ impl Failure {
     }
 
     /// What the pattern check found in a failing pattern, one statement each, or none for a
-    /// flash or a scene change.
+    /// flash or a scene change. `viewing_condition` is the report's, which says where the two
+    /// figures of a stripe period are seen from.
     #[must_use]
-    pub fn pattern_found_in_words(&self) -> Vec<String> {
+    pub fn pattern_found_in_words(&self, viewing_condition: &ViewingCondition) -> Vec<String> {
         self.pattern
             .as_ref()
-            .map_or_default(|found| view::pattern_found(found, &self.area))
+            .map_or_default(|found| view::pattern_found(found, &self.area, viewing_condition))
     }
 
     /// How many of the failure's transitions are balanced in the words of the HTML report, for

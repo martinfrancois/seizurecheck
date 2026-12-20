@@ -155,6 +155,8 @@ Decision records:
 [ADR 0431](../adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md) for the default viewing condition,
 [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md)
 for a stated one,
+[ADR 0442](../adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md)
+for a screen stated by its diagonal,
 [ADR 0095](../adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md) for the band.
 
 A stripe pair counts when it is between 1/18.5 and 1/0.41 degree wide for the viewer: 0.41 to
@@ -171,6 +173,13 @@ stated       a screen of w by h millimetres seen from d millimetres (ADR 0070)
 s          = max(width / w, height / h)                 # pixels per millimetre
 ppd        = 1 / degrees(2 * atan(1 / (2 * d * s)))
 ppd_far    = ppd
+diagonal     a screen of diagonal D seen from d millimetres (ADR 0369, ADR 0442)
+w, h       = the picture of the frame's own shape at D, each side rounded up to a micrometre
+ppd        = as for a stated screen of w by h
+w', h'     = a 16:9 screen of diagonal D turned the other way from the frame, each side
+             rounded down to a micrometre: 9 * D / sqrt(337) by 16 * D / sqrt(337) when
+             width >= height, else 16 * D / sqrt(337) by 9 * D / sqrt(337)
+ppd_far    = as for a stated screen of w' by h'
 pmin256    = floor(256 * ppd / 18.5 + 0.5)              # shortest period, in 1/256 pixel
 pmax256    = floor(256 * ppd_far / 0.41 + 0.5)          # longest period
 pmaxw256   = ceil(pmax256 * 277 / 256)                  # longest period along a scan line
@@ -186,6 +195,7 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
 | 1080 x 1920 | 100.53 | 301.59 | 1,391 | 188,312 | 203,760 | 5.43 to 735.6 | 28 |
 | 1920 x 1080 on a screen of 480 x 270 mm seen from 432 mm | 30.16 | 30.16 | 417 | 18,831 | 20,376 | 1.63 to 73.6 | 16 |
 | 1920 x 1080 on the same screen seen from 1,728 mm | 120.64 | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 16 |
+| 1080 x 1920 on a screen with a diagonal of 27 in seen from 700 mm | 39.24 | 69.77 | 543 | 43,562 | 47,136 | 2.12 to 170.2 | 28 |
 
 - Without a stated viewing condition the fine end comes from 3 picture heights and the
   coarse end from 9, the closest and the longest distance published for television at home. A
@@ -199,7 +209,8 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
 - The last four numbers are the only floating-point results of the pattern check that a verdict
   depends on. They are computed once per video in 64-bit floats with the `libm` crate, as the
   lookup tables are. A failure also reports its periods in cycles per degree, computed from
-  `ppd` in 64-bit floats, and by default from `ppd_far` as well. Those figures decide nothing.
+  `ppd` in 64-bit floats, and from `ppd_far` as well where it differs. Those figures decide
+  nothing.
 - A scan line measures a stripe's period along the line. Among the four scan directions one is
   always within 22.5 degrees of the stripe's normal, and along it the period measures at most
   `1 / cos(22.5 degrees)` = 1.082 times its true length. `277 / 256` is that factor.
@@ -226,6 +237,13 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
   cycles per degree are then bounds, not the figure of the stripe's orientation. The result lists
   `pattern-distance-at-a-size-shown-at`
   ([ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md)).
+- A diagonal, `--screen 27in`, leaves the screen's shape open. The picture of the frame's own
+  shape is the largest a screen of that diagonal shows, and the fine end comes from it. The
+  coarse end comes from a 16:9 screen of the diagonal turned the other way, upright for a
+  landscape or square frame and lying for a portrait one, which shows the frame smaller than any
+  other 16:9 screen of that diagonal. A failure gives its periods in cycles per degree on both
+  pictures, and the result lists `pattern-coarse-end-on-a-16-9-screen`
+  ([ADR 0442](../adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md)).
 
 ## Scan
 

@@ -300,7 +300,14 @@ impl Page {
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, drawn, &stills_by_failure))
+                .map(|rule_set| {
+                    rule_set_view(
+                        rule_set,
+                        drawn,
+                        &report.viewing_condition,
+                        &stills_by_failure,
+                    )
+                })
                 .collect(),
             about: about(report),
             light: LIGHT,
@@ -858,6 +865,7 @@ fn interpretation_count(rule_sets: &[RuleSetResult]) -> String {
 fn rule_set_view(
     rule_set: &RuleSetResult,
     drawn: Drawn,
+    viewing_condition: &ViewingCondition,
     stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> RuleSetView {
     RuleSetView {
@@ -871,7 +879,15 @@ fn rule_set_view(
             .failures
             .iter()
             .enumerate()
-            .map(|(index, failure)| failure_view(rule_set, index, failure, stills_by_failure))
+            .map(|(index, failure)| {
+                failure_view(
+                    rule_set,
+                    index,
+                    failure,
+                    viewing_condition,
+                    stills_by_failure,
+                )
+            })
             .collect(),
         warnings: rule_set
             .warnings
@@ -1018,6 +1034,7 @@ fn failure_view(
     rule_set: &RuleSetResult,
     index: usize,
     failure: &Failure,
+    viewing_condition: &ViewingCondition,
     stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> FailureView {
     let titles: Vec<String> = failure
@@ -1051,7 +1068,7 @@ fn failure_view(
             .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
             .collect(),
         area: labelled_area(failure),
-        found: failure.pattern_found_in_words(),
+        found: failure.pattern_found_in_words(viewing_condition),
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
         stills: stills_by_failure
@@ -1185,8 +1202,13 @@ pub(crate) fn labelled_area(failure: &Failure) -> String {
     format!("{}: {}", area_label(&failure.limit), failure_area(failure))
 }
 
-/// The period, the even stripes and the onset of a failing pattern.
-pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<String> {
+/// The period, the even stripes and the onset of a failing pattern, seen under
+/// `viewing_condition`.
+pub(crate) fn pattern_found(
+    found: &PatternFound,
+    pattern_area: &Area,
+    viewing_condition: &ViewingCondition,
+) -> Vec<String> {
     let pixels = |period: StripePeriod| format::decimal(period.pixels.value(), PERIOD_PLACES);
     let (shortest, longest) = (found.shortest_period, found.longest_period);
     let range = |from: String, to: String| {
@@ -1201,16 +1223,22 @@ pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<St
         format::number(longest.cycles_per_degree),
         format::number(shortest.cycles_per_degree),
     );
-    let farthest = longest
-        .cycles_per_degree_from_farthest
-        .zip(shortest.cycles_per_degree_from_farthest)
+    let coarse_end = longest
+        .cycles_per_degree_at_coarse_end
+        .zip(shortest.cycles_per_degree_at_coarse_end)
         .map(|(longest, shortest)| range(format::number(longest), format::number(shortest)));
-    let frequency = match farthest {
-        Some(farthest) => format!(
-            "{nearest} cycles per degree from the nearest viewing distance, {farthest} from the \
-             farthest"
+    let frequency = match (coarse_end, viewing_condition) {
+        (None, _) => format!("{nearest} cycles per degree"),
+        (Some(coarse_end), ViewingCondition::Stated { .. }) => format!(
+            "{nearest} cycles per degree on the picture of the video's shape, {coarse_end} on a \
+             16:9 screen turned the other way"
         ),
-        None => format!("{nearest} cycles per degree"),
+        (Some(coarse_end), ViewingCondition::Default { .. } | ViewingCondition::ShownAt { .. }) => {
+            format!(
+                "{nearest} cycles per degree from the nearest viewing distance, {coarse_end} from \
+                 the farthest"
+            )
+        }
     };
     let periods = format!(
         "Stripe period: {} pixels, {frequency}",

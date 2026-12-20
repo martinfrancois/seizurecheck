@@ -697,7 +697,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
         assert_eq!(period["pixels"].as_f64(), Some(10.0), "{id}");
         assert_eq!(period["cycles_per_degree"].as_f64(), Some(1.885), "{id}");
         assert_eq!(
-            period["cycles_per_degree_from_farthest"].as_f64(),
+            period["cycles_per_degree_at_coarse_end"].as_f64(),
             Some(5.655),
             "{id}"
         );
@@ -757,12 +757,45 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     assert_eq!(period["cycles_per_degree"].as_f64(), Some(2.011));
     // The key is there and holds null.
     assert_eq!(
-        period.get("cycles_per_degree_from_farthest"),
+        period.get("cycles_per_degree_at_coarse_end"),
         Some(&Value::Null),
         "{period}"
     );
     assert!(
         html.contains("<li>Stripe period: 10 pixels, 2.01 cycles per degree</li>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_pattern_on_a_screen_stated_by_its_diagonal_gives_both_figures() {
+    let directory = scratch("a_pattern_on_a_screen_stated_by_its_diagonal_gives_both_figures");
+    let video = directory.join("stripes.apng");
+    write_apng(&video, 20, vec![stripes(); 20].iter());
+
+    // A diagonal of 24 inches gives the frame a picture of 531.313 by 298.864 mm, 14.72 pixels
+    // per degree from 70 cm, and on a 16:9 screen of 24 inches standing upright 298.863 mm
+    // wide, 26.16 pixels per degree.
+    let diagonal = ["--screen", "24in", "--distance", "70cm"];
+    let (code, report, html, summary) = run(&directory, &video, &diagonal);
+    assert_eq!(code, Some(1), "{summary}");
+    let failure = &failures(rule_set(&report, "itu-r-bt1702-3"), "pattern_area")[0];
+    let period = &failure["pattern"]["shortest_period"];
+    assert_eq!(
+        period["cycles_per_degree"].as_f64(),
+        Some(1.472),
+        "{period}"
+    );
+    assert_eq!(
+        period["cycles_per_degree_at_coarse_end"].as_f64(),
+        Some(2.616),
+        "{period}"
+    );
+    assert!(
+        html.contains(
+            "<li>Stripe period: 10 pixels, 1.47 cycles per degree on the picture of the \
+             video&#39;s shape, 2.62 on a 16:9 screen turned the other way</li>"
+        ),
         "{html}"
     );
 }

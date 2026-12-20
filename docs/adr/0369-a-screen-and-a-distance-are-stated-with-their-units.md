@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A screen and a distance are stated with their units
 
+Narrowed by [ADR 0442](0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md):
+for patterns, a diagonal takes the coarse end of the band from a 16:9 screen of that diagonal
+turned the other way from the video.
+
 ## Context and Problem Statement
 
 [ADR 0070](0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) took a

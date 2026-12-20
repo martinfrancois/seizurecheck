@@ -7,7 +7,7 @@ use crate::frame::Timestamp;
 use crate::pattern::{Band, PatternResult, PatternRuleState, Timeline};
 use crate::photometry::{PhotometricModel, RedTest, reads_the_red_share_in_bt709};
 use crate::rule_set::{Interpretation, Lenient, LenientReading, Numbers, ReliedOn, RuleSet};
-use crate::viewing_condition::{ViewingCondition, Window};
+use crate::viewing_condition::{Screen, ViewingCondition, Window};
 
 use super::counting::CountingStage;
 use super::join::{self, Joining};
@@ -444,6 +444,10 @@ impl ReliedOn {
             Self::RedAgainstBlack => seen.red_against_black,
             Self::DefaultViewingCondition => seen.viewing_condition == ViewingCondition::Default,
             Self::StatedViewingCondition => seen.viewing_condition.is_stated(),
+            Self::ScreenDiagonal => matches!(
+                seen.viewing_condition,
+                ViewingCondition::Stated(stated) if matches!(stated.screen(), Screen::Diagonal(_))
+            ),
             Self::ShownAt => matches!(seen.viewing_condition, ViewingCondition::ShownAt(_)),
             Self::HeldStripes => seen.held_stripes,
             Self::HeldDots => seen.held_dots,

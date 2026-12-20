@@ -799,7 +799,7 @@ fn period(sixteenths: u32, band: &Band) -> StripePeriod {
     StripePeriod {
         sixteenths_of_a_pixel: sixteenths,
         millicycles_per_degree: millicycles(band.pixels_per_degree),
-        millicycles_per_degree_from_afar: band.pixels_per_degree_from_afar.map(millicycles),
+        millicycles_per_degree_at_coarse_end: band.pixels_per_degree_at_coarse_end.map(millicycles),
     }
 }
 

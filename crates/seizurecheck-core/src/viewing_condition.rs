@@ -98,6 +98,14 @@ pub const SQUARE_OF_A_TEN_DEGREE_CIRCLE: StatedField = StatedField {
 /// The micrometres in a millimetre.
 const MICROMETRES_PER_MILLIMETRE: u64 = 1_000;
 
+/// The long and the short side of the screen on which the coarse end of the pattern band puts
+/// a video whose screen is stated by its diagonal: 16:9, the picture shape of HDTV in ITU-R
+/// BT.709-6 (06/2015), part 2, item 1.1, and of most televisions and monitors. Without it a
+/// vertical video on a 16:9 screen would have stripes in the band that the picture of its own
+/// shape does not, see
+/// `docs/adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md`.
+const COARSE_END_SCREEN_SIDES: (u128, u128) = (16, 9);
+
 /// The longest length a stated viewing condition takes, in micrometres: one
 /// kilometre. No screen or viewing distance comes near it, and it keeps the
 /// products of [`StatedViewingCondition::picture`] and of the window sizes
@@ -269,6 +277,34 @@ impl StatedViewingCondition {
                 (side(width), side(height))
             }
         }
+    }
+
+    /// For a screen stated by its diagonal, the width and height in micrometres of a 16:9
+    /// screen of that diagonal turned the other way from a frame of `frame_width` by
+    /// `frame_height` pixels: standing upright for a landscape or square frame and lying for a
+    /// portrait one. Of all 16:9 screens of the diagonal it shows the frame smallest, and the
+    /// coarse end of the pattern band is taken there. Each side is rounded down to a
+    /// micrometre, since a screen a little smaller makes the coarse end a little coarser, but
+    /// never below one micrometre, which a diagonal of a few micrometres would give and which
+    /// no picture can have. `None` for a stated width and height, the one picture there is.
+    #[must_use]
+    pub fn coarse_end_screen(self, frame_width: u32, frame_height: u32) -> Option<(u64, u64)> {
+        let Screen::Diagonal(diagonal) = self.screen else {
+            return None;
+        };
+        let (long, short) = COARSE_END_SCREEN_SIDES;
+        let diagonal = u128::from(diagonal.micrometres);
+        // At most 10^18 times 256, far inside 128 bits.
+        let side = |of: u128| {
+            let root = (diagonal * diagonal * of * of / (long * long + short * short)).isqrt();
+            // A side is shorter than the diagonal, which fits 64 bits.
+            u64::try_from(root.max(1)).unwrap_or(u64::MAX)
+        };
+        Some(if frame_width >= frame_height {
+            (side(short), side(long))
+        } else {
+            (side(long), side(short))
+        })
     }
 }
 

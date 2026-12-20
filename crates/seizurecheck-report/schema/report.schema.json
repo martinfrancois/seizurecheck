@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.1"
+      "const": "2.0"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -1458,11 +1458,11 @@
       "type": "object",
       "properties": {
         "cycles_per_degree": {
-          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from\nthe stated viewing distance or from the nearest default one.",
+          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, where\nthe fine end of the band is taken: from the stated viewing distance on the stated\npicture, or from the nearest default distance.",
           "type": "number"
         },
-        "cycles_per_degree_from_farthest": {
-          "description": "The same from the farthest default viewing distance. Null under a stated viewing\ncondition, which has one distance.",
+        "cycles_per_degree_at_coarse_end": {
+          "description": "The same where the coarse end of the band is taken: from the farthest default viewing\ndistance, or for a screen stated by its diagonal on a 16:9 screen of that diagonal\nturned the other way. Null for a screen stated by its width and height, whose one\npicture and one distance give both ends.",
           "type": [
             "number",
             "null"
@@ -1800,7 +1800,7 @@
               "type": "number"
             },
             "screen_width_mm": {
-              "description": "Width of the screen's picture in millimetres, to the micrometre: the width the user\ngave, or for a diagonal the width of a picture of the video's own shape.",
+              "description": "Width of the screen's picture in millimetres, to the micrometre: the width the user\ngave, or for a diagonal the width of a picture of the video's own shape. The flash\nwindows and the fine end of the pattern band are taken on this picture.",
               "type": "number"
             },
             "source": {
