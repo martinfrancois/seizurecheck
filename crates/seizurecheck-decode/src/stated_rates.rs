@@ -14,6 +14,7 @@ use std::fmt;
 use crate::colour_descriptions::Headers;
 use crate::error::PUT_IT_IN_A_CONTAINER;
 use crate::h264::Bits;
+use crate::info::Rational;
 
 /// A header of an elementary stream that states no frame rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +91,24 @@ impl Ticks {
     /// (`h264_parser.c`), and the decoder refuses a tick or a time scale of 0 (`h264_ps.c`).
     pub(crate) fn state_an_h264_rate(self) -> bool {
         (1..1 << 31).contains(&self.units_in_tick) && self.time_scale > 0
+    }
+
+    /// An H.264 frame of two fields lasts two VUI ticks. The transport
+    /// stream's picture times must independently confirm this interval.
+    pub(crate) fn h264_frame_period(self) -> Option<Rational> {
+        if !self.state_an_h264_rate() {
+            return None;
+        }
+        let duration = self.units_in_tick * 2;
+        let divisor = u32::try_from(greatest_common_divisor(
+            u64::from(duration),
+            u64::from(self.time_scale),
+        ))
+        .ok()?;
+        Some(Rational {
+            numerator: duration / divisor,
+            denominator: self.time_scale / divisor,
+        })
     }
 
     /// Whether FFmpeg's HEVC parser takes a rate from them: it holds both in signed 32-bit
@@ -175,6 +194,22 @@ mod tests {
                  --default-duration 0:30fps <stream>` for 30 frames per second"
             )
         );
+    }
+
+    #[test]
+    fn an_h264_frame_lasts_two_ticks() {
+        let period = |units_in_tick, time_scale| {
+            Ticks {
+                units_in_tick,
+                time_scale,
+            }
+            .h264_frame_period()
+        };
+        assert_eq!(period(1, 50), Rational::new((1, 25)));
+        assert_eq!(period(1001, 60_000), Rational::new((1001, 30_000)));
+        assert_eq!(period(0, 50), None);
+        assert_eq!(period(1, 0), None);
+        assert_eq!(period(1 << 31, 50), None);
     }
 
     #[test]

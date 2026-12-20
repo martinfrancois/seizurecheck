@@ -232,6 +232,7 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
     let origin = match presentation.interval_origin {
         PresentationIntervalOrigin::AviStreamHeader => "AVI stream header",
         PresentationIntervalOrigin::Mpeg2Sequence => "MPEG-2 sequence",
+        PresentationIntervalOrigin::H264Vui => "H.264 sequence timing",
         PresentationIntervalOrigin::MxfEditRate => "MXF track edit rate",
         PresentationIntervalOrigin::Mp4SampleTable => "MP4 sample table",
         PresentationIntervalOrigin::CallerDeclared => "caller declaration",

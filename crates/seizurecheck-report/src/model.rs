@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -1869,6 +1869,8 @@ pub enum PresentationIntervalOrigin {
     AviStreamHeader,
     /// Exact MPEG-2 sequence rate.
     Mpeg2Sequence,
+    /// Two clock ticks from the active H.264 sequence's video usability information.
+    H264Vui,
     /// The edit rate of an MXF track, each picture one edit unit.
     MxfEditRate,
     /// The sample table of an MP4 or MOV track, every sample of one duration.

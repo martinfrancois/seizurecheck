@@ -16,6 +16,7 @@
 #[cfg(test)]
 pub(crate) mod h264_oracle;
 mod log;
+mod pes;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -556,8 +557,9 @@ pub(crate) struct SourcePresentationProof {
 }
 
 /// The formats whose field timing seizurecheck reads, in words.
-const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 video in an \
-    MPEG transport stream, and of MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files";
+const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 and H.264 \
+    video in an MPEG transport stream, and of MPEG-2, H.264, ProRes and DNxHD video in MXF, \
+    MP4 and MOV files";
 
 /// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures. Their decoders
 /// keep row 0 of the stored picture and read each picture's field order from the stream.
@@ -704,12 +706,74 @@ const MPEG2_UNREAD: &str = "the MPEG-2 headers of a picture state no frame rate 
                             reads, a display size other than the coded size or 4:2:0 chroma not \
                             laid out by field, or the picture is coded as two field pictures";
 
+const H264_UNREAD: &str = "the H.264 packet does not describe one frame with interlaced timing, \
+                            a known first row and a rate in its sequence parameter set";
+
+/// Keep the declaration with the packet so a B picture gets its own duration.
+/// See `docs/adr/0425-h264-transport-streams-need-a-time-for-each-frame.md`.
+#[derive(Clone, Copy)]
+enum TransportPicture {
+    Mpeg2(MpegPresentation),
+    H264 {
+        picture: crate::h264::Presentation,
+        verified_time: bool,
+    },
+}
+
+impl TransportPicture {
+    fn codec(self) -> &'static str {
+        match self {
+            Self::Mpeg2(_) => "MPEG-2",
+            Self::H264 { .. } => "H.264",
+        }
+    }
+
+    fn raster(self) -> (u32, u32) {
+        match self {
+            Self::Mpeg2(picture) => picture.raster,
+            Self::H264 { picture, .. } => picture.raster,
+        }
+    }
+
+    fn proof(self, timestamp: i64) -> SourcePresentationProof {
+        match self {
+            Self::Mpeg2(picture) => SourcePresentationProof {
+                period: picture.period,
+                timestamp,
+                origin: IntervalOrigin::Mpeg2Sequence,
+                known_row_parity: true,
+                source_field_order: Some(picture.field_order),
+                chroma_field_layout: picture.chroma_field_layout,
+            },
+            // The decoder supplies the field order as it does for H.264 in MP4.
+            Self::H264 { picture, .. } => SourcePresentationProof {
+                period: picture.period,
+                timestamp,
+                origin: IntervalOrigin::H264Vui,
+                known_row_parity: true,
+                source_field_order: None,
+                chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
+            },
+        }
+    }
+}
+
+const NO_PES_TIME: &str = "a packet of the video holds a picture and no PES time";
+
+const REPEATED_TIME: &str = "a PES time repeats, or comes at or before a picture already shown";
+
 /// Joins source declarations to decoded pictures by unfilled PES-derived PTS.
 #[derive(Default)]
 struct MpegTimestamps {
+    /// Whether the stream is H.264, whose faults wait for display order (ADR 0425).
+    h264: bool,
+    h264_headers: Option<pes::Headers>,
     /// The first condition a picture did not show. No later picture is admitted after it.
     refused: Option<Unproved>,
-    pending: Vec<(i64, MpegPresentation)>,
+    /// An H.264 picture keeps the reason its declaration was not read until it is shown.
+    pending: Vec<(i64, Result<TransportPicture, &'static str>)>,
+    /// A picture without a PES time can precede an earlier picture in decode order.
+    untimed_h264: usize,
     next_output: u64,
     previous: Option<i64>,
     latest: Option<(u64, FrameFacts, SourcePresentationProof)>,
@@ -719,39 +783,72 @@ impl MpegTimestamps {
     fn invalidate(&mut self, why: Unproved) {
         self.refused.get_or_insert(why);
         self.pending.clear();
+        self.untimed_h264 = 0;
         self.latest = None;
     }
 
-    fn sent(&mut self, pts: Option<i64>, presentation: Option<MpegPresentation>) {
+    fn check_h264_time(&mut self, packet: &mut Packet) -> bool {
+        let Some(pts) = packet.pts() else {
+            return false;
+        };
+        match self
+            .h264_headers
+            .as_mut()
+            .and_then(|headers| headers.time(packet.position()))
+        {
+            Some(pes::Time::Stated(stored)) => stored == pts,
+            Some(pes::Time::Missing) => {
+                // Discard a time the parser recovered from picture timing messages.
+                packet.set_pts(None);
+                packet.set_dts(None);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn sent(&mut self, pts: Option<i64>, presentation: Result<TransportPicture, &'static str>) {
         // This is a bound on supported delayed output, not a guessed timing interval.
         // Exceeding it removes presentation proof and leaves raw decoding unchanged.
         const MAX_PENDING: usize = 16;
         let timing = |found| Unproved::new(FieldCondition::ExactTiming, found);
-        let Some(pts) = pts else {
-            self.invalidate(timing(
-                "a packet of the video holds a picture and no PES time",
-            ));
-            return;
-        };
-        let Some(presentation) = presentation else {
-            self.invalidate(Unproved::new(FieldCondition::ReadFormat, MPEG2_UNREAD));
-            return;
-        };
         if self.refused.is_some() {
             return;
         }
-        if self.pending.len() == MAX_PENDING {
+        if self.pending.len() + self.untimed_h264 == MAX_PENDING {
             self.invalidate(timing(
                 "more than 16 pictures wait for their PES times to be shown",
             ));
-        } else if self.pending.iter().any(|(known, _)| *known == pts)
+            return;
+        }
+        let Some(pts) = pts else {
+            if self.h264 {
+                // The decoder can still return earlier B pictures with exact times.
+                // Stop when the untimed picture reaches display order (ADR 0425).
+                self.untimed_h264 += 1;
+            } else {
+                self.invalidate(timing(NO_PES_TIME));
+            }
+            return;
+        };
+        if self.h264 {
+            // A repeated time or an unread declaration is checked when it is shown, too.
+            self.pending.push((pts, presentation));
+            return;
+        }
+        let presentation = match presentation {
+            Ok(picture) => picture,
+            Err(reason) => {
+                self.invalidate(Unproved::new(FieldCondition::ReadFormat, reason));
+                return;
+            }
+        };
+        if self.pending.iter().any(|(known, _)| *known == pts)
             || self.previous.is_some_and(|previous| pts <= previous)
         {
-            self.invalidate(timing(
-                "a PES time repeats, or comes at or before a picture already shown",
-            ));
+            self.invalidate(timing(REPEATED_TIME));
         } else {
-            self.pending.push((pts, presentation));
+            self.pending.push((pts, Ok(presentation)));
         }
     }
 
@@ -759,6 +856,10 @@ impl MpegTimestamps {
         let index = self.next_output;
         self.next_output += 1;
         self.latest = None;
+        if facts.pts.is_none() && self.untimed_h264 != 0 {
+            self.invalidate(Unproved::new(FieldCondition::ExactTiming, NO_PES_TIME));
+            return;
+        }
         let Some((pts, position)) = facts.pts.and_then(|pts| {
             self.pending
                 .iter()
@@ -772,6 +873,31 @@ impl MpegTimestamps {
             return;
         };
         let (_, presentation) = self.pending.remove(position);
+        if self.pending.iter().any(|(known, _)| *known == pts) {
+            self.invalidate(Unproved::new(FieldCondition::ExactTiming, REPEATED_TIME));
+            return;
+        }
+        let presentation = match presentation {
+            Ok(picture) => picture,
+            Err(reason) => {
+                self.invalidate(Unproved::new(FieldCondition::ReadFormat, reason));
+                return;
+            }
+        };
+        // A parser time can identify the picture without proving when to show it.
+        if matches!(
+            presentation,
+            TransportPicture::H264 {
+                verified_time: false,
+                ..
+            }
+        ) {
+            self.invalidate(Unproved::new(
+                FieldCondition::ExactTiming,
+                "the field model cannot verify a picture's time in its video PES header",
+            ));
+            return;
+        }
         let order = if !facts.interlaced {
             FieldOrder::Progressive
         } else if facts.top_field_first {
@@ -782,13 +908,17 @@ impl MpegTimestamps {
         if self.refused.is_some() {
             return;
         }
-        let why = if (facts.width, facts.height) != presentation.raster {
+        let proof = presentation.proof(pts);
+        let (width, height) = presentation.raster();
+        let why = if (facts.width, facts.height) != (width, height) {
             Some(Unproved::new(
                 FieldCondition::UncroppedPicture,
                 format!(
-                    "the decoder gives a picture of {} by {} pixels, and the MPEG-2 sequence \
-                     header states {} by {}",
-                    facts.width, facts.height, presentation.raster.0, presentation.raster.1
+                    "the decoder gives a picture of {} by {} pixels, and the {} sequence \
+                     header states {width} by {height}",
+                    facts.width,
+                    facts.height,
+                    presentation.codec()
                 ),
             ))
         } else if facts.repeated_fields != 0 {
@@ -796,7 +926,10 @@ impl MpegTimestamps {
                 FieldCondition::ExactTiming,
                 "a picture repeats its first field",
             ))
-        } else if order != presentation.field_order {
+        } else if proof
+            .source_field_order
+            .is_some_and(|stated| order != stated)
+        {
             Some(Unproved::new(
                 FieldCondition::FieldOrder,
                 "the decoder marks a picture with another field order than its picture coding \
@@ -815,18 +948,7 @@ impl MpegTimestamps {
             return;
         }
         self.previous = Some(pts);
-        self.latest = Some((
-            index,
-            facts,
-            SourcePresentationProof {
-                period: presentation.period,
-                timestamp: pts,
-                origin: IntervalOrigin::Mpeg2Sequence,
-                known_row_parity: true,
-                source_field_order: Some(presentation.field_order),
-                chroma_field_layout: presentation.chroma_field_layout,
-            },
-        ));
+        self.latest = Some((index, facts, proof));
     }
 }
 
@@ -1106,6 +1228,16 @@ impl Source {
             facts.length_unstated |= stated.unstated();
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
             let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
+            // Frame threads read ahead. Keep the last provable field before a missing
+            // PES time independent of the worker count (ADR 0425).
+            let decode_threads = if presentation
+                && facts.container == MPEG_TS
+                && stream.parameters().id() == codec::Id::H264
+            {
+                1
+            } else {
+                decode_threads
+            };
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let (decoder, multi_threaded) =
@@ -1158,9 +1290,17 @@ impl Source {
             .flatten();
         let mpeg_timestamps = (presentation
             && facts.container == MPEG_TS
-            && codec == codec::Id::MPEG2VIDEO
-            && tag == 2)
-            .then(MpegTimestamps::default);
+            && matches!(
+                (codec, tag),
+                (codec::Id::MPEG2VIDEO, 2) | (codec::Id::H264, 0x1b)
+            ))
+        .then(|| MpegTimestamps {
+            h264: codec == codec::Id::H264,
+            h264_headers: (codec == codec::Id::H264 && opens_again)
+                .then(|| pes::Headers::open(path, &input, facts.stream))
+                .flatten(),
+            ..MpegTimestamps::default()
+        });
         let container_clock = presentation
             .then(|| container_clock(durations, &facts, codec))
             .flatten();
@@ -1290,6 +1430,11 @@ impl Source {
     /// What FFmpeg says about the container and the stream.
     pub(crate) fn facts(&self) -> &StreamFacts {
         &self.facts
+    }
+
+    /// Why the transport clock stopped, even if the raw clock also lacks a time.
+    pub(crate) fn transport_refusal(&self) -> Option<Unproved> {
+        self.mpeg_timestamps.as_ref()?.refused.clone()
     }
 
     /// Independent timing and raster evidence for the last delivered source picture, or the
@@ -1794,13 +1939,14 @@ impl Source {
                     if self.awaited_grey_b.is_some() {
                         return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
                     }
-                    if let Some((pts, _)) = self
-                        .mpeg_timestamps
-                        .as_ref()
-                        .and_then(|times| times.pending.first())
-                    {
+                    if let Some((pts, picture)) = self.mpeg_timestamps.as_ref().and_then(|times| {
+                        times
+                            .pending
+                            .iter()
+                            .find_map(|(pts, picture)| Some((pts, picture.ok()?)))
+                    }) {
                         return Err(self.not_read(format!(
-                            "cannot present MPEG-2 timestamp \"{pts}\": expected a corresponding decoded picture before end of stream"
+                            "cannot present {} timestamp \"{pts}\": expected a corresponding decoded picture before end of stream", picture.codec()
                         )));
                     }
                     return Ok(None);
@@ -1872,7 +2018,23 @@ impl Source {
                     ));
                 }
                 if let Some(timestamps) = &mut self.mpeg_timestamps {
-                    timestamps.sent(held.packet.pts(), self.held.released_presentation());
+                    let declaration = match self.packet_rule {
+                        PacketRule::H264(_) => {
+                            let verified_time = timestamps.check_h264_time(&mut held.packet);
+                            held.h264
+                                .map(|picture| TransportPicture::H264 {
+                                    picture,
+                                    verified_time,
+                                })
+                                .ok_or(H264_UNREAD)
+                        }
+                        _ => self
+                            .held
+                            .released_presentation()
+                            .map(TransportPicture::Mpeg2)
+                            .ok_or(MPEG2_UNREAD),
+                    };
+                    timestamps.sent(held.packet.pts(), declaration);
                 }
                 note_mpeg_headers(&mut self.container_mpeg, self.held.released_presentation());
                 self.awaited_grey_b =
@@ -2048,7 +2210,14 @@ impl Source {
                     if let Err(unstated) = self.stated_rates() {
                         return Err(self.not_read(unstated.to_string()));
                     }
+                    let h264 = match &self.packet_rule {
+                        PacketRule::H264(numbers) if self.mpeg_timestamps.is_some() => {
+                            numbers.presentation()
+                        }
+                        _ => None,
+                    };
                     self.held.hold(Held {
+                        h264,
                         packet,
                         byte: self.byte,
                     });
@@ -2340,8 +2509,8 @@ fn open_input(
         let mut input = format::context::Input::wrap(context);
         if presentation && input.format().name() == MPEG_TS {
             // Set before find_stream_info: its buffered packets must use the same timestamp
-            // policy as later reads. NOFILLIN keeps parser-associated PES PTS; GENPTS would
-            // synthesize missing values. Raw/default opening keeps FFmpeg's defaults.
+            // policy as later reads. This disables demuxer estimates. The H.264 parser
+            // still reconstructs missing times, so check those against the PES header.
             (*context).flags =
                 ((*context).flags | sys::AVFMT_FLAG_NOFILLIN) & !sys::AVFMT_FLAG_GENPTS;
             (*context).correct_ts_overflow = 0;
@@ -2907,6 +3076,8 @@ impl DecodingTimes {
 /// A packet read from the file and not yet sent to the decoder.
 struct Held {
     packet: Packet,
+    /// Snapshot the active parameter sets before reading any later packet.
+    h264: Option<crate::h264::Presentation>,
     /// Where the packet starts in the file, when the container says.
     byte: Option<u64>,
 }
@@ -3601,6 +3772,68 @@ mod tests {
     }
 
     #[test]
+    fn h264_keeps_the_pictures_shown_before_a_repeated_time_or_an_unread_picture() {
+        let facts = mpeg_test_facts();
+        let picture = TransportPicture::H264 {
+            picture: crate::h264::Presentation {
+                raster: (64, 32),
+                period: Rational {
+                    numerator: 1,
+                    denominator: 25,
+                },
+            },
+            verified_time: true,
+        };
+        let repeat = "a PES time repeats, or comes at or before a picture already shown";
+        // I at 133200 and P at 140400 come before the next P in decode order, and the B
+        // picture at 136800 after it. Each late P has a fault the B picture does not share.
+        for (late_pts, late, shown, condition, found) in [
+            (
+                Some(140_400),
+                Ok(picture),
+                2,
+                FieldCondition::ExactTiming,
+                repeat,
+            ),
+            (
+                Some(144_000),
+                Err(H264_UNREAD),
+                3,
+                FieldCondition::ReadFormat,
+                H264_UNREAD,
+            ),
+            (
+                None,
+                Err(H264_UNREAD),
+                3,
+                FieldCondition::ExactTiming,
+                NO_PES_TIME,
+            ),
+        ] {
+            let mut times = MpegTimestamps {
+                h264: true,
+                ..MpegTimestamps::default()
+            };
+            times.sent(Some(133_200), Ok(picture));
+            times.sent(Some(140_400), Ok(picture));
+            times.sent(late_pts, late);
+            times.sent(Some(136_800), Ok(picture));
+            for (index, pts) in [Some(133_200), Some(136_800), Some(140_400), late_pts]
+                .into_iter()
+                .enumerate()
+            {
+                times.output(FrameFacts { pts, ..facts });
+                if index < shown {
+                    assert_eq!(times.latest.map(|latest| latest.2.timestamp), pts);
+                    assert!(times.refused.is_none(), "{found}: {index}");
+                }
+            }
+            let why = times.refused.expect(found);
+            assert_eq!((why.condition, &*why.found), (condition, found));
+        }
+    }
+
+    #[test]
     fn mpeg_presentation_matches_reordered_output_to_its_own_packet() {
         let facts = mpeg_test_facts();
         let top = mpeg_test_declaration();
@@ -3609,8 +3842,8 @@ mod tests {
             ..top
         };
         let mut times = MpegTimestamps::default();
-        times.sent(Some(129_600), Some(top));
-        times.sent(Some(140_400), Some(bottom));
+        times.sent(Some(129_600), Ok(TransportPicture::Mpeg2(top)));
+        times.sent(Some(140_400), Ok(TransportPicture::Mpeg2(bottom)));
         times.output(FrameFacts {
             pts: Some(129_600),
             ..facts
@@ -3619,13 +3852,13 @@ mod tests {
             times.latest.unwrap().2.source_field_order,
             Some(FieldOrder::TopFieldFirst)
         );
-        times.sent(Some(133_200), Some(top));
+        times.sent(Some(133_200), Ok(TransportPicture::Mpeg2(top)));
         times.output(FrameFacts {
             pts: Some(133_200),
             ..facts
         });
         assert_eq!(times.latest.unwrap().2.timestamp, 133_200);
-        times.sent(Some(136_800), Some(top));
+        times.sent(Some(136_800), Ok(TransportPicture::Mpeg2(top)));
         times.output(FrameFacts {
             pts: Some(136_800),
             ..facts
@@ -3640,7 +3873,7 @@ mod tests {
         assert_eq!(index, 3);
         assert_eq!(last.timestamp, 140_400);
         assert_eq!(last.source_field_order, Some(FieldOrder::BottomFieldFirst));
-        assert_eq!(times.pending, []);
+        assert!(times.pending.is_empty());
     }
 
     #[test]
@@ -3695,9 +3928,9 @@ mod tests {
             ),
         ] {
             let mut times = MpegTimestamps::default();
-            times.sent(first, Some(declaration));
+            times.sent(first, Ok(TransportPicture::Mpeg2(declaration)));
             if duplicate {
-                times.sent(first, Some(declaration));
+                times.sent(first, Ok(TransportPicture::Mpeg2(declaration)));
             }
             times.output(facts);
             assert!(times.latest.is_none());
@@ -3743,15 +3976,15 @@ mod tests {
             ),
         ] {
             let mut times = MpegTimestamps::default();
-            times.sent(Some(129_600), Some(declaration));
+            times.sent(Some(129_600), Ok(TransportPicture::Mpeg2(declaration)));
             times.output(changed);
             assert!(times.latest.is_none());
             assert_eq!(refused(&times), Some(condition), "{changed:?}");
         }
         let mut times = MpegTimestamps::default();
-        times.sent(Some(129_600), Some(declaration));
+        times.sent(Some(129_600), Ok(TransportPicture::Mpeg2(declaration)));
         times.output(facts);
-        times.sent(Some(129_600), Some(declaration));
+        times.sent(Some(129_600), Ok(TransportPicture::Mpeg2(declaration)));
         assert_eq!(refused(&times), Some(FieldCondition::ExactTiming));
         assert!(times.latest.is_none());
     }

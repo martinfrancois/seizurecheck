@@ -206,10 +206,25 @@ impl PresentedVideo {
 
     fn advance(&mut self) -> Result<Option<Frame>, PresentationDecodeError> {
         if self.pending.is_empty() {
-            let Some(picture) = self.video.next_picture() else {
+            let Some(picture) = self.video.next_picture_with(|error, source| {
+                // A missing or wrapped PES time can stop both clocks in the field
+                // pass. Keep the transport evidence before the file closes.
+                if matches!(
+                    error,
+                    DecodeError::Timestamp {
+                        problem: crate::TimestampProblem::CannotEstimate
+                            | crate::TimestampProblem::NotIncreasing { .. },
+                        ..
+                    }
+                ) && let Some(why) = source.and_then(crate::ffi::Source::transport_refusal)
+                {
+                    return PresentationDecodeError::UnprovedSource(why);
+                }
+                PresentationDecodeError::Decode(error)
+            }) else {
                 return Ok(None);
             };
-            let picture = picture.map_err(PresentationDecodeError::Decode)?;
+            let picture = picture?;
             if picture.index != self.state.map_or(0, |state| state.source_pictures) {
                 return Err(PresentationDecodeError::AlreadyReadSource {
                     picture: picture.index,

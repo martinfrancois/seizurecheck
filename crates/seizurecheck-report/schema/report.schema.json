@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.0"
+      "const": "1.1"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -997,6 +997,11 @@
           "description": "Exact MPEG-2 sequence rate.",
           "type": "string",
           "const": "mpeg2-sequence"
+        },
+        {
+          "description": "Two clock ticks from the active H.264 sequence's video usability information.",
+          "type": "string",
+          "const": "h264-vui"
         },
         {
           "description": "The edit rate of an MXF track, each picture one edit unit.",

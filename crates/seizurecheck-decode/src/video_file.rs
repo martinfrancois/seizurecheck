@@ -817,10 +817,20 @@ impl VideoFile {
     /// `flags` retains each picture's actual decoder flags. After an error, neither method
     /// yields another picture. Decoder facts alone do not establish presentation admission.
     pub fn next_picture(&mut self) -> Option<Result<DecodedPicture, DecodeError>> {
+        self.next_picture_with(|error, _| error)
+    }
+
+    pub(crate) fn next_picture_with<E>(
+        &mut self,
+        on_error: impl FnOnce(DecodeError, Option<&Source>) -> E,
+    ) -> Option<Result<DecodedPicture, E>> {
         if let Some(frame) = self.first.take() {
             return Some(Ok(frame));
         }
-        let next = self.advance(false).transpose();
+        let next = self
+            .advance(false)
+            .map_err(|error| on_error(error, self.source.as_ref()))
+            .transpose();
         if !matches!(next, Some(Ok(_))) {
             // Closes the file. Nothing follows the last frame or an error.
             self.source = None;
