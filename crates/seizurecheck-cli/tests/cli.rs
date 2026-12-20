@@ -2176,6 +2176,31 @@ fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
 }
 
 #[test]
+fn an_h264_crop_change_cannot_hide_the_flashing_half_of_the_picture() {
+    for (name, reason) in [
+        ("h264-crop-old.h264", "different crops"),
+        (
+            "h264-crop-resent.h264",
+            "the picture size changes from 64 by 96 to 128 by 96",
+        ),
+    ] {
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(name).as_os_str()]);
+        assert_no_verdict(&output);
+        let message = stderr(&output);
+        assert!(message.contains(reason), "{message}");
+        assert!(message.contains("frame 21"), "{message}");
+    }
+    let full = fixture("h264-crop-full.h264");
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), full.as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(
+        support::rule_set(&report, "itu-r-bt1702-3")["verdict"],
+        "fail"
+    );
+}
+
+#[test]
 fn a_file_whose_container_states_a_crop_gets_no_verdict() {
     for name in [
         "container-crop-over-a-flashing-border.mkv",

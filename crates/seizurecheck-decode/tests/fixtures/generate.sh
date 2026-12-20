@@ -544,6 +544,18 @@ encode h264-no-timestamps.h264 yuv420p 16x8 9 -vf "$bt709" "${x264[@]}" -bf 2 -f
 # of elementary streams state 25 frames per second for every stream. These state other rates,
 # or none.
 RATE=30 encode h264-at-30.h264 yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
+# The crop hides the flashing right half. Restore it with and without repeating the picture set.
+log h264-crop-full.h264
+ff -f lavfi -i "nullsrc=s=128x96:r=10:d=2,geq=lum='if(lt(X,64),16,if(mod(N,2),235,16))':cb=128:cr=128:i=nearest" \
+   -c:v libx264 -threads 1 -preset medium -profile:v baseline -qp 10 -g 50 -bf 0 \
+   -x264-params scenecut=0:ref=1:repeat-headers=1 -flags:v +bitexact -fflags +bitexact \
+   -f h264 "$media/h264-crop-full.h264"
+ff -f h264 -i "$media/h264-crop-full.h264" -c copy -bsf:v h264_metadata=crop_right=64 -f h264 "$scratch/flash-head.h264"
+ff -f h264 -i "$media/h264-crop-full.h264" -c copy -bsf:v filter_units=remove_types=8 -f h264 "$scratch/flash-tail.h264"
+log h264-crop-old.h264
+cat "$scratch/flash-head.h264" "$scratch/flash-tail.h264" > "$media/h264-crop-old.h264"
+log h264-crop-resent.h264
+cat "$scratch/flash-head.h264" "$media/h264-crop-full.h264" > "$media/h264-crop-resent.h264"
 elementary_x265=(-c:v libx265 -preset medium -f hevc)
 RATE=50 encode hevc-at-50.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
   -x265-params lossless=1:log-level=error:info=0
