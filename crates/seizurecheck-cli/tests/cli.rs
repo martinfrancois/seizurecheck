@@ -1275,8 +1275,8 @@ fn control_characters_in_a_file_name_print_as_escapes() {
     assert_eq!(
         stderr(&output),
         format!(
-            "seizurecheck: {CONTROLS_ESCAPED}: No such file or directory (os error 2). There is no \
-             verdict.\n"
+            "seizurecheck: {CONTROLS_ESCAPED}: cannot check the file type: No such file or \
+             directory (os error 2). There is no verdict.\n"
         )
     );
 }
@@ -1497,10 +1497,38 @@ fn a_file_that_is_not_a_video_gets_no_verdict() {
     assert_eq!(
         stderr(&output),
         format!(
-            "seizurecheck: {}: cannot open the file: Invalid data found when processing input. \
+            "seizurecheck: {}: cannot open the file: no readable video header. Check that this is \
+             a complete video in a supported format. Invalid data found when processing input. \
              There is no verdict.\n",
             text.display()
         )
+    );
+}
+
+#[test]
+fn a_cut_h264_picture_explains_the_macroblock_error() {
+    let clip = scratch("a_cut_h264_picture").join("cut.h264");
+    let video = std::fs::read(fixture("h264-at-30.h264")).expect("read the H.264 stream");
+    std::fs::write(&clip, &video[..766]).expect("cut the first picture short");
+    let output = seizurecheck([clip.as_os_str()]);
+    assert_no_verdict(&output);
+    // The pinned FFmpeg builds report different offsets for the same cut.
+    // In order below, macOS, Linux and Windows all stop in the first macroblock.
+    let diagnostic = stderr(&output);
+    assert!(
+        [
+            "h264: error while decoding MB 0 0, bytestream -5",
+            "h264: error while decoding MB 0 0, bytestream -19",
+            "h264: error while decoding MB 0 0, bytestream -21",
+        ]
+        .iter()
+        .any(|message| diagnostic
+            == format!(
+                "seizurecheck: {}: the file is damaged at frame 1: part of the H.264 picture is \
+             cut or damaged. {message}. There is no verdict.\n",
+                clip.display()
+            )),
+        "{diagnostic}"
     );
 }
 
@@ -2672,7 +2700,7 @@ fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
 fn fcc_without_primaries_gets_no_verdict() {
     let output = seizurecheck([fixture("ffv1-fcc-no-primaries.mkv").as_os_str()]);
     assert_no_verdict(&output);
-    assert!(stderr(&output).contains("unsupported primaries not stated for the FCC matrix"));
+    assert!(stderr(&output).contains("the FCC matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
 fn assert_interlaced_file_fails_a_flash_between_its_fields(name: &str, origin: &str) {
@@ -3163,7 +3191,7 @@ fn ycgco_reports_its_matrix_without_substituting_other_colour_tags() {
 fn ycgco_without_primaries_gets_no_verdict() {
     let output = seizurecheck([fixture("ffv1-ycgco-no-primaries.mkv").as_os_str()]);
     assert_no_verdict(&output);
-    assert!(stderr(&output).contains("unsupported primaries not stated for the YCgCo matrix"));
+    assert!(stderr(&output).contains("the YCgCo matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
 #[test]
@@ -3222,7 +3250,7 @@ fn coefficient_refusals_get_no_verdict_or_report_with_the_right_kind() {
         );
         if !damaged {
             assert!(
-                stderr(&output).contains("seizurecheck does not read"),
+                stderr(&output).contains("the video uses a feature the decoder does not support"),
                 "{}",
                 stderr(&output)
             );

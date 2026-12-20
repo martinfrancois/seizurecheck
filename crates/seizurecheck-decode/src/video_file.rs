@@ -165,15 +165,24 @@ fn open_source(
     } else {
         Source::open_with_threads(path, stream, decode_threads)
     };
-    opened.map_err(|fault| match fault {
+    opened.map_err(|fault| opening_error(path, fault))
+}
+
+pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
+    match fault {
         OpenFault::Unreadable(message) => DecodeError::Open {
             path: path.to_path_buf(),
+            message,
+        },
+        OpenFault::Step { operation, message } => DecodeError::OpenStep {
+            path: path.to_path_buf(),
+            operation,
             message,
         },
         OpenFault::NoVideo(reason) => DecodeError::NoVideoStream { reason },
         OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
         OpenFault::Stopped(fault) => stopped(0, fault),
-    })
+    }
 }
 
 /// What an animated image states that FFmpeg does not hand on: the exact delays of an animated

@@ -93,7 +93,13 @@ Keep reading every PNG picture FFmpeg's `png_pipe` reader hands on, as today.
 The fixture `still-written-twice.png` is 268 bytes: two copies of the 134-byte `still.png`
 fixture, so the second PNG starts at byte 134.
 
-A file refused this way holds two PNGs written one after the other. Split it at the byte the
-reason names and check each part on its own: with `N` for that byte, `head -c N file.png >
-first.png` keeps the first PNG, and `tail -c +$((N + 1)) file.png > second.png` keeps the second.
-If a third PNG follows, its refusal names the next byte, and the same split applies again.
+To recover the pictures, set `N` to the byte offset in the refusal. For this fixture, run
+
+```sh
+N=134
+head -c "$N" still-written-twice.png > first.png
+tail -c "+$((N + 1))" still-written-twice.png > second.png
+```
+
+Each part holds one still picture and gets no verdict. To check an animation, export the
+pictures with their intended frame times as an APNG.

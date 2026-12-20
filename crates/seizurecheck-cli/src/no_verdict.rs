@@ -25,9 +25,12 @@ pub struct NoVerdict {
 impl NoVerdict {
     /// The file `path` could not be checked in full because of `reason`.
     pub fn file(path: &Path, reason: impl fmt::Display) -> Self {
-        Self {
-            message: format!("{}: {reason}. There is no verdict.", path.display()),
+        let mut message = format!("{}: {reason}", path.display());
+        if !message.ends_with('.') {
+            message.push('.');
         }
+        message.push_str(" There is no verdict.");
+        Self { message }
     }
 
     /// The file `path` has fewer than two frames.
@@ -68,6 +71,14 @@ mod tests {
     use std::path::Path;
 
     use super::NoVerdict;
+
+    #[test]
+    fn a_decoder_message_that_ends_with_a_period_keeps_just_one() {
+        assert_eq!(
+            NoVerdict::file(Path::new("clip.nut"), "nut: read_timestamp failed.").to_string(),
+            "seizurecheck: clip.nut: nut: read_timestamp failed. There is no verdict."
+        );
+    }
 
     #[test]
     fn a_reason_and_a_file_name_with_control_characters_print_as_escapes() {

@@ -13,6 +13,12 @@ fn unsupported_coefficients_are_not_read() {
         let (frames, error) = error_of(name);
         assert_eq!(frames, 0, "{name}: {error}");
         assert_eq!(
+            error.to_string(),
+            "the video uses a feature the decoder does not support at frame 1, at or shortly \
+             before the packet at byte 0. Export the video with a different codec. \
+             Not yet implemented in FFmpeg, patches welcome"
+        );
+        assert_eq!(
             error,
             DecodeError::NotRead {
                 position: Position {
