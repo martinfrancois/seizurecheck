@@ -50,7 +50,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        5,
+        6,
         "7afcd7782f52fc34961fac704147654c6c3c77da05257eb16e3c756f03971d3e",
     ),
     (

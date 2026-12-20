@@ -537,8 +537,8 @@ fn fast_red_flashes_merge_under_iso_and_the_proposal() {
     let changes: Vec<usize> = (1..216).collect();
     let video = Video::full_frame((144, 1), toggling(GREY, RED, &changes, 216));
     // ISO merges within 1/65 s and the Trace Center 2024 proposal within
-    // 15 ms.
-    assert_eq!(video.verdicts(), [Fail, Fail, Fail, Pass, Pass]);
+    // 15 ms. The plain ISO count still fails during the onset.
+    assert_eq!(video.verdicts(), [Fail, Fail, Fail, Fail, Pass]);
     assert!(interpretation_ids(&video, &ISO_9241_391).contains(&"fast-flashes-merge"));
     assert!(!interpretation_ids(&video, &OFCOM_ANNEX_1).contains(&"fast-flashes-merge"));
 }
