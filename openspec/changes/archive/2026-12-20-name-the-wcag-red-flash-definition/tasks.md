@@ -1,0 +1,3 @@
+- [x] Make the tests that pin the edition and the help line fail on the old text.
+- [x] Change the edition and the pinned example reports and smoke digest.
+- [x] Update the WCAG digest and ADR 0010 to quote the new text.

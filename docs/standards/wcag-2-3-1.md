@@ -18,8 +18,9 @@ diagram. W3C states that content conforming to WCAG 2.2 also conforms to 2.0 and
   have the old red formula.
 - Read on 2026-11-13 from the W3C pages, and the three WCAG 2.1 editions on 2026-12-20. Quotes are
   short extracts from the W3C text.
-- seizurecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2 and measured with the
-  current red definition ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).
+- seizurecheck offers one WCAG choice, labelled as covering WCAG 2.0, 2.1 and 2.2, with the edition
+  "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula"
+  ([ADR 0010](../adr/0010-current-editions-only-one-wcag-choice.md)).
 - Success Criterion 2.3.1 is Level A. seizurecheck does not check 2.3.2 Three Flashes (Level AAA),
   2.2.2 Pause, Stop, Hide (Level A) or 2.3.3 Animation from Interactions (Level AAA);
   [issue 393](https://github.com/martinfrancois/seizurecheck/issues/393) would add 2.3.2 as a rule set.
