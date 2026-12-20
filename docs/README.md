@@ -12,6 +12,8 @@ the specifications are under [openspec/](../openspec/).
 - To change a video until each failure passes, read [fixing a failure](fixing-a-failure.md).
 - To check what a web page draws, such as CSS animation or a canvas, read
   [recording what a web page draws](recording-web-content.md).
+- To know which files seizurecheck opens and which it refuses, read
+  [what it reads](what-it-reads.md).
 - For the words the output uses, such as transition, critical difference or interpretation, see
   the [glossary](../CONTEXT.md).
 - To learn how seizurecheck measures a flash and turns the measurement into a verdict, read the

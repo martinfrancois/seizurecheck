@@ -208,6 +208,8 @@ MPEG-1, MPEG-2, MPEG-4 Part 2, DV, DVCPRO50, DVCPRO HD, Motion JPEG, FFV1, Theor
 uncompressed. seizurecheck goes by what a file holds, not by its name. It refuses RealMedia, GXF
 and AV1 in its Annex B form, and files that name other files to read, such as playlists and image
 sequences ([ADR 0079](docs/adr/0079-only-listed-containers-are-opened.md)).
+[What it reads](docs/what-it-reads.md) lists each container, the codecs the tests cover and each
+refusal with its way round.
 
 A still PNG, JPEG or WebP image opens, but with one frame it has no flashes to count, so
 seizurecheck refuses it with [exit code 2](docs/reading-the-output.md#exit-codes).
