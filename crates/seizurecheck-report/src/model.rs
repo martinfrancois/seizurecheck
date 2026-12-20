@@ -1716,7 +1716,7 @@ pub struct Area {
     /// The rule set's limit as a share of the region. A rule set that fails when any pixel
     /// exceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`. In
     /// a window it is the rule set's share of the field the window holds, given as a share of
-    /// the window's pixels, see `field_pixels` of the rule set's `window`.
+    /// the window's pixels. See `field_pixels` of the matching entry in `window` or `other_windows`.
     pub(crate) limit: Number,
     /// How the share breaks the limit.
     pub(crate) comparison: Comparison,
