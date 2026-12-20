@@ -314,7 +314,7 @@ fn a_translated_pattern_starts_its_hold_on_the_last_step() {
 
 #[test]
 fn the_stripe_period_must_lie_in_the_band_of_the_frame() {
-    // At height 720 the fine limit is 2.17 pixels. At height 360 the coarse limit from 3.2
+    // At height 720 the fine limit is 2.04 pixels. At height 360 the coarse limit from 3.2
     // picture heights is 49.04. The default's coarse limit is past the nine pairs these frames
     // hold, so the coarse end is tested from a stated distance.
     for (height, stripe, viewing_condition, expected) in [

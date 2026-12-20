@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The default pattern band reaches from 3.2 to 9 picture heights
 
+Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md):
+the default takes the fine end of the band from 3 picture heights, not 3.2.
+
 ## Context and Problem Statement
 
 The pattern rules count stripes between 0.41 and 18.5 cycles per degree

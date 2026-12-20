@@ -183,10 +183,11 @@ pub fn analyse_frames_on_threads(
     )
 }
 
-/// The nearest default distance as a stated viewing condition: a screen 270 mm high seen from
-/// 864 mm, 3.2 picture heights. Its band has the default's fine end and a coarse end of 147.1
-/// pixels a pair at 1920 x 1080, so coarse stripes are found along the scan lines near their
-/// normal only. The default's coarse end, from 9 picture heights, finds them along every line.
+/// A stated viewing condition of 3.2 picture heights: a screen 270 mm high seen from 864 mm. At
+/// 1920 x 1080 its band reaches from 3.26 pixels a pair, a little coarser than the default's
+/// fine end from 3 picture heights, to 147.1, so coarse stripes are found along the scan lines
+/// near their normal only. The default's coarse end, from 9 picture heights, finds them along
+/// every line.
 pub fn from_3_2_picture_heights() -> ViewingCondition {
     ViewingCondition::stated(Screen::millimetres(480, 270), Length::millimetres(864))
         .expect("a screen")

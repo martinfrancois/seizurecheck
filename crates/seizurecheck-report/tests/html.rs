@@ -498,7 +498,7 @@ fn warns_about_the_default_viewing_condition() {
     let warning = html
         .find(
             "These verdicts assume a 1920 x 1080 CSS-pixel display that the video fills, with \
-             patterns seen from 3.2 to 9 picture heights.",
+             patterns seen from 3 to 9 picture heights.",
         )
         .expect("warning");
 
@@ -535,7 +535,7 @@ fn shows_a_size_shown_at_without_a_warning() {
     let shown_at = ViewingCondition::ShownAt {
         shown_width_css_px: NonZeroU32::new(300).expect("above 0"),
         shown_height_css_px: NonZeroU32::new(200).expect("above 0"),
-        pattern_nearest_viewing_distance_css_px: 3456,
+        pattern_nearest_viewing_distance_css_px: 3240,
         pattern_farthest_viewing_distance_css_px: 9720,
     };
     let html = Report::new(
@@ -553,7 +553,7 @@ fn shows_a_size_shown_at_without_a_warning() {
     assert!(
         html.contains(
             "Viewing condition: the video shown at 300×200 CSS pixels on a web page, with \
-             patterns seen from 3,456 to 9,720 CSS pixels away. The size is as you stated; the \
+             patterns seen from 3,240 to 9,720 CSS pixels away. The size is as you stated; the \
              distances are those of the default."
         ),
         "{html}"
@@ -562,7 +562,7 @@ fn shows_a_size_shown_at_without_a_warning() {
     assert!(html.contains("stated: the video shown at 300×200 CSS pixels"));
     assert_eq!(
         shown_at.in_brief_words(true),
-        "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,456–9,720 CSS pixels \
+        "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,240–9,720 CSS pixels \
          away"
     );
     assert_eq!(
@@ -869,7 +869,7 @@ fn names_a_pattern_failure_and_each_pattern_warning() {
     assert!(html.contains("Flowing pattern, 0:03.30 to 0:03.70"));
     assert!(html.contains("Short pattern, 0:03.80 to 0:04.10"));
     assert!(html.contains(
-        "Stripe period: 9.9375 to 20 pixels, 3.02 to 6.07 cycles per degree from the nearest \
+        "Stripe period: 9.9375 to 20 pixels, 2.83 to 5.69 cycles per degree from the nearest \
          viewing distance, 8.48 to 17.07 from the farthest"
     ));
     assert!(html.contains("Even stripes: 75% of the pattern area"));
@@ -891,9 +891,12 @@ fn gives_one_figure_in_cycles_per_degree_under_a_stated_viewing_condition() {
         .pattern
         .as_mut()
         .expect("a pattern failure");
+    // From the stated 3.2 picture heights the periods of 9.9375 and 20 pixels are 6.07 and
+    // 3.016 cycles per degree.
+    found.shortest_period.cycles_per_degree = Number::new(6.07).expect("a number");
+    found.longest_period.cycles_per_degree = Number::new(3.016).expect("a number");
     found.shortest_period.cycles_per_degree_from_farthest = None;
     found.longest_period.cycles_per_degree_from_farthest = None;
-    // 3.2 picture heights, the distance the fixture's figures are worked out for.
     let stated = ViewingCondition::Stated {
         screen: "480x270mm".to_owned(),
         screen_diagonal_mm: None,
@@ -935,7 +938,7 @@ fn gives_one_stripe_period_once_from_both_default_distances() {
     .expect("no stills");
 
     assert!(html.contains(
-        "<li>Stripe period: 20 pixels, 3.02 cycles per degree from the nearest viewing distance, \
+        "<li>Stripe period: 20 pixels, 2.83 cycles per degree from the nearest viewing distance, \
          8.48 from the farthest</li>"
     ));
 }
@@ -1077,7 +1080,7 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
             .assumption_in_words(true)
             .as_deref(),
         Some(
-            "the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3.2 to 9 \
+            "the video fills a 1920 x 1080 CSS-pixel display; patterns are seen from 3 to 9 \
              picture heights"
         )
     );
