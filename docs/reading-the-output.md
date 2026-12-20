@@ -492,9 +492,9 @@ degrees high, and the Trace Center proposal the square with the area of a 10 deg
 [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
 Both also measure a rectangle 10 degrees high with the area of that circle, standing up, and the
 Trace Center proposal lying down too, so a tall column that covers a quarter of the circle fails.
-A frame fails when it fails in any of these windows, and a failure's flash area is a share of the
-window it was found in. The JSON report gives the extra windows in `other_windows`, and the HTML
-report names every window
+A frame fails when it fails in any of these windows. WCAG reports the flash area as a share of
+the window where it found the failure. The Trace Center proposal reports a share of the whole frame.
+The JSON report gives the extra windows in `other_windows`, and the HTML report names every window
 ([ADR 0445](adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md)).
 That WCAG window can be larger than the default's, so a flash that fails by default can pass
 for a stated screen. For a 1920 by 1080 video shown as large as the screen allows:
