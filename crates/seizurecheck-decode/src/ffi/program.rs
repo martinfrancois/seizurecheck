@@ -12,6 +12,10 @@ const DISAGREEMENT: &str = "a PES time disagrees with the MPEG-2 sequence rate a
 const OUT_OF_RANGE: &str = "a picture time is outside the MPEG program clock";
 const REFERENCE_OUT_OF_ORDER: &str =
     "a reference picture is out of display order in the MPEG program stream";
+/// The clock counts frames. Each of two field pictures can begin a packet of its own with a
+/// time of its own, which the clock cannot check against one time for the frame.
+const FIELD_PICTURES: &str =
+    "the field model does not read MPEG-2 frames coded as two field pictures in a program stream";
 
 /// Each group numbers its pictures in display order even when a reference
 /// picture precedes the B pictures that depend on it in the file.
@@ -58,7 +62,11 @@ impl ProgramClock {
         }
     }
 
-    fn packet_time(&mut self, packet: &Packet) -> Result<Option<i64>, &'static str> {
+    fn packet_time(
+        &mut self,
+        packet: &mut Packet,
+        reference: u16,
+    ) -> Result<Option<i64>, &'static str> {
         if packet.position() < 0 {
             // Only another picture sharing an already timed packet needs no time of its own.
             return if packet.pts().is_none() {
@@ -70,9 +78,16 @@ impl ProgramClock {
         let stored = self
             .headers
             .as_mut()
-            .and_then(|headers| headers.time(packet.position()));
+            .and_then(|headers| headers.time(packet.position(), reference));
         match stored {
             Some(pes::Time::Stated(time)) if packet.pts() == Some(time) => Ok(Some(time)),
+            Some(pes::Time::OfAnotherPicture) => {
+                // The picture shares the packet of the picture that owns its time. The decoder
+                // would show it at that picture's time.
+                packet.set_pts(None);
+                packet.set_dts(None);
+                Ok(None)
+            }
             Some(pes::Time::Missing) if self.sent == 0 => Err(NO_START),
             Some(pes::Time::Missing) => Err(NO_PACKET_TIME),
             _ => Err(UNVERIFIED_PES_TIME),
@@ -84,10 +99,10 @@ impl ProgramClock {
     pub(super) fn packet(
         &mut self,
         header: MpegPresentation,
-        packet: &Packet,
+        packet: &mut Packet,
         base: Option<Rational>,
     ) -> Option<i64> {
-        let pts = self.packet_time(packet);
+        let pts = self.packet_time(packet, header.reference);
         self.picture(header, pts, base)
     }
 
@@ -137,6 +152,9 @@ impl ProgramClock {
         }
         let index = self.place(header.order())?;
         let time = self.time_of(index).ok_or(OUT_OF_RANGE)?;
+        if header.field_pictures {
+            self.stop_at(index, FieldCondition::ReadFormat, FIELD_PICTURES);
+        }
         // The derived time identifies the picture even when its PES time is wrong.
         // Let the decoder return earlier pictures before stopping at this one.
         let problem = match (ticks, pts) {
@@ -386,6 +404,54 @@ mod tests {
         clock.picture(changed, Ok(None), BASE).unwrap();
         assert_eq!(stopped(&clock, 0), None);
         assert_eq!(stopped(&clock, 1), Some(RATE_CHANGE));
+    }
+
+    #[test]
+    fn a_b_picture_after_a_frame_of_field_pictures_keeps_its_fields() {
+        // I0 P2 B1 I4 B3 in the file. I4 is coded as two field pictures, and B3 starts in the
+        // PES packet that the second field of I4 starts, with or without a time of its own.
+        for stated in [true, false] {
+            let mut bytes = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0, 0];
+            if stated {
+                bytes.splice(7..9, [0x80, 5, 0x21, 0, 1, 0x7e, 0x91]);
+            }
+            bytes.extend([0, 0, 1, 0, 0x01, 0x0f, 0xff, 0, 0, 1, 0, 0x00, 0xdf]);
+            let length = u16::try_from(bytes.len() - 6).unwrap().to_be_bytes();
+            bytes[4..6].copy_from_slice(&length);
+            let path = std::env::temp_dir().join(format!(
+                "seizurecheck-program-clock-{}-{stated}.mpg",
+                std::process::id()
+            ));
+            std::fs::write(&path, &bytes).unwrap();
+            let file = std::fs::File::open(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let mut clock = ProgramClock::new(Some(pes::ProgramHeaders::of_file(file, 0x1e0)));
+            clock.picture(picture(Intra, 0), Ok(Some(0)), BASE).unwrap();
+            clock
+                .picture(picture(Predicted, 2), Ok(None), BASE)
+                .unwrap();
+            clock
+                .picture(picture(Bidirectional, 1), Ok(None), BASE)
+                .unwrap();
+            let fields = MpegPresentation {
+                field_pictures: true,
+                ..picture(Intra, 4)
+            };
+            clock.picture(fields, Ok(None), BASE).unwrap();
+            let mut packet = Packet::empty();
+            packet.set_position(0);
+            packet.set_pts(stated.then_some(16_200));
+            assert_eq!(
+                clock.packet(picture(Bidirectional, 3), &mut packet, BASE),
+                Some(10_800)
+            );
+            // FFmpeg must not show B3 at the time of the field it shares a packet with.
+            assert_eq!(packet.pts(), None);
+            for index in 0..4 {
+                assert_eq!(stopped(&clock, index), None, "stated {stated}");
+            }
+            assert_eq!(stopped(&clock, 4), Some(FIELD_PICTURES));
+        }
     }
 
     #[test]

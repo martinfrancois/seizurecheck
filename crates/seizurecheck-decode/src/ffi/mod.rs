@@ -750,8 +750,8 @@ fn note_mpeg_headers(
 /// Why the field model refuses an MPEG-2 picture whose headers fail the checks of
 /// `mpeg_video::Block::presentation`.
 const MPEG2_UNREAD: &str = "the MPEG-2 headers of a picture state no frame rate seizurecheck \
-                            reads, a display size other than the coded size or 4:2:0 chroma not \
-                            laid out by field, or the picture is coded as two field pictures";
+                            reads, a display size other than the coded size, a pan-scan offset or \
+                            4:2:0 chroma not laid out by field";
 
 const H264_UNREAD: &str = "the H.264 packet does not describe one frame with interlaced timing, \
                             a known first row and a rate in its sequence parameter set";
@@ -854,7 +854,8 @@ impl MpegTimestamps {
                 packet.set_dts(None);
                 false
             }
-            None => false,
+            // Only the program stream reader gives a time to another picture.
+            Some(pes::Time::OfAnotherPicture) | None => false,
         }
     }
 
@@ -2161,7 +2162,7 @@ impl Source {
                     if let Some(clock) = &mut timestamps.program {
                         pts = match declaration {
                             Ok(TransportPicture::Mpeg2(header)) => {
-                                clock.packet(header, &held.packet, self.facts.time_base)
+                                clock.packet(header, &mut held.packet, self.facts.time_base)
                             }
                             Ok(TransportPicture::H264 { .. }) => None,
                             Err(reason) => {
@@ -4057,6 +4058,7 @@ mod tests {
             },
             field_order: FieldOrder::TopFieldFirst,
             chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
+            field_pictures: false,
         }
     }
 

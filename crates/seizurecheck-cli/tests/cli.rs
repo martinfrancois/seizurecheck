@@ -1925,6 +1925,13 @@ fn a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_strea
         assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
         let report = support::json(&output);
         assert_eq!(report["video"]["duration"]["seconds"], 0.4, "{name}");
+        assert!(report.get("presentation").is_none(), "{name}");
+        if std::path::Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mpg"))
+        {
+            assert!(stdout(&output).contains("two field pictures in a program stream"));
+        }
         IDENTIFIERS.map(|id| support::rule_set(&report, id)["verdict"].clone())
     };
 
@@ -1966,30 +1973,131 @@ fn a_damaged_field_picture_gets_no_verdict() {
 }
 
 #[test]
-fn an_interlaced_file_the_field_model_does_not_admit_is_measured_as_frames_with_the_field_note() {
+fn a_file_coded_as_two_field_pictures_is_measured_on_the_fields() {
+    // The order comes from the parity of the first coded field picture, and the timing,
+    // raster and chroma rows are checked against the field model of ADR 0264.
     let output = seizurecheck([
         fixture("mpeg2-field-pictures-bottom-first.ts").as_os_str(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
 
-    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = support::json(&output);
-    assert!(report.get("presentation").is_none());
+    let presentation = report["presentation"].clone();
     assert_eq!(
-        report["fields_not_measured"],
-        "seizurecheck does not read the field timing of this file (the MPEG-2 headers of a \
-         picture state no frame rate seizurecheck reads, a display size other than the coded \
-         size or 4:2:0 chroma not laid out by field, or the picture is coded as two field \
-         pictures)"
+        presentation["source_field_order"], "bottom-field-first",
+        "{report}"
     );
+    assert_eq!(presentation["source_pictures"], 10, "{report}");
+    assert_eq!(presentation["samples"], 20, "{report}");
+    assert!(report.get("fields_not_measured").is_none(), "{report}");
     assert_eq!(
         report["not_checked"],
-        serde_json::json!([
-            "flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ])
+        serde_json::json!(["flashes on an object that moves across the picture"])
     );
+}
+
+#[test]
+fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() {
+    let dir = tempfile::tempdir().unwrap();
+    for (frame_fixture, field_fixture, expected_order) in [
+        (
+            "mpeg2-field-patch-tff.ts",
+            "mpeg2-field-pictures-field-patch-tff.ts",
+            "top-field-first",
+        ),
+        (
+            "mpeg2-field-patch-bff.ts",
+            "mpeg2-field-pictures-field-patch-bff.ts",
+            "bottom-field-first",
+        ),
+    ] {
+        let mut reports = Vec::new();
+        for name in [frame_fixture, field_fixture] {
+            let report_path = dir.path().join(format!("{name}.json"));
+            let output = seizurecheck([
+                "--json".as_ref(),
+                report_path.as_os_str(),
+                fixture(name).as_os_str(),
+            ]);
+            assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+            let report: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
+            assert_eq!(
+                report["presentation"]["model"], "spatial-bob-repeat",
+                "{name}"
+            );
+            assert_eq!(
+                report["presentation"]["source_field_order"], expected_order,
+                "{name}"
+            );
+            assert_eq!(report["presentation"]["source_pictures"], 25, "{name}");
+            assert_eq!(report["presentation"]["samples"], 50, "{name}");
+            assert_eq!(
+                report["presentation"]["interval_origin"], "mpeg2-sequence",
+                "{name}"
+            );
+            assert_eq!(
+                report["presentation"].get("stopped"),
+                Some(&serde_json::Value::Null),
+                "{name}"
+            );
+            assert!(report.get("fields_not_measured").is_none(), "{name}");
+            assert_eq!(
+                report["not_checked"],
+                serde_json::json!(["flashes on an object that moves across the picture"]),
+                "{name}"
+            );
+            reports.push(report);
+        }
+        let (frame_report, field_report) = (&reports[0], &reports[1]);
+        let frame_sets = frame_report["rule_sets"].as_array().unwrap();
+        let field_sets = field_report["rule_sets"].as_array().unwrap();
+        assert_eq!(frame_sets.len(), field_sets.len(), "{expected_order}");
+        for (frame_rs, field_rs) in frame_sets.iter().zip(field_sets) {
+            assert_eq!(frame_rs["id"], field_rs["id"], "{expected_order}");
+            assert_eq!(
+                frame_rs["verdict"], "fail",
+                "{expected_order}: {}",
+                frame_rs["id"]
+            );
+            assert_eq!(
+                field_rs["verdict"], frame_rs["verdict"],
+                "{expected_order}: {}",
+                field_rs["id"]
+            );
+            let summarize = |rs: &serde_json::Value| -> Vec<(String, String, serde_json::Value, serde_json::Value)> {
+                rs["failures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| {
+                        (
+                            f["kind"].as_str().unwrap_or("").to_string(),
+                            f["found_in"].as_str().unwrap_or("").to_string(),
+                            f["start"].clone(),
+                            f["end"].clone(),
+                        )
+                    })
+                    .collect()
+            };
+            let frame_failures = summarize(frame_rs);
+            let field_failures = summarize(field_rs);
+            assert!(
+                field_failures.iter().any(|(kind, found_in, _, _)| {
+                    kind == "luminance_flash" && found_in == "fields"
+                }),
+                "{expected_order} {}: {field_failures:?}",
+                field_rs["id"]
+            );
+            assert_eq!(
+                field_failures, frame_failures,
+                "{expected_order} {}: frame={frame_failures:?} field={field_failures:?}",
+                field_rs["id"]
+            );
+        }
+    }
 }
 
 #[test]
@@ -3300,14 +3408,14 @@ fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
 /// `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
 #[test]
 fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() {
+    let unread = "seizurecheck does not read the field timing of this file (it reads the field \
+                  timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
+                  stream, of MPEG-2 video in an MPEG program stream, and of MPEG-2, H.264, \
+                  ProRes and DNxHD video in MXF, MP4 and MOV files)";
     for (name, reason) in [
-        (
-            "mpeg4-field-patch-tff.mov",
-            "seizurecheck does not read the field timing of this file (it reads the field \
-             timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport stream, \
-             of MPEG-2 video in an MPEG program stream, \
-             and of MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)",
-        ),
+        ("mpeg4-field-patch-tff.mov", unread),
+        // A raw stream of field pictures has no container timing.
+        ("mpeg2-field-pictures-top-first.m2v", unread),
         (
             "prores-field-patch-two-durations.mov",
             "the field model cannot prove the exact time of each picture (the sample table of the \

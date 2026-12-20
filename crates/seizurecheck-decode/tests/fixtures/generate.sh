@@ -3807,12 +3807,19 @@ ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy "${fie
 log mpeg2-field-pictures-bottom-first.ts
 ff -fflags +genpts -i "$media/mpeg2-field-pictures-bottom-first.m2v" -c copy \
   "${field_pictures[@]}" -f mpegts "$media/mpeg2-field-pictures-bottom-first.ts"
-# The same packets in MXF and in MOV, whose containers time each frame. The field model refuses
-# MPEG-2 field pictures there as it does in a transport stream.
+# The same packets in MXF and in MOV, whose containers time each frame. The field model admits
+# MPEG-2 field pictures there as it does in a transport stream (ADR 0414).
 for container in mxf mov; do
   log "mpeg2-field-pictures-top-first.$container"
   ff -fflags +genpts -i "$media/mpeg2-field-pictures-top-first.m2v" -c copy \
     "${field_pictures[@]}" "$media/mpeg2-field-pictures-top-first.$container"
+done
+# One-field flash fixtures coded as pairs of field pictures in both field orders, matching the
+# 40%-area top-field white patch of mpeg2-field-patch-{tff,bff}.ts.
+for order in tff bff; do
+  log "mpeg2-field-pictures-field-patch-$order.ts"
+  ff -fflags +genpts -i "$media/mpeg2-field-pictures-field-patch-$order.m2v" -c copy \
+    "${field_pictures[@]}" -f mpegts "$media/mpeg2-field-pictures-field-patch-$order.ts"
 done
 
 # --- Turns that a stream states in its pictures --------------------------------------------------

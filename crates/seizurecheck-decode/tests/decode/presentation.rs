@@ -543,6 +543,63 @@ fn mxf_mov_and_mp4_field_presentation_takes_each_pictures_time_from_the_containe
 }
 
 #[test]
+fn field_picture_coded_mpeg2_takes_the_first_field_parity_as_the_order() {
+    use super::fixture;
+    use seizurecheck_core::presentation::IntervalOrigin;
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    // The order of a file coded as pairs of field pictures is the order of the first
+    // coded field picture, and the timing, raster and chroma rows are checked
+    // against the field model of ADR 0264.
+    for (name, bottom_first, origin) in [
+        (
+            "mpeg2-field-pictures-bottom-first.ts",
+            true,
+            IntervalOrigin::Mpeg2Sequence,
+        ),
+        (
+            "mpeg2-field-pictures-top-first.mxf",
+            false,
+            IntervalOrigin::MxfEditRate,
+        ),
+        (
+            "mpeg2-field-pictures-top-first.mov",
+            false,
+            IntervalOrigin::Mp4SampleTable,
+        ),
+    ] {
+        let mut raw = open(name, &once());
+        let mut order = Vec::new();
+        while let Some(picture) = raw.next_picture() {
+            let picture = picture.unwrap();
+            order.push(picture.flags.field_order());
+        }
+        assert_eq!(order.len(), 10, "{name}");
+        assert!(
+            order.iter().all(|order| *order
+                == if bottom_first {
+                    FieldOrder::BottomFieldFirst
+                } else {
+                    FieldOrder::TopFieldFirst
+                }),
+            "{name}: {order:?}"
+        );
+        let mut shown =
+            PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
+                .unwrap();
+        // Ten source pictures, each two field samples.
+        for _ in 0..20 {
+            let frame = shown.next().expect("all the field samples").unwrap();
+            assert_eq!(frame.format().field_order, FieldOrder::Progressive);
+        }
+        assert!(shown.next().is_none());
+        let state = shown.state().unwrap();
+        assert_eq!((state.samples, state.source_pictures), (20, 10), "{name}");
+        assert_eq!(state.interval_origin, origin, "{name}");
+    }
+}
+
+#[test]
 fn the_chroma_rows_of_interlaced_h264_belong_to_the_fields_in_turn() {
     use super::fixture;
     use seizurecheck_core::frame::Pixels;
@@ -589,9 +646,6 @@ fn the_field_model_names_the_condition_a_container_file_does_not_show() {
     use super::fixture;
     use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
 
-    let field_pictures = "the MPEG-2 headers of a picture state no frame rate seizurecheck reads, a \
-                          display size other than the coded size or 4:2:0 chroma not laid out by \
-                          field, or the picture is coded as two field pictures";
     for (name, frames, condition, found) in [
         (
             "mpeg4-field-patch-tff.mov",
@@ -616,18 +670,6 @@ fn the_field_model_names_the_condition_a_container_file_does_not_show() {
             25,
             FieldCondition::ExactTiming,
             "the MPEG-2 sequence header states another frame rate than the container",
-        ),
-        (
-            "mpeg2-field-pictures-top-first.mxf",
-            10,
-            FieldCondition::ReadFormat,
-            field_pictures,
-        ),
-        (
-            "mpeg2-field-pictures-top-first.mov",
-            10,
-            FieldCondition::ReadFormat,
-            field_pictures,
         ),
     ] {
         assert_eq!(

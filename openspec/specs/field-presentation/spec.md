@@ -123,14 +123,32 @@ decoder's flag on each picture. Refer to ADR 0368
 
 The field model SHALL admit an MPEG-2 picture in MXF or MOV only when the headers of every
 picture sent to the decoder so far pass the checks of the transport stream path and state the
-container's frame rate. Refer to ADR 0368.
+container's frame rate. For a frame coded as two field pictures in one packet, the model SHALL
+check both pictures for a non-zero pan-scan offset and, in 4:2:0, require each picture's
+`chroma_420_type` to match its `progressive_frame` flag. Refer to ADR 0368 and ADR 0414.
 
-#### Scenario: MPEG-2 field pictures in MXF or MOV
+#### Scenario: MPEG-2 field pictures in a transport stream, MXF or MOV
 
-- **GIVEN** an MPEG-2 stream of frames coded as two field pictures, in MXF or in MOV
+- **GIVEN** an MPEG-2 stream of frames coded as two field pictures in a transport stream, MXF or MOV
+  whose headers pass the transport stream checks and whose two field pictures are centered
 - **WHEN** the field model opens it
-- **THEN** it refuses the first picture, because seizurecheck does not read the field timing of
-  such a file, as in a transport stream
+- **THEN** it admits the pictures, taking the field order from the parity of the first coded field
+  picture, and emits two field samples per source picture (ADR 0414)
+
+#### Scenario: MPEG-2 field pictures with a pan-scan offset on the second field
+
+- **GIVEN** an MPEG-2 frame coded as two field pictures whose first field picture is centered and
+  whose second field picture carries a non-zero pan-scan offset in its picture display extension
+- **WHEN** the MPEG-2 syntax reader checks the packet
+- **THEN** it clears the presentation proof for that frame so the field model refuses it
+
+#### Scenario: Only the second field picture has the wrong 4:2:0 chroma flag
+
+- **GIVEN** a pair of centered MPEG-2 field pictures in 4:2:0 with `chroma_420_type` different
+  from `progressive_frame` on the second picture alone
+- **WHEN** the MPEG-2 syntax reader checks the packet
+- **THEN** it accepts the frame for the stored-picture measurement and clears the presentation
+  proof for the field measurement
 
 ### Requirement: A refusal names its condition
 
@@ -264,15 +282,32 @@ the fields shown before it.
 - **THEN** both fail on a luminance flash in the fields
 - **AND** both keep the pattern failures found in the woven frames
 
+#### Scenario: A program stream of field pictures
+
+- **GIVEN** an MPEG-2 program stream whose frames are coded as two field pictures
+- **WHEN** the command checks it
+- **THEN** the frames get their verdict, the fields are not measured and the summary names
+  field pictures in a program stream as the reason (ADR 0414)
+
 ### Requirement: A program stream time counts only when its PES header is well formed
 
 The field model SHALL use a PES presentation time of an MPEG program stream only when the
 PES header states it with the prefix its flags require and with every marker bit set.
 Otherwise it SHALL treat the time as unverified and stop the field pass as for a missing
-or conflicting time.
+or conflicting time. It SHALL give the time only to a picture with the temporal reference
+of the first picture that starts in the packet's payload.
 
 #### Scenario: A PES timestamp has a broken marker bit or prefix
 
 - **WHEN** the first picture's PES time has a cleared marker bit or the prefix of a DTS
 - **THEN** the fields are not measured, the frames get their verdict and the summary names
   the video PES header
+
+#### Scenario: A PES packet starts with the second field of an earlier frame
+
+- **GIVEN** a PES packet that starts with the second field picture of I4, with or without a
+  time, and in which B3 starts after that field
+- **WHEN** the field model reads the time FFmpeg gives B3
+- **THEN** it takes B3's time from the clock and removes the time from the packet before
+  decoding, because the first picture in the packet's payload has another temporal reference
+- **AND** B3 keeps its fields and the field pass stops at I4

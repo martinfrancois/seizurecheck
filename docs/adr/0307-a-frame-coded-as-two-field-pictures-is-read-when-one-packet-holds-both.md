@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A frame coded as two field pictures is read when one packet holds both
 
+Narrowed by [ADR 0414](0414-the-field-model-admits-mpeg-2-field-pictures.md): when the container
+states the timing of each picture, the field model also measures the fields of frames coded as two
+field pictures, taking the field order from the first coded field picture and requiring both fields
+to be centered.
+
 ## Context and Problem Statement
 
 MPEG-2 can code an interlaced frame as two field pictures, each with its own picture header,

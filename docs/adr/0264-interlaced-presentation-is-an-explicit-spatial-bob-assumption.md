@@ -16,6 +16,10 @@ admits MXF, MP4 and MOV files, and takes the field order there from the decoder'
 picture. Narrowed by [ADR 0425](0425-h264-transport-streams-need-a-time-for-each-frame.md) for H.264 frame pictures
 in a transport stream. Narrowed by [ADR 0426](0426-mpeg-program-streams-time-pictures-in-display-order.md) to read the field clock
 of a program stream when its sequence and packet times agree.
+Narrowed by
+[ADR 0414](0414-the-field-model-admits-mpeg-2-field-pictures.md): the model also admits MPEG-2
+frames coded as pairs of field pictures in timed containers, taking the field order from the first
+coded field picture and checking both field pictures' picture display extensions.
 
 ## Context and Problem Statement
 
