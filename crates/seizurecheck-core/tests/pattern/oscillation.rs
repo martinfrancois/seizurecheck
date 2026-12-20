@@ -492,6 +492,13 @@ fn bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen() {
 /// the other way, in `steps` frames, and `half` frames later back. Summed over a tile the two
 /// cancel in the grey code values, and the window of each edge alone shows how far it went.
 fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
+    bands_that_move(rows, steps, half, [(0, 19), (0, 1)])
+}
+
+/// [`opposite_ways`] with the stripes of the even bands `along[0].0` pixels further along at the
+/// start and `along[0].1` pixels further along once they moved, and those of the odd bands as
+/// `along[1]` says, both modulo the period.
+fn bands_that_move(rows: u32, steps: u32, half: u32, along: [(u32, u32); 2]) -> Verdicts {
     let row_len = 1_920 * 3;
     drawn_by_key(
         1_920,
@@ -510,20 +517,20 @@ fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
         },
         move |&gone, samples| {
             let stripe = |along: u32| if along % 20 < 10 { 255 } else { 0 };
-            let build_row = |delta: u32| {
+            let build_row = |(start, delta): (u32, u32)| {
                 let mut row = vec![0_u16; row_len];
                 fill_row_from(&mut row, |x| {
                     if !(112..652).contains(&x) {
                         return 128;
                     }
-                    let along = x - 112;
+                    let along = x - 112 + start;
                     let (here, there) = (stripe(along), stripe(along + delta));
                     u16::try_from(((steps - gone) * here + gone * there) / steps).expect("a grey")
                 });
                 row
             };
-            let even_row = build_row(19);
-            let odd_row = build_row(1);
+            let even_row = build_row(along[0]);
+            let odd_row = build_row(along[1]);
             for (y, row) in samples.chunks_exact_mut(row_len).enumerate() {
                 let y = u32::try_from(y).expect("row fits in u32");
                 if (y / rows) % 2 == 1 {
@@ -539,13 +546,19 @@ fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
 
 #[test]
 fn lines_that_go_a_pixel_opposite_ways_are_changing() {
+    // Single rows lie a pixel or two apart once they moved. At each edge the pixels between the
+    // two places alternate light and dark down the column, a period of 2 pixels that is finer
+    // than the band. Those pixels belong to the stripes along the row all the same, so the
+    // single rows fail as bands of 8 rows do, at every timing (issue 312).
     let cases = [
         (8, 1, 15),
         (1, 1, 15),
         // A pixel in four frames: no edge goes half a sample in one frame.
         (8, 4, 15),
+        (1, 4, 15),
         // One jump, at the frame at which the reference frame has left the turn memory.
         (8, 1, 30),
+        (1, 1, 30),
     ];
     let results = on_four_threads(&cases, |&(rows, steps, half)| {
         opposite_ways(rows, steps, half)
@@ -556,15 +569,14 @@ fn lines_that_go_a_pixel_opposite_ways_are_changing() {
 }
 
 #[test]
-fn single_lines_that_go_a_pixel_opposite_ways_in_four_frames_or_in_one_late_jump_pass() {
-    // A known limit, not a wanted verdict: issue 312 and `docs/what-a-pass-does-not-cover.md`.
-    // Bands of 8 rows fail at both timings in the test above, and single rows pass. Which
-    // verdict is right is open: one pixel of a stripe 10 pixels wide moves, and no stripe swaps
-    // light for dark. A reading that fails these lines fails this test. Its cases then move to
-    // the test above, and the rows of the limits page and the pattern model go.
-    let cases = [(1, 4, 15), (1, 1, 30)];
-    let results = on_four_threads(&cases, |&(rows, steps, half)| {
-        opposite_ways(rows, steps, half)
+fn single_rows_half_a_period_apart_that_go_a_pixel_together_are_not_seen() {
+    // Every other row lies 10 pixels, half the period, further along, and all go a pixel the
+    // same way and back. Down every column light and dark alternate, a period of 2 pixels finer
+    // than the band, and no row continues into the next, so the stripes along the rows are not a
+    // pattern though the chain down the columns yields to them (issue 312).
+    let cases = [(1, 15), (4, 15), (1, 30)];
+    let results = on_four_threads(&cases, |&(steps, half)| {
+        bands_that_move(1, steps, half, [(0, 1), (10, 1)])
     });
     for (case, found) in cases.into_iter().zip(results) {
         assert_eq!(found, ALL_PASS, "{case:?}");
