@@ -75,7 +75,7 @@ Maryland ([PEAT page](https://trace.umd.edu/peat/),
   broadcast, film, home entertainment and game use. It was funded by NIDRR grants.
 - Its user guide, section 8, gives the WCAG 2.0 rule: a 341 x 256 px area at 1024 x 768, and the
   WCAG 2.0 red formula (R − G − B) x 320. PEAT 1.6 does not count every red flash that this formula
-  counts ([red flash definitions](red-flash-definitions.md#7-open-source-and-academic-tools)). It reports general flash, red flash and extended-flash warnings (at least one third
+  counts ([PEAT 1.6 runs](red-flash-definitions.md#7-open-source-and-academic-tools)). It reports general flash, red flash and extended-flash warnings (at least one third
   of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
   analysis.
 - Trace's page on its [open-source
@@ -110,7 +110,10 @@ What the source of version 1.1.0 does (read on 2026-11-13):
 - Colour: 8-bit BGR converted to linear sRGB through a 256-entry lookup table (`FrameRgbConverter`,
   `cv::LUT`), whatever the file's real transfer function. Relative luminance uses the weights
   0.0722, 0.7152 and 0.2126 in BGR order. No HDR and no 10-bit path.
-- Red: the WCAG 2.0 (R − G − B) x 320 approach, partly in commented-out code.
+- Red: the WCAG 2.0 formula. A pixel with a red share of 0.8 or more gets (R − G − B) x 320, cut at
+  0, and every other pixel gets 0. The change is that of the whole-frame mean, as for luminance
+  ([RedSaturation.h](https://github.com/electronicarts/IRIS/blob/1.1.0/src/RedSaturation.h), read on
+  2026-12-23).
 - Time: `VideoAnalyser` rounds `avg_frame_rate` to a whole number, and file mode computes timestamps
   as `1000*numFrames/fps`. A time-based frame manager exists only in real-time mode.
 - Patterns: off by default; an FFT-based detector with its own thresholds (20% and 10% thresholds,
